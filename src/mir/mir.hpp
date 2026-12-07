@@ -27,6 +27,8 @@ struct MirLocal {
   bool is_temp = false;
   bool block_scoped = false;
   bool is_borrow_guard = false;
+  // The implicit class receiver (`this`); borrowed from the caller, never retained here.
+  bool is_receiver = false;
 };
 
 // Index is the only projection today; field/deref join with aggregates and pointers.

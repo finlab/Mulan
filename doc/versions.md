@@ -4788,3 +4788,23 @@ Validate String formatting inputs and bounds (round 10 of the audit).
 - string_api rejects an invalid float format, an oversized integer width and an oversized
   float precision before snprintf.
 - Tests: string_api; 519/519 unit, 305/305 CTest.
+
+#### build 716 — 2026-12-07
+
+Own by-value reference-storage parameters.
+
+- By-value class/interface/dynamic-array/delegate/weak parameters now own their copy:
+  MIR retains them on entry and releases them on every return, including the unwind
+  return. `ref`/`const ref`/`move ref` parameters and the implicit class receiver stay
+  borrowed.
+- `move` on a by-value handle parameter now transfers that owned reference, so returning
+  it or storing it in a field no longer leaves a dangling handle after the caller
+  releases the argument.
+- `this` is excluded from entry retain/exit release; class constructors do not touch the
+  receiver's reference count.
+- New regression `move_param_owned`: return move from a parameter, temporary argument,
+  constructor body and initializer list, multiple returns, a throwing class constructor,
+  and exception unwind; 699/699 regression, 519/519 unit, 305/305 CTest.
+- Remaining gap: `move T name` parameters on ordinary functions are still lowered as
+  by-value copies; call-site ownership transfer is not implemented yet (sound, but not
+  the specified move semantics).

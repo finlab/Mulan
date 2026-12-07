@@ -584,7 +584,9 @@ MU_TEST(mir, verifier_rejects_invalid_capturing_delegate_environment_type) {
   const muc::TypeId delegate =
       lowered.types.delegate_type({}, lowered.types.int_type(), false, false);
   const muc::MirLocalId destination{static_cast<std::uint32_t>(function.locals.size())};
-  function.locals.push_back(muc::mir::MirLocal{.type = delegate});
+  muc::mir::MirLocal local;
+  local.type = delegate;
+  function.locals.push_back(local);
   function.blocks[function.entry.value()].stmts.push_back(
       muc::mir::Stmt{function.blocks[function.entry.value()].span,
                      muc::mir::MakeCapturingDelegateStmt{
@@ -601,7 +603,9 @@ MU_TEST(mir, verifier_rejects_capturing_delegate_field_count_mismatch_safely) {
       lowered.types.delegate_type({}, lowered.types.int_type(), false, false);
   const muc::TypeId environment = lowered.types.struct_type("EmptyEnv", {});
   const muc::MirLocalId destination{static_cast<std::uint32_t>(function.locals.size())};
-  function.locals.push_back(muc::mir::MirLocal{.type = delegate});
+  muc::mir::MirLocal local;
+  local.type = delegate;
+  function.locals.push_back(local);
   function.blocks[function.entry.value()].stmts.push_back(
       muc::mir::Stmt{function.blocks[function.entry.value()].span,
                      muc::mir::MakeCapturingDelegateStmt{

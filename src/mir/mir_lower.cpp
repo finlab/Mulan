@@ -112,19 +112,38 @@ void MirLowering::insert_class_rc(mir::MirUnit& unit) {
   for (mir::MirFunction& function : unit.functions) {
     if (!function.entry.valid()) continue;
     mir::BasicBlock& entry = function.blocks[function.entry.value()];
+    // A by-value reference-storage parameter (`T name` for class/interface/dynamic array/
+    // delegate/weak) owns its copy: retain it on entry and release it on every exit. `ref`
+    // parameters and the implicit class receiver are borrowed and stay untouched.
+    const auto owned_handle_param = [&](const mir::MirLocal& local) {
+      if (!local.is_param || local.is_receiver) return false;
+      const TypeId type = local.type;
+      return types_.is_class(type) || types_.is_interface_value(type) ||
+             types_.is_dynamic_array(type) || types_.is_delegate(type) ||
+             types_.is_weak(type);
+    };
     // Zero-initialize managed locals so releases are safe on every path.
     const auto managed_storage = [&](TypeId type) -> bool { return managed_value(type); };
-    std::vector<mir::Stmt> zero_init;
+    std::vector<mir::Stmt> entry_init;
     for (std::size_t i = 0; i < function.locals.size(); ++i) {
       const mir::MirLocal& local = function.locals[i];
       if (managed_storage(local.type) && !local.is_param) {
         mir::AssignStmt assign;
         assign.place = mir::Place{MirLocalId{static_cast<std::uint32_t>(i)}, {}};
         assign.rvalue = mir::ZeroRvalue{local.type};
-        zero_init.push_back(mir::Stmt{function.span, std::move(assign)});
+        entry_init.push_back(mir::Stmt{function.span, std::move(assign)});
       }
     }
-    entry.stmts.insert(entry.stmts.begin(), zero_init.begin(), zero_init.end());
+    for (std::size_t i = 0; i < function.locals.size(); ++i) {
+      const mir::MirLocal& local = function.locals[i];
+      if (!owned_handle_param(local)) continue;
+      entry_init.push_back(mir::Stmt{
+          function.span,
+          mir::RetainStmt{mir::Operand{local.type,
+                                       mir::Place{MirLocalId{static_cast<std::uint32_t>(i)},
+                                                  {}}}}});
+    }
+    entry.stmts.insert(entry.stmts.begin(), entry_init.begin(), entry_init.end());
 
     for (mir::BasicBlock& block : function.blocks) {
       std::vector<mir::Stmt> rewritten;
@@ -168,9 +187,9 @@ void MirLowering::insert_class_rc(mir::MirUnit& unit) {
       }
       for (std::size_t i = 0; i < function.locals.size(); ++i) {
         const mir::MirLocal& local = function.locals[i];
-        if (!managed_value(local.type) || local.is_param || local.block_scoped) {
-          continue;
-        }
+        if (!managed_value(local.type) || local.block_scoped) continue;
+        // Borrowed params (ref/receiver) are not ours to release; owned by-value handles are.
+        if (local.is_param && !owned_handle_param(local)) continue;
         mir::Operand handle{local.type,
                             mir::Place{MirLocalId{static_cast<std::uint32_t>(i)}, {}}};
         block.stmts.push_back(mir::Stmt{function.span, mir::ReleaseStmt{handle}});
@@ -233,8 +252,13 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
   lowered.span = function.body.valid() ? hir_.stmt(function.body).span : function.locals.empty()
                                                     ? Span{}
                                                     : function.locals.front().span;
-  for (const hir::HirLocal& local : function.locals) {
+  const bool class_receiver = function.is_class_method && !function.params.empty();
+  for (std::size_t i = 0; i < function.locals.size(); ++i) {
+    const hir::HirLocal& local = function.locals[i];
     lowered.locals.push_back({local.name, local.type, local.is_param, false, false, false});
+    if (class_receiver && i == function.params.front().value()) {
+      lowered.locals.back().is_receiver = true;
+    }
   }
   for (LocalId param : function.params) lowered.params.push_back(MirLocalId{param.value()});
 
