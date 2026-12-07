@@ -390,6 +390,23 @@ TypeId TypeTable::union_type(std::string key, std::string display_name,
   return id;
 }
 
+TypeId TypeTable::opaque_type(std::string key, std::string display_name, std::uint64_t bits,
+                              std::uint32_t align) const {
+  if (const auto found = named_types_.find(key); found != named_types_.end()) {
+    return found->second;
+  }
+  TypeInfo info;
+  info.kind = TypeKind::Struct;
+  info.bits = bits;
+  info.align = align == 0 ? 1 : align;
+  info.name = std::move(display_name);
+  info.is_complete = true;
+  const TypeId id{static_cast<std::uint32_t>(types_.size())};
+  types_.push_back(std::move(info));
+  named_types_.emplace(std::move(key), id);
+  return id;
+}
+
 TypeId TypeTable::enum_type(
     std::string name, const std::vector<std::pair<std::string, std::int64_t>>& variants) const {
   return enum_type(name, name, variants);

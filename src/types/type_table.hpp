@@ -190,6 +190,10 @@ class TypeTable {
                      const std::vector<StructFieldSpec>& fields, bool packed,
                      std::uint32_t explicit_align, bool is_nocopy = false,
                      bool is_nomove = false) const;
+  // Layout-only stand-in for a type resolved outside this table (directive-time imports): it
+  // has no fields; only size/alignment participate in aggregate layout.
+  TypeId opaque_type(std::string key, std::string display_name, std::uint64_t bits,
+                     std::uint32_t align) const;
   TypeId union_type(std::string name, const std::vector<StructFieldSpec>& fields) const;
   TypeId union_type(std::string name, const std::vector<StructFieldSpec>& fields, bool packed,
                     std::uint32_t explicit_align) const;

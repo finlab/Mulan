@@ -41,7 +41,8 @@ class DirectiveLayoutResolver {
   // so a later or earlier prefix end always rebuilds; text-order visibility is preserved.
   [[nodiscard]] std::optional<DirectiveTypeLayout> resolve(
       const DirectiveTypeRef& type, const TokenStream& prefix,
-      const std::vector<std::string>& imported_types);
+      const std::vector<std::string>& imported_types,
+      const DirectiveImportedUnits& units);
 
  private:
   struct Impl;

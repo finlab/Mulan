@@ -69,9 +69,20 @@ using DirectiveTypeResolver = std::function<std::optional<DirectiveTypeLayout>(
 
 // Loader form: the loader adds the current unit's imported type names so the prefix parser can
 // disambiguate declarations. Splicing binds the imports away before evaluation.
+using DirectiveTypeResolver = std::function<std::optional<DirectiveTypeLayout>(
+    const DirectiveTypeRef& type, const TokenStream& prefix)>;
+
+// One already-loaded unit visible to the current directive. `program` is an opaque
+// `const ast::Program*`; the source layer does not include the AST.
+struct DirectiveImportedUnit {
+  std::string name;  // canonical unit name, as written in `use`
+  const void* program = nullptr;
+};
+using DirectiveImportedUnits = std::vector<DirectiveImportedUnit>;
+
 using DirectiveTypeResolverWithImports = std::function<std::optional<DirectiveTypeLayout>(
     const DirectiveTypeRef& type, const TokenStream& prefix,
-    const std::vector<std::string>& imported_types)>;
+    const std::vector<std::string>& imported_types, const DirectiveImportedUnits& units)>;
 
 // Removes directive lines and inactive arm content from a token stream. Arms are brace-delimited
 // (`#if cond { ... }`); there is no `#endif`. Directive conditions are constant expressions over

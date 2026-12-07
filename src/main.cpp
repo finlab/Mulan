@@ -221,9 +221,10 @@ struct FrontEnd {
     const auto type_resolver =
         [&directive_layout](const muc::DirectiveTypeRef& type,
                             const muc::TokenStream& prefix,
-                            const std::vector<std::string>& imported_types)
+                            const std::vector<std::string>& imported_types,
+                            const muc::DirectiveImportedUnits& units)
         -> std::optional<muc::DirectiveTypeLayout> {
-      return directive_layout.resolve(type, prefix, imported_types);
+      return directive_layout.resolve(type, prefix, imported_types, units);
     };
     muc::LoadedUnits loaded = muc::load_units(path, sources, interner, target, build, defines,
                                               diag, roots, max_nesting, type_resolver);

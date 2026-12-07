@@ -178,11 +178,11 @@ MU_TEST(directive_layout, resolver_cache_never_crosses_prefix_ends) {
   a.name = "A";
   muc::DirectiveTypeRef b;
   b.name = "B";
-  CHECK(resolver.resolve(a, first, {}).has_value());
-  CHECK(resolver.resolve(b, full, {}).has_value());
+  CHECK(resolver.resolve(a, first, {}, {}).has_value());
+  CHECK(resolver.resolve(b, full, {}, {}).has_value());
   // Filling the cache with the later prefix must not let B resolve at the earlier end.
-  CHECK(!resolver.resolve(b, first, {}).has_value());
-  CHECK(resolver.resolve(a, first, {}).has_value());
+  CHECK(!resolver.resolve(b, first, {}, {}).has_value());
+  CHECK(resolver.resolve(a, first, {}, {}).has_value());
 }
 
 MU_TEST(directive_layout, resolves_generic_instances) {

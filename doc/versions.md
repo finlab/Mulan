@@ -5041,3 +5041,24 @@ Extend directive `sizeof`/`alignof` to array types and same-unit generic instanc
   layout, and cache unit tests. 567/567 unit, 712/712 regression, 310/310 CTest.
 - No generated-code change; directive-time layout only. Imported/unit-qualified types remain
   open (they need a loader import view and HIR visibility/ambiguity parity).
+
+#### build 728 — 2026-12-08
+
+Support `use`-imported public types in directive `sizeof`/`alignof`.
+
+- The loader passes the already-loaded unit ASTs (postorder) to the directive resolver. Each
+  unit gets its own layout probe with a public-type export table; a probe resolves its fields
+  in its own scope plus its direct imports (unit-qualified names and unambiguous unqualified
+  names, including the implicit `std.string` prelude).
+- Imported types enter the querying unit's TypeTable as layout-only opaque stand-ins
+  (`TypeTable::opaque_type`), so arrays, pointers, and local aggregates containing imported
+  fields get the correct size/alignment without sharing cross-unit TypeIds. Private/internal
+  types are not exported; ambiguous unqualified names and unknown units return nullopt.
+- The prefix cache key now includes the exact imported-unit name list; a changed import view
+  rebuilds.
+- New tests: `if_sizeof_imported` (unqualified, unit-qualified, enum, class handle, an imported
+  field inside a local struct, and the prelude `String`) and `if_sizeof_imported_bad`
+  (non-public type, unknown unit). 567/567 unit, 714/714 regression, 310/310 CTest.
+- No generated-code change; directive-time layout only. Imported generic instantiations remain
+  unsupported: a qualified `dep.Box<int>` query is not routed across units, though an imported
+  probe can instantiate its own generics internally.

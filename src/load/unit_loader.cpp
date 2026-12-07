@@ -562,7 +562,12 @@ class Loader {
       bound_resolver = [this, &imported_types](const DirectiveTypeRef& type,
                                                const TokenStream& prefix)
           -> std::optional<DirectiveTypeLayout> {
-        return type_resolver_(type, prefix, imported_types);
+        DirectiveImportedUnits units;
+        units.reserve(units_.size());
+        for (const UnitSource& unit : units_) {
+          units.push_back({unit.unit_name, &unit.program});
+        }
+        return type_resolver_(type, prefix, imported_types, units);
       };
     }
     tokens = splice_directives(tokens, sources_, target_, build_, defines_, unit_consts,

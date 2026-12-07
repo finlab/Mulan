@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <string>
 #include <string_view>
@@ -25,23 +26,44 @@
 
 namespace muc {
 
+// Internal to this translation unit: layout of a type exported by another unit.
+struct ImportedTypeLayout {
+  std::string qualified_name;
+  std::uint64_t bits = 0;
+  std::uint32_t align = 1;
+};
+
 // Internal to this translation unit: builds the types declared before the directive and answers
 // layout queries. It mirrors the declaration order rule of S18.5.R03: aggregates are
 // pre-registered so pointer/weak fields may name a later type, but by-value fields require a
 // complete type, and aliases/enums become visible only at their source position.
 class LayoutProbe {
  public:
-  LayoutProbe(StringInterner& interner, TypeTable& types) : interner_(interner), types_(types) {}
+  using ImportResolver =
+      std::function<std::optional<ImportedTypeLayout>(std::string_view name)>;
+
+  LayoutProbe(StringInterner& interner, TypeTable& types, std::string key_prefix = {},
+              ImportResolver import_resolver = {})
+      : interner_(interner),
+        types_(types),
+        key_prefix_(std::move(key_prefix)),
+        import_resolver_(std::move(import_resolver)) {}
 
   void run(const ast::Program& program) {
+    unit_public_ = program.unit_visibility == ast::Visibility::Public;
     for (const ast::StructDecl* declaration : program.structs) {
       if (!declaration->type_params.empty()) continue;
       const std::string name(interner_.view(declaration->name));
-      named_.emplace(name, types_.declare_aggregate_type(name, name, declaration->is_class));
+      const TypeId id =
+          types_.declare_aggregate_type(key_prefix_ + name, name, declaration->is_class);
+      named_.emplace(name, id);
+      if (exports(declaration->visibility)) exported_.emplace(name, id);
     }
     for (const ast::UnionDecl* declaration : program.unions) {
       const std::string name(interner_.view(declaration->name));
-      named_.emplace(name, types_.declare_union(name, name));
+      const TypeId id = types_.declare_union(key_prefix_ + name, name);
+      named_.emplace(name, id);
+      if (exports(declaration->visibility)) exported_.emplace(name, id);
     }
     // Generic templates are instantiated on demand. Only pure type-parameter templates with no
     // constraints or value parameters are layout-computable here (0.1 boundary).
@@ -99,11 +121,31 @@ class LayoutProbe {
     }
   }
 
-  [[nodiscard]] std::optional<TypeId> find(std::string_view name) const {
+  [[nodiscard]] std::optional<TypeId> find(std::string_view name) {
     if (const auto builtin = types_.builtin_from(name)) return builtin;
     const auto found = named_.find(std::string(name));
-    if (found == named_.end()) return std::nullopt;
-    return found->second;
+    if (found != named_.end()) return found->second;
+    if (!import_resolver_) return std::nullopt;
+    const auto imported = import_resolver_(name);
+    if (!imported.has_value()) return std::nullopt;
+    if (const auto cached = imported_ids_.find(imported->qualified_name);
+        cached != imported_ids_.end()) {
+      return cached->second;
+    }
+    const TypeId id = types_.opaque_type(key_prefix_ + "$imp$" + imported->qualified_name,
+                                         imported->qualified_name, imported->bits,
+                                         imported->align);
+    imported_ids_.emplace(imported->qualified_name, id);
+    return id;
+  }
+
+  // Layout of a public type declared by this unit, for another unit's import resolver.
+  [[nodiscard]] std::optional<DirectiveTypeLayout> exported_layout(
+      std::string_view name) const {
+    const auto found = exported_.find(std::string(name));
+    if (found == exported_.end()) return std::nullopt;
+    const TypeInfo& info = types_.info(found->second);
+    return DirectiveTypeLayout{info.bits, info.align};
   }
 
   // Resolves a directive type reference: named or generic base, qualifiers, and declarators.
@@ -146,6 +188,13 @@ class LayoutProbe {
   }
 
  private:
+  // A declaration is imported when it is explicitly public, or when the unit header is public
+  // and the declaration has no narrower visibility.
+  [[nodiscard]] bool exports(ast::Visibility visibility) const {
+    if (visibility == ast::Visibility::Public) return true;
+    return visibility == ast::Visibility::None && unit_public_;
+  }
+
   bool build_fields(const std::vector<ast::FieldDecl>& declarations,
                     std::vector<StructFieldSpec>& fields) {
     for (const ast::FieldDecl& field : declarations) {
@@ -195,14 +244,17 @@ class LayoutProbe {
       variants.emplace_back(variant_name, value);
       next = value == std::numeric_limits<std::int64_t>::max() ? value : value + 1;
     }
-    named_.emplace(name, types_.enum_type(name, variants));
+    named_.emplace(name, types_.enum_type(key_prefix_ + name, name, variants));
+    if (exports(declaration.visibility)) exported_.emplace(name, named_.at(name));
   }
 
   void declare_alias(const ast::TypeAliasDecl& declaration) {
     if (declaration.target == nullptr) return;
     const auto target = lower(*declaration.target);
     if (!target.has_value()) return;
-    named_.emplace(std::string(interner_.view(declaration.name)), *target);
+    const std::string name(interner_.view(declaration.name));
+    named_[name] = *target;
+    if (exports(declaration.visibility)) exported_[name] = *target;
   }
 
   [[nodiscard]] std::optional<TypeId> lower(const ast::TypeExpr& expr) {
@@ -294,7 +346,7 @@ class LayoutProbe {
     }
     const ast::StructDecl& declaration = *template_found->second;
     if (arguments.size() != declaration.type_params.size()) return std::nullopt;
-    std::string key("$g$");
+    std::string key = key_prefix_ + "$g$";
     key += name;
     for (const TypeId argument : arguments) {
       key += ':';
@@ -338,11 +390,16 @@ class LayoutProbe {
 
   StringInterner& interner_;
   TypeTable& types_;
+  std::string key_prefix_;
+  ImportResolver import_resolver_;
   std::unordered_map<std::string, TypeId> named_;
+  std::unordered_map<std::string, TypeId> exported_;
+  std::unordered_map<std::string, TypeId> imported_ids_;
   std::unordered_map<std::string, const ast::StructDecl*> generic_templates_;
   std::unordered_map<std::string, TypeId> instances_;
   std::unordered_map<std::string, TypeId> bindings_;
   std::size_t instance_depth_ = 0;
+  bool unit_public_ = false;
 };
 
 // Internal to this translation unit.
@@ -357,16 +414,47 @@ std::optional<DirectiveTypeLayout> resolve_from_probe(LayoutProbe& probe, TypeTa
   return DirectiveTypeLayout{info.bits, info.align};
 }
 
+// Internal to this translation unit: resolves a name against a unit's direct imports. An
+// unqualified name must be exported by exactly one direct import; a dotted name selects the
+// named unit and must be one of the direct imports.
+std::optional<ImportedTypeLayout> resolve_imported_layout(
+    const std::unordered_map<std::string, std::unique_ptr<LayoutProbe>>& units,
+    const std::vector<std::string>& uses, std::string_view name) {
+  std::string type_name(name);
+  if (const std::size_t dot = type_name.rfind('.'); dot != std::string::npos) {
+    const std::string unit_name = type_name.substr(0, dot);
+    type_name = type_name.substr(dot + 1);
+    if (std::find(uses.begin(), uses.end(), unit_name) == uses.end()) return std::nullopt;
+    const auto found = units.find(unit_name);
+    if (found == units.end()) return std::nullopt;
+    const auto layout = found->second->exported_layout(type_name);
+    if (!layout.has_value()) return std::nullopt;
+    return ImportedTypeLayout{unit_name + "." + type_name, layout->bits, layout->align};
+  }
+  std::optional<ImportedTypeLayout> result;
+  for (const std::string& use : uses) {
+    const auto found = units.find(use);
+    if (found == units.end()) continue;
+    const auto layout = found->second->exported_layout(type_name);
+    if (!layout.has_value()) continue;
+    if (result.has_value()) return std::nullopt;  // ambiguous unqualified name
+    result = ImportedTypeLayout{use + "." + type_name, layout->bits, layout->align};
+  }
+  return result;
+}
+
 // Internal to this translation unit: one parsed prefix snapshot. LayoutProbe holds a reference to
 // `types`, so the snapshot is heap-allocated once and never moved.
 struct CachedPrefix {
   FileId file;
   std::size_t token_count = 0;
   std::vector<std::string> imported;
+  std::vector<std::string> unit_names;
   DiagnosticSink quiet;
   ast::Program program;
   TypeTable types;
-  std::unique_ptr<LayoutProbe> probe;
+  std::unordered_map<std::string, std::unique_ptr<LayoutProbe>> units;
+  std::unique_ptr<LayoutProbe> current;
   bool parse_ok = false;
 
   explicit CachedPrefix(const TargetInfo& target) : types(target) {}
@@ -390,11 +478,16 @@ DirectiveLayoutResolver::~DirectiveLayoutResolver() = default;
 
 std::optional<DirectiveTypeLayout> DirectiveLayoutResolver::resolve(
     const DirectiveTypeRef& type, const TokenStream& prefix,
-    const std::vector<std::string>& imported_types) {
+    const std::vector<std::string>& imported_types,
+    const DirectiveImportedUnits& units) {
   Impl& impl = *impl_;
+  std::vector<std::string> unit_names;
+  unit_names.reserve(units.size());
+  for (const DirectiveImportedUnit& unit : units) unit_names.push_back(unit.name);
   const bool hit = impl.cache != nullptr && impl.cache->file == prefix.file &&
                    impl.cache->token_count == prefix.tokens.size() &&
-                   impl.cache->imported == imported_types;
+                   impl.cache->imported == imported_types &&
+                   impl.cache->unit_names == unit_names;
   if (!hit) {
     // INVARIANT: the key is the exact prefix snapshot. A different end (earlier or later) or a
     // different import view rebuilds, so a cached later prefix can never answer an earlier
@@ -403,18 +496,45 @@ std::optional<DirectiveTypeLayout> DirectiveLayoutResolver::resolve(
     cached->file = prefix.file;
     cached->token_count = prefix.tokens.size();
     cached->imported = imported_types;
+    cached->unit_names = unit_names;
     Parser parser(prefix, impl.sources, impl.interner, cached->quiet, impl.max_nesting,
                   imported_types);
     cached->program = parser.parse_program();
     cached->parse_ok = !cached->quiet.has_errors();
     if (cached->parse_ok) {
-      cached->probe = std::make_unique<LayoutProbe>(impl.interner, cached->types);
-      cached->probe->run(cached->program);
+      const std::string prelude = "std.string";
+      // The loader's view is in dependency order: each unit's probes already exist when its
+      // dependents are built.
+      for (const DirectiveImportedUnit& unit : units) {
+        const auto* program = static_cast<const ast::Program*>(unit.program);
+        if (program == nullptr) continue;
+        std::vector<std::string> uses = program->uses;
+        if (unit.name != prelude) uses.push_back(prelude);
+        auto* units_map = &cached->units;
+        auto import_resolver = [units_map, uses = std::move(uses)](std::string_view name) {
+          return resolve_imported_layout(*units_map, uses, name);
+        };
+        auto probe = std::make_unique<LayoutProbe>(
+            impl.interner, cached->types, "$u$" + unit.name + ".",
+            std::move(import_resolver));
+        probe->run(*program);
+        cached->units.emplace(unit.name, std::move(probe));
+      }
+      std::vector<std::string> current_uses = cached->program.uses;
+      if (cached->program.unit_name != prelude) current_uses.push_back(prelude);
+      auto* units_map = &cached->units;
+      auto import_resolver = [units_map, uses = std::move(current_uses)](
+                                 std::string_view name) {
+        return resolve_imported_layout(*units_map, uses, name);
+      };
+      cached->current = std::make_unique<LayoutProbe>(impl.interner, cached->types, "",
+                                                      std::move(import_resolver));
+      cached->current->run(cached->program);
     }
     impl.cache = std::move(cached);
   }
-  if (!impl.cache->parse_ok) return std::nullopt;
-  return resolve_from_probe(*impl.cache->probe, impl.cache->types, type);
+  if (!impl.cache->parse_ok || impl.cache->current == nullptr) return std::nullopt;
+  return resolve_from_probe(*impl.cache->current, impl.cache->types, type);
 }
 
 std::optional<DirectiveTypeLayout> resolve_directive_type(
@@ -422,7 +542,7 @@ std::optional<DirectiveTypeLayout> resolve_directive_type(
     const std::vector<std::string>& imported_types, const SourceManager& sources,
     StringInterner& interner, const TargetInfo& target, std::uint32_t max_nesting) {
   DirectiveLayoutResolver resolver(sources, interner, target, max_nesting);
-  return resolver.resolve(type, prefix, imported_types);
+  return resolver.resolve(type, prefix, imported_types, {});
 }
 
 }  // namespace muc
