@@ -4776,3 +4776,15 @@ Harden String ownership and length arithmetic (round 9 of the audit).
 - operator+ checks both lengths and the addition before allocating and copying.
 - StringBuilder::reserve checks used + extra and grows with a bounded doubling loop.
 - Tests: string_api oversized/rejected cases; 519/519 unit, 305/305 CTest.
+
+#### build 715 — 2026-12-07
+
+Validate String formatting inputs and bounds (round 10 of the audit).
+
+- __format_float accepts only the documented f/F/e/E/g/G conversions and throws
+  InvalidOperationError otherwise, so a %n-style specifier cannot reach snprintf.
+- __format_int and __format_uint reject widths above INT_MAX - 64; __format_float rejects
+  precision below -1 or above INT_MAX - 64 and the same width bound.
+- string_api rejects an invalid float format, an oversized integer width and an oversized
+  float precision before snprintf.
+- Tests: string_api; 519/519 unit, 305/305 CTest.

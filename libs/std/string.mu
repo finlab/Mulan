@@ -305,6 +305,7 @@ public struct String {
     // the compiler). `base` is 10, 16, or 8.
     public static String __format_int(long value, int base, bool uppercase, isize width,
                                       bool zero_pad, bool left_align) {
+        if width > (0x7FFFFFFF - 64) as isize { throw OutOfMemoryError(); }
         char[48] format_buffer = {};
         // SAFETY: the format buffer fits every emitted character; snprintf only writes bounds.
         unsafe {
@@ -371,6 +372,7 @@ public struct String {
     // the unsigned conversion. Hex and octal are bit-preserving and stay shared.
     public static String __format_uint(ulong value, int base, bool uppercase, isize width,
                                        bool zero_pad, bool left_align) {
+        if width > (0x7FFFFFFF - 64) as isize { throw OutOfMemoryError(); }
         if (base == 16 or base == 8) {
             return String.__format_int(value as long, base, uppercase, width, zero_pad,
                                        left_align);
@@ -424,6 +426,14 @@ public struct String {
     // `format` is 'f', 'e', or 'g'; `precision` -1 means the C default.
     public static String __format_float(double value, char format, int precision,
                                         isize width, bool left_align) {
+        if format != 'f' and format != 'F' and format != 'e' and format != 'E' and
+           format != 'g' and format != 'G' {
+            throw InvalidOperationError();
+        }
+        if precision < -1 { throw InvalidOperationError(); }
+        if width > (0x7FFFFFFF - 64) as isize or precision > 0x7FFFFFFF - 64 {
+            throw OutOfMemoryError();
+        }
         char[48] format_buffer = {};
         // SAFETY: the format buffer fits every emitted character; snprintf only writes bounds.
         unsafe {

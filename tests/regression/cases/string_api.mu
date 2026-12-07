@@ -59,6 +59,24 @@ int main() {
     catch (OutOfMemoryError e) { rejected = true; }
     if not rejected { return 22; }
 
+    rejected = false;
+    try { String invalid_format = String.__format_float(1.0, 'n', -1, 0, false); }
+    catch (InvalidOperationError e) { rejected = true; }
+    if not rejected { return 23; }
+
+    rejected = false;
+    try {
+        String too_wide = String.__format_int(
+            1, 10, false, 0x7FFFFFFF as isize, false, false);
+    } catch (OutOfMemoryError e) { rejected = true; }
+    if not rejected { return 24; }
+
+    rejected = false;
+    try {
+        String too_precise = String.__format_float(
+            1.0, 'f', 0x7FFFFFFF, 0, false);
+    } catch (OutOfMemoryError e) { rejected = true; }
+    if not rejected { return 25; }
     StringBuilder builder = StringBuilder.with_capacity(4);
     builder.append("ab");
     builder.append_char('c');
