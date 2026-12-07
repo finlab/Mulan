@@ -31,6 +31,14 @@ struct ImportedTypeLayout {
   std::string qualified_name;
   std::uint64_t bits = 0;
   std::uint32_t align = 1;
+  bool is_class = false;
+};
+
+// A generic argument reduced to the facts that affect layout.
+struct ImportedTypeArg {
+  std::uint64_t bits = 0;
+  std::uint32_t align = 1;
+  bool is_class = false;
 };
 
 // Internal to this translation unit: builds the types declared before the directive and answers
@@ -41,13 +49,17 @@ class LayoutProbe {
  public:
   using ImportResolver =
       std::function<std::optional<ImportedTypeLayout>(std::string_view name)>;
+  using ImportGenericResolver = std::function<std::optional<ImportedTypeLayout>(
+      std::string_view name, const std::vector<ImportedTypeArg>& arguments)>;
 
   LayoutProbe(StringInterner& interner, TypeTable& types, std::string key_prefix = {},
-              ImportResolver import_resolver = {})
+              ImportResolver import_resolver = {},
+              ImportGenericResolver import_generic_resolver = {})
       : interner_(interner),
         types_(types),
         key_prefix_(std::move(key_prefix)),
-        import_resolver_(std::move(import_resolver)) {}
+        import_resolver_(std::move(import_resolver)),
+        import_generic_resolver_(std::move(import_generic_resolver)) {}
 
   void run(const ast::Program& program) {
     unit_public_ = program.unit_visibility == ast::Visibility::Public;
@@ -80,7 +92,12 @@ class LayoutProbe {
       }
       const std::string name(interner_.view(declaration->name));
       const auto inserted = generic_templates_.emplace(name, declaration);
-      if (!inserted.second) inserted.first->second = nullptr;  // ambiguous template name
+      if (!inserted.second) {
+        inserted.first->second = nullptr;  // ambiguous template name
+        exported_templates_.erase(name);
+      } else if (exports(declaration->visibility)) {
+        exported_templates_.emplace(name, declaration);
+      }
     }
 
     struct Work {
@@ -134,18 +151,41 @@ class LayoutProbe {
     }
     const TypeId id = types_.opaque_type(key_prefix_ + "$imp$" + imported->qualified_name,
                                          imported->qualified_name, imported->bits,
-                                         imported->align);
+                                         imported->align, imported->is_class);
     imported_ids_.emplace(imported->qualified_name, id);
     return id;
   }
 
   // Layout of a public type declared by this unit, for another unit's import resolver.
-  [[nodiscard]] std::optional<DirectiveTypeLayout> exported_layout(
+  [[nodiscard]] std::optional<ImportedTypeLayout> exported_layout(
       std::string_view name) const {
     const auto found = exported_.find(std::string(name));
     if (found == exported_.end()) return std::nullopt;
     const TypeInfo& info = types_.info(found->second);
-    return DirectiveTypeLayout{info.bits, info.align};
+    return ImportedTypeLayout{std::string(name), info.bits, info.align,
+                              types_.kind(found->second) == TypeKind::Class};
+  }
+
+  // Layout of a public generic instance, with arguments reduced to layout facts. The template
+  // is instantiated in this unit's own table with opaque argument stand-ins.
+  [[nodiscard]] std::optional<ImportedTypeLayout> exported_generic_layout(
+      std::string_view name, const std::vector<ImportedTypeArg>& arguments) {
+    if (exported_templates_.find(std::string(name)) == exported_templates_.end()) {
+      return std::nullopt;
+    }
+    std::vector<TypeId> ids;
+    ids.reserve(arguments.size());
+    for (const ImportedTypeArg& argument : arguments) {
+      std::string key = key_prefix_ + "$arg$" + std::to_string(argument.bits) + ":" +
+                        std::to_string(argument.align) + (argument.is_class ? ":c" : ":s");
+      ids.push_back(types_.opaque_type(key, "<argument>", argument.bits, argument.align,
+                                       argument.is_class));
+    }
+    const auto instance = instantiate(name, ids);
+    if (!instance.has_value()) return std::nullopt;
+    const TypeInfo& info = types_.info(*instance);
+    return ImportedTypeLayout{std::string(name), info.bits, info.align,
+                              types_.kind(*instance) == TypeKind::Class};
   }
 
   // Resolves a directive type reference: named or generic base, qualifiers, and declarators.
@@ -161,7 +201,7 @@ class LayoutProbe {
         if (!id.has_value()) return std::nullopt;
         arguments.push_back(*id);
       }
-      base = instantiate(type.name, arguments);
+      base = resolve_generic(type.name, arguments);
     }
     if (!base.has_value()) return std::nullopt;
     if (type.is_dynamic) return std::nullopt;
@@ -184,6 +224,33 @@ class LayoutProbe {
         case DirectiveTypeOpKind::DynamicArray: id = types_.dynamic_array_of(id); break;
       }
     }
+    return id;
+  }
+
+  // Instantiates a local template, or asks the import resolver for an imported template's
+  // layout and represents the instance as an opaque type in this table.
+  [[nodiscard]] std::optional<TypeId> resolve_generic(
+      std::string_view name, const std::vector<TypeId>& arguments) {
+    if (generic_templates_.find(std::string(name)) != generic_templates_.end()) {
+      return instantiate(name, arguments);
+    }
+    if (!import_generic_resolver_) return std::nullopt;
+    std::vector<ImportedTypeArg> layouts;
+    layouts.reserve(arguments.size());
+    for (const TypeId argument : arguments) {
+      const TypeInfo& info = types_.info(argument);
+      layouts.push_back({info.bits, info.align, types_.kind(argument) == TypeKind::Class});
+    }
+    const auto imported = import_generic_resolver_(name, layouts);
+    if (!imported.has_value()) return std::nullopt;
+    if (const auto cached = imported_ids_.find(imported->qualified_name);
+        cached != imported_ids_.end()) {
+      return cached->second;
+    }
+    const TypeId id = types_.opaque_type(key_prefix_ + "$imp$" + imported->qualified_name,
+                                         imported->qualified_name, imported->bits,
+                                         imported->align, imported->is_class);
+    imported_ids_.emplace(imported->qualified_name, id);
     return id;
   }
 
@@ -283,7 +350,7 @@ class LayoutProbe {
           if (!id.has_value()) return std::nullopt;
           arguments.push_back(*id);
         }
-        base = instantiate(interner_.view(generic.name), arguments);
+        base = resolve_generic(interner_.view(generic.name), arguments);
         break;
       }
       case ast::NodeKind::PointerType: {
@@ -392,10 +459,12 @@ class LayoutProbe {
   TypeTable& types_;
   std::string key_prefix_;
   ImportResolver import_resolver_;
+  ImportGenericResolver import_generic_resolver_;
   std::unordered_map<std::string, TypeId> named_;
   std::unordered_map<std::string, TypeId> exported_;
   std::unordered_map<std::string, TypeId> imported_ids_;
   std::unordered_map<std::string, const ast::StructDecl*> generic_templates_;
+  std::unordered_map<std::string, const ast::StructDecl*> exported_templates_;
   std::unordered_map<std::string, TypeId> instances_;
   std::unordered_map<std::string, TypeId> bindings_;
   std::size_t instance_depth_ = 0;
@@ -414,31 +483,78 @@ std::optional<DirectiveTypeLayout> resolve_from_probe(LayoutProbe& probe, TypeTa
   return DirectiveTypeLayout{info.bits, info.align};
 }
 
-// Internal to this translation unit: resolves a name against a unit's direct imports. An
-// unqualified name must be exported by exactly one direct import; a dotted name selects the
-// named unit and must be one of the direct imports.
+// Internal to this translation unit: the units a name may resolve through, given the current
+// unit's direct imports. A dotted name selects one direct import; an unqualified name considers
+// every direct import (the caller rejects ambiguity).
+struct ImportCandidate {
+  LayoutProbe* probe = nullptr;
+  std::string unit_name;
+};
+struct ImportCandidates {
+  std::string type_name;
+  std::vector<ImportCandidate> probes;
+};
+
+ImportCandidates import_candidates(
+    const std::unordered_map<std::string, std::unique_ptr<LayoutProbe>>& units,
+    const std::vector<std::string>& uses, std::string_view name) {
+  ImportCandidates result;
+  result.type_name = std::string(name);
+  if (const std::size_t dot = result.type_name.rfind('.'); dot != std::string::npos) {
+    const std::string unit_name = result.type_name.substr(0, dot);
+    result.type_name = result.type_name.substr(dot + 1);
+    if (std::find(uses.begin(), uses.end(), unit_name) == uses.end()) return result;
+    const auto found = units.find(unit_name);
+    if (found != units.end()) result.probes.push_back({found->second.get(), unit_name});
+    return result;
+  }
+  for (const std::string& use : uses) {
+    const auto found = units.find(use);
+    if (found != units.end()) result.probes.push_back({found->second.get(), use});
+  }
+  return result;
+}
+
+// Internal to this translation unit: resolves a non-generic name against a unit's direct
+// imports. An unqualified name must be exported by exactly one direct import.
 std::optional<ImportedTypeLayout> resolve_imported_layout(
     const std::unordered_map<std::string, std::unique_ptr<LayoutProbe>>& units,
     const std::vector<std::string>& uses, std::string_view name) {
-  std::string type_name(name);
-  if (const std::size_t dot = type_name.rfind('.'); dot != std::string::npos) {
-    const std::string unit_name = type_name.substr(0, dot);
-    type_name = type_name.substr(dot + 1);
-    if (std::find(uses.begin(), uses.end(), unit_name) == uses.end()) return std::nullopt;
-    const auto found = units.find(unit_name);
-    if (found == units.end()) return std::nullopt;
-    const auto layout = found->second->exported_layout(type_name);
-    if (!layout.has_value()) return std::nullopt;
-    return ImportedTypeLayout{unit_name + "." + type_name, layout->bits, layout->align};
-  }
+  const ImportCandidates candidates = import_candidates(units, uses, name);
   std::optional<ImportedTypeLayout> result;
-  for (const std::string& use : uses) {
-    const auto found = units.find(use);
-    if (found == units.end()) continue;
-    const auto layout = found->second->exported_layout(type_name);
+  for (const ImportCandidate& candidate : candidates.probes) {
+    const auto layout = candidate.probe->exported_layout(candidates.type_name);
     if (!layout.has_value()) continue;
     if (result.has_value()) return std::nullopt;  // ambiguous unqualified name
-    result = ImportedTypeLayout{use + "." + type_name, layout->bits, layout->align};
+    result = ImportedTypeLayout{candidate.unit_name + "." + candidates.type_name,
+                                layout->bits, layout->align, layout->is_class};
+  }
+  return result;
+}
+
+// Internal to this translation unit: resolves a generic instance against a unit's direct
+// imports, instantiating in the exporting unit with layout-only argument stand-ins.
+std::optional<ImportedTypeLayout> resolve_imported_generic(
+    const std::unordered_map<std::string, std::unique_ptr<LayoutProbe>>& units,
+    const std::vector<std::string>& uses, std::string_view name,
+    const std::vector<ImportedTypeArg>& arguments) {
+  const ImportCandidates candidates = import_candidates(units, uses, name);
+  std::optional<ImportedTypeLayout> result;
+  for (const ImportCandidate& candidate : candidates.probes) {
+    const auto layout =
+        candidate.probe->exported_generic_layout(candidates.type_name, arguments);
+    if (!layout.has_value()) continue;
+    if (result.has_value()) return std::nullopt;  // ambiguous unqualified name
+    std::string qualified =
+        candidate.unit_name + "." + candidates.type_name + "<";
+    for (std::size_t i = 0; i < arguments.size(); ++i) {
+      if (i > 0) qualified += ",";
+      qualified += std::to_string(arguments[i].bits) + "/" +
+                   std::to_string(arguments[i].align) + (arguments[i].is_class ? "c" : "s");
+    }
+    qualified += ">";
+    result = ImportedTypeLayout{std::move(qualified), layout->bits, layout->align,
+                                layout->is_class};
   }
   return result;
 }
@@ -511,24 +627,34 @@ std::optional<DirectiveTypeLayout> DirectiveLayoutResolver::resolve(
         std::vector<std::string> uses = program->uses;
         if (unit.name != prelude) uses.push_back(prelude);
         auto* units_map = &cached->units;
-        auto import_resolver = [units_map, uses = std::move(uses)](std::string_view name) {
+        auto import_resolver = [units_map, uses](std::string_view name) {
           return resolve_imported_layout(*units_map, uses, name);
+        };
+        auto import_generic = [units_map, uses](
+                                  std::string_view name,
+                                  const std::vector<ImportedTypeArg>& arguments) {
+          return resolve_imported_generic(*units_map, uses, name, arguments);
         };
         auto probe = std::make_unique<LayoutProbe>(
             impl.interner, cached->types, "$u$" + unit.name + ".",
-            std::move(import_resolver));
+            std::move(import_resolver), std::move(import_generic));
         probe->run(*program);
         cached->units.emplace(unit.name, std::move(probe));
       }
       std::vector<std::string> current_uses = cached->program.uses;
       if (cached->program.unit_name != prelude) current_uses.push_back(prelude);
       auto* units_map = &cached->units;
-      auto import_resolver = [units_map, uses = std::move(current_uses)](
-                                 std::string_view name) {
-        return resolve_imported_layout(*units_map, uses, name);
+      auto import_resolver = [units_map, current_uses](std::string_view name) {
+        return resolve_imported_layout(*units_map, current_uses, name);
       };
-      cached->current = std::make_unique<LayoutProbe>(impl.interner, cached->types, "",
-                                                      std::move(import_resolver));
+      auto import_generic = [units_map, current_uses](
+                                std::string_view name,
+                                const std::vector<ImportedTypeArg>& arguments) {
+        return resolve_imported_generic(*units_map, current_uses, name, arguments);
+      };
+      cached->current = std::make_unique<LayoutProbe>(
+          impl.interner, cached->types, "", std::move(import_resolver),
+          std::move(import_generic));
       cached->current->run(cached->program);
     }
     impl.cache = std::move(cached);

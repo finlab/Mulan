@@ -5062,3 +5062,20 @@ Support `use`-imported public types in directive `sizeof`/`alignof`.
 - No generated-code change; directive-time layout only. Imported generic instantiations remain
   unsupported: a qualified `dep.Box<int>` query is not routed across units, though an imported
   probe can instantiate its own generics internally.
+
+#### build 729 — 2026-12-08
+
+Instantiate imported generic templates in directive `sizeof`/`alignof`.
+
+- The export table now includes public generic templates. A qualified or unqualified imported
+  generic instance is instantiated in the exporting unit's own probe with type arguments
+  reduced to their layout facts (bits, alignment, class-ness) and represented as an opaque
+  stand-in in the querying unit.
+- Local aggregates may contain imported generic instances; nested instances with imported
+  arguments (for example `Box<P>` where `P` is imported) work through the same layout
+  descriptors.
+- Extended `if_sizeof_imported` with `lib.types.Box<int>`, unqualified `Box<long>`,
+  `lib.types.Box<P>`, and a local struct containing `Box<int>`, all differential against the
+  HIR layout. 567/567 unit, 714/714 regression, 310/310 CTest.
+- No generated-code change (directive-time layout only). Generic value parameters, constraints,
+  and alias templates remain unsupported at directive time.

@@ -49,17 +49,60 @@ struct Wrap { P p; int z; }
     const int F = 0;
 }
 
+#if sizeof(lib.types.Box<int>) == 4 {
+    const int G = 1;
+}
+#else {
+    const int G = 0;
+}
+
+#if sizeof(Box<long>) == 8 {
+    const int H = 1;
+}
+#else {
+    const int H = 0;
+}
+
+#if sizeof(lib.types.Box<P>) == 16 {
+    const int I = 1;
+}
+#else {
+    const int I = 0;
+}
+
+struct GBox { Box<int> b; }
+
+#if sizeof(GBox) == 4 {
+    const int J = 1;
+}
+#else {
+    const int J = 0;
+}
+
 int main() {
-    if A != 1 or B != 1 or C != 1 or D != 1 or E != 1 or F != 1 {
+    if A != 1 or B != 1 or C != 1 or D != 1 or E != 1 or F != 1 or G != 1 or H != 1
+        or I != 1 or J != 1 {
         return 1;
     }
     lib.types.P p = {};
     Wrap w = {};
+    lib.types.Box<int> b = {};
+    lib.types.Box<lib.types.P> bp = {};
+    GBox gb = {};
     if sizeof(p) as int != 16 {
         return 2;
     }
     if sizeof(w) as int != 24 {
         return 3;
+    }
+    if sizeof(b) as int != 4 {
+        return 4;
+    }
+    if sizeof(bp) as int != 16 {
+        return 5;
+    }
+    if sizeof(gb) as int != 4 {
+        return 6;
     }
     // SAFETY: the test writes to stdout only.
     unsafe { printf(c"imported sizeof ok\n"); }

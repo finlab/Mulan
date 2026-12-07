@@ -391,12 +391,12 @@ TypeId TypeTable::union_type(std::string key, std::string display_name,
 }
 
 TypeId TypeTable::opaque_type(std::string key, std::string display_name, std::uint64_t bits,
-                              std::uint32_t align) const {
+                              std::uint32_t align, bool is_class) const {
   if (const auto found = named_types_.find(key); found != named_types_.end()) {
     return found->second;
   }
   TypeInfo info;
-  info.kind = TypeKind::Struct;
+  info.kind = is_class ? TypeKind::Class : TypeKind::Struct;
   info.bits = bits;
   info.align = align == 0 ? 1 : align;
   info.name = std::move(display_name);
