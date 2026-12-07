@@ -72,6 +72,15 @@ class Loader {
       result.entry_index = *index;
       result.ok = true;
     }
+    // Resolve the implicit prelude from the entry unit's point of view, matching the edge
+    // the loader adds while parsing the entry.
+    if (const auto prelude_path = resolve_use("std.string", entry_dir_);
+        prelude_path.has_value()) {
+      if (const auto found = done_.find(canonical_key(*prelude_path));
+          found != done_.end()) {
+        result.prelude_index = found->second;
+      }
+    }
     return result;
   }
 

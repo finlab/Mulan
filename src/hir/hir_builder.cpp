@@ -24,6 +24,7 @@
 #include "base/integer_ops.hpp"
 #include "base/parse.hpp"
 #include "base/string_interner.hpp"
+#include "hir/hir_references.hpp"
 #include "load/unit_loader.hpp"
 
 namespace muc {
@@ -548,7 +549,8 @@ HirBuilder::HirBuilder(const ast::Program& program, const SourceManager& sources
 HirBuilder::HirBuilder(std::vector<const ast::Program*> programs,
                        std::vector<std::vector<std::size_t>> uses, const SourceManager& sources,
                        StringInterner& interner, TypeTable& types, DiagnosticSink& diag,
-                       bool single_threaded, std::uint32_t max_nesting)
+                       bool single_threaded, std::uint32_t max_nesting,
+                       std::optional<std::uint32_t> lazy_bodies_unit)
     : max_nesting_(max_nesting == 0 ? 1 : max_nesting),
       programs_(std::move(programs)),
       uses_(std::move(uses)),
@@ -556,7 +558,8 @@ HirBuilder::HirBuilder(std::vector<const ast::Program*> programs,
       sources_(sources),
       interner_(interner),
       types_(types),
-      diag_(diag) {
+      diag_(diag),
+      lazy_bodies_unit_(lazy_bodies_unit) {
   uses_.resize(programs_.size());
   for (std::size_t i = 0; i < programs_.size(); ++i) {
     if (!programs_[i]->unit_name.empty()) {
@@ -589,7 +592,7 @@ hir::HirUnit HirBuilder::build() {
   synthesize_default_constructors();
   validate_manual_lifecycle();
   check_conformance();
-  for (std::size_t i = 0; i < bodies_.size(); ++i) build_function_body(bodies_[i]);
+  build_bodies();
   validate_generic_manual_lifecycle();
   resolve_param_escapes();
   for (const auto& [type, dtor] : dtor_ids_) {
@@ -5634,6 +5637,70 @@ void HirBuilder::synthesize_default_constructors() {
     if (missing_const) continue;
     if (types_.is_struct(type) && !has_default) continue;
     (void)ensure_default_constructor(type, declaration->span);
+  }
+}
+
+void HirBuilder::build_bodies() {
+  // Hooks, destructors, and conformance slots are reached through HirUnit tables during MIR
+  // lowering, not through HIR expression references, so a body scan cannot discover them.
+  // They stay eager; the prelude defines none today.
+  std::unordered_set<std::uint32_t> forced_eager;
+  if (lazy_bodies_unit_.has_value()) {
+    for (const auto& entry : dtor_ids_) forced_eager.insert(entry.second.value());
+    for (const auto& entry : copy_ctor_ids_) forced_eager.insert(entry.second.value());
+    for (const auto& entry : move_ctor_ids_) forced_eager.insert(entry.second.value());
+    for (const auto& entry : copy_assign_ids_) forced_eager.insert(entry.second.value());
+    for (const auto& entry : move_assign_ids_) forced_eager.insert(entry.second.value());
+    for (const hir::HirUnit::Conformance& conformance : unit_.conformances) {
+      for (FuncId id : conformance.methods) forced_eager.insert(id.value());
+    }
+  }
+  const auto is_lazy = [&](const BodyEntry& entry) {
+    return lazy_bodies_unit_.has_value() && entry.unit == *lazy_bodies_unit_ &&
+           !forced_eager.contains(entry.id.value()) &&
+           !unit_.function(entry.id).is_export;
+  };
+
+  std::unordered_set<std::uint32_t> built;
+  std::unordered_set<std::uint32_t> referenced;
+  std::unordered_set<std::uint32_t> scanned;
+  const auto scan_function = [&](FuncId id) {
+    if (!id.valid()) return;
+    const hir::HirFunction& function = unit_.function(id);
+    if (!function.body.valid()) return;
+    if (!scanned.insert(id.value()).second) return;
+    collect_function_references(unit_, function, referenced);
+  };
+  // Bodies are appended while building (generic instantiations), so the entry is copied
+  // before `build_function_body` can reallocate `bodies_`.
+  const auto build_and_scan = [&](const BodyEntry& entry) {
+    build_function_body(entry);
+    built.insert(entry.id.value());
+    scan_function(entry.id);
+  };
+
+  for (std::size_t i = 0; i < bodies_.size(); ++i) {
+    const BodyEntry entry = bodies_[i];
+    if (!is_lazy(entry)) build_and_scan(entry);
+  }
+  // Synthesized bodies (default constructors) are built inline and never queued.
+  for (std::size_t i = 0; i < unit_.function_count(); ++i) {
+    scan_function(FuncId{static_cast<std::uint32_t>(i)});
+  }
+  // Build lazy bodies to a fixpoint: one lazy body may reference another.
+  bool progress = true;
+  while (progress) {
+    progress = false;
+    for (std::size_t i = 0; i < bodies_.size(); ++i) {
+      const BodyEntry entry = bodies_[i];
+      if (!is_lazy(entry) || built.contains(entry.id.value())) continue;
+      if (!referenced.contains(entry.id.value())) continue;
+      build_and_scan(entry);
+      progress = true;
+    }
+    for (std::size_t i = 0; i < unit_.function_count(); ++i) {
+      scan_function(FuncId{static_cast<std::uint32_t>(i)});
+    }
   }
 }
 

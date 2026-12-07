@@ -233,8 +233,15 @@ struct FrontEnd {
       uses.push_back(unit.used_units);
     }
 
+    // The implicit prelude is compiled on demand: a program pays only for the `std.string`
+    // bodies it reaches. Compiling the prelude itself keeps every body eager.
+    std::optional<std::uint32_t> lazy_bodies_unit;
+    if (loaded.prelude_index.has_value() && *loaded.prelude_index != loaded.entry_index) {
+      lazy_bodies_unit = static_cast<std::uint32_t>(*loaded.prelude_index);
+    }
+
     muc::HirBuilder builder(programs, uses, sources, interner, types, diag,
-                            build.single_thread, max_nesting);
+                            build.single_thread, max_nesting, lazy_bodies_unit);
     builder.set_comptime_environment(target, build, defines);
     hir_unit = builder.build();
     if (report_user_errors()) return false;

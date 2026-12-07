@@ -4901,3 +4901,27 @@ Emit DWARF debug information for `-g`.
   unit, 705/705 regression, 309/309 CTest.
 - Remaining debug-info gaps: no variable/parameter/type DIE emission (line tables only);
   `debug_assert`/`sanitizers` are still unimplemented.
+
+#### build 722 — 2026-12-07
+
+Build implicit prelude bodies on demand.
+
+- `LoadedUnits` reports the unit resolved as the implicit `std.string` prelude; `HirBuilder`
+  takes an optional lazy unit. Bodies of every other unit stay eager, while a prelude body
+  is built only when a built body references it. Compiling the prelude itself keeps all
+  bodies eager.
+- New `hir_references` pass reports the function ids referenced by a built HIR body: direct
+  calls, function values, constructors, delegate code words, string-literal factories,
+  `new` leaf constructors, and dynamic-interface method tables. `build_bodies` builds the
+  eager set, then the lazy set to a fixpoint.
+- Lifecycle hooks, destructors, and interface conformance slots stay eager because MIR
+  lowering reaches them through `HirUnit` tables rather than HIR expression references.
+- New unit tests cover direct-only and transitive lazy bodies; cli_check_prelude keeps the
+  prelude compiling eagerly when it is the entry unit (528/528 unit, 705/705 regression,
+  310/310 CTest).
+- Evidence (baseline commit `9e09c3d9` / build 721, host x86_64 Windows, LLVM 23.1.5,
+  mingw GCC 16.1.0; paired alternating runs, medians): hello world build 237.2 ms ->
+  99.3 ms in the default profile and 284.7 ms -> 107.4 ms in `--release`; linked release
+  `text` 21,088 -> 6,960 bytes. `string_api.mu` 384.0 ms -> 354.6 ms (default) and
+  797.3 ms -> 760.4 ms (release), release `text` 82,080 -> 78,112 bytes. Full CTest wall
+  time 176.7 s -> 94.0 s (single run per version).

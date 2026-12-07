@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -35,6 +36,10 @@ struct LoadedUnits {
   std::vector<UnitSource> units;  // dependencies first, entry last
   std::size_t entry_index = 0;
   std::size_t entry_token_count = 0;
+  // The unit resolved as the implicit `std.string` prelude, when it loaded. Equal to
+  // `entry_index` when the entry itself is the prelude; consumers use it to build prelude
+  // bodies lazily.
+  std::optional<std::size_t> prelude_index;
   bool ok = false;
 };
 

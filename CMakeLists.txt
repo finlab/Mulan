@@ -76,6 +76,7 @@ add_library(muc_core STATIC
   src/hir/hir.cpp
   src/hir/hir_builder.cpp
   src/hir/hir_printer.cpp
+  src/hir/hir_references.cpp
   src/hir/hir_verify.cpp
   src/mir/mir_lower.cpp
   src/mir/mir_printer.cpp
@@ -193,6 +194,12 @@ if(MUC_BUILD_TESTS)
   set(MUC_MINIMAL "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/fixtures/minimal.mu")
   add_test(NAME cli_check_minimal COMMAND muc --check "${MUC_MINIMAL}")
   set_tests_properties(cli_check_minimal PROPERTIES
+    PASS_REGULAR_EXPRESSION "ok: .* functions")
+
+  # The prelude compile eagerly when it is the entry unit; keep every prelude body checked.
+  set(MUC_PRELUDE "${CMAKE_CURRENT_SOURCE_DIR}/libs/std/string.mu")
+  add_test(NAME cli_check_prelude COMMAND muc --check "${MUC_PRELUDE}")
+  set_tests_properties(cli_check_prelude PROPERTIES
     PASS_REGULAR_EXPRESSION "ok: .* functions")
 
   set(MUC_WARNING "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/fixtures/warning_directive.mu")

@@ -36,10 +36,13 @@ class HirBuilder {
   HirBuilder(const ast::Program& program, const SourceManager& sources, StringInterner& interner,
              TypeTable& types, DiagnosticSink& diag, std::uint32_t max_nesting = 256);
   // Multi-unit form. `uses[i]` lists the unit indices that unit i directly uses.
+  // `lazy_bodies_unit` selects a library unit (the implicit prelude) whose bodies are built
+  // only when a built body references them; nullopt builds every body eagerly.
   HirBuilder(std::vector<const ast::Program*> programs,
              std::vector<std::vector<std::size_t>> uses, const SourceManager& sources,
              StringInterner& interner, TypeTable& types, DiagnosticSink& diag,
-             bool single_threaded = false, std::uint32_t max_nesting = 256);
+             bool single_threaded = false, std::uint32_t max_nesting = 256,
+             std::optional<std::uint32_t> lazy_bodies_unit = std::nullopt);
 
   // Always returns a unit; user errors are reported to the sink. Pass functions are declared
   // first so bodies may call functions declared later in the file.
@@ -116,6 +119,8 @@ class HirBuilder {
   void check_conformance();
   void declare_functions();
   void synthesize_default_constructors();
+  // Builds bodies: every non-lazy body, then the lazy bodies reachable from them.
+  void build_bodies();
   void build_function_body(const BodyEntry& entry);
 
   [[nodiscard]] HirStmtId build_block(const ast::BlockStmt& block);
@@ -826,6 +831,8 @@ class HirBuilder {
   // A unit is reachable by name only through a direct `use` edge (or from itself).
   [[nodiscard]] bool unit_imported(std::uint32_t unit) const;
   std::vector<BodyEntry> bodies_;
+  // The library unit whose bodies are built on demand; the implicit `std.string` prelude.
+  std::optional<std::uint32_t> lazy_bodies_unit_;
   // Bodies of methods synthesized from generic extensions (`extend Option<T>`); they are
   // checked only when the method is actually resolved by a call.
   std::unordered_map<std::uint32_t, BodyEntry> lazy_extension_bodies_;

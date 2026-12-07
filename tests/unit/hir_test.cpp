@@ -86,7 +86,8 @@ struct MultiLowered {
   muc::ast::Program second;
   muc::hir::HirUnit unit;
 
-  MultiLowered(std::string first_text, std::string second_text, bool use_first_in_second)
+  MultiLowered(std::string first_text, std::string second_text, bool use_first_in_second,
+               std::optional<std::uint32_t> lazy_bodies_unit = std::nullopt)
       : target(muc::host_target()), types(target) {
     first = parse("a.mu", std::move(first_text));
     second = parse("b.mu", std::move(second_text));
@@ -95,7 +96,8 @@ struct MultiLowered {
     uses.push_back({});
     uses.push_back(use_first_in_second ? std::vector<std::size_t>{0}
                                        : std::vector<std::size_t>{});
-    muc::HirBuilder builder(programs, uses, sources, interner, types, diag);
+    muc::HirBuilder builder(programs, uses, sources, interner, types, diag, false, 256,
+                            lazy_bodies_unit);
     unit = builder.build();
   }
 
@@ -118,6 +120,16 @@ struct MultiLowered {
     return parser.parse_program();
   }
 };
+
+const muc::hir::HirFunction* find_function(const MultiLowered& lowered,
+                                           std::string_view name) {
+  for (std::size_t i = 0; i < lowered.unit.function_count(); ++i) {
+    const muc::hir::HirFunction& function =
+        lowered.unit.function(muc::FuncId{static_cast<std::uint32_t>(i)});
+    if (lowered.interner.view(function.name) == name) return &function;
+  }
+  return nullptr;
+}
 
 }  // namespace
 
@@ -629,6 +641,41 @@ MU_TEST(hir, enforces_cross_unit_duplicate_rules) {
   MultiLowered hidden("private struct Hidden { int x; }\n",
                       "int main() { Hidden h = {1}; return 0; }\n", true);
   CHECK(hidden.reports(muc::DiagId::SemaUnknownType));
+}
+
+MU_TEST(hir, builds_lazy_unit_bodies_only_when_referenced) {
+  MultiLowered lowered("int used() { return 1; }\n"
+                       "int unused() { return 2; }\n",
+                       "int main() { return used(); }\n", true, std::uint32_t{0});
+  CHECK(!lowered.diag.has_errors());
+  CHECK(!lowered.verify().has_value());
+  const muc::hir::HirFunction* used = find_function(lowered, "used");
+  const muc::hir::HirFunction* unused = find_function(lowered, "unused");
+  const muc::hir::HirFunction* main = find_function(lowered, "main");
+  CHECK(used != nullptr);
+  CHECK(unused != nullptr);
+  CHECK(main != nullptr);
+  if (used != nullptr) CHECK(used->body.valid());
+  if (unused != nullptr) CHECK(!unused->body.valid());
+  if (main != nullptr) CHECK(main->body.valid());
+}
+
+MU_TEST(hir, builds_lazy_bodies_to_a_fixpoint) {
+  MultiLowered lowered("int inner() { return 3; }\n"
+                       "int outer() { return inner(); }\n"
+                       "int never() { return 4; }\n",
+                       "int main() { return outer(); }\n", true, std::uint32_t{0});
+  CHECK(!lowered.diag.has_errors());
+  CHECK(!lowered.verify().has_value());
+  const muc::hir::HirFunction* inner = find_function(lowered, "inner");
+  const muc::hir::HirFunction* outer = find_function(lowered, "outer");
+  const muc::hir::HirFunction* never = find_function(lowered, "never");
+  CHECK(inner != nullptr);
+  CHECK(outer != nullptr);
+  CHECK(never != nullptr);
+  if (inner != nullptr) CHECK(inner->body.valid());
+  if (outer != nullptr) CHECK(outer->body.valid());
+  if (never != nullptr) CHECK(!never->body.valid());
 }
 
 MU_TEST(hir, lowers_unions) {
