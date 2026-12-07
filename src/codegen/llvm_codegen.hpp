@@ -34,6 +34,7 @@ struct CodegenResult {
                                          const TargetInfo& target, const StringInterner& interner,
                                          const SourceManager& sources,
                                          const std::filesystem::path& object_path,
-                                         OptLevel opt = OptLevel::O0);
+                                         OptLevel opt = OptLevel::O0,
+                                         bool debug_info = false);
 
 }  // namespace muc

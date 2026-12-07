@@ -15,13 +15,17 @@
 #include <optional>
 #include <string>
 #include <type_traits>
+#include <unordered_map>
 #include <utility>
 #include <variant>
 #include <vector>
 
 #include <llvm/Analysis/CGSCCPassManager.h>
 #include <llvm/Analysis/LoopAnalysisManager.h>
+#include <llvm/BinaryFormat/Dwarf.h>
 #include <llvm/Config/llvm-config.h>
+#include <llvm/IR/DIBuilder.h>
+#include <llvm/IR/DebugInfoMetadata.h>
 #include <llvm/IR/BasicBlock.h>
 #include <llvm/IR/Constants.h>
 #include <llvm/IR/DerivedTypes.h>
@@ -52,7 +56,8 @@ namespace {
 class Generator {
  public:
   Generator(const mir::MirUnit& unit, const TypeTable& types, const TargetInfo& target,
-            const StringInterner& interner, const SourceManager& sources, OptLevel opt)
+            const StringInterner& interner, const SourceManager& sources, OptLevel opt,
+            bool debug_info)
       : unit_(unit),
         types_(types),
         target_(target),
@@ -60,7 +65,64 @@ class Generator {
         sources_(sources),
         context_(),
         module_(std::make_unique<llvm::Module>("mulan", context_)),
-        opt_(opt) {}
+        opt_(opt),
+        debug_info_(debug_info) {}
+
+  llvm::DIFile* debug_file(Span span) {
+    if (!span.valid() || span.file.value() >= sources_.file_count()) return nullptr;
+    auto [it, inserted] = di_files_.try_emplace(span.file.value(), nullptr);
+    if (inserted) {
+      const std::filesystem::path path(sources_.file(span.file).path);
+      it->second = di_builder_->createFile(path.filename().string(),
+                                           path.parent_path().string());
+    }
+    return it->second;
+  }
+
+  void create_debug_info() {
+    if (!debug_info_) return;
+    di_builder_ = std::make_unique<llvm::DIBuilder>(*module_);
+    module_->addModuleFlag(llvm::Module::Warning, "Debug Info Version",
+                           llvm::DEBUG_METADATA_VERSION);
+    module_->addModuleFlag(llvm::Module::Warning, "Dwarf Version", 5);
+    Span file_span;
+    for (const mir::MirFunction& function : unit_.functions) {
+      if (function.span.valid()) {
+        file_span = function.span;
+        break;
+      }
+    }
+    if (!file_span.valid()) return;
+    llvm::DIFile* file = debug_file(file_span);
+    if (file == nullptr) return;
+    di_compile_unit_ = di_builder_->createCompileUnit(
+        llvm::DISourceLanguageName(llvm::dwarf::DW_LANG_C_plus_plus), file, "muc",
+        opt_ != OptLevel::O0, "", 0);
+  }
+
+  void attach_debug_subprogram(const mir::MirFunction& function,
+                               llvm::Function* llvm_function) {
+    if (di_builder_ == nullptr || !function.entry.valid()) return;
+    llvm::DIFile* file = debug_file(function.span);
+    if (file == nullptr) return;
+    const std::string_view name = interner_.view(function.name);
+    const LineColumn position = sources_.line_column(function.span);
+    llvm::DISubroutineType* signature = di_builder_->createSubroutineType(
+        di_builder_->getOrCreateTypeArray(llvm::ArrayRef<llvm::Metadata*>()));
+    llvm::DISubprogram* subprogram = di_builder_->createFunction(
+        file, llvm::StringRef(name.data(), name.size()), "", file, position.line,
+        signature, position.line, llvm::DINode::FlagZero,
+        llvm::DISubprogram::SPFlagDefinition);
+    llvm_function->setSubprogram(subprogram);
+    di_subprograms_[function.id.value()] = subprogram;
+  }
+
+  void set_debug_location(llvm::IRBuilder<>& builder, Span span) {
+    if (current_di_subprogram_ == nullptr || !span.valid()) return;
+    const LineColumn position = sources_.line_column(span);
+    builder.SetCurrentDebugLocation(llvm::DILocation::get(
+        context_, position.line, position.column, current_di_subprogram_));
+  }
 
   bool build() {
     initialize_targets();
@@ -94,10 +156,12 @@ class Generator {
       extern_global(global.name, global.type);
     }
 
+    create_debug_info();
     for (const mir::MirFunction& function : unit_.functions) build_function_declaration(function);
     for (const mir::MirFunction& function : unit_.functions) {
       if (function.entry.valid()) build_function_body(function);
     }
+    if (di_builder_ != nullptr) di_builder_->finalize();
 
     if (!verify_module()) return false;
     if (opt_ != OptLevel::O0) {
@@ -323,6 +387,7 @@ class Generator {
         ++index;
       }
     }
+    attach_debug_subprogram(function, llvm_function);
     llvm_functions_.push_back(llvm_function);
   }
 
@@ -380,6 +445,9 @@ class Generator {
     current_llvm_function_ = llvm_function;
     current_slots_ = &slots;
     current_blocks_ = &blocks;
+    const auto subprogram = di_subprograms_.find(function.id.value());
+    current_di_subprogram_ =
+        subprogram == di_subprograms_.end() ? nullptr : subprogram->second;
     for (std::size_t b = 0; b < function.blocks.size(); ++b) {
       builder.SetInsertPoint(blocks.at(b));
       const mir::BasicBlock& block = function.blocks[b];
@@ -390,6 +458,7 @@ class Generator {
     current_llvm_function_ = nullptr;
     current_slots_ = nullptr;
     current_blocks_ = nullptr;
+    current_di_subprogram_ = nullptr;
   }
 
   llvm::Value* slot(MirLocalId id) {
@@ -1906,6 +1975,7 @@ class Generator {
   }
 
   void lower_stmt(llvm::IRBuilder<>& builder, const mir::Stmt& statement) {
+    set_debug_location(builder, statement.span);
     std::visit(
         [&](const auto& data) {
           using T = std::decay_t<decltype(data)>;
@@ -2795,6 +2865,12 @@ class Generator {
 
   llvm::BasicBlock* block_at(BlockId id) { return current_blocks_->at(id.value()); }
 
+  std::unique_ptr<llvm::DIBuilder> di_builder_;
+  llvm::DICompileUnit* di_compile_unit_ = nullptr;
+  std::unordered_map<std::uint32_t, llvm::DIFile*> di_files_;
+  std::unordered_map<std::uint32_t, llvm::DISubprogram*> di_subprograms_;
+  llvm::DISubprogram* current_di_subprogram_ = nullptr;
+
   const mir::MirUnit& unit_;
   const TypeTable& types_;
   const TargetInfo& target_;
@@ -2805,6 +2881,7 @@ class Generator {
   std::unique_ptr<llvm::TargetMachine> machine_;
   std::string llvm_layout_;
   OptLevel opt_ = OptLevel::O0;
+  bool debug_info_ = false;
   std::string error_;
   std::vector<llvm::Function*> llvm_functions_;
   const mir::MirFunction* current_function_ = nullptr;
@@ -2848,9 +2925,10 @@ class Generator {
 CodegenResult codegen_llvm(const mir::MirUnit& unit, const TypeTable& types,
                            const TargetInfo& target, const StringInterner& interner,
                            const SourceManager& sources,
-                           const std::filesystem::path& object_path, OptLevel opt) {
+                           const std::filesystem::path& object_path, OptLevel opt,
+                           bool debug_info) {
   CodegenResult result;
-  Generator generator(unit, types, target, interner, sources, opt);
+  Generator generator(unit, types, target, interner, sources, opt, debug_info);
   if (!generator.build()) {
     result.error = generator.error();
     result.llvm_data_layout = generator.llvm_layout();

@@ -220,6 +220,14 @@ if(MUC_BUILD_TESTS)
   add_test(NAME cli_dump_llvm COMMAND muc --dump-llvm "${MUC_MINIMAL}")
   set_tests_properties(cli_dump_llvm PROPERTIES
     PASS_REGULAR_EXPRESSION "define i32 @main")
+  add_test(NAME cli_dump_llvm_debug COMMAND muc --dump-llvm -g "${MUC_MINIMAL}")
+  set_tests_properties(cli_dump_llvm_debug PROPERTIES
+    PASS_REGULAR_EXPRESSION "!DICompileUnit")
+  set(MUC_MINIMAL_G_EXE
+      "${CMAKE_CURRENT_BINARY_DIR}/tests/minimal_g${CMAKE_EXECUTABLE_SUFFIX}")
+  add_test(NAME cli_build_run_minimal_g
+    COMMAND muc build "${MUC_MINIMAL}" -o "${MUC_MINIMAL_G_EXE}" -g --run
+            --cc "${CMAKE_C_COMPILER}")
 
   file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/tests")
   set(MUC_TEST_EXE "${CMAKE_CURRENT_BINARY_DIR}/tests/minimal${CMAKE_EXECUTABLE_SUFFIX}")

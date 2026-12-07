@@ -4885,3 +4885,19 @@ Wire the release optimization level to LLVM's IR pipeline.
 - Remaining release gaps: `-g`/`debug_info` has no DI/DWARF emission, `debug_assertions`
   is still unused, `debug_assert` is not implemented, and `sanitizers` has no CLI/pass.
   `opt` O0/O1/O3 are reachable only through the API for now (release uses O2).
+
+#### build 721 — 2026-12-07
+
+Emit DWARF debug information for `-g`.
+
+- `codegen_llvm` takes `debug_info`; `-g` creates a `DICompileUnit`, per-file `DIFile`,
+  per-function `DISubprogram`, and a `DILocation` for each MIR statement. Module flags
+  `Debug Info Version` and `Dwarf Version` are set; `DIBuilder` is finalized before
+  verification/optimization.
+- `--dump-llvm -g` exposes the DI metadata; building with `-g` produces real
+  `.debug_line` DWARF (verified with `llvm-dwarfdump --debug-line`). `-g --release`
+  marks the compile unit optimized.
+- New CLI tests cover `--dump-llvm -g` (`!DICompileUnit`) and a `-g` build/run; 526/526
+  unit, 705/705 regression, 309/309 CTest.
+- Remaining debug-info gaps: no variable/parameter/type DIE emission (line tables only);
+  `debug_assert`/`sanitizers` are still unimplemented.
