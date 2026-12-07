@@ -2213,6 +2213,10 @@ const std::vector<HirBuilder::InterfaceSig>* HirBuilder::interface_signatures(
                                                        : types_.error_type());
     }
     for (const ast::Param& param : method.params) {
+      if (param.mode == ast::ParamMode::Move) {
+        error(param.span, DiagId::SemaUnsupported,
+              "move parameters are not supported on interface members yet");
+      }
       signature.param_names.push_back(param.name);
       signature.param_modes.push_back(param_mode(param.mode));
     }
@@ -3971,10 +3975,12 @@ void HirBuilder::declare_builtin_extension_methods(std::string_view base_name,
                           param.mode == ast::ParamMode::ConstRef ||
                           param.mode == ast::ParamMode::MoveRef;
       const TypeId local_type = by_ref ? types_.pointer_to(type) : type;
+      const hir::ParamMode stored_mode =
+          by_ref || param.mode == ast::ParamMode::Move ? param_mode(param.mode)
+                                                       : hir::ParamMode::Value;
       lowered.locals.push_back({param.name, local_type, true,
-                                param_is_const(param.mode), param.span,
-                                by_ref,
-                                by_ref ? param_mode(param.mode) : hir::ParamMode::Value});
+                                param_is_const(param.mode), param.span, by_ref,
+                                stored_mode});
       lowered.params.push_back(local);
     }
     if (lowered.is_const_method && lowered.returns_ref && !lowered.returns_const_ref) {
@@ -4843,15 +4849,22 @@ void HirBuilder::declare_functions() {
               "a static array cannot be passed by value; declare the parameter "
               "'const ref' or as a pointer");
       }
+      if ((function->is_extern || function->is_export) &&
+          param.mode == ast::ParamMode::Move) {
+        error(param.span, DiagId::SemaUnsupported,
+              "'move' parameters are not part of the C ABI");
+      }
       const LocalId local{static_cast<std::uint32_t>(lowered.locals.size())};
       const bool by_ref = param.mode == ast::ParamMode::Ref ||
                           param.mode == ast::ParamMode::ConstRef ||
                           param.mode == ast::ParamMode::MoveRef;
       const TypeId local_type = by_ref ? types_.pointer_to(type) : type;
+      const hir::ParamMode stored_mode =
+          by_ref || param.mode == ast::ParamMode::Move ? param_mode(param.mode)
+                                                       : hir::ParamMode::Value;
       lowered.locals.push_back({param.name, local_type, true,
-                                param_is_const(param.mode), param.span,
-                                by_ref, by_ref ? param_mode(param.mode)
-                                               : hir::ParamMode::Value});
+                                param_is_const(param.mode), param.span, by_ref,
+                                stored_mode});
       lowered.params.push_back(local);
     }
 
@@ -5133,8 +5146,9 @@ void HirBuilder::declare_functions() {
                              param.mode == ast::ParamMode::MoveRef);
         const TypeId local_type = by_ref ? types_.pointer_to(type) : type;
         const hir::ParamMode stored_mode =
-            by_ref ? param_mode(param.mode)
-                   : lifecycle_hook ? param_mode(param.mode) : hir::ParamMode::Value;
+            by_ref || lifecycle_hook || param.mode == ast::ParamMode::Move
+                ? param_mode(param.mode)
+                : hir::ParamMode::Value;
         lowered.locals.push_back({param.name, local_type, true,
                                   param_is_const(param.mode), param.span,
                                   by_ref, stored_mode});
@@ -6434,10 +6448,12 @@ std::optional<FuncId> HirBuilder::resolve_generic_method(
                         param.mode == ast::ParamMode::ConstRef ||
                         param.mode == ast::ParamMode::MoveRef;
     const TypeId local_type = by_ref ? types_.pointer_to(type) : type;
+    const hir::ParamMode stored_mode =
+        by_ref || param.mode == ast::ParamMode::Move ? param_mode(param.mode)
+                                                     : hir::ParamMode::Value;
     lowered.locals.push_back({param.name, local_type, true,
-                              param_is_const(param.mode), param.span,
-                              by_ref, by_ref ? param_mode(param.mode)
-                                             : hir::ParamMode::Value});
+                              param_is_const(param.mode), param.span, by_ref,
+                              stored_mode});
     lowered.params.push_back(local);
   }
   (void)validate_default_arguments(declaration->params, false, declaration->span);
@@ -7112,10 +7128,12 @@ std::optional<FuncId> HirBuilder::resolve_generic_call(
                         param.mode == ast::ParamMode::ConstRef ||
                         param.mode == ast::ParamMode::MoveRef;
     const TypeId local_type = by_ref ? types_.pointer_to(type) : type;
+    const hir::ParamMode stored_mode =
+        by_ref || param.mode == ast::ParamMode::Move ? param_mode(param.mode)
+                                                     : hir::ParamMode::Value;
     lowered.locals.push_back({param.name, local_type, true,
-                              param_is_const(param.mode), param.span,
-                              by_ref, by_ref ? param_mode(param.mode)
-                                             : hir::ParamMode::Value});
+                              param_is_const(param.mode), param.span, by_ref,
+                              stored_mode});
     lowered.params.push_back(local);
   }
   const FuncId id = unit_.add_function(std::move(apply_returns_ref(lowered)));
@@ -7806,6 +7824,10 @@ TypeId HirBuilder::instantiate_interface(const ast::InterfaceDecl* declaration,
     signature.return_type = method.return_type != nullptr ? lower_type(*method.return_type)
                                                           : types_.void_type();
     for (const ast::Param& param : method.params) {
+      if (param.mode == ast::ParamMode::Move) {
+        error(param.span, DiagId::SemaUnsupported,
+              "move parameters are not supported on interface members yet");
+      }
       signature.params.push_back(param.type != nullptr ? lower_type(*param.type)
                                                        : types_.error_type());
       signature.param_names.push_back(param.name);
@@ -8481,10 +8503,12 @@ TypeId HirBuilder::instantiate_generic_class(
                           param.mode == ast::ParamMode::ConstRef ||
                           param.mode == ast::ParamMode::MoveRef;
       const TypeId local_type = by_ref ? types_.pointer_to(type) : type;
+      const hir::ParamMode stored_mode =
+          by_ref || param.mode == ast::ParamMode::Move ? param_mode(param.mode)
+                                                       : hir::ParamMode::Value;
       lowered.locals.push_back({param.name, local_type, true,
-                                param_is_const(param.mode), param.span,
-                                by_ref, by_ref ? param_mode(param.mode)
-                                               : hir::ParamMode::Value});
+                                param_is_const(param.mode), param.span, by_ref,
+                                stored_mode});
       lowered.params.push_back(local);
     }
     const FuncId id = unit_.add_function(std::move(apply_returns_ref(lowered)));
@@ -9277,6 +9301,14 @@ HirExprId HirBuilder::build_argument(const ast::Expr& argument,
             "a static array cannot be passed by value; take a 'const ref' or a pointer");
       return make_error(span);
     }
+    if (parameter.mode == hir::ParamMode::Move) {
+      const bool explicit_move = unwrap_move_expr(&argument) != nullptr;
+      const bool temporary = !place_capable_expr(argument);
+      if (!explicit_move && !temporary) {
+        error(span, DiagId::SemaUnsupported,
+              "a 'move' parameter requires a temporary or an explicit 'move' argument");
+      }
+    }
     HirExprId value = build_expr(argument, parameter.type);
     if (types_.is_struct(parameter.type) && types_.info(parameter.type).is_nocopy &&
         std::holds_alternative<hir::HirPlaceRead>(unit_.expr(value).data) &&
@@ -9290,6 +9322,8 @@ HirExprId HirBuilder::build_argument(const ast::Expr& argument,
          types_.is_delegate(unit_.expr(value).type) ||
          types_.is_dynamic_array(unit_.expr(value).type) ||
          types_.is_weak(unit_.expr(value).type))) {
+      // A `move` parameter takes the reference directly; MIR transfers it to the callee.
+      if (parameter.mode == hir::ParamMode::Move) return value;
       const TypeId type = unit_.expr(value).type;
       const LocalId temp = add_local(interner_.intern("$move_arg"), type, false,
                                      false, span, false);
@@ -14303,6 +14337,10 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
     const TypeId type = param.type != nullptr ? lower_type(*param.type)
                                               : types_.error_type();
     if (!param.name.valid()) continue;
+    if (param.mode == ast::ParamMode::Move) {
+      error(param.span, DiagId::SemaUnsupported,
+            "move parameters are not supported on lambdas");
+    }
     const LocalId local{static_cast<std::uint32_t>(lowered.locals.size())};
     lowered.locals.push_back({param.name, type, true, false, param.span, false});
     lowered.params.push_back(local);
@@ -15177,9 +15215,9 @@ HirExprId HirBuilder::build_nonbinary_expression(const ast::Expr& expr, TypeId e
             continue;
           }
           seen[*slot] = true;
-          const TypeId expected_arg =
-              function.locals[function.params[*slot + 1].value()].type;
-          args[*slot] = build_expr(*new_expr.args[i], expected_arg);
+          const hir::HirLocal& parameter =
+              function.locals[function.params[*slot + 1].value()];
+          args[*slot] = build_argument(*new_expr.args[i], parameter, expr.span);
         }
         if (args.size() != new_expr.args.size()) {
           error(expr.span, DiagId::SemaArgumentCount,
@@ -15193,11 +15231,13 @@ HirExprId HirBuilder::build_nonbinary_expression(const ast::Expr& expr, TypeId e
                     " argument(s), got " + std::to_string(new_expr.args.size()));
         }
         for (std::size_t i = 0; i < new_expr.args.size(); ++i) {
-          const TypeId expected_arg =
-              i + 1 < function.params.size()
-                  ? function.locals[function.params[i + 1].value()].type
-                  : types_.error_type();
-          args.push_back(build_expr(*new_expr.args[i], expected_arg));
+          if (i + 1 < function.params.size()) {
+            const hir::HirLocal& parameter =
+                function.locals[function.params[i + 1].value()];
+            args.push_back(build_argument(*new_expr.args[i], parameter, expr.span));
+          } else {
+            args.push_back(build_expr(*new_expr.args[i], types_.error_type()));
+          }
         }
       }
       note_call_arguments(*ctor_id, 1, args, expr.span);
@@ -15528,8 +15568,16 @@ HirExprId HirBuilder::build_nonbinary_expression(const ast::Expr& expr, TypeId e
               function.has_value()) {
             const hir::HirFunction& lowered = unit_.function(*function);
             std::vector<TypeId> params;
+            bool has_move_param = false;
             for (LocalId param : lowered.params) {
               params.push_back(lowered.locals[param.value()].type);
+              has_move_param =
+                  has_move_param ||
+                  lowered.locals[param.value()].mode == hir::ParamMode::Move;
+            }
+            if (has_move_param) {
+              error(expr.span, DiagId::SemaUnsupported,
+                    "a function with 'move' parameters cannot be used as a value");
             }
             return finish(add(
                 types_.function_pointer_type(
@@ -16754,8 +16802,9 @@ HirExprId HirBuilder::build_nonbinary_expression(const ast::Expr& expr, TypeId e
                 continue;
               }
               seen[*slot] = true;
-              const TypeId expected_arg = function.locals[function.params[*slot + 1].value()].type;
-              args[*slot] = build_expr(*call.args[i], expected_arg);
+              const hir::HirLocal& parameter =
+                  function.locals[function.params[*slot + 1].value()];
+              args[*slot] = build_argument(*call.args[i], parameter, expr.span);
             }
             if (args.size() != call.args.size()) {
               error(expr.span, DiagId::SemaArgumentCount,
@@ -16774,11 +16823,13 @@ HirExprId HirBuilder::build_nonbinary_expression(const ast::Expr& expr, TypeId e
           std::vector<HirExprId> args;
           args.reserve(call.args.size());
           for (std::size_t i = 0; i < call.args.size(); ++i) {
-            const TypeId expected_arg =
-                i + 1 < function.params.size()
-                    ? function.locals[function.params[i + 1].value()].type
-                    : types_.error_type();
-            args.push_back(build_expr(*call.args[i], expected_arg));
+            if (i + 1 < function.params.size()) {
+              const hir::HirLocal& parameter =
+                  function.locals[function.params[i + 1].value()];
+              args.push_back(build_argument(*call.args[i], parameter, expr.span));
+            } else {
+              args.push_back(build_expr(*call.args[i], types_.error_type()));
+            }
           }
           note_call_arguments(*ctor_id, 1, args, expr.span);
           return finish(add(struct_type, hir::HirConstruct{*ctor_id, std::move(args)}));
@@ -17148,9 +17199,9 @@ HirExprId HirBuilder::build_nonbinary_expression(const ast::Expr& expr, TypeId e
                   continue;
                 }
                 seen[*slot] = true;
-                const TypeId expected_arg =
-                    function.locals[function.params[*slot + 1].value()].type;
-                args[*slot] = build_expr(*call.args[i], expected_arg);
+                const hir::HirLocal& parameter =
+                    function.locals[function.params[*slot + 1].value()];
+                args[*slot] = build_argument(*call.args[i], parameter, expr.span);
               }
               if (args.size() != call.args.size()) {
                 error(expr.span, DiagId::SemaArgumentCount,
@@ -17169,11 +17220,13 @@ HirExprId HirBuilder::build_nonbinary_expression(const ast::Expr& expr, TypeId e
             std::vector<HirExprId> args;
             args.reserve(call.args.size());
             for (std::size_t i = 0; i < call.args.size(); ++i) {
-              const TypeId expected_arg =
-                  i + 1 < function.params.size()
-                      ? function.locals[function.params[i + 1].value()].type
-                      : types_.error_type();
-              args.push_back(build_expr(*call.args[i], expected_arg));
+              if (i + 1 < function.params.size()) {
+                const hir::HirLocal& parameter =
+                    function.locals[function.params[i + 1].value()];
+                args.push_back(build_argument(*call.args[i], parameter, expr.span));
+              } else {
+                args.push_back(build_expr(*call.args[i], types_.error_type()));
+              }
             }
             note_call_arguments(*ctor_id, 1, args, expr.span);
             return finish(add(struct_type,

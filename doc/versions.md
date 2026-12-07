@@ -4808,3 +4808,26 @@ Own by-value reference-storage parameters.
 - Remaining gap: `move T name` parameters on ordinary functions are still lowered as
   by-value copies; call-site ownership transfer is not implemented yet (sound, but not
   the specified move semantics).
+
+#### build 717 — 2026-12-07
+
+Implement call-site ownership transfer for `move T` parameters.
+
+- `move T` is preserved in HIR parameter modes for free functions, methods, generic
+  instantiations and constructors; a move parameter skips the entry retain and is
+  released by the callee on every exit, including unwind.
+- For handle types, MIR transfers an owned reference to a raw callee-owned temporary
+  immediately before the call, after all arguments are evaluated. A later argument that
+  throws leaves ownership with the caller; the call itself throwing leaves cleanup to the
+  callee.
+- Constructor arguments now use the shared argument builder, fixing an RC leak where a
+  `move` handle argument was passed to a by-value constructor parameter.
+- A call site must pass a temporary or an explicit `move` argument. Interface members,
+  lambdas, function values and `extern`/`export` functions reject `move` parameters
+  because their call path cannot express ownership transfer.
+- New regressions: `move_param_transfer`, `ctor_move_arg_owned`, and negative
+  `move_param_lvalue`/`_fnval`/`_iface`/`_lambda`; 705/705 regression, 519/519 unit,
+  305/305 CTest.
+- Remaining: a constructor whose first parameter is `move T` remains reserved for the
+  move-constructor hook; move parameters on interface members/lambdas/function values are
+  explicit 0.1 limitations.

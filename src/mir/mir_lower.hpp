@@ -84,6 +84,10 @@ class MirLowering {
   void emit_scope_drops(std::size_t stop_depth, Span span, bool include_top_level = false);
   [[nodiscard]] mir::Operand lower_expr(HirExprId id);
   [[nodiscard]] mir::Place lower_place(const hir::HirPlace& place, TypeId* out_type, Span span);
+  // Transfers handle arguments for `move T` parameters immediately before a call. The raw
+  // destination is not owned by this function, so exception/return cleanup must skip it.
+  void transfer_move_arguments(FuncId callee, std::size_t first_param,
+                               std::vector<mir::Operand>& args, Span span);
 
   [[nodiscard]] BlockId new_block();
   [[nodiscard]] MirLocalId new_temp(TypeId type);

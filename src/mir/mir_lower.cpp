@@ -115,12 +115,15 @@ void MirLowering::insert_class_rc(mir::MirUnit& unit) {
     // A by-value reference-storage parameter (`T name` for class/interface/dynamic array/
     // delegate/weak) owns its copy: retain it on entry and release it on every exit. `ref`
     // parameters and the implicit class receiver are borrowed and stay untouched.
-    const auto owned_handle_param = [&](const mir::MirLocal& local) {
-      if (!local.is_param || local.is_receiver) return false;
+    const auto by_value_handle_param = [&](const mir::MirLocal& local) {
+      if (!local.is_param || local.is_receiver || local.is_move_param) return false;
       const TypeId type = local.type;
       return types_.is_class(type) || types_.is_interface_value(type) ||
              types_.is_dynamic_array(type) || types_.is_delegate(type) ||
              types_.is_weak(type);
+    };
+    const auto owned_param = [&](const mir::MirLocal& local) {
+      return local.is_move_param || by_value_handle_param(local);
     };
     // Zero-initialize managed locals so releases are safe on every path.
     const auto managed_storage = [&](TypeId type) -> bool { return managed_value(type); };
@@ -136,7 +139,7 @@ void MirLowering::insert_class_rc(mir::MirUnit& unit) {
     }
     for (std::size_t i = 0; i < function.locals.size(); ++i) {
       const mir::MirLocal& local = function.locals[i];
-      if (!owned_handle_param(local)) continue;
+      if (!by_value_handle_param(local)) continue;
       entry_init.push_back(mir::Stmt{
           function.span,
           mir::RetainStmt{mir::Operand{local.type,
@@ -154,6 +157,13 @@ void MirLowering::insert_class_rc(mir::MirUnit& unit) {
               mirror_place_type(types_, function, assign->place);
           const bool zero_initialization =
               std::holds_alternative<mir::ZeroRvalue>(assign->rvalue);
+          // A transferred temporary already handed its previous value to a callee; moving
+          // the next iteration's value into it must not release that old transfer.
+          const bool transferred_destination =
+              assign->moves && assign->place.projections.empty() &&
+              assign->place.local.valid() &&
+              assign->place.local.value() < function.locals.size() &&
+              function.locals[assign->place.local.value()].is_transferred;
           if (managed_value(destination) && !zero_initialization) {
             if (const auto* operand = std::get_if<mir::Operand>(&assign->rvalue)) {
               const bool null_source =
@@ -168,9 +178,11 @@ void MirLowering::insert_class_rc(mir::MirUnit& unit) {
                 }
               }
             }
-            rewritten.push_back(
-                mir::Stmt{stmt.span, mir::ReleaseStmt{mir::Operand{
-                                         destination, assign->place}}});
+            if (!transferred_destination) {
+              rewritten.push_back(
+                  mir::Stmt{stmt.span, mir::ReleaseStmt{mir::Operand{
+                                           destination, assign->place}}});
+            }
           }
         }
         rewritten.push_back(std::move(stmt));
@@ -188,8 +200,9 @@ void MirLowering::insert_class_rc(mir::MirUnit& unit) {
       for (std::size_t i = 0; i < function.locals.size(); ++i) {
         const mir::MirLocal& local = function.locals[i];
         if (!managed_value(local.type) || local.block_scoped) continue;
-        // Borrowed params (ref/receiver) are not ours to release; owned by-value handles are.
-        if (local.is_param && !owned_handle_param(local)) continue;
+        if (local.is_transferred) continue;
+        // Borrowed params (ref/receiver) are not ours to release; owned params are.
+        if (local.is_param && !owned_param(local)) continue;
         mir::Operand handle{local.type,
                             mir::Place{MirLocalId{static_cast<std::uint32_t>(i)}, {}}};
         block.stmts.push_back(mir::Stmt{function.span, mir::ReleaseStmt{handle}});
@@ -259,6 +272,8 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
     if (class_receiver && i == function.params.front().value()) {
       lowered.locals.back().is_receiver = true;
     }
+    lowered.locals.back().is_move_param =
+        local.is_param && !local.is_ref && local.mode == hir::ParamMode::Move;
   }
   for (LocalId param : function.params) lowered.params.push_back(MirLocalId{param.value()});
 
@@ -442,6 +457,7 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
       if (!std::holds_alternative<mir::ReturnTerminator>(*bb.terminator)) continue;
       for (std::size_t i = local_count; i-- > 0;) {
         const mir::MirLocal& local = lowered.locals[i];
+        if (local.is_transferred) continue;
         if (!has_struct_dtor(local.type)) continue;
         if (local.is_param && lifecycle_hook) continue;
         if (!local.is_param &&
@@ -645,6 +661,7 @@ void MirLowering::emit_scope_drops(std::size_t stop_depth, Span span,
     for (auto it = block_scopes_[depth - 1].rbegin();
          it != block_scopes_[depth - 1].rend(); ++it) {
       if (!it->valid() || it->value() >= function_->locals.size()) continue;
+      if (function_->locals[it->value()].is_transferred) continue;
       if (include_top_level || it->value() >= top_level_locals_.size() ||
           !top_level_locals_[it->value()]) {
         if (pending_init_locals_.contains(it->value())) continue;
@@ -1249,6 +1266,41 @@ void MirLowering::emit_temp_releases_from(std::size_t mark, Span span) {
   }
 }
 
+void MirLowering::transfer_move_arguments(FuncId callee, std::size_t first_param,
+                                          std::vector<mir::Operand>& args, Span span) {
+  const hir::HirFunction& function = hir_.function(callee);
+  for (std::size_t i = 0; i < args.size(); ++i) {
+    const std::size_t parameter_index = first_param + i;
+    if (parameter_index >= function.params.size()) continue;
+    const hir::HirLocal& parameter =
+        function.locals[function.params[parameter_index].value()];
+    if (parameter.mode != hir::ParamMode::Move) continue;
+    const TypeId type = args[i].type;
+    const bool handle = types_.is_class(type) || types_.is_interface_value(type) ||
+                        types_.is_dynamic_array(type) || types_.is_delegate(type) ||
+                        types_.is_weak(type);
+    // Managed aggregates without user lifecycle hooks can be relocated bitwise. Manual
+    // lifecycle structs keep the existing move-hook path, which already clears the source.
+    const bool relocatable = handle || (managed_value(type) && !contains_user_destructor(type));
+    if (!relocatable) continue;
+    const auto* source = std::get_if<mir::Place>(&args[i].value);
+    if (source == nullptr) continue;  // null constant: nothing owns the value
+    const MirLocalId pass = new_temp(type);
+    // The callee owns this reference after the call; this function must not release it.
+    function_->locals[pass.value()].is_transferred = true;
+    mir::AssignStmt move;
+    move.place = mir::Place{pass, {}};
+    move.rvalue = mir::Operand{type, *source};
+    move.moves = true;
+    emit(mir::Stmt{span, std::move(move)});
+    mir::ClearStmt clear;
+    clear.place = *source;
+    clear.type = type;
+    emit(mir::Stmt{span, std::move(clear)});
+    args[i] = copy_of(pass, type);
+  }
+}
+
 mir::Operand MirLowering::lower_expr(HirExprId id) {
   const hir::HirExpr& expr = hir_.expr(id);
 
@@ -1496,6 +1548,7 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
 
             constructing_temps_.push_back(destination);
             args.insert(args.begin(), copy_of(destination, expr.type));
+            transfer_move_arguments(data.ctor, 1, args, expr.span);
 
             mir::CallStmt call;
             call.callee = data.ctor;
@@ -1542,6 +1595,7 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
             }
           }
 
+          transfer_move_arguments(data.ctor, 1, args, expr.span);
           mir::CallStmt call;
           call.callee = data.ctor;
           call.args = std::move(args);
@@ -1790,6 +1844,7 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
               emit(mir::Stmt{expr.span, std::move(clear)});
             }
           };
+          transfer_move_arguments(data.callee, 0, args, expr.span);
           if (hir_.function(data.callee).is_class_method && !args.empty() &&
               types_.is_class(args.front().type)) {
             mir::CheckNullStmt null_check;

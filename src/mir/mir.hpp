@@ -29,6 +29,10 @@ struct MirLocal {
   bool is_borrow_guard = false;
   // The implicit class receiver (`this`); borrowed from the caller, never retained here.
   bool is_receiver = false;
+  // `move T` parameter: ownership arrives from the call site, so the entry retain is skipped.
+  bool is_move_param = false;
+  // Compiler temporary whose ownership was transferred to a callee; never released here.
+  bool is_transferred = false;
 };
 
 // Index is the only projection today; field/deref join with aggregates and pointers.
