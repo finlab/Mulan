@@ -65,6 +65,7 @@ add_library(muc_core STATIC
   src/base/string_interner.cpp
   src/source/source_manager.cpp
   src/source/directive.cpp
+  src/source/directive_eval.cpp
   src/config/target_info.cpp
   src/diag/diagnostic.cpp
   src/diag/diagnostic_sink.cpp
