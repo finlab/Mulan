@@ -13,6 +13,7 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <numeric>
 #include <optional>
 #include <set>
 #include <string>
@@ -460,6 +461,15 @@ class Verifier {
     }
   };
 
+  struct PointerOrigin {
+    std::uint32_t root = 0;
+    std::uint64_t offset = 0;
+    std::uint64_t capacity = 0;
+    bool offset_known = false;
+    bool capacity_known = false;
+    bool operator==(const PointerOrigin&) const = default;
+  };
+
   struct CheckState {
     std::set<CheckKey> available;
     // Dynamic-length temp -> the array place it was read from.
@@ -467,6 +477,10 @@ class Verifier {
     // Integer locals assigned from a constant in this block (literal indices are in-range by
     // construction when the array length is static).
     std::map<std::uint32_t, std::uint64_t> constants;
+    // Pointer-typed locals whose address origin is known (address-of/copy/cast chains).
+    std::map<std::uint32_t, PointerOrigin> origins;
+    // Pointer-typed locals that are definitely null (null literal or cast of one).
+    std::set<std::uint32_t> null_pointers;
   };
 
   static void append_projection_key(std::string& path, const mir::Projection& projection) {
@@ -578,12 +592,14 @@ class Verifier {
           }
         }
       } else if (projection.kind == mir::Projection::Kind::Deref) {
+        // Class-handle dereferences are checked at the language level; raw pointer
+        // dereferences remain an unsafe-context responsibility (HIR enforces the gate).
         if (!unsafe && options_.null_checks) {
+          const std::optional<TypeId> type = lenient_place_type(function, prefix);
           const bool receiver_only =
               prefix.projections.empty() && prefix.local.valid() &&
               prefix.local.value() < function.locals.size() &&
               function.locals[prefix.local.value()].is_receiver;
-          const std::optional<TypeId> type = lenient_place_type(function, prefix);
           if (!receiver_only && type.has_value() && types_.is_class(*type)) {
             const CheckKey key{CheckKey::Kind::Null, prefix.local.value(),
                                place_path(prefix), ~0u};
@@ -711,6 +727,8 @@ class Verifier {
       }
     }
     state.constants.erase(root);
+    state.origins.erase(root);
+    state.null_pointers.erase(root);
   }
 
   void kill_invalidated(const mir::Stmt& statement, CheckState& state) {
@@ -799,30 +817,325 @@ class Verifier {
         statement.data);
   }
 
-  // A direct integer assignment, or a bare copy of a known-constant local.
+  // A direct integer assignment, a cast of one, or a bare copy of a known-constant local.
   static void apply_constant_assignment(const mir::Stmt& statement, CheckState& state) {
     const auto* assign = std::get_if<mir::AssignStmt>(&statement.data);
     if (assign == nullptr || !assign->place.projections.empty() ||
         !assign->place.local.valid()) {
       return;
     }
-    const auto* operand = std::get_if<mir::Operand>(&assign->rvalue);
-    if (operand == nullptr) return;
-    if (const auto* constant = std::get_if<mir::IntConstant>(&operand->value)) {
-      state.constants[assign->place.local.value()] = constant->value;
-    } else if (const auto* place = std::get_if<mir::Place>(&operand->value);
-               place != nullptr && place->projections.empty()) {
-      const auto found = state.constants.find(place->local.value());
-      if (found != state.constants.end()) {
-        state.constants[assign->place.local.value()] = found->second;
+    const std::uint32_t local = assign->place.local.value();
+    const auto from_operand = [&](const mir::Operand& operand) {
+      if (const auto* constant = std::get_if<mir::IntConstant>(&operand.value)) {
+        state.constants[local] = constant->value;
+        return;
       }
+      if (const auto* place = std::get_if<mir::Place>(&operand.value);
+          place != nullptr && place->projections.empty()) {
+        const auto found = state.constants.find(place->local.value());
+        if (found != state.constants.end()) {
+          state.constants[local] = found->second;
+        }
+      }
+    };
+    if (const auto* operand = std::get_if<mir::Operand>(&assign->rvalue)) {
+      from_operand(*operand);
+    } else if (const auto* cast = std::get_if<mir::CastRvalue>(&assign->rvalue)) {
+      from_operand(cast->operand);
     }
   }
 
+  [[nodiscard]] std::uint64_t type_bytes(TypeId type) const {
+    if (!types_.valid(type)) return 0;
+    const TypeInfo& info = types_.info(type);
+    return info.bits == 0 ? 0 : (info.bits + 7) / 8;
+  }
+
+  // The address origin of `&place`: the root local, the byte offset, and how many bytes from
+  // that address remain inside the addressed place. Dynamic indices and pointer dereferences
+  // make the origin unknown (nullopt); they are not needed for the ref/mem checks today.
+  [[nodiscard]] std::optional<PointerOrigin> pointer_origin_for_place(
+      const mir::MirFunction& function, const mir::Place& place,
+      const CheckState& state) const {
+    const std::optional<TypeId> start = local_type(function, place.local);
+    if (!start.has_value() || !types_.valid(*start)) return std::nullopt;
+    TypeId type = *start;
+    const TypeKind root_kind = types_.kind(type);
+    if (root_kind == TypeKind::Class || root_kind == TypeKind::Interface ||
+        root_kind == TypeKind::DynamicInterface || root_kind == TypeKind::Delegate ||
+        root_kind == TypeKind::Weak || root_kind == TypeKind::DynamicArray) {
+      return std::nullopt;
+    }
+    PointerOrigin origin;
+    origin.root = place.local.value();
+    origin.offset = 0;
+    origin.offset_known = true;
+    origin.capacity = type_bytes(type);
+    origin.capacity_known = origin.capacity > 0;
+    for (const mir::Projection& projection : place.projections) {
+      switch (projection.kind) {
+        case mir::Projection::Kind::Field: {
+          const TypeKind kind = types_.kind(type);
+          if (kind == TypeKind::Class || kind == TypeKind::Interface ||
+              kind == TypeKind::DynamicInterface ||
+              projection.field >= types_.info(type).fields.size()) {
+            return std::nullopt;
+          }
+          if (kind != TypeKind::Struct && kind != TypeKind::Union) return std::nullopt;
+          const StructField& field = types_.info(type).fields[projection.field];
+          origin.offset += field.offset;
+          type = field.type;
+          origin.capacity = type_bytes(type);
+          origin.capacity_known = origin.capacity > 0;
+          break;
+        }
+        case mir::Projection::Kind::Index: {
+          if (types_.kind(type) != TypeKind::Array) return std::nullopt;
+          const TypeId element = types_.info(type).element;
+          const std::uint64_t element_bytes = type_bytes(element);
+          const auto constant = state.constants.find(projection.index.value());
+          if (constant == state.constants.end() || element_bytes == 0) {
+            origin.offset_known = false;
+            origin.capacity_known = false;
+            type = element;
+            break;
+          }
+          const std::int64_t index = static_cast<std::int64_t>(constant->second);
+          const std::uint64_t length = types_.info(type).length;
+          if (index < 0 || static_cast<std::uint64_t>(index) >= length) return std::nullopt;
+          origin.offset += static_cast<std::uint64_t>(index) * element_bytes;
+          origin.capacity = (length - static_cast<std::uint64_t>(index)) * element_bytes;
+          origin.capacity_known = origin.capacity > 0;
+          type = element;
+          break;
+        }
+        case mir::Projection::Kind::VariantTag:
+          type = types_.int_type();
+          origin.capacity = type_bytes(type);
+          origin.capacity_known = origin.capacity > 0;
+          break;
+        case mir::Projection::Kind::VariantPayload: {
+          if (types_.kind(type) != TypeKind::Variant) return std::nullopt;
+          const TypeInfo& info = types_.info(type);
+          if (projection.field >= info.alternatives.size() ||
+              projection.payload_index >=
+                  info.alternatives[projection.field].payload.size()) {
+            return std::nullopt;
+          }
+          origin.offset += info.payload_offset;
+          type = info.alternatives[projection.field].payload[projection.payload_index];
+          origin.capacity = type_bytes(type);
+          origin.capacity_known = origin.capacity > 0;
+          break;
+        }
+        case mir::Projection::Kind::DynamicIndex:
+        case mir::Projection::Kind::Deref:
+        case mir::Projection::Kind::PtrIndex:
+          return std::nullopt;
+      }
+    }
+    return origin;
+  }
+
+  void apply_pointer_origin(const mir::MirFunction& function, const mir::Stmt& statement,
+                            CheckState& state) {
+    const auto* assign = std::get_if<mir::AssignStmt>(&statement.data);
+    if (assign == nullptr || !assign->place.projections.empty() ||
+        !assign->place.local.valid()) {
+      return;
+    }
+    const std::optional<TypeId> target = local_type(function, assign->place.local);
+    if (!target.has_value() || !types_.valid(*target) ||
+        (!types_.is_pointer(*target) && !types_.is_function_pointer(*target))) {
+      return;
+    }
+    std::optional<PointerOrigin> origin;
+    std::optional<bool> known_null;
+    const auto null_from = [&](const mir::Operand& operand) -> std::optional<bool> {
+      if (std::holds_alternative<mir::NullConstant>(operand.value)) return true;
+      if (const auto* place = std::get_if<mir::Place>(&operand.value);
+          place != nullptr && place->projections.empty() &&
+          state.null_pointers.contains(place->local.value())) {
+        return true;
+      }
+      return std::nullopt;
+    };
+    if (const auto* address = std::get_if<mir::AddressRvalue>(&assign->rvalue)) {
+      origin = pointer_origin_for_place(function, address->place, state);
+    } else if (const auto* operand = std::get_if<mir::Operand>(&assign->rvalue)) {
+      known_null = null_from(*operand);
+      if (const auto* place = std::get_if<mir::Place>(&operand->value);
+          place != nullptr && place->projections.empty()) {
+        const auto found = state.origins.find(place->local.value());
+        if (found != state.origins.end()) origin = found->second;
+      }
+    } else if (const auto* cast = std::get_if<mir::CastRvalue>(&assign->rvalue)) {
+      known_null = null_from(cast->operand);
+      if (const auto* place = std::get_if<mir::Place>(&cast->operand.value);
+          place != nullptr && place->projections.empty()) {
+        const auto found = state.origins.find(place->local.value());
+        if (found != state.origins.end()) origin = found->second;
+      }
+    }
+    if (origin.has_value()) {
+      state.origins[assign->place.local.value()] = *origin;
+    } else {
+      state.origins.erase(assign->place.local.value());
+    }
+    if (known_null.value_or(false)) {
+      state.null_pointers.insert(assign->place.local.value());
+    } else {
+      state.null_pointers.erase(assign->place.local.value());
+    }
+  }
+
+  [[nodiscard]] std::optional<std::uint64_t> constant_value(
+      const CheckState& state, const mir::Operand& operand) const {
+    if (const auto* constant = std::get_if<mir::IntConstant>(&operand.value)) {
+      return constant->value;
+    }
+    if (const auto* place = std::get_if<mir::Place>(&operand.value);
+        place != nullptr && place->projections.empty()) {
+      const auto found = state.constants.find(place->local.value());
+      if (found != state.constants.end()) return found->second;
+    }
+    return std::nullopt;
+  }
+
+  [[nodiscard]] static std::optional<std::uint32_t> pointer_local(
+      const mir::Operand& operand) {
+    const auto* place = std::get_if<mir::Place>(&operand.value);
+    if (place == nullptr || !place->projections.empty() || !place->local.valid()) {
+      return std::nullopt;
+    }
+    return place->local.value();
+  }
+
+  [[nodiscard]] std::optional<std::uint32_t> origin_alignment(
+      const mir::MirFunction& function, const PointerOrigin& origin) const {
+    if (!origin.offset_known) return std::nullopt;
+    const std::optional<TypeId> type = local_type(function, MirLocalId{origin.root});
+    if (!type.has_value() || !types_.valid(*type)) return std::nullopt;
+    const std::uint64_t alignment =
+        std::gcd<std::uint64_t>(types_.info(*type).align, origin.offset);
+    return static_cast<std::uint32_t>(alignment);
+  }
+
+  // Byte-range rules for the recognized C memory operations: destination/source capacity for
+  // constant lengths, memcpy overlap, and null pointers. These are memory-safety errors even
+  // in unsafe code, so the unsafe flag does not exempt them.
+  bool check_mem_intrinsic(const mir::CallStmt& call, const CheckState& state) {
+    if (call.mem == mir::MemIntrinsic::None) return true;
+    if (!call.callee.valid() || call.callee.value() >= unit_.functions.size()) {
+      return fail("mem intrinsic: callee out of range");
+    }
+    const mir::MirFunction& callee = unit_.functions[call.callee.value()];
+    if (!callee.is_extern || call.args.size() != 3) {
+      return fail("mem intrinsic: expected an extern call with three arguments");
+    }
+    const auto pointer = [&](const mir::Operand& arg) {
+      return types_.is_pointer(arg.type) || types_.is_null(arg.type);
+    };
+    const auto integer = [&](const mir::Operand& arg) {
+      return types_.is_integer(arg.type) || types_.is_enum(arg.type);
+    };
+    const bool fill = call.mem == mir::MemIntrinsic::Fill;
+    if (!pointer(call.args[0]) ||
+        (fill ? !integer(call.args[1]) : !pointer(call.args[1])) ||
+        !integer(call.args[2])) {
+      return fail("mem intrinsic: argument types do not match the operation");
+    }
+    const std::optional<std::uint64_t> length = constant_value(state, call.args[2]);
+    const bool non_zero_length = !length.has_value() || *length != 0;
+    const auto null_argument = [&](std::size_t index) {
+      if (std::holds_alternative<mir::NullConstant>(call.args[index].value)) return true;
+      const std::optional<std::uint32_t> local = pointer_local(call.args[index]);
+      return local.has_value() && state.null_pointers.contains(*local);
+    };
+    if (non_zero_length && (null_argument(0) || (!fill && null_argument(1)))) {
+      return fail("mem intrinsic: null pointer with a nonzero or unknown length");
+    }
+
+    const auto origin = [&](std::size_t index) -> std::optional<PointerOrigin> {
+      const std::optional<std::uint32_t> local = pointer_local(call.args[index]);
+      if (!local.has_value()) return std::nullopt;
+      const auto found = state.origins.find(*local);
+      if (found == state.origins.end()) return std::nullopt;
+      return found->second;
+    };
+    const auto check_capacity = [&](std::size_t index, const char* what) {
+      if (!length.has_value()) return true;
+      const std::optional<PointerOrigin> known = origin(index);
+      if (!known.has_value() || !known->capacity_known) return true;
+      if (*length > known->capacity) {
+        return fail(std::string("mem intrinsic: ") + what +
+                    " length exceeds the object's size");
+      }
+      return true;
+    };
+    if (!check_capacity(0, "destination")) return false;
+    if (!fill && !check_capacity(1, "source")) return false;
+
+    if (call.mem == mir::MemIntrinsic::Copy && length.has_value() && *length > 0) {
+      const std::optional<std::uint32_t> destination_local = pointer_local(call.args[0]);
+      const std::optional<std::uint32_t> source_local = pointer_local(call.args[1]);
+      if (destination_local.has_value() && source_local.has_value() &&
+          *destination_local == *source_local) {
+        return fail("mem intrinsic: memcpy source and destination are the same address");
+      }
+      const std::optional<PointerOrigin> destination = origin(0);
+      const std::optional<PointerOrigin> source = origin(1);
+      if (destination.has_value() && source.has_value() &&
+          destination->offset_known && source->offset_known &&
+          destination->root == source->root) {
+        const std::uint64_t destination_begin = destination->offset;
+        const std::uint64_t destination_end = destination_begin + *length;
+        const std::uint64_t source_begin = source->offset;
+        const std::uint64_t source_end = source_begin + *length;
+        if (destination_begin < source_end && source_begin < destination_end) {
+          return fail("mem intrinsic: memcpy source and destination overlap");
+        }
+      }
+    }
+    return true;
+  }
+
+  // Ref arguments must bind a naturally aligned place: the callee may read or write through
+  // the reference without an unsafe block. Unsafe call sites take responsibility.
+  bool check_ref_alignment(const mir::MirFunction& function, const mir::CallStmt& call,
+                           bool unsafe, const CheckState& state) {
+    if (unsafe || call.args.empty()) return true;
+    if (!call.callee.valid() || call.callee.value() >= unit_.functions.size()) return true;
+    const mir::MirFunction& callee = unit_.functions[call.callee.value()];
+    const std::size_t count = std::min(call.args.size(), callee.params.size());
+    for (std::size_t i = 0; i < count; ++i) {
+      const MirLocalId param = callee.params[i];
+      if (!param.valid() || param.value() >= callee.locals.size()) continue;
+      if (!callee.locals[param.value()].is_ref) continue;
+      const std::optional<std::uint32_t> local = pointer_local(call.args[i]);
+      if (!local.has_value()) continue;
+      const auto found = state.origins.find(*local);
+      if (found == state.origins.end()) continue;
+      const TypeId parameter_type = callee.locals[param.value()].type;
+      if (!types_.valid(parameter_type) || !types_.is_pointer(parameter_type)) continue;
+      const TypeId referred = types_.unqualified(types_.info(parameter_type).element);
+      if (!types_.valid(referred)) continue;
+      const std::uint32_t required = types_.info(referred).align;
+      const std::optional<std::uint32_t> actual =
+          origin_alignment(function, found->second);
+      if (actual.has_value() && *actual < required) {
+        return fail("ref argument is not aligned for its type");
+      }
+    }
+    return true;
+  }
+
   // The availability state after one statement: killed keys, then the keys it establishes.
-  CheckState simulate_out(const mir::Stmt& statement, CheckState state) {
+  CheckState simulate_out(const mir::MirFunction& function, const mir::Stmt& statement,
+                          CheckState state) {
     kill_invalidated(statement, state);
     apply_constant_assignment(statement, state);
+    apply_pointer_origin(function, statement, state);
     if (const auto* check = std::get_if<mir::CheckBoundsStmt>(&statement.data)) {
       if (const auto key = bounds_key(*check)) state.available.insert(*key);
     } else if (const auto* check = std::get_if<mir::CheckNullStmt>(&statement.data)) {
@@ -832,7 +1145,8 @@ class Verifier {
   }
 
   static bool same_flow_state(const CheckState& left, const CheckState& right) {
-    return left.available == right.available && left.constants == right.constants;
+    return left.available == right.available && left.constants == right.constants &&
+           left.origins == right.origins && left.null_pointers == right.null_pointers;
   }
 
   static CheckState join_flow_states(const CheckState& left, const CheckState& right) {
@@ -846,6 +1160,16 @@ class Verifier {
         joined.constants.insert(constant);
       }
     }
+    for (const auto& origin : left.origins) {
+      const auto found = right.origins.find(origin.first);
+      if (found != right.origins.end() && found->second == origin.second) {
+        joined.origins.insert(origin);
+      }
+    }
+    std::set_intersection(left.null_pointers.begin(), left.null_pointers.end(),
+                          right.null_pointers.begin(), right.null_pointers.end(),
+                          std::inserter(joined.null_pointers,
+                                        joined.null_pointers.begin()));
     return joined;
   }
 
@@ -924,7 +1248,7 @@ class Verifier {
               changed = true;
             }
           });
-          state = simulate_out(block.stmts[i], std::move(state));
+          state = simulate_out(function, block.stmts[i], std::move(state));
         }
         if (!same_flow_state(out_sets[b], state)) {
           out_sets[b] = std::move(state);
@@ -989,6 +1313,12 @@ class Verifier {
 
       kill_invalidated(statement, state);
       apply_constant_assignment(statement, state);
+      apply_pointer_origin(function, statement, state);
+
+      if (const auto* call = std::get_if<mir::CallStmt>(&statement.data)) {
+        if (!check_mem_intrinsic(*call, state)) return;
+        if (!check_ref_alignment(function, *call, statement.unsafe, state)) return;
+      }
 
       if (const auto* check = std::get_if<mir::CheckBoundsStmt>(&statement.data)) {
         if (!statement.unsafe &&

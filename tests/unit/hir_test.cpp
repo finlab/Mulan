@@ -660,6 +660,38 @@ MU_TEST(hir, builds_lazy_unit_bodies_only_when_referenced) {
   if (main != nullptr) CHECK(main->body.valid());
 }
 
+MU_TEST(hir, requires_unsafe_for_arrow_pointer_access) {
+  CHECK(Lowered("struct P { int x; }\n"
+                "int f(P* p) { return p->x; }\n")
+            .reports(muc::DiagId::SemaUnsafeRequired));
+
+  Lowered ok("struct P { int x; }\n"
+             "int f(P* p) {\n"
+             "    // SAFETY: the caller passes a live P.\n"
+             "    unsafe { return p->x; }\n"
+             "}\n");
+  CHECK(!ok.diag.has_errors());
+  CHECK(!ok.verify().has_value());
+}
+
+MU_TEST(hir, requires_unsafe_for_an_unaligned_ref_argument) {
+  CHECK(Lowered("packed struct P { byte tag; int value; }\n"
+                "void bump(ref int v) { v += 1; }\n"
+                "int main() { P p = {}; bump(p.value); return 0; }\n")
+            .reports(muc::DiagId::SemaUnsafeRequired));
+
+  Lowered ok("packed struct P { byte tag; int value; }\n"
+             "void bump(ref int v) { v += 1; }\n"
+             "int main() {\n"
+             "    P p = {};\n"
+             "    // SAFETY: the packed field is accessed as an unaligned int.\n"
+             "    unsafe { bump(p.value); }\n"
+             "    return 0;\n"
+             "}\n");
+  CHECK(!ok.diag.has_errors());
+  CHECK(!ok.verify().has_value());
+}
+
 MU_TEST(hir, builds_lazy_bodies_to_a_fixpoint) {
   MultiLowered lowered("int inner() { return 3; }\n"
                        "int outer() { return inner(); }\n"

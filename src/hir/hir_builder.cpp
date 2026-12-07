@@ -15,6 +15,7 @@
 #include <cmath>
 #include <functional>
 #include <limits>
+#include <numeric>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -9429,8 +9430,19 @@ HirExprId HirBuilder::build_argument(const ast::Expr& argument,
     error(span, DiagId::SemaConstAssignment,
           "a mutable ref argument cannot bind a const value");
   }
-  if (parameter.mode == hir::ParamMode::MoveRef) {
-    // `move ref` transfers ownership at the call site, including exceptional exits
+  // A `ref` parameter is a pointer to a borrowed place: the callee may read or write it
+  // without an `unsafe` block, so the referent must be naturally aligned. Packed fields and
+  // other unaligned subobjects require an explicit `unsafe` binding.
+  {
+    const TypeId referred = types_.unqualified(place_type(*place));
+    const std::optional<std::uint32_t> alignment = place_alignment(*place);
+    if (alignment.has_value() && types_.valid(referred) &&
+        *alignment < types_.info(referred).align && unsafe_depth_ == 0) {
+      error(span, DiagId::SemaUnsafeRequired,
+            "a ref argument is not aligned for its type; bind it inside an 'unsafe' block");
+    }
+  }
+  if (parameter.mode == hir::ParamMode::MoveRef) {    // `move ref` transfers ownership at the call site, including exceptional exits
     // (S07.4.R02.7).
     const LocalId base = place->local;
     const auto depth = local_control_depth_.find(base.value());
@@ -9445,6 +9457,58 @@ HirExprId HirBuilder::build_argument(const ast::Expr& argument,
     }
   }
   return unit_.add_expr(parameter.type, span, hir::HirAddressOf{*place});
+}
+
+std::optional<std::uint32_t> HirBuilder::place_alignment(
+    const hir::HirPlace& place) const {
+  if (current_ == nullptr || !place.local.valid() ||
+      place.local.value() >= current_->locals.size()) {
+    return std::nullopt;
+  }
+  TypeId type = current_->locals[place.local.value()].type;
+  if (!types_.valid(type)) return std::nullopt;
+  std::uint64_t alignment = types_.info(type).align;
+  for (const hir::HirProjection& projection : place.projections) {
+    switch (projection.kind) {
+      case hir::HirProjection::Kind::Field: {
+        const TypeKind kind = types_.kind(type);
+        if (kind != TypeKind::Struct && kind != TypeKind::Union) return std::nullopt;
+        if (projection.field >= types_.info(type).fields.size()) return std::nullopt;
+        const StructField& field = types_.info(type).fields[projection.field];
+        alignment = std::gcd(alignment, static_cast<std::uint64_t>(field.offset));
+        type = field.type;
+        break;
+      }
+      case hir::HirProjection::Kind::Index: {
+        if (types_.kind(type) != TypeKind::Array) return std::nullopt;
+        const TypeId element = types_.info(type).element;
+        alignment = std::gcd(alignment, static_cast<std::uint64_t>(
+                                            types_.info(element).align));
+        type = element;
+        break;
+      }
+      case hir::HirProjection::Kind::VariantTag:
+        type = types_.int_type();
+        break;
+      case hir::HirProjection::Kind::VariantPayload: {
+        if (types_.kind(type) != TypeKind::Variant) return std::nullopt;
+        const TypeInfo& info = types_.info(type);
+        if (projection.field >= info.alternatives.size() ||
+            projection.payload_index >=
+                info.alternatives[projection.field].payload.size()) {
+          return std::nullopt;
+        }
+        alignment =
+            std::gcd(alignment, static_cast<std::uint64_t>(info.payload_offset));
+        type = info.alternatives[projection.field].payload[projection.payload_index];
+        break;
+      }
+      case hir::HirProjection::Kind::Deref:
+      case hir::HirProjection::Kind::PtrIndex:
+        return std::nullopt;
+    }
+  }
+  return static_cast<std::uint32_t>(alignment);
 }
 
 void HirBuilder::check_ref_return_type(const hir::HirFunction& function, Span span) {
@@ -11112,6 +11176,12 @@ std::optional<hir::HirPlace> HirBuilder::resolve_place(const ast::Expr& target) 
       if (!types_.is_pointer(pointer_type)) {
         error(target.span, DiagId::SemaTypeMismatch, "'->' requires a pointer on the left");
         return std::nullopt;
+      }
+      // `->` dereferences a raw pointer. The method receiver (`this->…`) is the one safe
+      // pointer here; every other pointer dereference needs an `unsafe` block.
+      if (field.base->kind != ast::NodeKind::This && unsafe_depth_ == 0) {
+        error(target.span, DiagId::SemaUnsafeRequired,
+              "dereferencing a pointer with '->' requires an 'unsafe' block");
       }
       struct_type = types_.info(pointer_type).element;
       if (!types_.is_struct(struct_type)) {

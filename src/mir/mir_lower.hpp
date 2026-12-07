@@ -58,6 +58,10 @@ class MirLowering {
   // struct fields); struct-with-user-destructor is excluded because its destructor owns them.
   [[nodiscard]] bool managed_value(TypeId type) const;
   void lower_stmt(const hir::HirStmt& statement);
+  // Recognizes calls to the C byte operations (memcpy/memmove/memset/memcmp) by symbol and
+  // argument shape, so the verifier can apply byte-range rules to them.
+  [[nodiscard]] mir::MemIntrinsic mem_intrinsic(
+      FuncId callee, const std::vector<mir::Operand>& args) const;
   // Destroys a struct local (user destructor and nested destructor fields); returns true
   // when it handled the cleanup so the caller does not also release the whole value.
   bool emit_struct_drop(LocalId local, Span span);

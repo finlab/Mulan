@@ -33,6 +33,9 @@ struct MirLocal {
   bool is_move_param = false;
   // Compiler temporary whose ownership was transferred to a callee; never released here.
   bool is_transferred = false;
+  // A `ref`/`const ref`/`move ref` parameter: the local holds a pointer to a borrowed place.
+  // Dereferencing it is safe (alignment is guaranteed by the caller).
+  bool is_ref = false;
 };
 
 // Index is the only projection today; field/deref join with aggregates and pointers.
@@ -199,11 +202,16 @@ struct ClearStmt {
   TypeId type;
 };
 
+// Recognized C memory operations on `CallStmt`. The call still carries the generic argument
+// list; the tag lets the verifier apply the byte-range rules (destination capacity, overlap).
+enum class MemIntrinsic : std::uint8_t { None, Copy, Move, Fill, Compare };
+
 struct CallStmt {
   FuncId callee;
   std::vector<Operand> args;
   bool has_destination = false;
   Place destination;
+  MemIntrinsic mem = MemIntrinsic::None;
 };
 
 // `0 <= index < length`, checked before a place with an index projection is used.

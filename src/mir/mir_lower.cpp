@@ -293,6 +293,7 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
     }
     lowered.locals.back().is_move_param =
         local.is_param && !local.is_ref && local.mode == hir::ParamMode::Move;
+    lowered.locals.back().is_ref = local.is_ref;
   }
   for (LocalId param : function.params) lowered.params.push_back(MirLocalId{param.value()});
 
@@ -713,6 +714,32 @@ void MirLowering::emit_scope_drops(std::size_t stop_depth, Span span,
       }
     }
   }
+}
+
+mir::MemIntrinsic MirLowering::mem_intrinsic(
+    FuncId callee, const std::vector<mir::Operand>& args) const {
+  const hir::HirFunction& function = hir_.function(callee);
+  if (!function.is_extern || args.size() != 3) return mir::MemIntrinsic::None;
+  const std::string_view name = interner_.view(function.name);
+  const auto pointer = [&](const mir::Operand& arg) {
+    return types_.is_pointer(arg.type) || types_.is_null(arg.type);
+  };
+  const auto integer = [&](const mir::Operand& arg) {
+    return types_.is_integer(arg.type) || types_.is_enum(arg.type);
+  };
+  if (name == "memcpy" && pointer(args[0]) && pointer(args[1]) && integer(args[2])) {
+    return mir::MemIntrinsic::Copy;
+  }
+  if (name == "memmove" && pointer(args[0]) && pointer(args[1]) && integer(args[2])) {
+    return mir::MemIntrinsic::Move;
+  }
+  if (name == "memset" && pointer(args[0]) && integer(args[1]) && integer(args[2])) {
+    return mir::MemIntrinsic::Fill;
+  }
+  if (name == "memcmp" && pointer(args[0]) && pointer(args[1]) && integer(args[2])) {
+    return mir::MemIntrinsic::Compare;
+  }
+  return mir::MemIntrinsic::None;
 }
 
 void MirLowering::lower_stmt(const hir::HirStmt& statement) {
@@ -1883,6 +1910,7 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
           mir::CallStmt call;
           call.callee = data.callee;
           call.args = std::move(args);
+          call.mem = mem_intrinsic(call.callee, call.args);
           if (types_.is_void(expr.type)) {
             emit(mir::Stmt{expr.span, std::move(call)});
             clear_move_sources();

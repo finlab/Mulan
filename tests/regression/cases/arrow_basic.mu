@@ -13,7 +13,10 @@ struct Pair {
     int b;
 }
 
-int sum_pair(Pair* p) { return p->a + p->b; }
+int sum_pair(Pair* p) {
+    // SAFETY: callers pass a valid pointer to a live Pair.
+    unsafe { return p->a + p->b; }
+}
 
 int main() {
     // SAFETY: the test driver only writes to stdout through C stdio.

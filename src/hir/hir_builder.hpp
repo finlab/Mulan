@@ -233,6 +233,10 @@ class HirBuilder {
                                          const hir::HirLocal& parameter, Span span);
   [[nodiscard]] hir::HirFunction& apply_returns_ref(hir::HirFunction& function);
   // A borrow return needs a referent: `ref void` is meaningless (06 S06.1.R03.3).
+  // The statically guaranteed alignment of a place address. Unknown (nullopt) through
+  // dynamic indices, pointer dereferences, and class-handle fields.
+  [[nodiscard]] std::optional<std::uint32_t> place_alignment(
+      const hir::HirPlace& place) const;
   void check_ref_return_type(const hir::HirFunction& function, Span span);
   [[nodiscard]] HirExprId read_ref_result(HirExprId call, Span span);
   [[nodiscard]] HirExprId ref_argument(HirExprId value, FuncId callee, Span span);

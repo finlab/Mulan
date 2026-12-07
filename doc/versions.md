@@ -4950,3 +4950,28 @@ Harden the MIR verifier for bounds/null checks and unsafe provenance.
 - Remaining P0 verifier work: `mem*` length/overlap/target checks (no buffer-size information in
   MIR), alignment (needs per-operation unsafe classification), per-op `CheckPolicy` /
   `UnsafeNoCheck`, and debug-only markers.
+
+#### build 724 — 2026-12-07
+
+Add C memory-operation and alignment checks to the MIR verifier.
+
+- `mir::CallStmt` carries a `MemIntrinsic` tag (Copy/Move/Fill/Compare), set by lowering for
+  extern `memcpy`/`memmove`/`memset`/`memcmp` calls with the expected pointer/integer shape.
+- The verifier tracks pointer origins (address-of, casts, copies, constant indices) as a
+  must-analysis over the CFG: root local, byte offset, and the addressed capacity. Constant
+  lengths are checked against the known destination and source capacity; `memcpy` with the
+  same address or overlapping constant ranges is rejected (`memmove` allows overlap); null
+  pointers with a nonzero or unknown length are rejected. Unknown origins or lengths are
+  skipped.
+- `ref` arguments are checked for natural alignment through the same origins; packed fields
+  and other unaligned subobjects cannot bind a `ref` in safe code.
+- HIR: `->` pointer dereference now requires an `unsafe` block (the method receiver `this->`
+  stays safe), matching the pointer-dereference contract.
+- HIR: a `ref` argument bound to an under-aligned place reports `E_SEMA_UNSAFE_REQUIRED`;
+  an `unsafe` block overrides it.
+- New tests cover destination capacity, overlap (memcpy vs memmove), null pointers,
+  unknown capacities, arrow-unsafe diagnostics, and ref alignment. 542/542 unit, 705/705
+  regression, 310/310 CTest.
+- Remaining: mem* violations surface as verifier-internal errors (no user-facing diagnostic
+  yet), implicit-receiver alignment is unchecked, and raw-pointer dereference gating in MIR
+  waits for a trusted-lowering marker for generated closure/adaptor code.

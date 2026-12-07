@@ -829,7 +829,7 @@ MU_TEST(mir, null_policy_controls_check_insertion) {
 }
 
 MU_TEST(mir, verifier_requires_a_dominating_bounds_check) {
-  LoweredMir lowered("int f() { int[3] a = {1, 2, 3}; return a[1]; }\n");
+  LoweredMir lowered("int f(int i) { int[3] a = {1, 2, 3}; return a[i]; }\n");
   CHECK(!lowered.diag.has_errors());
   bool removed = false;
   for (auto& block : lowered.unit.functions[0].blocks) {
@@ -984,4 +984,112 @@ MU_TEST(mir, verifier_accepts_disabled_bounds_and_null_checks) {
       true, true, false);
   CHECK(!no_null.diag.has_errors());
   CHECK(!no_null.verify().has_value());
+}
+
+namespace {
+constexpr char kMemPrelude[] = R"(
+extern void* memcpy(void* destination, void* source, usize count);
+extern void* memmove(void* destination, void* source, usize count);
+struct Buf { byte[8] data; }
+)";
+}
+
+MU_TEST(mir, verifier_accepts_memcpy_within_the_destination) {
+  LoweredMir lowered(std::string(kMemPrelude) +
+                     "int f(byte[8]* src) {\n"
+                     "    Buf b = {};\n"
+                     "    // SAFETY: the copy fits the destination and the source.\n"
+                     "    unsafe { memcpy((&b.data) as void*, src as void*, 8); }\n"
+                     "    return 0;\n"
+                     "}\n");
+  CHECK(!lowered.diag.has_errors());
+  CHECK(!lowered.verify().has_value());
+}
+
+MU_TEST(mir, verifier_rejects_memcpy_past_the_destination) {
+  LoweredMir lowered(std::string(kMemPrelude) +
+                     "int f(byte[8]* src) {\n"
+                     "    Buf b = {};\n"
+                     "    // SAFETY: test.\n"
+                     "    unsafe { memcpy((&b.data) as void*, src as void*, 12); }\n"
+                     "    return 0;\n"
+                     "}\n");
+  CHECK(!lowered.diag.has_errors());
+  const auto error = lowered.verify();
+  CHECK(error.has_value());
+  if (error.has_value()) CHECK(error->find("exceeds the object's size") != std::string::npos);
+}
+
+MU_TEST(mir, verifier_rejects_overlapping_memcpy_but_allows_memmove) {
+  LoweredMir copy(std::string(kMemPrelude) +
+                  "int f() {\n"
+                  "    Buf b = {};\n"
+                  "    // SAFETY: test.\n"
+                  "    unsafe { memcpy((&b.data) as void*, (&b.data[1]) as void*, 4); }\n"
+                  "    return 0;\n"
+                  "}\n");
+  CHECK(!copy.diag.has_errors());
+  const auto error = copy.verify();
+  CHECK(error.has_value());
+  if (error.has_value()) CHECK(error->find("overlap") != std::string::npos);
+
+  LoweredMir move(std::string(kMemPrelude) +
+                  "int f() {\n"
+                  "    Buf b = {};\n"
+                  "    // SAFETY: memmove tolerates overlap.\n"
+                  "    unsafe { memmove((&b.data) as void*, (&b.data[1]) as void*, 4); }\n"
+                  "    return 0;\n"
+                  "}\n");
+  CHECK(!move.diag.has_errors());
+  CHECK(!move.verify().has_value());
+}
+
+MU_TEST(mir, verifier_rejects_null_memcpy_with_a_nonzero_length) {
+  LoweredMir lowered(std::string(kMemPrelude) +
+                     "int f(byte[8]* src) {\n"
+                     "    // SAFETY: test.\n"
+                     "    unsafe { memcpy((null as void*), src as void*, 4); }\n"
+                     "    return 0;\n"
+                     "}\n");
+  CHECK(!lowered.diag.has_errors());
+  const auto error = lowered.verify();
+  CHECK(error.has_value());
+  if (error.has_value()) CHECK(error->find("null pointer") != std::string::npos);
+}
+
+MU_TEST(mir, verifier_checks_ref_argument_alignment) {
+  LoweredMir lowered(
+      "packed struct P { byte tag; int value; }\n"
+      "void bump(ref int value) { value += 1; }\n"
+      "int main() {\n"
+      "    P p = {};\n"
+      "    // SAFETY: test.\n"
+      "    unsafe { bump(p.value); }\n"
+      "    return 0;\n"
+      "}\n");
+  CHECK(!lowered.diag.has_errors());
+  CHECK(!lowered.verify().has_value());
+
+  bool cleared = false;
+  for (auto& function : lowered.unit.functions) {
+    for (auto& block : function.blocks) {
+      for (auto& statement : block.stmts) {
+        if (!std::holds_alternative<muc::mir::CallStmt>(statement.data)) continue;
+        const auto& call = std::get<muc::mir::CallStmt>(statement.data);
+        if (call.callee.value() >= lowered.unit.functions.size()) continue;
+        if (lowered.interner.view(
+                lowered.unit.functions[call.callee.value()].name) != "bump") {
+          continue;
+        }
+        statement.unsafe = false;
+        cleared = true;
+      }
+    }
+  }
+  CHECK(cleared);
+  const auto error = lowered.verify();
+  CHECK(error.has_value());
+  if (error.has_value()) {
+    CHECK(error->find("ref argument is not aligned") != std::string::npos);
+  }
 }
