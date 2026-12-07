@@ -4765,3 +4765,14 @@ Reject malformed UTF-8 in String.char_at (round 8 of the audit).
 - The string_char_at fixture adds an invalid lead byte, invalid continuation, overlong
   sequence, surrogate and a code point above U+10FFFF.
 - Tests: cli_build_run_string_char_at; 519/519 unit, 305/305 CTest.
+#### build 714 — 2026-12-07
+
+Harden String ownership and length arithmetic (round 9 of the audit).
+
+- __from_static documents its buffer contract, is static unsafe, and rejects a negative count
+  or a null buffer with a non-zero count; __from_owned rejects counts outside the owner.
+- cstr rejects negative lengths and the isize maximum before len + 1 and allocation.
+- split rejects a part counter that would overflow isize.
+- operator+ checks both lengths and the addition before allocating and copying.
+- StringBuilder::reserve checks used + extra and grows with a bounded doubling loop.
+- Tests: string_api oversized/rejected cases; 519/519 unit, 305/305 CTest.

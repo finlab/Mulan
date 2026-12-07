@@ -19,7 +19,11 @@ public struct String {
 
     // Compiler literal contract: static bytes plus a length. The bytes must outlive the
     // program (a string literal or an immortal define), and are never written through.
-    public static String __from_static(const char* bytes, isize count) {
+    /// # Safety
+    /// `bytes` must remain readable for `count` bytes for the lifetime of the program.
+    public static unsafe String __from_static(const char* bytes, isize count) {
+        if count < 0 { throw IndexError(); }
+        if count > 0 and bytes == null { throw NullReferenceError(); }
         String value = {};
         // SAFETY: the compiler guarantees an immortal, immutable buffer of `count` bytes.
         unsafe { value.data = bytes as char*; }
@@ -29,6 +33,7 @@ public struct String {
 
     // Library-internal constructor for an owned byte buffer (formatting, builders).
     public static String __from_owned(char[] owner, isize count) {
+        if count < 0 or count > owner.length() { throw IndexError(); }
         String value = {};
         value.owner = owner;
         if count > 0 {
@@ -142,7 +147,11 @@ public struct String {
     public char* cstr() const {
         // SAFETY: the std.mem block is exactly `len + 1` bytes; ownership is returned.
         unsafe {
-            char* copy = mu_alloc((len + 1) as usize) as char*;
+            if len < 0 or len == 0x7FFFFFFFFFFFFFFF as isize {
+                throw OutOfMemoryError();
+            }
+            const isize allocation_size = len + 1;
+            char* copy = mu_alloc(allocation_size as usize) as char*;
             if copy == null { throw OutOfMemoryError(); }
             for i in 0 as isize..len { copy[i] = data[i]; }
             copy[len] = 0 as char;
@@ -228,6 +237,7 @@ public struct String {
         while at <= len {
             const isize found = index_of(substr(at, len - at), separator);
             if found < 0 { break; }
+            if parts == 0x7FFFFFFFFFFFFFFF as isize { throw OutOfMemoryError(); }
             parts += 1 as isize;
             at = at + found + separator.length();
         }
@@ -247,14 +257,20 @@ public struct String {
     public static String operator+(String a, String b) {
         if a.len == 0 and b.len == 0 { return a; }
         String result = {};
-        // SAFETY: the fresh buffer is exactly `a.len + b.len` bytes; both sources fit.
+        // SAFETY: length addition is checked before allocating and copying either source.
         unsafe {
-            char[] buffer = new char[a.len + b.len];
+            if a.len < 0 { throw OutOfMemoryError(); }
+            if b.len < 0 { throw OutOfMemoryError(); }
+            if a.len > (0x7FFFFFFFFFFFFFFF as isize) - b.len {
+                throw OutOfMemoryError();
+            }
+            const isize total = a.len + b.len;
+            char[] buffer = new char[total];
             for i in 0 as isize..a.len { buffer[i] = a.data[i]; }
             for i in 0 as isize..b.len { buffer[i + a.len] = b.data[i]; }
             result.owner = buffer;
             result.data = &buffer[0];
-            result.len = a.len + b.len;
+            result.len = total;
         }
         return result;
     }
@@ -571,11 +587,21 @@ public struct StringBuilder {
     public void clear() { used = 0; }
 
     private void reserve(isize extra) {
+        const isize maximum = 0x7FFFFFFFFFFFFFFF as isize;
+        if extra < 0 or used < 0 or used > maximum - extra {
+            throw OutOfMemoryError();
+        }
         const isize needed = used + extra;
         if needed <= buffer.length() { return; }
-        isize capacity = buffer.length() * 2;
-        if capacity < needed { capacity = needed; }
+        isize capacity = buffer.length();
         if capacity < 16 { capacity = 16; }
+        while capacity < needed {
+            if capacity > maximum / 2 {
+                capacity = needed;
+                break;
+            }
+            capacity *= 2 as isize;
+        }
         // SAFETY: the fresh buffer is owned by the builder; the used prefix is copied.
         unsafe {
             char[] grown = new char[capacity];

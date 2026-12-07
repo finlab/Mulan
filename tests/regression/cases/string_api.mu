@@ -31,6 +31,34 @@ int main() {
     String empty = String.from_bytes(none);
     if empty != "" { return 17; }
 
+    char[] short_owner = new char[1];
+    bool rejected = false;
+    try { String invalid = String.__from_owned(short_owner, 2); }
+    catch (IndexError e) { rejected = true; }
+    if not rejected { return 19; }
+
+    char marker = 'x';
+    String huge = "";
+    // SAFETY: the length is a deliberate arithmetic probe; no byte is read.
+    unsafe { huge = String.__from_static(&marker, 0x7FFFFFFFFFFFFFFF as isize); }
+
+    StringBuilder overflow_builder = StringBuilder.with_capacity(1);
+    overflow_builder.append("a");
+    rejected = false;
+    try { overflow_builder.append(huge); }
+    catch (OutOfMemoryError e) { rejected = true; }
+    if not rejected { return 20; }
+
+    rejected = false;
+    try { String joined = "a" + huge; }
+    catch (OutOfMemoryError e) { rejected = true; }
+    if not rejected { return 21; }
+
+    rejected = false;
+    try { char* terminated = huge.cstr(); }
+    catch (OutOfMemoryError e) { rejected = true; }
+    if not rejected { return 22; }
+
     StringBuilder builder = StringBuilder.with_capacity(4);
     builder.append("ab");
     builder.append_char('c');
