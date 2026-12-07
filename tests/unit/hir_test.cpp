@@ -3037,4 +3037,31 @@ MU_TEST(hir, verifier_rejects_unpaired_rethrow_bindings) {
     CHECK(error.has_value());
     if (error.has_value()) CHECK(error->find("value and tag bindings") != std::string::npos);
   }
+
+MU_TEST(hir, rejects_array_layout_that_overflows_the_type_size) {
+  CHECK(Lowered("byte[4294967295][4294967295] huge;\nint main() { return 0; }\n")
+            .reports(muc::DiagId::SemaLiteralRange));
+}
+
+MU_TEST(hir, saturates_the_enum_counter_at_int64_max) {
+  // The enumerator is out of the language's int range, but the implicit next-value
+  // counter must not overflow while the diagnostic is produced.
+  CHECK(Lowered("enum E { A = 9223372036854775807L, B }\nint main() { return 0; }\n")
+            .reports(muc::DiagId::SemaLiteralRange));
+}
+
+MU_TEST(hir, rejects_an_inclusive_range_fill_past_the_array_capacity) {
+  CHECK(Lowered("int main() { long[3] xs = {1L ..= 9223372036854775807L}; return 0; }\n")
+            .reports(muc::DiagId::SemaTypeMismatch));
+}
+
+MU_TEST(hir, rejects_a_negative_step_on_an_unsigned_range) {
+  CHECK(Lowered("int main() { for i in 0u ..= 5u step -1 { } return 0; }\n")
+            .reports(muc::DiagId::SemaTypeMismatch));
+}
+
+MU_TEST(hir, rejects_a_range_step_outside_the_bound_type) {
+  CHECK(Lowered("int main() { for i in (0 as byte) .. (5 as byte) step 300 { } "
+                "return 0; }\n")
+            .reports(muc::DiagId::SemaTypeMismatch));
 }

@@ -26,7 +26,9 @@ bool one_of(TypeId id, std::initializer_list<TypeId> options) {
 }  // namespace
 
 TypeTable::TypeTable(const TargetInfo& target)
-    : pointer_bits_(target.pointer_bits), pointer_align_(target.pointer_align) {
+    : pointer_bits_(target.pointer_bits),
+      pointer_align_(target.pointer_align),
+      char_signed_(target.char_signed) {
   types_.push_back({TypeKind::Error, 0, 1, {}, 0, "<error>", {}, {}, false, false, false, {}, 0, 0, 1, false, false});
   types_.push_back({TypeKind::Void, 0, 1, {}, 0, "void", {}, {}, false, false, false, {}, 0, 0, 1, false, false});
   types_.push_back({TypeKind::Bool, 8, 1, {}, 0, "bool", {}, {}, false, false, false, {}, 0, 0, 1, false, false});
@@ -312,14 +314,10 @@ TypeId TypeTable::enum_type(
 TypeId TypeTable::function_pointer_type(const std::vector<TypeId>& params,
                                            TypeId return_type, bool is_unsafe,
                                            bool is_noexcept) const {
-  std::uint64_t key = 1469598103934665603ull;
-  auto mix = [&](std::uint32_t value) {
-    key = (key ^ value) * 1099511628211ull;
-  };
-  mix(return_type.value());
-  mix(is_unsafe ? 1u : 0u);
-  mix(is_noexcept ? 2u : 0u);
-  for (TypeId param : params) mix(param.value());
+  std::string key = "function-pointer:" + std::to_string(return_type.value()) + ":" +
+                    (is_unsafe ? "1" : "0") + ":" + (is_noexcept ? "1" : "0") + ":" +
+                    std::to_string(params.size());
+  for (TypeId param : params) key += ":" + std::to_string(param.value());
   if (const auto found = callable_types_.find(key); found != callable_types_.end()) {
     return found->second;
   }
@@ -342,15 +340,10 @@ TypeId TypeTable::function_pointer_type(const std::vector<TypeId>& params,
 
 TypeId TypeTable::delegate_type(const std::vector<TypeId>& params, TypeId return_type,
                                 bool is_unsafe, bool is_noexcept) const {
-  std::uint64_t key = 1469598103934665603ull;
-  auto mix = [&](std::uint32_t value) {
-    key = (key ^ value) * 1099511628211ull;
-  };
-  mix(return_type.value());
-  mix(3u);
-  mix(is_unsafe ? 1u : 0u);
-  mix(is_noexcept ? 2u : 0u);
-  for (TypeId param : params) mix(param.value());
+  std::string key = "delegate:" + std::to_string(return_type.value()) + ":" +
+                    (is_unsafe ? "1" : "0") + ":" + (is_noexcept ? "1" : "0") + ":" +
+                    std::to_string(params.size());
+  for (TypeId param : params) key += ":" + std::to_string(param.value());
   if (const auto found = callable_types_.find(key); found != callable_types_.end()) {
     return found->second;
   }
@@ -658,7 +651,7 @@ bool TypeTable::is_integer(TypeId id) const {
 
 bool TypeTable::is_signed_integer(TypeId id) const {
   switch (kind(id)) {
-    case TypeKind::Char:
+    case TypeKind::Char: return char_signed_;
     case TypeKind::Short:
     case TypeKind::Int:
     case TypeKind::Long:

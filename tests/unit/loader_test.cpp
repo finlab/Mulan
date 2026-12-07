@@ -353,3 +353,53 @@ MU_TEST(loader, exported_equality_uses_width_aware_promotions) {
   const auto& entry = loaded.units.units[loaded.units.entry_index];
   CHECK_EQ(entry.program.functions.size(), 1u);
 }
+
+MU_TEST(loader, rejects_mixed_bool_and_integer_constant_operands) {
+  TempDir dir;
+  dir.write("flags.mu",
+            "public unit flags;\n"
+            "public const bool EQ_INTEGER = true == 1;\n"
+            "public const bool NE_INTEGER = false != 0;\n"
+            "public const bool ARITH = true + 1;\n"
+            "public const bool BITWISE = true & 1;\n"
+            "public const bool ORDERED = true < false;\n"
+            "public const bool LOGICAL_MIXED = true and 1;\n"
+            "public const bool NOT_INTEGER = not 1;\n");
+  dir.write("main.mu", "use flags;\n#if EQ_INTEGER { int selected() { return 0; } }\n");
+  Loaded loaded(dir.path / "main.mu");
+  CHECK(loaded.diag.has_errors());
+}
+
+MU_TEST(loader, accepts_pure_bool_constant_operators) {
+  TempDir dir;
+  dir.write("flags.mu",
+            "public unit flags;\n"
+            "public const bool AND_OPERANDS = true and not false;\n"
+            "public const bool EQ_BOOL = true == true;\n");
+  dir.write("main.mu",
+            "use flags;\n"
+            "#if AND_OPERANDS and EQ_BOOL { int selected() { return 0; } }\n");
+  Loaded loaded(dir.path / "main.mu");
+  CHECK(loaded.units.ok);
+  CHECK(!loaded.diag.has_errors());
+}
+
+MU_TEST(loader, rejects_float_constant_at_the_int64_upper_bound) {
+  TempDir dir;
+  dir.write("flags.mu",
+            "public unit flags;\n"
+            "public const long BIG = 9223372036854775808.0 as long;\n");
+  dir.write("main.mu", "use flags;\n#if BIG > 0 { int selected() { return 0; } }\n");
+  Loaded loaded(dir.path / "main.mu");
+  CHECK(loaded.diag.has_errors());
+}
+
+MU_TEST(loader, accepts_float_constant_below_the_int64_upper_bound) {
+  TempDir dir;
+  dir.write("flags.mu",
+            "public unit flags;\n"
+            "public const long EDGE = 9223372036854774784.0 as long;\n");
+  dir.write("main.mu", "use flags;\nint main() { return 0; }\n");
+  Loaded loaded(dir.path / "main.mu");
+  CHECK(!loaded.diag.has_errors());
+}

@@ -23,6 +23,8 @@ struct String {
     static String __from_static(const char* bytes, isize count) { return {}; }
     static String __format_int(long value, int base, bool uppercase, isize width,
                                bool zero_pad, bool left_align) { return {}; }
+    static String __format_uint(ulong value, int base, bool uppercase, isize width,
+                                bool zero_pad, bool left_align) { return {}; }
     static String __format_float(double value, char format, int precision,
                                  isize width, bool left_align) { return {}; }
     static String __pad(String value, isize width, char fill, int align) {

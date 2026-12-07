@@ -373,6 +373,7 @@ class HirBuilder {
   bool string_contract_resolved_ = false;
   FuncId string_factory_{};
   FuncId string_format_int_{};
+  FuncId string_format_uint_{};
   FuncId string_format_float_{};
   FuncId string_pad_{};
   [[nodiscard]] HirExprId build_string_literal(std::string_view bytes, Span span);

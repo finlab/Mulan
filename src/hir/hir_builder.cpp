@@ -1575,6 +1575,7 @@ void HirBuilder::resolve_string_contract() {
   if (!string_type_.valid()) return;
   string_factory_ = string_static_method("__from_static").value_or(FuncId{});
   string_format_int_ = string_static_method("__format_int").value_or(FuncId{});
+  string_format_uint_ = string_static_method("__format_uint").value_or(FuncId{});
   string_format_float_ = string_static_method("__format_float").value_or(FuncId{});
   string_pad_ = string_static_method("__pad").value_or(FuncId{});
   const auto check = [&](FuncId id, std::string_view name,
@@ -1605,6 +1606,8 @@ void HirBuilder::resolve_string_contract() {
   check(string_factory_, "__from_static", {byte_pointer, isize});
   check(string_format_int_, "__format_int",
         {types_.long_type(), integer, boolean, isize, boolean, boolean});
+  check(string_format_uint_, "__format_uint",
+        {types_.ulong_type(), integer, boolean, isize, boolean, boolean});
   check(string_format_float_, "__format_float",
         {types_.double_type(), character, integer, isize, boolean});
   check(string_pad_, "__pad", {string_type_, isize, character, integer});
@@ -1659,7 +1662,9 @@ void HirBuilder::declare_enums() {
               "enum value is outside the 'int' range");
       }
       variants.emplace_back(variant_name, value);
-      next = value + 1;
+      // Keep an out-of-range enumerator diagnosable without overflowing the
+      // compiler's signed next-value counter at INT64_MAX.
+      next = value == std::numeric_limits<std::int64_t>::max() ? value : value + 1;
     }
     const TypeId type = types_.enum_type(type_key(current_unit_, name, visibility), name,
                                          variants);
@@ -4318,8 +4323,10 @@ std::optional<HirBuilder::ManifestConstant> HirBuilder::eval_manifest(
               return fail("constant conversion requires a finite value");
             }
             const double truncated = std::trunc(input.floating);
-            if (truncated < -9.2233720368547758e18 ||
-                truncated > 9.2233720368547758e18) {
+            // The exact half-open bound: INT64_MAX rounds to 2^63 as a double, so
+            // testing `> 2^63` would let 2^63 through to an undefined cast.
+            const double upper = 9223372036854775808.0;  // 2^63
+            if (truncated < -upper || truncated >= upper) {
               return fail("constant does not fit the target type");
             }
             result = static_cast<std::int64_t>(truncated);
@@ -9054,6 +9061,13 @@ TypeId HirBuilder::lower_type_impl(const ast::TypeExpr& type) {
               "array length must be a positive constant that fits in 32 bits");
         return types_.error_type();
       }
+      const std::uint64_t element_bits = types_.info(element).bits;
+      if (element_bits != 0 &&
+          element_bits > std::numeric_limits<std::uint64_t>::max() / length_value) {
+        error(type.span, DiagId::SemaLiteralRange,
+              "array size exceeds the maximum representable type layout");
+        return types_.error_type();
+      }
       return types_.array_of(element, length_value);
     }
     default:
@@ -11810,6 +11824,36 @@ HirStmtId HirBuilder::build_for_in_range(const ast::ForInStmt& for_in) {
       return {};
     }
   }
+  const Span step_span = for_in.step != nullptr ? for_in.step->span : span;
+  const bool signed_range = types_.is_signed_integer(value_type);
+  if (step_value < 0 && !signed_range) {
+    error(step_span, DiagId::SemaTypeMismatch,
+          "an unsigned range cannot use a negative step");
+    return {};
+  }
+  const int step_bits = static_cast<int>(types_.info(value_type).bits);
+  if (signed_range) {
+    const std::int64_t minimum =
+        step_bits >= 64 ? std::numeric_limits<std::int64_t>::min()
+                        : -(std::int64_t{1} << (step_bits - 1));
+    const std::int64_t maximum =
+        step_bits >= 64 ? std::numeric_limits<std::int64_t>::max()
+                        : (std::int64_t{1} << (step_bits - 1)) - 1;
+    if (step_value < minimum || step_value > maximum) {
+      error(step_span, DiagId::SemaLiteralRange,
+            "range step is outside the range type's representable limits");
+      return {};
+    }
+  } else {
+    const std::uint64_t maximum =
+        step_bits >= 64 ? std::numeric_limits<std::uint64_t>::max()
+                        : (std::uint64_t{1} << step_bits) - 1;
+    if (static_cast<std::uint64_t>(step_value) > maximum) {
+      error(step_span, DiagId::SemaLiteralRange,
+            "range step is outside the range type's representable limits");
+      return {};
+    }
+  }
   const bool reverse = step_value < 0;
   const auto read = [&](LocalId local) {
     return unit_.add_expr(value_type, span, hir::HirPlaceRead{hir::HirPlace{local, {}}});
@@ -11900,6 +11944,62 @@ HirStmtId HirBuilder::build_for_in_range(const ast::ForInStmt& for_in) {
         span, hir::HirAssign{hir::HirPlace{counter_local, {}}, counter_next});
     step = unit_.add_stmt(span, hir::HirStmtGroup{{step, counter_step}});
   }
+  // The induction variable is updated by the loop's step block, which also runs after
+  // a continue. Stop there before a signed or unsigned addition can wrap.
+  const int integer_bits = static_cast<int>(types_.info(value_type).bits);
+  HirExprId would_overflow;
+  if (step_value > 0) {
+    std::uint64_t threshold = 0;
+    if (signed_range) {
+      const std::int64_t maximum =
+          integer_bits >= 64 ? std::numeric_limits<std::int64_t>::max()
+                             : (std::int64_t{1} << (integer_bits - 1)) - 1;
+      const std::int64_t minimum =
+          integer_bits >= 64 ? std::numeric_limits<std::int64_t>::min()
+                             : -(std::int64_t{1} << (integer_bits - 1));
+      const std::uint64_t span =
+          static_cast<std::uint64_t>(maximum) - static_cast<std::uint64_t>(minimum);
+      threshold = static_cast<std::uint64_t>(step_value) > span
+                      ? static_cast<std::uint64_t>(minimum - 1)
+                      : static_cast<std::uint64_t>(maximum - step_value);
+    } else {
+      const std::uint64_t maximum =
+          integer_bits >= 64 ? std::numeric_limits<std::uint64_t>::max()
+                             : (std::uint64_t{1} << integer_bits) - 1;
+      threshold = maximum - static_cast<std::uint64_t>(step_value);
+    }
+    would_overflow = unit_.add_expr(
+        types_.bool_type(), span,
+        hir::HirBinary{BinaryOp::Greater, read(hidden),
+                       unit_.add_expr(value_type, span, hir::HirIntLiteral{threshold})});
+  } else {
+    const std::int64_t minimum =
+        integer_bits >= 64 ? std::numeric_limits<std::int64_t>::min()
+                           : -(std::int64_t{1} << (integer_bits - 1));
+    const std::int64_t threshold = minimum - step_value;
+    would_overflow = unit_.add_expr(
+        types_.bool_type(), span,
+        hir::HirBinary{BinaryOp::Less, read(hidden),
+                       unit_.add_expr(value_type, span,
+                                      hir::HirIntLiteral{static_cast<std::uint64_t>(
+                                          threshold)})});
+  }
+  if (index_local.valid()) {
+    const HirExprId counter = unit_.add_expr(
+        types_.isize_type(), span,
+        hir::HirPlaceRead{hir::HirPlace{counter_local, {}}});
+    const HirExprId counter_at_max = unit_.add_expr(
+        types_.bool_type(), span,
+        hir::HirBinary{BinaryOp::Equal, counter,
+                       unit_.add_expr(types_.isize_type(), span,
+                                      hir::HirIntLiteral{static_cast<std::uint64_t>(
+                                          std::numeric_limits<std::int64_t>::max())})});
+    would_overflow = unit_.add_expr(
+        types_.bool_type(), span,
+        hir::HirBinary{BinaryOp::LogicalOr, would_overflow, counter_at_max});
+  }
+  const HirStmtId stop = unit_.add_stmt(span, hir::HirBreak{});
+  step = unit_.add_stmt(span, hir::HirIf{would_overflow, stop, step});
   hir::HirBlock outer;
   outer.stmts.push_back(unit_.add_stmt(
       span, hir::HirFor{init, condition, step, body}));
@@ -14818,7 +14918,8 @@ HirExprId HirBuilder::build_nonbinary_expression(const ast::Expr& expr, TypeId e
             }
             const bool padded = center || custom_pad;
             piece = call_string_helper(
-                string_format_int_, part.expression->span,
+                types_.is_signed_integer(type) ? string_format_int_ : string_format_uint_,
+                part.expression->span,
                 {piece,
                  unit_.add_expr(types_.int_type(), part.expression->span,
                                 hir::HirIntLiteral{static_cast<std::uint64_t>(base)}),
@@ -17490,11 +17591,35 @@ HirExprId HirBuilder::build_nonbinary_expression(const ast::Expr& expr, TypeId e
                     "a range fill requires integer constants");
               continue;
             }
-            const std::int64_t last = end->integer + (range.inclusive ? 1 : 0);
-            for (std::int64_t value = begin->integer; value < last; ++value) {
-              elements.push_back(unit_.add_expr(
-                  array.element, element->span,
-                  hir::HirIntLiteral{static_cast<std::uint64_t>(value)}));
+            if (begin->integer <= end->integer) {
+              const std::uint64_t distance =
+                  static_cast<std::uint64_t>(end->integer) -
+                  static_cast<std::uint64_t>(begin->integer);
+              const std::uint64_t remaining =
+                  elements.size() >= array.length ? 0 : array.length - elements.size();
+              const bool exceeds_array =
+                  range.inclusive ? distance >= remaining : distance > remaining;
+              if (exceeds_array) {
+                error(element->span, DiagId::SemaTypeMismatch,
+                      "range fill exceeds the remaining array elements");
+                continue;
+              }
+              if (range.inclusive) {
+                std::int64_t value = begin->integer;
+                while (true) {
+                  elements.push_back(unit_.add_expr(
+                      array.element, element->span,
+                      hir::HirIntLiteral{static_cast<std::uint64_t>(value)}));
+                  if (value == end->integer) break;
+                  ++value;  // safe: the end bound is strictly greater than value
+                }
+              } else {
+                for (std::int64_t value = begin->integer; value < end->integer; ++value) {
+                  elements.push_back(unit_.add_expr(
+                      array.element, element->span,
+                      hir::HirIntLiteral{static_cast<std::uint64_t>(value)}));
+                }
+              }
             }
             continue;
           }

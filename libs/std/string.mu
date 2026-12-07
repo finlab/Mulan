@@ -332,6 +332,61 @@ public struct String {
         }
     }
 
+    // Unsigned entry point for f-string interpolation. The integer bits of a value
+    // above INT64_MAX are not representable as a `long`, so decimal formatting needs
+    // the unsigned conversion. Hex and octal are bit-preserving and stay shared.
+    public static String __format_uint(ulong value, int base, bool uppercase, isize width,
+                                       bool zero_pad, bool left_align) {
+        if (base == 16 or base == 8) {
+            return String.__format_int(value as long, base, uppercase, width, zero_pad,
+                                       left_align);
+        }
+        char[48] format_buffer = {};
+        // SAFETY: the format buffer fits every emitted character; snprintf only writes bounds.
+        unsafe {
+            int at = 0;
+            format_buffer[at] = 37 as char;  // '%'
+            at += 1;
+            if left_align { format_buffer[at] = 45 as char; at += 1; }  // '-'
+            if zero_pad { format_buffer[at] = 48 as char; at += 1; }    // '0'
+            if width > 0 {
+                char[24] digits = {};
+                int digit_count = 0;
+                isize remaining = width;
+                while remaining > 0 {
+                    digits[digit_count] = (48 + (remaining % 10 as isize) as int) as char;
+                    digit_count += 1;
+                    remaining /= 10 as isize;
+                }
+                while digit_count > 0 {
+                    digit_count -= 1;
+                    format_buffer[at] = digits[digit_count];
+                    at += 1;
+                }
+            }
+            format_buffer[at] = 108 as char;  // 'l'
+            at += 1;
+            format_buffer[at] = 108 as char;  // 'l'
+            at += 1;
+            format_buffer[at] = 117 as char;  // 'u'
+            at += 1;
+            format_buffer[at] = 0 as char;
+
+            isize size = width + 64;
+            if size < 64 { size = 64; }
+            char[] buffer = new char[size];
+            int written = snprintf(&buffer[0], size as usize, &format_buffer[0], value);
+            isize actual = written as isize;
+            if actual < 0 { actual = 0; }
+            if actual >= size { actual = size - 1; }
+            String result = {};
+            result.owner = buffer;
+            result.data = &buffer[0];
+            result.len = actual;
+            return result;
+        }
+    }
+
     // `format` is 'f', 'e', or 'g'; `precision` -1 means the C default.
     public static String __format_float(double value, char format, int precision,
                                         isize width, bool left_align) {

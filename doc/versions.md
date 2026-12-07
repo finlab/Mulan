@@ -4697,3 +4697,31 @@ prelude type.
 - Tests: `string_layout` replaces `string_sso` (24-byte v0 layout), new `string_api` covers
   substr/split/trim/to_ascii_lower/StringBuilder and the derived comparisons; 698/698
   regression, 494/494 unit, 304/304 CTest. Spec 13 S13.4.R02, decision 80.
+
+#### build 710 — 2026-12-07
+
+Land the still-applicable compiler-audit findings from #44 and #46.
+
+- Verifier hardening: catch types, rethrow bindings, borrow guards, extern stores and
+  variant metadata are validated before the HIR verifier indexes them; callee parameter
+  ids, aggregate metadata and capturing-delegate environments are validated in MIR.
+- Reference counts: strong and weak release trap an underflow instead of wrapping.
+- F-strings: a dedicated `String.__format_uint` prints `ulong` decimal values through
+  `%llu`, and lowering picks it from the operand's signedness. The lexer tracks
+  interpolation depth, nested quotes (including triple quotes), raw strings and comments,
+  so a nested literal no longer ends the formatted string.
+- Constant evaluation: imported unit constants reject mixed boolean/integer operators;
+  float-to-integer conversion uses the half-open `[-2^63, 2^63)` bound; the enum
+  next-value counter saturates at `INT64_MAX`; inclusive array range fills check capacity
+  and terminate on the end value; nested static-array layouts reject 64-bit size overflow.
+- Ranges: unsigned ranges reject negative steps, steps outside the bound type are
+  rejected, and the induction update plus the synthetic index counter stop before
+  wrapping, including on the `continue` path. The MIR lowering keeps the loop stack
+  active while lowering the step block so the guard can break out.
+- Targets and diagnostics: `TypeTable` follows `TargetInfo.char_signed` for plain `char`,
+  callable types use kind-tagged string keys, and caret alignment measures UTF-8 display
+  width (combining marks zero, East Asian wide and emoji two cells).
+- Tests: `ulong_string_format` and `cli_build_run_ulong_string_format`; nested-literal
+  lexer/parser cases; target char signedness; array layout, enum, range-fill, range-step
+  and range-for boundary cases; imported-constant operator cases; float bound cases;
+  514/514 unit, 305/305 CTest.

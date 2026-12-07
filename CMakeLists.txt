@@ -845,6 +845,14 @@ if(MUC_BUILD_TESTS)
     COMMAND muc build "${MUC_RANGE_FORIN}" -o "${MUC_RANGE_FORIN_EXE}" --run
             --cc "${CMAKE_C_COMPILER}")
 
+  set(MUC_ULONG_FORMAT
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/fixtures/ulong_string_format.mu")
+  set(MUC_ULONG_FORMAT_EXE
+      "${CMAKE_CURRENT_BINARY_DIR}/tests/ulong_string_format${CMAKE_EXECUTABLE_SUFFIX}")
+  add_test(NAME cli_build_run_ulong_string_format
+    COMMAND muc build "${MUC_ULONG_FORMAT}" -o "${MUC_ULONG_FORMAT_EXE}" --run
+            --cc "${CMAKE_C_COMPILER}")
+
   set(MUC_EXTEND_CONFORMANCE
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/fixtures/extend_conformance.mu")
   set(MUC_EXTEND_CONFORMANCE_EXE

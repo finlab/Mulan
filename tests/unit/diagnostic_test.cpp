@@ -124,3 +124,35 @@ MU_TEST(diagnostic_sink, caret_width_uses_tab_stop_on_source_line) {
   sink.report(diagnostic);
   CHECK(sink.render_text(sources).find(" 1 | ab  X\n   |   ^^^\n") != std::string::npos);
 }
+
+namespace {
+
+std::size_t caret_index(const std::string& text) {
+  const std::size_t caret = text.rfind('^');
+  if (caret == std::string::npos) return std::string::npos;
+  const std::size_t line_start = text.rfind('\n', caret);
+  return caret - (line_start == std::string::npos ? 0 : line_start + 1);
+}
+
+std::size_t rendered_caret_column(const std::string& source, std::uint32_t begin,
+                                  std::uint32_t end) {
+  muc::SourceManager sources;
+  const auto file = sources.add_file("caret.mu", source);
+  auto diagnostic = muc::make_diagnostic(muc::DiagId::InternalError, "off");
+  diagnostic.primary = muc::Span{file, begin, end};
+  muc::DiagnosticSink sink;
+  sink.report(diagnostic);
+  return caret_index(sink.render_text(sources));
+}
+
+}  // namespace
+
+MU_TEST(diagnostic_sink, caret_width_counts_utf8_cells_not_bytes) {
+  // 'X' sits after one ASCII cell, after a two-byte 'é', and after 'e' plus a
+  // combining accent; all three must place the caret in the same cell.
+  const std::size_t ascii = rendered_caret_column("a X\n", 2, 3);
+  const std::size_t latin = rendered_caret_column("\xC3\xA9 X\n", 3, 4);
+  const std::size_t combining = rendered_caret_column("e\xCC\x81 X\n", 4, 5);
+  CHECK_EQ(latin, ascii);
+  CHECK_EQ(combining, ascii);
+}

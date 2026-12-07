@@ -232,3 +232,17 @@ MU_TEST(lexer, fstrings_accept_backslash_escaped_interpolation_braces) {
   CHECK(!lexed.diag.has_errors());
   CHECK_EQ(lexed.tokens.tokens[0].kind, muc::TokenKind::StringLiteral);
 }
+
+MU_TEST(lexer, fstring_expression_can_contain_a_string_literal_with_braces) {
+  Lexed lexed(R"(f"{ "}" }")");
+  CHECK(!lexed.diag.has_errors());
+  CHECK_EQ(lexed.tokens.tokens.size(), 2u);
+  CHECK_EQ(lexed.tokens.tokens[0].kind, muc::TokenKind::StringLiteral);
+  CHECK_EQ(lexed.text_of(0), std::string_view(R"(f"{ "}" }")"));
+}
+
+MU_TEST(lexer, fstring_expression_can_contain_a_triple_quoted_literal) {
+  Lexed lexed(R"(f"{ """x""" }")");
+  CHECK(!lexed.diag.has_errors());
+  CHECK_EQ(lexed.tokens.tokens[0].kind, muc::TokenKind::StringLiteral);
+}

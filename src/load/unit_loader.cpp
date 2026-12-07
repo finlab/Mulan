@@ -219,6 +219,12 @@ class Loader {
         if (!operand.has_value()) return std::nullopt;
         UnitConstValue value = *operand;
         if (!value.is_bool) value = promote(value);
+        if (unary.op == UnaryOp::LogicalNot) {
+          if (!value.is_bool) return std::nullopt;
+          value.boolean = !value.boolean;
+          return value;
+        }
+        if (value.is_bool) return std::nullopt;
         if (unary.op == UnaryOp::Negate) {
           if (value.is_unsigned) {
             value.integer = static_cast<std::int64_t>(
@@ -235,7 +241,6 @@ class Loader {
           normalize_integer(value);
         }
         if (unary.op == UnaryOp::Negate) normalize_integer(value);
-        if (unary.op == UnaryOp::LogicalNot) value.boolean = !value.boolean;
         return value;
       }
       if (expr.kind == NodeKind::Binary) {
@@ -245,6 +250,17 @@ class Loader {
         if (!lhs.has_value() || !rhs.has_value()) return std::nullopt;
         if (!lhs->is_bool) *lhs = promote(*lhs);
         if (!rhs->is_bool) *rhs = promote(*rhs);
+        // Imported constant evaluation carries the operand's boolean payload separately
+        // from its integer bits; mixing the two would fabricate a value from the default.
+        const bool boolean_binary =
+            binary.op == BinaryOp::LogicalAnd || binary.op == BinaryOp::LogicalOr;
+        if (boolean_binary) {
+          if (!lhs->is_bool || !rhs->is_bool) return std::nullopt;
+        } else if (binary.op == BinaryOp::Equal || binary.op == BinaryOp::NotEqual) {
+          if (lhs->is_bool != rhs->is_bool) return std::nullopt;
+        } else if (lhs->is_bool || rhs->is_bool) {
+          return std::nullopt;
+        }
         UnitConstValue value;
         switch (binary.op) {
           case BinaryOp::LogicalAnd:

@@ -25,10 +25,52 @@ std::string location(const SourceManager& sources, Span span) {
          std::to_string(position.column);
 }
 
-// Display width of one UTF-8 byte sequence. The compiler never needs this except to align a
-// caret under source text, so approximate widths (CJK = 2, others = 1) are enough.
+// Terminal display width of one UTF-8 code point. Columns in spans are byte-based,
+// but carets must follow terminal cells: combining marks are zero-width, East Asian
+// wide/full-width characters and emoji are two cells, and other code points are one.
 std::size_t code_point_width(std::string_view bytes) {
-  return bytes.size() > 1 ? 2 : 1;
+  if (bytes.empty()) return 0;
+  const auto first = static_cast<unsigned char>(bytes[0]);
+  std::uint32_t code_point = first;
+  if (bytes.size() == 2) {
+    code_point =
+        (first & 0x1F) << 6 | (static_cast<unsigned char>(bytes[1]) & 0x3F);
+  } else if (bytes.size() == 3) {
+    code_point = (first & 0x0F) << 12 |
+                 (static_cast<unsigned char>(bytes[1]) & 0x3F) << 6 |
+                 (static_cast<unsigned char>(bytes[2]) & 0x3F);
+  } else if (bytes.size() == 4) {
+    code_point = (first & 0x07) << 18 |
+                 (static_cast<unsigned char>(bytes[1]) & 0x3F) << 12 |
+                 (static_cast<unsigned char>(bytes[2]) & 0x3F) << 6 |
+                 (static_cast<unsigned char>(bytes[3]) & 0x3F);
+  }
+
+  if ((code_point >= 0x0300 && code_point <= 0x036F) ||
+      (code_point >= 0x1AB0 && code_point <= 0x1AFF) ||
+      (code_point >= 0x1DC0 && code_point <= 0x1DFF) ||
+      (code_point >= 0x20D0 && code_point <= 0x20FF) ||
+      (code_point >= 0xFE00 && code_point <= 0xFE0F) ||
+      (code_point >= 0xFE20 && code_point <= 0xFE2F) ||
+      (code_point >= 0xE0100 && code_point <= 0xE01EF)) {
+    return 0;
+  }
+
+  if ((code_point >= 0x1100 && code_point <= 0x115F) ||
+      (code_point >= 0x2329 && code_point <= 0x232A) ||
+      (code_point >= 0x2E80 && code_point <= 0xA4CF) ||
+      (code_point >= 0xAC00 && code_point <= 0xD7A3) ||
+      (code_point >= 0xF900 && code_point <= 0xFAFF) ||
+      (code_point >= 0xFE10 && code_point <= 0xFE19) ||
+      (code_point >= 0xFE30 && code_point <= 0xFE6F) ||
+      (code_point >= 0xFF00 && code_point <= 0xFF60) ||
+      (code_point >= 0xFFE0 && code_point <= 0xFFE6) ||
+      (code_point >= 0x1F300 && code_point <= 0x1FAFF) ||
+      (code_point >= 0x1F1E6 && code_point <= 0x1F1FF) ||
+      (code_point >= 0x20000 && code_point <= 0x3FFFD)) {
+    return 2;
+  }
+  return 1;
 }
 
 std::size_t display_width(std::string_view text, std::size_t column = 0) {

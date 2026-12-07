@@ -939,3 +939,13 @@ MU_TEST(parser, fstring_interpolation_ignores_braces_in_nested_block_comments) {
   CHECK_EQ(value->parts.size(), 1u);
   CHECK(value->parts[0].is_expression);
 }
+
+MU_TEST(parser, fstring_interpolation_accepts_nested_string_literals) {
+  Parsed parsed(R"(String f() { return f"{ "}" }"; })");
+  CHECK(!parsed.diag.has_errors());
+  const auto* ret = static_cast<const muc::ast::ReturnStmt*>(
+      statement_at(parsed.program.functions[0]->body, 0));
+  const auto* value = static_cast<const muc::ast::FString*>(ret->value);
+  CHECK_EQ(value->parts.size(), 1u);
+  CHECK(value->parts[0].is_expression);
+}

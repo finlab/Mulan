@@ -1076,13 +1076,15 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
           loop_stack_.push_back({exit_block, step});
           loop_scope_depths_.push_back(block_scopes_.size());
           lower_stmt(hir_.stmt(data.body));
-          loop_scope_depths_.pop_back();
-          loop_stack_.pop_back();
           if (current_block_.valid()) set_terminator(mir::GotoTerminator{step});
 
           current_block_ = step;
+          // The step block is part of the loop: a guard emitted there may break out
+          // before the induction update wraps.
           if (data.step.valid()) lower_stmt(hir_.stmt(data.step));
           if (current_block_.valid()) set_terminator(mir::GotoTerminator{header});
+          loop_scope_depths_.pop_back();
+          loop_stack_.pop_back();
 
           current_block_ = exit_block;
         } else if constexpr (std::is_same_v<T, hir::HirUnsafeBlock>) {
