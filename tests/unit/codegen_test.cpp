@@ -36,7 +36,8 @@ struct Emitted {
   muc::CodegenResult result;
 
   explicit Emitted(std::string text, muc::TargetInfo requested_target = muc::host_target(),
-                   std::filesystem::path output_path = {})
+                   std::filesystem::path output_path = {},
+                   muc::OptLevel opt = muc::OptLevel::O0)
       : target(std::move(requested_target)), types(target) {
     if (muctest::needs_string_prelude(text)) {
       text = std::string(muctest::kStringPrelude) + text;
@@ -48,7 +49,7 @@ struct Emitted {
     muc::HirBuilder hir_builder(program, sources, interner, types, diag);
     muc::hir::HirUnit hir = hir_builder.build();
     muc::mir::MirUnit mir = muc::MirLowering(hir, types, interner).lower();
-    result = muc::codegen_llvm(mir, types, target, interner, sources, output_path);
+    result = muc::codegen_llvm(mir, types, target, interner, sources, output_path, opt);
   }
 };
 
@@ -80,6 +81,23 @@ MU_TEST(codegen, lowers_locals_and_control_flow) {
   CHECK(emitted.result.ir.find("alloca i32") != std::string::npos);
   CHECK(emitted.result.ir.find("br i1") != std::string::npos);
   CHECK(emitted.result.ir.find("define i32 @f(i8") != std::string::npos);
+}
+
+MU_TEST(codegen, opt_levels_promote_locals) {
+  const std::string source = "int main() { int x = 1; x = x + 1; return x; }\n";
+  Emitted o0(source);
+  CHECK(o0.result.ok);
+  if (o0.result.ok) {
+    CHECK(o0.result.ir.find("alloca i32") != std::string::npos);
+  }
+  for (const muc::OptLevel level :
+       {muc::OptLevel::O1, muc::OptLevel::O2, muc::OptLevel::O3}) {
+    Emitted optimized(source, muc::host_target(), {}, level);
+    CHECK(optimized.result.ok);
+    if (optimized.result.ok) {
+      CHECK(optimized.result.ir.find("alloca i32") == std::string::npos);
+    }
+  }
 }
 
 MU_TEST(codegen, lowers_explicit_casts) {

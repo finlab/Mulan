@@ -5079,3 +5079,19 @@ Instantiate imported generic templates in directive `sizeof`/`alignof`.
   HIR layout. 567/567 unit, 714/714 regression, 310/310 CTest.
 - No generated-code change (directive-time layout only). Generic value parameters, constraints,
   and alias templates remain unsupported at directive time.
+
+#### build 730 — 2026-12-08
+
+Add an explicit `-O0`/`-O1`/`-O2`/`-O3` optimization-level override.
+
+- The driver pre-pass accepts exactly the four levels and records an override applied after
+  the build profile and check overrides, so `--release -O3` and `-O3 --release` both end at
+  O3; `--release` still defaults to O2. `-O` is codegen-only: it does not change
+  `is_debug_build`, `debug_assertions`, or safety checks.
+- `muc test` forwards the explicit level to its child builds; `--dump-config` accepts the
+  flag without changing the S18.5.R07.8 format. Other `-O*` spellings exit with a usage error.
+- Tests: a codegen unit test pins O0 allocas versus O1/O2/O3 promotion; eight CLI CTests
+  cover override order, the invalid level, O3 build/run, test forwarding, help, and
+  dump-config; regression `opt_levels` forwards `-O3` through the harness. 568/568 unit,
+  715/715 regression, 318/318 CTest.
+- Default debug/O0 and release/O2 artifacts are unchanged; no L1 performance claim.

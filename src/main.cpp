@@ -78,6 +78,8 @@ constexpr char kUsage[] =
     "  -I DIR                 add a search root for use units (repeatable)\n"
     "  --max-nesting=N        set the parser/HIR nesting limit (1..512, default 256)\n"
     "  --release|--debug      select the build profile (default debug)\n"
+    "  -O0|-O1|-O2|-O3        override the profile optimization level (codegen only;\n"
+    "                         does not change is_debug_build, debug_assertions, or checks)\n"
     "  --bounds=on|off        enable/disable bounds checks (off is an unsafe/UB opt-out)\n"
     "  --null=on|off          enable/disable null checks (off is an unsafe/UB opt-out)\n"
     "  --overflow=on|off      enable/disable signed overflow/shift checks\n"
@@ -173,6 +175,8 @@ bool g_single_thread = false;
 std::optional<bool> g_bounds_override;
 std::optional<bool> g_null_override;
 std::optional<bool> g_overflow_override;
+// Explicit optimization-level override; applied after the profile so argument order is irrelevant.
+std::optional<muc::OptLevel> g_opt_override;
 // Parser/HIR recursion cap; the CLI option may lower or raise it (bounded by kMaxNestingLimit).
 std::uint32_t g_max_nesting = 256;
 constexpr std::uint32_t kMaxNestingLimit = 512;
@@ -184,6 +188,7 @@ muc::BuildConfig selected_build_config() {
   if (g_bounds_override.has_value()) build.checks.bounds = *g_bounds_override;
   if (g_null_override.has_value()) build.checks.null = *g_null_override;
   if (g_overflow_override.has_value()) build.checks.overflow = *g_overflow_override;
+  if (g_opt_override.has_value()) build.opt = *g_opt_override;
   return build;
 }
 
@@ -748,6 +753,10 @@ int run_tests(const std::vector<std::string>& args,
 
   std::string flags;
   if (g_build_config.mode == muc::BuildMode::Release) flags += " --release";
+  if (g_opt_override.has_value()) {
+    flags += std::string(" -O") +
+             static_cast<char>('0' + static_cast<int>(*g_opt_override));
+  }
   if (g_single_thread) flags += " --single-thread";
   if (g_debug_info_requested) flags += " -g";
   if (g_bounds_override.has_value()) {
@@ -1011,6 +1020,20 @@ int run(int argc, char** argv) {
     if (argument == "--release") {
       g_build_config = muc::BuildConfig::release();
       continue;
+    }
+    if (argument.size() >= 2 && argument[0] == '-' && argument[1] == 'O') {
+      if (argument.size() == 3 && argument[2] >= '0' && argument[2] <= '3') {
+        switch (argument[2]) {
+          case '0': g_opt_override = muc::OptLevel::O0; break;
+          case '1': g_opt_override = muc::OptLevel::O1; break;
+          case '2': g_opt_override = muc::OptLevel::O2; break;
+          default: g_opt_override = muc::OptLevel::O3; break;
+        }
+        continue;
+      }
+      std::cerr << "muc: '" << argument
+                << "' is not a valid optimization level; use -O0, -O1, -O2, or -O3\n";
+      return kExitUsage;
     }
     if (argument == "-g") {
       g_debug_info_requested = true;

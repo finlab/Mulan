@@ -194,6 +194,42 @@ if(MUC_BUILD_TESTS)
     COMMAND muc build "${MUC_RELEASE_SMOKE}" -o "${MUC_RELEASE_SMOKE_EXE}" --release
             --run --cc "${CMAKE_C_COMPILER}")
 
+  set(MUC_OPT_FIXTURE "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/fixtures/opt_locals.mu")
+  add_test(NAME cli_opt_o2_overrides_debug
+    COMMAND muc --dump-llvm --debug -O2 "${MUC_OPT_FIXTURE}")
+  set_tests_properties(cli_opt_o2_overrides_debug PROPERTIES
+    FAIL_REGULAR_EXPRESSION "alloca i32")
+  add_test(NAME cli_opt_o0_overrides_release_before
+    COMMAND muc --dump-llvm --release -O0 "${MUC_OPT_FIXTURE}")
+  set_tests_properties(cli_opt_o0_overrides_release_before PROPERTIES
+    PASS_REGULAR_EXPRESSION "alloca i32")
+  add_test(NAME cli_opt_o0_overrides_release_after
+    COMMAND muc --dump-llvm -O0 --release "${MUC_OPT_FIXTURE}")
+  set_tests_properties(cli_opt_o0_overrides_release_after PROPERTIES
+    PASS_REGULAR_EXPRESSION "alloca i32")
+  add_test(NAME cli_opt_invalid
+    COMMAND ${CMAKE_COMMAND}
+      -DMUC=$<TARGET_FILE:muc>
+      "-DARGS=--dump-config;-O4"
+      -DEXPECT_STATUS=2
+      "-DEXPECT_REGEX=use -O0, -O1, -O2, or -O3"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/run_cli_reject.cmake")
+  set(MUC_O3_EXE
+      "${CMAKE_CURRENT_BINARY_DIR}/tests/advanced_o3${CMAKE_EXECUTABLE_SUFFIX}")
+  add_test(NAME cli_opt_o3_build_run
+    COMMAND muc build "${MUC_RELEASE_SMOKE}" -o "${MUC_O3_EXE}"
+            --release -O3 --run --cc "${CMAKE_C_COMPILER}")
+  add_test(NAME cli_opt_forwarded_to_test
+    COMMAND muc test "${CMAKE_CURRENT_SOURCE_DIR}/tests/muc_test" -j 1 -O2
+            --cc "${CMAKE_C_COMPILER}")
+  add_test(NAME cli_help_opt COMMAND muc --help)
+  set_tests_properties(cli_help_opt PROPERTIES
+    PASS_REGULAR_EXPRESSION "-O0.*-O1.*-O2.*-O3")
+  add_test(NAME cli_dump_config_no_opt COMMAND muc --dump-config -O3)
+  set_tests_properties(cli_dump_config_no_opt PROPERTIES
+    PASS_REGULAR_EXPRESSION "is_debug_build"
+    FAIL_REGULAR_EXPRESSION "opt_level|opt =")
+
   set(MUC_MINIMAL "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/fixtures/minimal.mu")
   add_test(NAME cli_check_minimal COMMAND muc --check "${MUC_MINIMAL}")
   set_tests_properties(cli_check_minimal PROPERTIES
