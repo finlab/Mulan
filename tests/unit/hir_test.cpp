@@ -3037,6 +3037,7 @@ MU_TEST(hir, verifier_rejects_unpaired_rethrow_bindings) {
     CHECK(error.has_value());
     if (error.has_value()) CHECK(error->find("value and tag bindings") != std::string::npos);
   }
+}
 
 MU_TEST(hir, rejects_array_layout_that_overflows_the_type_size) {
   CHECK(Lowered("byte[4294967295][4294967295] huge;\nint main() { return 0; }\n")

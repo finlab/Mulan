@@ -1,0 +1,7 @@
+-- Could NOT find FFI (missing: FFI_LIBRARIES HAVE_FFI_CALL) 
+-- Could NOT find ZLIB (missing: ZLIB_LIBRARY ZLIB_INCLUDE_DIR) 
+-- Could NOT find LibXml2 (missing: LIBXML2_LIBRARY LIBXML2_INCLUDE_DIR) 
+-- muc: LLVM 23.1.5 (C:/msys64/mingw64)
+-- Configuring done (0.6s)
+-- Generating done (0.0s)
+-- Build files have been written to: D:/dev/mulan/build
