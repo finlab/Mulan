@@ -305,6 +305,25 @@ public struct String {
     // the compiler). `base` is 10, 16, or 8.
     public static String __format_int(long value, int base, bool uppercase, isize width,
                                       bool zero_pad, bool left_align) {
+        return String.__format_integer(value as ulong, base, uppercase, width, zero_pad,
+                                       left_align, false);
+    }
+
+    // Unsigned entry point for f-string interpolation. The integer bits of a value
+    // above INT64_MAX are not representable as a `long`, so decimal formatting needs
+    // the unsigned conversion; hex and octal are bit-preserving either way.
+    public static String __format_uint(ulong value, int base, bool uppercase, isize width,
+                                       bool zero_pad, bool left_align) {
+        return String.__format_integer(value, base, uppercase, width, zero_pad,
+                                       left_align, true);
+    }
+
+    // Shared integer formatting: builds the printf spec, renders through snprintf, and
+    // assembles the owned result. `bits` carries the raw 64-bit value; decimal signed
+    // output reinterprets it as `long` (INT64_MIN is left to snprintf), decimal unsigned
+    // passes the bits through. Hex and octal are bit-preserving, so signedness is moot.
+    private static String __format_integer(ulong bits, int base, bool uppercase, isize width,
+                                           bool zero_pad, bool left_align, bool is_unsigned) {
         if width > (0x7FFFFFFF - 64) as isize { throw OutOfMemoryError(); }
         char[48] format_buffer = {};
         // SAFETY: the format buffer fits every emitted character; snprintf only writes bounds.
@@ -329,24 +348,18 @@ public struct String {
                     at += 1;
                 }
             }
+            format_buffer[at] = 108 as char;  // 'l'
+            at += 1;
+            format_buffer[at] = 108 as char;  // 'l'
+            at += 1;
             if base == 16 {
-                format_buffer[at] = 108 as char;  // 'l'
-                at += 1;
-                format_buffer[at] = 108 as char;  // 'l'
-                at += 1;
                 format_buffer[at] = 120 as char;  // 'x'
-                if uppercase { format_buffer[at] = 88 as char; }
+                if uppercase { format_buffer[at] = 88 as char; }  // 'X'
             } else if base == 8 {
-                format_buffer[at] = 108 as char;
-                at += 1;
-                format_buffer[at] = 108 as char;
-                at += 1;
                 format_buffer[at] = 111 as char;  // 'o'
+            } else if is_unsigned {
+                format_buffer[at] = 117 as char;  // 'u'
             } else {
-                format_buffer[at] = 108 as char;
-                at += 1;
-                format_buffer[at] = 108 as char;
-                at += 1;
                 format_buffer[at] = 100 as char;  // 'd'
             }
             at += 1;
@@ -355,63 +368,12 @@ public struct String {
             isize size = width + 64;
             if size < 64 { size = 64; }
             char[] buffer = new char[size];
-            int written = snprintf(&buffer[0], size as usize, &format_buffer[0], value);
-            isize actual = written as isize;
-            if actual < 0 { actual = 0; }
-            if actual >= size { actual = size - 1; }
-            String result = {};
-            result.owner = buffer;
-            result.data = &buffer[0];
-            result.len = actual;
-            return result;
-        }
-    }
-
-    // Unsigned entry point for f-string interpolation. The integer bits of a value
-    // above INT64_MAX are not representable as a `long`, so decimal formatting needs
-    // the unsigned conversion. Hex and octal are bit-preserving and stay shared.
-    public static String __format_uint(ulong value, int base, bool uppercase, isize width,
-                                       bool zero_pad, bool left_align) {
-        if width > (0x7FFFFFFF - 64) as isize { throw OutOfMemoryError(); }
-        if (base == 16 or base == 8) {
-            return String.__format_int(value as long, base, uppercase, width, zero_pad,
-                                       left_align);
-        }
-        char[48] format_buffer = {};
-        // SAFETY: the format buffer fits every emitted character; snprintf only writes bounds.
-        unsafe {
-            int at = 0;
-            format_buffer[at] = 37 as char;  // '%'
-            at += 1;
-            if left_align { format_buffer[at] = 45 as char; at += 1; }  // '-'
-            if zero_pad { format_buffer[at] = 48 as char; at += 1; }    // '0'
-            if width > 0 {
-                char[24] digits = {};
-                int digit_count = 0;
-                isize remaining = width;
-                while remaining > 0 {
-                    digits[digit_count] = (48 + (remaining % 10 as isize) as int) as char;
-                    digit_count += 1;
-                    remaining /= 10 as isize;
-                }
-                while digit_count > 0 {
-                    digit_count -= 1;
-                    format_buffer[at] = digits[digit_count];
-                    at += 1;
-                }
+            int written = 0;
+            if is_unsigned {
+                written = snprintf(&buffer[0], size as usize, &format_buffer[0], bits);
+            } else {
+                written = snprintf(&buffer[0], size as usize, &format_buffer[0], bits as long);
             }
-            format_buffer[at] = 108 as char;  // 'l'
-            at += 1;
-            format_buffer[at] = 108 as char;  // 'l'
-            at += 1;
-            format_buffer[at] = 117 as char;  // 'u'
-            at += 1;
-            format_buffer[at] = 0 as char;
-
-            isize size = width + 64;
-            if size < 64 { size = 64; }
-            char[] buffer = new char[size];
-            int written = snprintf(&buffer[0], size as usize, &format_buffer[0], value);
             isize actual = written as isize;
             if actual < 0 { actual = 0; }
             if actual >= size { actual = size - 1; }
