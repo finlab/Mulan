@@ -4995,3 +4995,25 @@ Close the MIR-verifier P0 gate for the standard-library prerequisite.
 - P0 gate: the ten-item verifier minimum set is implemented. Non-blocking refinements moved
   to the backlog: mem* diagnostics remain verifier-internal errors, per-kind `UnsafeOp`
   metadata is deferred, and debug-only markers wait for `debug_assert`.
+
+#### build 726 — 2026-12-07
+
+Evaluate `sizeof`/`alignof` and `as` in directive conditions.
+
+- `#if`/`#elif`/`#assert` conditions and directive-visible manifest constants now parse
+  `sizeof(Type)`/`alignof(Type)` and integer `as` casts; casts are range-checked at the target
+  width and reject pointer/float/delegate targets.
+- A new `hir/directive_layout` probe resolves same-unit types from the already-spliced prefix:
+  scalars, pointers/weak/dynamic handles, fixed arrays, enums, non-generic
+  structs/classes/unions, and aliases, with C-style layout and `packed`/`align(N)`. Forward
+  by-value fields, generic instances, and imported types are rejected at this point in 0.1.
+- Builtin widths and signedness now live in `config/builtin_layout.hpp`, shared by `TypeTable`
+  and the directive evaluator; `TypeTable::has_layout` exposes the storage-readiness predicate
+  the probe uses.
+- HIR constant evaluation folds `sizeof`/`alignof`/`offsetof` inside casts and arithmetic, so
+  `const int W = sizeof(P) as int;` is a real unit constant and is visible to later directives.
+- Tests: `if_sizeof_const`, `if_const_arm_value`, `if_generic_body` (regression), plus
+  directive-evaluator and layout-probe unit tests. 554/554 unit, 708/708 regression,
+  310/310 CTest.
+- Performance: no generated-code change; directive-time layout only, and the builtin table
+  keeps the same widths, so no size or benchmark delta is expected.

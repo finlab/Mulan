@@ -202,7 +202,8 @@ std::optional<ConstValue> eval_const_expression(
     const std::function<std::optional<ConstValue>(InternedString)>& resolve = {},
     const std::function<void(const ast::Expr&, std::string_view)>& report = {},
     const std::function<std::optional<ConstValue>(const ast::CastExpr&, const ConstValue&)>&
-        cast = {}) {
+        cast = {},
+    const std::function<std::optional<ConstValue>(const ast::Expr&)>& sizeof_like = {}) {
   const auto promote = [](ConstValue value) {
     if (value.kind != ConstValue::Kind::Integer) return value;
     const int_ops::Promoted promoted =
@@ -222,6 +223,13 @@ std::optional<ConstValue> eval_const_expression(
 
   if (expr.kind == ast::NodeKind::Identifier && resolve) {
     return resolve(static_cast<const ast::IdentifierExpr&>(expr).name);
+  }
+  // sizeof/alignof/offsetof need the type table, which the free evaluator does not have; the
+  // manifest evaluator supplies them so they can appear inside casts and arithmetic too.
+  if ((expr.kind == ast::NodeKind::SizeofType || expr.kind == ast::NodeKind::SizeofExpr ||
+       expr.kind == ast::NodeKind::Offsetof) &&
+      sizeof_like) {
+    return sizeof_like(expr);
   }
   if (expr.kind == ast::NodeKind::IntLiteral) {
     const auto& literal = static_cast<const ast::IntLiteral&>(expr);
@@ -264,13 +272,15 @@ std::optional<ConstValue> eval_const_expression(
   if (expr.kind == ast::NodeKind::Cast) {
     if (!cast) return std::nullopt;
     const auto& cast_expr = static_cast<const ast::CastExpr&>(expr);
-    const auto operand = eval_const_expression(*cast_expr.value, resolve, report, cast);
+    const auto operand =
+        eval_const_expression(*cast_expr.value, resolve, report, cast, sizeof_like);
     if (!operand) return std::nullopt;
     return cast(cast_expr, *operand);
   }
   if (expr.kind == ast::NodeKind::Unary) {
     const auto& unary = static_cast<const ast::UnaryExpr&>(expr);
-    const auto value = eval_const_expression(*unary.operand, resolve, report, cast);
+    const auto value =
+        eval_const_expression(*unary.operand, resolve, report, cast, sizeof_like);
     if (!value) return std::nullopt;
     switch (unary.op) {
       case UnaryOp::Negate: {
@@ -305,8 +315,10 @@ std::optional<ConstValue> eval_const_expression(
   }
   if (expr.kind == ast::NodeKind::Binary) {
     const auto& binary = static_cast<const ast::BinaryExpr&>(expr);
-    const auto lhs_value = eval_const_expression(*binary.lhs, resolve, report, cast);
-    const auto rhs_value = eval_const_expression(*binary.rhs, resolve, report, cast);
+    const auto lhs_value =
+        eval_const_expression(*binary.lhs, resolve, report, cast, sizeof_like);
+    const auto rhs_value =
+        eval_const_expression(*binary.rhs, resolve, report, cast, sizeof_like);
     if (!lhs_value || !rhs_value) return std::nullopt;
     const bool floating = lhs_value->kind == ConstValue::Kind::Float ||
                           rhs_value->kind == ConstValue::Kind::Float;
@@ -483,7 +495,7 @@ std::optional<ConstValue> eval_const_expression(
   }
   if (expr.kind == ast::NodeKind::Paren) {
     return eval_const_expression(*static_cast<const ast::ParenExpr&>(expr).inner, resolve,
-                                 report, cast);
+                                 report, cast, sizeof_like);
   }
   return std::nullopt;
 }
@@ -4391,6 +4403,14 @@ std::optional<HirBuilder::ManifestConstant> HirBuilder::eval_manifest(
           return fail("constant conversion requires a numeric value");
         }
         return std::nullopt;
+      },
+      [&](const ast::Expr& at) -> std::optional<ConstValue> {
+        const auto constant = eval_manifest(at);
+        if (!constant.has_value() || constant->kind != ManifestConstant::Kind::Integer) {
+          return std::nullopt;
+        }
+        return ConstValue{ConstValue::Kind::Integer, constant->integer, 0.0,
+                          static_cast<int>(types_.info(types_.isize_type()).bits), false};
       });
   if (!value.has_value()) return std::nullopt;
   ManifestConstant constant;

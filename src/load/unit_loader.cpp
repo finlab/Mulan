@@ -52,7 +52,8 @@ class Loader {
   Loader(const std::filesystem::path& entry, SourceManager& sources, StringInterner& interner,
          const TargetInfo& target, const BuildConfig& build,
          const std::map<std::string, std::string>& defines, DiagnosticSink& diag,
-         const std::vector<std::filesystem::path>& roots, std::uint32_t max_nesting)
+         const std::vector<std::filesystem::path>& roots, std::uint32_t max_nesting,
+         const DirectiveTypeResolverWithImports& type_resolver)
       : sources_(sources),
         interner_(interner),
         target_(target),
@@ -61,7 +62,8 @@ class Loader {
         diag_(diag),
         entry_dir_(std::filesystem::absolute(entry).parent_path()),
         roots_(roots),
-        max_nesting_(max_nesting == 0 ? 1 : max_nesting) {}
+        max_nesting_(max_nesting == 0 ? 1 : max_nesting),
+        type_resolver_(type_resolver) {}
 
   LoadedUnits run(const std::filesystem::path& entry) {
     LoadedUnits result;
@@ -555,8 +557,16 @@ class Loader {
         collect_type_names(program, imported_types);
       }
     };
+    DirectiveTypeResolver bound_resolver;
+    if (type_resolver_) {
+      bound_resolver = [this, &imported_types](const DirectiveTypeRef& type,
+                                               const TokenStream& prefix)
+          -> std::optional<DirectiveTypeLayout> {
+        return type_resolver_(type, prefix, imported_types);
+      };
+    }
     tokens = splice_directives(tokens, sources_, target_, build_, defines_, unit_consts,
-                               diag_, on_use);
+                               diag_, on_use, bound_resolver);
     Parser parser(tokens, sources_, interner_, diag_, max_nesting_, imported_types);
     ast::Program program = parser.parse_program();
     if (diag_.has_errors()) return std::nullopt;
@@ -640,6 +650,7 @@ class Loader {
   std::filesystem::path entry_dir_;
   std::vector<std::filesystem::path> roots_;
   std::uint32_t max_nesting_ = 256;
+  const DirectiveTypeResolverWithImports& type_resolver_;
   std::vector<UnitSource> units_;
   std::unordered_map<std::string, std::size_t> done_;
   std::unordered_set<std::string> active_;
@@ -660,8 +671,10 @@ LoadedUnits load_units(const std::filesystem::path& entry, SourceManager& source
                        const std::map<std::string, std::string>& defines,
                        DiagnosticSink& diag,
                        const std::vector<std::filesystem::path>& roots,
-                       std::uint32_t max_nesting) {
-  return Loader(entry, sources, interner, target, build, defines, diag, roots, max_nesting)
+                       std::uint32_t max_nesting,
+                       const DirectiveTypeResolverWithImports& type_resolver) {
+  return Loader(entry, sources, interner, target, build, defines, diag, roots, max_nesting,
+                type_resolver)
       .run(entry);
 }
 

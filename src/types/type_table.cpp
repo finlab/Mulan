@@ -13,6 +13,8 @@
 #include <limits>
 #include <utility>
 
+#include "config/builtin_layout.hpp"
+
 namespace muc {
 namespace {
 
@@ -117,26 +119,40 @@ bool storage_layout_ready(const TypeInfo& type) {
 
 }  // namespace
 
+bool TypeTable::has_layout(TypeId id) const {
+  return valid(id) && storage_layout_ready(info(id));
+}
+
 TypeTable::TypeTable(const TargetInfo& target)
     : pointer_bits_(target.pointer_bits),
       pointer_align_(target.pointer_align),
       char_signed_(target.char_signed) {
   types_.push_back({TypeKind::Error, 0, 1, {}, 0, "<error>", {}, {}, false, false, false, {}, 0, 0, 1, false, false});
-  types_.push_back({TypeKind::Void, 0, 1, {}, 0, "void", {}, {}, false, false, false, {}, 0, 0, 1, false, false});
-  types_.push_back({TypeKind::Bool, 8, 1, {}, 0, "bool", {}, {}, false, false, false, {}, 0, 0, 1, false, false});
-  types_.push_back({TypeKind::Byte, 8, 1, {}, 0, "byte", {}, {}, false, false, false, {}, 0, 0, 1, false, false});
-  types_.push_back({TypeKind::Char, 8, 1, {}, 0, "char", {}, {}, false, false, false, {}, 0, 0, 1, false, false});
-  types_.push_back({TypeKind::Short, 16, 2, {}, 0, "short", {}, {}, false, false, false, {}, 0, 0, 1, false, false});
-  types_.push_back({TypeKind::UShort, 16, 2, {}, 0, "ushort", {}, {}, false, false, false, {}, 0, 0, 1, false, false});
-  types_.push_back({TypeKind::Int, 32, 4, {}, 0, "int", {}, {}, false, false, false, {}, 0, 0, 1, false, false});
-  types_.push_back({TypeKind::UInt, 32, 4, {}, 0, "uint", {}, {}, false, false, false, {}, 0, 0, 1, false, false});
-  types_.push_back({TypeKind::Long, 64, 8, {}, 0, "long", {}, {}, false, false, false, {}, 0, 0, 1, false, false});
-  types_.push_back({TypeKind::ULong, 64, 8, {}, 0, "ulong", {}, {}, false, false, false, {}, 0, 0, 1, false, false});
-  types_.push_back({TypeKind::Float, 32, 4, {}, 0, "float", {}, {}, false, false, false, {}, 0, 0, 1, false, false});
-  types_.push_back({TypeKind::Double, 64, 8, {}, 0, "double", {}, {}, false, false, false, {}, 0, 0, 1, false, false});
-  types_.push_back({TypeKind::USize, target.pointer_bits, target.pointer_align, {}, 0, "usize", {}, {}, false, false, false, {}, 0, 0, 1, false, false});
-  types_.push_back({TypeKind::ISize, target.pointer_bits, target.pointer_align, {}, 0, "isize", {}, {}, false, false, false, {}, 0, 0, 1, false, false});
-  types_.push_back({TypeKind::Null, 0, 1, {}, 0, "null", {}, {}, false, false, false, {}, 0, 0, 1, false, false});
+  // Scalar widths/signedness come from config/builtin_layout.hpp so the directive evaluator
+  // and the type table share one definition.
+  const auto add_builtin = [&](TypeKind kind, std::string_view name) {
+    const auto layout =
+        builtin_layout(name, target.pointer_bits, target.pointer_align, target.char_signed);
+    assert(layout.has_value());
+    const BuiltinLayout value = layout.value_or(BuiltinLayout{});
+    types_.push_back({kind, value.bits, value.align, {}, 0, std::string(name), {}, {}, false,
+                      false, false, {}, 0, 0, 1, false, false});
+  };
+  add_builtin(TypeKind::Void, "void");
+  add_builtin(TypeKind::Bool, "bool");
+  add_builtin(TypeKind::Byte, "byte");
+  add_builtin(TypeKind::Char, "char");
+  add_builtin(TypeKind::Short, "short");
+  add_builtin(TypeKind::UShort, "ushort");
+  add_builtin(TypeKind::Int, "int");
+  add_builtin(TypeKind::UInt, "uint");
+  add_builtin(TypeKind::Long, "long");
+  add_builtin(TypeKind::ULong, "ulong");
+  add_builtin(TypeKind::Float, "float");
+  add_builtin(TypeKind::Double, "double");
+  add_builtin(TypeKind::USize, "usize");
+  add_builtin(TypeKind::ISize, "isize");
+  add_builtin(TypeKind::Null, "null");
   self_type_ = TypeId{static_cast<std::uint32_t>(types_.size())};
   types_.push_back({TypeKind::Self, 0, 1, {}, 0, "Self", {}, {}, false, false, false, {}, 0, 0, 1, false, false});
   // Language-provided error classes for safety checks; they are catchable by name.

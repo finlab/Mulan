@@ -7,6 +7,7 @@
 // concept:   conditional compilation
 
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -33,11 +34,13 @@ struct Spliced {
       : Spliced(std::move(text), muc::host_target(), muc::BuildConfig{}) {}
 
   Spliced(std::string text, muc::TargetInfo target, muc::BuildConfig build,
-          std::map<std::string, std::string> defines = {})
+          std::map<std::string, std::string> defines = {},
+          muc::DirectiveTypeResolver resolver = {})
       : defines(std::move(defines)) {
     file = sources.add_file("test.mu", std::move(text));
     muc::TokenStream raw = muc::Lexer(sources, file, diag).tokenize();
-    tokens = muc::splice_directives(raw, sources, target, build, this->defines, diag);
+    tokens = muc::splice_directives(raw, sources, target, build, this->defines, diag,
+                                    resolver);
   }
 
   [[nodiscard]] bool has(std::string_view text) const {
@@ -366,4 +369,44 @@ MU_TEST(directives, applies_width_aware_mixed_integer_promotions) {
       "#if -1 > 1u and (-1 / 2u) == 2147483647u { int selected; }\n");
   CHECK(!unsigned_same_width.diag.has_errors());
   CHECK(unsigned_same_width.has("selected"));
+}
+
+MU_TEST(directives, evaluates_sizeof_and_alignof) {
+  Spliced spliced(
+      "#if sizeof(int) == 4 and sizeof(long) == 8 {\n"
+      "int sized;\n"
+      "}\n"
+      "#if sizeof(int*) == sizeof(isize) and alignof(long) == 8 {\n"
+      "int pointer_and_align;\n"
+      "}\n");
+  CHECK(!spliced.diag.has_errors());
+  CHECK(spliced.has("sized"));
+  CHECK(spliced.has("pointer_and_align"));
+}
+
+MU_TEST(directives, casts_in_conditions_are_range_checked) {
+  Spliced ok("#if sizeof(int) as long == 4 { int cast_ok; }\n");
+  CHECK(!ok.diag.has_errors());
+  CHECK(ok.has("cast_ok"));
+
+  Spliced bad("#if 300 as byte == 44 { int bad_cast; }\n");
+  CHECK(bad.diag.has_errors());
+}
+
+MU_TEST(directives, sizeof_uses_the_type_resolver) {
+  muc::DirectiveTypeResolver resolver = [](const muc::DirectiveTypeRef& type,
+                                           const muc::TokenStream&) {
+    if (type.name == "P" && type.pointer_depth == 0) {
+      return std::optional<muc::DirectiveTypeLayout>{muc::DirectiveTypeLayout{64, 4}};
+    }
+    return std::optional<muc::DirectiveTypeLayout>{};
+  };
+  Spliced spliced(
+      "struct P { int x; int y; }\n"
+      "#if sizeof(P) == 8 {\n"
+      "int sized;\n"
+      "}\n",
+      muc::host_target(), muc::BuildConfig{}, {}, resolver);
+  CHECK(!spliced.diag.has_errors());
+  CHECK(spliced.has("sized"));
 }

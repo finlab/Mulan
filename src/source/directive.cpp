@@ -10,8 +10,10 @@
 
 #include "base/integer_ops.hpp"
 #include "base/parse.hpp"
+#include "config/builtin_layout.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <string>
@@ -79,7 +81,9 @@ class Evaluator {
             const std::map<std::string, Value>& user_consts,
             const UnitConstMap& unit_consts,
             const std::unordered_set<std::string>& active_units, bool comptime_visible,
-            std::size_t begin, std::size_t end, DiagnosticSink& diag, bool quiet = false)
+            std::size_t begin, std::size_t end, DiagnosticSink& diag,
+            const DirectiveTypeResolver& type_resolver, const TokenStream& prefix_source,
+            std::size_t prefix_end, bool quiet = false)
       : tokens_(tokens),
         sources_(sources),
         target_(target),
@@ -93,6 +97,9 @@ class Evaluator {
         diag_(diag),
         begin_(begin),
         index_(begin),
+        type_resolver_(type_resolver),
+        prefix_source_(prefix_source),
+        prefix_end_(prefix_end),
         quiet_(quiet) {}
 
   bool evaluate(Value& out) {
@@ -362,7 +369,184 @@ class Evaluator {
       }
       return operand;
     }
-    return parse_primary();
+    return parse_cast();
+  }
+
+  Value parse_cast() {
+    Value value = parse_primary();
+    while (at(TokenKind::KwAs)) {
+      const Span span = advance().span;
+      const DirectiveTypeRef ref = parse_type_ref();
+      if (!ok_) return Value{};
+      value = cast_value(value, ref, span);
+    }
+    return value;
+  }
+
+  [[nodiscard]] bool at_type_name() const {
+    if (at_end()) return false;
+    switch (peek().kind) {
+      case TokenKind::Identifier:
+      case TokenKind::KwVoid:
+      case TokenKind::KwBool:
+      case TokenKind::KwByte:
+      case TokenKind::KwChar:
+      case TokenKind::KwShort:
+      case TokenKind::KwUShort:
+      case TokenKind::KwInt:
+      case TokenKind::KwUInt:
+      case TokenKind::KwLong:
+      case TokenKind::KwULong:
+      case TokenKind::KwFloat:
+      case TokenKind::KwDouble:
+      case TokenKind::KwUsize:
+      case TokenKind::KwIsize: return true;
+      default: return false;
+    }
+  }
+
+  DirectiveTypeRef parse_type_ref() {
+    DirectiveTypeRef ref;
+    while (!at_end()) {
+      if (at(TokenKind::KwConst)) {
+        ref.is_const = true;
+        ++index_;
+      } else if (at(TokenKind::KwWeak)) {
+        ref.is_weak = true;
+        ++index_;
+      } else if (at(TokenKind::KwDynamic)) {
+        ref.is_dynamic = true;
+        ++index_;
+      } else {
+        break;
+      }
+    }
+    if (!at_type_name()) {
+      fail(peek().span, "expected a type name");
+      return ref;
+    }
+    ref.name = std::string(sources_.text(advance().span));
+    while (at(TokenKind::Dot) && index_ + 1 < end_ &&
+           tokens_.tokens[index_ + 1].kind == TokenKind::Identifier) {
+      advance();
+      ref.name.push_back('.');
+      ref.name += sources_.text(advance().span);
+    }
+    while (at(TokenKind::Star)) {
+      ++ref.pointer_depth;
+      advance();
+    }
+    if (at(TokenKind::Less) || at(TokenKind::LBracket)) {
+      fail(peek().span, "generic and array types are not supported in directive sizeof yet");
+    }
+    return ref;
+  }
+
+  std::optional<DirectiveTypeLayout> resolve_type_layout(const DirectiveTypeRef& ref,
+                                                          Span span) {
+    if (!ref.is_dynamic && !ref.is_weak && ref.pointer_depth == 0 &&
+        (ref.name == "void" || ref.name == "null")) {
+      fail(span, "'" + ref.name + "' has no size");
+      return std::nullopt;
+    }
+    if (ref.is_dynamic || ref.is_weak || ref.pointer_depth > 0) {
+      // Every pointer, weak reference, and dynamic interface uses the target pointer
+      // representation; the pointee's layout does not affect its own width.
+      return DirectiveTypeLayout{static_cast<std::uint64_t>(target_.pointer_bits),
+                                 static_cast<std::uint32_t>(target_.pointer_align)};
+    }
+    if (const auto builtin = builtin_layout(ref.name, target_.pointer_bits,
+                                            target_.pointer_align, target_.char_signed)) {
+      return DirectiveTypeLayout{builtin->bits, builtin->align};
+    }
+    if (!type_resolver_) {
+      fail(span, "type '" + ref.name + "' is not available at directive evaluation");
+      return std::nullopt;
+    }
+    TokenStream prefix;
+    prefix.file = prefix_source_.file;
+    const std::size_t count = std::min(prefix_end_, prefix_source_.tokens.size());
+    prefix.tokens.assign(prefix_source_.tokens.begin(),
+                         prefix_source_.tokens.begin() + static_cast<std::ptrdiff_t>(count));
+    Token eof;
+    eof.kind = TokenKind::EndOfFile;
+    if (!prefix.tokens.empty()) eof.span = prefix.tokens.back().span;
+    prefix.tokens.push_back(eof);
+    auto layout = type_resolver_(ref, prefix);
+    if (!layout.has_value()) {
+      fail(span, "type '" + ref.name + "' is not compile-time evaluable at this point");
+    }
+    return layout;
+  }
+
+  Value parse_sizeof(const Token& name_token, bool is_alignof) {
+    match(TokenKind::LParen);
+    const DirectiveTypeRef ref = parse_type_ref();
+    if (!ok_) return Value{};
+    if (!match(TokenKind::RParen)) {
+      fail(name_token.span, "expected ')' after the sizeof/alignof type");
+      return Value{};
+    }
+    const auto layout = resolve_type_layout(ref, name_token.span);
+    if (!layout.has_value()) return Value{};
+    Value value;
+    value.kind = Value::Kind::Int;
+    value.bits = static_cast<int>(target_.pointer_bits);
+    value.is_unsigned = false;
+    value.integer = is_alignof ? static_cast<std::int64_t>(layout->align)
+                               : static_cast<std::int64_t>((layout->bits + 7) / 8);
+    return value;
+  }
+
+  Value cast_value(const Value& value, const DirectiveTypeRef& ref, Span span) {
+    if (value.kind != Value::Kind::Int) {
+      fail(span, "only integer casts are supported in directive conditions");
+      return Value{};
+    }
+    if (ref.is_dynamic || ref.is_weak || ref.pointer_depth > 0) {
+      fail(span, "casting to a pointer type is not supported in directive conditions");
+      return Value{};
+    }
+    const auto target_layout = builtin_layout(ref.name, target_.pointer_bits,
+                                              target_.pointer_align, target_.char_signed);
+    if (!target_layout.has_value() || ref.name == "void" || ref.name == "bool" ||
+        ref.name == "float" || ref.name == "double" || ref.name == "null") {
+      fail(span, "cast target '" + ref.name + "' is not an integer type");
+      return Value{};
+    }
+    const std::uint64_t source_bits =
+        value.is_unsigned ? as_unsigned_bits(value.integer, value.bits)
+                          : static_cast<std::uint64_t>(value.integer);
+    const int bits = static_cast<int>(target_layout->bits);
+    if (target_layout->is_unsigned) {
+      if (!value.is_unsigned && value.integer < 0) {
+        fail(span, "cast to '" + ref.name + "' overflows the target type");
+        return Value{};
+      }
+      if (bits < 64 && (source_bits >> bits) != 0) {
+        fail(span, "cast to '" + ref.name + "' overflows the target type");
+        return Value{};
+      }
+    } else {
+      if (value.is_unsigned && value.bits >= 64 &&
+          source_bits > static_cast<std::uint64_t>(int_ops::max_value(64))) {
+        fail(span, "cast to '" + ref.name + "' overflows the target type");
+        return Value{};
+      }
+      const std::int64_t signed_value =
+          value.is_unsigned ? static_cast<std::int64_t>(source_bits) : value.integer;
+      if (!int_ops::fits_signed(signed_value, bits)) {
+        fail(span, "cast to '" + ref.name + "' overflows the target type");
+        return Value{};
+      }
+    }
+    Value result;
+    result.kind = Value::Kind::Int;
+    result.bits = bits;
+    result.is_unsigned = target_layout->is_unsigned;
+    result.integer =
+        wrap_integer(static_cast<std::int64_t>(source_bits), bits, target_layout->is_unsigned);
+    return result;
   }
 
   Value parse_primary() {
@@ -401,6 +585,9 @@ class Evaluator {
     }
     if (token.kind == TokenKind::Identifier) {
       const std::string_view first_name = sources_.text(token.span);
+      if ((first_name == "sizeof" || first_name == "alignof") && at(TokenKind::LParen)) {
+        return parse_sizeof(token, first_name == "alignof");
+      }
       std::string qualified(first_name);
       std::size_t dot_count = 0;
       while (at(TokenKind::Dot) && index_ + 1 < end_ &&
@@ -623,6 +810,9 @@ class Evaluator {
   std::size_t begin_ = 0;
   std::size_t index_ = 0;
   std::size_t nesting_depth_ = 0;
+  const DirectiveTypeResolver& type_resolver_;
+  const TokenStream& prefix_source_;
+  std::size_t prefix_end_ = 0;
   bool ok_ = true;
   bool quiet_ = false;
 };
@@ -667,15 +857,17 @@ std::string directive_message(const TokenStream& tokens, const SourceManager& so
 TokenStream splice_directives(const TokenStream& tokens, const SourceManager& sources,
                               const TargetInfo& target, const BuildConfig& build,
                               const std::map<std::string, std::string>& defines,
-                              DiagnosticSink& diag) {
-  return splice_directives(tokens, sources, target, build, defines, UnitConstMap{}, diag);
+                              DiagnosticSink& diag, const DirectiveTypeResolver& type_resolver) {
+  return splice_directives(tokens, sources, target, build, defines, UnitConstMap{}, diag, {},
+                           type_resolver);
 }
 
 TokenStream splice_directives(const TokenStream& tokens, const SourceManager& sources,
                               const TargetInfo& target, const BuildConfig& build,
                               const std::map<std::string, std::string>& defines,
                               const UnitConstMap& unit_consts, DiagnosticSink& diag,
-                              const std::function<void(std::string_view)>& on_use) {
+                              const std::function<void(std::string_view)>& on_use,
+                              const DirectiveTypeResolver& type_resolver) {
   TokenStream out;
   out.file = tokens.file;
   out.trivia = tokens.trivia;
@@ -686,6 +878,25 @@ TokenStream splice_directives(const TokenStream& tokens, const SourceManager& so
   std::unordered_set<std::string> active_units;
   int content_depth = 0;
   std::size_t index = 0;
+  std::size_t top_level_end = 0;
+
+  // Builtins and pointer representations do not depend on the unit's declarations, so the
+  // default resolver answers them without parsing the prefix. User aggregates need the load
+  // layer's prefix parser.
+  DirectiveTypeResolver resolver = type_resolver;
+  if (!resolver) {
+    resolver = [&target](const DirectiveTypeRef& type,
+                         const TokenStream&) -> std::optional<DirectiveTypeLayout> {
+      if (type.is_dynamic || type.is_weak || type.pointer_depth > 0) {
+        return DirectiveTypeLayout{static_cast<std::uint64_t>(target.pointer_bits),
+                                   static_cast<std::uint32_t>(target.pointer_align)};
+      }
+      const auto builtin = builtin_layout(type.name, target.pointer_bits, target.pointer_align,
+                                          target.char_signed);
+      if (!builtin.has_value()) return std::nullopt;
+      return DirectiveTypeLayout{builtin->bits, builtin->align};
+    };
+  }
 
   const auto all_active_now = [&]() { return all_active(stack); };
   // Records a top-level `const T NAME = expr;` so later directives can read it (S18).
@@ -730,7 +941,7 @@ TokenStream splice_directives(const TokenStream& tokens, const SourceManager& so
       default: return;
     }
     Evaluator evaluator(out, sources, target, build, defines, user_consts, unit_consts, active_units, comptime_visible,
-                        equal + 1, semi, diag, /*quiet=*/true);
+                        equal + 1, semi, diag, resolver, out, top_level_end, /*quiet=*/true);
     Value value;
     if (!evaluator.evaluate(value)) return;
     if (declared == TypeKindish::Bool) {
@@ -786,8 +997,12 @@ TokenStream splice_directives(const TokenStream& tokens, const SourceManager& so
     if (token.kind == TokenKind::LBrace) {
       ++content_depth;
     } else if (token.kind == TokenKind::RBrace) {
-      if (content_depth > 0 && --content_depth == 0) statement_begin = out.tokens.size();
+      if (content_depth > 0 && --content_depth == 0) {
+        statement_begin = out.tokens.size();
+        top_level_end = out.tokens.size();
+      }
     } else if (token.kind == TokenKind::Semicolon && content_depth == 0) {
+      top_level_end = out.tokens.size();
       note_use_units(statement_begin, out.tokens.size());
       record_user_const(statement_begin, out.tokens.size());
       statement_begin = out.tokens.size();
@@ -887,7 +1102,7 @@ TokenStream splice_directives(const TokenStream& tokens, const SourceManager& so
       bool condition = false;
       if (parent) {
         Evaluator evaluator(tokens, sources, target, build, defines, user_consts, unit_consts, active_units, comptime_visible, body, brace,
-                            diag);
+                            diag, resolver, out, top_level_end);
         Value value;
         if (evaluator.evaluate(value)) {
           if (value.kind != Value::Kind::Bool) {
@@ -927,7 +1142,7 @@ TokenStream splice_directives(const TokenStream& tokens, const SourceManager& so
       bool condition = false;
       if (frame.parent_active && !frame.taken) {
         Evaluator evaluator(tokens, sources, target, build, defines, user_consts, unit_consts, active_units, comptime_visible, body, brace,
-                            diag);
+                            diag, resolver, out, top_level_end);
         Value value;
         if (evaluator.evaluate(value)) {
           if (value.kind != Value::Kind::Bool) {
@@ -1004,7 +1219,7 @@ TokenStream splice_directives(const TokenStream& tokens, const SourceManager& so
           }
         }
         Evaluator evaluator(tokens, sources, target, build, defines, user_consts, unit_consts, active_units, comptime_visible, body, colon,
-                            diag);
+                            diag, resolver, out, top_level_end);
         Value value;
         if (evaluator.evaluate(value)) {
           if (value.kind != Value::Kind::Bool) {

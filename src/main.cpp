@@ -33,6 +33,7 @@
 #include "config/version.hpp"
 #include "diag/diagnostic.hpp"
 #include "diag/diagnostic_sink.hpp"
+#include "hir/directive_layout.hpp"
 #include "hir/hir_builder.hpp"
 #include "load/unit_loader.hpp"
 #include "hir/hir_printer.hpp"
@@ -214,8 +215,15 @@ struct FrontEnd {
     // source tree, for example from the build directory under CTest.
     roots.emplace_back(MUC_SOURCE_LIBS);
 #endif
+    const auto type_resolver = [this](const muc::DirectiveTypeRef& type,
+                                      const muc::TokenStream& prefix,
+                                      const std::vector<std::string>& imported_types)
+        -> std::optional<muc::DirectiveTypeLayout> {
+      return muc::resolve_directive_type(type, prefix, imported_types, sources, interner, target,
+                                         max_nesting);
+    };
     muc::LoadedUnits loaded = muc::load_units(path, sources, interner, target, build, defines,
-                                              diag, roots, max_nesting);
+                                              diag, roots, max_nesting, type_resolver);
     entry_tokens = loaded.entry_token_count;
     entry_index = loaded.entry_index;
     units = std::move(loaded.units);

@@ -74,6 +74,7 @@ add_library(muc_core STATIC
   src/load/unit_loader.cpp
   src/types/type_table.cpp
   src/hir/hir.cpp
+  src/hir/directive_layout.cpp
   src/hir/hir_builder.cpp
   src/hir/hir_printer.cpp
   src/hir/hir_references.cpp
@@ -134,6 +135,7 @@ if(MUC_BUILD_TESTS)
     tests/unit/base_test.cpp
     tests/unit/source_test.cpp
     tests/unit/directive_test.cpp
+    tests/unit/directive_layout_test.cpp
     tests/unit/loader_test.cpp
     tests/unit/target_info_test.cpp
     tests/unit/diagnostic_test.cpp

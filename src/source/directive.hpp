@@ -11,8 +11,10 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "config/build_config.hpp"
 #include "config/target_info.hpp"
@@ -34,6 +36,33 @@ using UnitConstTable = std::map<std::string, UnitConstValue>;
 // Unit name (as written in `use`) -> its exported constants.
 using UnitConstMap = std::map<std::string, UnitConstTable>;
 
+// A type named by `sizeof`/`alignof` in a directive condition.
+struct DirectiveTypeRef {
+  std::string name;
+  std::uint32_t pointer_depth = 0;
+  bool is_const = false;
+  bool is_weak = false;
+  bool is_dynamic = false;
+};
+
+struct DirectiveTypeLayout {
+  std::uint64_t bits = 0;
+  std::uint32_t align = 1;
+};
+
+// Resolves a type's layout from the tokens already spliced for the current unit. `prefix` ends
+// at the last complete top-level declaration, so a directive inside a type or function body
+// sees the declarations before that body (S18.5.R03). Returns nullopt when the type is not
+// compile-time evaluable at this point.
+using DirectiveTypeResolver = std::function<std::optional<DirectiveTypeLayout>(
+    const DirectiveTypeRef& type, const TokenStream& prefix)>;
+
+// Loader form: the loader adds the current unit's imported type names so the prefix parser can
+// disambiguate declarations. Splicing binds the imports away before evaluation.
+using DirectiveTypeResolverWithImports = std::function<std::optional<DirectiveTypeLayout>(
+    const DirectiveTypeRef& type, const TokenStream& prefix,
+    const std::vector<std::string>& imported_types)>;
+
 // Removes directive lines and inactive arm content from a token stream. Arms are brace-delimited
 // (`#if cond { ... }`); there is no `#endif`. Directive conditions are constant expressions over
 // bool/int/string literals and the usual operators plus the target/build constants of S18.5.R07.
@@ -44,7 +73,8 @@ using UnitConstMap = std::map<std::string, UnitConstTable>;
                                             const SourceManager& sources,
                                             const TargetInfo& target, const BuildConfig& build,
                                             const std::map<std::string, std::string>& defines,
-                                            DiagnosticSink& diag);
+                                            DiagnosticSink& diag,
+                                            const DirectiveTypeResolver& type_resolver = {});
 // When a top-level use is selected, on_use may load that unit and populate unit_consts
 // before evaluation continues. Names in a grouped import are visited in source order.
 [[nodiscard]] TokenStream splice_directives(const TokenStream& tokens,
@@ -53,6 +83,7 @@ using UnitConstMap = std::map<std::string, UnitConstTable>;
                                             const std::map<std::string, std::string>& defines,
                                             const UnitConstMap& unit_consts,
                                             DiagnosticSink& diag,
-                                            const std::function<void(std::string_view)>& on_use = {});
+                                            const std::function<void(std::string_view)>& on_use = {},
+                                            const DirectiveTypeResolver& type_resolver = {});
 
 }  // namespace muc
