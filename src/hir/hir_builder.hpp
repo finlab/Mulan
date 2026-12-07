@@ -118,6 +118,27 @@ class HirBuilder {
   void validate_generic_manual_lifecycle();
   void check_conformance();
   void declare_functions();
+  // Compiler-recognized `std.debug` assertion builtins (S18.5.R12).
+  enum class BuiltinKind { Assert, DebugAssert };
+  struct BuiltinSymbol {
+    FuncId id;
+    std::uint32_t unit = 0;
+    ast::Visibility visibility = ast::Visibility::None;
+  };
+  [[nodiscard]] bool validate_builtin_function(const ast::FuncDecl& declaration,
+                                               const hir::HirFunction& lowered,
+                                               std::uint32_t unit, ast::Visibility visibility,
+                                               FuncId id);
+  [[nodiscard]] std::optional<BuiltinKind> builtin_call_kind(const ast::CallExpr& call);
+  [[nodiscard]] HirStmtId build_builtin_assert(const ast::CallExpr& call, BuiltinKind kind,
+                                               Span span);
+  [[nodiscard]] std::optional<FuncId> find_unit_function(std::uint32_t unit,
+                                                         std::string_view name);
+  [[nodiscard]] std::optional<TypeId> find_unit_type(std::uint32_t unit,
+                                                     std::string_view name);
+  std::optional<BuiltinSymbol> assert_builtin_;
+  std::optional<BuiltinSymbol> debug_assert_builtin_;
+  bool debug_assertions_ = true;
   void synthesize_default_constructors();
   // Builds bodies: every non-lazy body, then the lazy bodies reachable from them.
   void build_bodies();

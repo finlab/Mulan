@@ -557,6 +557,8 @@ void Parser::parse_top_item() {
     case TokenKind::KwInternal: visibility = ast::Visibility::Internal; advance(); break;
     default: break;
   }
+  // Contextual `builtin` marks a toolchain-provided function declaration (S18.5.R10).
+  const bool is_builtin = match(TokenKind::KwBuiltin);
   // Contextual `type` introduces a unit-level type alias (S10.3.R06).
   if (type_alias_ahead()) {
     parse_type_alias(visibility);
@@ -922,7 +924,7 @@ void Parser::parse_top_item() {
   }
   if (at_function_start()) {
     if (is_unsafe) check_unsafe_fn_safety_doc(unsafe_token);
-    parse_function(visibility, is_unsafe);
+    parse_function(visibility, is_unsafe, false, false, is_builtin);
     return;
   }
 
@@ -933,7 +935,7 @@ void Parser::parse_top_item() {
 }
 
 void Parser::parse_function(ast::Visibility visibility, bool is_unsafe,
-                            bool is_extern, bool is_export) {
+                            bool is_extern, bool is_export, bool is_builtin) {
   const Span start = peek().span;
 
   bool returns_ref = false;
@@ -1027,6 +1029,12 @@ void Parser::parse_function(ast::Visibility visibility, bool is_unsafe,
                                                 return_type, name, std::move(params), body);
   function->is_extern = is_extern;
   function->is_export = is_export;
+  function->is_builtin = is_builtin;
+  if (is_builtin && body != nullptr) {
+    error(peek(), DiagId::SemaUnsupported,
+          "a builtin declaration cannot have a body");
+    function->body = nullptr;
+  }
   function->returns_const_ref = returns_const_ref;
   function->is_noexcept = is_noexcept;
   function->is_variadic = is_variadic;

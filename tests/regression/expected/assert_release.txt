@@ -1,0 +1,2 @@
+release assert ok
+@ --release

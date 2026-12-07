@@ -907,6 +907,7 @@ struct FuncDecl final : Node {
   InternedString operator_symbol;  // e.g. "+", "+=", "[]", "=", "<"
   bool is_extern = false;
   bool is_export = false;
+  bool is_builtin = false;
   bool is_noexcept = false;
   bool is_variadic = false;
   bool is_const_method = false;

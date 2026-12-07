@@ -87,6 +87,10 @@ constexpr DiagInfo kDiagnostics[] = {
      "const method cannot modify the receiver"},
     {DiagId::SemaPrivateAccess, Severity::Error, "E_SEMA_PRIVATE_ACCESS",
      "cannot access a private member"},
+    {DiagId::AssertBuiltinSignature, Severity::Error, "E_ASSERT_BUILTIN_SIGNATURE",
+     "assert builtin signature mismatch"},
+    {DiagId::AssertAsValue, Severity::Error, "E_ASSERT_AS_VALUE",
+     "assert cannot be used as a value"},
     {DiagId::DirectiveError, Severity::Error, "E_DIRECTIVE", "invalid directive"},
 };
 

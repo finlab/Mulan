@@ -5095,3 +5095,27 @@ Add an explicit `-O0`/`-O1`/`-O2`/`-O3` optimization-level override.
   dump-config; regression `opt_levels` forwards `-O3` through the harness. 568/568 unit,
   715/715 regression, 318/318 CTest.
 - Default debug/O0 and release/O2 artifacts are unchanged; no L1 performance claim.
+
+#### build 731 — 2026-12-08
+
+Implement `std.debug.assert` and `debug_assert` (S18.5.R12).
+
+- Add contextual `builtin` declarations to the parser and `FuncDecl::is_builtin`.
+- New `libs/std/debug.mu`: `SourceLocation`, `AssertionError : Error` with
+  `message`/`source`, and the builtin declarations. The compiler validates the exact
+  signature/default and that they live in `std.debug`.
+- Calls in statement position evaluate the condition; on failure only, they build the full
+  message (`prefix: user message`), construct `AssertionError` with the call-site
+  `SourceLocation`, and throw it. The success path builds no display string. Both
+  `catch (AssertionError)` and `catch (Error)` work, and `assert` remains active in release.
+- `debug_assert` uses the `debug assertion failed` prefix in debug builds. In release the
+  call is erased: arguments are still type-checked in a never-taken branch but never
+  evaluated, and no default message is built.
+- Builtin declarations outside std.debug or with a wrong signature report
+  E_ASSERT_BUILTIN_SIGNATURE; using assert/debug_assert as a value reports E_ASSERT_AS_VALUE.
+  Exceptions escaping a noexcept function or destructor terminate through the existing
+  uncaught-exception path.
+- Tests: assert_basic/debug_prefix/release/noexcept/dtor plus the two negative cases.
+  568/568 unit, 722/722 regression, 318/318 CTest.
+- No generated-code change for code that does not use these builtins; the failure path
+  allocates only on failure.
