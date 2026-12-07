@@ -103,6 +103,7 @@ struct TypeInfo {
   bool is_unsafe = false;                // FunctionPointer only
   bool is_noexcept = false;              // FunctionPointer only
   bool explicit_align = false;           // struct/union declared with align(N)
+  bool layout_valid = true;              // false when aggregate layout exceeds stored limits
 };
 
 class TypeTable {
@@ -168,6 +169,9 @@ class TypeTable {
   void complete_variant(TypeId id, const std::vector<VariantAlt>& alternatives) const;
   [[nodiscard]] bool is_complete(TypeId id) const {
     return valid(id) && info(id).is_complete;
+  }
+  [[nodiscard]] bool layout_valid(TypeId id) const {
+    return valid(id) && info(id).layout_valid;
   }
 
   // Registers a named struct type with C-style layout (natural alignment, padded size).

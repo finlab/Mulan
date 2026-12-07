@@ -4725,3 +4725,18 @@ Land the still-applicable compiler-audit findings from #44 and #46.
   lexer/parser cases; target char signedness; array layout, enum, range-fill, range-step
   and range-for boundary cases; imported-constant operator cases; float bound cases;
   514/514 unit, 305/305 CTest.
+
+#### build 711 — 2026-12-07
+
+Guard aggregate class and variant layout arithmetic (round 4 of the audit).
+
+- Class objects validate field alignment and offset addition, the borrow-word offset, the
+  final byte count and the bit conversion in the immediate and forward-declared completion
+  paths. An invalid layout clears the fields instead of publishing truncated offsets.
+- Variants validate every aligned payload offset, payload-size addition, alignment and the
+  bit conversion; an invalid nested payload propagates.
+- HIR reports invalid class, struct, union and variant layouts at declaration and at
+  generic instantiation.
+- Completion is required only for value-shaped aggregates; builtin scalars and class
+  handles keep their known width.
+- Tests: class and variant oversized-layout cases; 516/516 unit, 305/305 CTest.

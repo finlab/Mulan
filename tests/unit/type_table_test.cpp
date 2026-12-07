@@ -340,3 +340,29 @@ MU_TEST(types, plain_char_signedness_follows_the_target) {
   CHECK(aarch64.table.is_signed_integer(aarch64.table.long_type()));
   CHECK(!aarch64.table.is_signed_integer(aarch64.table.ulong_type()));
 }
+
+MU_TEST(types, class_object_layout_rejects_offsets_and_sizes_that_do_not_fit) {
+  Types types("x86_64-unknown-linux-gnu");
+  const auto huge = types.table.array_of(types.table.byte_type(), 0xFFFFFFFFu);
+  const auto klass =
+      types.table.class_type("HugeClass", "HugeClass", {{"payload", huge}});
+  CHECK(!types.table.layout_valid(klass));
+  CHECK_EQ(types.table.info(klass).object_bits, 0u);
+
+  const auto placeholder =
+      types.table.declare_aggregate_type("HugeClass2", "HugeClass2", true);
+  types.table.complete_class(placeholder, {{"payload", huge}});
+  CHECK(!types.table.layout_valid(placeholder));
+  CHECK(!types.table.is_complete(placeholder));
+}
+
+MU_TEST(types, variant_payload_layout_rejects_truncated_offsets) {
+  Types types("x86_64-unknown-linux-gnu");
+  const auto huge = types.table.array_of(types.table.byte_type(), 0xFFFFFFFFu);
+  const auto variant = types.table.declare_variant("WidePayload", "WidePayload");
+  types.table.complete_variant(
+      variant, {muc::VariantAlt{"Wide", {huge, types.table.byte_type(), types.table.byte_type()}, {}}});
+  CHECK(!types.table.layout_valid(variant));
+  CHECK(!types.table.is_complete(variant));
+  CHECK_EQ(types.table.info(variant).bits, 0u);
+}
