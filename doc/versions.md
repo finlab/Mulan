@@ -4740,3 +4740,17 @@ Guard aggregate class and variant layout arithmetic (round 4 of the audit).
 - Completion is required only for value-shaped aggregates; builtin scalars and class
   handles keep their known width.
 - Tests: class and variant oversized-layout cases; 516/516 unit, 305/305 CTest.
+#### build 712 — 2026-12-07
+
+Guard static-array, struct and union layout arithmetic (round 5 of the audit).
+
+- array_of checks element bits times length before interning; overflow publishes an
+  invalid zero-sized array instead of a wrapped type.
+- Immediate and forward-declared structs use checked field alignment/addition and validate
+  every 32-bit field offset and the final byte-to-bit conversion.
+- Unions use checked size/alignment arithmetic and reject members whose own layout is
+  invalid; invalid unions stay incomplete with zero size.
+- Struct and union layout math is shared by compute_struct_layout and
+  compute_union_layout.
+- Tests: nested static-array overflow, struct offset beyond uint32_t (immediate and
+  placeholder), union with an invalid nested array; 519/519 unit, 305/305 CTest.

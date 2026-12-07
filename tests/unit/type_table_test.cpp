@@ -366,3 +366,37 @@ MU_TEST(types, variant_payload_layout_rejects_truncated_offsets) {
   CHECK(!types.table.is_complete(variant));
   CHECK_EQ(types.table.info(variant).bits, 0u);
 }
+
+MU_TEST(types, static_array_element_size_overflow_is_rejected) {
+  Types types("x86_64-unknown-linux-gnu");
+  auto& t = types.table;
+  const auto inner = t.array_of(t.byte_type(), 0xFFFFFFFFu);
+  const auto outer = t.array_of(inner, 0xFFFFFFFFu);
+  CHECK(!t.layout_valid(outer));
+  CHECK_EQ(t.info(outer).bits, 0u);
+  CHECK(!t.is_complete(outer));
+}
+
+MU_TEST(types, struct_field_start_beyond_uint32_is_rejected) {
+  Types types("x86_64-unknown-linux-gnu");
+  auto& t = types.table;
+  const auto huge = t.array_of(t.byte_type(), 0xFFFFFFFFu);
+  const auto s = t.struct_type("WideStruct", {{"a", huge}, {"b", t.int_type()}});
+  CHECK(!t.layout_valid(s));
+  CHECK(!t.is_complete(s));
+  const auto placeholder = t.declare_aggregate_type("WideStruct2", "WideStruct2", false);
+  t.complete_struct(placeholder, {{"a", huge}, {"b", t.int_type()}}, false, 0);
+  CHECK(!t.layout_valid(placeholder));
+  CHECK(!t.is_complete(placeholder));
+}
+
+MU_TEST(types, union_with_invalid_nested_array_is_rejected) {
+  Types types("x86_64-unknown-linux-gnu");
+  auto& t = types.table;
+  const auto inner = t.array_of(t.byte_type(), 0xFFFFFFFFu);
+  const auto overflowed = t.array_of(inner, 0xFFFFFFFFu);
+  const auto u = t.union_type("BadUnion", {{"a", overflowed}, {"b", t.int_type()}});
+  CHECK(!t.layout_valid(u));
+  CHECK(!t.is_complete(u));
+  CHECK_EQ(t.info(u).bits, 0u);
+}
