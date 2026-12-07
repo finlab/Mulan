@@ -19,6 +19,8 @@
 #include <variant>
 #include <vector>
 
+#include <llvm/Analysis/CGSCCPassManager.h>
+#include <llvm/Analysis/LoopAnalysisManager.h>
 #include <llvm/Config/llvm-config.h>
 #include <llvm/IR/BasicBlock.h>
 #include <llvm/IR/Constants.h>
@@ -32,6 +34,8 @@
 #include <llvm/IR/Type.h>
 #include <llvm/IR/Verifier.h>
 #include <llvm/MC/TargetRegistry.h>
+#include <llvm/Passes/OptimizationLevel.h>
+#include <llvm/Passes/PassBuilder.h>
 #include <llvm/Support/Alignment.h>
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/TargetSelect.h>
@@ -48,14 +52,15 @@ namespace {
 class Generator {
  public:
   Generator(const mir::MirUnit& unit, const TypeTable& types, const TargetInfo& target,
-            const StringInterner& interner, const SourceManager& sources)
+            const StringInterner& interner, const SourceManager& sources, OptLevel opt)
       : unit_(unit),
         types_(types),
         target_(target),
         interner_(interner),
         sources_(sources),
         context_(),
-        module_(std::make_unique<llvm::Module>("mulan", context_)) {}
+        module_(std::make_unique<llvm::Module>("mulan", context_)),
+        opt_(opt) {}
 
   bool build() {
     initialize_targets();
@@ -94,14 +99,10 @@ class Generator {
       if (function.entry.valid()) build_function_body(function);
     }
 
-    std::string verify_error;
-    llvm::raw_string_ostream verify_stream(verify_error);
-    if (llvm::verifyModule(*module_, &verify_stream)) {
-      verify_stream.flush();
-      if (std::getenv("MUC_DUMP_IR_ON_FAIL") != nullptr) {
-        module_->print(llvm::errs(), nullptr);
-      }
-      return fail("generated module failed verification:\n" + verify_error);
+    if (!verify_module()) return false;
+    if (opt_ != OptLevel::O0) {
+      optimize_module();
+      if (!verify_module()) return false;
     }
     return true;
   }
@@ -140,6 +141,43 @@ class Generator {
   [[nodiscard]] const std::string& llvm_layout() const { return llvm_layout_; }
 
  private:
+  bool verify_module() {
+    std::string verify_error;
+    llvm::raw_string_ostream verify_stream(verify_error);
+    if (!llvm::verifyModule(*module_, &verify_stream)) return true;
+    verify_stream.flush();
+    if (std::getenv("MUC_DUMP_IR_ON_FAIL") != nullptr) {
+      module_->print(llvm::errs(), nullptr);
+    }
+    return fail("generated module failed verification:\n" + verify_error);
+  }
+
+  void optimize_module() {
+    llvm::LoopAnalysisManager loop_analyses;
+    llvm::FunctionAnalysisManager function_analyses;
+    llvm::CGSCCAnalysisManager cgscc_analyses;
+    llvm::ModuleAnalysisManager module_analyses;
+    llvm::PassBuilder builder(machine_.get());
+    builder.registerModuleAnalyses(module_analyses);
+    builder.registerCGSCCAnalyses(cgscc_analyses);
+    builder.registerFunctionAnalyses(function_analyses);
+    builder.registerLoopAnalyses(loop_analyses);
+    builder.crossRegisterProxies(loop_analyses, function_analyses, cgscc_analyses,
+                                 module_analyses);
+    llvm::OptimizationLevel level = llvm::OptimizationLevel::O2;
+    switch (opt_) {
+      case OptLevel::O0: level = llvm::OptimizationLevel::O0; break;
+      case OptLevel::O1: level = llvm::OptimizationLevel::O1; break;
+      case OptLevel::O2: level = llvm::OptimizationLevel::O2; break;
+      case OptLevel::O3: level = llvm::OptimizationLevel::O3; break;
+    }
+    llvm::ModulePassManager passes =
+        level == llvm::OptimizationLevel::O0
+            ? builder.buildO0DefaultPipeline(level)
+            : builder.buildPerModuleDefaultPipeline(level);
+    passes.run(*module_, module_analyses);
+  }
+
   static void initialize_targets() {
     static const bool initialized = [] {
       // TargetInfo accepts every architecture in the supported matrix, not only the
@@ -2766,6 +2804,7 @@ class Generator {
   std::unique_ptr<llvm::Module> module_;
   std::unique_ptr<llvm::TargetMachine> machine_;
   std::string llvm_layout_;
+  OptLevel opt_ = OptLevel::O0;
   std::string error_;
   std::vector<llvm::Function*> llvm_functions_;
   const mir::MirFunction* current_function_ = nullptr;
@@ -2809,9 +2848,9 @@ class Generator {
 CodegenResult codegen_llvm(const mir::MirUnit& unit, const TypeTable& types,
                            const TargetInfo& target, const StringInterner& interner,
                            const SourceManager& sources,
-                           const std::filesystem::path& object_path) {
+                           const std::filesystem::path& object_path, OptLevel opt) {
   CodegenResult result;
-  Generator generator(unit, types, target, interner, sources);
+  Generator generator(unit, types, target, interner, sources, opt);
   if (!generator.build()) {
     result.error = generator.error();
     result.llvm_data_layout = generator.llvm_layout();

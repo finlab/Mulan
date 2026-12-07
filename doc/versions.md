@@ -4873,3 +4873,15 @@ Add explicit compiler-level check-policy overrides.
   check reporting; 526/526 unit, 705/705 regression, 306/306 CTest.
 - Remaining: per-operation `CheckPolicy`/`UnsafeNoCheck` markers and unsafe-region
   tracking; a global off switch does not distinguish safe from unsafe code.
+
+#### build 720 — 2026-12-07
+
+Wire the release optimization level to LLVM's IR pipeline.
+
+- `codegen_llvm` takes `OptLevel`; `--release` now runs LLVM's new-PM default pipeline
+  at O2 before object emission. The module is verified before and after optimization.
+- `--dump-llvm --release` shows the optimized IR; a new CTest builds and runs
+  `advanced.mu` in release mode (EH, RC, arrays, pointers).
+- Remaining release gaps: `-g`/`debug_info` has no DI/DWARF emission, `debug_assertions`
+  is still unused, `debug_assert` is not implemented, and `sanitizers` has no CLI/pass.
+  `opt` O0/O1/O3 are reachable only through the API for now (release uses O2).

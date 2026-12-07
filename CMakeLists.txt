@@ -99,7 +99,8 @@ target_compile_definitions(muc_core PRIVATE ${LLVM_DEFS_LIST})
 if(TARGET LLVM)
   set(MUC_LLVM_LIBS LLVM)
 else()
-  llvm_map_components_to_libnames(MUC_LLVM_LIBS core support target)
+  llvm_map_components_to_libnames(MUC_LLVM_LIBS core support target passes transformutils
+                                  analysis scalaropts ipo instcombine vectorize)
   foreach(_target IN LISTS LLVM_TARGETS_TO_BUILD)
     string(TOLOWER "${_target}" _target_lower)
     list(APPEND MUC_LLVM_LIBS
@@ -181,6 +182,13 @@ if(MUC_BUILD_TESTS)
     COMMAND muc --dump-config --bounds=off --null=off --overflow=on)
   set_tests_properties(cli_dump_config_checks PROPERTIES
     PASS_REGULAR_EXPRESSION "checks.bounds = off")
+  set(MUC_RELEASE_SMOKE
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/regression/cases/advanced.mu")
+  set(MUC_RELEASE_SMOKE_EXE
+      "${CMAKE_CURRENT_BINARY_DIR}/tests/advanced_release${CMAKE_EXECUTABLE_SUFFIX}")
+  add_test(NAME cli_build_run_release_advanced
+    COMMAND muc build "${MUC_RELEASE_SMOKE}" -o "${MUC_RELEASE_SMOKE_EXE}" --release
+            --run --cc "${CMAKE_C_COMPILER}")
 
   set(MUC_MINIMAL "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/fixtures/minimal.mu")
   add_test(NAME cli_check_minimal COMMAND muc --check "${MUC_MINIMAL}")

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Zhang Guolong
 
-// owns:      MIR → LLVM IR and object emission for the current target
-// not:       ABI lowering beyond C-by-value, safety checks, EH, or optimization policy
+// owns:      MIR → LLVM IR, IR optimization, and object emission for the current target
+// not:       ABI lowering beyond C-by-value, safety checks, EH
 // pass:      codegen
 // concept:   LLVM codegen
 
@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <string>
 
+#include "config/build_config.hpp"
 #include "config/target_info.hpp"
 #include "mir/mir.hpp"
 #include "source/source_manager.hpp"
@@ -32,6 +33,7 @@ struct CodegenResult {
 [[nodiscard]] CodegenResult codegen_llvm(const mir::MirUnit& unit, const TypeTable& types,
                                          const TargetInfo& target, const StringInterner& interner,
                                          const SourceManager& sources,
-                                         const std::filesystem::path& object_path);
+                                         const std::filesystem::path& object_path,
+                                         OptLevel opt = OptLevel::O0);
 
 }  // namespace muc
