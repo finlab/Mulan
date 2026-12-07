@@ -432,6 +432,8 @@ class Verifier {
     }
 
     verify_initialization(function, index, is_param);
+    if (!error_.empty()) return;
+    verify_borrow_guards(function, index);
   }
 
   void verify_block(const mir::MirFunction& function, std::size_t function_index,
@@ -453,6 +455,27 @@ class Verifier {
                 fail("assign: rvalue type '" + std::string(types_.name(value)) +
                      "' does not match destination '" + std::string(types_.name(*destination)) +
                      "'");
+                return;
+              }
+              for (std::size_t i = 0; i < data.place.projections.size(); ++i) {
+                if (data.place.projections[i].kind != mir::Projection::Kind::VariantTag) {
+                  continue;
+                }
+                const mir::Place prefix{
+                    data.place.local,
+                    std::vector<mir::Projection>(data.place.projections.begin(),
+                                                 data.place.projections.begin() + i)};
+                const auto variant = place_type(function, prefix, "assign tag");
+                if (!variant) return;
+                if (!types_.is_variant(*variant)) break;
+                const auto* operand = std::get_if<mir::Operand>(&data.rvalue);
+                if (operand == nullptr) break;
+                const auto* constant = std::get_if<mir::IntConstant>(&operand->value);
+                if (constant != nullptr &&
+                    constant->value >= types_.info(*variant).alternatives.size()) {
+                  fail("assign: variant tag out of range");
+                }
+                break;
               }
             } else if constexpr (std::is_same_v<T, mir::ClearStmt>) {
               const auto type = place_type(function, data.place, "clear");
@@ -546,8 +569,12 @@ class Verifier {
               }
             } else if constexpr (std::is_same_v<T, mir::TagCheckStmt>) {
               if (!check_operand(function, data.value, "tag check")) return;
-              if (!types_.is_variant(data.value.type)) {
+              const TypeId variant_type = types_.unqualified(data.value.type);
+              if (!types_.is_variant(variant_type)) {
                 fail("tag check: operand is not a variant");
+              } else if (data.alternative >=
+                         types_.info(variant_type).alternatives.size()) {
+                fail("tag check: alternative out of range");
               }
               if (!data.fail.valid() || data.fail.value() >= function.blocks.size()) {
                 fail("tag check: fail block out of range");
@@ -559,6 +586,9 @@ class Verifier {
                 return;
               }
               if (!check_operand(function, data.value, "borrow acquire")) return;
+              if (!function.locals[data.destination.value()].is_borrow_guard) {
+                fail("borrow acquire: destination is not a borrow guard");
+              }
               if (function.locals[data.destination.value()].type != data.value.type) {
                 fail("borrow acquire: destination type mismatch");
               }
@@ -568,6 +598,13 @@ class Verifier {
               }
             } else if constexpr (std::is_same_v<T, mir::BorrowReleaseStmt>) {
               if (!check_operand(function, data.value, "borrow release")) return;
+              const auto* guard = std::get_if<mir::Place>(&data.value.value);
+              if (guard == nullptr || !guard->projections.empty() ||
+                  !guard->local.valid() ||
+                  guard->local.value() >= function.locals.size() ||
+                  !function.locals[guard->local.value()].is_borrow_guard) {
+                fail("borrow release: operand is not a whole borrow guard");
+              }
               if (!types_.is_class(data.value.type) &&
                   !types_.is_dynamic_array(data.value.type)) {
                 fail("borrow release: operand is not reference storage");
@@ -625,19 +662,19 @@ class Verifier {
             } else if constexpr (std::is_same_v<T, mir::DynamicUpcastStmt>) {
               if (!data.receiver.valid() ||
                   data.receiver.value() >= function.locals.size() ||
-                  !types_.is_interface_value(
-                      function.locals[data.receiver.value()].type)) {
+                  !types_.is_interface_value(types_.unqualified(
+                      function.locals[data.receiver.value()].type))) {
                 fail("dynamic upcast: invalid receiver");
                 return;
               }
               if (!data.destination.valid() ||
                   data.destination.value() >= function.locals.size() ||
-                  !types_.is_interface_value(
-                      function.locals[data.destination.value()].type)) {
+                  !types_.is_interface_value(types_.unqualified(
+                      function.locals[data.destination.value()].type))) {
                 fail("dynamic upcast: invalid destination");
               }
               if (!types_.valid(data.target_interface) ||
-                  !types_.is_interface(data.target_interface)) {
+                  !types_.is_interface(types_.unqualified(data.target_interface))) {
                 fail("dynamic upcast: target is not a valid interface");
               }
             } else if constexpr (std::is_same_v<T, mir::DynamicIsStmt>) {
@@ -719,9 +756,16 @@ class Verifier {
                 fail("make-dynamic: destination out of range");
                 return;
               }
-              const TypeId type = function.locals[data.destination.value()].type;
-              if (!types_.is_interface_value(type)) {
-                fail("make-dynamic: destination is not an interface");
+              const TypeId type =
+                  types_.unqualified(function.locals[data.destination.value()].type);
+              const TypeId interface_type = types_.unqualified(data.interface_type);
+              const bool matching_interface =
+                  type == interface_type ||
+                  (types_.is_dynamic_interface(type) &&
+                   types_.info(type).element == interface_type);
+              if (!types_.is_interface_value(type) ||
+                  !types_.is_interface(interface_type) || !matching_interface) {
+                fail("make-dynamic: destination is not the matching interface");
                 return;
               }
               if (!check_operand(function, data.value, "make-dynamic value")) return;
@@ -787,9 +831,16 @@ class Verifier {
                 fail("dynamic call: receiver out of range");
                 return;
               }
-              const TypeId receiver_type = function.locals[data.receiver.value()].type;
-              if (!types_.is_interface_value(receiver_type)) {
-                fail("dynamic call: receiver is not an interface");
+              const TypeId receiver_type =
+                  types_.unqualified(function.locals[data.receiver.value()].type);
+              const TypeId interface_type = types_.unqualified(data.interface_type);
+              const bool matching_interface =
+                  receiver_type == interface_type ||
+                  (types_.is_dynamic_interface(receiver_type) &&
+                   types_.info(receiver_type).element == interface_type);
+              if (!types_.is_interface_value(receiver_type) ||
+                  !types_.is_interface(interface_type) || !matching_interface) {
+                fail("dynamic call: receiver is not the matching interface");
                 return;
               }
               if (data.has_destination) {
@@ -1499,6 +1550,178 @@ class Verifier {
           },
           *block.terminator);
       if (!error_.empty()) return;
+    }
+  }
+
+  // May-analysis over the CFG: every borrow guard acquired on any path must be released
+  // before that path reaches a return, and a guard may not be acquired while already active.
+  // Edge-state may-analysis over the CFG. A failing check branches before the rest of its
+  // block runs, so each fail edge is recorded with the guard state at that check, not the
+  // block-end state. Every guard acquired on a path must be released before a return.
+  void verify_borrow_guards(const mir::MirFunction& function, std::size_t function_index) {
+    const std::size_t blocks = function.blocks.size();
+    const std::size_t locals = function.locals.size();
+    if (blocks == 0) return;
+
+    const auto for_fail_target = [&](const mir::Stmt& statement, auto&& apply) {
+      std::visit(
+          [&](const auto& data) {
+            using T = std::decay_t<decltype(data)>;
+            if constexpr (std::is_same_v<T, mir::CheckBoundsStmt> ||
+                          std::is_same_v<T, mir::CheckNullStmt> ||
+                          std::is_same_v<T, mir::CheckArithmeticStmt> ||
+                          std::is_same_v<T, mir::CheckFloatToIntStmt> ||
+                          std::is_same_v<T, mir::BorrowCheckStmt> ||
+                          std::is_same_v<T, mir::TagCheckStmt> ||
+                          std::is_same_v<T, mir::DynamicCastStmt>) {
+              apply(data.fail);
+            } else if constexpr (std::is_same_v<T, mir::WeakUpgradeStmt>) {
+              if (data.throwing) apply(data.fail);
+            } else if constexpr (std::is_same_v<T, mir::NewArrayStmt>) {
+              apply(data.arithmetic_fail);
+              apply(data.oom_fail);
+            }
+          },
+          statement.data);
+    };
+
+    std::vector<std::vector<BlockId>> successors(blocks);
+    for (std::size_t b = 0; b < blocks; ++b) {
+      const auto add_from = [&](BlockId target) {
+        if (target.valid() && target.value() < blocks) {
+          successors[b].push_back(target);
+        }
+      };
+      for (const mir::Stmt& statement : function.blocks[b].stmts) {
+        for_fail_target(statement, add_from);
+      }
+      if (!function.blocks[b].terminator) continue;
+      std::visit(
+          [&](const auto& terminator) {
+            using T = std::decay_t<decltype(terminator)>;
+            if constexpr (std::is_same_v<T, mir::GotoTerminator>) {
+              add_from(terminator.target);
+            } else if constexpr (std::is_same_v<T, mir::BranchTerminator>) {
+              add_from(terminator.then_block);
+              add_from(terminator.else_block);
+            }
+          },
+          *function.blocks[b].terminator);
+    }
+
+    std::vector<bool> reachable(blocks, false);
+    reachable[function.entry.value()] = true;
+    std::vector<std::uint32_t> worklist{function.entry.value()};
+    while (!worklist.empty()) {
+      const std::uint32_t b = worklist.back();
+      worklist.pop_back();
+      if (b >= blocks) continue;
+      for (BlockId next : successors[b]) {
+        if (next.value() >= blocks || reachable[next.value()]) continue;
+        reachable[next.value()] = true;
+        worklist.push_back(next.value());
+      }
+    }
+
+    std::vector<std::vector<bool>> in_maybe(blocks, std::vector<bool>(locals, false));
+    bool changed = true;
+    std::size_t iterations = 0;
+    while (changed) {
+      changed = false;
+      std::vector<std::vector<bool>> next(blocks, std::vector<bool>(locals, false));
+      const auto merge = [&](BlockId target, const std::vector<bool>& state) {
+        if (!target.valid() || target.value() >= blocks) return;
+        std::vector<bool>& target_state = next[target.value()];
+        for (std::size_t i = 0; i < locals; ++i) {
+          target_state[i] = target_state[i] || state[i];
+        }
+      };
+      for (std::size_t b = 0; b < blocks; ++b) {
+        if (!reachable[b]) continue;
+        std::vector<bool> state = in_maybe[b];
+        for (const mir::Stmt& statement : function.blocks[b].stmts) {
+          for_fail_target(statement, [&](BlockId target) { merge(target, state); });
+          if (const auto* acquire =
+                  std::get_if<mir::BorrowAcquireStmt>(&statement.data)) {
+            if (acquire->destination.valid() &&
+                acquire->destination.value() < locals) {
+              state[acquire->destination.value()] = true;
+            }
+          } else if (const auto* release =
+                         std::get_if<mir::BorrowReleaseStmt>(&statement.data)) {
+            const auto* place = std::get_if<mir::Place>(&release->value.value);
+            if (place != nullptr && place->projections.empty() &&
+                place->local.valid() && place->local.value() < locals) {
+              state[place->local.value()] = false;
+            }
+          }
+        }
+        if (!function.blocks[b].terminator) continue;
+        std::visit(
+            [&](const auto& terminator) {
+              using T = std::decay_t<decltype(terminator)>;
+              if constexpr (std::is_same_v<T, mir::GotoTerminator>) {
+                merge(terminator.target, state);
+              } else if constexpr (std::is_same_v<T, mir::BranchTerminator>) {
+                merge(terminator.then_block, state);
+                merge(terminator.else_block, state);
+              }
+            },
+            *function.blocks[b].terminator);
+      }
+      if (next != in_maybe) {
+        in_maybe = std::move(next);
+        changed = true;
+      }
+      if (++iterations > blocks * 4 + 16) {
+        fail("function " + std::to_string(function_index) +
+             ": borrow guard analysis did not converge");
+        return;
+      }
+    }
+
+    for (std::size_t b = 0; b < blocks; ++b) {
+      if (!reachable[b]) continue;
+      std::vector<bool> state = in_maybe[b];
+      for (const mir::Stmt& statement : function.blocks[b].stmts) {
+        if (const auto* acquire =
+                std::get_if<mir::BorrowAcquireStmt>(&statement.data)) {
+          if (!acquire->destination.valid() ||
+              acquire->destination.value() >= locals) {
+            continue;
+          }
+          if (state[acquire->destination.value()]) {
+            fail("function " + std::to_string(function_index) + ", block " +
+                 std::to_string(b) + ": borrow guard acquired twice");
+            return;
+          }
+          state[acquire->destination.value()] = true;
+        } else if (const auto* release =
+                       std::get_if<mir::BorrowReleaseStmt>(&statement.data)) {
+          const auto* place = std::get_if<mir::Place>(&release->value.value);
+          if (place == nullptr || !place->projections.empty() ||
+              !place->local.valid() || place->local.value() >= locals ||
+              !function.locals[place->local.value()].is_borrow_guard) {
+            continue;
+          }
+          // Releasing an inactive guard is a defined no-op: the slot is null before the
+          // acquire and after the release. Only an acquired-but-never-released guard is
+          // unsafe; a release on an inactive slot is accepted.
+          state[place->local.value()] = false;
+        }
+      }
+      if (!function.blocks[b].terminator ||
+          !std::holds_alternative<mir::ReturnTerminator>(
+              *function.blocks[b].terminator)) {
+        continue;
+      }
+      for (std::size_t i = 0; i < locals; ++i) {
+        if (function.locals[i].is_borrow_guard && state[i]) {
+          fail("function " + std::to_string(function_index) + ", block " +
+               std::to_string(b) + ": borrow guard not released before return");
+          return;
+        }
+      }
     }
   }
 

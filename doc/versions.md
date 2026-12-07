@@ -4831,3 +4831,28 @@ Implement call-site ownership transfer for `move T` parameters.
 - Remaining: a constructor whose first parameter is `move T` remains reserved for the
   move-constructor hook; move parameters on interface members/lambdas/function values are
   explicit 0.1 limitations.
+
+#### build 718 — 2026-12-07
+
+Harden the MIR verifier safety checks.
+
+- Borrow guard may-analysis with per-edge states: a failing check branches before the rest
+  of its block, so fail edges carry the state at that check rather than the block end.
+  Detects double acquires and guards still active at a return; releasing an inactive guard
+  stays a defined no-op.
+- Borrow acquire destinations and release operands must be whole borrow-guard locals of
+  reference-storage type.
+- Variant tag checks: `TagCheckStmt` alternatives and constant `VariantTag` assignments
+  must be within the variant's alternatives.
+- Dynamic interface consistency: `MakeDynamicStmt`, `DynamicUpcastStmt` and
+  `DynamicCallStmt` require matching interface types (const-qualified views accepted).
+- The verifier found a real MIR cleanup bug: an unmatched catch dispatch could jump to the
+  function unwind block without releasing an outer borrow guard. `insert_class_rc` now
+  emits a null-safe `BorrowReleaseStmt` for every guard local at each return, covering
+  bypassed cleanup paths.
+- New unit tests: double acquire, unreleased guard, tag alternative range, variant-tag
+  constant range, dynamic-call interface mismatch; 524/524 unit, 705/705 regression,
+  305/305 CTest.
+- Remaining (not representable or still draft): store/load widths, `mem*` length/target
+  size, alignment, check-policy and unsafe/debug-only markers; bounds/null dominance needs
+  an unsafe-region model.

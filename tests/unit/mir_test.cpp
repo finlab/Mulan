@@ -6,6 +6,7 @@
 // pass:      tests
 // concept:   MIR
 
+#include <algorithm>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -613,4 +614,156 @@ MU_TEST(mir, verifier_rejects_capturing_delegate_field_count_mismatch_safely) {
   const auto error = lowered.verify();
   CHECK(error.has_value());
   if (error.has_value()) CHECK(error->find("capture count mismatch") != std::string::npos);
+}
+
+
+MU_TEST(mir, verifier_rejects_double_borrow_acquire) {
+  LoweredMir lowered(
+      "int main() {\n"
+      "    int[] a = new int[2];\n"
+      "    for ref v in a { v = 1; }\n"
+      "    return 0;\n"
+      "}\n");
+  CHECK(!lowered.diag.has_errors());
+  bool found = false;
+  for (auto& function : lowered.unit.functions) {
+    for (auto& block : function.blocks) {
+      for (std::size_t i = 0; i < block.stmts.size(); ++i) {
+        if (!std::holds_alternative<muc::mir::BorrowAcquireStmt>(
+                block.stmts[i].data)) {
+          continue;
+        }
+        block.stmts.insert(block.stmts.begin() + static_cast<std::ptrdiff_t>(i + 1),
+                           block.stmts[i]);
+        found = true;
+        break;
+      }
+      if (found) break;
+    }
+    if (found) break;
+  }
+  CHECK(found);
+  const auto error = lowered.verify();
+  CHECK(error.has_value());
+  if (error.has_value()) CHECK(error->find("acquired twice") != std::string::npos);
+}
+
+MU_TEST(mir, verifier_rejects_unreleased_borrow_guard) {
+  LoweredMir lowered(
+      "int main() {\n"
+      "    int[] a = new int[2];\n"
+      "    for ref v in a { v = 1; }\n"
+      "    return 0;\n"
+      "}\n");
+  CHECK(!lowered.diag.has_errors());
+  bool found = false;
+  for (auto& function : lowered.unit.functions) {
+    for (auto& block : function.blocks) {
+      const auto before = block.stmts.size();
+      block.stmts.erase(
+          std::remove_if(block.stmts.begin(), block.stmts.end(),
+                         [](const muc::mir::Stmt& statement) {
+                           return std::holds_alternative<
+                               muc::mir::BorrowReleaseStmt>(statement.data);
+                         }),
+          block.stmts.end());
+      found = found || block.stmts.size() != before;
+    }
+  }
+  CHECK(found);
+  const auto error = lowered.verify();
+  CHECK(error.has_value());
+  if (error.has_value()) {
+    CHECK(error->find("not released before return") != std::string::npos);
+  }
+}
+
+MU_TEST(mir, verifier_rejects_tag_check_alternative_out_of_range) {
+  LoweredMir lowered(
+      "variant V { A int; B int; }\n"
+      "int f(V v) {\n"
+      "    return match v { V.A(ref x): x; V.B(y): y; };\n"
+      "}\n"
+      "int main() { V v = V.A(1); return f(v) - 1; }\n");
+  CHECK(!lowered.diag.has_errors());
+  bool found = false;
+  for (auto& function : lowered.unit.functions) {
+    for (auto& block : function.blocks) {
+      for (auto& statement : block.stmts) {
+        if (auto* check = std::get_if<muc::mir::TagCheckStmt>(&statement.data)) {
+          check->alternative = 999;
+          found = true;
+        }
+      }
+    }
+  }
+  CHECK(found);
+  const auto error = lowered.verify();
+  CHECK(error.has_value());
+  if (error.has_value()) {
+    CHECK(error->find("tag check: alternative out of range") != std::string::npos);
+  }
+}
+
+MU_TEST(mir, verifier_rejects_variant_tag_constant_out_of_range) {
+  LoweredMir lowered(
+      "variant V { A int; B int; }\n"
+      "int main() { V v = V.A(1); return 0; }\n");
+  CHECK(!lowered.diag.has_errors());
+  bool found = false;
+  for (auto& function : lowered.unit.functions) {
+    for (auto& block : function.blocks) {
+      for (auto& statement : block.stmts) {
+        auto* assign = std::get_if<muc::mir::AssignStmt>(&statement.data);
+        if (assign == nullptr) continue;
+        bool tag_place = false;
+        for (const auto& projection : assign->place.projections) {
+          if (projection.kind == muc::mir::Projection::Kind::VariantTag) {
+            tag_place = true;
+            break;
+          }
+        }
+        if (!tag_place) continue;
+        auto* operand = std::get_if<muc::mir::Operand>(&assign->rvalue);
+        if (operand == nullptr) continue;
+        auto* constant = std::get_if<muc::mir::IntConstant>(&operand->value);
+        if (constant == nullptr) continue;
+        constant->value = 999;
+        found = true;
+      }
+    }
+  }
+  CHECK(found);
+  const auto error = lowered.verify();
+  CHECK(error.has_value());
+  if (error.has_value()) {
+    CHECK(error->find("assign: variant tag out of range") != std::string::npos);
+  }
+}
+
+
+MU_TEST(mir, verifier_rejects_dynamic_call_interface_mismatch) {
+  LoweredMir lowered(
+      "interface I { int f(); }\n"
+      "class C : I { int f() { return 1; } }\n"
+      "int main() { C c = new C(); I i = c; return i.f() - 1; }\n");
+  CHECK(!lowered.diag.has_errors());
+  bool found = false;
+  for (auto& function : lowered.unit.functions) {
+    for (auto& block : function.blocks) {
+      for (auto& statement : block.stmts) {
+        if (auto* call = std::get_if<muc::mir::DynamicCallStmt>(&statement.data)) {
+          call->interface_type = lowered.types.int_type();
+          found = true;
+        }
+      }
+    }
+  }
+  CHECK(found);
+  const auto error = lowered.verify();
+  CHECK(error.has_value());
+  if (error.has_value()) {
+    CHECK(error->find("dynamic call: receiver is not the matching interface") !=
+          std::string::npos);
+  }
 }

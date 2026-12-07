@@ -207,6 +207,19 @@ void MirLowering::insert_class_rc(mir::MirUnit& unit) {
                             mir::Place{MirLocalId{static_cast<std::uint32_t>(i)}, {}}};
         block.stmts.push_back(mir::Stmt{function.span, mir::ReleaseStmt{handle}});
       }
+      // Scope cleanup normally releases borrow guards, but an unmatched catch dispatch can
+      // jump straight to the function unwind block. BorrowRelease is null-safe, so releasing
+      // every guard at the return point is a no-op for already-released guards and covers
+      // those bypassed paths.
+      for (std::size_t i = 0; i < function.locals.size(); ++i) {
+        const mir::MirLocal& local = function.locals[i];
+        if (!local.is_borrow_guard) continue;
+        block.stmts.push_back(mir::Stmt{
+            function.span,
+            mir::BorrowReleaseStmt{mir::Operand{
+                local.type,
+                mir::Place{MirLocalId{static_cast<std::uint32_t>(i)}, {}}}}});
+      }
     }
   }
 }
