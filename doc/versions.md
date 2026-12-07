@@ -5017,3 +5017,27 @@ Evaluate `sizeof`/`alignof` and `as` in directive conditions.
   310/310 CTest.
 - Performance: no generated-code change; directive-time layout only, and the builtin table
   keeps the same widths, so no size or benchmark delta is expected.
+
+#### build 727 — 2026-12-08
+
+Extend directive `sizeof`/`alignof` to array types and same-unit generic instances.
+
+- `DirectiveTypeRef` now carries an ordered declarator list (Pointer / FixedArray(N) /
+  DynamicArray) instead of a flat pointer depth, and parses `T[N]`, `T[]`, `T*[N]`, and `T[N]*`
+  with the same pending-length folding as `Parser::parse_type`. Array extents are evaluated
+  with the directive expression grammar (constants and nested `sizeof` included) and
+  range-checked to 1..2^32-1.
+- Same-unit generic structs/classes with pure type parameters (no constraints or value
+  parameters) are layout-instantiated on demand: template registration, placeholder-before-
+  fields for pointer/weak self-references, a TypeId-keyed instance cache, a 256-level depth
+  guard, and `layout_valid` checks. Bare template names, arity mismatches, value arguments,
+  constrained/value-parameter templates, imported generics, and by-value recursion are
+  rejected.
+- `DirectiveLayoutResolver` caches one parsed prefix per exact (file, token count, imported
+  names) key, so several `sizeof` queries at one declaration boundary share one parse. A
+  different prefix end always rebuilds, preserving text-order visibility.
+- New tests: `if_sizeof_array`, `if_sizeof_generic_instance` (differential against the HIR
+  layout of the same types), `if_sizeof_array_bad`, `if_sizeof_generic_bad`, plus directive,
+  layout, and cache unit tests. 567/567 unit, 712/712 regression, 310/310 CTest.
+- No generated-code change; directive-time layout only. Imported/unit-qualified types remain
+  open (they need a loader import view and HIR visibility/ambiguity parity).

@@ -215,12 +215,15 @@ struct FrontEnd {
     // source tree, for example from the build directory under CTest.
     roots.emplace_back(MUC_SOURCE_LIBS);
 #endif
-    const auto type_resolver = [this](const muc::DirectiveTypeRef& type,
-                                      const muc::TokenStream& prefix,
-                                      const std::vector<std::string>& imported_types)
+    // Keep one resolver for the whole run so repeated queries at the same prefix reuse the
+    // parsed snapshot.
+    muc::DirectiveLayoutResolver directive_layout(sources, interner, target, max_nesting);
+    const auto type_resolver =
+        [&directive_layout](const muc::DirectiveTypeRef& type,
+                            const muc::TokenStream& prefix,
+                            const std::vector<std::string>& imported_types)
         -> std::optional<muc::DirectiveTypeLayout> {
-      return muc::resolve_directive_type(type, prefix, imported_types, sources, interner, target,
-                                         max_nesting);
+      return directive_layout.resolve(type, prefix, imported_types);
     };
     muc::LoadedUnits loaded = muc::load_units(path, sources, interner, target, build, defines,
                                               diag, roots, max_nesting, type_resolver);

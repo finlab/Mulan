@@ -36,10 +36,20 @@ using UnitConstTable = std::map<std::string, UnitConstValue>;
 // Unit name (as written in `use`) -> its exported constants.
 using UnitConstMap = std::map<std::string, UnitConstTable>;
 
+// One declarator applied to the base type, base-to-outer:
+// `T[2][4]` -> Fixed(4), Fixed(2); `T*[4]` -> Pointer, Fixed(4); `T[4]*` -> Fixed(4), Pointer.
+enum class DirectiveTypeOpKind : std::uint8_t { Pointer, FixedArray, DynamicArray };
+
+struct DirectiveTypeOp {
+  DirectiveTypeOpKind kind = DirectiveTypeOpKind::Pointer;
+  std::uint64_t length = 0;  // FixedArray only
+};
+
 // A type named by `sizeof`/`alignof` in a directive condition.
 struct DirectiveTypeRef {
   std::string name;
-  std::uint32_t pointer_depth = 0;
+  std::vector<DirectiveTypeRef> type_args;  // non-empty for a generic instance
+  std::vector<DirectiveTypeOp> ops;
   bool is_const = false;
   bool is_weak = false;
   bool is_dynamic = false;

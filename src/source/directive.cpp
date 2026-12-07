@@ -97,14 +97,32 @@ TokenStream splice_directives(const TokenStream& tokens, const SourceManager& so
   if (!resolver) {
     resolver = [&target](const DirectiveTypeRef& type,
                          const TokenStream&) -> std::optional<DirectiveTypeLayout> {
-      if (type.is_dynamic || type.is_weak || type.pointer_depth > 0) {
-        return DirectiveTypeLayout{static_cast<std::uint64_t>(target.pointer_bits),
-                                   static_cast<std::uint32_t>(target.pointer_align)};
+      std::optional<BuiltinLayout> builtin;
+      if (!type.is_dynamic && !type.is_weak) {
+        builtin = builtin_layout(type.name, target.pointer_bits, target.pointer_align,
+                                 target.char_signed);
+        if (!builtin.has_value() || builtin->bits == 0) return std::nullopt;
       }
-      const auto builtin = builtin_layout(type.name, target.pointer_bits, target.pointer_align,
-                                          target.char_signed);
-      if (!builtin.has_value()) return std::nullopt;
-      return DirectiveTypeLayout{builtin->bits, builtin->align};
+      std::uint64_t bits = type.is_dynamic || type.is_weak
+                               ? target.pointer_bits
+                               : builtin->bits;
+      std::uint32_t align = type.is_dynamic || type.is_weak
+                                ? static_cast<std::uint32_t>(target.pointer_align)
+                                : builtin->align;
+      // The default resolver is the splice-only fallback (unit tests); production binds the
+      // hir resolver, which also handles user aggregates.
+      for (const DirectiveTypeOp& op : type.ops) {
+        if (op.kind != DirectiveTypeOpKind::FixedArray) {
+          bits = target.pointer_bits;
+          align = static_cast<std::uint32_t>(target.pointer_align);
+          continue;
+        }
+        if (bits != 0 && op.length > std::numeric_limits<std::uint64_t>::max() / bits) {
+          return std::nullopt;
+        }
+        bits *= op.length;
+      }
+      return DirectiveTypeLayout{bits, align};
     };
   }
 

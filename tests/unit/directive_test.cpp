@@ -396,7 +396,7 @@ MU_TEST(directives, casts_in_conditions_are_range_checked) {
 MU_TEST(directives, sizeof_uses_the_type_resolver) {
   muc::DirectiveTypeResolver resolver = [](const muc::DirectiveTypeRef& type,
                                            const muc::TokenStream&) {
-    if (type.name == "P" && type.pointer_depth == 0) {
+    if (type.name == "P" && type.ops.empty()) {
       return std::optional<muc::DirectiveTypeLayout>{muc::DirectiveTypeLayout{64, 4}};
     }
     return std::optional<muc::DirectiveTypeLayout>{};
@@ -409,4 +409,111 @@ MU_TEST(directives, sizeof_uses_the_type_resolver) {
       muc::host_target(), muc::BuildConfig{}, {}, resolver);
   CHECK(!spliced.diag.has_errors());
   CHECK(spliced.has("sized"));
+}
+
+MU_TEST(directives, evaluates_array_sizeof) {
+  Spliced spliced(
+      "#if sizeof(int[4]) == 16 and alignof(long[2]) == 8 {\n"
+      "int fixed;\n"
+      "}\n"
+      "#if sizeof(int[2][4]) == 32 {\n"
+      "int rows;\n"
+      "}\n"
+      "#if sizeof(int*[2]) == 2 * sizeof(void*) {\n"
+      "int pointers;\n"
+      "}\n"
+      "#if sizeof(int[4]*) == sizeof(void*) and sizeof(int[]) == sizeof(void*) {\n"
+      "int handles;\n"
+      "}\n");
+  CHECK(!spliced.diag.has_errors());
+  CHECK(spliced.has("fixed"));
+  CHECK(spliced.has("rows"));
+  CHECK(spliced.has("pointers"));
+  CHECK(spliced.has("handles"));
+}
+
+MU_TEST(directives, evaluates_array_extent_expressions) {
+  Spliced spliced(
+      "const int N = 4;\n"
+      "#if sizeof(int[N]) == 16 {\n"
+      "int by_const;\n"
+      "}\n"
+      "#if sizeof(int[sizeof(int)]) == 16 {\n"
+      "int by_sizeof;\n"
+      "}\n"
+      "#if sizeof(int[2 + 2]) == 16 {\n"
+      "int by_expr;\n"
+      "}\n");
+  CHECK(!spliced.diag.has_errors());
+  CHECK(spliced.has("by_const"));
+  CHECK(spliced.has("by_sizeof"));
+  CHECK(spliced.has("by_expr"));
+}
+
+MU_TEST(directives, rejects_invalid_array_extents) {
+  CHECK(Spliced("#if sizeof(int[0]) == 0 { int x; }\n").diag.has_errors());
+  CHECK(Spliced("#if sizeof(int[-1]) == 0 { int x; }\n").diag.has_errors());
+  CHECK(Spliced("#if sizeof(int[4294967296]) == 0 { int x; }\n").diag.has_errors());
+  CHECK(Spliced("#if sizeof(int[true]) == 0 { int x; }\n").diag.has_errors());
+  CHECK(Spliced("#if sizeof(int[2,3]) == 0 { int x; }\n").diag.has_errors());
+  CHECK(Spliced("#if sizeof(int[2][]) == 0 { int x; }\n").diag.has_errors());
+  CHECK(Spliced("#if sizeof(int[2) == 0 { int x; }\n").diag.has_errors());
+}
+
+MU_TEST(directives, parses_generic_type_arguments) {
+  muc::DirectiveTypeResolver resolver = [](const muc::DirectiveTypeRef& type,
+                                           const muc::TokenStream&) {
+    if (type.name == "Box" && type.type_args.size() == 1 &&
+        type.type_args[0].name == "int") {
+      return std::optional<muc::DirectiveTypeLayout>{muc::DirectiveTypeLayout{32, 4}};
+    }
+    return std::optional<muc::DirectiveTypeLayout>{};
+  };
+  Spliced spliced(
+      "#if sizeof(Box<int>) == 4 {\n"
+      "int box;\n"
+      "}\n",
+      muc::host_target(), muc::BuildConfig{}, {}, resolver);
+  CHECK(!spliced.diag.has_errors());
+  CHECK(spliced.has("box"));
+}
+
+MU_TEST(directives, splits_nested_generic_closing_angles) {
+  muc::DirectiveTypeResolver resolver = [](const muc::DirectiveTypeRef& type,
+                                           const muc::TokenStream&) {
+    if (type.name == "Box" && type.type_args.size() == 1 &&
+        type.type_args[0].name == "Box" && type.type_args[0].type_args.size() == 1) {
+      return std::optional<muc::DirectiveTypeLayout>{muc::DirectiveTypeLayout{32, 4}};
+    }
+    return std::optional<muc::DirectiveTypeLayout>{};
+  };
+  Spliced spliced(
+      "#if sizeof(Box<Box<int>>) == 4 {\n"
+      "int nested;\n"
+      "}\n",
+      muc::host_target(), muc::BuildConfig{}, {}, resolver);
+  CHECK(!spliced.diag.has_errors());
+  CHECK(spliced.has("nested"));
+}
+
+MU_TEST(directives, generic_pointer_short_circuits_the_resolver) {
+  int calls = 0;
+  muc::DirectiveTypeResolver resolver = [&calls](const muc::DirectiveTypeRef&,
+                                                 const muc::TokenStream&) {
+    ++calls;
+    return std::optional<muc::DirectiveTypeLayout>{};
+  };
+  Spliced spliced(
+      "#if sizeof(Box<int>*) == sizeof(void*) {\n"
+      "int pointer;\n"
+      "}\n",
+      muc::host_target(), muc::BuildConfig{}, {}, resolver);
+  CHECK(!spliced.diag.has_errors());
+  CHECK(spliced.has("pointer"));
+  CHECK(calls == 0);
+}
+
+MU_TEST(directives, rejects_generic_value_arguments_and_casts) {
+  CHECK(Spliced("#if sizeof(Box<3>) == 0 { int x; }\n").diag.has_errors());
+  CHECK(Spliced("#if 1 as Box<int> == 0 { int x; }\n").diag.has_errors());
 }

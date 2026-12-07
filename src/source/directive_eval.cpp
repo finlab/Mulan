@@ -371,6 +371,10 @@ class Evaluator {
       const Span span = advance().span;
       const DirectiveTypeRef ref = parse_type_ref();
       if (!ok_) return DirectiveValue{};
+      if (pending_greater_ != 0) {
+        fail(span, "unexpected '>>' in directive type");
+        return DirectiveValue{};
+      }
       value = cast_value(value, ref, span);
     }
     return value;
@@ -396,6 +400,28 @@ class Evaluator {
       case TokenKind::KwIsize: return true;
       default: return false;
     }
+  }
+
+  // `>>` closes two nested generic argument lists: consume it once for this level and keep one
+  // virtual '>' pending for the enclosing level.
+  [[nodiscard]] bool at_greater() const {
+    return pending_greater_ > 0 || at(TokenKind::Greater) || at(TokenKind::ShiftRight);
+  }
+  bool consume_greater() {
+    if (pending_greater_ > 0) {
+      --pending_greater_;
+      return true;
+    }
+    if (at(TokenKind::Greater)) {
+      advance();
+      return true;
+    }
+    if (at(TokenKind::ShiftRight)) {
+      advance();
+      ++pending_greater_;
+      return true;
+    }
+    return false;
   }
 
   DirectiveTypeRef parse_type_ref() {
@@ -425,31 +451,160 @@ class Evaluator {
       ref.name.push_back('.');
       ref.name += sources_.text(advance().span);
     }
-    while (at(TokenKind::Star)) {
-      ++ref.pointer_depth;
-      advance();
+    if (at(TokenKind::Less)) {
+      const Span open = advance().span;
+      if (!enter_nesting(open)) return ref;
+      if (!at_greater()) {
+        do {
+          if (at(TokenKind::IntegerLiteral) ||
+              (at(TokenKind::Minus) && index_ + 1 < end_ &&
+               tokens_.tokens[index_ + 1].kind == TokenKind::IntegerLiteral)) {
+            fail(peek().span,
+                 "generic value arguments are not supported in directive sizeof yet");
+            leave_nesting();
+            return ref;
+          }
+          DirectiveTypeRef argument = parse_type_ref();
+          if (!ok_) {
+            leave_nesting();
+            return ref;
+          }
+          ref.type_args.push_back(std::move(argument));
+        } while (match(TokenKind::Comma));
+      }
+      if (!consume_greater()) {
+        fail(peek().span, "expected '>' after generic type arguments");
+        leave_nesting();
+        return ref;
+      }
+      leave_nesting();
     }
-    if (at(TokenKind::Less) || at(TokenKind::LBracket)) {
-      fail(peek().span, "generic and array types are not supported in directive sizeof yet");
+
+    // Mirror Parser::parse_type: collect array suffixes per pointer segment, then fold them
+    // outermost-first. `T[2][4]` is two `T[4]` rows, and `[]` is only the first suffix.
+    struct PendingExtent {
+      bool dynamic = false;
+      std::uint64_t length = 0;
+    };
+    std::vector<PendingExtent> pending;
+    std::size_t suffix_depth = 0;
+    const auto flush_arrays = [&]() {
+      for (std::size_t i = 0; i < pending.size(); ++i) {
+        if (pending[i].dynamic && i != 0) {
+          fail(peek().span, "'[]' must be the first (outermost) array suffix");
+          return;
+        }
+      }
+      for (std::size_t i = pending.size(); i-- > 0;) {
+        DirectiveTypeOp op;
+        op.kind = pending[i].dynamic ? DirectiveTypeOpKind::DynamicArray
+                                     : DirectiveTypeOpKind::FixedArray;
+        op.length = pending[i].length;
+        ref.ops.push_back(op);
+      }
+      pending.clear();
+    };
+    while (!at_end()) {
+      if (at(TokenKind::Star)) {
+        if (++suffix_depth > 256) {
+          fail(peek().span, "type suffix nesting exceeds the 256-level limit");
+          return ref;
+        }
+        advance();
+        flush_arrays();
+        if (!ok_) return ref;
+        DirectiveTypeOp op;
+        op.kind = DirectiveTypeOpKind::Pointer;
+        ref.ops.push_back(op);
+        continue;
+      }
+      if (at(TokenKind::LBracket)) {
+        const Span open = advance().span;
+        if (++suffix_depth > 256) {
+          fail(open, "type suffix nesting exceeds the 256-level limit");
+          return ref;
+        }
+        if (at(TokenKind::RBracket)) {
+          advance();
+          pending.push_back(PendingExtent{/*dynamic=*/true, 0});
+          continue;
+        }
+        if (at(TokenKind::Comma)) {
+          fail(peek().span,
+               "dynamic arrays are one-dimensional; write 'T[][N]' for rows of static arrays");
+          return ref;
+        }
+        const Span extent_span = peek().span;
+        DirectiveValue length = parse_or();
+        if (!ok_) return ref;
+        if (length.kind != DirectiveValue::Kind::Int) {
+          fail(extent_span, "array length must be an integer");
+          return ref;
+        }
+        std::uint64_t count = 0;
+        if (length.is_unsigned) {
+          count = as_unsigned_bits(length.integer, length.bits);
+        } else if (length.integer > 0) {
+          count = static_cast<std::uint64_t>(length.integer);
+        }
+        if (count == 0 || count > 0xFFFFFFFFULL) {
+          fail(extent_span, "array length must be in 1..4294967295");
+          return ref;
+        }
+        if (at(TokenKind::Comma)) {
+          fail(peek().span, "a static array type takes one length per bracket; write 'T[2][3]'");
+          return ref;
+        }
+        if (!match(TokenKind::RBracket)) {
+          fail(extent_span, "expected ']' after the array length");
+          return ref;
+        }
+        pending.push_back(PendingExtent{/*dynamic=*/false, count});
+        continue;
+      }
+      if (at(TokenKind::KwConst)) {
+        // Trailing const qualifies the pointer/array itself and does not change the layout.
+        flush_arrays();
+        if (!ok_) return ref;
+        ref.is_const = true;
+        advance();
+        continue;
+      }
+      break;
+    }
+    flush_arrays();
+    if (!ok_) return ref;
+    if (at(TokenKind::Less)) {
+      fail(peek().span, "unexpected '<' after a directive type");
     }
     return ref;
   }
 
   std::optional<DirectiveTypeLayout> resolve_type_layout(const DirectiveTypeRef& ref,
                                                           Span span) {
-    if (!ref.is_dynamic && !ref.is_weak && ref.pointer_depth == 0 &&
-        (ref.name == "void" || ref.name == "null")) {
-      fail(span, "'" + ref.name + "' has no size");
+    const bool has_ops = !ref.ops.empty();
+    const bool outer_is_pointer =
+        has_ops && (ref.ops.back().kind == DirectiveTypeOpKind::Pointer ||
+                    ref.ops.back().kind == DirectiveTypeOpKind::DynamicArray);
+    if ((ref.is_dynamic || ref.is_weak) && has_ops &&
+        ref.ops.back().kind == DirectiveTypeOpKind::FixedArray) {
+      fail(span, "a qualifier cannot be applied to a fixed array");
       return std::nullopt;
     }
-    if (ref.is_dynamic || ref.is_weak || ref.pointer_depth > 0) {
-      // Every pointer, weak reference, and dynamic interface uses the target pointer
+    if (ref.is_dynamic || ref.is_weak || outer_is_pointer) {
+      // Every pointer, weak reference, and array handle uses the target pointer
       // representation; the pointee's layout does not affect its own width.
       return DirectiveTypeLayout{static_cast<std::uint64_t>(target_.pointer_bits),
                                  static_cast<std::uint32_t>(target_.pointer_align)};
     }
+    if (!ref.is_dynamic && !ref.is_weak && !has_ops &&
+        (ref.name == "void" || ref.name == "null")) {
+      fail(span, "'" + ref.name + "' has no size");
+      return std::nullopt;
+    }
     if (const auto builtin = builtin_layout(ref.name, target_.pointer_bits,
-                                            target_.pointer_align, target_.char_signed)) {
+                                            target_.pointer_align, target_.char_signed);
+        builtin.has_value() && !has_ops) {
       return DirectiveTypeLayout{builtin->bits, builtin->align};
     }
     if (!type_resolver_) {
@@ -476,6 +631,10 @@ class Evaluator {
     match(TokenKind::LParen);
     const DirectiveTypeRef ref = parse_type_ref();
     if (!ok_) return DirectiveValue{};
+    if (pending_greater_ != 0) {
+      fail(name_token.span, "unexpected '>>' in directive type");
+      return DirectiveValue{};
+    }
     if (!match(TokenKind::RParen)) {
       fail(name_token.span, "expected ')' after the sizeof/alignof type");
       return DirectiveValue{};
@@ -496,8 +655,10 @@ class Evaluator {
       fail(span, "only integer casts are supported in directive conditions");
       return DirectiveValue{};
     }
-    if (ref.is_dynamic || ref.is_weak || ref.pointer_depth > 0) {
-      fail(span, "casting to a pointer type is not supported in directive conditions");
+    if (ref.is_dynamic || ref.is_weak || !ref.ops.empty() || !ref.type_args.empty()) {
+      fail(span,
+           "casting to a pointer, array, or generic type is not supported in directive "
+           "conditions");
       return DirectiveValue{};
     }
     const auto target_layout = builtin_layout(ref.name, target_.pointer_bits,
@@ -803,6 +964,7 @@ class Evaluator {
   std::size_t begin_ = 0;
   std::size_t index_ = 0;
   std::size_t nesting_depth_ = 0;
+  std::size_t pending_greater_ = 0;
   const DirectiveTypeResolver& type_resolver_;
   const TokenStream& prefix_source_;
   std::size_t prefix_end_ = 0;
