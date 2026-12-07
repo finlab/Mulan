@@ -25,12 +25,15 @@ class MirLowering {
   // inconsistencies as internal errors. TypeTable is only read for void-ness and types.
   MirLowering(const hir::HirUnit& hir, const TypeTable& types,
               const StringInterner& interner, bool overflow_checks = true,
+              bool bounds_checks = true, bool null_checks = true,
               bool debug_assertions = true);
 
   mir::MirUnit lower();
 
  private:
   bool overflow_checks_ = true;
+  bool bounds_checks_ = true;
+  bool null_checks_ = true;
   // Unsafe operations keep a debug-build precondition check when this is true.
   bool debug_assertions_ = true;
   [[nodiscard]] mir::MirFunction lower_function(const hir::HirFunction& function,

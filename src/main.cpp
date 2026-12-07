@@ -16,6 +16,7 @@
 #include <iostream>
 #include <iterator>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -76,6 +77,9 @@ constexpr char kUsage[] =
     "  -I DIR                 add a search root for use units (repeatable)\n"
     "  --max-nesting=N        set the parser/HIR nesting limit (1..512, default 256)\n"
     "  --release|--debug      select the build profile (default debug)\n"
+    "  --bounds=on|off        enable/disable bounds checks (off is an unsafe/UB opt-out)\n"
+    "  --null=on|off          enable/disable null checks (off is an unsafe/UB opt-out)\n"
+    "  --overflow=on|off      enable/disable signed overflow/shift checks\n"
     "  -g                     request debug info without changing is_debug_build\n"
     "  --single-thread        set is_single_threaded for the whole program\n"
     "  build FILE [-o OUT] [--run] [--cc C]\n"
@@ -164,6 +168,10 @@ std::vector<std::filesystem::path> g_include_roots;
 muc::BuildConfig g_build_config;
 bool g_debug_info_requested = false;
 bool g_single_thread = false;
+// Explicit check-policy overrides; applied after the profile so they are order-independent.
+std::optional<bool> g_bounds_override;
+std::optional<bool> g_null_override;
+std::optional<bool> g_overflow_override;
 // Parser/HIR recursion cap; the CLI option may lower or raise it (bounded by kMaxNestingLimit).
 std::uint32_t g_max_nesting = 256;
 constexpr std::uint32_t kMaxNestingLimit = 512;
@@ -172,6 +180,9 @@ muc::BuildConfig selected_build_config() {
   muc::BuildConfig build = g_build_config;
   build.single_thread = g_single_thread;
   if (g_debug_info_requested) build.debug_info = true;
+  if (g_bounds_override.has_value()) build.checks.bounds = *g_bounds_override;
+  if (g_null_override.has_value()) build.checks.null = *g_null_override;
+  if (g_overflow_override.has_value()) build.checks.overflow = *g_overflow_override;
   return build;
 }
 
@@ -231,7 +242,8 @@ struct FrontEnd {
       return report_internal("HIR verifier", *error);
     }
 
-    mir_unit = muc::MirLowering(hir_unit, types, interner, build.overflow_checks,
+    mir_unit = muc::MirLowering(hir_unit, types, interner, build.checks.overflow,
+                                build.checks.bounds, build.checks.null,
                                 build.debug_assertions)
                    .lower();
     std::unordered_set<std::uint32_t> dtor_types;
@@ -509,7 +521,10 @@ int dump_config(const std::map<std::string, std::string>& defines) {
             << '\n'
             << "is_debug_build = " << (build.mode == muc::BuildMode::Debug ? "true" : "false")
             << '\n'
-            << "is_single_threaded = " << (build.single_thread ? "true" : "false") << '\n';
+            << "is_single_threaded = " << (build.single_thread ? "true" : "false") << '\n'
+            << "checks.bounds = " << (build.checks.bounds ? "on" : "off") << '\n'
+            << "checks.null = " << (build.checks.null ? "on" : "off") << '\n'
+            << "checks.overflow = " << (build.checks.overflow ? "on" : "off") << '\n';
   for (const auto& [name, value] : defines) {
     std::cout << "define." << name << " = \"" << escape_for_dump(value) << "\"\n";
   }
@@ -715,6 +730,15 @@ int run_tests(const std::vector<std::string>& args,
   if (g_build_config.mode == muc::BuildMode::Release) flags += " --release";
   if (g_single_thread) flags += " --single-thread";
   if (g_debug_info_requested) flags += " -g";
+  if (g_bounds_override.has_value()) {
+    flags += std::string(" --bounds=") + (*g_bounds_override ? "on" : "off");
+  }
+  if (g_null_override.has_value()) {
+    flags += std::string(" --null=") + (*g_null_override ? "on" : "off");
+  }
+  if (g_overflow_override.has_value()) {
+    flags += std::string(" --overflow=") + (*g_overflow_override ? "on" : "off");
+  }
   if (g_max_nesting != 256) flags += " --max-nesting=" + std::to_string(g_max_nesting);
   for (const auto& [name, value] : defines) {
     flags += " --define " + shell_quote(name + "=" + value);
@@ -935,6 +959,31 @@ int run(int argc, char** argv) {
       }
       continue;
     }
+    const auto parse_check_override = [](std::string_view argument,
+                                         std::string_view name,
+                                         std::optional<bool>& out) -> int {
+      const std::string prefix = std::string(name) + "=";
+      if (argument.rfind(prefix, 0) != 0) return 0;
+      const std::string_view value = argument.substr(prefix.size());
+      if (value == "on") {
+        out = true;
+      } else if (value == "off") {
+        out = false;
+      } else {
+        std::cerr << "muc: " << name << " requires 'on' or 'off'\n";
+        return -1;
+      }
+      return 1;
+    };
+    int check_override = parse_check_override(argument, "--bounds", g_bounds_override);
+    if (check_override < 0) return kExitUsage;
+    if (check_override > 0) continue;
+    check_override = parse_check_override(argument, "--null", g_null_override);
+    if (check_override < 0) return kExitUsage;
+    if (check_override > 0) continue;
+    check_override = parse_check_override(argument, "--overflow", g_overflow_override);
+    if (check_override < 0) return kExitUsage;
+    if (check_override > 0) continue;
     if (argument == "--debug") {
       g_build_config = muc::BuildConfig::debug();
       continue;

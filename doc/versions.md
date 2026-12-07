@@ -4856,3 +4856,20 @@ Harden the MIR verifier safety checks.
 - Remaining (not representable or still draft): store/load widths, `mem*` length/target
   size, alignment, check-policy and unsafe/debug-only markers; bounds/null dominance needs
   an unsafe-region model.
+
+#### build 719 — 2026-12-07
+
+Add explicit compiler-level check-policy overrides.
+
+- `BuildConfig::checks` now carries `bounds`, `null` and `overflow`. `--bounds=on|off`,
+  `--null=on|off` and `--overflow=on|off` override the profile order-independently;
+  `--dump-config` reports the effective policy. Turning a check off is an explicit
+  unsafe/UB opt-out, not a change to the default safe contract.
+- `MirLowering` uses the policy when inserting `CheckBoundsStmt` and `CheckNullStmt`;
+  `--overflow=on/off` forces or suppresses signed overflow/shift checks beyond the
+  debug/release default. Division and `MIN / -1` remain always checked.
+- `muc test` forwards explicit check overrides to each child build.
+- New unit tests cover bounds/null check omission; a new CTest covers `--dump-config`
+  check reporting; 526/526 unit, 705/705 regression, 306/306 CTest.
+- Remaining: per-operation `CheckPolicy`/`UnsafeNoCheck` markers and unsafe-region
+  tracking; a global off switch does not distinguish safe from unsafe code.

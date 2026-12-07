@@ -25,8 +25,10 @@ mir::Operand void_operand(TypeId type) { return mir::Operand{type, mir::VoidValu
 
 MirLowering::MirLowering(const hir::HirUnit& hir, const TypeTable& types,
                          const StringInterner& interner, bool overflow_checks,
-                         bool debug_assertions)
+                         bool bounds_checks, bool null_checks, bool debug_assertions)
     : overflow_checks_(overflow_checks),
+      bounds_checks_(bounds_checks),
+      null_checks_(null_checks),
       debug_assertions_(debug_assertions),
       hir_(hir),
       types_(types),
@@ -1507,10 +1509,12 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
           store.place = mir::Place{receiver, {}};
           store.rvalue = std::move(receiver_value);
           emit(mir::Stmt{expr.span, std::move(store)});
-          mir::CheckNullStmt null_check;
-          null_check.pointer = copy_of(receiver, receiver_value.type);
-          null_check.fail = emit_raise(types_.null_reference_error_type(), expr.span);
-          emit(mir::Stmt{expr.span, std::move(null_check)});
+          if (null_checks_) {
+            mir::CheckNullStmt null_check;
+            null_check.pointer = copy_of(receiver, receiver_value.type);
+            null_check.fail = emit_raise(types_.null_reference_error_type(), expr.span);
+            emit(mir::Stmt{expr.span, std::move(null_check)});
+          }
 
           std::vector<mir::Operand> args;
           args.reserve(data.args.size());
@@ -1659,10 +1663,12 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
           store.rvalue = std::move(pointer);
           emit(mir::Stmt{expr.span, std::move(store)});
 
-          mir::CheckNullStmt check;
-          check.pointer = copy_of(pointer_local, pointer_type);
-          check.fail = emit_raise(types_.null_reference_error_type(), expr.span);
-          emit(mir::Stmt{expr.span, std::move(check)});
+          if (null_checks_) {
+            mir::CheckNullStmt check;
+            check.pointer = copy_of(pointer_local, pointer_type);
+            check.fail = emit_raise(types_.null_reference_error_type(), expr.span);
+            emit(mir::Stmt{expr.span, std::move(check)});
+          }
 
           mir::Place place;
           place.local = pointer_local;
@@ -1858,8 +1864,8 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
             }
           };
           transfer_move_arguments(data.callee, 0, args, expr.span);
-          if (hir_.function(data.callee).is_class_method && !args.empty() &&
-              types_.is_class(args.front().type)) {
+          if (null_checks_ && hir_.function(data.callee).is_class_method &&
+              !args.empty() && types_.is_class(args.front().type)) {
             mir::CheckNullStmt null_check;
             null_check.pointer = args.front();
             null_check.fail = emit_raise(types_.null_reference_error_type(), expr.span);
@@ -2053,8 +2059,9 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
                            mir::ClearStmt{*callee_source, callee_type}});
           }
 
-          if (types_.is_function_pointer(callee_type) ||
-              types_.is_delegate(callee_type)) {
+          if (null_checks_ &&
+              (types_.is_function_pointer(callee_type) ||
+               types_.is_delegate(callee_type))) {
             mir::CheckNullStmt check;
             check.pointer = mir::Operand{callee_type, mir::Place{callee, {}}};
             check.fail = emit_raise(types_.null_reference_error_type(), expr.span);
@@ -2377,7 +2384,7 @@ mir::Place MirLowering::lower_place(const hir::HirPlace& place, TypeId* out_type
       // RC arrays are one-dimensional; a row is a static array element reached by the next
       // `[i]` (decision 2026-12-05).
       const MirLocalId index = lower_dynamic_index(projection.index);
-      check_dimension(index);
+      if (bounds_checks_) check_dimension(index);
       lowered.projections.push_back(
           mir::Projection{mir::Projection::Kind::DynamicIndex, index, 0});
       type = types_.info(type).element;
@@ -2391,11 +2398,13 @@ mir::Place MirLowering::lower_place(const hir::HirPlace& place, TypeId* out_type
       store_index.rvalue = lower_expr(projection.index);
       emit(mir::Stmt{span, std::move(store_index)});
 
-      mir::CheckBoundsStmt check;
-      check.index = copy_of(index, types_.isize_type());
-      check.length = length;
-      check.fail = emit_raise(types_.index_error_type(), span);
-      emit(mir::Stmt{span, std::move(check)});
+      if (bounds_checks_) {
+        mir::CheckBoundsStmt check;
+        check.index = copy_of(index, types_.isize_type());
+        check.length = length;
+        check.fail = emit_raise(types_.index_error_type(), span);
+        emit(mir::Stmt{span, std::move(check)});
+      }
 
       lowered.projections.push_back(
           mir::Projection{mir::Projection::Kind::Index, index, 0});
@@ -2406,10 +2415,12 @@ mir::Place MirLowering::lower_place(const hir::HirPlace& place, TypeId* out_type
       if (!types_.is_pointer(type) && !is_class_deref) {
         internal("deref projection on a non-pointer");
       }
-      mir::CheckNullStmt null_check;
-      null_check.pointer = mir::Operand{type, lowered};
-      null_check.fail = emit_raise(types_.null_reference_error_type(), span);
-      emit(mir::Stmt{span, std::move(null_check)});
+      if (null_checks_) {
+        mir::CheckNullStmt null_check;
+        null_check.pointer = mir::Operand{type, lowered};
+        null_check.fail = emit_raise(types_.null_reference_error_type(), span);
+        emit(mir::Stmt{span, std::move(null_check)});
+      }
 
       if (projection.kind == hir::HirProjection::Kind::PtrIndex) {
         const MirLocalId index = new_temp(types_.isize_type());

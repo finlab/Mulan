@@ -42,14 +42,17 @@ struct LoweredMir {
   muc::hir::HirUnit hir_unit;
   muc::mir::MirUnit unit;
 
-  explicit LoweredMir(std::string text) : target(muc::host_target()), types(target) {
+  explicit LoweredMir(std::string text, bool overflow_checks = true,
+                      bool bounds_checks = true, bool null_checks = true)
+      : target(muc::host_target()), types(target) {
     file = sources.add_file("test.mu", std::move(text));
     tokens = muc::Lexer(sources, file, diag).tokenize();
     muc::Parser parser(tokens, sources, interner, diag);
     program = parser.parse_program();
     muc::HirBuilder builder(program, sources, interner, types, diag);
     hir_unit = builder.build();
-    muc::MirLowering lowering(hir_unit, types, interner);
+    muc::MirLowering lowering(hir_unit, types, interner, overflow_checks,
+                              bounds_checks, null_checks);
     unit = lowering.lower();
   }
 
@@ -766,4 +769,58 @@ MU_TEST(mir, verifier_rejects_dynamic_call_interface_mismatch) {
     CHECK(error->find("dynamic call: receiver is not the matching interface") !=
           std::string::npos);
   }
+}
+
+
+MU_TEST(mir, bounds_policy_controls_check_insertion) {
+  const char* source =
+      "int main() {\n"
+      "    int[2] a = {};\n"
+      "    return a[1];\n"
+      "}\n";
+  LoweredMir with_checks(source);
+  LoweredMir without_checks(source, true, false, true);
+  CHECK(!with_checks.diag.has_errors());
+  CHECK(!without_checks.diag.has_errors());
+  const auto count_bounds = [](const LoweredMir& lowered) {
+    std::size_t count = 0;
+    for (const auto& function : lowered.unit.functions) {
+      for (const auto& block : function.blocks) {
+        for (const auto& statement : block.stmts) {
+          if (std::holds_alternative<muc::mir::CheckBoundsStmt>(statement.data)) {
+            ++count;
+          }
+        }
+      }
+    }
+    return count;
+  };
+  CHECK(count_bounds(with_checks) > count_bounds(without_checks));
+}
+
+MU_TEST(mir, null_policy_controls_check_insertion) {
+  const char* source =
+      "int read(int* p) {\n"
+      "    // SAFETY: the caller guarantees p is a valid pointer.\n"
+      "    unsafe { return *p; }\n"
+      "}\n"
+      "int main() { return 0; }\n";
+  LoweredMir with_checks(source);
+  LoweredMir without_checks(source, true, true, false);
+  CHECK(!with_checks.diag.has_errors());
+  CHECK(!without_checks.diag.has_errors());
+  const auto count_nulls = [](const LoweredMir& lowered) {
+    std::size_t count = 0;
+    for (const auto& function : lowered.unit.functions) {
+      for (const auto& block : function.blocks) {
+        for (const auto& statement : block.stmts) {
+          if (std::holds_alternative<muc::mir::CheckNullStmt>(statement.data)) {
+            ++count;
+          }
+        }
+      }
+    }
+    return count;
+  };
+  CHECK(count_nulls(with_checks) > count_nulls(without_checks));
 }

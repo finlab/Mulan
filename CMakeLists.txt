@@ -177,6 +177,10 @@ if(MUC_BUILD_TESTS)
   add_test(NAME cli_dump_config_single_thread COMMAND muc --dump-config --single-thread)
   set_tests_properties(cli_dump_config_single_thread PROPERTIES
     PASS_REGULAR_EXPRESSION "is_single_threaded = true")
+  add_test(NAME cli_dump_config_checks
+    COMMAND muc --dump-config --bounds=off --null=off --overflow=on)
+  set_tests_properties(cli_dump_config_checks PROPERTIES
+    PASS_REGULAR_EXPRESSION "checks.bounds = off")
 
   set(MUC_MINIMAL "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/fixtures/minimal.mu")
   add_test(NAME cli_check_minimal COMMAND muc --check "${MUC_MINIMAL}")
