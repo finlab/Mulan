@@ -77,8 +77,8 @@ public struct String {
         unsafe { return data[index] as byte; }
     }
 
-    // UTF-8 code point at a code-point index; out of range or truncated input throws
-    // `IndexError` (S13.4.R02.11).
+    // UTF-8 code point at a code-point index. Out-of-range, truncated, overlong,
+    // surrogate, and otherwise malformed sequences throw `IndexError`.
     public int char_at(isize index) const {
         if index < 0 { throw IndexError(); }
         isize offset = 0;
@@ -90,15 +90,33 @@ public struct String {
                 isize width = 1 as isize;
                 int code_point = first;
                 if first >= 0x80 {
-                    if first < 0xE0 {
+                    if first >= 0xC2 and first <= 0xDF {
                         width = 2 as isize;
-                    } else if first < 0xF0 {
+                    } else if first >= 0xE0 and first <= 0xEF {
                         width = 3 as isize;
-                    } else {
+                    } else if first >= 0xF0 and first <= 0xF4 {
                         width = 4 as isize;
+                    } else {
+                        throw IndexError();
                     }
                 }
                 if offset + width > len { throw IndexError(); }
+                if width >= 2 {
+                    const int second = (data[offset + 1] as byte) as int;
+                    if second < 0x80 or second > 0xBF { throw IndexError(); }
+                    if first == 0xE0 and second < 0xA0 { throw IndexError(); }
+                    if first == 0xED and second > 0x9F { throw IndexError(); }
+                    if first == 0xF0 and second < 0x90 { throw IndexError(); }
+                    if first == 0xF4 and second > 0x8F { throw IndexError(); }
+                    if width >= 3 {
+                        const int third = (data[offset + 2] as byte) as int;
+                        if third < 0x80 or third > 0xBF { throw IndexError(); }
+                    }
+                    if width == 4 {
+                        const int fourth = (data[offset + 3] as byte) as int;
+                        if fourth < 0x80 or fourth > 0xBF { throw IndexError(); }
+                    }
+                }
                 if width == 2 {
                     code_point = ((first & 0x1F) << 6) |
                                  (((data[offset + 1] as byte) as int) & 0x3F);

@@ -4754,3 +4754,14 @@ Guard static-array, struct and union layout arithmetic (round 5 of the audit).
   compute_union_layout.
 - Tests: nested static-array overflow, struct offset beyond uint32_t (immediate and
   placeholder), union with an invalid nested array; 519/519 unit, 305/305 CTest.
+
+#### build 713 — 2026-12-07
+
+Reject malformed UTF-8 in String.char_at (round 8 of the audit).
+
+- char_at validates legal lead-byte ranges, every continuation byte, the E0/ED/F0/F4
+  boundary constraints and truncation before decoding; malformed sequences throw
+  IndexError instead of returning a fabricated code point.
+- The string_char_at fixture adds an invalid lead byte, invalid continuation, overlong
+  sequence, surrogate and a code point above U+10FFFF.
+- Tests: cli_build_run_string_char_at; 519/519 unit, 305/305 CTest.
