@@ -259,7 +259,8 @@ struct FrontEnd {
       (void)destructor;
       dtor_types.insert(type);
     }
-    if (const auto error = muc::verify_mir(mir_unit, types, &dtor_types)) {
+    if (const auto error = muc::verify_mir(mir_unit, types, &dtor_types,
+                                           {build.checks.bounds, build.checks.null})) {
       if (std::getenv("MUC_DUMP_ON_FAIL") != nullptr) {
         std::cerr << muc::print_mir(mir_unit, types, interner);
       }

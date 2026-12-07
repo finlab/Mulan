@@ -212,6 +212,9 @@ struct CheckBoundsStmt {
   std::uint64_t length = 0;
   bool has_dynamic_length = false;
   Operand length_operand;
+  // The array place being indexed (the prefix before this projection). Keeps the check tied
+  // to the array whose length it read, so the verifier can match it to the guarded access.
+  Place array;
   BlockId fail;  // raised as IndexError when the check fails
 };
 
@@ -410,6 +413,10 @@ using StmtData = std::variant<AssignStmt, ClearStmt, CallStmt, CheckBoundsStmt, 
 struct Stmt {
   Span span;
   StmtData data;
+  // Lowered under an `unsafe { }` block or inside an unsafe function: unchecked pointer and
+  // array operations are allowed, and the verifier skips the corresponding runtime-check
+  // requirements. Compiler-generated statements default to false.
+  bool unsafe = false;
 };
 
 struct GotoTerminator {
@@ -420,11 +427,15 @@ struct BranchTerminator {
   Operand condition;
   BlockId then_block;
   BlockId else_block;
+  // Lowered in an unsafe lexical context (see Stmt::unsafe).
+  bool unsafe = false;
 };
 
 struct ReturnTerminator {
   bool has_value = false;
   Operand value;
+  // Lowered in an unsafe lexical context (see Stmt::unsafe).
+  bool unsafe = false;
 };
 
 struct UnreachableTerminator {};
@@ -460,6 +471,9 @@ struct MirFunction {
   bool is_variadic = false;
   bool is_extern = false;
   bool is_export = false;
+  // The source function (or method) is declared `unsafe`: every statement in it is an
+  // explicitly unchecked context.
+  bool is_unsafe = false;
   std::vector<MirLocalId> params;
   std::vector<MirLocal> locals;
   std::vector<BasicBlock> blocks;

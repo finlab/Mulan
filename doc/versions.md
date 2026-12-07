@@ -4925,3 +4925,28 @@ Build implicit prelude bodies on demand.
   `text` 21,088 -> 6,960 bytes. `string_api.mu` 384.0 ms -> 354.6 ms (default) and
   797.3 ms -> 760.4 ms (release), release `text` 82,080 -> 78,112 bytes. Full CTest wall
   time 176.7 s -> 94.0 s (single run per version).
+
+#### build 723 — 2026-12-07
+
+Harden the MIR verifier for bounds/null checks and unsafe provenance.
+
+- `mir::Stmt` and branch/return terminators carry an `unsafe` flag stamped while lowering inside
+  `unsafe { }` blocks or unsafe functions; `MirFunction` carries `is_unsafe`.
+- `CheckBoundsStmt` records the guarded array place. A new CFG must-analysis (fail edges carry
+  the state at the failing check) requires a dominating bounds/null check for every indexed
+  access and class-handle dereference in non-unsafe code, with writes to the guarded root or
+  index invalidating the check. Static-array indices that are known non-negative constants are
+  accepted without a runtime check. `--bounds=off` / `--null=off` disable the requirement.
+- Every check's fail block must start with the matching `RaiseExceptionStmt`; a fail edge that
+  lands anywhere else is a verifier error.
+- Logical receivers (`this`) no longer get a null check on their own dereferences: call sites
+  check the receiver. This also removes a null-failure path that entered destructor cleanup and
+  dereferenced a null receiver.
+- Initialization analysis now checks the index locals of every place projection, including
+  write-only destinations (`a[i] = v` with an uninitialized `i`).
+- New unit tests cover missing/misplaced checks, wrong fail blocks, unsafe exemptions, wrong
+  guarded-array lengths, uninitialized index locals, and the explicit opt-outs. 535/535 unit,
+  705/705 regression, 310/310 CTest.
+- Remaining P0 verifier work: `mem*` length/overlap/target checks (no buffer-size information in
+  MIR), alignment (needs per-operation unsafe classification), per-op `CheckPolicy` /
+  `UnsafeNoCheck`, and debug-only markers.

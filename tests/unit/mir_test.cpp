@@ -41,10 +41,13 @@ struct LoweredMir {
   muc::ast::Program program;
   muc::hir::HirUnit hir_unit;
   muc::mir::MirUnit unit;
+  muc::MirVerifyOptions verify_options;
 
   explicit LoweredMir(std::string text, bool overflow_checks = true,
                       bool bounds_checks = true, bool null_checks = true)
       : target(muc::host_target()), types(target) {
+    verify_options.bounds_checks = bounds_checks;
+    verify_options.null_checks = null_checks;
     file = sources.add_file("test.mu", std::move(text));
     tokens = muc::Lexer(sources, file, diag).tokenize();
     muc::Parser parser(tokens, sources, interner, diag);
@@ -61,7 +64,7 @@ struct LoweredMir {
   }
 
   [[nodiscard]] std::optional<std::string> verify() const {
-    return muc::verify_mir(unit, types);
+    return muc::verify_mir(unit, types, nullptr, verify_options);
   }
 
   [[nodiscard]] std::string dump() const { return muc::print_mir(unit, types, interner); }
@@ -823,4 +826,162 @@ MU_TEST(mir, null_policy_controls_check_insertion) {
     return count;
   };
   CHECK(count_nulls(with_checks) > count_nulls(without_checks));
+}
+
+MU_TEST(mir, verifier_requires_a_dominating_bounds_check) {
+  LoweredMir lowered("int f() { int[3] a = {1, 2, 3}; return a[1]; }\n");
+  CHECK(!lowered.diag.has_errors());
+  bool removed = false;
+  for (auto& block : lowered.unit.functions[0].blocks) {
+    for (auto it = block.stmts.begin(); it != block.stmts.end(); ++it) {
+      if (std::holds_alternative<muc::mir::CheckBoundsStmt>(it->data)) {
+        block.stmts.erase(it);
+        removed = true;
+        break;
+      }
+    }
+    if (removed) break;
+  }
+  CHECK(removed);
+  const auto error = lowered.verify();
+  CHECK(error.has_value());
+  if (error.has_value()) CHECK(error->find("bounds check") != std::string::npos);
+}
+
+MU_TEST(mir, verifier_requires_a_dominating_null_check) {
+  LoweredMir lowered(
+      "class C { public int x; }\n"
+      "int f() { C c = new C(); return c.x; }\n");
+  CHECK(!lowered.diag.has_errors());
+  std::size_t removed = 0;
+  for (auto& block : lowered.unit.functions[0].blocks) {
+    for (auto it = block.stmts.begin(); it != block.stmts.end();) {
+      if (std::holds_alternative<muc::mir::CheckNullStmt>(it->data)) {
+        it = block.stmts.erase(it);
+        ++removed;
+      } else {
+        ++it;
+      }
+    }
+  }
+  CHECK(removed > 0u);
+  const auto error = lowered.verify();
+  CHECK(error.has_value());
+  if (error.has_value()) CHECK(error->find("null check") != std::string::npos);
+}
+
+MU_TEST(mir, verifier_exempts_unsafe_terminators_from_check_requirements) {
+  LoweredMir lowered(
+      "class C { public int x; }\n"
+      "int f() { C c = new C(); return c.x; }\n");
+  CHECK(!lowered.diag.has_errors());
+  for (auto& block : lowered.unit.functions[0].blocks) {
+    for (auto it = block.stmts.begin(); it != block.stmts.end();) {
+      if (std::holds_alternative<muc::mir::CheckNullStmt>(it->data)) {
+        it = block.stmts.erase(it);
+      } else {
+        ++it;
+      }
+    }
+    for (auto& statement : block.stmts) statement.unsafe = true;
+    if (block.terminator.has_value()) {
+      if (auto* ret = std::get_if<muc::mir::ReturnTerminator>(&*block.terminator)) {
+        ret->unsafe = true;
+      }
+    }
+  }
+  CHECK(!lowered.verify().has_value());
+}
+
+MU_TEST(mir, verifier_requires_the_bounds_check_to_guard_the_same_array) {
+  LoweredMir lowered("int f() { int[3] a = {1, 2, 3}; return a[1]; }\n");
+  CHECK(!lowered.diag.has_errors());
+  bool changed = false;
+  for (auto& block : lowered.unit.functions[0].blocks) {
+    for (auto& statement : block.stmts) {
+      if (auto* check = std::get_if<muc::mir::CheckBoundsStmt>(&statement.data)) {
+        check->length = 2;
+        changed = true;
+        break;
+      }
+    }
+    if (changed) break;
+  }
+  CHECK(changed);
+  const auto error = lowered.verify();
+  CHECK(error.has_value());
+  if (error.has_value()) {
+    CHECK(error->find("does not match the guarded array") != std::string::npos);
+  }
+}
+
+MU_TEST(mir, verifier_requires_failure_blocks_to_raise_the_expected_error) {
+  LoweredMir lowered("int f() { int[3] a = {1, 2, 3}; return a[1]; }\n");
+  CHECK(!lowered.diag.has_errors());
+  bool changed = false;
+  for (auto& block : lowered.unit.functions[0].blocks) {
+    for (auto& statement : block.stmts) {
+      if (auto* check = std::get_if<muc::mir::CheckBoundsStmt>(&statement.data)) {
+        check->fail = muc::BlockId{0};
+        changed = true;
+        break;
+      }
+    }
+    if (changed) break;
+  }
+  CHECK(changed);
+  const auto error = lowered.verify();
+  CHECK(error.has_value());
+  if (error.has_value()) {
+    CHECK(error->find("fail block does not raise") != std::string::npos);
+  }
+}
+
+MU_TEST(mir, verifier_rejects_an_uninitialized_index_in_a_destination_place) {
+  LoweredMir lowered("int f() { int[3] a = {1, 2, 3}; return 0; }\n");
+  CHECK(!lowered.diag.has_errors());
+  std::uint32_t index_local = ~0u;
+  for (const auto& block : lowered.unit.functions[0].blocks) {
+    for (const auto& statement : block.stmts) {
+      if (const auto* assign = std::get_if<muc::mir::AssignStmt>(&statement.data)) {
+        if (!assign->place.projections.empty() &&
+            assign->place.projections.front().kind == muc::mir::Projection::Kind::Index &&
+            assign->place.projections.front().index.valid()) {
+          index_local = assign->place.projections.front().index.value();
+        }
+      }
+    }
+  }
+  CHECK(index_local != ~0u);
+  bool removed = false;
+  for (auto& block : lowered.unit.functions[0].blocks) {
+    for (auto it = block.stmts.begin(); it != block.stmts.end();) {
+      const auto* assign = std::get_if<muc::mir::AssignStmt>(&it->data);
+      if (assign != nullptr && assign->place.projections.empty() &&
+          assign->place.local.valid() && assign->place.local.value() == index_local) {
+        it = block.stmts.erase(it);
+        removed = true;
+      } else {
+        ++it;
+      }
+    }
+  }
+  CHECK(removed);
+  const auto error = lowered.verify();
+  CHECK(error.has_value());
+  if (error.has_value()) CHECK(error->find("uninitialized") != std::string::npos);
+}
+
+MU_TEST(mir, verifier_accepts_disabled_bounds_and_null_checks) {
+  LoweredMir no_bounds("int f() { int[] a = new int[2]; return a[0]; }\n", true, false,
+                       true);
+  CHECK(!no_bounds.diag.has_errors());
+  CHECK(!no_bounds.verify().has_value());
+
+  LoweredMir no_null(
+      "class C { public int x; }\n"
+      "int f() { C c = new C(); return c.x; }\n",
+      true, true, false);
+  CHECK(!no_null.diag.has_errors());
+  CHECK(!no_null.verify().has_value());
 }

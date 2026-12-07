@@ -275,16 +275,20 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
   lowered.returns_ref = function.returns_ref;
   lowered.is_extern = function.is_extern;
   lowered.is_export = function.is_export;
+  lowered.is_unsafe = function.is_unsafe;
   lowered.is_noexcept = function.is_noexcept;
   lowered.is_variadic = function.is_variadic;
   lowered.span = function.body.valid() ? hir_.stmt(function.body).span : function.locals.empty()
                                                     ? Span{}
                                                     : function.locals.front().span;
   const bool class_receiver = function.is_class_method && !function.params.empty();
+  const bool implicit_receiver =
+      !function.params.empty() &&
+      interner_.view(function.locals[function.params.front().value()].name) == "this";
   for (std::size_t i = 0; i < function.locals.size(); ++i) {
     const hir::HirLocal& local = function.locals[i];
     lowered.locals.push_back({local.name, local.type, local.is_param, false, false, false});
-    if (class_receiver && i == function.params.front().value()) {
+    if ((class_receiver || implicit_receiver) && i == function.params.front().value()) {
       lowered.locals.back().is_receiver = true;
     }
     lowered.locals.back().is_move_param =
@@ -293,6 +297,8 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
   for (LocalId param : function.params) lowered.params.push_back(MirLocalId{param.value()});
 
   function_ = &lowered;
+  unsafe_depth_ = 0;
+  function_unsafe_ = function.is_unsafe;
   block_scopes_.clear();
   statement_temps_.clear();
   // Local ids are per function; a previous function's initialized set must not leak.
@@ -1144,9 +1150,11 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
 
           current_block_ = exit_block;
         } else if constexpr (std::is_same_v<T, hir::HirUnsafeBlock>) {
-          // The HIR already restricted explosion points to this region; MIR records the
-          // operations themselves, not the region boundary, for now.
+          // Statements lowered inside keep the unchecked marker; the verifier then exempts
+          // them from the runtime-check requirements.
+          ++unsafe_depth_;
           lower_stmt(hir_.stmt(data.body));
+          --unsafe_depth_;
         } else if constexpr (std::is_same_v<T, hir::HirExternStore>) {
           mir::ExternStoreStmt store;
           store.name = data.name;
@@ -2374,6 +2382,7 @@ mir::Place MirLowering::lower_place(const hir::HirPlace& place, TypeId* out_type
     check.has_dynamic_length = true;
     check.length_operand =
         mir::Operand{types_.isize_type(), mir::Place{dimension, {}}};
+    check.array = lowered;
     check.fail = emit_raise(types_.index_error_type(), span);
     emit(mir::Stmt{span, std::move(check)});
   };
@@ -2402,6 +2411,7 @@ mir::Place MirLowering::lower_place(const hir::HirPlace& place, TypeId* out_type
         mir::CheckBoundsStmt check;
         check.index = copy_of(index, types_.isize_type());
         check.length = length;
+        check.array = lowered;
         check.fail = emit_raise(types_.index_error_type(), span);
         emit(mir::Stmt{span, std::move(check)});
       }
@@ -2415,7 +2425,14 @@ mir::Place MirLowering::lower_place(const hir::HirPlace& place, TypeId* out_type
       if (!types_.is_pointer(type) && !is_class_deref) {
         internal("deref projection on a non-pointer");
       }
-      if (null_checks_) {
+      // A method receiver (`this`) is non-null by contract: call sites check the receiver
+      // before the call, and constructors/destructors run on live objects. Skipping the
+      // check keeps null-failure cleanup paths from dereferencing a null receiver.
+      const bool receiver_only =
+          lowered.projections.empty() && lowered.local.valid() &&
+          lowered.local.value() < function_->locals.size() &&
+          function_->locals[lowered.local.value()].is_receiver;
+      if (null_checks_ && !receiver_only) {
         mir::CheckNullStmt null_check;
         null_check.pointer = mir::Operand{type, lowered};
         null_check.fail = emit_raise(types_.null_reference_error_type(), span);
@@ -2491,6 +2508,7 @@ mir::Operand MirLowering::copy_of(MirLocalId local, TypeId type) const {
 }
 
 void MirLowering::emit(mir::Stmt statement) {
+  statement.unsafe = unsafe_depth_ > 0 || function_unsafe_;
   const bool is_call = std::holds_alternative<mir::CallStmt>(statement.data) ||
                        std::holds_alternative<mir::DynamicCallStmt>(statement.data) ||
                        std::holds_alternative<mir::IndirectCallStmt>(statement.data);
@@ -2649,6 +2667,16 @@ void MirLowering::lower_try(const hir::HirTry& try_stmt, Span span) {
 }
 
 void MirLowering::set_terminator(mir::Terminator terminator) {
+  const bool unsafe = unsafe_depth_ > 0 || function_unsafe_;
+  std::visit(
+      [&](auto& value) {
+        using T = std::decay_t<decltype(value)>;
+        if constexpr (std::is_same_v<T, mir::BranchTerminator> ||
+                      std::is_same_v<T, mir::ReturnTerminator>) {
+          value.unsafe = unsafe;
+        }
+      },
+      terminator);
   mir::BasicBlock& bb = block(current_block_);
   assert(!bb.terminator && "block already has a terminator");
   bb.terminator = std::move(terminator);

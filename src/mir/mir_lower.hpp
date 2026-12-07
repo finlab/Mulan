@@ -34,6 +34,10 @@ class MirLowering {
   bool overflow_checks_ = true;
   bool bounds_checks_ = true;
   bool null_checks_ = true;
+  // Lexical unsafe nesting (HIR `unsafe { }` blocks) in the current function. Statements
+  // emitted while it is non-zero, or from an unsafe function, are marked unchecked.
+  std::uint32_t unsafe_depth_ = 0;
+  bool function_unsafe_ = false;
   // Unsafe operations keep a debug-build precondition check when this is true.
   bool debug_assertions_ = true;
   [[nodiscard]] mir::MirFunction lower_function(const hir::HirFunction& function,

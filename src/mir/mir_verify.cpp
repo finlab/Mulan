@@ -8,10 +8,15 @@
 
 #include "mir/mir_verify.hpp"
 
+#include <algorithm>
 #include <cstdint>
+#include <iterator>
 #include <limits>
+#include <map>
 #include <optional>
+#include <set>
 #include <string>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -23,8 +28,8 @@ namespace {
 class Verifier {
  public:
   Verifier(const mir::MirUnit& unit, const TypeTable& types,
-           const std::unordered_set<std::uint32_t>* dtor_types)
-      : unit_(unit), types_(types), dtor_types_(dtor_types) {}
+           const std::unordered_set<std::uint32_t>* dtor_types, MirVerifyOptions options)
+      : unit_(unit), types_(types), dtor_types_(dtor_types), options_(options) {}
 
   std::optional<std::string> run() {
     for (std::size_t i = 0; i < unit_.functions.size(); ++i) {
@@ -430,10 +435,660 @@ class Verifier {
       verify_block(function, index, block);
       if (!error_.empty()) return;
     }
-
     verify_initialization(function, index, is_param);
     if (!error_.empty()) return;
+
+    verify_check_order(function, index);
+    if (!error_.empty()) return;
     verify_borrow_guards(function, index);
+  }
+
+  // A runtime check that must execute before a guarded access in the same basic block.
+  struct CheckKey {
+    enum class Kind : std::uint8_t { Bounds, Null };
+    Kind kind = Kind::Bounds;
+    std::uint32_t root = 0;
+    std::string path;
+    std::uint32_t index = 0;
+    bool operator<(const CheckKey& other) const {
+      return std::tie(kind, root, path, index) <
+             std::tie(other.kind, other.root, other.path, other.index);
+    }
+    bool operator==(const CheckKey& other) const {
+      return std::tie(kind, root, path, index) ==
+             std::tie(other.kind, other.root, other.path, other.index);
+    }
+  };
+
+  struct CheckState {
+    std::set<CheckKey> available;
+    // Dynamic-length temp -> the array place it was read from.
+    std::map<std::uint32_t, std::pair<std::uint32_t, std::string>> dynamic_lengths;
+    // Integer locals assigned from a constant in this block (literal indices are in-range by
+    // construction when the array length is static).
+    std::map<std::uint32_t, std::uint64_t> constants;
+  };
+
+  static void append_projection_key(std::string& path, const mir::Projection& projection) {
+    path += static_cast<char>('a' + static_cast<int>(projection.kind));
+    path += ',';
+    path += std::to_string(projection.field);
+    path += ',';
+    path += std::to_string(projection.payload_index);
+    path += ',';
+    path += std::to_string(projection.index.valid() ? projection.index.value() : ~0u);
+    path += ';';
+  }
+
+  [[nodiscard]] static std::string place_path(const mir::Place& place) {
+    std::string path;
+    for (const mir::Projection& projection : place.projections) {
+      append_projection_key(path, projection);
+    }
+    return path;
+  }
+
+  [[nodiscard]] static std::optional<MirLocalId> simple_place_local(
+      const mir::Operand& operand) {
+    const auto* place = std::get_if<mir::Place>(&operand.value);
+    if (place == nullptr || !place->projections.empty()) return std::nullopt;
+    return place->local;
+  }
+
+  // Best-effort projection type; a nullopt here means the type pass reports the error.
+  [[nodiscard]] std::optional<TypeId> lenient_place_type(const mir::MirFunction& function,
+                                                         const mir::Place& place) const {
+    const std::optional<TypeId> start = local_type(function, place.local);
+    if (!start.has_value()) return std::nullopt;
+    TypeId type = *start;
+    for (const mir::Projection& projection : place.projections) {
+      if (!types_.valid(type)) return std::nullopt;
+      switch (projection.kind) {
+        case mir::Projection::Kind::Index:
+          if (types_.kind(type) != TypeKind::Array) return std::nullopt;
+          type = types_.info(type).element;
+          break;
+        case mir::Projection::Kind::DynamicIndex:
+          if (types_.kind(type) != TypeKind::DynamicArray) return std::nullopt;
+          type = types_.info(type).element;
+          break;
+        case mir::Projection::Kind::Deref:
+        case mir::Projection::Kind::PtrIndex:
+          if (types_.is_class(type)) break;
+          if (!types_.is_pointer(type)) return std::nullopt;
+          type = types_.info(type).element;
+          break;
+        case mir::Projection::Kind::Field: {
+          const TypeKind kind = types_.kind(type);
+          if ((kind != TypeKind::Struct && kind != TypeKind::Union &&
+               kind != TypeKind::Class) ||
+              projection.field >= types_.info(type).fields.size()) {
+            return std::nullopt;
+          }
+          type = types_.info(type).fields[projection.field].type;
+          break;
+        }
+        case mir::Projection::Kind::VariantTag: type = types_.int_type(); break;
+        case mir::Projection::Kind::VariantPayload: {
+          if (types_.kind(type) != TypeKind::Variant) return std::nullopt;
+          const TypeInfo& info = types_.info(type);
+          if (projection.field >= info.alternatives.size() ||
+              projection.payload_index >=
+                  info.alternatives[projection.field].payload.size()) {
+            return std::nullopt;
+          }
+          type = info.alternatives[projection.field].payload[projection.payload_index];
+          break;
+        }
+      }
+    }
+    return type;
+  }
+
+  // Requires a prior check for every indexed projection and every class-handle dereference
+  // in `place`. Unchecked statements (unsafe blocks/functions) are exempt. A static-array
+  // index that is a non-negative constant below the length is safe by construction.
+  bool require_place_checks(const mir::MirFunction& function, const mir::Place& place,
+                            bool unsafe, const CheckState& state) {
+    mir::Place prefix{place.local, {}};
+    for (const mir::Projection& projection : place.projections) {
+      if (projection.kind == mir::Projection::Kind::Index ||
+          projection.kind == mir::Projection::Kind::DynamicIndex) {
+        if (!unsafe && options_.bounds_checks) {
+          bool statically_safe = false;
+          if (projection.kind == mir::Projection::Kind::Index) {
+            const std::optional<TypeId> array_type =
+                lenient_place_type(function, prefix);
+            const auto found = state.constants.find(projection.index.value());
+            if (array_type.has_value() && types_.kind(*array_type) == TypeKind::Array &&
+                found != state.constants.end()) {
+              const std::int64_t value = static_cast<std::int64_t>(found->second);
+              statically_safe = value >= 0 &&
+                                static_cast<std::uint64_t>(value) <
+                                    types_.info(*array_type).length;
+            }
+          }
+          if (!statically_safe) {
+            const CheckKey key{CheckKey::Kind::Bounds, prefix.local.value(),
+                               place_path(prefix),
+                               projection.index.valid() ? projection.index.value() : 0};
+            if (!state.available.contains(key)) {
+              return fail("indexed access without a preceding bounds check");
+            }
+          }
+        }
+      } else if (projection.kind == mir::Projection::Kind::Deref) {
+        if (!unsafe && options_.null_checks) {
+          const bool receiver_only =
+              prefix.projections.empty() && prefix.local.valid() &&
+              prefix.local.value() < function.locals.size() &&
+              function.locals[prefix.local.value()].is_receiver;
+          const std::optional<TypeId> type = lenient_place_type(function, prefix);
+          if (!receiver_only && type.has_value() && types_.is_class(*type)) {
+            const CheckKey key{CheckKey::Kind::Null, prefix.local.value(),
+                               place_path(prefix), ~0u};
+            if (!state.available.contains(key)) {
+              return fail("class dereference without a preceding null check");
+            }
+          }
+        }
+      }
+      prefix.projections.push_back(projection);
+    }
+    return true;
+  }
+
+  template <class Fn>
+  static void for_each_rvalue_place(const mir::Rvalue& rvalue, Fn&& fn) {
+    const auto operand = [&](const mir::Operand& value) {
+      if (const auto* place = std::get_if<mir::Place>(&value.value)) fn(*place);
+    };
+    std::visit(
+        [&](const auto& data) {
+          using T = std::decay_t<decltype(data)>;
+          if constexpr (std::is_same_v<T, mir::Operand>) {
+            operand(data);
+          } else if constexpr (std::is_same_v<T, mir::UnaryRvalue>) {
+            operand(data.operand);
+          } else if constexpr (std::is_same_v<T, mir::BinaryRvalue>) {
+            operand(data.lhs);
+            operand(data.rhs);
+          } else if constexpr (std::is_same_v<T, mir::CastRvalue>) {
+            operand(data.operand);
+          } else if constexpr (std::is_same_v<T, mir::AddressRvalue>) {
+            fn(data.place);
+          }
+        },
+        rvalue);
+  }
+
+  template <class Fn>
+  static void for_each_stmt_place(const mir::Stmt& statement, Fn&& fn) {
+    const auto operand = [&](const mir::Operand& value) {
+      if (const auto* place = std::get_if<mir::Place>(&value.value)) fn(*place);
+    };
+    std::visit(
+        [&](const auto& data) {
+          using T = std::decay_t<decltype(data)>;
+          if constexpr (std::is_same_v<T, mir::AssignStmt>) {
+            fn(data.place);
+            for_each_rvalue_place(data.rvalue, fn);
+          } else if constexpr (std::is_same_v<T, mir::ClearStmt>) {
+            fn(data.place);
+          } else if constexpr (std::is_same_v<T, mir::CallStmt>) {
+            for (const mir::Operand& arg : data.args) operand(arg);
+            if (data.has_destination) fn(data.destination);
+          } else if constexpr (std::is_same_v<T, mir::CheckBoundsStmt>) {
+            operand(data.index);
+            if (data.has_dynamic_length) operand(data.length_operand);
+          } else if constexpr (std::is_same_v<T, mir::CheckNullStmt>) {
+            operand(data.pointer);
+          } else if constexpr (std::is_same_v<T, mir::CheckArithmeticStmt>) {
+            operand(data.lhs);
+            operand(data.rhs);
+          } else if constexpr (std::is_same_v<T, mir::CheckFloatToIntStmt>) {
+            operand(data.value);
+          } else if constexpr (std::is_same_v<T, mir::WeakUpgradeStmt>) {
+            operand(data.weak);
+          } else if constexpr (std::is_same_v<T, mir::BorrowAcquireStmt> ||
+                               std::is_same_v<T, mir::BorrowReleaseStmt> ||
+                               std::is_same_v<T, mir::BorrowCheckStmt>) {
+            operand(data.value);
+          } else if constexpr (std::is_same_v<T, mir::TagCheckStmt>) {
+            operand(data.value);
+          } else if constexpr (std::is_same_v<T, mir::FreeObjectStmt>) {
+            operand(data.value);
+          } else if constexpr (std::is_same_v<T, mir::MakeDynamicStmt>) {
+            operand(data.value);
+          } else if constexpr (std::is_same_v<T, mir::DynamicCallStmt>) {
+            for (const mir::Operand& arg : data.args) operand(arg);
+          } else if constexpr (std::is_same_v<T, mir::ExternStoreStmt>) {
+            operand(data.value);
+          } else if constexpr (std::is_same_v<T, mir::DelegateIsNullStmt>) {
+            operand(data.value);
+          } else if constexpr (std::is_same_v<T, mir::DelegateEqualsStmt>) {
+            operand(data.left);
+            operand(data.right);
+          } else if constexpr (std::is_same_v<T, mir::DynamicLengthStmt>) {
+            operand(data.value);
+          } else if constexpr (std::is_same_v<T, mir::NewArrayStmt>) {
+            operand(data.length);
+          } else if constexpr (std::is_same_v<T, mir::ArrayElementAddressStmt>) {
+            operand(data.array);
+            operand(data.index);
+          } else if constexpr (std::is_same_v<T, mir::MakeCapturingDelegateStmt>) {
+            for (const mir::Operand& capture : data.captures) operand(capture);
+          } else if constexpr (std::is_same_v<T, mir::MakeDelegateStmt>) {
+            operand(data.value);
+          } else if constexpr (std::is_same_v<T, mir::IndirectCallStmt>) {
+            operand(data.callee);
+            for (const mir::Operand& arg : data.args) operand(arg);
+          } else if constexpr (std::is_same_v<T, mir::RetainStmt> ||
+                               std::is_same_v<T, mir::ReleaseStmt>) {
+            operand(data.value);
+          } else if constexpr (std::is_same_v<T, mir::ThrowStmt>) {
+            if (!data.rethrow) operand(data.value);
+          }
+        },
+        statement.data);
+  }
+
+  void kill_check_keys(std::uint32_t root, CheckState& state) {
+    for (auto it = state.available.begin(); it != state.available.end();) {
+      const bool bounds_index = it->kind == CheckKey::Kind::Bounds && it->index == root;
+      if (it->root == root || bounds_index) {
+        it = state.available.erase(it);
+      } else {
+        ++it;
+      }
+    }
+    state.dynamic_lengths.erase(root);
+    for (auto it = state.dynamic_lengths.begin(); it != state.dynamic_lengths.end();) {
+      if (it->second.first == root) {
+        it = state.dynamic_lengths.erase(it);
+      } else {
+        ++it;
+      }
+    }
+    state.constants.erase(root);
+  }
+
+  void kill_invalidated(const mir::Stmt& statement, CheckState& state) {
+    const auto kill = [&](MirLocalId id) {
+      if (id.valid()) kill_check_keys(id.value(), state);
+    };
+    std::visit(
+        [&](const auto& data) {
+          using T = std::decay_t<decltype(data)>;
+          if constexpr (std::is_same_v<T, mir::AssignStmt>) {
+            kill(data.place.local);
+            if (const auto* address = std::get_if<mir::AddressRvalue>(&data.rvalue)) {
+              kill(address->place.local);
+            }
+          } else if constexpr (std::is_same_v<T, mir::ClearStmt>) {
+            kill(data.place.local);
+          } else if constexpr (std::is_same_v<T, mir::CallStmt>) {
+            if (data.has_destination) kill(data.destination.local);
+          } else if constexpr (std::is_same_v<T, mir::DynamicCallStmt> ||
+                               std::is_same_v<T, mir::IndirectCallStmt>) {
+            if (data.has_destination) kill(data.destination);
+          } else if constexpr (std::is_same_v<T, mir::WeakUpgradeStmt> ||
+                               std::is_same_v<T, mir::BorrowAcquireStmt> ||
+                               std::is_same_v<T, mir::AllocateStmt> ||
+                               std::is_same_v<T, mir::MakeDynamicStmt> ||
+                               std::is_same_v<T, mir::ExceptionPendingStmt> ||
+                               std::is_same_v<T, mir::CatchMatchStmt> ||
+                               std::is_same_v<T, mir::CatchBindStmt> ||
+                               std::is_same_v<T, mir::DynamicUpcastStmt> ||
+                               std::is_same_v<T, mir::DynamicIsStmt> ||
+                               std::is_same_v<T, mir::DynamicCastStmt> ||
+                               std::is_same_v<T, mir::NewArrayStmt> ||
+                               std::is_same_v<T, mir::ArrayElementAddressStmt> ||
+                               std::is_same_v<T, mir::MakeCapturingDelegateStmt> ||
+                               std::is_same_v<T, mir::MakeDelegateStmt> ||
+                               std::is_same_v<T, mir::DynamicLengthStmt>) {
+            kill(data.destination);
+            if constexpr (std::is_same_v<T, mir::CatchBindStmt>) {
+              kill(data.value_destination);
+              kill(data.tag_destination);
+            }
+          } else if constexpr (std::is_same_v<T, mir::ExceptionStateStmt>) {
+            kill(data.value);
+            kill(data.tag);
+          }
+        },
+        statement.data);
+  }
+
+  using KeySet = std::set<CheckKey>;
+  using EdgeKey = std::pair<std::size_t, std::size_t>;
+
+  static std::optional<CheckKey> bounds_key(const mir::CheckBoundsStmt& check) {
+    const std::optional<MirLocalId> index = simple_place_local(check.index);
+    if (!index.has_value() || !check.array.local.valid()) return std::nullopt;
+    return CheckKey{CheckKey::Kind::Bounds, check.array.local.value(),
+                    place_path(check.array), index->value()};
+  }
+
+  static std::optional<CheckKey> null_key(const mir::CheckNullStmt& check) {
+    const auto* place = std::get_if<mir::Place>(&check.pointer.value);
+    if (place == nullptr) return std::nullopt;
+    return CheckKey{CheckKey::Kind::Null, place->local.value(), place_path(*place), ~0u};
+  }
+
+  template <class Fn>
+  static void for_each_fail_block(const mir::Stmt& statement, Fn&& fn) {
+    std::visit(
+        [&](const auto& data) {
+          using T = std::decay_t<decltype(data)>;
+          if constexpr (std::is_same_v<T, mir::CheckBoundsStmt> ||
+                        std::is_same_v<T, mir::CheckNullStmt> ||
+                        std::is_same_v<T, mir::CheckArithmeticStmt> ||
+                        std::is_same_v<T, mir::CheckFloatToIntStmt> ||
+                        std::is_same_v<T, mir::TagCheckStmt> ||
+                        std::is_same_v<T, mir::BorrowCheckStmt> ||
+                        std::is_same_v<T, mir::DynamicCastStmt>) {
+            fn(data.fail);
+          } else if constexpr (std::is_same_v<T, mir::WeakUpgradeStmt>) {
+            if (data.throwing) fn(data.fail);
+          } else if constexpr (std::is_same_v<T, mir::NewArrayStmt>) {
+            fn(data.arithmetic_fail);
+            fn(data.oom_fail);
+          }
+        },
+        statement.data);
+  }
+
+  // A direct integer assignment, or a bare copy of a known-constant local.
+  static void apply_constant_assignment(const mir::Stmt& statement, CheckState& state) {
+    const auto* assign = std::get_if<mir::AssignStmt>(&statement.data);
+    if (assign == nullptr || !assign->place.projections.empty() ||
+        !assign->place.local.valid()) {
+      return;
+    }
+    const auto* operand = std::get_if<mir::Operand>(&assign->rvalue);
+    if (operand == nullptr) return;
+    if (const auto* constant = std::get_if<mir::IntConstant>(&operand->value)) {
+      state.constants[assign->place.local.value()] = constant->value;
+    } else if (const auto* place = std::get_if<mir::Place>(&operand->value);
+               place != nullptr && place->projections.empty()) {
+      const auto found = state.constants.find(place->local.value());
+      if (found != state.constants.end()) {
+        state.constants[assign->place.local.value()] = found->second;
+      }
+    }
+  }
+
+  // The availability state after one statement: killed keys, then the keys it establishes.
+  CheckState simulate_out(const mir::Stmt& statement, CheckState state) {
+    kill_invalidated(statement, state);
+    apply_constant_assignment(statement, state);
+    if (const auto* check = std::get_if<mir::CheckBoundsStmt>(&statement.data)) {
+      if (const auto key = bounds_key(*check)) state.available.insert(*key);
+    } else if (const auto* check = std::get_if<mir::CheckNullStmt>(&statement.data)) {
+      if (const auto key = null_key(*check)) state.available.insert(*key);
+    }
+    return state;
+  }
+
+  static bool same_flow_state(const CheckState& left, const CheckState& right) {
+    return left.available == right.available && left.constants == right.constants;
+  }
+
+  static CheckState join_flow_states(const CheckState& left, const CheckState& right) {
+    CheckState joined;
+    std::set_intersection(left.available.begin(), left.available.end(),
+                          right.available.begin(), right.available.end(),
+                          std::inserter(joined.available, joined.available.begin()));
+    for (const auto& constant : left.constants) {
+      const auto found = right.constants.find(constant.first);
+      if (found != right.constants.end() && found->second == constant.second) {
+        joined.constants.insert(constant);
+      }
+    }
+    return joined;
+  }
+
+  // Cross-block must analysis: a bounds/null check is available at a use only when every
+  // path from the entry establishes it and no write to the guarded root or index kills it.
+  // Fail edges carry the state at the failing check. A block without predecessors (dead
+  // code) starts from the universal set, so it can never authorize a use by itself.
+  void verify_check_order(const mir::MirFunction& function, std::size_t function_index) {
+    const std::size_t blocks = function.blocks.size();
+    KeySet universe;
+    for (const mir::BasicBlock& block : function.blocks) {
+      for (const mir::Stmt& statement : block.stmts) {
+        if (const auto* check = std::get_if<mir::CheckBoundsStmt>(&statement.data)) {
+          if (const auto key = bounds_key(*check)) universe.insert(*key);
+        } else if (const auto* check = std::get_if<mir::CheckNullStmt>(&statement.data)) {
+          if (const auto key = null_key(*check)) universe.insert(*key);
+        }
+      }
+    }
+
+    std::vector<std::vector<std::pair<std::size_t, std::optional<std::size_t>>>> predecessors(
+        blocks);
+    for (std::size_t b = 0; b < blocks; ++b) {
+      const mir::BasicBlock& block = function.blocks[b];
+      for (std::size_t i = 0; i < block.stmts.size(); ++i) {
+        for_each_fail_block(block.stmts[i], [&](BlockId fail) {
+          if (fail.valid() && fail.value() < blocks) {
+            predecessors[fail.value()].push_back({b, i});
+          }
+        });
+      }
+      if (!block.terminator) continue;
+      std::visit(
+          [&](const auto& terminator) {
+            using T = std::decay_t<decltype(terminator)>;
+            if constexpr (std::is_same_v<T, mir::GotoTerminator>) {
+              if (terminator.target.valid() && terminator.target.value() < blocks) {
+                predecessors[terminator.target.value()].push_back({b, std::nullopt});
+              }
+            } else if constexpr (std::is_same_v<T, mir::BranchTerminator>) {
+              for (BlockId target : {terminator.then_block, terminator.else_block}) {
+                if (target.valid() && target.value() < blocks) {
+                  predecessors[target.value()].push_back({b, std::nullopt});
+                }
+              }
+            }
+          },
+          *block.terminator);
+    }
+
+    CheckState top_state;
+    top_state.available = universe;
+    std::vector<CheckState> in_sets(blocks, top_state);
+    std::vector<CheckState> out_sets(blocks, top_state);
+    std::map<EdgeKey, CheckState> edge_states;
+    for (std::size_t b = 0; b < blocks; ++b) {
+      for (std::size_t i = 0; i < function.blocks[b].stmts.size(); ++i) {
+        edge_states[{b, i}] = top_state;
+      }
+    }
+    if (function.entry.valid() && function.entry.value() < blocks) {
+      in_sets[function.entry.value()] = CheckState{};
+    }
+
+    bool changed = true;
+    std::size_t iterations = 0;
+    while (changed) {
+      changed = false;
+      for (std::size_t b = 0; b < blocks; ++b) {
+        CheckState state = in_sets[b];
+        const mir::BasicBlock& block = function.blocks[b];
+        for (std::size_t i = 0; i < block.stmts.size(); ++i) {
+          for_each_fail_block(block.stmts[i], [&](BlockId) {
+            if (!same_flow_state(edge_states[{b, i}], state)) {
+              edge_states[{b, i}] = state;
+              changed = true;
+            }
+          });
+          state = simulate_out(block.stmts[i], std::move(state));
+        }
+        if (!same_flow_state(out_sets[b], state)) {
+          out_sets[b] = std::move(state);
+          changed = true;
+        }
+      }
+      for (std::size_t b = 0; b < blocks; ++b) {
+        CheckState next = top_state;
+        if (function.entry.valid() && function.entry.value() == b) {
+          next = CheckState{};
+        } else {
+          bool first = true;
+          for (const auto& predecessor : predecessors[b]) {
+            const CheckState& source =
+                predecessor.second.has_value()
+                    ? edge_states[{predecessor.first, *predecessor.second}]
+                    : out_sets[predecessor.first];
+            if (first) {
+              next = source;
+              first = false;
+            } else {
+              next = join_flow_states(next, source);
+            }
+          }
+        }
+        if (!same_flow_state(in_sets[b], next)) {
+          in_sets[b] = std::move(next);
+          changed = true;
+        }
+      }
+      if (++iterations > blocks * 2 + 8) {
+        fail("function " + std::to_string(function_index) +
+             ": check availability analysis did not converge");
+        return;
+      }
+    }
+
+    for (std::size_t b = 0; b < blocks; ++b) {
+      verify_block_check_order(function, function_index, b, in_sets[b]);
+      if (!error_.empty()) return;
+    }
+  }
+
+  // Per-block verification with the computed entry state. Constants and dynamic-length
+  // definitions are block-local: lowering materializes them immediately before their check.
+  void verify_block_check_order(const mir::MirFunction& function, std::size_t function_index,
+                                std::size_t block_index, const CheckState& in_state) {
+    CheckState state = in_state;
+    state.dynamic_lengths.clear();
+    const mir::BasicBlock& block = function.blocks[block_index];
+    for (const mir::Stmt& statement : block.stmts) {
+      for_each_stmt_place(statement, [&](const mir::Place& place) {
+        if (error_.empty()) {
+          require_place_checks(function, place, statement.unsafe, state);
+        }
+      });
+      if (!error_.empty()) {
+        error_ = "function " + std::to_string(function_index) + ", block " +
+                 std::to_string(block_index) + ": " + error_;
+        return;
+      }
+
+      kill_invalidated(statement, state);
+      apply_constant_assignment(statement, state);
+
+      if (const auto* check = std::get_if<mir::CheckBoundsStmt>(&statement.data)) {
+        if (!statement.unsafe &&
+            !require_place_checks(function, check->array, statement.unsafe, state)) {
+          return;
+        }
+        const std::optional<TypeId> array_type = lenient_place_type(function, check->array);
+        if (!array_type.has_value()) continue;
+        if (!check->has_dynamic_length) {
+          if (types_.kind(*array_type) != TypeKind::Array) {
+            fail("bounds check: static length on a non-static array");
+            continue;
+          }
+          if (check->length != types_.info(*array_type).length) {
+            fail("bounds check: length does not match the guarded array");
+            continue;
+          }
+        } else {
+          if (types_.kind(*array_type) != TypeKind::DynamicArray) {
+            fail("bounds check: dynamic length on a non-dynamic array");
+            continue;
+          }
+          const std::optional<MirLocalId> length_local =
+              simple_place_local(check->length_operand);
+          if (!length_local.has_value()) {
+            fail("bounds check: dynamic length is not a local");
+            continue;
+          }
+          const auto found = state.dynamic_lengths.find(length_local->value());
+          if (found == state.dynamic_lengths.end() ||
+              found->second.first != check->array.local.value() ||
+              found->second.second != place_path(check->array)) {
+            fail("bounds check: dynamic length is not the guarded array's own length");
+            continue;
+          }
+        }
+        if (const auto key = bounds_key(*check)) state.available.insert(*key);
+      } else if (const auto* check = std::get_if<mir::CheckNullStmt>(&statement.data)) {
+        if (const auto key = null_key(*check)) state.available.insert(*key);
+      } else if (const auto* length = std::get_if<mir::DynamicLengthStmt>(&statement.data)) {
+        if (length->destination.valid()) {
+          if (const auto* place = std::get_if<mir::Place>(&length->value.value)) {
+            state.dynamic_lengths[length->destination.value()] = {
+                place->local.value(), place_path(*place)};
+          } else {
+            state.dynamic_lengths.erase(length->destination.value());
+          }
+        }
+      }
+    }
+    if (!error_.empty()) {
+      error_ = "function " + std::to_string(function_index) + ", block " +
+               std::to_string(block_index) + ": " + error_;
+      return;
+    }
+
+    if (block.terminator.has_value()) {
+      std::visit(
+          [&](const auto& terminator) {
+            using T = std::decay_t<decltype(terminator)>;
+            bool unsafe = false;
+            if constexpr (std::is_same_v<T, mir::BranchTerminator> ||
+                          std::is_same_v<T, mir::ReturnTerminator>) {
+              unsafe = terminator.unsafe;
+            }
+            const auto check_operand = [&](const mir::Operand& operand) {
+              if (const auto* place = std::get_if<mir::Place>(&operand.value)) {
+                require_place_checks(function, *place, unsafe, state);
+              }
+            };
+            if constexpr (std::is_same_v<T, mir::BranchTerminator>) {
+              check_operand(terminator.condition);
+            } else if constexpr (std::is_same_v<T, mir::ReturnTerminator>) {
+              if (terminator.has_value) check_operand(terminator.value);
+            }
+          },
+          *block.terminator);
+      if (!error_.empty()) {
+        error_ = "function " + std::to_string(function_index) + ", block " +
+                 std::to_string(block_index) + ": " + error_;
+      }
+    }
+  }
+
+
+
+  bool check_fail_block(const mir::MirFunction& function, BlockId fail_block, TypeId expected,
+                        const char* where) {
+    if (!fail_block.valid() || fail_block.value() >= function.blocks.size()) {
+      return fail(std::string(where) + ": fail block out of range");
+    }
+    const mir::BasicBlock& block = function.blocks[fail_block.value()];
+    if (block.stmts.empty()) {
+      return fail(std::string(where) + ": fail block does not raise the expected error");
+    }
+    const auto* raised = std::get_if<mir::RaiseExceptionStmt>(&block.stmts.front().data);
+    if (raised == nullptr || raised->tag != expected) {
+      return fail(std::string(where) + ": fail block does not raise the expected error");
+    }
+    return true;
   }
 
   void verify_block(const mir::MirFunction& function, std::size_t function_index,
@@ -543,9 +1198,8 @@ class Verifier {
               if (data.length == 0 && !data.has_dynamic_length) {
                 fail("bounds check: zero length");
               }
-              if (!data.fail.valid() || data.fail.value() >= function.blocks.size()) {
-                fail("bounds check: fail block out of range");
-              }
+              check_fail_block(function, data.fail, types_.index_error_type(),
+                               "bounds check");
             } else if constexpr (std::is_same_v<T, mir::WeakUpgradeStmt>) {
               if (!data.destination.valid() ||
                   data.destination.value() >= function.locals.size()) {
@@ -563,9 +1217,9 @@ class Verifier {
               if (!weak_source && !strong_source) {
                 fail("weak upgrade: expected a weak value of the result type");
               }
-              if (data.throwing &&
-                  (!data.fail.valid() || data.fail.value() >= function.blocks.size())) {
-                fail("weak upgrade: fail block out of range");
+              if (data.throwing) {
+                check_fail_block(function, data.fail, types_.weak_error_type(),
+                                 "weak upgrade");
               }
             } else if constexpr (std::is_same_v<T, mir::TagCheckStmt>) {
               if (!check_operand(function, data.value, "tag check")) return;
@@ -576,9 +1230,8 @@ class Verifier {
                          types_.info(variant_type).alternatives.size()) {
                 fail("tag check: alternative out of range");
               }
-              if (!data.fail.valid() || data.fail.value() >= function.blocks.size()) {
-                fail("tag check: fail block out of range");
-              }
+              check_fail_block(function, data.fail, types_.borrow_conflict_error_type(),
+                               "tag check");
             } else if constexpr (std::is_same_v<T, mir::BorrowAcquireStmt>) {
               if (!data.destination.valid() ||
                   data.destination.value() >= function.locals.size()) {
@@ -615,9 +1268,8 @@ class Verifier {
                   !types_.is_dynamic_array(data.value.type)) {
                 fail("borrow check: operand is not reference storage");
               }
-              if (!data.fail.valid() || data.fail.value() >= function.blocks.size()) {
-                fail("borrow check: fail block out of range");
-              }
+              check_fail_block(function, data.fail, types_.borrow_conflict_error_type(),
+                               "borrow check");
             } else if constexpr (std::is_same_v<T, mir::CheckNullStmt>) {
               if (!check_operand(function, data.pointer, "null check")) return;
               if (!types_.is_pointer(data.pointer.type) &&
@@ -627,9 +1279,8 @@ class Verifier {
                   !types_.is_interface_value(data.pointer.type)) {
                 fail("null check: operand is not a pointer or class handle");
               }
-              if (!data.fail.valid() || data.fail.value() >= function.blocks.size()) {
-                fail("null check: fail block out of range");
-              }
+              check_fail_block(function, data.fail, types_.null_reference_error_type(),
+                               "null check");
 
             } else if constexpr (std::is_same_v<T, mir::CheckArithmeticStmt>) {
               if (!check_operand(function, data.lhs, "arithmetic check") ||
@@ -641,9 +1292,8 @@ class Verifier {
                 fail("arithmetic check: operands are not integers");
                 return;
               }
-              if (!data.fail.valid() || data.fail.value() >= function.blocks.size()) {
-                fail("arithmetic check: fail block out of range");
-              }
+              check_fail_block(function, data.fail, types_.arithmetic_error_type(),
+                               "arithmetic check");
 
             } else if constexpr (std::is_same_v<T, mir::CheckFloatToIntStmt>) {
               if (!check_operand(function, data.value, "float-to-int check")) return;
@@ -655,9 +1305,8 @@ class Verifier {
                 fail("float-to-int check: destination is not an integer");
                 return;
               }
-              if (!data.fail.valid() || data.fail.value() >= function.blocks.size()) {
-                fail("float-to-int check: fail block out of range");
-              }
+              check_fail_block(function, data.fail, types_.arithmetic_error_type(),
+                               "float-to-int check");
 
             } else if constexpr (std::is_same_v<T, mir::DynamicUpcastStmt>) {
               if (!data.receiver.valid() ||
@@ -724,9 +1373,8 @@ class Verifier {
                   fail("dynamic cast: destination type mismatch");
                 }
               }
-              if (!data.fail.valid() || data.fail.value() >= function.blocks.size()) {
-                fail("dynamic cast: fail block out of range");
-              }
+              check_fail_block(function, data.fail, types_.type_cast_error_type(),
+                               "dynamic cast");
             } else if constexpr (std::is_same_v<T, mir::RaiseExceptionStmt>) {
               if (!types_.is_class(data.tag)) {
                 fail("raise: tag is not a class");
@@ -822,9 +1470,8 @@ class Verifier {
                   fail("dynamic cast: destination type mismatch");
                 }
               }
-              if (!data.fail.valid() || data.fail.value() >= function.blocks.size()) {
-                fail("dynamic cast: fail block out of range");
-              }
+              check_fail_block(function, data.fail, types_.type_cast_error_type(),
+                               "dynamic cast");
             } else if constexpr (std::is_same_v<T, mir::DynamicCallStmt>) {
               if (!data.receiver.valid() ||
                   data.receiver.value() >= function.locals.size()) {
@@ -1033,13 +1680,10 @@ class Verifier {
               if (walk != data.leaf || static_count != data.static_count) {
                 fail("new array: element shape does not match the leaf");
               }
-              if (!data.arithmetic_fail.valid() ||
-                  data.arithmetic_fail.value() >= function.blocks.size()) {
-                fail("new array: arithmetic fail block out of range");
-              }
-              if (!data.oom_fail.valid() || data.oom_fail.value() >= function.blocks.size()) {
-                fail("new array: allocation fail block out of range");
-              }
+              check_fail_block(function, data.arithmetic_fail,
+                               types_.arithmetic_error_type(), "new array");
+              check_fail_block(function, data.oom_fail,
+                               types_.out_of_memory_error_type(), "new array");
             } else if constexpr (std::is_same_v<T, mir::ArrayElementAddressStmt>) {
               if (!check_operand(function, data.array, "array element address")) return;
               if (!check_operand(function, data.index, "array element index")) return;
@@ -1343,8 +1987,12 @@ class Verifier {
               using T = std::decay_t<decltype(data)>;
               if constexpr (std::is_same_v<T, mir::AssignStmt>) {
                 check_rvalue_initialized(function, function_index, b, data.rvalue, initialized);
+                check_place_initialized(function, function_index, b, data.place, initialized,
+                                        false);
                 if (data.place.local.valid()) initialized[data.place.local.value()] = true;
               } else if constexpr (std::is_same_v<T, mir::ClearStmt>) {
+                check_place_initialized(function, function_index, b, data.place, initialized,
+                                        false);
                 if (data.place.local.valid()) initialized[data.place.local.value()] = true;
               } else if constexpr (std::is_same_v<T, mir::CheckBoundsStmt>) {
                 check_operand_initialized(function, function_index, b, data.index, initialized);
@@ -1725,17 +2373,38 @@ class Verifier {
     }
   }
 
-  void check_operand_initialized(const mir::MirFunction& /*function*/, std::size_t function_index,
+  void check_place_initialized(const mir::MirFunction& /*function*/, std::size_t function_index,
+                               std::size_t block_index, const mir::Place& place,
+                               const std::vector<bool>& initialized, bool require_root) {
+    if (require_root) {
+      if (!place.local.valid() || place.local.value() >= initialized.size()) return;
+      if (!initialized[place.local.value()]) {
+        fail("function " + std::to_string(function_index) + ", block " +
+             std::to_string(block_index) + ": read of uninitialized local " +
+             std::to_string(place.local.value()));
+        return;
+      }
+    }
+    // Every projected index is read while the place is addressed, including write-only
+    // destinations: `a[i] = v` must not use an uninitialized `i`.
+    for (const mir::Projection& projection : place.projections) {
+      if (!projection.index.valid()) continue;
+      if (projection.index.value() >= initialized.size()) return;
+      if (!initialized[projection.index.value()]) {
+        fail("function " + std::to_string(function_index) + ", block " +
+             std::to_string(block_index) + ": index local " +
+             std::to_string(projection.index.value()) + " is uninitialized");
+        return;
+      }
+    }
+  }
+
+  void check_operand_initialized(const mir::MirFunction& function, std::size_t function_index,
                                  std::size_t block_index, const mir::Operand& operand,
                                  const std::vector<bool>& initialized) {
     const auto* place = std::get_if<mir::Place>(&operand.value);
     if (place == nullptr) return;
-    if (!place->local.valid() || place->local.value() >= initialized.size()) return;
-    if (!initialized[place->local.value()]) {
-      fail("function " + std::to_string(function_index) + ", block " +
-           std::to_string(block_index) + ": read of uninitialized local " +
-           std::to_string(place->local.value()));
-    }
+    check_place_initialized(function, function_index, block_index, *place, initialized, true);
   }
 
   void check_rvalue_initialized(const mir::MirFunction& function, std::size_t function_index,
@@ -1755,12 +2424,8 @@ class Verifier {
             check_operand_initialized(function, function_index, block_index, value.rhs,
                                       initialized);
           } else if constexpr (std::is_same_v<T, mir::AddressRvalue>) {
-            if (value.place.local.valid() && value.place.local.value() < initialized.size() &&
-                !initialized[value.place.local.value()]) {
-              fail("function " + std::to_string(function_index) + ", block " +
-                   std::to_string(block_index) + ": address of uninitialized local " +
-                   std::to_string(value.place.local.value()));
-            }
+            check_place_initialized(function, function_index, block_index, value.place,
+                                    initialized, true);
           } else if constexpr (std::is_same_v<T, mir::GlobalAddressRvalue> ||
                                std::is_same_v<T, mir::ExternGlobalRvalue> ||
                                std::is_same_v<T, mir::FunctionAddressRvalue> ||
@@ -1777,14 +2442,16 @@ class Verifier {
   const mir::MirUnit& unit_;
   const TypeTable& types_;
   const std::unordered_set<std::uint32_t>* dtor_types_;
+  MirVerifyOptions options_;
   std::string error_;
 };
 
 }  // namespace
 
 std::optional<std::string> verify_mir(const mir::MirUnit& unit, const TypeTable& types,
-                                     const std::unordered_set<std::uint32_t>* dtor_types) {
-  return Verifier(unit, types, dtor_types).run();
+                                     const std::unordered_set<std::uint32_t>* dtor_types,
+                                     MirVerifyOptions options) {
+  return Verifier(unit, types, dtor_types, options).run();
 }
 
 }  // namespace muc
