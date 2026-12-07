@@ -591,21 +591,37 @@ class Verifier {
             }
           }
         }
-      } else if (projection.kind == mir::Projection::Kind::Deref) {
-        // Class-handle dereferences are checked at the language level; raw pointer
-        // dereferences remain an unsafe-context responsibility (HIR enforces the gate).
-        if (!unsafe && options_.null_checks) {
-          const std::optional<TypeId> type = lenient_place_type(function, prefix);
-          const bool receiver_only =
+      } else if (projection.kind == mir::Projection::Kind::Deref ||
+                 projection.kind == mir::Projection::Kind::PtrIndex) {
+        const std::optional<TypeId> type = lenient_place_type(function, prefix);
+        const bool class_deref = projection.kind == mir::Projection::Kind::Deref &&
+                                 type.has_value() && types_.is_class(*type);
+        if (class_deref) {
+          if (!unsafe && options_.null_checks) {
+            const bool receiver_only =
+                prefix.projections.empty() && prefix.local.valid() &&
+                prefix.local.value() < function.locals.size() &&
+                function.locals[prefix.local.value()].is_receiver;
+            if (!receiver_only) {
+              const CheckKey key{CheckKey::Kind::Null, prefix.local.value(),
+                                 place_path(prefix), ~0u};
+              if (!state.available.contains(key)) {
+                return fail("class dereference without a preceding null check");
+              }
+            }
+          }
+        } else if (!unsafe) {
+          // A raw pointer dereference (including `p[i]`) is an unsafe operation. `ref`
+          // parameters, method receivers, and compiler-managed pointers are safe by
+          // contract; everything else needs an explicit unsafe statement.
+          const bool safe_root =
               prefix.projections.empty() && prefix.local.valid() &&
               prefix.local.value() < function.locals.size() &&
-              function.locals[prefix.local.value()].is_receiver;
-          if (!receiver_only && type.has_value() && types_.is_class(*type)) {
-            const CheckKey key{CheckKey::Kind::Null, prefix.local.value(),
-                               place_path(prefix), ~0u};
-            if (!state.available.contains(key)) {
-              return fail("class dereference without a preceding null check");
-            }
+              (function.locals[prefix.local.value()].is_ref ||
+               function.locals[prefix.local.value()].is_receiver ||
+               function.locals[prefix.local.value()].is_trusted);
+          if (projection.kind == mir::Projection::Kind::PtrIndex || !safe_root) {
+            return fail("pointer dereference outside an unsafe context");
           }
         }
       }
@@ -1405,6 +1421,22 @@ class Verifier {
 
 
 
+  bool check_policy(mir::CheckPolicy policy, bool unsafe, const char* where) {
+    switch (policy) {
+      case mir::CheckPolicy::AlwaysCheck:
+      case mir::CheckPolicy::DebugOnly:
+      case mir::CheckPolicy::ReleaseElidable:
+        return true;
+      case mir::CheckPolicy::UnsafeNoCheck:
+        if (!unsafe) {
+          return fail(std::string(where) +
+                      ": UnsafeNoCheck outside an unsafe statement");
+        }
+        return true;
+    }
+    return fail(std::string(where) + ": invalid check policy");
+  }
+
   bool check_fail_block(const mir::MirFunction& function, BlockId fail_block, TypeId expected,
                         const char* where) {
     if (!fail_block.valid() || fail_block.value() >= function.blocks.size()) {
@@ -1530,6 +1562,7 @@ class Verifier {
               }
               check_fail_block(function, data.fail, types_.index_error_type(),
                                "bounds check");
+              check_policy(data.policy, statement.unsafe, "bounds check");
             } else if constexpr (std::is_same_v<T, mir::WeakUpgradeStmt>) {
               if (!data.destination.valid() ||
                   data.destination.value() >= function.locals.size()) {
@@ -1550,6 +1583,7 @@ class Verifier {
               if (data.throwing) {
                 check_fail_block(function, data.fail, types_.weak_error_type(),
                                  "weak upgrade");
+                check_policy(data.policy, statement.unsafe, "weak upgrade");
               }
             } else if constexpr (std::is_same_v<T, mir::TagCheckStmt>) {
               if (!check_operand(function, data.value, "tag check")) return;
@@ -1562,6 +1596,7 @@ class Verifier {
               }
               check_fail_block(function, data.fail, types_.borrow_conflict_error_type(),
                                "tag check");
+              check_policy(data.policy, statement.unsafe, "tag check");
             } else if constexpr (std::is_same_v<T, mir::BorrowAcquireStmt>) {
               if (!data.destination.valid() ||
                   data.destination.value() >= function.locals.size()) {
@@ -1600,6 +1635,7 @@ class Verifier {
               }
               check_fail_block(function, data.fail, types_.borrow_conflict_error_type(),
                                "borrow check");
+              check_policy(data.policy, statement.unsafe, "borrow check");
             } else if constexpr (std::is_same_v<T, mir::CheckNullStmt>) {
               if (!check_operand(function, data.pointer, "null check")) return;
               if (!types_.is_pointer(data.pointer.type) &&
@@ -1611,6 +1647,7 @@ class Verifier {
               }
               check_fail_block(function, data.fail, types_.null_reference_error_type(),
                                "null check");
+              check_policy(data.policy, statement.unsafe, "null check");
 
             } else if constexpr (std::is_same_v<T, mir::CheckArithmeticStmt>) {
               if (!check_operand(function, data.lhs, "arithmetic check") ||
@@ -1624,6 +1661,7 @@ class Verifier {
               }
               check_fail_block(function, data.fail, types_.arithmetic_error_type(),
                                "arithmetic check");
+              check_policy(data.policy, statement.unsafe, "arithmetic check");
 
             } else if constexpr (std::is_same_v<T, mir::CheckFloatToIntStmt>) {
               if (!check_operand(function, data.value, "float-to-int check")) return;
@@ -1637,6 +1675,7 @@ class Verifier {
               }
               check_fail_block(function, data.fail, types_.arithmetic_error_type(),
                                "float-to-int check");
+              check_policy(data.policy, statement.unsafe, "float-to-int check");
 
             } else if constexpr (std::is_same_v<T, mir::DynamicUpcastStmt>) {
               if (!data.receiver.valid() ||
@@ -1705,6 +1744,7 @@ class Verifier {
               }
               check_fail_block(function, data.fail, types_.type_cast_error_type(),
                                "dynamic cast");
+              check_policy(data.policy, statement.unsafe, "dynamic cast");
             } else if constexpr (std::is_same_v<T, mir::RaiseExceptionStmt>) {
               if (!types_.is_class(data.tag)) {
                 fail("raise: tag is not a class");
@@ -1802,6 +1842,7 @@ class Verifier {
               }
               check_fail_block(function, data.fail, types_.type_cast_error_type(),
                                "dynamic cast");
+              check_policy(data.policy, statement.unsafe, "dynamic cast");
             } else if constexpr (std::is_same_v<T, mir::DynamicCallStmt>) {
               if (!data.receiver.valid() ||
                   data.receiver.value() >= function.locals.size()) {

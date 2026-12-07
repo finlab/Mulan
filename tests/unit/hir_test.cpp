@@ -692,6 +692,37 @@ MU_TEST(hir, requires_unsafe_for_an_unaligned_ref_argument) {
   CHECK(!ok.verify().has_value());
 }
 
+MU_TEST(hir, requires_unsafe_for_an_unaligned_method_receiver) {
+  CHECK(Lowered("struct Inner { int x; int get() { return x; } }\n"
+                "packed struct P { byte tag; Inner inner; }\n"
+                "int main() { P p = {}; return p.inner.get(); }\n")
+            .reports(muc::DiagId::SemaUnsafeRequired));
+
+  Lowered ok("struct Inner { int x; int get() { return x; } }\n"
+             "packed struct P { byte tag; Inner inner; }\n"
+             "int main() {\n"
+             "    P p = {};\n"
+             "    // SAFETY: the packed receiver is accessed as unaligned storage.\n"
+             "    unsafe { return p.inner.get(); }\n"
+             "}\n");
+  CHECK(!ok.diag.has_errors());
+  CHECK(!ok.verify().has_value());
+}
+
+MU_TEST(hir, requires_unsafe_for_a_method_call_through_a_pointer) {
+  CHECK(Lowered("struct P { int x; int get() { return x; } }\n"
+                "int f(P* p) { return p->get(); }\n")
+            .reports(muc::DiagId::SemaUnsafeRequired));
+
+  Lowered ok("struct P { int x; int get() { return x; } }\n"
+             "int f(P* p) {\n"
+             "    // SAFETY: the caller passes a live P.\n"
+             "    unsafe { return p->get(); }\n"
+             "}\n");
+  CHECK(!ok.diag.has_errors());
+  CHECK(!ok.verify().has_value());
+}
+
 MU_TEST(hir, builds_lazy_bodies_to_a_fixpoint) {
   MultiLowered lowered("int inner() { return 3; }\n"
                        "int outer() { return inner(); }\n"

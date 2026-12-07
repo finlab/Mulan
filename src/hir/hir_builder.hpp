@@ -237,6 +237,9 @@ class HirBuilder {
   // dynamic indices, pointer dereferences, and class-handle fields.
   [[nodiscard]] std::optional<std::uint32_t> place_alignment(
       const hir::HirPlace& place) const;
+  // Diagnoses a safe-code binding of an under-aligned place to a reference-like position.
+  void require_aligned_place(const hir::HirPlace& place, TypeId referent, Span span,
+                             const char* what);
   void check_ref_return_type(const hir::HirFunction& function, Span span);
   [[nodiscard]] HirExprId read_ref_result(HirExprId call, Span span);
   [[nodiscard]] HirExprId ref_argument(HirExprId value, FuncId callee, Span span);

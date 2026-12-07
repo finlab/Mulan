@@ -58,6 +58,9 @@ class MirLowering {
   // struct fields); struct-with-user-destructor is excluded because its destructor owns them.
   [[nodiscard]] bool managed_value(TypeId type) const;
   void lower_stmt(const hir::HirStmt& statement);
+  // Marks locals that hold a borrowed reference: ref-returning call results and copies /
+  // casts of them. Dereferencing such a local is safe (the reference is valid by contract).
+  static void mark_ref_return_values(mir::MirUnit& unit);
   // Recognizes calls to the C byte operations (memcpy/memmove/memset/memcmp) by symbol and
   // argument shape, so the verifier can apply byte-range rules to them.
   [[nodiscard]] mir::MemIntrinsic mem_intrinsic(

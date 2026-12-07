@@ -36,6 +36,9 @@ struct MirLocal {
   // A `ref`/`const ref`/`move ref` parameter: the local holds a pointer to a borrowed place.
   // Dereferencing it is safe (alignment is guaranteed by the caller).
   bool is_ref = false;
+  // Compiler-managed pointer (closure environment, self binding): lowering guarantees a
+  // valid, aligned address, so dereferencing it is trusted even in safe statements.
+  bool is_trusted = false;
 };
 
 // Index is the only projection today; field/deref join with aggregates and pointers.
@@ -214,6 +217,16 @@ struct CallStmt {
   MemIntrinsic mem = MemIntrinsic::None;
 };
 
+// Runtime-check policy carried by check statements (mir-contracts §4.4). 0.1 lowering emits
+// either the check (AlwaysCheck) or no node at all for the global `--bounds/--null/--overflow`
+// opt-outs; the remaining values are reserved for per-operation policies.
+enum class CheckPolicy : std::uint8_t {
+  AlwaysCheck,
+  DebugOnly,
+  ReleaseElidable,
+  UnsafeNoCheck,
+};
+
 // `0 <= index < length`, checked before a place with an index projection is used.
 struct CheckBoundsStmt {
   Operand index;
@@ -224,12 +237,14 @@ struct CheckBoundsStmt {
   // to the array whose length it read, so the verifier can match it to the guarded access.
   Place array;
   BlockId fail;  // raised as IndexError when the check fails
+  CheckPolicy policy = CheckPolicy::AlwaysCheck;
 };
 
 // The pointer must be non-null before a deref projection is used.
 struct CheckNullStmt {
   Operand pointer;
   BlockId fail;  // raised as NullReferenceError when the pointer is null
+  CheckPolicy policy = CheckPolicy::AlwaysCheck;
 };
 
 // Traps signed overflow, division by zero, and invalid shift counts (S04.5.R01).
@@ -240,6 +255,7 @@ struct CheckArithmeticStmt {
   Operand lhs;
   Operand rhs;
   BlockId fail;  // raised as ArithmeticError when the check fails
+  CheckPolicy policy = CheckPolicy::AlwaysCheck;
 };
 
 // Traps NaN and out-of-range float → integer casts (S02.5).
@@ -247,6 +263,7 @@ struct CheckFloatToIntStmt {
   Operand value;  // float operand
   TypeId to;      // integer destination type
   BlockId fail;   // raised as ArithmeticError when the check fails
+  CheckPolicy policy = CheckPolicy::AlwaysCheck;
 };
 
 // Upgrade a weak class handle; a dead target branches to `fail` (WeakExpiredError).
@@ -255,6 +272,7 @@ struct WeakUpgradeStmt {
   Operand weak;
   BlockId fail;
   bool throwing = true;  // false: explicit upgrade, null is a normal result
+  CheckPolicy policy = CheckPolicy::AlwaysCheck;
 };
 
 // Raises a language-provided error (used by the safety checks above).
@@ -278,6 +296,7 @@ struct BorrowReleaseStmt {
 struct BorrowCheckStmt {
   Operand value;  // owner handle; null is skipped
   BlockId fail;
+  CheckPolicy policy = CheckPolicy::AlwaysCheck;
 };
 
 // Scoped payload ref use: the variant's active tag must still equal `alternative`
@@ -286,6 +305,7 @@ struct TagCheckStmt {
   Operand value;  // the variant value
   std::uint32_t alternative = 0;
   BlockId fail;
+  CheckPolicy policy = CheckPolicy::AlwaysCheck;
 };
 
 // Allocates a class object: refcount header is initialized to one; the handle is stored in
@@ -327,6 +347,7 @@ struct DynamicCastStmt {
   TypeId concrete;         // class to cast to
   MirLocalId destination;  // class handle
   BlockId fail;            // raises TypeCastError when the tag does not match
+  CheckPolicy policy = CheckPolicy::AlwaysCheck;
 };
 
 // Virtual call through a dynamic interface value.

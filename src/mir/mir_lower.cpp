@@ -41,6 +41,7 @@ mir::MirUnit MirLowering::lower() {
   for (std::size_t i = 0; i < hir_.function_count(); ++i) {
     unit.functions.push_back(lower_function(hir_.function(FuncId{static_cast<std::uint32_t>(i)}), i));
   }
+  mark_ref_return_values(unit);
   insert_class_rc(unit);
   protect_destructors(unit);
   unit.destructors = hir_.destructors;
@@ -113,6 +114,11 @@ bool MirLowering::managed_value(TypeId type) const {
 void MirLowering::insert_class_rc(mir::MirUnit& unit) {
   for (mir::MirFunction& function : unit.functions) {
     if (!function.entry.valid()) continue;
+    const auto make_stmt = [&](Span span, mir::StmtData data, bool unsafe) {
+      mir::Stmt statement{span, std::move(data)};
+      statement.unsafe = unsafe || function.is_unsafe;
+      return statement;
+    };
     mir::BasicBlock& entry = function.blocks[function.entry.value()];
     // A by-value reference-storage parameter (`T name` for class/interface/dynamic array/
     // delegate/weak) owns its copy: retain it on entry and release it on every exit. `ref`
@@ -136,17 +142,18 @@ void MirLowering::insert_class_rc(mir::MirUnit& unit) {
         mir::AssignStmt assign;
         assign.place = mir::Place{MirLocalId{static_cast<std::uint32_t>(i)}, {}};
         assign.rvalue = mir::ZeroRvalue{local.type};
-        entry_init.push_back(mir::Stmt{function.span, std::move(assign)});
+        entry_init.push_back(make_stmt(function.span, std::move(assign), false));
       }
     }
     for (std::size_t i = 0; i < function.locals.size(); ++i) {
       const mir::MirLocal& local = function.locals[i];
       if (!by_value_handle_param(local)) continue;
-      entry_init.push_back(mir::Stmt{
+      entry_init.push_back(make_stmt(
           function.span,
           mir::RetainStmt{mir::Operand{local.type,
                                        mir::Place{MirLocalId{static_cast<std::uint32_t>(i)},
-                                                  {}}}}});
+                                                  {}}}},
+          false));
     }
     entry.stmts.insert(entry.stmts.begin(), entry_init.begin(), entry_init.end());
 
@@ -172,18 +179,21 @@ void MirLowering::insert_class_rc(mir::MirUnit& unit) {
                   std::holds_alternative<mir::NullConstant>(operand->value);
               if (!assign->moves && !null_source) {
                 if (types_.is_weak(destination)) {
-                  rewritten.push_back(mir::Stmt{
+                  rewritten.push_back(make_stmt(
                       stmt.span,
-                      mir::RetainStmt{mir::Operand{destination, operand->value}}});
+                      mir::RetainStmt{mir::Operand{destination, operand->value}},
+                      stmt.unsafe));
                 } else {
-                  rewritten.push_back(mir::Stmt{stmt.span, mir::RetainStmt{*operand}});
+                  rewritten.push_back(make_stmt(
+                      stmt.span, mir::RetainStmt{*operand}, stmt.unsafe));
                 }
               }
             }
             if (!transferred_destination) {
-              rewritten.push_back(
-                  mir::Stmt{stmt.span, mir::ReleaseStmt{mir::Operand{
-                                           destination, assign->place}}});
+              rewritten.push_back(make_stmt(
+                  stmt.span,
+                  mir::ReleaseStmt{mir::Operand{destination, assign->place}},
+                  stmt.unsafe));
             }
           }
         }
@@ -197,7 +207,7 @@ void MirLowering::insert_class_rc(mir::MirUnit& unit) {
       if (ret->has_value && managed_value(ret->value.type) &&
           !std::holds_alternative<mir::NullConstant>(ret->value.value)) {
         block.stmts.push_back(
-            mir::Stmt{function.span, mir::RetainStmt{ret->value}});
+            make_stmt(function.span, mir::RetainStmt{ret->value}, false));
       }
       for (std::size_t i = 0; i < function.locals.size(); ++i) {
         const mir::MirLocal& local = function.locals[i];
@@ -207,7 +217,8 @@ void MirLowering::insert_class_rc(mir::MirUnit& unit) {
         if (local.is_param && !owned_param(local)) continue;
         mir::Operand handle{local.type,
                             mir::Place{MirLocalId{static_cast<std::uint32_t>(i)}, {}}};
-        block.stmts.push_back(mir::Stmt{function.span, mir::ReleaseStmt{handle}});
+        block.stmts.push_back(make_stmt(
+            function.span, mir::ReleaseStmt{handle}, false));
       }
       // Scope cleanup normally releases borrow guards, but an unmatched catch dispatch can
       // jump straight to the function unwind block. BorrowRelease is null-safe, so releasing
@@ -294,6 +305,11 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
     lowered.locals.back().is_move_param =
         local.is_param && !local.is_ref && local.mode == hir::ParamMode::Move;
     lowered.locals.back().is_ref = local.is_ref;
+    // Compiler-generated locals use a `$` prefix; pointer bindings among them (`$env`,
+    // `$this`, `$self`, `$ref`, ...) are managed and aligned by lowering.
+    const std::string_view local_name = interner_.view(local.name);
+    lowered.locals.back().is_trusted =
+        !local_name.empty() && local_name.front() == '$';
   }
   for (LocalId param : function.params) lowered.params.push_back(MirLocalId{param.value()});
 
@@ -716,8 +732,53 @@ void MirLowering::emit_scope_drops(std::size_t stop_depth, Span span,
   }
 }
 
-mir::MemIntrinsic MirLowering::mem_intrinsic(
-    FuncId callee, const std::vector<mir::Operand>& args) const {
+void MirLowering::mark_ref_return_values(mir::MirUnit& unit) {
+  const auto mark = [](mir::MirFunction& function, MirLocalId id) {
+    if (!id.valid() || id.value() >= function.locals.size()) return false;
+    if (function.locals[id.value()].is_ref) return false;
+    function.locals[id.value()].is_ref = true;
+    return true;
+  };
+  bool changed = true;
+  while (changed) {
+    changed = false;
+    for (mir::MirFunction& function : unit.functions) {
+      for (mir::BasicBlock& block : function.blocks) {
+        for (mir::Stmt& statement : block.stmts) {
+          if (const auto* call = std::get_if<mir::CallStmt>(&statement.data)) {
+            if (!call->has_destination || !call->callee.valid() ||
+                call->callee.value() >= unit.functions.size()) {
+              continue;
+            }
+            if (unit.functions[call->callee.value()].returns_ref) {
+              changed = mark(function, call->destination.local) || changed;
+            }
+            continue;
+          }
+          const auto* assign = std::get_if<mir::AssignStmt>(&statement.data);
+          if (assign == nullptr || !assign->place.projections.empty()) continue;
+          const auto* operand = std::get_if<mir::Operand>(&assign->rvalue);
+          const mir::Operand* value = operand;
+          if (value == nullptr) {
+            if (const auto* cast = std::get_if<mir::CastRvalue>(&assign->rvalue)) {
+              value = &cast->operand;
+            }
+          }
+          if (value == nullptr) continue;
+          const auto* place = std::get_if<mir::Place>(&value->value);
+          if (place == nullptr || !place->projections.empty() ||
+              !place->local.valid() || place->local.value() >= function.locals.size()) {
+            continue;
+          }
+          if (!function.locals[place->local.value()].is_ref) continue;
+          changed = mark(function, assign->place.local) || changed;
+        }
+      }
+    }
+  }
+}
+
+mir::MemIntrinsic MirLowering::mem_intrinsic(    FuncId callee, const std::vector<mir::Operand>& args) const {
   const hir::HirFunction& function = hir_.function(callee);
   if (!function.is_extern || args.size() != 3) return mir::MemIntrinsic::None;
   const std::string_view name = interner_.view(function.name);

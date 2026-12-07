@@ -1057,6 +1057,51 @@ MU_TEST(mir, verifier_rejects_null_memcpy_with_a_nonzero_length) {
   if (error.has_value()) CHECK(error->find("null pointer") != std::string::npos);
 }
 
+MU_TEST(mir, verifier_requires_unsafe_for_pointer_dereferences) {
+  LoweredMir lowered(
+      "int read(int* p) {\n"
+      "    // SAFETY: the caller passes a valid pointer.\n"
+      "    unsafe { return *p; }\n"
+      "}\n");
+  CHECK(!lowered.diag.has_errors());
+  CHECK(!lowered.verify().has_value());
+  bool cleared = false;
+  for (auto& block : lowered.unit.functions[0].blocks) {
+    for (auto& statement : block.stmts) statement.unsafe = false;
+    if (block.terminator.has_value()) {
+      if (auto* ret = std::get_if<muc::mir::ReturnTerminator>(&*block.terminator)) {
+        ret->unsafe = false;
+        cleared = true;
+      }
+    }
+  }
+  CHECK(cleared);
+  const auto error = lowered.verify();
+  CHECK(error.has_value());
+  if (error.has_value()) {
+    CHECK(error->find("pointer dereference") != std::string::npos);
+  }
+}
+
+MU_TEST(mir, verifier_rejects_unsafe_no_check_outside_unsafe) {
+  LoweredMir lowered("int f(int i) { int[3] a = {1, 2, 3}; return a[i]; }\n");
+  CHECK(!lowered.diag.has_errors());
+  bool changed = false;
+  for (auto& block : lowered.unit.functions[0].blocks) {
+    for (auto& statement : block.stmts) {
+      if (auto* check = std::get_if<muc::mir::CheckBoundsStmt>(&statement.data)) {
+        check->policy = muc::mir::CheckPolicy::UnsafeNoCheck;
+        statement.unsafe = false;
+        changed = true;
+      }
+    }
+  }
+  CHECK(changed);
+  const auto error = lowered.verify();
+  CHECK(error.has_value());
+  if (error.has_value()) CHECK(error->find("UnsafeNoCheck") != std::string::npos);
+}
+
 MU_TEST(mir, verifier_checks_ref_argument_alignment) {
   LoweredMir lowered(
       "packed struct P { byte tag; int value; }\n"

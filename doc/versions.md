@@ -4975,3 +4975,23 @@ Add C memory-operation and alignment checks to the MIR verifier.
 - Remaining: mem* violations surface as verifier-internal errors (no user-facing diagnostic
   yet), implicit-receiver alignment is unchecked, and raw-pointer dereference gating in MIR
   waits for a trusted-lowering marker for generated closure/adaptor code.
+
+#### build 725 — 2026-12-07
+
+Close the MIR-verifier P0 gate for the standard-library prerequisite.
+
+- Raw-pointer dereference gating is enabled in MIR: `Deref`/`PtrIndex` on a raw pointer in a
+  non-unsafe statement is a verifier error. Ref parameters, method receivers, and
+  compiler-managed `$` locals (closure environment, self bindings, generated ref temps) are
+  exempt; ref-returning call results and their copies/casts are marked as safe references.
+- HIR: method calls through a pointer (`p->m()`) require an `unsafe` block; an implicit
+  receiver bound to an under-aligned place (packed fields) reports E_SEMA_UNSAFE_REQUIRED.
+- Check statements carry a `CheckPolicy` (AlwaysCheck / DebugOnly / ReleaseElidable /
+  UnsafeNoCheck); the verifier validates the value and requires UnsafeNoCheck to appear in an
+  unsafe statement. All current lowering uses AlwaysCheck; global `--bounds/--null/--overflow`
+  opt-outs still remove the node entirely.
+- New tests cover pointer gating, UnsafeNoCheck legality, unaligned receivers, and pointer
+  method calls. 546/546 unit, 705/705 regression, 310/310 CTest.
+- P0 gate: the ten-item verifier minimum set is implemented. Non-blocking refinements moved
+  to the backlog: mem* diagnostics remain verifier-internal errors, per-kind `UnsafeOp`
+  metadata is deferred, and debug-only markers wait for `debug_assert`.

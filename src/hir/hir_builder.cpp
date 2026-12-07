@@ -9433,15 +9433,7 @@ HirExprId HirBuilder::build_argument(const ast::Expr& argument,
   // A `ref` parameter is a pointer to a borrowed place: the callee may read or write it
   // without an `unsafe` block, so the referent must be naturally aligned. Packed fields and
   // other unaligned subobjects require an explicit `unsafe` binding.
-  {
-    const TypeId referred = types_.unqualified(place_type(*place));
-    const std::optional<std::uint32_t> alignment = place_alignment(*place);
-    if (alignment.has_value() && types_.valid(referred) &&
-        *alignment < types_.info(referred).align && unsafe_depth_ == 0) {
-      error(span, DiagId::SemaUnsafeRequired,
-            "a ref argument is not aligned for its type; bind it inside an 'unsafe' block");
-    }
-  }
+  require_aligned_place(*place, place_type(*place), span, "ref argument");
   if (parameter.mode == hir::ParamMode::MoveRef) {    // `move ref` transfers ownership at the call site, including exceptional exits
     // (S07.4.R02.7).
     const LocalId base = place->local;
@@ -9511,6 +9503,18 @@ std::optional<std::uint32_t> HirBuilder::place_alignment(
   return static_cast<std::uint32_t>(alignment);
 }
 
+void HirBuilder::require_aligned_place(const hir::HirPlace& place, TypeId referent,
+                                       Span span, const char* what) {
+  if (unsafe_depth_ > 0) return;
+  const TypeId type = types_.unqualified(referent);
+  if (!types_.valid(type)) return;
+  const std::optional<std::uint32_t> alignment = place_alignment(place);
+  if (!alignment.has_value() || *alignment >= types_.info(type).align) return;
+  error(span, DiagId::SemaUnsafeRequired,
+        std::string("a ") + what +
+            " is not aligned for its type; bind it inside an 'unsafe' block");
+}
+
 void HirBuilder::check_ref_return_type(const hir::HirFunction& function, Span span) {
   if (function.returns_ref && types_.is_void(function.return_type)) {
     error(span, DiagId::SemaTypeMismatch, "a ref return type cannot be 'void'");
@@ -9537,6 +9541,8 @@ HirExprId HirBuilder::ref_argument_for(HirExprId value,
       types_.is_pointer(parameter.type) ? parameter.type
                                         : types_.pointer_to(parameter.type);
   if (auto* read = std::get_if<hir::HirPlaceRead>(&unit_.expr(value).data)) {
+    require_aligned_place(read->place, types_.info(pointer_type).element, span,
+                          "ref argument");
     bool indexed = false;
     for (const hir::HirProjection& projection : read->place.projections) {
       if ((projection.kind == hir::HirProjection::Kind::Index ||
@@ -9616,6 +9622,8 @@ HirExprId HirBuilder::ref_argument(HirExprId value, FuncId callee, Span span) {
       types_.is_pointer(parameter.type) ? parameter.type
                                         : types_.pointer_to(parameter.type);
   if (auto* read = std::get_if<hir::HirPlaceRead>(&unit_.expr(value).data)) {
+    require_aligned_place(read->place, types_.info(pointer_type).element, span,
+                          "ref argument");
     bool indexed = false;
     for (const hir::HirProjection& projection : read->place.projections) {
       if ((projection.kind == hir::HirProjection::Kind::Index ||
@@ -14464,6 +14472,9 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
   hir::HirFunction lowered;
   lowered.name = interner_.intern(name);
   lowered.return_type = types_.error_type();
+  // The body is built in the enclosing lexical context; a lambda written inside an
+  // `unsafe` block keeps that authority in its lifted body.
+  lowered.is_unsafe = unsafe_depth_ > 0;
   const LocalId env_local{0};
   if (!capture_infos.empty()) {
     lowered.locals.push_back({interner_.intern("$env"), types_.pointer_to(env_type),
@@ -16846,9 +16857,15 @@ HirExprId HirBuilder::build_nonbinary_expression(const ast::Expr& expr, TypeId e
           args.push_back(unit_.add_expr(receiver_type, member.base->span,
                                         hir::HirPlaceRead{*receiver}));
         } else if (via_pointer) {
+          if (unsafe_depth_ == 0) {
+            error(member.base->span, DiagId::SemaUnsafeRequired,
+                  "calling a method through a pointer requires an 'unsafe' block");
+          }
           args.push_back(unit_.add_expr(types_.pointer_to(receiver_type), member.base->span,
                                         hir::HirPlaceRead{*receiver}));
         } else {
+          require_aligned_place(*receiver, receiver_type, member.base->span,
+                                "method receiver");
           args.push_back(unit_.add_expr(types_.pointer_to(receiver_type), member.base->span,
                                         hir::HirAddressOf{*receiver}));
         }
