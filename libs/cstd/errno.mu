@@ -4,14 +4,14 @@ public unit;
 use std.comptime;
 use cstd.defs;
 
+// generated constants from <errno.h>
+public const int EDOM = 33;
+public const int ERANGE = 34;
+
 #if target_os == TargetOS.Windows {
-    // generated constants from <errno.h>
-    public const int EDOM = 33;
-    public const int ERANGE = 34;
     public const int EILSEQ = 42;
 // UCRT exposes errno through the accessor _errno(), not as a data symbol.
     extern int* _errno();
-
     /// # Safety
     /// Returns the thread's errno slot for this CRT; assignment follows C rules.
     public unsafe int* errno_ptr() {
@@ -20,13 +20,9 @@ use cstd.defs;
     }
 }
 #elif target_os == TargetOS.Linux {
-    // generated constants from <errno.h>
-    public const int EDOM = 33;
-    public const int ERANGE = 34;
     public const int EILSEQ = 84;
 // glibc exposes errno through __errno_location(), not as a data symbol.
     extern int* __errno_location();
-
     /// # Safety
     /// Returns the thread's errno slot for glibc; assignment follows C rules.
     public unsafe int* errno_ptr() {
@@ -35,13 +31,9 @@ use cstd.defs;
     }
 }
 #elif target_os == TargetOS.MacOS {
-    // generated constants from <errno.h>
-    public const int EDOM = 33;
-    public const int ERANGE = 34;
     public const int EILSEQ = 92;
 // Darwin exposes errno through __error(), not as a data symbol.
     extern int* __error();
-
     /// # Safety
     /// Returns the thread's errno slot for libSystem; assignment follows C rules.
     public unsafe int* errno_ptr() {
@@ -52,3 +44,4 @@ use cstd.defs;
 #else {
     #error "cstd.errno: no arm for this target"
 }
+

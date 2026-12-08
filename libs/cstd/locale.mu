@@ -4,6 +4,9 @@ public unit;
 use std.comptime;
 use cstd.defs;
 
+extern lconv* localeconv();
+extern char* setlocale(int p0, char* p1);
+
 #if target_os == TargetOS.Windows {
     // generated constants from <locale.h>
     public const int LC_ALL = 0;
@@ -12,8 +15,6 @@ use cstd.defs;
     public const int LC_MONETARY = 3;
     public const int LC_NUMERIC = 4;
     public const int LC_TIME = 5;
-    extern lconv* localeconv();
-    extern char* setlocale(int p0, char* p1);
 }
 #elif target_os == TargetOS.Linux {
     // generated constants from <locale.h>
@@ -23,8 +24,6 @@ use cstd.defs;
     public const int LC_MONETARY = 4;
     public const int LC_NUMERIC = 1;
     public const int LC_TIME = 2;
-    extern lconv* localeconv();
-    extern char* setlocale(int p0, char* p1);
 }
 #elif target_os == TargetOS.MacOS {
     // generated constants from <locale.h>
@@ -34,9 +33,8 @@ use cstd.defs;
     public const int LC_MONETARY = 3;
     public const int LC_NUMERIC = 4;
     public const int LC_TIME = 5;
-    extern lconv* localeconv();
-    extern char* setlocale(int p0, char* p1);
 }
 #else {
     #error "cstd.locale: no arm for this target"
 }
+

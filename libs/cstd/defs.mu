@@ -2,15 +2,30 @@ public unit;
 
 use std.comptime;
 
-#if target_os == TargetOS.Windows {
 public type size_t = usize;
 public type ptrdiff_t = isize;
 public type ssize_t = isize;
+public type time_t = long;
+public type sig_atomic_t = int;
+public struct FILE {}
+public struct div_t {
+    public int quot;
+    public int rem;
+}
+public struct lldiv_t {
+    public long quot;
+    public long rem;
+}
+public struct imaxdiv_t {
+    public long quot;
+    public long rem;
+}
+public type signal_handler = (int) => void;
+
+#if target_os == TargetOS.Windows {
 public type wchar_t = ushort;
 public type wint_t = ushort;
 public type clock_t = int;
-public type time_t = long;
-public type sig_atomic_t = int;
 public type wctype_t = ushort;
 public type wctrans_t = ushort;
 align(8) struct fpos_t { public byte[8] data; }
@@ -18,8 +33,6 @@ align(4) struct mbstate_t { public byte[8] data; }
 align(4) struct fenv_t { public byte[8] data; }
 align(4) struct fexcept_t { public byte[4] data; }
 align(16) struct jmp_buf { public byte[256] data; }
-public struct FILE {}
-
 align(4) struct tm {
     public int tm_sec;
     public int tm_min;
@@ -31,7 +44,6 @@ align(4) struct tm {
     public int tm_yday;
     public int tm_isdst;
 }
-
 align(8) struct lconv {
     public char* decimal_point;
     public char* thousands_sep;
@@ -53,35 +65,15 @@ align(8) struct lconv {
     public char n_sign_posn;
     private byte[64] _reserved;
 }
-
-public struct div_t {
-    public int quot;
-    public int rem;
-}
 public struct ldiv_t {
     public int quot;
     public int rem;
 }
-public struct lldiv_t {
-    public long quot;
-    public long rem;
-}
-public struct imaxdiv_t {
-    public long quot;
-    public long rem;
-}
-
-public type signal_handler = (int) => void;
 }
 #elif target_os == TargetOS.Linux {
-public type size_t = usize;
-public type ptrdiff_t = isize;
-public type ssize_t = isize;
 public type wchar_t = int;
 public type wint_t = uint;
 public type clock_t = long;
-public type time_t = long;
-public type sig_atomic_t = int;
 public type wctype_t = ulong;
 public type wctrans_t = ulong;
 align(8) struct fpos_t { public byte[16] data; }
@@ -89,8 +81,6 @@ align(4) struct mbstate_t { public byte[8] data; }
 align(4) struct fenv_t { public byte[32] data; }
 align(2) struct fexcept_t { public byte[2] data; }
 align(8) struct jmp_buf { public byte[200] data; }
-public struct FILE {}
-
 align(8) struct tm {
     public int tm_sec;
     public int tm_min;
@@ -103,7 +93,6 @@ align(8) struct tm {
     public int tm_isdst;
     private byte[20] _reserved;
 }
-
 align(8) struct lconv {
     public char* decimal_point;
     public char* thousands_sep;
@@ -125,35 +114,15 @@ align(8) struct lconv {
     public char n_sign_posn;
     private byte[8] _reserved;
 }
-
-public struct div_t {
-    public int quot;
-    public int rem;
-}
 public struct ldiv_t {
     public long quot;
     public long rem;
 }
-public struct lldiv_t {
-    public long quot;
-    public long rem;
-}
-public struct imaxdiv_t {
-    public long quot;
-    public long rem;
-}
-
-public type signal_handler = (int) => void;
 }
 #elif target_os == TargetOS.MacOS {
-public type size_t = usize;
-public type ptrdiff_t = isize;
-public type ssize_t = isize;
 public type wchar_t = int;
 public type wint_t = int;
 public type clock_t = ulong;
-public type time_t = long;
-public type sig_atomic_t = int;
 public type wctype_t = uint;
 public type wctrans_t = uint;
 align(8) struct fpos_t { public byte[8] data; }
@@ -161,8 +130,6 @@ align(8) struct mbstate_t { public byte[128] data; }
 align(8) struct fenv_t { public byte[16] data; }
 align(2) struct fexcept_t { public byte[2] data; }
 align(4) struct jmp_buf { public byte[192] data; }
-public struct FILE {}
-
 align(8) struct tm {
     public int tm_sec;
     public int tm_min;
@@ -175,7 +142,6 @@ align(8) struct tm {
     public int tm_isdst;
     private byte[20] _reserved;
 }
-
 align(8) struct lconv {
     public char* decimal_point;
     public char* thousands_sep;
@@ -197,26 +163,12 @@ align(8) struct lconv {
     public char n_sign_posn;
     private byte[8] _reserved;
 }
-
-public struct div_t {
-    public int quot;
-    public int rem;
-}
 public struct ldiv_t {
     public long quot;
     public long rem;
 }
-public struct lldiv_t {
-    public long quot;
-    public long rem;
-}
-public struct imaxdiv_t {
-    public long quot;
-    public long rem;
-}
-
-public type signal_handler = (int) => void;
 }
 #else {
     #error "cstd.defs: no arm for this target"
 }
+

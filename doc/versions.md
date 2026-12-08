@@ -5456,3 +5456,22 @@ Split the driver sources. No behavior change.
   `driver_internal.hpp`.
 - `main.cpp` drops from 1.2k to 771 lines; every driver `.cpp` is under 1000.
 - Verified with 323/323 CTest.
+
+#### build 755 — 2026-12-09
+
+Deduplicate the platform arms in `libs/cstd`. No API or behavior change.
+
+- `merge.py` now splits each platform arm into whole top-level elements
+  (declarations, structs, methods) and emits elements identical on all
+  platforms once, in the base arm's order. Only genuinely platform-specific
+  elements stay in one `#if` group; multi-line constructs are never split.
+  Declarations are order-independent in Mulan, so the shared prefix is safe.
+- The merge re-evaluates every platform's text from the merged unit and
+  refuses to write a unit whose elements do not round-trip (multiset equality,
+  since only order may change); `--rewrite-libs` is idempotent.
+  `merge_into_libs.py` rebuilds whole units with the macOS arm instead of
+  inserting one block.
+- `libs/cstd` shrinks from 2024 to 1119 lines (17 units); e.g.
+  `string.mu`/`ctype.mu` have no arms at all, while `math.mu` keeps only
+  `lrint`/`lround`/`scalbln` in arms (C `long` spelling).
+- Every unit type-checks for all three targets; Windows CTest 323/323 passes.
