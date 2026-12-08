@@ -411,7 +411,10 @@ class Generator {
       }
       for (MirLocalId param : function.params) {
         const TypeId param_type = function.locals[param.value()].type;
-        if (c_aggregate(param_type) == CAggregate::ByRef) {
+        if (c_aggregate(param_type) == CAggregate::ByRef &&
+            target_.arch == Arch::X86_64) {
+          // AAPCS64 passes a memory-class composite as a plain pointer to a caller
+          // copy; clang does not use byval there. SysV x86_64/Windows x64 do.
           llvm_function->addParamAttr(
               index, llvm::Attribute::getWithByValType(context_, type(param_type)));
         }
@@ -3123,7 +3126,8 @@ class Generator {
       ++index;
     }
     for (TypeId arg_type : arg_types) {
-      if (c_aggregate(arg_type) == CAggregate::ByRef) {
+      if (c_aggregate(arg_type) == CAggregate::ByRef &&
+          target_.arch == Arch::X86_64) {
         call->addParamAttr(
             index, llvm::Attribute::getWithByValType(context_, type(arg_type)));
       }
