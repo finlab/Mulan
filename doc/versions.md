@@ -5153,3 +5153,17 @@ Extend `-g` DWARF with composite types and per-variable declaration lines.
 - Tests: a codegen composite-metadata test, updated IR/dumper checks for structure members,
   and per-local declaration lines. 571/571 unit, 722/722 regression, 320/320 CTest.
 - No generated-code change; only `-g` debug metadata changes.
+
+#### build 734 — 2026-12-08
+
+Finish the DWARF handle/composite pass for `-g`.
+
+- Delegate values emit a two-pointer struct (`code`/`env`); dynamic interface values emit
+  `data`/`itable`/`tag`; `const` types emit `DW_TAG_const_type` wrappers instead of being
+  unwrapped.
+- Dynamic arrays and function pointers remain pointer-to-unspecified (their descriptors are
+  runtime-private); variants and static interfaces remain opaque. Lexical block scopes are
+  still function-level.
+- Tests: a codegen handle-DIE test (delegate + dynamic interface) and a const-wrapper check.
+  572/572 unit, 722/722 regression, 320/320 CTest.
+- No generated-code change; only `-g` debug metadata changes.

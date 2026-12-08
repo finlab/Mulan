@@ -133,7 +133,7 @@ MU_TEST(codegen, emits_debug_composite_types) {
   Emitted emitted(
       "enum Color { Red, Green }\n"
       "struct Holder { Color c; int[3] values; }\n"
-      "int main() { Holder h = {}; return 0; }\n",
+      "int main() { const int fixed = 3; Holder h = {}; return fixed - 3; }\n",
       muc::host_target(), {}, muc::OptLevel::O0, /*debug_info=*/true);
   CHECK(!emitted.diag.has_errors());
   CHECK(emitted.result.ok);
@@ -147,6 +147,28 @@ MU_TEST(codegen, emits_debug_composite_types) {
   CHECK(ir.find("!DIEnumerator(name: \"Red\"") != std::string::npos);
   CHECK(ir.find("!DIDerivedType(tag: DW_TAG_member, name: \"c\"") != std::string::npos);
   CHECK(ir.find("!DIDerivedType(tag: DW_TAG_member, name: \"values\"") != std::string::npos);
+  CHECK(ir.find("!DIDerivedType(tag: DW_TAG_const_type") != std::string::npos);
+}
+
+MU_TEST(codegen, emits_debug_handle_structs) {
+  Emitted emitted(
+      "interface I { int f(); }\n"
+      "type Get = delegate () => int;\n"
+      "int consume(dynamic I value, Get callback) { return 0; }\n"
+      "int main() { return 0; }\n",
+      muc::host_target(), {}, muc::OptLevel::O0, /*debug_info=*/true);
+  CHECK(!emitted.diag.has_errors());
+  CHECK(emitted.result.ok);
+  if (!emitted.result.ok) return;
+  const std::string& ir = emitted.result.ir;
+  CHECK(ir.find("!DICompositeType(tag: DW_TAG_structure_type, name: \"delegate\"") !=
+        std::string::npos);
+  CHECK(ir.find("!DIDerivedType(tag: DW_TAG_member, name: \"code\"") != std::string::npos);
+  CHECK(ir.find("!DIDerivedType(tag: DW_TAG_member, name: \"env\"") != std::string::npos);
+  CHECK(ir.find("name: \"dynamic I\"") != std::string::npos);
+  CHECK(ir.find("!DIDerivedType(tag: DW_TAG_member, name: \"data\"") != std::string::npos);
+  CHECK(ir.find("!DIDerivedType(tag: DW_TAG_member, name: \"itable\"") != std::string::npos);
+  CHECK(ir.find("!DIDerivedType(tag: DW_TAG_member, name: \"tag\"") != std::string::npos);
 }
 
 MU_TEST(codegen, omits_debug_info_when_disabled) {

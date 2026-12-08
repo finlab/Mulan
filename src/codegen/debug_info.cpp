@@ -23,9 +23,16 @@ namespace muc {
 
 llvm::DIType* DebugInfoBuilder::di_type(TypeId id) {
   if (!types_.valid(id)) return nullptr;
-  id = types_.unqualified(id);
   if (const auto found = cache_.find(id.value()); found != cache_.end()) {
     return found->second;
+  }
+  if (types_.is_const(id)) {
+    llvm::DIType* base = di_type(types_.unqualified(id));
+    if (base == nullptr) return nullptr;
+    llvm::DIType* qualified =
+        builder_.createQualifiedType(llvm::dwarf::DW_TAG_const_type, base);
+    cache_[id.value()] = qualified;
+    return qualified;
   }
   const TypeInfo& info = types_.info(id);
   const std::string_view raw_name = types_.name(id);
@@ -91,13 +98,18 @@ llvm::DIType* DebugInfoBuilder::di_type(TypeId id) {
       break;
     }
     case TypeKind::DynamicArray:
-    case TypeKind::FunctionPointer:
-    case TypeKind::DynamicInterface: {
+    case TypeKind::FunctionPointer: {
       llvm::DIType* opaque = builder_.createUnspecifiedType(name);
       result = builder_.createPointerType(opaque, info.bits,
                                           static_cast<std::uint32_t>(info.align * 8));
       break;
     }
+    case TypeKind::Delegate:
+      result = di_handle_struct(id, name, info, {"code", "env"});
+      break;
+    case TypeKind::DynamicInterface:
+      result = di_handle_struct(id, name, info, {"data", "itable", "tag"});
+      break;
     case TypeKind::Struct: result = di_aggregate(id, name, info, /*is_union=*/false); break;
     case TypeKind::Union: result = di_aggregate(id, name, info, /*is_union=*/true); break;
     case TypeKind::Array: {
@@ -125,7 +137,6 @@ llvm::DIType* DebugInfoBuilder::di_type(TypeId id) {
     }
     case TypeKind::Variant:
     case TypeKind::Interface:
-    case TypeKind::Delegate:
       result = builder_.createUnspecifiedType(name);
       break;
   }
@@ -202,6 +213,34 @@ llvm::DIType* DebugInfoBuilder::di_class_object(TypeId id, llvm::StringRef name,
   building_.erase(id.value());
   objects_[id.value()] = object;
   return object;
+}
+
+llvm::DIType* DebugInfoBuilder::di_handle_struct(
+    TypeId id, llvm::StringRef name, const TypeInfo& info,
+    std::initializer_list<llvm::StringRef> members) {
+  if (file_ == nullptr || scope_ == nullptr || members.size() == 0) {
+    return builder_.createUnspecifiedType(name);
+  }
+  const std::uint64_t pointer_bits =
+      info.bits / static_cast<std::uint64_t>(members.size());
+  const std::uint32_t pointer_align =
+      static_cast<std::uint32_t>((info.align == 0 ? 1 : info.align) * 8);
+  std::vector<llvm::Metadata*> elements;
+  elements.reserve(members.size());
+  std::size_t index = 0;
+  for (const llvm::StringRef member : members) {
+    llvm::DIType* pointer =
+        builder_.createPointerType(nullptr, pointer_bits, pointer_align);
+    elements.push_back(builder_.createMemberType(
+        scope_, member, file_, 0, pointer_bits, pointer_align,
+        static_cast<std::uint64_t>(index) * pointer_bits, llvm::DINode::FlagZero, pointer));
+    ++index;
+  }
+  llvm::DIType* result = builder_.createStructType(
+      scope_, name, file_, 0, info.bits, pointer_align, llvm::DINode::FlagZero, nullptr,
+      builder_.getOrCreateArray(elements), 0, nullptr, name);
+  cache_[id.value()] = result;
+  return result;
 }
 
 llvm::DISubroutineType* DebugInfoBuilder::signature(const mir::MirFunction& function) {

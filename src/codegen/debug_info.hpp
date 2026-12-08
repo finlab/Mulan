@@ -9,6 +9,7 @@
 #pragma once
 
 #include <cstdint>
+#include <initializer_list>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -66,6 +67,9 @@ class DebugInfoBuilder {
                                            const TypeInfo& info, bool is_union);
   [[nodiscard]] llvm::DIType* di_class_object(TypeId id, llvm::StringRef name,
                                               const TypeInfo& info);
+  [[nodiscard]] llvm::DIType* di_handle_struct(TypeId id, llvm::StringRef name,
+                                               const TypeInfo& info,
+                                               std::initializer_list<llvm::StringRef> members);
   [[nodiscard]] llvm::DIType* forward_decl(TypeId id, llvm::StringRef name, bool is_union);
 
   const TypeTable& types_;
