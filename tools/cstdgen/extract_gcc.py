@@ -75,6 +75,9 @@ def split_parameters(text: str) -> list[str]:
 def strip_qualifiers(text: str) -> str:
     text = text.replace("__restrict__", " ").replace("__restrict", " ")
     text = text.replace("restrict", " ")
+    # Apple nullability qualifiers appear in clang qualType spellings.
+    for qualifier in ("_Nonnull", "_Nullable", "_Null_unspecified", "__nonnull", "__nullable"):
+        text = text.replace(qualifier, " ")
     text = re.sub(r"\b(const|volatile)\b", " ", text)
     text = re.sub(r"\b(struct|union|enum)\s+", "", text)
     text = re.sub(r"\s+", " ", text)
