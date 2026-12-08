@@ -221,7 +221,11 @@ class Generator {
     passes.run(*module_);
     output.close();
     if (output.has_error()) {
-      return fail("failed while writing object file '" + path.string() + "'");
+      // raw_fd_ostream's destructor calls reportFatalUsageError when the error flag is
+      // still set; clear it so the driver can report the failure as a normal diagnostic.
+      const std::string message = output.error().message();
+      output.clear_error();
+      return fail("failed while writing object file '" + path.string() + "': " + message);
     }
     return true;
   }
