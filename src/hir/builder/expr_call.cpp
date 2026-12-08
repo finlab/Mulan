@@ -1,0 +1,986 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Zhang Guolong
+
+// owns:      call lowering: name resolution, construction, and method calls through fields
+// not:       identifier calls (expr_call_name.cpp) and non-call expressions
+// pass:      sema → hir
+// concept:   call expressions
+
+#include "hir/hir_builder.hpp"
+#include "hir/builder/detail.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <functional>
+#include <limits>
+#include <numeric>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <unordered_set>
+#include <utility>
+
+#include "base/integer_ops.hpp"
+#include "base/parse.hpp"
+#include "base/string_interner.hpp"
+#include "hir/hir_references.hpp"
+#include "load/unit_loader.hpp"
+
+namespace muc {
+
+using namespace hir_detail;
+
+HirExprId HirBuilder::build_call_expression(const ast::CallExpr& call, const ast::Expr& expr, TypeId expected, bool want_ref_pointer) {
+  const auto finish = [&](HirExprId id) { return coerce(id, expected, expr.span); };
+  const auto add = [&](TypeId type, hir::HirExprData data) {
+    return unit_.add_expr(type, expr.span, std::move(data));
+  };
+  {
+      if (builtin_call_kind(call).has_value()) {
+        error(expr.span, DiagId::AssertAsValue,
+              "'assert'/'debug_assert' cannot be used as a value");
+        return make_error(expr.span);
+      }
+      if (auto define = build_define_call(call); define.has_value()) return finish(*define);
+      bool uses_named_args = false;
+      for (InternedString name : call.arg_names) {
+        uses_named_args = uses_named_args || name.valid();
+      }
+      if (uses_named_args) {
+        bool construction = false;
+        if (call.callee->kind == ast::NodeKind::Identifier) {
+          const auto& callee = static_cast<const ast::IdentifierExpr&>(*call.callee);
+          if (const auto type = peek_type(interner_.view(callee.name));
+              type.has_value() &&
+              (types_.is_struct(*type) || types_.is_class(*type))) {
+            construction = true;
+          }
+        }
+        if (!construction) {
+          error(expr.span, DiagId::SemaArgumentCount,
+                "named arguments are only allowed in struct/class construction");
+        }
+      }
+      if (call.callee != nullptr &&
+          call.callee->kind != ast::NodeKind::Identifier &&
+          call.callee->kind != ast::NodeKind::Field) {
+        const HirExprId callee_value = build_expr(*call.callee, TypeId{});
+        const TypeId callee_type = unit_.expr(callee_value).type;
+        if (!types_.is_function_pointer(callee_type) &&
+            !types_.is_delegate(callee_type)) {
+          error(expr.span, DiagId::SemaUnsupported,
+                "only direct function calls are implemented yet");
+          return make_error(expr.span);
+        }
+        const TypeInfo& signature = types_.info(callee_type);
+        if (signature.is_unsafe && unsafe_depth_ == 0) {
+          error(expr.span, DiagId::SemaUnsafeRequired,
+                "calling an unsafe function value requires an 'unsafe' block");
+        }
+        if (call.args.size() != signature.fields.size()) {
+          error(expr.span, DiagId::SemaArgumentCount,
+                "function value expects " +
+                    std::to_string(signature.fields.size()) + " argument(s), got " +
+                    std::to_string(call.args.size()));
+        }
+        std::vector<HirExprId> args;
+        for (std::size_t i = 0; i < call.args.size(); ++i) {
+          const TypeId expected = i < signature.fields.size()
+                                      ? signature.fields[i].type
+                                      : types_.error_type();
+          args.push_back(build_expr(*call.args[i], expected));
+        }
+        note_unknown_call_arguments(args, expr.span);
+        return finish(add(signature.element,
+                          hir::HirIndirectCall{callee_value, std::move(args)}));
+      }
+  if (call.callee->kind == ast::NodeKind::Field) {
+    return build_field_call_expression(call, expr, expected, want_ref_pointer);
+  }
+      if (call.callee->kind != ast::NodeKind::Identifier) {
+        error(expr.span, DiagId::SemaUnsupported, "only direct function calls are implemented yet");
+        return make_error(expr.span);
+      }
+  return build_identifier_call_expression(call, expr, expected, want_ref_pointer);
+  }
+}
+
+HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, const ast::Expr& expr, TypeId expected, bool want_ref_pointer) {
+  const auto finish = [&](HirExprId id) { return coerce(id, expected, expr.span); };
+  const auto add = [&](TypeId type, hir::HirExprData data) {
+    return unit_.add_expr(type, expr.span, std::move(data));
+  };
+  {
+      if (call.callee != nullptr && call.callee->kind == ast::NodeKind::Field) {
+        std::vector<std::string> segments;
+        const ast::Expr* cursor = call.callee;
+        bool flat = true;
+        while (cursor != nullptr && cursor->kind == ast::NodeKind::Field) {
+          const auto& field = static_cast<const ast::FieldExpr&>(*cursor);
+          if (field.arrow) {
+            flat = false;
+            break;
+          }
+          segments.insert(segments.begin(), std::string(interner_.view(field.field)));
+          cursor = field.base;
+        }
+        if (flat && cursor != nullptr && cursor->kind == ast::NodeKind::Identifier) {
+          segments.insert(segments.begin(),
+                          std::string(interner_.view(
+                              static_cast<const ast::IdentifierExpr&>(*cursor).name)));
+        } else {
+          flat = false;
+        }
+        if (flat && segments.size() >= 2) {
+          // A local variable shadows a same-named unit in member access.
+          bool shadowed_by_local = false;
+          if (cursor != nullptr && cursor->kind == ast::NodeKind::Identifier) {
+            shadowed_by_local =
+                find_local(static_cast<const ast::IdentifierExpr&>(*cursor).name)
+                    .has_value();
+          }
+          std::string prefix;
+          for (std::size_t i = 0; i + 1 < segments.size(); ++i) {
+            if (!prefix.empty()) prefix += ".";
+            prefix += segments[i];
+          }
+          if (!shadowed_by_local && unit_by_name_.contains(prefix)) {
+            const auto unit_index = unit_by_name_.find(prefix);
+            if (!unit_imported(unit_index->second)) {
+              error(expr.span, DiagId::SemaUnknownName,
+                    "unit '" + prefix + "' is not imported; add 'use " + prefix + ";'");
+              return make_error(expr.span);
+            }
+            const InternedString callee_name = interner_.intern(segments.back());
+            const auto callee = find_qualified_function(prefix, callee_name);
+            if (!callee.has_value()) {
+              std::vector<const GenericFuncDecl*> qualified_generics;
+              for (const GenericFuncDecl* candidate :
+                   find_generic_functions(std::string(interner_.view(callee_name)))) {
+                if (candidate->unit != unit_index->second) continue;
+                if (candidate->visibility == ast::Visibility::Private) continue;
+                if (candidate->visibility == ast::Visibility::Internal &&
+                    unit_library(prefix) !=
+                        unit_library(programs_[current_unit_]->unit_name)) {
+                  continue;
+                }
+                qualified_generics.push_back(candidate);
+              }
+              if (!qualified_generics.empty()) {
+                if (const auto* generic =
+                        pick_generic_function(qualified_generics, call)) {
+                  std::vector<TypeId> explicit_types;
+                  if (!call.type_args.empty()) {
+                    for (const ast::TypeExpr* argument : call.type_args) {
+                      explicit_types.push_back(argument != nullptr
+                                                   ? lower_type(*argument)
+                                                   : types_.error_type());
+                    }
+                  }
+                  std::vector<HirExprId> args;
+                  if (auto instance = resolve_generic_call(
+                          *generic, callee_name, call, expr.span, args,
+                          call.type_args.empty() ? nullptr : &explicit_types, expected)) {
+                    const TypeId result = unit_.function(*instance).return_type;
+                    note_call_arguments(*instance, 0, args, expr.span);
+                    HirExprId call_expr =
+                        add(result, hir::HirCall{*instance, std::move(args)});
+                    if (unit_.function(*instance).returns_ref) {
+                      call_expr = read_ref_result(call_expr, expr.span);
+                    }
+                    return finish(call_expr);
+                  }
+                  return make_error(expr.span);
+                }
+              }
+            }
+            if (!callee.has_value()) {
+              // Qualified struct construction `a.b.T(...)`.
+              const auto type_found = type_symbols_.find(callee_name);
+              if (unit_index != unit_by_name_.end() && type_found != type_symbols_.end()) {
+                for (const TypeSymbol& symbol : type_found->second) {
+                  if (symbol.unit != unit_index->second) continue;
+                  if (symbol.visibility == ast::Visibility::Private) continue;
+                  if (symbol.visibility == ast::Visibility::Internal &&
+                      unit_library(prefix) !=
+                          unit_library(programs_[current_unit_]->unit_name)) {
+                    continue;
+                  }
+                  if (!types_.is_struct(symbol.type)) continue;
+                  const TypeInfo& info = types_.info(symbol.type);
+                  if (call.args.size() > info.fields.size()) {
+                    error(expr.span, DiagId::SemaArgumentCount,
+                          "'" + std::string(info.name) + "' expects " +
+                              std::to_string(info.fields.size()) + " value(s), got " +
+                              std::to_string(call.args.size()));
+                  }
+                  std::vector<HirExprId> values;
+                  for (std::size_t i = 0; i < info.fields.size(); ++i) {
+                    if (info.fields[i].is_private &&
+                        current_method_owner_ != symbol.type) {
+                      error(expr.span, DiagId::SemaPrivateAccess,
+                            "field '" + info.fields[i].name + "' of '" + info.name +
+                                "' is private");
+                    }
+                    const TypeId field_type = info.fields[i].type;
+                    if (i < call.args.size()) {
+                      values.push_back(build_expr(*call.args[i], field_type));
+                    } else {
+                      values.push_back(default_field_value(field_type, expr.span));
+                    }
+                  }
+                  return finish(
+                      add(symbol.type, hir::HirStructLiteral{std::move(values)}));
+                }
+              }
+              error(expr.span, DiagId::SemaUnknownName,
+                    "unit '" + prefix + "' has no visible function or struct '" +
+                        segments.back() + "'");
+              return make_error(expr.span);
+            }
+            const hir::HirFunction& function = unit_.function(*callee);
+            if (function.is_extern && unsafe_depth_ == 0) {
+              error(expr.span, DiagId::SemaUnsafeRequired,
+                    "calling an extern function requires an 'unsafe' block");
+            }
+            if ((!function.is_variadic && call.args.size() > function.params.size()) ||
+                (function.is_variadic && call.args.size() < function.params.size())) {
+              error(expr.span, DiagId::SemaArgumentCount,
+                    "function '" + segments.back() + "' expects " +
+                        std::to_string(function.params.size()) + " argument(s), got " +
+                        std::to_string(call.args.size()));
+            }
+            std::vector<TypeId> param_types;
+            std::vector<hir::ParamMode> param_modes;
+            for (LocalId param : function.params) {
+              param_types.push_back(function.locals[param.value()].type);
+              param_modes.push_back(function.locals[param.value()].mode);
+            }
+            std::vector<HirExprId> args;
+            for (std::size_t i = 0; i < call.args.size(); ++i) {
+              const TypeId expected_arg =
+                  i < param_types.size() ? param_types[i] : types_.error_type();
+              const hir::ParamMode mode =
+                  i < param_modes.size() ? param_modes[i] : hir::ParamMode::Value;
+              const hir::HirLocal parameter{InternedString{}, expected_arg, true, false,
+                                            expr.span, false, mode};
+              args.push_back(materialize_copy(
+                  build_argument(*call.args[i], parameter, expr.span), expr.span));
+            }
+            const TypeId call_result = function.return_type;
+            const bool call_returns_ref = function.returns_ref;
+            if (!function.is_variadic) fill_default_arguments(*callee, args, expr.span);
+            note_call_arguments(*callee, 0, args, expr.span);
+            HirExprId call_expr =
+                add(call_result, hir::HirCall{*callee, std::move(args)});
+            if (call_returns_ref) call_expr = read_ref_result(call_expr, expr.span);
+            return finish(call_expr);
+          }
+        }
+      }
+  }
+  {
+      if (call.callee->kind == ast::NodeKind::Field) {
+        const auto& member = static_cast<const ast::FieldExpr&>(*call.callee);
+        // `V.Alt(args...)` constructs a variant alternative.
+        if (!member.arrow &&
+            (member.base->kind == ast::NodeKind::Identifier ||
+             member.base->kind == ast::NodeKind::TypeName)) {
+          if (const auto variant_type = variant_type_of_base(*member.base);
+              variant_type.has_value()) {
+            const TypeInfo& info = types_.info(*variant_type);
+            std::optional<std::uint32_t> alternative;
+            for (std::size_t i = 0; i < info.alternatives.size(); ++i) {
+              if (info.alternatives[i].name == interner_.view(member.field)) {
+                alternative = static_cast<std::uint32_t>(i);
+                break;
+              }
+            }
+            if (!alternative) {
+              error(expr.span, DiagId::SemaUnknownName,
+                    "variant '" + std::string(info.name) + "' has no alternative '" +
+                        std::string(interner_.view(member.field)) + "'");
+              return make_error(expr.span);
+            }
+            const VariantAlt& alt = info.alternatives[*alternative];
+            if (call.args.size() != alt.payload.size()) {
+              error(expr.span, DiagId::SemaArgumentCount,
+                    "alternative '" + alt.name + "' expects " +
+                        std::to_string(alt.payload.size()) + " value(s), got " +
+                        std::to_string(call.args.size()));
+            }
+            std::vector<HirExprId> args;
+            for (std::size_t i = 0; i < call.args.size(); ++i) {
+              const TypeId expected_arg =
+                  i < alt.payload.size() ? alt.payload[i] : types_.error_type();
+              args.push_back(build_expr(*call.args[i], expected_arg));
+            }
+            return finish(add(*variant_type,
+                              hir::HirVariantConstruct{*alternative, std::move(args)}));
+          }
+        }
+        bool via_pointer = member.arrow;
+        if (!via_pointer) {
+          if (const auto owner = static_call_owner(*member.base); owner.has_value()) {
+            if (types_.is_interface(*owner)) {
+              const std::vector<InterfaceSig>* signatures = interface_signatures(*owner);
+              const InterfaceSig* signature = nullptr;
+              if (signatures != nullptr) {
+                for (const InterfaceSig& candidate : *signatures) {
+                  if (candidate.is_static && !candidate.is_operator &&
+                      candidate.name == member.field) {
+                    signature = &candidate;
+                    break;
+                  }
+                }
+              }
+              if (signature == nullptr || signature->declaration == nullptr ||
+                  signature->declaration->body == nullptr) {
+                error(expr.span, DiagId::SemaUnknownName,
+                      "interface '" + std::string(types_.name(*owner)) +
+                          "' has no static default method '" +
+                          std::string(interner_.view(member.field)) + "'");
+                return make_error(expr.span);
+              }
+              if (!signature->type_params.empty()) {
+                const ast::FuncDecl* synthetic =
+                    synthetic_interface_func(*signature->declaration);
+                std::uint32_t interface_unit = current_unit_;
+                if (const auto found =
+                        interface_instance_decls_.find(owner->value());
+                    found != interface_instance_decls_.end()) {
+                  interface_unit = found->second.second;
+                } else if (const auto found =
+                               interface_decls_.find(std::string(types_.name(*owner)));
+                           found != interface_decls_.end()) {
+                  interface_unit = found->second.second;
+                }
+                std::vector<std::pair<InternedString, TypeId>> bindings;
+                if (const auto found =
+                        interface_instance_bindings_.find(owner->value());
+                    found != interface_instance_bindings_.end()) {
+                  bindings = found->second;
+                }
+                std::vector<TypeId> explicit_types;
+                explicit_types.reserve(call.type_args.size());
+                for (const ast::TypeExpr* argument : call.type_args) {
+                  explicit_types.push_back(argument != nullptr ? lower_type(*argument)
+                                                               : types_.error_type());
+                }
+                std::vector<HirExprId> args;
+                const auto instance = resolve_generic_method(
+                    *owner,
+                    GenericMethodDecl{synthetic, interface_unit, *owner, false, bindings},
+                    member, hir::HirPlace{}, false, call, expr.span, args,
+                    call.type_args.empty() ? nullptr : &explicit_types, true);
+                if (!instance.has_value()) return make_error(expr.span);
+                const hir::HirFunction& function = unit_.function(*instance);
+                if (function.is_unsafe && unsafe_depth_ == 0) {
+                  error(expr.span, DiagId::SemaUnsafeRequired,
+                        "calling unsafe static method '" +
+                            std::string(interner_.view(member.field)) +
+                            "' requires an 'unsafe' block");
+                }
+                note_call_arguments(*instance, 0, args, expr.span);
+                HirExprId call_expr = add(function.return_type,
+                                          hir::HirCall{*instance, std::move(args)});
+                if (function.returns_ref && !want_ref_pointer) {
+                  call_expr = read_ref_result(call_expr, expr.span);
+                }
+                return finish(call_expr);
+              }
+              if (!call.type_args.empty() || !call.value_args.empty()) {
+                error(expr.span, DiagId::SemaUnsupported,
+                      "generic static interface defaults are not implemented yet");
+                return make_error(expr.span);
+              }
+              const auto instance =
+                  synthesize_static_interface_default(*owner, *signature);
+              if (!instance.has_value()) return make_error(expr.span);
+              const hir::HirFunction& function = unit_.function(*instance);
+              std::vector<TypeId> param_types;
+              std::vector<hir::ParamMode> param_modes;
+              for (LocalId param : function.params) {
+                param_types.push_back(function.locals[param.value()].type);
+                param_modes.push_back(function.locals[param.value()].mode);
+              }
+              std::vector<HirExprId> args;
+              for (std::size_t i = 0; i < call.args.size(); ++i) {
+                const TypeId expected_arg =
+                    i < param_types.size() ? param_types[i] : types_.error_type();
+                const hir::ParamMode mode =
+                    i < param_modes.size() ? param_modes[i] : hir::ParamMode::Value;
+                const hir::HirLocal parameter{InternedString{}, expected_arg, true,
+                                              false, expr.span, false, mode};
+                args.push_back(materialize_copy(
+                    build_argument(*call.args[i], parameter, expr.span), expr.span));
+              }
+              note_call_arguments(*instance, 0, args, expr.span);
+              HirExprId call_expr = add(function.return_type,
+                                        hir::HirCall{*instance, std::move(args)});
+              if (function.returns_ref && !want_ref_pointer) {
+                call_expr = read_ref_result(call_expr, expr.span);
+              }
+              return finish(call_expr);
+            }
+            const std::uint64_t key = method_key(*owner, member.field);
+            const auto static_id = find_static_method(*owner, member.field);
+            if (!static_id.has_value()) {
+              if (const auto generic = generic_methods_.find(key);
+                  generic != generic_methods_.end()) {
+                std::vector<TypeId> explicit_types;
+                explicit_types.reserve(call.type_args.size());
+                for (const ast::TypeExpr* argument : call.type_args) {
+                  explicit_types.push_back(argument != nullptr ? lower_type(*argument)
+                                                               : types_.error_type());
+                }
+                std::vector<HirExprId> args;
+                const auto instance = resolve_generic_method(
+                    *owner, generic->second, member, hir::HirPlace{}, false, call,
+                    expr.span, args,
+                    call.type_args.empty() ? nullptr : &explicit_types, true);
+                if (!instance.has_value()) return make_error(expr.span);
+                const hir::HirFunction& function = unit_.function(*instance);
+                if (function.is_unsafe && unsafe_depth_ == 0) {
+                  error(expr.span, DiagId::SemaUnsafeRequired,
+                        "calling unsafe static method '" +
+                            std::string(interner_.view(member.field)) +
+                            "' requires an 'unsafe' block");
+                }
+                note_call_arguments(*instance, 0, args, expr.span);
+                HirExprId call_expr = add(function.return_type,
+                                          hir::HirCall{*instance, std::move(args)});
+                if (function.returns_ref && !want_ref_pointer) {
+                  call_expr = read_ref_result(call_expr, expr.span);
+                }
+                return finish(call_expr);
+              }
+              const InterfaceSig* generic_default = nullptr;
+              TypeId generic_default_interface;
+              if (const auto conformed = class_interfaces_.find(owner->value());
+                  conformed != class_interfaces_.end()) {
+                for (TypeId interface_type : conformed->second) {
+                  const std::vector<InterfaceSig>* signatures =
+                      interface_signatures(interface_type);
+                  if (signatures == nullptr) continue;
+                  for (const InterfaceSig& signature : *signatures) {
+                    if (!signature.is_static || signature.is_operator ||
+                        signature.name != member.field ||
+                        signature.type_params.empty() ||
+                        signature.declaration == nullptr ||
+                        signature.declaration->body == nullptr) {
+                      continue;
+                    }
+                    if (generic_default == nullptr) {
+                      generic_default = &signature;
+                      generic_default_interface = interface_type;
+                      continue;
+                    }
+                    if (generic_default->declaration == signature.declaration) continue;
+                    std::vector<TypeId> candidate_supers;
+                    collect_supers(interface_type, candidate_supers);
+                    if (std::find(candidate_supers.begin(), candidate_supers.end(),
+                                  generic_default_interface) !=
+                        candidate_supers.end()) {
+                      generic_default = &signature;
+                      generic_default_interface = interface_type;
+                      continue;
+                    }
+                    std::vector<TypeId> chosen_supers;
+                    collect_supers(generic_default_interface, chosen_supers);
+                    if (std::find(chosen_supers.begin(), chosen_supers.end(),
+                                  interface_type) != chosen_supers.end()) {
+                      continue;
+                    }
+                    error(expr.span, DiagId::SemaDuplicateName,
+                          "ambiguous generic static interface default '" +
+                              std::string(interner_.view(member.field)) + "' for '" +
+                              std::string(types_.name(*owner)) + "'");
+                    return make_error(expr.span);
+                  }
+                }
+              }
+              if (generic_default != nullptr) {
+                const ast::FuncDecl* synthetic =
+                    synthetic_interface_func(*generic_default->declaration);
+                std::uint32_t interface_unit = current_unit_;
+                if (const auto found =
+                        interface_instance_decls_.find(generic_default_interface.value());
+                    found != interface_instance_decls_.end()) {
+                  interface_unit = found->second.second;
+                } else if (const auto found = interface_decls_.find(
+                               std::string(types_.name(generic_default_interface)));
+                           found != interface_decls_.end()) {
+                  interface_unit = found->second.second;
+                }
+                std::vector<std::pair<InternedString, TypeId>> bindings;
+                if (const auto found =
+                        interface_instance_bindings_.find(generic_default_interface.value());
+                    found != interface_instance_bindings_.end()) {
+                  bindings = found->second;
+                }
+                std::vector<TypeId> explicit_types;
+                explicit_types.reserve(call.type_args.size());
+                for (const ast::TypeExpr* argument : call.type_args) {
+                  explicit_types.push_back(argument != nullptr ? lower_type(*argument)
+                                                               : types_.error_type());
+                }
+                std::vector<HirExprId> args;
+                const auto instance = resolve_generic_method(
+                    *owner,
+                    GenericMethodDecl{synthetic, interface_unit, *owner, false, bindings},
+                    member, hir::HirPlace{}, false, call, expr.span, args,
+                    call.type_args.empty() ? nullptr : &explicit_types, true);
+                if (!instance.has_value()) return make_error(expr.span);
+                const hir::HirFunction& function = unit_.function(*instance);
+                note_call_arguments(*instance, 0, args, expr.span);
+                HirExprId call_expr = add(function.return_type,
+                                          hir::HirCall{*instance, std::move(args)});
+                if (function.returns_ref && !want_ref_pointer) {
+                  call_expr = read_ref_result(call_expr, expr.span);
+                }
+                return finish(call_expr);
+              }
+              error(expr.span, DiagId::SemaUnknownName,
+                    "type '" + std::string(types_.name(*owner)) +
+                        "' has no static method '" +
+                        std::string(interner_.view(member.field)) + "'");
+              return make_error(expr.span);
+            }
+            if (!call.type_args.empty() || !call.value_args.empty()) {
+              error(expr.span, DiagId::SemaTypeMismatch,
+                    "static method '" + std::string(interner_.view(member.field)) +
+                        "' is not generic");
+            }
+            const hir::HirFunction& function = unit_.function(*static_id);
+            if (function.is_unsafe && unsafe_depth_ == 0) {
+              error(expr.span, DiagId::SemaUnsafeRequired,
+                    "calling unsafe static method '" +
+                        std::string(interner_.view(member.field)) +
+                        "' requires an 'unsafe' block");
+            }
+            if (static_method_private_.contains(key) && static_method_private_.at(key) &&
+                current_method_owner_ != *owner) {
+              error(expr.span, DiagId::SemaPrivateAccess,
+                    "static method '" + std::string(interner_.view(member.field)) +
+                        "' of '" + std::string(types_.name(*owner)) + "' is private");
+            }
+            if (call.args.size() > function.params.size()) {
+              error(expr.span, DiagId::SemaArgumentCount,
+                    "static method '" + std::string(interner_.view(member.field)) +
+                        "' expects " + std::to_string(function.params.size()) +
+                        " argument(s), got " + std::to_string(call.args.size()));
+            }
+            std::vector<TypeId> param_types;
+            std::vector<hir::ParamMode> param_modes;
+            for (LocalId param : function.params) {
+              param_types.push_back(function.locals[param.value()].type);
+              param_modes.push_back(function.locals[param.value()].mode);
+            }
+            const TypeId result_type = function.return_type;
+            const bool result_returns_ref = function.returns_ref;
+            std::vector<HirExprId> args;
+            args.reserve(call.args.size());
+            for (std::size_t i = 0; i < call.args.size(); ++i) {
+              const TypeId expected_arg =
+                  i < param_types.size() ? param_types[i] : types_.error_type();
+              const hir::ParamMode mode =
+                  i < param_modes.size() ? param_modes[i] : hir::ParamMode::Value;
+              const hir::HirLocal parameter{InternedString{}, expected_arg, true, false,
+                                            expr.span, false, mode};
+              args.push_back(materialize_copy(
+                  build_argument(*call.args[i], parameter, expr.span), expr.span));
+            }
+            fill_default_arguments(*static_id, args, expr.span);
+            note_call_arguments(*static_id, 0, args, expr.span);
+            HirExprId call_expr = add(result_type, hir::HirCall{*static_id, std::move(args)});
+            if (result_returns_ref && !want_ref_pointer) {
+              call_expr = read_ref_result(call_expr, expr.span);
+            }
+            return finish(call_expr);
+          }
+        }
+        // A value-array `.length()` is a compile-time constant. Resolve it from the type
+        // guess so the receiver's index expressions are not built and then discarded.
+        const auto length_receiver = guess_expr_type(*member.base);
+        if (!via_pointer && member.field == interner_.intern("length") &&
+            length_receiver.has_value() &&
+            types_.kind(*length_receiver) == TypeKind::Array) {
+          if (!call.args.empty()) {
+            error(expr.span, DiagId::SemaArgumentCount, "'length()' takes no arguments");
+          }
+          return finish(add(types_.isize_type(),
+                            hir::HirIntLiteral{types_.info(*length_receiver).length}));
+        }
+        std::optional<hir::HirPlace> receiver;
+        TypeId receiver_type = types_.error_type();
+        if (via_pointer) {
+          hir::HirPlace pointer_place;
+          TypeId pointer_type = types_.error_type();
+          if (member.base->kind == ast::NodeKind::This) {
+            if (!current_this_.valid()) {
+              error(expr.span, DiagId::SemaUnsupported,
+              current_method_is_static_ ? "'this' is not available in a static method"
+                                        : "'this' is only valid in methods");
+              return make_error(expr.span);
+            }
+            pointer_place = hir::HirPlace{current_this_, {}};
+            pointer_type = current_->locals[current_this_.value()].type;
+          } else {
+            std::optional<hir::HirPlace> resolved = materialize_place(*member.base);
+            if (!resolved) return make_error(expr.span);
+            pointer_place = *resolved;
+            pointer_type = place_type(pointer_place);
+          }
+          if (!types_.is_pointer(pointer_type)) {
+            error(expr.span, DiagId::SemaTypeMismatch,
+                  "'->' requires a pointer on the left");
+            return make_error(expr.span);
+          }
+          receiver = pointer_place;
+          receiver_type = types_.info(pointer_type).element;
+        } else {
+          if (member.base->kind == ast::NodeKind::Call) {
+            bool ref_handled = false;
+            std::optional<hir::HirPlace> ref_receiver = resolve_ref_assignment_place(
+                *member.base, expr.span, &ref_handled, false);
+            if (ref_handled) receiver = std::move(ref_receiver);
+          }
+          if (!receiver.has_value()) receiver = materialize_place(*member.base);
+          if (!receiver) return make_error(expr.span);
+          check_moved_place(*receiver, expr.span);
+          receiver_type = place_type(*receiver);
+        }
+        if (types_.is_weak(receiver_type)) {
+          if (interner_.view(member.field) == "upgrade" && call.args.empty()) {
+            const TypeId element = types_.info(receiver_type).element;
+            const HirExprId weak_value = unit_.add_expr(
+                receiver_type, expr.span, hir::HirPlaceRead{*receiver});
+            std::vector<VariantAlt> alternatives;
+            alternatives.push_back({"Some", {element}, {}});
+            alternatives.push_back({"None", {}, {}});
+            const TypeId option = types_.variant_type(
+                "Option<" + std::to_string(element.value()) + ">",
+                "Option<" + type_name(element) + ">", alternatives);
+            return finish(add(option, hir::HirWeakUpgradeOption{weak_value}));
+          }
+          error(expr.span, DiagId::SemaUnknownName,
+                "weak references only support 'upgrade()'");
+          return make_error(expr.span);
+        }
+        if (types_.is_struct(receiver_type) || types_.is_class(receiver_type)) {
+          const TypeInfo& info = types_.info(receiver_type);
+          for (std::size_t i = 0; i < info.fields.size(); ++i) {
+            if (info.fields[i].name != interner_.view(member.field)) continue;
+            if (!types_.is_function_pointer(info.fields[i].type) &&
+                !types_.is_delegate(info.fields[i].type)) {
+              break;
+            }
+            if (info.fields[i].is_private && current_method_owner_ != receiver_type) {
+              error(expr.span, DiagId::SemaPrivateAccess,
+                    "field '" + std::string(interner_.view(member.field)) + "' of '" +
+                        std::string(types_.name(receiver_type)) + "' is private");
+            }
+            hir::HirPlace callee_place = *receiver;
+            if (types_.is_class(receiver_type)) {
+              callee_place.projections.push_back(
+                  hir::HirProjection{hir::HirProjection::Kind::Deref, HirExprId{}, 0});
+            }
+            callee_place.projections.push_back(hir::HirProjection{
+                hir::HirProjection::Kind::Field, HirExprId{},
+                static_cast<std::uint32_t>(i)});
+            const TypeInfo& signature = types_.info(info.fields[i].type);
+            if (call.args.size() != signature.fields.size()) {
+              error(expr.span, DiagId::SemaArgumentCount,
+                    "function value expects " +
+                        std::to_string(signature.fields.size()) + " argument(s), got " +
+                        std::to_string(call.args.size()));
+            }
+            std::vector<HirExprId> args;
+            for (std::size_t a = 0; a < call.args.size(); ++a) {
+              const TypeId expected_arg =
+                  a < signature.fields.size() ? signature.fields[a].type
+                                              : types_.error_type();
+              args.push_back(build_expr(*call.args[a], expected_arg));
+            }
+            const HirExprId callee_value = unit_.add_expr(
+                info.fields[i].type, expr.span, hir::HirPlaceRead{callee_place});
+            note_unknown_call_arguments(args, expr.span);
+            return finish(add(signature.element,
+                              hir::HirIndirectCall{callee_value, std::move(args)}));
+          }
+        }
+        if (types_.is_interface_value(receiver_type)) {
+          const TypeId receiver_base = types_.unqualified(receiver_type);
+          const TypeId interface_type = types_.is_dynamic_interface(receiver_base)
+                                            ? types_.info(receiver_base).element
+                                            : receiver_base;
+          const std::vector<InterfaceSig>* signatures =
+              dispatchable_signatures(interface_type);
+          std::optional<std::uint32_t> slot;
+          const InterfaceSig* signature = nullptr;
+          if (signatures != nullptr) {
+            for (std::size_t i = 0; i < signatures->size(); ++i) {
+              if ((*signatures)[i].name == member.field) {
+                slot = static_cast<std::uint32_t>(i);
+                signature = &(*signatures)[i];
+                break;
+              }
+            }
+          }
+          if (!slot.has_value() || signature == nullptr) {
+            bool known = false;
+            if (const std::vector<InterfaceSig>* all =
+                    interface_signatures(interface_type);
+                all != nullptr) {
+              for (const InterfaceSig& candidate : *all) {
+                known = known || candidate.name == member.field;
+              }
+            }
+            if (known) {
+              error(expr.span, DiagId::SemaUnsupported,
+                    "method '" + std::string(interner_.view(member.field)) +
+                        "' is not dispatchable through an interface value");
+            } else {
+              error(expr.span, DiagId::SemaUnknownName,
+                    "interface '" + type_name(interface_type) + "' has no method '" +
+                        std::string(interner_.view(member.field)) + "'");
+            }
+            return make_error(expr.span);
+          }
+          if (call.args.size() != signature->params.size()) {
+            error(expr.span, DiagId::SemaArgumentCount,
+                  "method '" + std::string(interner_.view(member.field)) + "' expects " +
+                      std::to_string(signature->params.size()) + " argument(s), got " +
+                      std::to_string(call.args.size()));
+          }
+          std::vector<HirExprId> args;
+          for (std::size_t i = 0; i < call.args.size(); ++i) {
+            const TypeId expected_arg =
+                i < signature->params.size() ? signature->params[i] : types_.error_type();
+            const hir::ParamMode mode =
+                i < signature->param_modes.size() ? signature->param_modes[i]
+                                                  : hir::ParamMode::Value;
+            const bool by_ref = mode == hir::ParamMode::Ref ||
+                                mode == hir::ParamMode::ConstRef ||
+                                mode == hir::ParamMode::MoveRef;
+            if (by_ref) {
+              const hir::HirLocal parameter{InternedString{},
+                                            types_.pointer_to(expected_arg), true,
+                                            mode == hir::ParamMode::ConstRef, expr.span,
+                                            true, mode};
+              args.push_back(build_argument(*call.args[i], parameter, expr.span));
+            } else {
+              args.push_back(build_expr(*call.args[i], expected_arg));
+            }
+          }
+          const HirExprId receiver_value = unit_.add_expr(
+              receiver_type, member.base->span, hir::HirPlaceRead{*receiver});
+          note_unknown_call_arguments(args, expr.span);
+          const TypeId result_type =
+              signature->returns_ref
+                  ? types_.pointer_to(signature->return_type)
+                  : signature->return_type;
+          HirExprId call = add(result_type, hir::HirDynamicCall{receiver_value,
+                                                                interface_type, *slot,
+                                                                std::move(args)});
+          if (signature->returns_ref) {
+            if (unsafe_depth_ == 0) {
+              error(expr.span, DiagId::SemaUnsafeRequired,
+                    "dynamic ref-returning calls require an 'unsafe' block");
+            }
+            call = read_ref_result(call, expr.span);
+          }
+          return finish(call);
+        }
+        if (types_.kind(receiver_type) == TypeKind::Array &&
+            interner_.view(member.field) == "length") {
+          if (!call.args.empty()) {
+            error(expr.span, DiagId::SemaArgumentCount,
+                  "'length()' takes no arguments");
+          }
+          return finish(add(types_.isize_type(),
+                            hir::HirIntLiteral{types_.info(receiver_type).length}));
+        }
+        if (types_.is_dynamic_array(receiver_type) &&
+            interner_.view(member.field) == "length") {
+          if (!call.args.empty()) {
+            error(expr.span, DiagId::SemaArgumentCount,
+                  "'length()' takes no arguments");
+          }
+          const HirExprId value = unit_.add_expr(
+              receiver_type, member.base->span, hir::HirPlaceRead{*receiver});
+          return finish(
+              add(types_.isize_type(), hir::HirDynamicLength{value}));
+        }
+        if (!types_.is_struct(receiver_type) && !types_.is_class(receiver_type) &&
+            !types_.is_variant(receiver_type)) {
+          error(expr.span, DiagId::SemaTypeMismatch,
+                "method call on a value that is not a struct, class, or variant");
+          return make_error(expr.span);
+        }
+        const MethodResolution resolved = resolve_method(receiver_type, member.field);
+        if (resolved.const_violation) {
+          error(expr.span, DiagId::SemaConstMethod,
+                "cannot call non-const method '" +
+                    std::string(interner_.view(member.field)) +
+                    "' through a const view");
+          return make_error(expr.span);
+        }
+        if (resolved.ambiguous) {
+          error(expr.span, DiagId::SemaDuplicateName,
+                "ambiguous extension method '" +
+                    std::string(interner_.view(member.field)) + "' for '" +
+                    std::string(types_.name(receiver_type)) + "'");
+          return make_error(expr.span);
+        }
+        if (!resolved.found) {
+          const GenericMethodResolution generic =
+              resolve_generic_method_decl(receiver_type, member.field);
+          if (generic.ambiguous) {
+            error(expr.span, DiagId::SemaDuplicateName,
+                  "ambiguous extension method '" +
+                      std::string(interner_.view(member.field)) + "' for '" +
+                      std::string(types_.name(receiver_type)) + "'");
+            return make_error(expr.span);
+          }
+          if (generic.declaration.has_value()) {
+            std::vector<TypeId> explicit_types;
+            explicit_types.reserve(call.type_args.size());
+            for (const ast::TypeExpr* argument : call.type_args) {
+              explicit_types.push_back(argument != nullptr ? lower_type(*argument)
+                                                           : types_.error_type());
+            }
+            std::vector<HirExprId> generic_args;
+            hir::HirPlace receiver_place = *receiver;
+            bool receiver_via_pointer = via_pointer;
+            if (generic.declaration.has_value() &&
+                generic.declaration->declaration != nullptr &&
+                generic.declaration->declaration->is_move_method) {
+              const auto prepared = prepare_move_receiver(
+                  *member.base, receiver_type, expr.span, via_pointer, receiver);
+              if (!prepared.has_value()) return make_error(expr.span);
+              receiver_place = *prepared;
+              receiver_type = types_.unqualified(receiver_type);
+              receiver_via_pointer = false;
+            }
+            if (auto instance = resolve_generic_method(
+                    receiver_type, *generic.declaration, member, receiver_place,
+                    receiver_via_pointer, call, expr.span, generic_args,
+                    call.type_args.empty() ? nullptr : &explicit_types)) {
+              const TypeId result = unit_.function(*instance).return_type;
+              note_call_arguments(*instance, 0, generic_args, expr.span);
+              HirExprId call =
+                  add(result, hir::HirCall{*instance, std::move(generic_args)});
+              if (unit_.function(*instance).returns_ref) {
+                call = read_ref_result(call, expr.span);
+              }
+              return finish(call);
+            }
+            return make_error(expr.span);
+          }
+          if (resolved.has_invisible || generic.has_invisible) {
+            const std::uint32_t unit = resolved.has_invisible
+                                           ? resolved.invisible_unit
+                                           : generic.invisible_unit;
+            error(expr.span, DiagId::SemaUnknownName,
+                  "extension method '" + std::string(interner_.view(member.field)) +
+                      "' is not visible; add 'use " +
+                      std::string(programs_[unit]->unit_name) + ";'");
+            return make_error(expr.span);
+          }
+          error(expr.span, DiagId::SemaUnknownName,
+                "struct '" + std::string(types_.name(receiver_type)) + "' has no method '" +
+                    std::string(interner_.view(member.field)) + "'");
+          return make_error(expr.span);
+        }
+        const FuncId callee = resolved.id;
+        if (!call.type_args.empty()) {
+          error(expr.span, DiagId::SemaTypeMismatch,
+                "method '" + std::string(interner_.view(member.field)) +
+                    "' is not generic");
+        }
+        const hir::HirFunction& function = unit_.function(callee);
+        if (function.is_unsafe && unsafe_depth_ == 0) {
+          error(expr.span, DiagId::SemaUnsafeRequired,
+                "calling unsafe method '" + std::string(interner_.view(member.field)) +
+                    "' requires an 'unsafe' block");
+        }
+        if (method_private_[method_key(receiver_type, member.field)] &&
+            current_method_owner_ != receiver_type) {
+          error(expr.span, DiagId::SemaPrivateAccess,
+                "method '" + std::string(interner_.view(member.field)) + "' of '" +
+                    std::string(types_.name(receiver_type)) + "' is private");
+        }
+        if (current_method_is_const_ && !function.is_const_method &&
+            receiver->local == current_this_) {
+          error(expr.span, DiagId::SemaConstMethod,
+                "const method cannot call a non-const method on 'this'");
+        }
+        if (function.is_move_method) {
+          const auto prepared = prepare_move_receiver(
+              *member.base, receiver_type, expr.span, via_pointer, receiver);
+          if (!prepared.has_value()) return make_error(expr.span);
+          receiver = *prepared;
+          receiver_type = types_.unqualified(receiver_type);
+          via_pointer = false;
+        }
+        if (call.args.size() + 1 > function.params.size()) {
+          error(expr.span, DiagId::SemaArgumentCount,
+                "method '" + std::string(interner_.view(member.field)) + "' expects " +
+                    std::to_string(function.params.size() - 1) + " argument(s), got " +
+                    std::to_string(call.args.size()));
+        }
+
+        std::vector<HirExprId> args;
+        args.reserve(call.args.size() + 1);
+        std::vector<TypeId> param_types;
+        std::vector<hir::ParamMode> param_modes;
+        param_types.reserve(function.params.size());
+        param_modes.reserve(function.params.size());
+        for (LocalId param : function.params) {
+          param_types.push_back(function.locals[param.value()].type);
+          param_modes.push_back(function.locals[param.value()].mode);
+        }
+        if (types_.is_class(receiver_type)) {
+          // Class methods take the handle itself as `this`.
+          args.push_back(unit_.add_expr(receiver_type, member.base->span,
+                                        hir::HirPlaceRead{*receiver}));
+        } else if (via_pointer) {
+          if (unsafe_depth_ == 0) {
+            error(member.base->span, DiagId::SemaUnsafeRequired,
+                  "calling a method through a pointer requires an 'unsafe' block");
+          }
+          args.push_back(unit_.add_expr(types_.pointer_to(receiver_type), member.base->span,
+                                        hir::HirPlaceRead{*receiver}));
+        } else {
+          require_aligned_place(*receiver, receiver_type, member.base->span,
+                                "method receiver");
+          args.push_back(unit_.add_expr(types_.pointer_to(receiver_type), member.base->span,
+                                        hir::HirAddressOf{*receiver}));
+        }
+        for (std::size_t i = 0; i < call.args.size(); ++i) {
+          const TypeId expected_arg =
+              i + 1 < param_types.size() ? param_types[i + 1] : types_.error_type();
+          const hir::ParamMode mode =
+              i + 1 < param_modes.size() ? param_modes[i + 1] : hir::ParamMode::Value;
+          const hir::HirLocal parameter{InternedString{}, expected_arg, true, false,
+                                        expr.span, false, mode};
+          args.push_back(materialize_copy(build_argument(*call.args[i], parameter, expr.span),
+                                          expr.span));
+        }
+        fill_default_arguments(callee, args, expr.span);
+        note_call_arguments(callee, 0, args, expr.span);
+        HirExprId call_expr = add(function.return_type, hir::HirCall{callee, std::move(args)});
+        if (unit_.function(callee).returns_ref && !want_ref_pointer) {
+          call_expr = read_ref_result(call_expr, expr.span);
+        }
+        return finish(call_expr);
+      }
+  }
+  return make_error(expr.span);
+}
+}  // namespace muc

@@ -1,0 +1,449 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Zhang Guolong
+
+// owns:      generic class and variant instantiation
+// not:       generic function instantiation
+// pass:      sema → hir
+// concept:   generic type instantiation
+
+#include "hir/hir_builder.hpp"
+#include "hir/builder/detail.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <functional>
+#include <limits>
+#include <numeric>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <unordered_set>
+#include <utility>
+
+#include "base/integer_ops.hpp"
+#include "base/parse.hpp"
+#include "base/string_interner.hpp"
+#include "hir/hir_references.hpp"
+#include "load/unit_loader.hpp"
+
+namespace muc {
+
+using namespace hir_detail;
+
+TypeId HirBuilder::instantiate_generic_class(
+    const GenericDecl& generic, const std::vector<TypeId>& arguments,
+    const std::vector<std::int64_t>& value_arguments, Span span) {
+  const ast::StructDecl* declaration = generic.declaration;
+  std::size_t type_param_count = 0;
+  for (std::size_t i = 0; i < declaration->type_params.size(); ++i) {
+    if (i >= declaration->value_params.size() || !declaration->value_params[i]) {
+      ++type_param_count;
+    }
+  }
+  if (arguments.size() != type_param_count ||
+      value_arguments.size() + type_param_count != declaration->type_params.size()) {
+    error(span, DiagId::SemaArgumentCount,
+          "generic type expects " + std::to_string(declaration->type_params.size()) +
+              " argument(s)");
+    return types_.error_type();
+  }
+  std::string instance_key = "g" + std::to_string(generic.unit) + "$" +
+                             std::string(interner_.view(declaration->name)) + "<";
+  for (TypeId argument : arguments) {
+    instance_key += std::to_string(argument.value()) + ",";
+  }
+  for (std::int64_t value : value_arguments) {
+    instance_key += "v" + std::to_string(value) + ",";
+  }
+  instance_key += ">";
+  if (const auto cached = generic_instances_.find(instance_key);
+      cached != generic_instances_.end()) {
+    return cached->second;
+  }
+  if (!generic_in_progress_.insert(instance_key).second) {
+    error(span, DiagId::SemaUnsupported,
+          "recursive generic instantiation by value is not allowed");
+    return types_.error_type();
+  }
+
+  InstantiationDepthGuard depth_guard(generic_depth_);
+  if (generic_depth_ > 256) {
+    error(span, DiagId::SemaUnsupported,
+          "generic instantiation does not terminate (more than 256 nested instances)");
+    return types_.error_type();
+  }
+  std::string display = std::string(interner_.view(declaration->name)) + "<";
+  {
+    std::size_t type_index = 0;
+    std::size_t value_index = 0;
+    for (std::size_t i = 0; i < declaration->type_params.size(); ++i) {
+      if (i != 0) display += ", ";
+      const bool is_value =
+          i < declaration->value_params.size() && declaration->value_params[i];
+      if (is_value) {
+        display += std::to_string(value_arguments[value_index++]);
+      } else {
+        display += type_name(arguments[type_index++]);
+      }
+    }
+  }
+  display += ">";
+
+  const auto saved_bindings = type_bindings_;
+  const auto saved_values = value_bindings_;
+  std::vector<std::pair<InternedString, TypeId>> bindings;
+  std::vector<InternedString> type_param_names;
+  std::vector<ast::ConstraintExpr*> type_constraints;
+  {
+    std::size_t type_index = 0;
+    std::size_t value_index = 0;
+    for (std::size_t i = 0; i < declaration->type_params.size(); ++i) {
+      const bool is_value =
+          i < declaration->value_params.size() && declaration->value_params[i];
+      if (is_value) {
+        value_bindings_[declaration->type_params[i]] =
+            value_arguments[value_index++];
+        continue;
+      }
+      type_bindings_[declaration->type_params[i]] = arguments[type_index];
+      bindings.emplace_back(declaration->type_params[i], arguments[type_index]);
+      type_param_names.push_back(declaration->type_params[i]);
+      type_constraints.push_back(i < declaration->type_constraints.size()
+                                     ? declaration->type_constraints[i]
+                                     : nullptr);
+      ++type_index;
+    }
+  }
+  check_type_constraints(type_param_names, type_constraints, arguments, span);
+  // Register an incomplete instance before lowering fields so a pointer, class handle, or
+  // dynamic array element can refer to the instance being defined.
+  const TypeId instance =
+      types_.declare_aggregate_type(instance_key, display, declaration->is_class);
+  generic_instances_[instance_key] = instance;
+  generic_instance_args_[instance.value()] = {
+      std::string(interner_.view(declaration->name)), arguments};
+  generic_instance_decls_[instance.value()] = declaration;
+  std::vector<StructFieldSpec> fields;
+  for (const ast::FieldDecl& field : declaration->fields) {
+    if (!field.name.valid()) continue;
+    TypeId field_type = field.type != nullptr ? lower_type(*field.type)
+                                              : types_.error_type();
+    if (types_.is_void(field_type)) {
+      error(field.span, DiagId::SemaVoidValue, "struct field cannot have type 'void'");
+      field_type = types_.error_type();
+    }
+    if (!storage_type_complete(field_type)) {
+      error(field.span, DiagId::SemaTypeMismatch,
+            "field '" + std::string(interner_.view(field.name)) +
+                "' has incomplete type '" +
+                std::string(types_.name(types_.unqualified(field_type))) + "'");
+      field_type = types_.error_type();
+    }
+    fields.push_back({std::string(interner_.view(field.name)), field_type,
+                      field.is_private, false, field.is_const});
+  }
+  if (declaration->is_class) {
+    types_.complete_class(instance, fields);
+  } else {
+    validate_layout(fields, declaration->layout, declaration->span);
+    validate_packed_fields(fields, declaration->layout.packed, /*is_union=*/false,
+                           declaration->span);
+    types_.complete_struct(instance, fields, declaration->layout.packed,
+                           declaration->layout.align, declaration->is_nocopy,
+                           declaration->is_nomove);
+  }
+  if (!types_.layout_valid(instance)) {
+    error(declaration->span, DiagId::SemaTypeMismatch,
+          "generic class or struct layout exceeds the supported offset or size representation");
+  }
+  for (const ast::FuncDecl* method : declaration->methods) {
+    const bool is_static = method->is_static_method;
+    if (method->is_move_method &&
+        (is_static || method->is_const_method || method->returns_ref ||
+         types_.is_class(instance))) {
+      error(method->span, DiagId::SemaUnsupported,
+            "a move receiver is only allowed on a non-static, non-const struct or "
+            "variant method");
+      continue;
+    }
+    if (!method->type_params.empty()) {
+      if (is_static) {
+        const std::uint64_t key = method_key(instance, method->name);
+        if (generic_methods_.contains(key)) {
+          error(method->span, DiagId::SemaDuplicateName,
+                "duplicate generic static method '" +
+                    std::string(interner_.view(method->name)) + "'");
+          continue;
+        }
+        generic_methods_.emplace(
+            key, GenericMethodDecl{method, generic.unit, instance, false, bindings});
+        continue;
+      }
+      error(method->span, DiagId::SemaUnsupported,
+            "methods of a generic type cannot declare their own type parameters yet");
+      continue;
+    }
+    if (is_static && method->is_operator) {
+      const std::uint32_t saved_unit = current_unit_;
+      current_unit_ = generic.unit;
+      lower_static_operator(method, instance, generic.unit, bindings);
+      current_unit_ = saved_unit;
+      continue;
+    }
+    if (is_static && (method->is_constructor || method->is_destructor)) {
+      error(method->span, DiagId::SemaUnsupported,
+            "constructors and destructors cannot be static");
+      continue;
+    }
+    std::string method_display;
+    if (method->is_constructor) {
+      method_display = display + ".__ctor";
+    } else if (method->is_destructor) {
+      method_display = display + ".__dtor";
+    } else {
+      method_display = display + "." + std::string(interner_.view(method->name));
+    }
+    hir::HirFunction lowered;
+    lowered.name = interner_.intern(method_display);
+    lowered.is_noexcept = method->is_noexcept;
+    lowered.is_unsafe = method->is_unsafe;
+    lowered.is_const_method = method->is_const_method;
+    lowered.is_move_method = method->is_move_method;
+    lowered.is_static_method = is_static;
+    if (method->is_constructor || method->is_destructor) {
+      lowered.return_type = types_.void_type();
+    } else {
+      lowered.return_type = method->return_type != nullptr
+                                ? lower_type(*method->return_type)
+                                : types_.error_type();
+      lowered.returns_ref = method->returns_ref;
+        lowered.returns_const_ref = method->returns_const_ref;
+      check_ref_return_type(lowered, method->span);
+    }
+    const LocalId this_local = is_static ? LocalId{} : LocalId{0};
+    const TypeId this_base =
+        method->is_const_method ? types_.const_type(instance) : instance;
+    const TypeId this_type =
+        declaration->is_class ? this_base : types_.pointer_to(this_base);
+    if (!is_static) {
+      lowered.locals.push_back(
+          {interner_.intern("this"), this_type, true, false, method->span, false});
+      lowered.params.push_back(this_local);
+    }
+    for (const ast::Param& param : method->params) {
+      TypeId type = param.type != nullptr ? lower_type(*param.type) : types_.error_type();
+      if (!param.name.valid()) continue;
+      const LocalId local{static_cast<std::uint32_t>(lowered.locals.size())};
+      const bool by_ref = param.mode == ast::ParamMode::Ref ||
+                          param.mode == ast::ParamMode::ConstRef ||
+                          param.mode == ast::ParamMode::MoveRef;
+      const TypeId local_type = by_ref ? types_.pointer_to(type) : type;
+      const hir::ParamMode stored_mode =
+          by_ref || param.mode == ast::ParamMode::Move ? param_mode(param.mode)
+                                                       : hir::ParamMode::Value;
+      lowered.locals.push_back({param.name, local_type, true,
+                                param_is_const(param.mode), param.span, by_ref,
+                                stored_mode});
+      lowered.params.push_back(local);
+    }
+    const FuncId id = unit_.add_function(std::move(apply_returns_ref(lowered)));
+    if (current_func_id_.valid()) current_ = &unit_.function(current_func_id_);
+    if (method->is_constructor) {
+      ctor_lists_[instance.value()].push_back(id);
+      constructor_functions_.insert(id.value());
+      ctor_private_by_id_[id.value()] = method->is_private;
+      ctor_ids_.emplace(instance.value(), id);
+      ctor_private_.emplace(instance.value(), method->is_private);
+      if (method->is_copy_constructor) {
+        copy_ctor_ids_.emplace(instance.value(), id);
+      } else if (method->is_move_constructor) {
+        move_ctor_ids_.emplace(instance.value(), id);
+      }
+    } else if (method->is_destructor) {
+      dtor_ids_.emplace(instance.value(), id);
+    } else if (method->is_copy_assignment) {
+      copy_assign_ids_.emplace(instance.value(), id);
+    } else if (method->is_move_assignment) {
+      move_assign_ids_.emplace(instance.value(), id);
+    } else {
+      const std::uint64_t key = method_key(instance, method->name);
+      if (is_static) {
+        if (method_ids_.contains(key) || static_method_ids_.contains(key)) {
+          error(method->span, DiagId::SemaDuplicateName,
+                "duplicate method '" + method_display + "'");
+          continue;
+        }
+        static_method_ids_.emplace(key, id);
+        static_method_private_.emplace(key, method->is_private);
+      } else if (static_method_ids_.contains(key)) {
+        error(method->span, DiagId::SemaDuplicateName,
+              "duplicate method '" + method_display + "'");
+        continue;
+      } else if (method->is_operator) {
+        const std::uint64_t operator_key =
+            method_key(instance, method->operator_symbol);
+        operator_ids_[operator_key].push_back(id);
+        operator_types_.insert(instance.value());
+      } else {
+        method_ids_.emplace(key, id);
+        method_private_.emplace(key, method->is_private);
+      }
+    }
+    bodies_.push_back({id, method, nullptr, instance, this_local,
+                       method->is_const_method, generic.unit, bindings, {}, is_static, {}});
+  }
+  if (!ctor_lists_.contains(instance.value())) {
+    bool has_default = false;
+    bool missing_const = false;
+    for (const ast::FieldDecl& field : declaration->fields) {
+      if (!field.name.valid()) continue;
+      if (field.default_init != nullptr) {
+        has_default = true;
+      } else if (field.is_const) {
+        missing_const = true;
+      }
+    }
+    if (!missing_const && (declaration->is_class || has_default)) {
+      (void)ensure_default_constructor(instance, declaration->span);
+    }
+  }
+  if (!declaration->interfaces.empty()) {
+    const std::uint32_t saved_unit = current_unit_;
+    current_unit_ = generic.unit;
+    std::unordered_set<std::uint32_t> seen;
+    std::vector<TypeId> conformed;
+    for (const ast::TypeExpr* interface_expr : declaration->interfaces) {
+      if (interface_expr == nullptr) continue;
+      const TypeId interface_type = lower_type(*interface_expr);
+      if (types_.is_error(interface_type)) continue;
+      if (!types_.is_interface(interface_type)) {
+        error(interface_expr->span, DiagId::SemaTypeMismatch,
+              "'" + type_name(interface_type) + "' is not an interface");
+        continue;
+      }
+      if (!seen.insert(interface_type.value()).second) {
+        error(interface_expr->span, DiagId::SemaDuplicateName,
+              "duplicate conformance to '" + type_name(interface_type) + "'");
+        continue;
+      }
+      conformed.push_back(interface_type);
+      std::vector<TypeId> inherited;
+      collect_supers(interface_type, inherited);
+      for (TypeId super : inherited) {
+        if (std::find(conformed.begin(), conformed.end(), super) == conformed.end()) {
+          conformed.push_back(super);
+        }
+      }
+    }
+    current_unit_ = saved_unit;
+    synthesize_interface_defaults(instance, conformed);
+    class_interfaces_[instance.value()] = conformed;
+    for (TypeId interface_type : conformed) {
+      if (interface_type == types_.error_interface_type() ||
+          interface_type == types_.exception_interface_type()) {
+        continue;
+      }
+      append_conformance(instance, interface_type);
+    }
+  }
+  declare_builtin_extension_methods(interner_.view(declaration->name), arguments,
+                                    instance);
+  generic_in_progress_.erase(instance_key);
+  type_bindings_ = saved_bindings;
+  value_bindings_ = saved_values;
+  return instance;
+}
+
+TypeId HirBuilder::instantiate_generic_variant(
+    const GenericVariantDecl& generic, const std::vector<TypeId>& arguments, Span span) {
+  const ast::VariantDecl* declaration = generic.declaration;
+  if (arguments.size() != declaration->type_params.size()) {
+    error(span, DiagId::SemaArgumentCount,
+          "generic variant expects " + std::to_string(declaration->type_params.size()) +
+              " argument(s)");
+    return types_.error_type();
+  }
+  std::string instance_key = "gv" + std::to_string(generic.unit) + "$" +
+                             std::string(interner_.view(declaration->name)) + "<";
+  for (TypeId argument : arguments) {
+    instance_key += std::to_string(argument.value()) + ",";
+  }
+  instance_key += ">";
+  if (const auto cached = generic_instances_.find(instance_key);
+      cached != generic_instances_.end()) {
+    return cached->second;
+  }
+  if (!generic_in_progress_.insert(instance_key).second) {
+    error(span, DiagId::SemaUnsupported,
+          "recursive generic instantiation by value is not allowed");
+    return types_.error_type();
+  }
+
+  InstantiationDepthGuard depth_guard(generic_depth_);
+  if (generic_depth_ > 256) {
+    error(span, DiagId::SemaUnsupported,
+          "generic instantiation does not terminate (more than 256 nested instances)");
+    return types_.error_type();
+  }
+  std::string display = std::string(interner_.view(declaration->name)) + "<";
+  for (std::size_t i = 0; i < arguments.size(); ++i) {
+    if (i != 0) display += ", ";
+    display += type_name(arguments[i]);
+  }
+  display += ">";
+  const auto saved_bindings = type_bindings_;
+  std::vector<InternedString> param_names;
+  std::vector<ast::ConstraintExpr*> constraints;
+  for (std::size_t i = 0; i < declaration->type_params.size(); ++i) {
+    type_bindings_[declaration->type_params[i]] = arguments[i];
+    param_names.push_back(declaration->type_params[i]);
+    constraints.push_back(i < declaration->type_constraints.size()
+                              ? declaration->type_constraints[i]
+                              : nullptr);
+  }
+  check_type_constraints(param_names, constraints, arguments, span);
+  // Register an empty instance first so a payload can point at the variant being defined
+  // (`Node Tree<T>*`).
+  const TypeId instance = types_.declare_variant(instance_key, display);
+  generic_instances_[instance_key] = instance;
+  generic_instance_args_[instance.value()] = {
+      std::string(interner_.view(declaration->name)), arguments};
+  std::vector<VariantAlt> alternatives;
+  std::unordered_map<std::string, bool> seen;
+  for (const ast::VariantAltDecl& alt : declaration->alternatives) {
+    const std::string alt_name(interner_.view(alt.name));
+    if (!seen.emplace(alt_name, true).second) {
+      error(alt.span, DiagId::SemaDuplicateName,
+            "duplicate alternative '" + alt_name + "' in '" +
+                std::string(interner_.view(declaration->name)) + "'");
+      continue;
+    }
+    VariantAlt lowered;
+    lowered.name = alt_name;
+    for (const ast::TypeExpr* payload : alt.payload) {
+      TypeId type = payload != nullptr ? lower_type(*payload) : types_.error_type();
+      if (types_.is_void(type)) {
+        error(alt.span, DiagId::SemaVoidValue, "variant payload cannot have type 'void'");
+        type = types_.error_type();
+      }
+      lowered.payload.push_back(type);
+    }
+    alternatives.push_back(std::move(lowered));
+  }
+  if (alternatives.size() < 2) {
+    error(declaration->span, DiagId::SemaTypeMismatch,
+          "a variant needs at least two alternatives");
+  }
+  types_.complete_variant(instance, alternatives);
+  if (!types_.layout_valid(instance)) {
+    error(span, DiagId::SemaTypeMismatch,
+          "variant payload layout exceeds the supported offset or size representation");
+  }
+  generic_in_progress_.erase(instance_key);
+  type_bindings_ = saved_bindings;
+  return instance;
+}
+}  // namespace muc

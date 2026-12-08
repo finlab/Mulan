@@ -1,0 +1,421 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Zhang Guolong
+
+// owns:      identifier, this, field, index, and para expression lowering
+// not:       call and operator expression lowering
+// pass:      sema → hir
+// concept:   name expressions
+
+#include "hir/hir_builder.hpp"
+#include "hir/builder/detail.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <functional>
+#include <limits>
+#include <numeric>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <unordered_set>
+#include <utility>
+
+#include "base/integer_ops.hpp"
+#include "base/parse.hpp"
+#include "base/string_interner.hpp"
+#include "hir/hir_references.hpp"
+#include "load/unit_loader.hpp"
+
+namespace muc {
+
+using namespace hir_detail;
+
+HirExprId HirBuilder::build_identifier_expression(const ast::Expr& expr, TypeId expected) {
+  const auto finish = [&](HirExprId id) { return coerce(id, expected, expr.span); };
+  const auto add = [&](TypeId type, hir::HirExprData data) {
+    return unit_.add_expr(type, expr.span, std::move(data));
+  };
+  if (expr.kind == ast::NodeKind::Identifier) {
+        const auto& identifier = static_cast<const ast::IdentifierExpr&>(expr);
+        if (const auto local = find_local(identifier.name); local.has_value()) {
+          check_local_initialized(*local, expr.span);
+        }
+        if (types_.valid(expected) && types_.is_variant(expected) &&
+            !find_local(identifier.name)) {
+          // S03.4.R02.3: a target-known variant accepts a bare zero-payload alternative.
+          if (const auto alt = variant_alt(expected, interner_.view(identifier.name));
+              alt.has_value() &&
+              types_.info(expected).alternatives[*alt].payload.empty()) {
+            return finish(add(expected, hir::HirVariantConstruct{*alt, {}}));
+          }
+        }
+        if (!find_local(identifier.name)) {
+          bool implicit_field = false;
+          if (current_this_.valid() && (types_.is_struct(current_method_owner_) ||
+                                        types_.is_class(current_method_owner_))) {
+            const TypeInfo& info = types_.info(current_method_owner_);
+            for (const StructField& field : info.fields) {
+              if (field.name == interner_.view(identifier.name)) implicit_field = true;
+            }
+          }
+          if (!implicit_field) {
+            if (const auto external = find_extern_var(identifier.name, expr.span);
+                external.has_value()) {
+              if (unsafe_depth_ == 0) {
+                error(expr.span, DiagId::SemaUnsafeRequired,
+                      "reading a global variable requires an 'unsafe' block");
+              }
+              return finish(add(external->type, hir::HirExternRead{external->symbol}));
+            }
+            if (const auto function = find_function(identifier.name, expr.span);
+                function.has_value()) {
+              const hir::HirFunction& lowered = unit_.function(*function);
+              std::vector<TypeId> params;
+              bool has_move_param = false;
+              for (LocalId param : lowered.params) {
+                params.push_back(lowered.locals[param.value()].type);
+                has_move_param =
+                    has_move_param ||
+                    lowered.locals[param.value()].mode == hir::ParamMode::Move;
+              }
+              if (has_move_param) {
+                error(expr.span, DiagId::SemaUnsupported,
+                      "a function with 'move' parameters cannot be used as a value");
+              }
+              return finish(add(
+                  types_.function_pointer_type(
+                      params, lowered.return_type,
+                      lowered.is_unsafe || lowered.is_extern || lowered.is_export,
+                      lowered.is_noexcept),
+                  hir::HirFunctionValue{*function}));
+            }
+          }
+        }
+        if (const auto value_param = value_bindings_.find(identifier.name);
+            value_param != value_bindings_.end()) {
+          // A compile-time value parameter (`N: isize`) used as an expression.
+          return finish(add(types_.isize_type(),
+                            hir::HirIntLiteral{static_cast<std::uint64_t>(
+                                value_param->second)}));
+        }
+        if (const auto constant = find_manifest(identifier.name, expr.span);
+            constant.has_value()) {
+          return finish(build_manifest_value(*constant, expr.span));
+        }
+        std::optional<hir::HirPlace> place = resolve_place(expr);
+        if (!place) return make_error(expr.span);
+        check_moved_place(*place, expr.span);
+        return finish(add(place_type(*place), hir::HirPlaceRead{*place}));
+  }
+  return make_error(expr.span);
+}
+
+HirExprId HirBuilder::build_this_expression(const ast::Expr& expr, TypeId expected) {
+  const auto finish = [&](HirExprId id) { return coerce(id, expected, expr.span); };
+  const auto add = [&](TypeId type, hir::HirExprData data) {
+    return unit_.add_expr(type, expr.span, std::move(data));
+  };
+  if (expr.kind == ast::NodeKind::This) {
+        if (!current_this_.valid()) {
+          error(expr.span, DiagId::SemaUnsupported,
+                current_method_is_static_ ? "'this' is not available in a static method"
+                                          : "'this' is only valid in methods");
+          return make_error(expr.span);
+        }
+        {
+          const TypeId this_type = current_->locals[current_this_.value()].type;
+          // A value-type receiver is a pointer internally; `this` in a value context (for
+          // example a `Self`-returning interface default) is its dereference.
+          if (expected.valid() && types_.is_pointer(this_type) &&
+              types_.info(this_type).element == expected) {
+            hir::HirPlace place{current_this_, {}};
+            hir::HirProjection deref;
+            deref.kind = hir::HirProjection::Kind::Deref;
+            place.projections.push_back(deref);
+            return finish(add(expected, hir::HirPlaceRead{place}));
+          }
+          return finish(add(this_type, hir::HirPlaceRead{hir::HirPlace{current_this_, {}}}));
+        }
+  }
+  return make_error(expr.span);
+}
+
+HirExprId HirBuilder::build_field_expression(const ast::Expr& expr, TypeId expected) {
+  const auto finish = [&](HirExprId id) { return coerce(id, expected, expr.span); };
+  const auto add = [&](TypeId type, hir::HirExprData data) {
+    return unit_.add_expr(type, expr.span, std::move(data));
+  };
+  if (expr.kind == ast::NodeKind::Field) {
+        if (auto global = build_global_place(expr, expr.span); global.has_value()) {
+          return finish(add(place_type(*global),
+                            hir::HirPlaceRead{*global}));
+        }
+        const auto& field_expr = static_cast<const ast::FieldExpr&>(expr);
+        if (!field_expr.arrow &&
+            (field_expr.base->kind == ast::NodeKind::Identifier ||
+             field_expr.base->kind == ast::NodeKind::TypeName)) {
+          if (field_expr.base->kind == ast::NodeKind::Identifier) {
+            const auto& base = static_cast<const ast::IdentifierExpr&>(*field_expr.base);
+            if (const auto enum_type = peek_type(interner_.view(base.name));
+                enum_type.has_value() && types_.is_enum(*enum_type)) {
+              const TypeInfo& info = types_.info(*enum_type);
+              for (const EnumVariant& variant : info.variants) {
+                if (variant.name == interner_.view(field_expr.field)) {
+                  return finish(add(*enum_type,
+                                    hir::HirIntLiteral{static_cast<std::uint64_t>(variant.value)}));
+                }
+              }
+              error(expr.span, DiagId::SemaUnknownName,
+                    "enum '" + std::string(info.name) + "' has no variant '" +
+                        std::string(interner_.view(field_expr.field)) + "'");
+              return make_error(expr.span);
+            }
+          }
+          if (const auto variant_type = variant_type_of_base(*field_expr.base);
+              variant_type.has_value()) {
+            const TypeInfo& info = types_.info(*variant_type);
+            for (std::size_t i = 0; i < info.alternatives.size(); ++i) {
+              if (info.alternatives[i].name == interner_.view(field_expr.field)) {
+                if (!info.alternatives[i].payload.empty()) {
+                  error(expr.span, DiagId::SemaArgumentCount,
+                        "alternative '" + info.alternatives[i].name + "' requires a payload");
+                  return make_error(expr.span);
+                }
+                return finish(add(*variant_type, hir::HirVariantConstruct{static_cast<std::uint32_t>(i), {}}));
+              }
+            }
+            error(expr.span, DiagId::SemaUnknownName,
+                  "variant '" + std::string(info.name) + "' has no alternative '" +
+                      std::string(interner_.view(field_expr.field)) + "'");
+            return make_error(expr.span);
+          }
+        }
+        if (const auto qualified = split_qualified_name(expr, expr.span);
+            qualified.has_value() && qualified->trailing.size() == 1) {
+          // `a.b.CONST`: the unit must be imported; the constant resolves as a value.
+          if (const auto constant =
+                  find_manifest_in_unit(qualified->unit, qualified->trailing[0]);
+              constant.has_value()) {
+            return finish(build_manifest_value(*constant, expr.span));
+          }
+          error(expr.span, DiagId::SemaUnknownName,
+                "unit '" + qualified->unit_name + "' has no constant or global named '" +
+                    std::string(interner_.view(qualified->trailing[0])) + "'");
+          return make_error(expr.span);
+        }
+        std::optional<hir::HirPlace> place = resolve_place(expr);
+        if (!place) return make_error(expr.span);
+        check_moved_place(*place, expr.span);
+        check_union_field_read(*place, expr.span);
+        const TypeId type = place_type(*place);
+        return finish(add(type, hir::HirPlaceRead{*place}));
+  }
+  return make_error(expr.span);
+}
+
+HirExprId HirBuilder::build_index_expression(const ast::Expr& expr, TypeId expected) {
+  const auto finish = [&](HirExprId id) { return coerce(id, expected, expr.span); };
+  const auto add = [&](TypeId type, hir::HirExprData data) {
+    return unit_.add_expr(type, expr.span, std::move(data));
+  };
+  if (expr.kind == ast::NodeKind::Index) {
+        if (auto global = build_global_place(expr, expr.span); global.has_value()) {
+          return finish(add(place_type(*global),
+                            hir::HirPlaceRead{*global}));
+        }
+        const auto& index_expr = static_cast<const ast::IndexExpr&>(expr);
+        auto base_guess = guess_expr_type(*index_expr.base);
+        // `this[i]` in a method/default body indexes the receiver through its
+        // operator[]; the receiver's pointer type is internal to value methods.
+        if (index_expr.base->kind == ast::NodeKind::This &&
+            current_method_owner_.valid()) {
+          base_guess = current_method_owner_;
+        }
+        if (base_guess.has_value() && types_.is_interface_value(*base_guess)) {
+          std::optional<hir::HirPlace> receiver = materialize_place(*index_expr.base);
+          if (!receiver) return make_error(expr.span);
+          check_moved_place(*receiver, expr.span);
+          const TypeId interface_type =
+              types_.is_dynamic_interface(*base_guess)
+                  ? types_.info(*base_guess).element
+                  : *base_guess;
+          const std::size_t index_count = 1 + index_expr.extra_indices.size();
+          const std::vector<InterfaceSig>* signatures =
+              dispatchable_signatures(interface_type);
+          std::optional<std::uint32_t> slot;
+          const InterfaceSig* signature = nullptr;
+          if (signatures != nullptr) {
+            for (std::size_t i = 0; i < signatures->size(); ++i) {
+              const InterfaceSig& candidate = (*signatures)[i];
+              if (candidate.name != interner_.intern("operator[]")) continue;
+              if (candidate.params.size() != index_count) continue;
+              bool isize_params = true;
+              for (TypeId param : candidate.params) {
+                isize_params = isize_params && param == types_.isize_type();
+              }
+              if (!isize_params) continue;
+              slot = static_cast<std::uint32_t>(i);
+              signature = &candidate;
+              break;
+            }
+          }
+          if (!slot.has_value() || signature == nullptr) {
+            error(expr.span, DiagId::SemaTypeMismatch,
+                  "interface '" + std::string(types_.name(interface_type)) +
+                      "' has no " + std::to_string(index_count) + "-index operator[]");
+            return make_error(expr.span);
+          }
+          std::vector<HirExprId> index_values{
+              build_index(*index_expr.index, expr.span)};
+          for (const ast::Expr* extra : index_expr.extra_indices) {
+            index_values.push_back(build_index(*extra, expr.span));
+          }
+          const HirExprId receiver_value = add(
+              *base_guess, hir::HirPlaceRead{*receiver});
+          const TypeId result_type =
+              signature->returns_ref ? types_.pointer_to(signature->return_type)
+                                     : signature->return_type;
+          HirExprId call = add(result_type,
+                               hir::HirDynamicCall{receiver_value, interface_type, *slot,
+                                                   std::move(index_values)});
+          if (signature->returns_ref) {
+            if (unsafe_depth_ == 0) {
+              error(expr.span, DiagId::SemaUnsafeRequired,
+                    "dynamic ref-returning subscript requires an 'unsafe' block");
+            }
+            call = read_ref_result(call, expr.span);
+          }
+          return finish(call);
+        }
+        const TypeId base_hint =
+            base_guess.has_value() ? types_.unqualified(*base_guess) : TypeId{};
+        if (is_string_type(base_hint)) {
+          // `String[i]` is the library operator[]; string bytes are immutable, so the
+          // expression is always a value read (S13.4.R02.11).
+          if (!index_expr.extra_indices.empty()) {
+            error(expr.span, DiagId::SemaUnsupported,
+                  "String indexing takes one subscript per bracket");
+            return make_error(expr.span);
+          }
+          std::optional<hir::HirPlace> base_place;
+          HirExprId base_value;
+          if (place_capable_expr(*index_expr.base)) {
+            base_place = resolve_place(*index_expr.base);
+          }
+          if (!base_place.has_value()) {
+            base_value = build_expr(*index_expr.base, TypeId{});
+            convert_to(base_value, string_type_);
+          }
+          const std::vector<HirExprId> index_values{
+              build_index(*index_expr.index, expr.span)};
+          const std::vector<FuncId> found = matching_operators_multi(
+              string_type_, interner_.intern("[]"),
+              std::vector<TypeId>(1, types_.isize_type()));
+          if (found.size() == 1) {
+            return finish(build_operator_call_multi(found.front(), base_place,
+                                                    base_value, index_values,
+                                                    expr.span));
+          }
+          if (found.size() > 1) {
+            error(expr.span, DiagId::SemaTypeMismatch,
+                  "call to operator '[]' is ambiguous");
+          } else {
+            error(expr.span, DiagId::SemaTypeMismatch,
+                  "no matching operator '[]' for 'String'");
+          }
+          return make_error(expr.span);
+        }
+        if (base_guess.has_value() &&
+            (types_.is_struct(base_hint) || types_.is_class(base_hint)) &&
+            operator_types_.contains(base_hint.value())) {
+          std::optional<hir::HirPlace> place;
+          HirExprId base_value;
+          if (place_capable_expr(*index_expr.base)) {
+            place = resolve_place(*index_expr.base);
+          }
+          if (!place.has_value()) base_value = build_expr(*index_expr.base, TypeId{});
+          if (place.has_value()) check_moved_place(*place, expr.span);
+          const TypeId owner =
+              types_.unqualified(place.has_value() ? place_type(*place)
+                                                   : unit_.expr(base_value).type);
+          std::vector<HirExprId> index_values{
+              build_index(*index_expr.index, expr.span)};
+          for (const ast::Expr* extra : index_expr.extra_indices) {
+            index_values.push_back(build_index(*extra, expr.span));
+          }
+          const std::vector<TypeId> index_types(index_values.size(),
+                                                types_.isize_type());
+          const std::vector<FuncId> found =
+              matching_operators_multi(owner, interner_.intern("[]"), index_types);
+          if (found.size() == 1) {
+            HirExprId call = build_operator_call_multi(
+                found.front(), place, base_value, index_values, expr.span);
+            if (unit_.function(found.front()).returns_ref) {
+              call = read_ref_result(call, expr.span);
+            }
+            return finish(call);
+          }
+          if (found.size() > 1) {
+            error(expr.span, DiagId::SemaTypeMismatch,
+                  "call to operator '[]' is ambiguous");
+          } else {
+            error(expr.span, DiagId::SemaTypeMismatch,
+                  "no matching operator '[]' for '" +
+                      std::string(types_.name(owner)) + "'");
+          }
+          return make_error(expr.span);
+        }
+        std::optional<hir::HirPlace> place = resolve_place(expr);
+        if (!place) return make_error(expr.span);
+        check_moved_place(*place, expr.span);
+        const TypeId type = place_type(*place);
+        return finish(add(type, hir::HirPlaceRead{*place}));
+  }
+  return make_error(expr.span);
+}
+
+HirExprId HirBuilder::build_para_expression(const ast::Expr& expr, TypeId expected) {
+  const auto finish = [&](HirExprId id) { return coerce(id, expected, expr.span); };
+  const auto add = [&](TypeId type, hir::HirExprData data) {
+    return unit_.add_expr(type, expr.span, std::move(data));
+  };
+  if (expr.kind == ast::NodeKind::ParaExpr) {
+        const auto& para = static_cast<const ast::ParaExpr&>(expr);
+        if (para.sections.empty()) {
+          return make_error(expr.span);
+        }
+        if (single_threaded_) {
+          error(expr.span, DiagId::SemaUnsupported,
+                "'para' is not available in single-threaded builds");
+        }
+        std::unordered_set<std::uint32_t> first_captures;
+        active_captures_ = &first_captures;
+        capture_boundary_ = current_->locals.size();
+        captured_this_ = false;
+        const HirExprId first = build_expr(*para.sections[0], TypeId{});
+        check_para_captures(expr.span);
+        const TypeId element = unit_.expr(first).type;
+        if (types_.is_void(element) || types_.is_error(element)) {
+          error(expr.span, DiagId::SemaVoidValue,
+                "each 'para' expression section must produce a value");
+          return make_error(expr.span);
+        }
+        std::vector<HirExprId> values;
+        values.push_back(first);
+        for (std::size_t i = 1; i < para.sections.size(); ++i) {
+          std::unordered_set<std::uint32_t> captures;
+          active_captures_ = &captures;
+          capture_boundary_ = current_->locals.size();
+          captured_this_ = false;
+          values.push_back(build_expr(*para.sections[i], element));
+          check_para_captures(expr.span);
+        }
+        const TypeId array_type = types_.array_of(element, para.sections.size());
+        return finish(add(array_type, hir::HirArrayLiteral{std::move(values)}));
+  }
+  return make_error(expr.span);
+}
+}  // namespace muc

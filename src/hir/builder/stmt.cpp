@@ -1,0 +1,816 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Zhang Guolong
+
+// owns:      statement lowering
+// not:       for-in and match lowering (see for.cpp and match.cpp)
+// pass:      sema → hir
+// concept:   statement lowering
+
+#include "hir/hir_builder.hpp"
+#include "hir/builder/detail.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <functional>
+#include <limits>
+#include <numeric>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <unordered_set>
+#include <utility>
+
+#include "base/integer_ops.hpp"
+#include "base/parse.hpp"
+#include "base/string_interner.hpp"
+#include "hir/hir_references.hpp"
+#include "load/unit_loader.hpp"
+
+namespace muc {
+
+using namespace hir_detail;
+
+HirStmtId HirBuilder::build_block(const ast::BlockStmt& block) {
+  auto saved_scope = scope_;
+  scope_marks_.push_back(static_cast<std::uint32_t>(current_->locals.size()));
+  scope_declared_.push_back({});
+  hir::HirBlock lowered;
+  for (const ast::Stmt* statement : block.stmts) {
+    const HirStmtId id = build_stmt(*statement);
+    if (id.valid()) lowered.stmts.push_back(id);
+  }
+  scope_marks_.pop_back();
+  scope_declared_.pop_back();
+  scope_ = std::move(saved_scope);
+  return unit_.add_stmt(block.span, std::move(lowered));
+}
+
+HirStmtId HirBuilder::build_stmt(const ast::Stmt& statement) {
+  // Generic instantiation may have reallocated the function table since the previous statement.
+  if (current_func_id_.valid()) current_ = &unit_.function(current_func_id_);
+  auto saved = std::move(pending_stmts_);
+  pending_stmts_.clear();
+  const HirStmtId id = build_stmt_impl(statement);
+  auto local = std::move(pending_stmts_);
+  pending_stmts_ = std::move(saved);
+  if (local.empty()) return id;
+  // Pending materialization plus the statement is sequencing, not a scope: as a group its
+  // temporaries belong to the enclosing scope and drop at the enclosing scope's end.
+  hir::HirStmtGroup group;
+  group.stmts = std::move(local);
+  if (id.valid()) group.stmts.push_back(id);
+  return unit_.add_stmt(statement.span, std::move(group));
+}
+
+void HirBuilder::check_local_initialized(LocalId local, Span span) {
+  if (initialized_locals_.contains(local.value())) return;
+  const hir::HirFunction& function = unit_.function(current_func_id_);
+  if (local.value() >= function.locals.size()) return;
+  error(span, DiagId::SemaMissingInitializer,
+        "local variable '" + std::string(interner_.view(function.locals[local.value()].name)) +
+            "' is used before it is initialized");
+}
+
+void HirBuilder::check_const_field_write(const hir::HirPlace& place, Span span) {
+  if (place.projections.empty()) return;
+  const hir::HirFunction& function = unit_.function(current_func_id_);
+  if (!place.local.valid() || place.local.value() >= function.locals.size()) return;
+  TypeId current = function.locals[place.local.value()].type;
+  for (const hir::HirProjection& projection : place.projections) {
+    if (projection.kind == hir::HirProjection::Kind::Deref) {
+      if (types_.is_pointer(current)) current = types_.info(current).element;
+      continue;
+    }
+    if (projection.kind == hir::HirProjection::Kind::Field) {
+      if (types_.is_const(current)) {
+        error(span, DiagId::SemaConstAssignment,
+              "cannot write through a const view");
+        return;
+      }
+      const TypeKind kind = types_.kind(current);
+      if (kind != TypeKind::Struct && kind != TypeKind::Class && kind != TypeKind::Union) {
+        return;
+      }
+      const TypeInfo& info = types_.info(current);
+      if (projection.field >= info.fields.size()) return;
+      const StructField& field = info.fields[projection.field];
+      if (field.is_const) {
+        error(span, DiagId::SemaConstAssignment,
+              "cannot assign to const field '" + field.name + "'");
+        return;
+      }
+      current = field.type;
+      continue;
+    }
+    if (projection.kind == hir::HirProjection::Kind::Index ||
+        projection.kind == hir::HirProjection::Kind::PtrIndex) {
+      if (types_.is_const(current)) {
+        error(span, DiagId::SemaConstAssignment,
+              "cannot write through a const view");
+        return;
+      }
+      if (types_.is_pointer(current) || types_.kind(current) == TypeKind::Array ||
+          types_.kind(current) == TypeKind::DynamicArray) {
+        current = types_.info(current).element;
+        continue;
+      }
+      return;
+    }
+    return;
+  }
+}
+
+HirStmtId HirBuilder::build_local_declaration(TypeId type, bool is_const,
+                                            InternedString name,
+                                            const ast::Expr* init_expr, Span span,
+                                            HirExprId prebuilt_init) {
+  const std::string name_text(interner_.view(name));
+  if (const auto existing = find_local(name); existing.has_value()) {
+    // Shadowing an outer binding is legal; reusing a name in the same scope is not.
+    if (scope_declared_.empty() || scope_declared_.back().contains(name)) {
+      error(span, DiagId::SemaDuplicateName,
+            "duplicate local variable '" + name_text + "'");
+    }
+  }
+  HirExprId init = prebuilt_init;
+  bool has_initializer = init.valid() || init_expr != nullptr;
+  if (!init.valid()) {
+    if (init_expr != nullptr) {
+      init = build_expr(*init_expr, type);
+    } else if (types_.is_struct(type)) {
+      // S07.3.R01.4: a zero-argument constructor constructs the declaration itself
+      // (`S s;`); otherwise C++ implicit default construction applies when every field
+      // can be default-constructed.
+      std::optional<FuncId> ctor;
+      if (ctor_lists_.contains(type.value())) {
+        ctor = select_constructor(type, {}, {}, false, span);
+      }
+      if (!ctor.has_value()) ctor = default_constructor_for(type, span);
+      if (ctor.has_value()) {
+        init = unit_.add_expr(type, span, hir::HirConstruct{*ctor, {}});
+        has_initializer = true;
+      }
+    }
+    if (!init.valid()) {
+      // S07.3.R01: a local must be initialized at its declaration (or by a zero-argument
+      // constructor, handled above).
+      error(span, DiagId::SemaMissingInitializer,
+            "local variable '" + name_text + "' must be initialized");
+      init = zero_expr(type, span);
+    }
+  }
+  if (types_.is_void(type)) {
+    error(span, DiagId::SemaVoidValue, "local variable cannot have type 'void'");
+    type = types_.error_type();
+  }
+  const LocalId local = add_local(name, type, false, is_const, span);
+  if (!has_initializer) initialized_locals_.erase(local.value());
+  merge_origins(local, expr_origins(init));
+  const bool from_lvalue = init.valid() &&
+                           std::holds_alternative<hir::HirPlaceRead>(unit_.expr(init).data);
+  if (types_.kind(type) == TypeKind::Array && init.valid() &&
+      !std::holds_alternative<hir::HirArrayLiteral>(unit_.expr(init).data)) {
+    // C array semantics: only an initializer list initializes a static array.
+    error(span, DiagId::SemaUnsupported,
+          "a static array cannot be copied; initialize it with an initializer list, "
+          "copy with 'std.mem.copy', or assign elements");
+  }
+  if (types_.is_struct(type) && types_.info(type).is_nocopy && from_lvalue &&
+      !move_exprs_.contains(init.value())) {
+    error(span, DiagId::SemaUnsupported, "cannot copy a value of a nocopy type");
+  }
+  if (types_.is_struct(type) && from_lvalue && unit_.expr(init).type == type) {
+    if (const auto hook = hook_for(type, move_exprs_.contains(init.value()), false)) {
+      const hir::HirPlace destination{local, {}};
+      const HirExprId slot = unit_.add_expr(types_.pointer_to(type), span,
+                                            hir::HirAddressOf{destination});
+      const HirExprId argument = ref_argument(init, *hook, span);
+      const HirExprId call = unit_.add_expr(types_.void_type(), span,
+                                            hir::HirCall{*hook, {slot, argument}});
+      note_call_arguments(*hook, 0, {slot, argument}, span);
+      hir::HirStmtGroup init_block;
+      init_block.stmts.push_back(unit_.add_stmt(
+          span, hir::HirLocalDecl{local, zero_expr(type, span)}));
+      init_block.stmts.push_back(unit_.add_stmt(span, hir::HirExprStmt{call}));
+      if (move_exprs_.contains(init.value())) {
+        // The move constructor consumed the source; leave it as a zeroed shell.
+        if (const auto* read = std::get_if<hir::HirPlaceRead>(&unit_.expr(init).data)) {
+          init_block.stmts.push_back(unit_.add_stmt(
+              span, hir::HirAssign{read->place, zero_expr(type, span)}));
+        }
+      }
+      return unit_.add_stmt(span, std::move(init_block));
+    }
+  }
+  return unit_.add_stmt(span, hir::HirLocalDecl{local, init});
+}
+
+HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
+  switch (statement.kind) {
+    case ast::NodeKind::Block: {
+      return build_block(static_cast<const ast::BlockStmt&>(statement));
+    }
+    case ast::NodeKind::EmptyStmt: return {};
+    case ast::NodeKind::Return: {
+      const auto& ret = static_cast<const ast::ReturnStmt&>(statement);
+      if (current_is_destructor()) {
+        error(ret.span, DiagId::SemaUnsupported,
+              "`return` is not allowed in a destructor");
+        return {};
+      }
+      flow_terminated_ = true;
+      if (current_->returns_ref) {
+        HirExprId address;
+        if (ret.value == nullptr) {
+          error(ret.span, DiagId::SemaReturnType,
+                "a ref-returning function must return a place");
+        } else if (!place_capable_expr(*ret.value)) {
+          error(ret.span, DiagId::SemaTypeMismatch,
+                "a ref return must name an addressable place");
+        } else if (ret.value->kind == ast::NodeKind::Identifier &&
+                   !find_local(static_cast<const ast::IdentifierExpr&>(*ret.value).name) &&
+                   find_extern_var(
+                       static_cast<const ast::IdentifierExpr&>(*ret.value).name,
+                       ret.span)
+                       .has_value()) {
+          error(ret.span, DiagId::SemaUnsupported,
+                "a ref return cannot borrow a global variable");
+        } else if (build_global_place(*ret.value, ret.span).has_value()) {
+          error(ret.span, DiagId::SemaUnsupported,
+                "a ref return cannot borrow a global variable");
+        } else if (std::optional<hir::HirPlace> place = resolve_place(*ret.value)) {
+          check_moved_place(*place, ret.span);
+          bool rooted = false;
+          bool readonly_root = false;
+          if (current_this_.valid()) {
+            rooted = place->local == current_this_;
+            readonly_root = current_method_is_const_;
+          } else {
+            LocalId ref_param{};
+            int ref_params = 0;
+            for (LocalId param : current_->params) {
+              const hir::ParamMode mode = current_->locals[param.value()].mode;
+              if (mode == hir::ParamMode::Ref || mode == hir::ParamMode::ConstRef) {
+                ++ref_params;
+                ref_param = param;
+                readonly_root = mode == hir::ParamMode::ConstRef;
+              }
+            }
+            rooted = ref_params == 1 && place->local == ref_param;
+          }
+          if (!rooted) {
+            error(ret.span, DiagId::SemaUnsupported,
+                  "a ref return must borrow 'this' (method) or the unique ref parameter");
+          } else if (readonly_root && !current_->returns_const_ref) {
+            // S11.2.R? / S06.7: a readonly root cannot yield a mutable borrow.
+            error(ret.span, DiagId::SemaConstAssignment,
+                  "cannot return a mutable ref to a readonly (const) location");
+          } else if (!types_.is_pointer(current_->return_type) ||
+                     place_type(*place) != types_.info(current_->return_type).element) {
+            error(ret.span, DiagId::SemaTypeMismatch,
+                  "ref return type does not match the returned place");
+          } else {
+            address = unit_.add_expr(current_->return_type, ret.span,
+                                     hir::HirAddressOf{*place});
+          }
+        }
+        return unit_.add_stmt(ret.span, hir::HirReturn{address});
+      }
+      const TypeId expected = current_->return_type;
+      HirExprId value;
+      if (ret.value != nullptr) {
+        if (types_.is_void(expected)) {
+          (void)build_expr(*ret.value, TypeId{});
+          error(ret.span, DiagId::SemaReturnType, "void function cannot return a value");
+        } else {
+          // A bare local or by-value parameter of a move-only type is move-eligible on
+          // return (S06.1.R03.3): no explicit `move` is required, but `(x)` suppresses it.
+          HirExprId raw;
+          bool implicit_move = false;
+          if (ret.value->kind == ast::NodeKind::Identifier) {
+            const auto& identifier = static_cast<const ast::IdentifierExpr&>(*ret.value);
+            if (const auto local = find_local(identifier.name); local.has_value() &&
+                local->value() < current_->locals.size()) {
+              const hir::HirLocal& source = current_->locals[local->value()];
+              const TypeId source_type = types_.unqualified(source.type);
+              std::unordered_set<std::uint32_t> copy_seen;
+              std::unordered_set<std::uint32_t> move_seen;
+              const bool source_const = source.is_const || types_.is_const(source.type);
+              if (source_const && source_type == types_.unqualified(expected) &&
+                  types_.is_struct(source_type) && !type_copyable(source_type, copy_seen)) {
+                // A const source cannot be moved; report the copy error here so the
+                // const-place read does not reach the verifier.
+                error(ret.span, DiagId::SemaUnsupported,
+                      "cannot copy a value of a nocopy type by return (source is const)");
+                raw = make_error(ret.span);
+                implicit_move = true;
+              } else if (!source.is_ref && !source_const &&
+                         source_type == types_.unqualified(expected) &&
+                         types_.is_struct(source_type) &&
+                         !type_copyable(source_type, copy_seen) &&
+                         type_movable(source_type, move_seen)) {
+                if (const auto place = resolve_place(*ret.value);
+                    place.has_value() && place->projections.empty()) {
+                  mark_place_moved(place_key(*place));
+                  raw = unit_.add_expr(source_type, ret.value->span,
+                                       hir::HirPlaceRead{*place});
+                  move_exprs_.insert(raw.value());
+                  implicit_move = true;
+                }
+              }
+            }
+          }
+          if (!implicit_move) raw = build_expr(*ret.value, expected);
+          if (types_.is_struct(expected) && types_.info(expected).is_nocopy &&
+              std::holds_alternative<hir::HirPlaceRead>(unit_.expr(raw).data) &&
+              !move_exprs_.contains(raw.value())) {
+            std::unordered_set<std::uint32_t> seen;
+            if (!type_movable(expected, seen)) {
+              error(ret.span, DiagId::SemaUnsupported,
+                    "cannot copy or move a value of a nocopy nomove type by return");
+            } else {
+              error(ret.span, DiagId::SemaUnsupported,
+                    "cannot copy a value of a nocopy type by return");
+            }
+          }
+          value = materialize_copy(raw, ret.span);
+        }
+      } else if (!types_.is_void(expected) && !types_.is_error(expected)) {
+        error(ret.span, DiagId::SemaReturnType, "non-void function must return a value");
+      }
+      if (value.valid() &&
+          (types_.is_class(unit_.expr(value).type) ||
+           types_.is_interface_value(unit_.expr(value).type) ||
+           types_.is_delegate(unit_.expr(value).type) ||
+           types_.is_dynamic_array(unit_.expr(value).type) ||
+           types_.is_weak(unit_.expr(value).type)) &&
+          std::holds_alternative<hir::HirMove>(unit_.expr(value).data)) {
+        const TypeId type = unit_.expr(value).type;
+        const LocalId temp = add_local(interner_.intern("$move_ret"), type, false,
+                                       false, ret.span, false);
+        pending_stmts_.push_back(unit_.add_stmt(
+            ret.span, hir::HirLocalDecl{temp, value}));
+        value = unit_.add_expr(type, ret.span,
+                               hir::HirPlaceRead{hir::HirPlace{temp, {}}});
+      }
+      const EscapeOrigins returned = expr_origins(value);
+      if (returned.frame) {
+        error(ret.span, DiagId::SemaUnsupported,
+              "a ref capture of a function-local cannot escape by return");
+      }
+      note_escape(returned);
+      return unit_.add_stmt(ret.span, hir::HirReturn{value});
+    }
+    case ast::NodeKind::ExprStmt: {
+      const auto& expr_stmt = static_cast<const ast::ExprStmt&>(statement);
+      if (expr_stmt.expr != nullptr && expr_stmt.expr->kind == ast::NodeKind::Call) {
+        const auto& call = static_cast<const ast::CallExpr&>(*expr_stmt.expr);
+        if (const auto kind = builtin_call_kind(call); kind.has_value()) {
+          return build_builtin_assert(call, *kind, expr_stmt.span);
+        }
+      }
+      const HirExprId expr = build_expr(*expr_stmt.expr, TypeId{});
+      return unit_.add_stmt(expr_stmt.span, hir::HirExprStmt{expr});
+    }
+    case ast::NodeKind::IfStmt: {
+      const auto& if_statement = static_cast<const ast::IfStmt&>(statement);
+      if (if_statement.condition != nullptr &&
+          if_statement.condition->kind == ast::NodeKind::Is &&
+          !static_cast<const ast::IsExpr&>(*if_statement.condition).bindings.empty()) {
+        return build_is_pattern_if(if_statement);
+      }
+      const HirExprId condition = build_expr(*if_statement.condition, types_.bool_type());
+      if (!types_.is_bool(unit_.expr(condition).type) &&
+          !types_.is_error(unit_.expr(condition).type)) {
+        error(if_statement.condition->span, DiagId::SemaTypeMismatch,
+              "'if' condition must be bool");
+      }
+      const auto initial_moved = moved_places_;
+      const auto initial_init = initialized_locals_;
+      ++control_depth_;
+      flow_terminated_ = false;
+      initialized_locals_ = initial_init;
+      const HirStmtId then_branch =
+          if_statement.then_branch ? build_block(*if_statement.then_branch) : HirStmtId{};
+      --control_depth_;
+      auto then_moved = std::move(moved_places_);
+      const bool then_terminated = flow_terminated_;
+      auto then_init = std::move(initialized_locals_);
+      moved_places_ = initial_moved;
+      HirStmtId else_branch;
+      std::unordered_set<std::string> else_moved = initial_moved;
+      initialized_locals_ = initial_init;
+      flow_terminated_ = false;
+      if (if_statement.else_branch != nullptr) {
+        ++control_depth_;
+        else_branch = build_stmt(*if_statement.else_branch);
+        --control_depth_;
+        else_moved = std::move(moved_places_);
+      }
+      const bool else_terminated = flow_terminated_;
+      auto else_init = std::move(initialized_locals_);
+      if (then_terminated && else_terminated) {
+        flow_terminated_ = true;
+        initialized_locals_ = std::move(then_init);
+      } else if (then_terminated) {
+        flow_terminated_ = false;
+        initialized_locals_ = std::move(else_init);
+      } else if (else_terminated) {
+        flow_terminated_ = false;
+        initialized_locals_ = std::move(then_init);
+      } else {
+        flow_terminated_ = false;
+        initialized_locals_.clear();
+        for (const std::uint32_t id : then_init) {
+          if (else_init.contains(id)) initialized_locals_.insert(id);
+        }
+      }
+      // Strict (Rust-like): a value moved on any path counts as moved (S07.4.R02.4).
+      moved_places_ = std::move(then_moved);
+      moved_places_.insert(else_moved.begin(), else_moved.end());
+      return unit_.add_stmt(if_statement.span, hir::HirIf{condition, then_branch, else_branch});
+    }
+    case ast::NodeKind::WhileStmt: {
+      const auto& while_statement = static_cast<const ast::WhileStmt&>(statement);
+      const HirExprId condition = build_expr(*while_statement.condition, types_.bool_type());
+      if (!types_.is_bool(unit_.expr(condition).type) &&
+          !types_.is_error(unit_.expr(condition).type)) {
+        error(while_statement.condition->span, DiagId::SemaTypeMismatch,
+              "'while' condition must be bool");
+      }
+      auto initial_init = initialized_locals_;
+      const bool initial_term = flow_terminated_;
+      HirStmtId body;
+      ++loop_depth_;
+      ++control_depth_;
+      ++move_barrier_depth_;
+      flow_terminated_ = false;
+      if (while_statement.body) body = build_block(*while_statement.body);
+      --move_barrier_depth_;
+      --control_depth_;
+      --loop_depth_;
+      initialized_locals_ = std::move(initial_init);
+      flow_terminated_ = initial_term;
+      return unit_.add_stmt(while_statement.span, hir::HirWhile{condition, body});
+    }
+    case ast::NodeKind::ForStmt: {
+      const auto& for_statement = static_cast<const ast::ForStmt&>(statement);
+      auto saved_scope = scope_;
+      scope_marks_.push_back(static_cast<std::uint32_t>(current_->locals.size()));
+      scope_declared_.push_back({});
+      const bool initial_term = flow_terminated_;
+      HirStmtId init;
+      if (for_statement.init != nullptr) init = build_stmt(*for_statement.init);
+      auto after_init = initialized_locals_;
+      flow_terminated_ = false;
+      HirExprId condition;
+      if (for_statement.condition != nullptr) {
+        condition = build_expr(*for_statement.condition, types_.bool_type());
+        if (!types_.is_bool(unit_.expr(condition).type) &&
+            !types_.is_error(unit_.expr(condition).type)) {
+          error(for_statement.condition->span, DiagId::SemaTypeMismatch,
+                "'for' condition must be bool");
+        }
+      }
+      HirStmtId step;
+      HirStmtId body;
+      ++loop_depth_;
+      ++control_depth_;
+      ++move_barrier_depth_;
+      if (for_statement.step != nullptr) step = build_stmt(*for_statement.step);
+      if (for_statement.body != nullptr) body = build_block(*for_statement.body);
+      --move_barrier_depth_;
+      --control_depth_;
+      --loop_depth_;
+      scope_marks_.pop_back();
+  scope_declared_.pop_back();
+  scope_ = std::move(saved_scope);
+      initialized_locals_ = std::move(after_init);
+      flow_terminated_ = initial_term;
+      return unit_.add_stmt(for_statement.span,
+                            hir::HirFor{init, condition, step, body});
+    }
+    case ast::NodeKind::BreakStmt: {
+      flow_terminated_ = true;
+      if (loop_depth_ == 0) {
+        error(statement.span, DiagId::SemaLoopControl, "'break' outside a loop");
+      }
+      return unit_.add_stmt(statement.span, hir::HirBreak{});
+    }
+    case ast::NodeKind::ContinueStmt: {
+      flow_terminated_ = true;
+      if (loop_depth_ == 0) {
+        error(statement.span, DiagId::SemaLoopControl, "'continue' outside a loop");
+      }
+      return unit_.add_stmt(statement.span, hir::HirContinue{});
+    }
+    case ast::NodeKind::MatchStmt: {
+      auto saved_init = initialized_locals_;
+      const bool saved_term = flow_terminated_;
+      const auto& match_statement = static_cast<const ast::MatchStmt&>(statement);
+      const HirStmtId result =
+          build_match(match_statement.scrutinee, match_statement.arms, match_statement.span);
+      initialized_locals_ = std::move(saved_init);
+      flow_terminated_ = saved_term;
+      return result;
+    }
+    case ast::NodeKind::ForInStmt: {
+      return build_for_in(static_cast<const ast::ForInStmt&>(statement));
+    }
+    case ast::NodeKind::ThrowStmt: {
+      const auto& thrown = static_cast<const ast::ThrowStmt&>(statement);
+      flow_terminated_ = true;
+      if (current_->is_noexcept) {
+        error(thrown.span, DiagId::SemaUnsupported,
+              "cannot throw from a noexcept function");
+      }
+      if (thrown.rethrow) {
+        if (catch_depth_ == 0) {
+          error(thrown.span, DiagId::SemaUnsupported,
+                "'throw;' is only valid inside a catch block");
+        }
+        hir::HirThrow result{HirExprId{}, true, LocalId{}, LocalId{}};
+        if (!catch_scopes_.empty()) {
+          // Rethrow the exact captured handle and tag; this stays correct even if a nested
+          // catch overwrites the runtime globals. Interface catches work because the raw
+          // handle is captured alongside the dynamic binding.
+          const CatchScope& scope = catch_scopes_.back();
+          result.value_binding = scope.value;
+          result.tag_binding = scope.tag;
+        }
+        return unit_.add_stmt(thrown.span, result);
+      }
+      const HirExprId value = build_expr(*thrown.value, TypeId{});
+      const TypeId type = unit_.expr(value).type;
+      if (!types_.is_class(type) && !types_.is_error(type)) {
+        error(thrown.span, DiagId::SemaTypeMismatch,
+              "thrown values must be class handles");
+      } else if (types_.is_class(type) && !is_throwable(type)) {
+        error(thrown.span, DiagId::SemaTypeMismatch,
+              "thrown class must implement Error or Exception");
+      }
+      return unit_.add_stmt(thrown.span, hir::HirThrow{value, false, LocalId{}, LocalId{}});
+    }
+    case ast::NodeKind::ParaStmt: {
+      const auto& para = static_cast<const ast::ParaStmt&>(statement);
+      if (single_threaded_) {
+        error(statement.span, DiagId::SemaUnsupported,
+              "'para' is not available in single-threaded builds");
+      }
+      hir::HirPara lowered;
+      for (const ast::BlockStmt* section : para.sections) {
+        std::unordered_set<std::uint32_t> captures;
+        active_captures_ = &captures;
+        capture_boundary_ = current_->locals.size();
+        captured_this_ = false;
+        lowered.sections.push_back(section != nullptr ? build_block(*section)
+                                                      : HirStmtId{});
+        check_para_captures(statement.span);
+      }
+      return unit_.add_stmt(statement.span, std::move(lowered));
+    }
+    case ast::NodeKind::TryStmt: {
+
+      auto initial_init = initialized_locals_;
+
+      const bool initial_term = flow_terminated_;
+
+      const auto& try_stmt = static_cast<const ast::TryStmt&>(statement);
+
+      hir::HirTry lowered;
+
+      std::vector<TypeId> caught_types;
+
+      // Lower catch types first: exhaustiveness decides whether exceptions can leave the
+
+      // try, which the moved-ref guard needs before building the body.
+
+      for (const ast::CatchClause& clause : try_stmt.catches) {
+
+        const TypeId type =
+
+            clause.type != nullptr ? lower_type(*clause.type) : types_.error_type();
+
+        if (!types_.is_class(type) && !types_.is_interface(type) &&
+
+            !types_.is_error(type)) {
+
+          error(clause.span, DiagId::SemaTypeMismatch,
+
+                "catch requires a class or interface type");
+
+        } else if (types_.is_class(type) && !is_throwable(type)) {
+
+          error(clause.span, DiagId::SemaTypeMismatch,
+
+                "catch class must implement Error or Exception");
+
+        }
+
+        for (TypeId previous : caught_types) {
+
+          if (previous == type) {
+
+            error(clause.span, DiagId::SemaDuplicateName,
+
+                  "duplicate catch type");
+
+          } else if (types_.is_class(type) && types_.is_interface(previous) &&
+
+                     class_conforms(type, previous)) {
+
+            error(clause.span, DiagId::SemaUnsupported,
+
+                  "catch is unreachable: the class conforms to an earlier interface catch");
+
+          }
+
+        }
+
+        caught_types.push_back(type);
+
+      }
+
+      bool exhaustive = false;
+
+      {
+
+        bool has_error = false;
+
+        bool has_exception = false;
+
+        for (TypeId type : caught_types) {
+
+          if (type == types_.error_interface_type()) has_error = true;
+
+          if (type == types_.exception_interface_type()) has_exception = true;
+
+        }
+
+        exhaustive = has_error && has_exception;
+
+      }
+
+      ++control_depth_;
+
+      ++move_barrier_depth_;
+
+      if (exhaustive) ++exhaustive_try_depth_;
+
+      lowered.body = try_stmt.body != nullptr ? build_block(*try_stmt.body) : HirStmtId{};
+
+      if (exhaustive) --exhaustive_try_depth_;
+
+      --move_barrier_depth_;
+
+      --control_depth_;
+
+      const auto body_moved = moved_places_;
+
+      std::vector<std::unordered_set<std::string>> catch_moved;
+
+      for (std::size_t i = 0; i < try_stmt.catches.size(); ++i) {
+
+        const ast::CatchClause& clause = try_stmt.catches[i];
+
+        const TypeId type = i < caught_types.size() ? caught_types[i]
+
+                                                    : types_.error_type();
+
+        initialized_locals_ = initial_init;
+
+        const bool dynamic_binding = types_.is_interface(type);
+
+        const TypeId binding_type =
+
+            dynamic_binding ? types_.dynamic_interface_type(type) : type;
+
+        const LocalId binding =
+
+            add_local(clause.name, binding_type, false, false, clause.span);
+
+        const LocalId exception_value = add_local(
+            interner_.intern("$exc_value" + std::to_string(match_counter_++)),
+            types_.pointer_to(types_.byte_type()), false, false, clause.span);
+
+        const LocalId exception_tag = add_local(
+            interner_.intern("$exc_tag" + std::to_string(match_counter_++)),
+            types_.ulong_type(), false, false, clause.span);
+
+        const auto saved_scope = scope_;
+
+        scope_[clause.name] = binding;
+
+        moved_places_ = body_moved;
+
+        ++catch_depth_;
+
+        ++control_depth_;
+
+        ++move_barrier_depth_;
+
+        catch_scopes_.push_back({type, binding, exception_value, exception_tag,
+                                 dynamic_binding});
+
+        const HirStmtId body =
+
+            clause.body != nullptr ? build_block(*clause.body) : HirStmtId{};
+
+        catch_scopes_.pop_back();
+
+        --move_barrier_depth_;
+
+        --control_depth_;
+
+        --catch_depth_;
+
+        scope_ = saved_scope;
+
+        catch_moved.push_back(std::move(moved_places_));
+
+        lowered.catches.push_back(
+            {type, binding, body, dynamic_binding, exception_value, exception_tag});
+
+      }
+
+      // Strict: both the normal body exit and every catch exit may leave values moved.
+
+      moved_places_ = body_moved;
+
+      for (const auto& state : catch_moved) {
+
+        moved_places_.insert(state.begin(), state.end());
+
+      }
+
+      initialized_locals_ = std::move(initial_init);
+
+      flow_terminated_ = initial_term;
+
+      return unit_.add_stmt(try_stmt.span, std::move(lowered));
+
+    }
+    case ast::NodeKind::UnsafeStmt: {
+      const auto& unsafe_statement = static_cast<const ast::UnsafeStmt&>(statement);
+      if (!unsafe_statement.has_safety_comment) {
+        error(statement.span, DiagId::UnsafeSafetyCommentMissing,
+              "unsafe block requires a non-empty '// SAFETY:' comment");
+      } else if (unsafe_statement.safety_comment_empty) {
+        error(statement.span, DiagId::UnsafeSafetyCommentEmpty,
+              "unsafe block's '// SAFETY:' comment must state why the preconditions hold");
+      }
+      HirStmtId body;
+      ++unsafe_depth_;
+      if (unsafe_statement.body != nullptr) body = build_block(*unsafe_statement.body);
+      --unsafe_depth_;
+      return unit_.add_stmt(statement.span, hir::HirUnsafeBlock{body});
+    }
+    case ast::NodeKind::AssignStmt: {
+      return build_assignment(static_cast<const ast::AssignStmt&>(statement));
+    }
+    case ast::NodeKind::DeclStmt: {
+      const auto& decl = static_cast<const ast::DeclStmt&>(statement);
+      if (decl.is_auto) {
+        if (decl.init == nullptr) {
+          error(decl.span, DiagId::SemaMissingInitializer,
+                "'auto' requires an initializer");
+          return {};
+        }
+        const HirExprId init = build_expr(*decl.init, TypeId{});
+        const TypeId type = unit_.expr(init).type;
+        if (types_.is_error(type)) return {};
+        // `auto` needs one concrete type: `null` is a literal, not a type (S02.3.R08).
+        if (types_.is_null(type)) {
+          error(decl.span, DiagId::SemaUnknownType, "cannot infer a type from 'null'");
+          return {};
+        }
+        if (types_.is_void(type)) {
+          error(decl.span, DiagId::SemaUnknownType, "cannot infer a type from a void value");
+          return {};
+        }
+        return build_local_declaration(type, decl.is_const, decl.name, nullptr,
+                                       decl.span, init);
+      }
+      const TypeId type =
+          decl.type != nullptr ? lower_type(*decl.type) : types_.error_type();
+      std::vector<HirStmtId> declarations;
+      const HirStmtId first = build_local_declaration(
+          type, decl.is_const, decl.name, decl.init, decl.span);
+      if (first.valid()) declarations.push_back(first);
+      for (const auto& [extra_name, extra_init] : decl.extra_declarators) {
+        const HirStmtId extra = build_local_declaration(
+            type, decl.is_const, extra_name, extra_init, decl.span);
+        if (extra.valid()) declarations.push_back(extra);
+      }
+      if (declarations.size() == 1) return declarations.front();
+      return unit_.add_stmt(decl.span, hir::HirStmtGroup{std::move(declarations)});
+    }
+    default:
+      error(statement.span, DiagId::SemaUnsupported, "this statement is not implemented yet");
+      return {};
+  }
+}
+}  // namespace muc

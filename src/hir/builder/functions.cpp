@@ -1,0 +1,741 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Zhang Guolong
+
+// owns:      function declaration and extern signature matching
+// not:       function body building (see bodies.cpp)
+// pass:      sema → hir
+// concept:   function declarations
+
+#include "hir/hir_builder.hpp"
+#include "hir/builder/detail.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <functional>
+#include <limits>
+#include <numeric>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <unordered_set>
+#include <utility>
+
+#include "base/integer_ops.hpp"
+#include "base/parse.hpp"
+#include "base/string_interner.hpp"
+#include "hir/hir_references.hpp"
+#include "load/unit_loader.hpp"
+
+namespace muc {
+
+using namespace hir_detail;
+
+bool HirBuilder::extern_signature_matches(const ast::FuncDecl& declaration,
+                                          const hir::HirFunction& existing) {
+  if (!existing.is_extern || existing.is_variadic != declaration.is_variadic) {
+    return false;
+  }
+  const TypeId return_type = declaration.return_type != nullptr
+                                 ? lower_type(*declaration.return_type)
+                                 : types_.void_type();
+  if (!types_.const_compatible(existing.return_type, return_type) ||
+      existing.params.size() != declaration.params.size()) {
+    return false;
+  }
+  for (std::size_t i = 0; i < declaration.params.size(); ++i) {
+    const ast::Param& param = declaration.params[i];
+    const TypeId type = param.type != nullptr ? lower_type(*param.type)
+                                              : types_.error_type();
+    if (!types_.const_compatible(existing.locals[existing.params[i].value()].type,
+                                 type)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool HirBuilder::same_extern_signature(const hir::HirFunction& left,
+                                       const hir::HirFunction& right) const {
+  if (!left.is_extern || !right.is_extern ||
+      left.is_variadic != right.is_variadic ||
+      !types_.const_compatible(left.return_type, right.return_type) ||
+      left.params.size() != right.params.size()) {
+    return false;
+  }
+  for (std::size_t i = 0; i < left.params.size(); ++i) {
+    if (!types_.const_compatible(left.locals[left.params[i].value()].type,
+                                 right.locals[right.params[i].value()].type)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+void HirBuilder::declare_functions() {
+  for (std::size_t unit = 0; unit < programs_.size(); ++unit) {
+    current_unit_ = static_cast<std::uint32_t>(unit);
+    for (const ast::FuncDecl* function : programs_[unit]->functions) {
+    const std::string name(interner_.view(function->name));
+    const ast::Visibility visibility = effective_visibility(function->visibility);
+    if (!function->type_params.empty()) {
+      if (function->is_export) {
+        error(function->span, DiagId::SemaUnsupported,
+              "a generic declaration cannot be 'export'ed");
+        continue;
+      }
+      (void)validate_default_arguments(function->params, false, function->span);
+      std::vector<GenericFuncDecl>& symbols = generic_funcs_[name];
+      bool duplicate_in_unit = false;
+      for (const GenericFuncDecl& symbol : symbols) {
+        if (symbol.unit == current_unit_) {
+          error(function->span, DiagId::SemaDuplicateName,
+                "duplicate generic function '" + name + "'");
+          duplicate_in_unit = true;
+        }
+      }
+      if (!duplicate_in_unit) {
+        symbols.push_back(GenericFuncDecl{function, current_unit_, visibility});
+      }
+      continue;
+    }
+    bool duplicate = false;
+    if (const auto found = function_symbols_.find(function->name);
+        found != function_symbols_.end()) {
+      for (const FunctionSymbol& symbol : found->second) {
+        const bool same_unit = symbol.unit == current_unit_;
+        const bool visible = symbol.visibility != ast::Visibility::Private &&
+                             visibility != ast::Visibility::Private;
+        if (!same_unit && !visible) continue;
+        if (same_unit) {
+          duplicate = true;
+          break;
+        }
+        // C headers are commonly bound by several units; identical `extern`
+        // declarations of the same symbol are one declaration, not a conflict.
+        if (!function->is_extern || !symbol.id.valid() ||
+            symbol.id.value() >= unit_.functions.size() ||
+            !unit_.function(symbol.id).is_extern ||
+            !extern_signature_matches(*function, unit_.function(symbol.id))) {
+          duplicate = true;
+          break;
+        }
+      }
+    }
+    if (duplicate) {
+      if (name == "main") {
+        error(function->span, DiagId::SemaDuplicateName,
+              "`main` cannot be overloaded (at most one `main` per unit)");
+      } else {
+        bool extern_mismatch = false;
+        for (const FunctionSymbol& symbol : function_symbols_[function->name]) {
+          if (symbol.unit != current_unit_ &&
+              (symbol.visibility == ast::Visibility::Private ||
+               visibility == ast::Visibility::Private)) {
+            continue;
+          }
+          if (symbol.id.valid() && symbol.id.value() < unit_.functions.size() &&
+              unit_.function(symbol.id).is_extern != function->is_extern) {
+            extern_mismatch = true;
+          }
+        }
+        if (extern_mismatch) {
+          error(function->span, DiagId::SemaDuplicateName,
+                "function `" + name + "` cannot be declared both `extern` and normal");
+        } else {
+          error(function->span, DiagId::SemaDuplicateName,
+                "duplicate function '" + name + "'");
+        }
+      }
+    }
+
+    hir::HirFunction lowered;
+    lowered.name = function->name;
+    lowered.return_type =
+        function->return_type ? lower_type(*function->return_type) : types_.error_type();
+    if (types_.kind(lowered.return_type) == TypeKind::Array) {
+      error(function->span, DiagId::SemaUnsupported,
+            "a static array cannot be returned by value; return a pointer or use an "
+            "out-parameter");
+    }
+    lowered.returns_ref = function->returns_ref;
+    lowered.returns_const_ref = function->returns_const_ref;
+    check_ref_return_type(lowered, function->span);
+    lowered.is_extern = function->is_extern;
+    lowered.is_export = function->is_export;
+    lowered.is_unsafe = function->is_unsafe;
+    lowered.is_noexcept = function->is_noexcept;
+    lowered.is_variadic = function->is_variadic;
+
+    std::unordered_map<InternedString, bool> seen_params;
+    for (const ast::Param& param : function->params) {
+      TypeId type = param.type ? lower_type(*param.type) : types_.error_type();
+      if (types_.is_void(type)) {
+        error(param.span, DiagId::SemaVoidValue, "parameter cannot have type 'void'");
+        type = types_.error_type();
+      }
+      if (!param.name.valid()) continue;
+      if (!seen_params.emplace(param.name, true).second) {
+        error(param.span, DiagId::SemaDuplicateName,
+              "duplicate parameter '" + std::string(interner_.view(param.name)) + "'");
+        continue;
+      }
+      if (param.mode != ast::ParamMode::Ref && param.mode != ast::ParamMode::ConstRef &&
+          param.mode != ast::ParamMode::MoveRef &&
+          types_.kind(type) == TypeKind::Array) {
+        error(param.span, DiagId::SemaUnsupported,
+              "a static array cannot be passed by value; declare the parameter "
+              "'const ref' or as a pointer");
+      }
+      if ((function->is_extern || function->is_export) &&
+          param.mode == ast::ParamMode::Move) {
+        error(param.span, DiagId::SemaUnsupported,
+              "'move' parameters are not part of the C ABI");
+      }
+      const LocalId local{static_cast<std::uint32_t>(lowered.locals.size())};
+      const bool by_ref = param.mode == ast::ParamMode::Ref ||
+                          param.mode == ast::ParamMode::ConstRef ||
+                          param.mode == ast::ParamMode::MoveRef;
+      const TypeId local_type = by_ref ? types_.pointer_to(type) : type;
+      const hir::ParamMode stored_mode =
+          by_ref || param.mode == ast::ParamMode::Move ? param_mode(param.mode)
+                                                       : hir::ParamMode::Value;
+      lowered.locals.push_back({param.name, local_type, true,
+                                param_is_const(param.mode), param.span, by_ref,
+                                stored_mode});
+      lowered.params.push_back(local);
+    }
+
+    if (name == "main" && !function->is_extern && !function->is_export) {
+      // S06.6.R01: `int main()` or `int main(int argc, char** argv)`.
+      if (lowered.return_type != types_.int_type()) {
+        error(function->span, DiagId::SemaTypeMismatch, "`main` must return `int`");
+      }
+      if (!function->params.empty() && function->params.size() != 2) {
+        error(function->span, DiagId::SemaArgumentCount,
+              "`main` must have either no parameters or exactly 2");
+      } else if (function->params.size() == 2) {
+        const TypeId first = function->params[0].type != nullptr
+                                 ? lower_type(*function->params[0].type)
+                                 : types_.error_type();
+        const TypeId second = function->params[1].type != nullptr
+                                  ? lower_type(*function->params[1].type)
+                                  : types_.error_type();
+        if (first != types_.int_type()) {
+          error(function->params[0].span, DiagId::SemaTypeMismatch,
+                "`main`'s first parameter must be `int`");
+        }
+        const bool argv_ok =
+            types_.is_pointer(second) && types_.is_pointer(types_.info(second).element) &&
+            types_.info(types_.info(second).element).element == types_.char_type();
+        if (!argv_ok) {
+          error(function->params[1].span, DiagId::SemaTypeMismatch,
+                "`main`'s second parameter must be `char**`");
+        }
+      }
+    }
+
+    if (function->is_extern || function->is_export) {
+      
+      if (!c_abi_compatible(lowered.return_type)) {
+        error(function->span, DiagId::SemaTypeMismatch,
+              "extern return type is not C-compatible");
+      }
+      for (LocalId param : lowered.params) {
+        if (!c_abi_compatible(lowered.locals[param.value()].type)) {
+          error(function->span, DiagId::SemaTypeMismatch,
+                "extern parameter type is not C-compatible");
+        }
+      }
+      if (function->is_export) {
+        if (function->body == nullptr) {
+          error(function->span, DiagId::SemaUnsupported,
+                "an export function requires a body");
+        }
+        if (!function->is_noexcept) {
+          error(function->span, DiagId::SemaUnsupported,
+                "export functions must be noexcept until catch-all boundaries exist");
+        }
+      }
+    }
+
+    const bool defaults_ok = validate_default_arguments(
+        function->params, !function->is_extern && !function->is_export, function->span);
+    const FuncId id = unit_.add_function(std::move(apply_returns_ref(lowered)));
+    if (function->is_builtin) {
+      (void)validate_builtin_function(*function, unit_.function(id), current_unit_, visibility,
+                                      id);
+    }
+    if (defaults_ok) store_default_arguments(id, function->params, 0);
+    if (!duplicate) {
+      function_symbols_[function->name].push_back({id, current_unit_, visibility});
+    }
+    if (function->body != nullptr) {
+      bodies_.push_back(
+          {id, function, nullptr, TypeId{}, LocalId{}, false, current_unit_, {}, {}, false, {}});
+    }
+    }
+
+    // Methods become ordinary unit functions whose first parameter is `this: T*` (or the
+    // class handle). Declared methods and `extend T { ... }` methods share this one path.
+    struct MethodEntry {
+      TypeId owner;
+      const ast::FuncDecl* method;
+      std::uint32_t unit;
+      bool is_extension;
+    };
+    std::vector<MethodEntry> method_entries;
+    for (const ast::StructDecl* declaration : programs_[unit]->structs) {
+      std::optional<TypeId> owner;
+      if (const auto found = type_symbols_.find(declaration->name);
+          found != type_symbols_.end()) {
+        for (const TypeSymbol& symbol : found->second) {
+          if (symbol.unit == current_unit_) owner = symbol.type;
+        }
+      }
+      if (!owner.has_value()) continue;
+      for (const ast::FuncDecl* method : declaration->methods) {
+        method_entries.push_back({*owner, method, current_unit_, false});
+      }
+    }
+    for (const auto& [owner_value, methods] : extension_methods_) {
+      for (const ExtensionMethod& method : methods) {
+        if (method.unit != static_cast<std::uint32_t>(unit)) continue;
+        method_entries.push_back(
+            {TypeId{owner_value}, method.declaration, method.unit, true});
+      }
+    }
+
+    for (const MethodEntry& entry : method_entries) {
+      current_unit_ = entry.unit;
+      const TypeId owner_type = entry.owner;
+      const ast::FuncDecl* method = entry.method;
+      const std::string owner_name(types_.name(owner_type));
+      // S03.2.R? : a method and a field of the same type cannot share a name.
+      if (!method->is_constructor && !method->is_destructor && !method->is_operator) {
+        const std::string_view method_name = interner_.view(method->name);
+        for (const StructField& field : types_.info(owner_type).fields) {
+          if (field.name == method_name) {
+            error(method->span, DiagId::SemaDuplicateName,
+                  "method '" + std::string(method_name) + "' in '" + owner_name +
+                      "' has the same name as a field");
+            break;
+          }
+        }
+      }
+      const TypeId this_base =
+          method->is_const_method ? types_.const_type(owner_type) : owner_type;
+      const TypeId this_type =
+          types_.is_class(owner_type) ? this_base : types_.pointer_to(this_base);
+      const bool copy_ctor = method->is_copy_constructor;
+      const bool move_ctor = method->is_move_constructor;
+      const bool copy_assign = method->is_copy_assignment;
+      const bool move_assign = method->is_move_assignment;
+      const bool lifecycle_hook = copy_ctor || move_ctor || copy_assign || move_assign;
+      const bool is_operator = method->is_operator;
+      const bool is_static = method->is_static_method;
+      if (method->is_move_method) {
+        if (is_static || method->is_const_method || method->returns_ref ||
+            lifecycle_hook || method->is_constructor || method->is_destructor ||
+            is_operator) {
+          error(method->span, DiagId::SemaUnsupported,
+                "a move receiver is only allowed on a non-static, non-const value method");
+          continue;
+        }
+        if (types_.is_class(owner_type)) {
+          error(method->span, DiagId::SemaUnsupported,
+                "a move receiver is only allowed on a struct or variant");
+          continue;
+        }
+      }
+      if (is_static && is_operator) {
+        lower_static_operator(method, owner_type, entry.unit, {});
+        continue;
+      }
+      if (is_static &&
+          (lifecycle_hook || method->is_constructor || method->is_destructor)) {
+        error(method->span, DiagId::SemaUnsupported,
+              "constructors, destructors, and lifecycle hooks cannot be static");
+        continue;
+      }
+      const std::string op_symbol =
+          is_operator ? std::string(interner_.view(method->operator_symbol)) : std::string();
+      const std::uint64_t key =
+          method_key(owner_type, is_operator ? method->operator_symbol : method->name);
+      std::string display;
+      if (copy_ctor) {
+        display = owner_name + ".__copy_ctor";
+      } else if (move_ctor) {
+        display = owner_name + ".__move_ctor";
+      } else if (copy_assign) {
+        display = owner_name + ".__copy_assign";
+      } else if (move_assign) {
+        display = owner_name + ".__move_assign";
+      } else if (is_operator) {
+        const std::uint32_t ordinal = operator_counts_[key]++;
+        display = owner_name + ".__op_" + operator_tag(op_symbol) + "_" +
+                  std::to_string(ordinal);
+      } else if (method->is_constructor) {
+        display = owner_name + ".__ctor";
+      } else if (method->is_destructor) {
+        display = owner_name + ".__dtor";
+      } else {
+        display = owner_name + "." + std::string(interner_.view(method->name));
+      }
+
+      if (!method->type_params.empty()) {
+        if (lifecycle_hook || is_operator) {
+          error(method->span, DiagId::SemaUnsupported,
+                "lifecycle hooks and operators cannot be generic");
+          continue;
+        }
+        if (method->is_constructor || method->is_destructor) {
+          error(method->span, DiagId::SemaUnsupported,
+                "constructors and destructors cannot be generic");
+          continue;
+        }
+        if (const auto existing = generic_methods_.find(key);
+            existing != generic_methods_.end()) {
+          if (!entry.is_extension || !existing->second.is_extension ||
+              existing->second.unit == entry.unit) {
+            error(method->span, DiagId::SemaDuplicateName,
+                  "duplicate generic method '" + display + "'");
+            continue;
+          }
+          extra_generic_extension_methods_[key].push_back(
+              GenericMethodDecl{method, entry.unit, owner_type, true, {}});
+          continue;
+        }
+        generic_methods_.emplace(
+            key, GenericMethodDecl{method, current_unit_, owner_type,
+                                   entry.is_extension, {}});
+        continue;
+      }
+
+      hir::HirFunction lowered;
+      lowered.name = interner_.intern(display);
+      if (method->is_destructor) {
+        if (dtor_ids_.contains(owner_type.value())) {
+          error(method->span, DiagId::SemaDuplicateName,
+                "duplicate destructor for '" + owner_name + "'");
+          continue;
+        }
+        lowered.return_type = types_.void_type();
+      } else if (method->is_constructor) {
+        lowered.return_type = types_.void_type();
+      } else if (copy_assign || move_assign) {
+        lowered.return_type = types_.void_type();
+      } else if (is_operator) {
+        lowered.return_type =
+            method->return_type ? lower_type(*method->return_type) : types_.error_type();
+        lowered.returns_ref = method->returns_ref;
+        lowered.returns_const_ref = method->returns_const_ref;
+        check_ref_return_type(lowered, method->span);
+        lowered.is_noexcept = method->is_noexcept;
+        lowered.is_const_method = method->is_const_method;
+        lowered.is_operator = true;
+        lowered.operator_symbol = method->operator_symbol;
+      } else {
+        if (is_static) {
+          if (method_ids_.contains(key) || static_method_ids_.contains(key)) {
+            error(method->span, DiagId::SemaDuplicateName,
+                  "duplicate method '" + display + "'");
+            continue;
+          }
+        } else if ((method_ids_.contains(key) || static_method_ids_.contains(key)) &&
+                   (!entry.is_extension || !is_extension_method(key) ||
+                    extension_method_units_.at(key) == entry.unit)) {
+          error(method->span, DiagId::SemaDuplicateName, "duplicate method '" + display + "'");
+          continue;
+        }
+        lowered.return_type =
+            method->return_type ? lower_type(*method->return_type) : types_.error_type();
+        lowered.returns_ref = method->returns_ref;
+        lowered.returns_const_ref = method->returns_const_ref;
+        check_ref_return_type(lowered, method->span);
+        lowered.is_noexcept = method->is_noexcept;
+        lowered.is_unsafe = method->is_unsafe;
+        lowered.is_const_method = method->is_const_method;
+        lowered.is_move_method = method->is_move_method;
+        lowered.is_static_method = is_static;
+      }
+
+      const LocalId this_local = is_static ? LocalId{} : LocalId{0};
+      if (!is_static) {
+        lowered.locals.push_back(
+            {interner_.intern("this"), this_type, true, false, method->span, false});
+        lowered.params.push_back(this_local);
+      }
+
+      std::unordered_map<InternedString, bool> seen_params;
+      for (const ast::Param& param : method->params) {
+        TypeId type = param.type ? lower_type(*param.type) : types_.error_type();
+        if (types_.is_void(type)) {
+          error(param.span, DiagId::SemaVoidValue, "parameter cannot have type 'void'");
+          type = types_.error_type();
+        }
+        if (!param.name.valid()) continue;
+        if (!seen_params.emplace(param.name, true).second) {
+          error(param.span, DiagId::SemaDuplicateName,
+                "duplicate parameter '" + std::string(interner_.view(param.name)) + "'");
+          continue;
+        }
+        const LocalId local{static_cast<std::uint32_t>(lowered.locals.size())};
+        const bool allow_ref = true;
+        const bool by_ref = allow_ref &&
+                            (param.mode == ast::ParamMode::Ref ||
+                             param.mode == ast::ParamMode::ConstRef ||
+                             param.mode == ast::ParamMode::MoveRef);
+        const TypeId local_type = by_ref ? types_.pointer_to(type) : type;
+        const hir::ParamMode stored_mode =
+            by_ref || lifecycle_hook || param.mode == ast::ParamMode::Move
+                ? param_mode(param.mode)
+                : hir::ParamMode::Value;
+        lowered.locals.push_back({param.name, local_type, true,
+                                  param_is_const(param.mode), param.span,
+                                  by_ref, stored_mode});
+        lowered.params.push_back(local);
+      }
+
+      if (lifecycle_hook) {
+        if (types_.is_class(owner_type)) {
+          error(method->span, DiagId::SemaUnsupported,
+                "lifecycle hooks are only supported on structs");
+        }
+        const bool is_ctor = copy_ctor || move_ctor;
+        const hir::ParamMode expected_mode =
+            (copy_ctor || copy_assign) ? hir::ParamMode::ConstRef : hir::ParamMode::Move;
+        const hir::ParamMode actual_mode =
+            lowered.params.size() > 1
+                ? lowered.locals[lowered.params[1].value()].mode
+                : hir::ParamMode::Value;
+        const TypeId parameter_type = lowered.params.size() > 1
+                                       ? lowered.locals[lowered.params[1].value()].type
+                                       : types_.error_type();
+        const bool parameter_by_ref =
+            lowered.params.size() > 1 &&
+            lowered.locals[lowered.params[1].value()].is_ref;
+        const TypeId actual_type =
+            parameter_by_ref && types_.is_pointer(parameter_type)
+                ? types_.info(parameter_type).element
+                : parameter_type;
+        if (method->params.size() != 1 || actual_type != owner_type ||
+            actual_mode != expected_mode) {
+          error(method->span, DiagId::SemaTypeMismatch,
+                std::string(is_ctor ? "a copy/move constructor" : "an assignment operator") +
+                    " must take a single '" + owner_name +
+                    "' parameter by " + (expected_mode == hir::ParamMode::Move ? "move" : "const ref"));
+        }
+        if (!is_ctor && method->return_type != nullptr &&
+            !types_.is_void(lower_type(*method->return_type))) {
+          error(method->span, DiagId::SemaTypeMismatch,
+                "an assignment operator must return void");
+        }
+        auto& hooks = copy_ctor   ? copy_ctor_ids_
+                      : move_ctor ? move_ctor_ids_
+                      : copy_assign ? copy_assign_ids_
+                                    : move_assign_ids_;
+        if (hooks.contains(owner_type.value())) {
+          error(method->span, DiagId::SemaDuplicateName,
+                "duplicate lifecycle hook for '" + owner_name + "'");
+        }
+      }
+
+      if (is_operator && !lifecycle_hook) {
+        const std::size_t operand_count = lowered.params.size() - 1;
+        const auto operand = [&](std::size_t i) -> const hir::HirLocal& {
+          return lowered.locals[lowered.params[i + 1].value()];
+        };
+        const auto value_or_const_ref = [&](std::size_t i) {
+          const hir::ParamMode mode = operand(i).mode;
+          return mode == hir::ParamMode::Value || mode == hir::ParamMode::Const ||
+                 mode == hir::ParamMode::ConstRef;
+        };
+        const bool unary =
+            op_symbol == "~" ||
+            ((op_symbol == "+" || op_symbol == "-") && operand_count == 0);
+        const bool compare = op_symbol == "==" || op_symbol == "!=" ||
+                             op_symbol == "<" || op_symbol == "<=" ||
+                             op_symbol == ">" || op_symbol == ">=";
+        const bool compound = op_symbol == "+=" || op_symbol == "-=" ||
+                              op_symbol == "*=" || op_symbol == "/=" ||
+                              op_symbol == "%=" || op_symbol == "&=" ||
+                              op_symbol == "|=" || op_symbol == "^=" ||
+                              op_symbol == "<<=" || op_symbol == ">>=";
+        const bool binary = op_symbol == "+" || op_symbol == "-" ||
+                            op_symbol == "*" || op_symbol == "/" ||
+                            op_symbol == "%" || op_symbol == "&" ||
+                            op_symbol == "|" || op_symbol == "^" ||
+                            op_symbol == "<<" || op_symbol == ">>";
+        const bool index = op_symbol == "[]";
+        if (op_symbol == "=") {
+          error(method->span, DiagId::SemaUnsupported,
+                "operator= is reserved for copy/move lifecycle hooks");
+        } else if (index) {
+          if (operand_count < 1 || operand_count > 3) {
+            error(method->span, DiagId::SemaArgumentCount,
+                  "operator[] takes one to three isize indices");
+          }
+          for (std::size_t i = 0; i < operand_count; ++i) {
+            if (operand(i).type != types_.isize_type()) {
+              error(method->span, DiagId::SemaTypeMismatch,
+                    "operator[] indices must be isize");
+            }
+          }
+          if (types_.is_void(lowered.return_type)) {
+            error(method->span, DiagId::SemaTypeMismatch,
+                  "operator[] must return a value");
+          }
+        } else if (unary) {
+          if (operand_count != 0) {
+            error(method->span, DiagId::SemaArgumentCount,
+                  "unary operator '" + op_symbol + "' takes no operand");
+          }
+          if (!lowered.is_const_method) {
+            error(method->span, DiagId::SemaTypeMismatch,
+                  "unary operator '" + op_symbol + "' must be const");
+          }
+          if (types_.is_void(lowered.return_type)) {
+            error(method->span, DiagId::SemaTypeMismatch,
+                  "unary operator '" + op_symbol + "' must return a value");
+          }
+        } else if (binary || compare) {
+          if (operand_count != 1) {
+            error(method->span, DiagId::SemaArgumentCount,
+                  "binary operator '" + op_symbol + "' takes one operand");
+          } else if (!value_or_const_ref(0)) {
+            error(method->span, DiagId::SemaTypeMismatch,
+                  "operator operands must be by value or const ref");
+          }
+          if (!lowered.is_const_method) {
+            error(method->span, DiagId::SemaTypeMismatch,
+                  "binary operator '" + op_symbol + "' must be const");
+          }
+          if (compare && !types_.is_bool(lowered.return_type)) {
+            error(method->span, DiagId::SemaTypeMismatch,
+                  "comparison operator '" + op_symbol + "' must return bool");
+          } else if (!compare && types_.is_void(lowered.return_type)) {
+            error(method->span, DiagId::SemaTypeMismatch,
+                  "binary operator '" + op_symbol + "' must return a value");
+          }
+        } else if (compound) {
+          if (operand_count != 1) {
+            error(method->span, DiagId::SemaArgumentCount,
+                  "compound assignment '" + op_symbol + "' takes one operand");
+          } else if (!value_or_const_ref(0)) {
+            error(method->span, DiagId::SemaTypeMismatch,
+                  "operator operands must be by value or const ref");
+          }
+          if (lowered.is_const_method) {
+            error(method->span, DiagId::SemaTypeMismatch,
+                  "compound assignment '" + op_symbol + "' must not be const");
+          }
+          if (!types_.is_void(lowered.return_type)) {
+            error(method->span, DiagId::SemaTypeMismatch,
+                  "compound assignment '" + op_symbol + "' must return void");
+          }
+        } else {
+          error(method->span, DiagId::SemaUnsupported,
+                "operator '" + op_symbol + "' is not supported");
+        }
+
+        for (FuncId existing : operator_ids_[key]) {
+          const hir::HirFunction& other = unit_.function(existing);
+          if (other.params.size() != lowered.params.size()) continue;
+          bool same = true;
+          for (std::size_t p = 1; p < lowered.params.size(); ++p) {
+            const hir::HirLocal& mine = lowered.locals[lowered.params[p].value()];
+            const hir::HirLocal& theirs = other.locals[other.params[p].value()];
+            if (mine.type != theirs.type || mine.mode != theirs.mode) {
+              same = false;
+              break;
+            }
+          }
+          if (same) {
+            error(method->span, DiagId::SemaDuplicateName,
+                  "duplicate operator '" + op_symbol + "' for '" + owner_name + "'");
+            break;
+          }
+        }
+      }
+
+      bool duplicate_constructor = false;
+      if (method->is_constructor && !(copy_ctor || move_ctor)) {
+        for (FuncId existing : ctor_lists_[owner_type.value()]) {
+          const hir::HirFunction& other = unit_.function(existing);
+          if (other.params.size() != lowered.params.size()) continue;
+          bool same = true;
+          for (std::size_t p = 0; p < lowered.params.size(); ++p) {
+            if (other.locals[other.params[p].value()].type !=
+                lowered.locals[lowered.params[p].value()].type) {
+              same = false;
+              break;
+            }
+          }
+          if (same) duplicate_constructor = true;
+        }
+        if (duplicate_constructor) {
+          error(method->span, DiagId::SemaDuplicateName,
+                "duplicate constructor for '" + owner_name + "'");
+          continue;
+        }
+      }
+
+      lowered.is_noexcept = method->is_noexcept || method->is_destructor;
+      lowered.is_class_method = !is_static && types_.is_class(owner_type);
+      lowered.is_constructor = method->is_constructor;
+      if (method->is_constructor) lowered.constructor_owner = owner_type;
+      if (lowered.is_const_method && lowered.returns_ref &&
+          !lowered.returns_const_ref) {
+        error(method->span, DiagId::SemaConstAssignment,
+              "a const method must return a const ref, not a mutable ref");
+      }
+      const bool defaults_allowed = !method->is_constructor &&
+                                    !method->is_destructor && !lifecycle_hook &&
+                                    !is_operator;
+      const bool defaults_ok = validate_default_arguments(
+          method->params, defaults_allowed, method->span);
+      const FuncId id = unit_.add_function(std::move(apply_returns_ref(lowered)));
+      if (defaults_ok && defaults_allowed) {
+        store_default_arguments(id, method->params, is_static ? 0 : 1);
+      }
+      if (method->is_destructor) {
+        dtor_ids_.emplace(owner_type.value(), id);
+      } else if (copy_ctor || move_ctor) {
+        (copy_ctor ? copy_ctor_ids_ : move_ctor_ids_).emplace(owner_type.value(), id);
+        constructor_functions_.insert(id.value());
+        ctor_private_by_id_[id.value()] = method->is_private;
+      } else if (copy_assign || move_assign) {
+        (copy_assign ? copy_assign_ids_ : move_assign_ids_).emplace(owner_type.value(), id);
+      } else if (is_operator) {
+        operator_ids_[key].push_back(id);
+        operator_types_.insert(owner_type.value());
+      } else if (method->is_constructor) {
+        ctor_lists_[owner_type.value()].push_back(id);
+        constructor_functions_.insert(id.value());
+        ctor_private_by_id_[id.value()] = method->is_private;
+        ctor_ids_.emplace(owner_type.value(), id);
+        ctor_private_.emplace(owner_type.value(), method->is_private);
+      } else {
+        if (is_static) {
+          static_method_ids_.emplace(key, id);
+          static_method_private_.emplace(key, method->is_private);
+        } else if (method_ids_.contains(key)) {
+          extra_extension_methods_[key].push_back({id, entry.unit});
+        } else {
+          method_ids_.emplace(key, id);
+          method_private_.emplace(key, method->is_private);
+          if (entry.is_extension) extension_method_units_.emplace(key, entry.unit);
+        }
+      }
+      if (method->body != nullptr) {
+        bodies_.push_back(
+            {id, method, nullptr, owner_type, this_local, method->is_const_method,
+             current_unit_, {}, {}, is_static, {}});
+      }
+    }
+  }
+}
+}  // namespace muc

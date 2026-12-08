@@ -1,0 +1,619 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Zhang Guolong
+
+// owns:      place resolution and projection building
+// not:       assignment lowering
+// pass:      sema → hir
+// concept:   place resolution
+
+#include "hir/hir_builder.hpp"
+#include "hir/builder/detail.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <functional>
+#include <limits>
+#include <numeric>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <unordered_set>
+#include <utility>
+
+#include "base/integer_ops.hpp"
+#include "base/parse.hpp"
+#include "base/string_interner.hpp"
+#include "hir/hir_references.hpp"
+#include "load/unit_loader.hpp"
+
+namespace muc {
+
+using namespace hir_detail;
+
+TypeId HirBuilder::place_type(const hir::HirPlace& place) {
+  if (!place.local.valid() || place.local.value() >= current_->locals.size()) {
+    return types_.error_type();
+  }
+  TypeId type = current_->locals[place.local.value()].type;
+  for (const hir::HirProjection& projection : place.projections) {
+    if (projection.kind == hir::HirProjection::Kind::Index) {
+      if (types_.kind(type) != TypeKind::Array &&
+          !types_.is_dynamic_array(type)) {
+        return types_.error_type();
+      }
+      type = types_.info(type).element;
+    } else if (projection.kind == hir::HirProjection::Kind::Deref ||
+               projection.kind == hir::HirProjection::Kind::PtrIndex) {
+      if (types_.is_class(type) && projection.kind == hir::HirProjection::Kind::Deref) {
+        continue;
+      }
+      if (!types_.is_pointer(type)) return types_.error_type();
+      type = types_.info(type).element;
+    } else if (projection.kind == hir::HirProjection::Kind::VariantTag) {
+      if (types_.kind(type) != TypeKind::Variant) return types_.error_type();
+      type = types_.int_type();
+    } else if (projection.kind == hir::HirProjection::Kind::VariantPayload) {
+      if (types_.kind(type) != TypeKind::Variant) return types_.error_type();
+      const TypeInfo& info = types_.info(type);
+      if (projection.field >= info.alternatives.size() ||
+          projection.payload_index >= info.alternatives[projection.field].payload.size()) {
+        return types_.error_type();
+      }
+      type = info.alternatives[projection.field].payload[projection.payload_index];
+    } else {
+      const TypeKind kind = types_.kind(type);
+      if (kind != TypeKind::Struct && kind != TypeKind::Union && kind != TypeKind::Class) {
+        return types_.error_type();
+      }
+      const TypeInfo& info = types_.info(type);
+      if (projection.field >= info.fields.size()) return types_.error_type();
+      type = info.fields[projection.field].type;
+    }
+  }
+  return type;
+}
+
+HirExprId HirBuilder::build_index(const ast::Expr& index, Span span) {
+  HirExprId value = build_expr(index, TypeId{});
+  const TypeId raw = unit_.expr(value).type;
+  const TypeId type = types_.unqualified(raw);
+  const TypeId isize = types_.isize_type();
+  if (type == isize || types_.is_error(type)) {
+    // A const view of a signed scalar carries the same value; index positions need the
+    // plain type for the HIR verifier.
+    return raw == type ? value
+                       : unit_.add_expr(isize, unit_.expr(value).span,
+                                        hir::HirCast{value});
+  }
+  // S02.2.R04.2: a signed integer narrower than isize may be used as an index. HIR records
+  // it as an explicit cast so the verifier does not have to special-case index contexts.
+  if (types_.is_signed_integer(type) && types_.info(type).bits < types_.info(isize).bits) {
+    return unit_.add_expr(isize, unit_.expr(value).span, hir::HirCast{value});
+  }
+  error(span, DiagId::SemaTypeMismatch,
+        "array index must be isize or a narrower signed integer; use 'as isize'");
+  return value;
+}
+
+std::optional<hir::HirPlace> HirBuilder::materialize_place(const ast::Expr& target) {
+  if (place_capable_expr(target)) {
+    if (auto place = resolve_place(target); place.has_value()) return place;
+  }
+  HirExprId value = build_expr(target, TypeId{});
+  const TypeId type = unit_.expr(value).type;
+  if (types_.is_error(type) || types_.is_void(type)) return std::nullopt;
+  const LocalId temp =
+      add_local(interner_.intern("$tmp"), type, false, false, target.span, false);
+  merge_origins(temp, expr_origins(value));
+  pending_stmts_.push_back(
+      unit_.add_stmt(target.span, hir::HirAssign{hir::HirPlace{temp, {}}, value}));
+  return hir::HirPlace{temp, {}};
+}
+
+bool HirBuilder::flatten_field_chain(const ast::Expr& expr,
+                                     std::vector<InternedString>& names) {
+  std::vector<InternedString> reversed;
+  const ast::Expr* cursor = &expr;
+  while (cursor->kind == ast::NodeKind::Field) {
+    const auto& field = static_cast<const ast::FieldExpr&>(*cursor);
+    if (field.arrow || field.base == nullptr) return false;
+    reversed.push_back(field.field);
+    cursor = field.base;
+  }
+  if (cursor->kind != ast::NodeKind::Identifier) return false;
+  names.push_back(static_cast<const ast::IdentifierExpr&>(*cursor).name);
+  for (auto it = reversed.rbegin(); it != reversed.rend(); ++it) names.push_back(*it);
+  return names.size() >= 2;
+}
+
+std::optional<HirBuilder::QualifiedName> HirBuilder::split_qualified_name(
+    const ast::Expr& expr, Span span) {
+  std::vector<InternedString> names;
+  if (!flatten_field_chain(expr, names)) return std::nullopt;
+  if (find_local(names[0]) ||
+      find_extern_var(names[0], span, false).has_value()) {
+    return std::nullopt;
+  }
+  std::string missing_unit_name;
+  for (std::size_t len = names.size() - 1; len >= 1; --len) {
+    std::string unit_name(interner_.view(names[0]));
+    for (std::size_t i = 1; i < len; ++i) {
+      unit_name += ".";
+      unit_name += interner_.view(names[i]);
+    }
+    const auto unit = unit_by_name_.find(unit_name);
+    if (unit == unit_by_name_.end()) continue;
+    if (!unit_imported(unit->second)) {
+      if (missing_unit_name.empty()) missing_unit_name = unit_name;
+      continue;
+    }
+    if (programs_[unit->second]->unit_visibility == ast::Visibility::Private) {
+      error(span, DiagId::SemaUnknownName,
+            "private unit '" + unit_name + "' is not accessible");
+      return std::nullopt;
+    }
+    QualifiedName result;
+    result.unit = unit->second;
+    result.unit_name = unit_name;
+    result.trailing.assign(names.begin() + static_cast<std::ptrdiff_t>(len),
+                           names.end());
+    return result;
+  }
+  if (!missing_unit_name.empty()) {
+    error(span, DiagId::SemaUnknownName,
+          "unit '" + missing_unit_name + "' is not imported; add 'use " +
+              missing_unit_name + ";'");
+  }
+  return std::nullopt;
+}
+
+std::optional<hir::HirPlace> HirBuilder::build_global_place(
+    const ast::Expr& target, Span span) {
+  std::vector<const ast::Expr*> path;
+  const ast::Expr* cursor = &target;
+  while (true) {
+    if (cursor->kind == ast::NodeKind::Field) {
+      const auto& field = static_cast<const ast::FieldExpr&>(*cursor);
+      if (field.arrow || field.base == nullptr) return std::nullopt;
+      path.push_back(cursor);
+      cursor = field.base;
+      continue;
+    }
+    if (cursor->kind == ast::NodeKind::Index) {
+      const auto& index = static_cast<const ast::IndexExpr&>(*cursor);
+      if (index.base == nullptr || !index.extra_indices.empty()) return std::nullopt;
+      path.push_back(cursor);
+      cursor = index.base;
+      continue;
+    }
+    break;
+  }
+  if (cursor->kind != ast::NodeKind::Identifier || path.empty()) return std::nullopt;
+  const auto& identifier = static_cast<const ast::IdentifierExpr&>(*cursor);
+  if (find_local(identifier.name)) return std::nullopt;
+
+  // A qualified global (`unit.var`, `a.b.var`) names its unit through the innermost field
+  // nodes; the unit must be imported (S15.3.R03.3/S15.3.R04).
+  std::vector<const ast::Expr*> inner_fields;
+  for (auto it = path.rbegin(); it != path.rend() && (*it)->kind == ast::NodeKind::Field;
+       ++it) {
+    inner_fields.push_back(*it);
+  }
+  InternedString var_name = identifier.name;
+  std::optional<TypeId> external;
+  std::size_t consumed = 0;
+  std::size_t missing_unit_len = 0;
+  for (std::size_t len = inner_fields.size(); len >= 1; --len) {
+    std::string unit_name(interner_.view(identifier.name));
+    for (std::size_t i = 0; i + 1 < len; ++i) {
+      unit_name += ".";
+      unit_name +=
+          interner_.view(static_cast<const ast::FieldExpr&>(*inner_fields[i]).field);
+    }
+    const auto unit = unit_by_name_.find(unit_name);
+    if (unit == unit_by_name_.end()) continue;
+    if (!unit_imported(unit->second)) {
+      if (missing_unit_len == 0) missing_unit_len = len;
+      continue;
+    }
+    const InternedString candidate =
+        static_cast<const ast::FieldExpr&>(*inner_fields[len - 1]).field;
+    const auto ref = find_extern_var_in_unit(unit->second, candidate);
+    if (ref.has_value()) {
+      var_name = ref->symbol;
+      external = ref->type;
+      consumed = len;
+      break;
+    }
+  }
+  if (!external.has_value() && missing_unit_len != 0) {
+    std::string unit_name(interner_.view(identifier.name));
+    for (std::size_t i = 0; i + 1 < missing_unit_len; ++i) {
+      unit_name += ".";
+      unit_name +=
+          interner_.view(static_cast<const ast::FieldExpr&>(*inner_fields[i]).field);
+    }
+    error(span, DiagId::SemaUnknownName,
+          "unit '" + unit_name + "' is not imported; add 'use " + unit_name + ";'");
+    return std::nullopt;
+  }
+  if (!external.has_value()) {
+    if (const auto ref = find_extern_var(identifier.name, span);
+        ref.has_value()) {
+      var_name = ref->symbol;
+      external = ref->type;
+    }
+  }
+  if (!external.has_value()) return std::nullopt;
+  if (unsafe_depth_ == 0) {
+    error(span, DiagId::SemaUnsafeRequired,
+          "accessing a global variable's members requires an 'unsafe' block");
+  }
+  const TypeId base_type = *external;
+  const TypeId pointer_type = types_.pointer_to(base_type);
+  const HirExprId address = unit_.add_expr(
+      pointer_type, span, hir::HirGlobalAddress{var_name, base_type});
+  const LocalId temp = add_local(interner_.intern("$global$" + std::to_string(match_counter_++)),
+                                 pointer_type, false, false, span, false);
+  pending_stmts_.push_back(
+      unit_.add_stmt(span, hir::HirLocalDecl{temp, address}));
+  hir::HirPlace place{
+      temp, {hir::HirProjection{hir::HirProjection::Kind::Deref, HirExprId{}, 0}}};
+  for (std::size_t i = path.size() - consumed; i > 0; --i) {
+    const ast::Expr* node = path[i - 1];
+    const TypeId current = place_type(place);
+    if (node->kind == ast::NodeKind::Field) {
+      const auto& field = static_cast<const ast::FieldExpr&>(*node);
+      if (types_.kind(current) != TypeKind::Struct &&
+          types_.kind(current) != TypeKind::Union &&
+          types_.kind(current) != TypeKind::Class) {
+        error(node->span, DiagId::SemaTypeMismatch,
+              "field access requires a struct, union, or class");
+        return std::nullopt;
+      }
+      const TypeInfo& info = types_.info(current);
+      std::optional<std::uint32_t> field_index;
+      for (std::size_t i = 0; i < info.fields.size(); ++i) {
+        if (info.fields[i].name == interner_.view(field.field)) {
+          field_index = static_cast<std::uint32_t>(i);
+          break;
+        }
+      }
+      if (!field_index.has_value()) {
+        error(node->span, DiagId::SemaUnknownName,
+              "type '" + type_name(current) + "' has no field '" +
+                  std::string(interner_.view(field.field)) + "'");
+        return std::nullopt;
+      }
+      place.projections.push_back(hir::HirProjection{
+          hir::HirProjection::Kind::Field, HirExprId{}, *field_index});
+      continue;
+    }
+    const auto& index = static_cast<const ast::IndexExpr&>(*node);
+    const HirExprId index_value = build_index(*index.index, node->span);
+    if (types_.is_pointer(current)) {
+      place.projections.push_back(hir::HirProjection{
+          hir::HirProjection::Kind::PtrIndex, index_value, 0});
+    } else if (types_.kind(current) == TypeKind::Array ||
+               types_.is_dynamic_array(current)) {
+      place.projections.push_back(hir::HirProjection{
+          hir::HirProjection::Kind::Index, index_value, 0});
+    } else {
+      error(node->span, DiagId::SemaTypeMismatch,
+            "global subscript requires an array or pointer");
+      return std::nullopt;
+    }
+  }
+  return place;
+}
+
+std::optional<hir::HirPlace> HirBuilder::resolve_place(const ast::Expr& target) {
+  if (target.kind == ast::NodeKind::Paren) {
+    return resolve_place(*static_cast<const ast::ParenExpr&>(target).inner);
+  }
+  if (target.kind == ast::NodeKind::Identifier) {
+    const auto& identifier = static_cast<const ast::IdentifierExpr&>(target);
+    const auto local = find_local(identifier.name);
+    if (local) {
+      if (const auto checked = checked_ref_bindings_.find(local->value());
+          checked != checked_ref_bindings_.end()) {
+        // Scoped payload refs re-check the active tag at every use (S03.5.R05/R06).
+        pending_stmts_.push_back(unit_.add_stmt(
+            target.span,
+            hir::HirTagCheck{checked->second.first, checked->second.second}));
+      }
+      if (current_->locals[local->value()].is_ref) {
+        return hir::HirPlace{
+            *local, {hir::HirProjection{hir::HirProjection::Kind::Deref, HirExprId{}, 0}}};
+      }
+      return hir::HirPlace{*local, {}};
+    }
+    // Implicit `this.field` inside a struct or class method.
+    if (current_this_.valid() && (types_.is_struct(current_method_owner_) ||
+                                  types_.is_class(current_method_owner_))) {
+      if (active_captures_ != nullptr) captured_this_ = true;
+      const TypeInfo& info = types_.info(current_method_owner_);
+      for (std::size_t i = 0; i < info.fields.size(); ++i) {
+        if (info.fields[i].name == interner_.view(identifier.name)) {
+          return hir::HirPlace{
+              current_this_,
+              {hir::HirProjection{hir::HirProjection::Kind::Deref, HirExprId{}, 0},
+               hir::HirProjection{hir::HirProjection::Kind::Field, HirExprId{},
+                                  static_cast<std::uint32_t>(i)}}};
+        }
+      }
+    }
+    bool visible_constant = false;
+    if (const auto found = manifest_symbols_.find(identifier.name);
+        found != manifest_symbols_.end()) {
+      for (const ManifestSymbol& symbol : found->second) {
+        if (can_see(symbol.unit, symbol.visibility)) visible_constant = true;
+      }
+    }
+    if (visible_constant) {
+      // The value path reports ambiguity; a failed quiet lookup means the name was already
+      // diagnosed, so stop instead of recursing through `build_expr`.
+      if (!find_manifest(identifier.name, target.span, false).has_value()) {
+        return std::nullopt;
+      }
+      const HirExprId value = build_expr(target, TypeId{});
+      const TypeId type = unit_.expr(value).type;
+      const LocalId temp = add_local(
+          interner_.intern("$const" + std::to_string(match_counter_++)), type, false,
+          true, target.span, false);
+      pending_stmts_.push_back(
+          unit_.add_stmt(target.span, hir::HirLocalDecl{temp, value}));
+      return hir::HirPlace{temp, {}};
+    }
+    error(target.span, DiagId::SemaUnknownName,
+          "unknown name '" + std::string(interner_.view(identifier.name)) + "'");
+    return std::nullopt;
+  }
+  if (target.kind == ast::NodeKind::This) {
+    if (!current_this_.valid()) {
+      error(target.span, DiagId::SemaUnsupported,
+            current_method_is_static_ ? "'this' is not available in a static method"
+                                      : "'this' is only valid in methods");
+      return std::nullopt;
+    }
+    if (active_captures_ != nullptr) captured_this_ = true;
+    if (current_this_.value() < current_->locals.size() &&
+        types_.is_class(current_->locals[current_this_.value()].type)) {
+      return hir::HirPlace{current_this_, {}};
+    }
+    return hir::HirPlace{current_this_,
+                         {hir::HirProjection{hir::HirProjection::Kind::Deref, HirExprId{}, 0}}};
+  }
+  if (target.kind == ast::NodeKind::Unary) {
+    const auto& unary = static_cast<const ast::UnaryExpr&>(target);
+    if (unary.op != UnaryOp::Deref) {
+      error(target.span, DiagId::SemaUnsupported,
+            "this unary expression is not a valid assignment target");
+      return std::nullopt;
+    }
+    if (unsafe_depth_ == 0) {
+      error(target.span, DiagId::SemaUnsafeRequired,
+            "dereferencing a pointer requires an 'unsafe' block");
+    }
+    // `*this` is the receiver value: `this.field`/`this[i]` already dereference the
+    // receiver pointer, so an explicit deref adds no projection.
+    if (unary.operand->kind == ast::NodeKind::This && current_this_.valid() &&
+        current_this_.value() < current_->locals.size() &&
+        types_.is_pointer(current_->locals[current_this_.value()].type)) {
+      return hir::HirPlace{current_this_,
+                           {hir::HirProjection{hir::HirProjection::Kind::Deref,
+                                               HirExprId{}, 0}}};
+    }
+    std::optional<hir::HirPlace> pointer;
+    if (place_capable_expr(*unary.operand)) {
+      pointer = resolve_place(*unary.operand);
+    }
+    if (!pointer) {
+      // An rvalue pointer (`*(&p)`, `*f()`): materialize it into a temporary place.
+      const HirExprId value = build_expr(*unary.operand, TypeId{});
+      if (!value.valid()) return std::nullopt;
+      const TypeId pointer_type = unit_.expr(value).type;
+      if (!types_.is_pointer(pointer_type) &&
+          types_.kind(pointer_type) != TypeKind::Array) {
+        error(target.span, DiagId::SemaTypeMismatch, "'*' requires a pointer operand");
+        return std::nullopt;
+      }
+      const LocalId temp = add_local(
+          interner_.intern("$tmp_deref" + std::to_string(match_counter_++)),
+          pointer_type, false, true, target.span, false);
+      pending_stmts_.push_back(
+          unit_.add_stmt(target.span, hir::HirLocalDecl{temp, value}));
+      pointer = hir::HirPlace{temp, {}};
+    }
+    const TypeId pointer_type = place_type(*pointer);
+    if (!types_.is_pointer(pointer_type)) {
+      error(target.span, DiagId::SemaTypeMismatch, "'*' requires a pointer operand");
+      return std::nullopt;
+    }
+    pointer->projections.push_back(
+        hir::HirProjection{hir::HirProjection::Kind::Deref, HirExprId{}, 0});
+    return pointer;
+  }
+  if (target.kind == ast::NodeKind::Index) {
+    const auto& index = static_cast<const ast::IndexExpr&>(target);
+    std::optional<hir::HirPlace> base;
+    if (place_capable_expr(*index.base)) base = resolve_place(*index.base);
+    if (!base) {
+      // `(new T[n])[i]` and similar rvalue bases: materialize the value into a statement
+      // temporary so the subscript has a place to project from.
+      const HirExprId value = build_expr(*index.base, TypeId{});
+      if (!value.valid()) return std::nullopt;
+      const TypeId base_type = unit_.expr(value).type;
+      if (types_.is_error(base_type) ||
+          (!types_.is_dynamic_array(base_type) &&
+           types_.kind(base_type) != TypeKind::Array &&
+           !types_.is_pointer(base_type))) {
+        error(target.span, DiagId::SemaTypeMismatch,
+              "indexing a value that is neither an array nor a pointer");
+        return std::nullopt;
+      }
+      const LocalId temp = add_local(
+          interner_.intern("$tmp_index" + std::to_string(match_counter_++)), base_type,
+          false, false, target.span, false);
+      pending_stmts_.push_back(unit_.add_stmt(
+          target.span,
+          hir::HirLocalDecl{temp, materialize_copy(value, target.span)}));
+      base = hir::HirPlace{temp, {}};
+    }
+    // Built-in arrays take exactly one subscript per bracket (`a[i][j]`); multiple
+    // subscripts in one bracket are reserved for a user `operator[](isize, isize)`.
+    if (!index.extra_indices.empty()) {
+      error(target.span, DiagId::SemaUnsupported,
+            "built-in arrays take one subscript per bracket; write 'a[i][j]'");
+      return std::nullopt;
+    }
+    const auto append_index = [&](const ast::Expr& subscript,
+                                  std::optional<hir::HirPlace>& place) -> bool {
+      const TypeId current = place_type(*place);
+      if (is_string_type(current)) {
+        error(target.span, DiagId::SemaConstAssignment,
+              "String is immutable; its bytes cannot be assigned");
+        return false;
+      }
+      if (types_.kind(current) == TypeKind::Array ||
+          types_.is_dynamic_array(current)) {
+        place->projections.push_back(hir::HirProjection{
+            hir::HirProjection::Kind::Index, build_index(subscript, target.span), 0});
+        return true;
+      }
+      if (types_.is_pointer(current)) {
+        if (unsafe_depth_ == 0) {
+          error(target.span, DiagId::SemaUnsafeRequired,
+                "indexing a pointer requires an 'unsafe' block");
+        }
+        place->projections.push_back(hir::HirProjection{
+            hir::HirProjection::Kind::PtrIndex, build_index(subscript, target.span), 0});
+        return true;
+      }
+      error(target.span, DiagId::SemaTypeMismatch,
+            "indexing a value that is neither an array nor a pointer");
+      return false;
+    };
+    if (!append_index(*index.index, base)) return std::nullopt;
+    return base;
+  }
+  if (target.kind == ast::NodeKind::Field) {
+    const auto& field = static_cast<const ast::FieldExpr&>(target);
+    std::optional<hir::HirPlace> base;
+    TypeId struct_type = types_.error_type();
+    if (field.arrow) {
+      hir::HirPlace pointer_place;
+      TypeId pointer_type = types_.error_type();
+      if (field.base->kind == ast::NodeKind::This) {
+        if (!current_this_.valid()) {
+          error(target.span, DiagId::SemaUnsupported,
+                current_method_is_static_ ? "'this' is not available in a static method"
+                                          : "'this' is only valid in methods");
+          return std::nullopt;
+        }
+        pointer_place = hir::HirPlace{current_this_, {}};
+        pointer_type = current_->locals[current_this_.value()].type;
+      } else {
+        std::optional<hir::HirPlace> resolved = materialize_place(*field.base);
+        if (!resolved) return std::nullopt;
+        pointer_place = *resolved;
+        pointer_type = place_type(pointer_place);
+      }
+      if (!types_.is_pointer(pointer_type)) {
+        error(target.span, DiagId::SemaTypeMismatch, "'->' requires a pointer on the left");
+        return std::nullopt;
+      }
+      // `->` dereferences a raw pointer. The method receiver (`this->…`) is the one safe
+      // pointer here; every other pointer dereference needs an `unsafe` block.
+      if (field.base->kind != ast::NodeKind::This && unsafe_depth_ == 0) {
+        error(target.span, DiagId::SemaUnsafeRequired,
+              "dereferencing a pointer with '->' requires an 'unsafe' block");
+      }
+      struct_type = types_.info(pointer_type).element;
+      if (!types_.is_struct(struct_type)) {
+        error(target.span, DiagId::SemaTypeMismatch, "'->' requires a pointer to a struct");
+        return std::nullopt;
+      }
+      pointer_place.projections.push_back(
+          hir::HirProjection{hir::HirProjection::Kind::Deref, HirExprId{}, 0});
+      base = pointer_place;
+    } else {
+      if (field.base->kind == ast::NodeKind::Call ||
+          field.base->kind == ast::NodeKind::Index) {
+        bool ref_handled = false;
+        base = resolve_ref_assignment_place(*field.base, target.span,
+                                            &ref_handled, false);
+        if (!base.has_value() && ref_handled) return std::nullopt;
+      }
+      if (!base.has_value()) base = materialize_place(*field.base);
+      if (!base) return std::nullopt;
+      struct_type = place_type(*base);
+      const TypeKind base_kind = types_.kind(struct_type);
+      if (base_kind == TypeKind::Class) {
+        // Class handles access their heap object through an implicit, checked deref.
+        base->projections.push_back(
+            hir::HirProjection{hir::HirProjection::Kind::Deref, HirExprId{}, 0});
+      } else if (base_kind != TypeKind::Struct && base_kind != TypeKind::Union) {
+        error(target.span, DiagId::SemaTypeMismatch,
+              "field access on a value that is not a struct, union, or class");
+        return std::nullopt;
+      }
+    }
+
+    const TypeInfo& info = types_.info(struct_type);
+    std::optional<std::uint32_t> index;
+    for (std::size_t i = 0; i < info.fields.size(); ++i) {
+      if (info.fields[i].name == interner_.view(field.field)) {
+        index = static_cast<std::uint32_t>(i);
+        break;
+      }
+    }
+    if (!index) {
+      error(target.span, DiagId::SemaUnknownName,
+            "struct '" + std::string(types_.name(struct_type)) + "' has no field '" +
+                std::string(interner_.view(field.field)) + "'");
+      return std::nullopt;
+    }
+    if (info.fields[*index].is_private && current_method_owner_ != struct_type) {
+      error(target.span, DiagId::SemaPrivateAccess,
+            "field '" + std::string(interner_.view(field.field)) + "' of '" +
+                std::string(types_.name(struct_type)) + "' is private");
+    }
+    base->projections.push_back(hir::HirProjection{hir::HirProjection::Kind::Field,
+                                                   HirExprId{}, *index});
+    return base;
+  }
+  error(target.span, DiagId::SemaUnsupported, "this place expression is not implemented yet");
+  return std::nullopt;
+}
+
+hir::HirPlace HirBuilder::compound_write_place(hir::HirPlace* place, Span span) {
+  hir::HirPlace write = *place;
+  const auto materialize = [&](HirExprId& read_index, HirExprId& write_index) {
+    if (!read_index.valid()) return;
+    const TypeId index_type = unit_.expr(read_index).type;
+    const LocalId temp =
+        add_local(interner_.intern("$idx"), index_type, false, false, span, false);
+    pending_stmts_.push_back(unit_.add_stmt(
+        span, hir::HirAssign{hir::HirPlace{temp, {}}, read_index}));
+    const auto read = [&]() {
+      return unit_.add_expr(index_type, span,
+                            hir::HirPlaceRead{hir::HirPlace{temp, {}}});
+    };
+    read_index = read();
+    write_index = read();
+  };
+  for (std::size_t i = 0; i < place->projections.size(); ++i) {
+    hir::HirProjection& projection = place->projections[i];
+    if (projection.kind != hir::HirProjection::Kind::Index &&
+        projection.kind != hir::HirProjection::Kind::PtrIndex) {
+      continue;
+    }
+    materialize(projection.index, write.projections[i].index);
+  }
+  return write;
+}
+}  // namespace muc

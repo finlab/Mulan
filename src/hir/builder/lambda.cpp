@@ -1,0 +1,348 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Zhang Guolong
+
+// owns:      lambda lowering
+// not:       expression dispatch and borrow-escape analysis
+// pass:      sema → hir
+// concept:   lambda lowering
+
+#include "hir/hir_builder.hpp"
+#include "hir/builder/detail.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <functional>
+#include <limits>
+#include <numeric>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <unordered_set>
+#include <utility>
+
+#include "base/integer_ops.hpp"
+#include "base/parse.hpp"
+#include "base/string_interner.hpp"
+#include "hir/hir_references.hpp"
+#include "load/unit_loader.hpp"
+
+namespace muc {
+
+using namespace hir_detail;
+
+HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
+                                            TypeId expected) {
+  (void)validate_default_arguments(lambda.params, false, lambda.span);
+  const std::string name = "_mulan_lambda_" + std::to_string(lambda_counter_++);
+  struct CaptureInfo {
+    InternedString name;
+    LocalId local;
+    TypeId type;
+    bool is_ref = false;
+    bool is_weak = false;
+    bool is_this = false;
+    bool struct_this = false;
+    EscapeOrigins origins;
+  };
+  std::vector<CaptureInfo> capture_infos;
+  TypeId env_type{};
+  if (!lambda.captures.empty()) {
+    std::vector<StructFieldSpec> fields;
+    fields.push_back({"$rc", types_.long_type(), false});
+    fields.push_back({"$drop", types_.pointer_to(types_.byte_type()), false});
+    for (const ast::LambdaCapture& capture : lambda.captures) {
+      const bool is_ref = capture.mode == ast::CaptureMode::Ref;
+      const bool is_weak = capture.mode == ast::CaptureMode::Weak;
+      LocalId local_id{};
+      InternedString capture_name = capture.name;
+      if (capture.is_this) {
+        if (!current_this_.valid()) {
+          error(lambda.span, DiagId::SemaUnsupported,
+                "'this' can only be captured inside a method");
+          continue;
+        }
+        local_id = current_this_;
+        capture_name = interner_.intern("$this");
+      } else {
+        const auto local = find_local(capture.name);
+        if (!local.has_value()) {
+          error(lambda.span, DiagId::SemaUnknownName,
+                "captured variable '" +
+                    std::string(interner_.view(capture.name)) +
+                    "' is not in the enclosing scope");
+          continue;
+        }
+        // A moved-from local cannot be captured (it is no longer a value).
+        check_moved_place(hir::HirPlace{*local, {}}, lambda.span);
+        local_id = *local;
+      }
+      const TypeId type = current_->locals[local_id.value()].type;
+      const bool struct_this = capture.is_this && types_.is_pointer(type);
+      const TypeId capture_type =
+          struct_this ? types_.info(type).element : type;
+      if (types_.is_interface_value(capture_type) || types_.is_void(capture_type)) {
+        error(lambda.span, DiagId::SemaUnsupported,
+              "capturing this type in a lambda is not implemented yet");
+        continue;
+      }
+      if (capture.is_this && !struct_this && !types_.is_class(capture_type)) {
+        error(lambda.span, DiagId::SemaUnsupported,
+              "only class or struct 'this' can be captured");
+        continue;
+      }
+      if (is_weak && !types_.is_class(capture_type)) {
+        error(lambda.span, DiagId::SemaTypeMismatch,
+              "weak capture requires a class handle");
+        continue;
+      }
+      const TypeId field_type =
+          is_ref ? types_.pointer_to(capture_type) : capture_type;
+      // Every ref capture stores an address; a by-value capture of a value that already
+      // carries a borrow keeps carrying it. Weak captures own nothing.
+      EscapeOrigins origins;
+      if (is_ref && !struct_this) {
+        origins.frame = true;
+      } else if (!is_weak) {
+        if (const auto found = origins_.find(local_id.value());
+            found != origins_.end()) {
+          origins = found->second;
+        }
+      }
+      capture_infos.push_back({capture_name, local_id, capture_type, is_ref, is_weak,
+                               capture.is_this, struct_this, std::move(origins)});
+      fields.push_back({std::string(interner_.view(capture_name)), field_type,
+                        false, is_weak});
+    }
+    env_type = types_.struct_type("_mulan_lambda_env_" + name, name + " env",
+                                  fields);
+  }
+  hir::HirFunction lowered;
+  lowered.name = interner_.intern(name);
+  lowered.return_type = types_.error_type();
+  // The body is built in the enclosing lexical context; a lambda written inside an
+  // `unsafe` block keeps that authority in its lifted body.
+  lowered.is_unsafe = unsafe_depth_ > 0;
+  const LocalId env_local{0};
+  if (!capture_infos.empty()) {
+    lowered.locals.push_back({interner_.intern("$env"), types_.pointer_to(env_type),
+                              true, false, lambda.span, false});
+    lowered.params.push_back(env_local);
+  }
+  for (const ast::Param& param : lambda.params) {
+    const TypeId type = param.type != nullptr ? lower_type(*param.type)
+                                              : types_.error_type();
+    if (!param.name.valid()) continue;
+    if (param.mode == ast::ParamMode::Move) {
+      error(param.span, DiagId::SemaUnsupported,
+            "move parameters are not supported on lambdas");
+    }
+    const LocalId local{static_cast<std::uint32_t>(lowered.locals.size())};
+    lowered.locals.push_back({param.name, type, true, false, param.span, false});
+    lowered.params.push_back(local);
+  }
+  const FuncId id = unit_.add_function(std::move(apply_returns_ref(lowered)));
+
+  hir::HirFunction* saved_current = current_;
+  const FuncId saved_func = current_func_id_;
+  const LocalId saved_this = current_this_;
+  const TypeId saved_owner = current_method_owner_;
+  auto saved_scope = std::move(scope_);
+  auto saved_pending = std::move(pending_stmts_);
+  auto saved_origins = std::move(origins_);
+  auto saved_moved = std::move(moved_places_);
+  auto saved_initialized = std::move(initialized_locals_);
+  const bool saved_flow = flow_terminated_;
+  auto saved_depths = std::move(local_control_depth_);
+  const std::uint32_t saved_control_depth = control_depth_;
+  const int saved_move_barrier = move_barrier_depth_;
+  scope_.clear();
+  pending_stmts_.clear();
+  origins_.clear();
+  moved_places_.clear();
+  local_control_depth_.clear();
+  control_depth_ = 0;
+  move_barrier_depth_ = 0;
+  current_func_id_ = id;
+  current_ = &unit_.function(id);
+  current_this_ = LocalId{};
+  current_method_owner_ = TypeId{};
+  initialized_locals_.clear();
+  flow_terminated_ = false;
+  for (LocalId param : unit_.function(id).params) {
+    initialized_locals_.insert(param.value());
+    const hir::HirLocal& local = unit_.function(id).locals[param.value()];
+    scope_[local.name] = param;
+  }
+  seed_parameter_origins();
+
+  std::vector<HirStmtId> prologue;
+  for (std::size_t i = 0; i < capture_infos.size(); ++i) {
+    const CaptureInfo& capture = capture_infos[i];
+    const TypeId local_type =
+        capture.is_ref ? types_.pointer_to(capture.type) : capture.type;
+    // A struct `[ref this]` already stores a pointer; it must not become a ref-to-pointer binding.
+    const bool binding_is_ref = capture.is_ref && !capture.struct_this;
+    // The binding is a real local: the prologue assigns it (releasing its previous value),
+    // so it must start zero-initialized and be released when the hidden function returns.
+    const LocalId copy = add_local(capture.name, local_type, false, false,
+                                   lambda.span, binding_is_ref);
+    merge_origins(copy, capture.origins);
+    hir::HirPlace place{
+        env_local,
+        {hir::HirProjection{hir::HirProjection::Kind::Deref, HirExprId{}, 0},
+         hir::HirProjection{hir::HirProjection::Kind::Field, HirExprId{},
+                            static_cast<std::uint32_t>(i + 2)}}};
+    const HirExprId value =
+        unit_.add_expr(local_type, lambda.span, hir::HirPlaceRead{place});
+    if (capture.is_weak) {
+      prologue.push_back(
+          unit_.add_stmt(lambda.span, hir::HirWeakBind{copy, value}));
+    } else {
+      prologue.push_back(unit_.add_stmt(
+          lambda.span, hir::HirAssign{hir::HirPlace{copy, {}}, value}));
+    }
+    if (capture.is_this) {
+      if (capture.struct_this && !capture.is_ref) {
+        // The environment holds a struct copy; implicit member access needs its address.
+        const LocalId self = add_local(interner_.intern("$self"),
+                                       types_.pointer_to(capture.type), false,
+                                       false, lambda.span, false);
+        const HirExprId address = unit_.add_expr(
+            types_.pointer_to(capture.type), lambda.span,
+            hir::HirAddressOf{hir::HirPlace{copy, {}}});
+        prologue.push_back(unit_.add_stmt(
+            lambda.span, hir::HirAssign{hir::HirPlace{self, {}}, address}));
+        current_this_ = self;
+      } else {
+        current_this_ = copy;
+      }
+      // Implicit field access resolves against the captured receiver's type.
+      current_method_owner_ = types_.unqualified(capture.type);
+    }
+  }
+
+  TypeId return_type = types_.error_type();
+  HirStmtId block_id{};
+  if (lambda.body_block != nullptr) {
+    block_id = build_block(*lambda.body_block);
+    std::vector<HirStmtId> captured = std::move(pending_stmts_);
+    pending_stmts_ = std::move(saved_pending);
+    if (!captured.empty() || !prologue.empty()) {
+      // Expression materialization inside the block belongs inside the lambda body.
+      hir::HirBlock wrapper;
+      wrapper.stmts = std::move(prologue);
+      for (HirStmtId statement : captured) wrapper.stmts.push_back(statement);
+      wrapper.stmts.push_back(block_id);
+      block_id = unit_.add_stmt(lambda.span, std::move(wrapper));
+    }
+    const std::optional<TypeId> inferred = statement_return_type(block_id);
+    if (!inferred.has_value()) {
+      const bool expected_void =
+          expected.valid() && !types_.is_error(expected) &&
+          (types_.is_delegate(expected) || types_.is_function_pointer(expected)) &&
+          types_.is_void(types_.info(expected).element);
+      if (expected_void) {
+        return_type = types_.void_type();
+      } else {
+        error(lambda.span, DiagId::SemaUnsupported,
+              "a block-bodied lambda must return a value");
+      }
+    } else {
+      return_type = *inferred;
+      // S06.1.R03.1 applies to a lambda's inferred type as well: every path must return.
+      if (!types_.is_void(return_type) && !always_returns(block_id)) {
+        error(lambda.span, DiagId::SemaReturnType, "not all paths return a value");
+      }
+    }
+  } else {
+    const HirExprId body = build_expr(*lambda.body, TypeId{});
+    const EscapeOrigins returned = expr_origins(body);
+    if (returned.frame) {
+      error(lambda.span, DiagId::SemaUnsupported,
+            "a ref capture of a function-local cannot escape by return");
+    }
+    note_escape(returned);
+    return_type = unit_.expr(body).type;
+    const HirStmtId ret = unit_.add_stmt(lambda.span, hir::HirReturn{body});
+    std::vector<HirStmtId> body_stmts = std::move(pending_stmts_);
+    pending_stmts_ = std::move(saved_pending);
+    body_stmts.insert(body_stmts.begin(), prologue.begin(), prologue.end());
+    body_stmts.push_back(ret);
+    hir::HirBlock block;
+    block.stmts = std::move(body_stmts);
+    block_id = unit_.add_stmt(lambda.span, std::move(block));
+  }
+
+  unit_.function(id).return_type = return_type;
+  unit_.function(id).body = block_id;
+
+  current_ = saved_current;
+  current_func_id_ = saved_func;
+  current_this_ = saved_this;
+  current_method_owner_ = saved_owner;
+  scope_ = std::move(saved_scope);
+  origins_ = std::move(saved_origins);
+  moved_places_ = std::move(saved_moved);
+  local_control_depth_ = std::move(saved_depths);
+  initialized_locals_ = std::move(saved_initialized);
+  flow_terminated_ = saved_flow;
+  control_depth_ = saved_control_depth;
+  move_barrier_depth_ = saved_move_barrier;
+  if (saved_func.valid()) current_ = &unit_.function(saved_func);
+
+  std::vector<TypeId> params;
+  for (LocalId param : unit_.function(id).params) {
+    params.push_back(unit_.function(id).locals[param.value()].type);
+  }
+  if (!capture_infos.empty()) {
+    std::vector<TypeId> user_params;
+    for (std::size_t i = 1; i < params.size(); ++i) user_params.push_back(params[i]);
+    const TypeId delegate_type = types_.delegate_type(user_params, return_type);
+    std::vector<HirExprId> capture_values;
+    for (const CaptureInfo& capture : capture_infos) {
+      if (capture.struct_this) {
+        hir::HirPlace place{capture.local, {}};
+        if (!capture.is_ref) {
+          place.projections.push_back(
+              hir::HirProjection{hir::HirProjection::Kind::Deref, HirExprId{}, 0});
+        }
+        const TypeId value_type =
+            capture.is_ref ? types_.pointer_to(capture.type) : capture.type;
+        capture_values.push_back(
+            unit_.add_expr(value_type, lambda.span,
+                           hir::HirPlaceRead{place}));
+      } else if (capture.is_ref) {
+        const bool outer_is_ref = current_->locals[capture.local.value()].is_ref;
+        const TypeId pointer_type = types_.pointer_to(capture.type);
+        capture_values.push_back(
+            outer_is_ref
+                ? unit_.add_expr(pointer_type, lambda.span,
+                                 hir::HirPlaceRead{hir::HirPlace{capture.local, {}}})
+                : unit_.add_expr(pointer_type, lambda.span,
+                                 hir::HirAddressOf{hir::HirPlace{capture.local, {}}}));
+      } else {
+        capture_values.push_back(unit_.add_expr(
+            capture.type, lambda.span,
+            hir::HirPlaceRead{hir::HirPlace{capture.local, {}}}));
+      }
+    }
+    bool has_frame_ref = false;
+    for (const CaptureInfo& capture : capture_infos) {
+      if (capture.origins.frame) has_frame_ref = true;
+    }
+    return coerce(unit_.add_expr(
+                      delegate_type, lambda.span,
+                      hir::HirMakeCapturingDelegate{id, env_type,
+                                                    std::move(capture_values),
+                                                    has_frame_ref}),
+                  expected, lambda.span);
+  }
+  const TypeId function_type =
+      types_.function_pointer_type(params, return_type);
+  return coerce(unit_.add_expr(function_type, lambda.span, hir::HirFunctionValue{id}),
+                expected, lambda.span);
+}
+}  // namespace muc

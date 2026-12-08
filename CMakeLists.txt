@@ -76,7 +76,44 @@ add_library(muc_core STATIC
   src/types/type_table.cpp
   src/hir/hir.cpp
   src/hir/directive_layout.cpp
-  src/hir/hir_builder.cpp
+  src/hir/builder/detail.cpp
+  src/hir/builder/driver.cpp
+  src/hir/builder/operator.cpp
+  src/hir/builder/comptime.cpp
+  src/hir/builder/decl_type.cpp
+  src/hir/builder/conformance.cpp
+  src/hir/builder/symbols.cpp
+  src/hir/builder/extensions.cpp
+  src/hir/builder/functions.cpp
+  src/hir/builder/globals.cpp
+  src/hir/builder/member_init.cpp
+  src/hir/builder/builtins.cpp
+  src/hir/builder/bodies.cpp
+  src/hir/builder/generic.cpp
+  src/hir/builder/generic_call.cpp
+  src/hir/builder/traits.cpp
+  src/hir/builder/instantiate_interface.cpp
+  src/hir/builder/instantiate_type.cpp
+  src/hir/builder/type.cpp
+  src/hir/builder/convert.cpp
+  src/hir/builder/argument.cpp
+  src/hir/builder/stmt.cpp
+  src/hir/builder/place.cpp
+  src/hir/builder/assign.cpp
+  src/hir/builder/for.cpp
+  src/hir/builder/match.cpp
+  src/hir/builder/match_variant.cpp
+  src/hir/builder/expr_type.cpp
+  src/hir/builder/escape.cpp
+  src/hir/builder/lambda.cpp
+  src/hir/builder/expr.cpp
+  src/hir/builder/expr_literal.cpp
+  src/hir/builder/expr_name.cpp
+  src/hir/builder/expr_ops.cpp
+  src/hir/builder/expr_aggregate.cpp
+  src/hir/builder/expr_call.cpp
+  src/hir/builder/expr_call_name.cpp
+  src/hir/builder/nonbinary.cpp
   src/hir/hir_printer.cpp
   src/hir/hir_references.cpp
   src/hir/hir_verify.cpp
@@ -91,11 +128,6 @@ target_compile_definitions(muc_core PUBLIC
   MUC_VERSION="${MUC_VERSION}"
   MUC_BUILD=${MUC_BUILD}
 )
-if(MINGW)
-  # hir_builder.cpp is large enough to overflow COFF section/relocation limits.
-  set_source_files_properties(src/hir/hir_builder.cpp
-    PROPERTIES COMPILE_OPTIONS "-Wa,-mbig-obj")
-endif()
 separate_arguments(LLVM_DEFS_LIST NATIVE_COMMAND "${LLVM_DEFINITIONS}")
 target_include_directories(muc_core SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
 target_compile_definitions(muc_core PRIVATE ${LLVM_DEFS_LIST})

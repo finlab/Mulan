@@ -1,0 +1,339 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Zhang Guolong
+
+// owns:      global variables/constants and default-argument tables
+// not:       comptime manifest evaluation
+// pass:      sema → hir
+// concept:   globals and default arguments
+
+#include "hir/hir_builder.hpp"
+#include "hir/builder/detail.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <functional>
+#include <limits>
+#include <numeric>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <unordered_set>
+#include <utility>
+
+#include "base/integer_ops.hpp"
+#include "base/parse.hpp"
+#include "base/string_interner.hpp"
+#include "hir/hir_references.hpp"
+#include "load/unit_loader.hpp"
+
+namespace muc {
+
+using namespace hir_detail;
+
+void HirBuilder::declare_global_vars() {
+  for (std::size_t unit_index = 0; unit_index < programs_.size(); ++unit_index) {
+    current_unit_ = static_cast<std::uint32_t>(unit_index);
+    for (const ast::GlobalVarDecl* declaration : programs_[unit_index]->global_vars) {
+      if (declaration->type == nullptr) continue;
+      const TypeId type = lower_type(*declaration->type);
+      if (types_.is_error(type)) continue;
+      if (!declaration->is_unsafe) {
+        error(declaration->span, DiagId::SemaUnsupported,
+              "unit-level variables must be declared unsafe");
+        continue;
+      }
+      std::unordered_set<std::uint32_t> seen;
+      if (!type_is_pod(type, seen)) {
+        error(declaration->span, DiagId::SemaTypeMismatch,
+              "an unsafe unit variable must have a POD type");
+        continue;
+      }
+      bool duplicate = false;
+      if (const auto found = extern_vars_.find(declaration->name);
+          found != extern_vars_.end()) {
+        for (const ExternVarSymbol& symbol : found->second) {
+          if (symbol.unit == current_unit_) duplicate = true;
+        }
+      }
+      if (duplicate) {
+        error(declaration->span, DiagId::SemaDuplicateName,
+              "duplicate global variable '" +
+                  std::string(interner_.view(declaration->name)) + "'");
+        continue;
+      }
+      const InternedString linker_name = unit_global_symbol(
+          current_unit_, declaration->name);
+      extern_vars_[declaration->name].push_back(
+          {type, current_unit_, effective_visibility(declaration->visibility),
+           linker_name});
+      hir::DefinedGlobal global;
+      global.name = linker_name;
+      global.type = type;
+      unit_.defined_globals.push_back(global);
+    }
+  }
+}
+
+void HirBuilder::declare_global_consts() {
+  for (std::size_t unit_index = 0; unit_index < programs_.size(); ++unit_index) {
+    current_unit_ = static_cast<std::uint32_t>(unit_index);
+    // Detect circular unit constants before evaluating in declaration order (A = B; B = A).
+    std::unordered_map<InternedString, const ast::GlobalConstDecl*> by_name;
+    for (const ast::GlobalConstDecl* declaration : programs_[unit_index]->global_consts) {
+      if (declaration->init != nullptr) by_name.emplace(declaration->name, declaration);
+    }
+    std::unordered_map<std::uint32_t, int> color;
+    std::vector<InternedString> stack;
+    std::unordered_set<std::uint32_t> cyclic;
+    std::function<void(const ast::Expr&, std::vector<InternedString>&)> collect_refs =
+        [&](const ast::Expr& expr, std::vector<InternedString>& out) {
+          switch (expr.kind) {
+            case ast::NodeKind::Identifier: {
+              const auto& identifier = static_cast<const ast::IdentifierExpr&>(expr);
+              if (by_name.contains(identifier.name)) out.push_back(identifier.name);
+              break;
+            }
+            case ast::NodeKind::Paren:
+              collect_refs(*static_cast<const ast::ParenExpr&>(expr).inner, out);
+              break;
+            case ast::NodeKind::Unary:
+              collect_refs(*static_cast<const ast::UnaryExpr&>(expr).operand, out);
+              break;
+            case ast::NodeKind::Binary: {
+              const auto& binary = static_cast<const ast::BinaryExpr&>(expr);
+              collect_refs(*binary.lhs, out);
+              collect_refs(*binary.rhs, out);
+              break;
+            }
+            case ast::NodeKind::Cast:
+              collect_refs(*static_cast<const ast::CastExpr&>(expr).value, out);
+              break;
+            default: break;
+          }
+        };
+    std::function<void(InternedString)> visit = [&](InternedString name) {
+      int& state = color[name.value()];
+      if (state == 1) {
+        const auto found = std::find(stack.begin(), stack.end(), name);
+        for (auto it = found; it != stack.end(); ++it) cyclic.insert(it->value());
+        error(by_name.at(name)->span, DiagId::SemaNotConstant,
+              "circular constant definition involving `" +
+                  std::string(interner_.view(name)) + "`");
+        return;
+      }
+      if (state == 2) return;
+      state = 1;
+      stack.push_back(name);
+      std::vector<InternedString> refs;
+      collect_refs(*by_name.at(name)->init, refs);
+      for (InternedString reference : refs) visit(reference);
+      stack.pop_back();
+      state = 2;
+    };
+    for (const auto& entry : by_name) visit(entry.first);
+    for (const ast::GlobalConstDecl* declaration : programs_[unit_index]->global_consts) {
+      if (cyclic.contains(declaration->name.value())) continue;
+      if (manifest_symbols_.contains(declaration->name)) {
+        bool duplicate = false;
+        for (const ManifestSymbol& symbol : manifest_symbols_[declaration->name]) {
+          if (symbol.unit == current_unit_) duplicate = true;
+        }
+        if (duplicate) {
+          error(declaration->span, DiagId::SemaDuplicateName,
+                "duplicate unit-level constant '" +
+                    std::string(interner_.view(declaration->name)) + "'");
+          continue;
+        }
+      }
+      if (declaration->type == nullptr) continue;
+      const TypeId type = lower_type(*declaration->type);
+      if (types_.is_error(type)) continue;
+      const bool integer = types_.is_integer(type);
+      const bool floating = types_.is_float(type);
+      const bool boolean = types_.is_bool(type);
+      const bool string = is_string_type(type);
+      const bool pointer = types_.is_pointer(type) ||
+                           types_.is_function_pointer(type) ||
+                           types_.is_delegate(type);
+      const bool enum_type = types_.is_enum(type);
+      if (!integer && !floating && !boolean && !string && !pointer && !enum_type) {
+        error(declaration->span, DiagId::SemaTypeMismatch,
+              "a unit-level const must be a scalar, pointer, delegate, or String value");
+        continue;
+      }
+      if (declaration->init == nullptr) continue;
+      manifest_error_reported_ = false;
+      auto value = eval_manifest(*declaration->init);
+      if (!value.has_value()) {
+        if (!manifest_error_reported_) {
+          error(declaration->init->span, DiagId::SemaNotConstant,
+                "a unit-level const initializer must be a compile-time constant");
+        }
+        continue;
+      }
+      if (enum_type) {
+        if (value->kind != ManifestConstant::Kind::Integer) {
+          error(declaration->init->span, DiagId::SemaTypeMismatch,
+                "an enum constant requires an enum variant initializer");
+          continue;
+        }
+        value->type = type;
+        manifest_symbols_[declaration->name].push_back(
+          {*value, current_unit_, effective_visibility(declaration->visibility)});
+        continue;
+      }
+      if (pointer) {
+        if (value->kind == ManifestConstant::Kind::Function &&
+            types_.is_function_pointer(type)) {
+          value->type = type;
+          manifest_symbols_[declaration->name].push_back(
+              {*value, current_unit_, effective_visibility(declaration->visibility)});
+          continue;
+        }
+        if (value->kind != ManifestConstant::Kind::Null) {
+          error(declaration->init->span, DiagId::SemaTypeMismatch,
+                "a pointer unit const requires a null initializer");
+          continue;
+        }
+        value->type = type;
+        manifest_symbols_[declaration->name].push_back(
+          {*value, current_unit_, effective_visibility(declaration->visibility)});
+        continue;
+      }
+      if (string) {
+        if (value->kind != ManifestConstant::Kind::String) {
+          error(declaration->init->span, DiagId::SemaTypeMismatch,
+                "a String constant requires a string literal initializer");
+          continue;
+        }
+        value->type = type;
+        manifest_symbols_[declaration->name].push_back(
+          {*value, current_unit_, effective_visibility(declaration->visibility)});
+        continue;
+      }
+      if (floating) {
+        if (value->kind == ManifestConstant::Kind::Bool) {
+          error(declaration->init->span, DiagId::SemaTypeMismatch,
+                "cannot initialize a float constant from bool");
+          continue;
+        }
+        if (value->kind == ManifestConstant::Kind::Integer) {
+          value->floating = static_cast<double>(value->integer);
+          value->kind = ManifestConstant::Kind::Float;
+        }
+      } else if (value->kind == ManifestConstant::Kind::Float) {
+        error(declaration->init->span, DiagId::SemaTypeMismatch,
+              "cannot initialize an integer constant from float");
+        continue;
+      } else if (boolean != (value->kind == ManifestConstant::Kind::Bool)) {
+        error(declaration->init->span, DiagId::SemaTypeMismatch,
+              "constant initializer type does not match its declared type");
+        continue;
+      }
+      if (integer && value->kind == ManifestConstant::Kind::Integer) {
+        // S02.5.R07.5: the constant must fit its declared type.
+        const std::uint64_t bits = types_.info(type).bits;
+        const bool signed_integer = types_.is_signed_integer(type);
+        bool fits = true;
+        if (bits < 64) {
+          if (signed_integer) {
+            const std::int64_t min = -(std::int64_t{1} << (bits - 1));
+            const std::int64_t max = (std::int64_t{1} << (bits - 1)) - 1;
+            fits = value->integer >= min && value->integer <= max;
+          } else {
+            fits = value->integer >= 0 &&
+                   static_cast<std::uint64_t>(value->integer) <
+                       (std::uint64_t{1} << bits);
+          }
+        } else if (!signed_integer) {
+          // A 64-bit unsigned type can hold any 64-bit pattern.
+          fits = true;
+        }
+        if (!fits) {
+          error(declaration->init->span, DiagId::SemaNotConstant,
+                "integer constant is out of range for its declared type");
+          continue;
+        }
+      }
+      value->type = type;
+      manifest_symbols_[declaration->name].push_back(
+          {*value, current_unit_, effective_visibility(declaration->visibility)});
+    }
+  }
+}
+
+bool HirBuilder::validate_default_arguments(
+    const std::vector<ast::Param>& params, bool allowed, Span span) {
+  bool ok = true;
+  bool saw_default = false;
+  for (const ast::Param& param : params) {
+    if (param.default_value == nullptr) {
+      if (saw_default) {
+        error(param.span, DiagId::SemaTypeMismatch,
+              "default arguments must be trailing parameters");
+        ok = false;
+      }
+      continue;
+    }
+    saw_default = true;
+    if (!allowed) {
+      error(param.span, DiagId::SemaUnsupported,
+            "default arguments are not allowed here");
+      ok = false;
+    }
+    if (param.mode != ast::ParamMode::Value && param.mode != ast::ParamMode::Const) {
+      error(param.span, DiagId::SemaTypeMismatch,
+            "only by-value parameters may have default arguments");
+      ok = false;
+    }
+    if (!eval_manifest(*param.default_value).has_value()) {
+      error(param.default_value->span, DiagId::SemaNotConstant,
+            "a default argument must be a compile-time constant");
+      ok = false;
+    }
+  }
+  (void)span;
+  return ok;
+}
+
+void HirBuilder::store_default_arguments(FuncId function,
+                                         const std::vector<ast::Param>& params,
+                                         std::size_t offset) {
+  std::vector<const ast::Expr*> defaults(offset + params.size(), nullptr);
+  bool any = false;
+  for (std::size_t i = 0; i < params.size(); ++i) {
+    defaults[offset + i] = params[i].default_value;
+    any = any || params[i].default_value != nullptr;
+  }
+  if (any) parameter_defaults_[function.value()] = std::move(defaults);
+}
+
+void HirBuilder::fill_default_arguments(FuncId function, std::vector<HirExprId>& args,
+                                        Span span) {
+  const hir::HirFunction& callee = unit_.function(function);
+  const auto found = parameter_defaults_.find(function.value());
+  if (args.size() >= callee.params.size()) return;
+  if (found == parameter_defaults_.end()) {
+    error(span, DiagId::SemaArgumentCount,
+          "function '" + std::string(interner_.view(callee.name)) + "' expects " +
+              std::to_string(callee.params.size()) + " argument(s), got " +
+              std::to_string(args.size()));
+    return;
+  }
+  const std::vector<const ast::Expr*>& defaults = found->second;
+  for (std::size_t i = args.size(); i < callee.params.size(); ++i) {
+    if (i >= defaults.size() || defaults[i] == nullptr) {
+      error(span, DiagId::SemaArgumentCount,
+            "function '" + std::string(interner_.view(callee.name)) +
+                "' is missing argument " + std::to_string(i + 1));
+      return;
+    }
+    const hir::HirLocal& parameter = callee.locals[callee.params[i].value()];
+    HirExprId value = build_expr(*defaults[i], parameter.type);
+    args.push_back(materialize_copy(value, span));
+  }
+}
+}  // namespace muc

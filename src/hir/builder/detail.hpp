@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Zhang Guolong
+
+// owns:      shared helpers for the HirBuilder implementation files
+// not:       HirBuilder methods (see hir/hir_builder.hpp) or pass logic
+// pass:      sema → hir (support)
+// concept:   HIR builder internals
+
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <string>
+#include <string_view>
+
+#include "hir/hir.hpp"
+#include "syntax/ast/ast.hpp"
+
+namespace muc {
+namespace hir_detail {
+
+bool param_is_const(ast::ParamMode mode);
+
+// Returns the `move` expression at the root of `expr` (through parentheses), or null.
+const ast::Expr* unwrap_move_expr(const ast::Expr* expr);
+
+// Counts nested generic type expansions so a non-terminating expansion (`Deep<Box<T>>`)
+// reports a diagnostic instead of overflowing the C++ stack (S10.5.R03.4).
+class InstantiationDepthGuard {
+ public:
+  explicit InstantiationDepthGuard(std::size_t& depth) : depth_(depth) { ++depth_; }
+  ~InstantiationDepthGuard() { --depth_; }
+  InstantiationDepthGuard(const InstantiationDepthGuard&) = delete;
+  InstantiationDepthGuard& operator=(const InstantiationDepthGuard&) = delete;
+
+ private:
+  std::size_t& depth_;
+};
+
+const char* binary_symbol(BinaryOp op);
+const char* assign_symbol(ast::AssignOp op);
+std::optional<BinaryOp> assign_binary(ast::AssignOp op);
+bool place_capable_expr(const ast::Expr& expr);
+bool same_place(const hir::HirPlace& left, const hir::HirPlace& right);
+std::string operator_tag(std::string_view symbol);
+
+struct ConstValue {
+  enum class Kind { Integer, Float, Bool, Null } kind = Kind::Integer;
+  std::int64_t integer = 0;
+  double floating = 0.0;
+  int bits = 32;             // Integer only: effective width after promotion
+  bool is_unsigned = false;  // Integer only
+};
+
+std::optional<ConstValue> eval_const_expression(
+    const ast::Expr& expr,
+    const std::function<std::optional<ConstValue>(InternedString)>& resolve = {},
+    const std::function<void(const ast::Expr&, std::string_view)>& report = {},
+    const std::function<std::optional<ConstValue>(const ast::CastExpr&, const ConstValue&)>&
+        cast = {},
+    const std::function<std::optional<ConstValue>(const ast::Expr&)>& sizeof_like = {});
+
+bool is_arithmetic(BinaryOp op);
+bool is_bitwise_or_shift(BinaryOp op);
+std::optional<BinaryOp> compound_op(ast::AssignOp op);
+bool is_comparison(BinaryOp op);
+
+}  // namespace hir_detail
+}  // namespace muc

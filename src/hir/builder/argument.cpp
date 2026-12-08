@@ -1,0 +1,583 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Zhang Guolong
+
+// owns:      argument/ref/pointer adaptation and alignment checks at call sites
+// not:       call resolution and body lowering
+// pass:      sema → hir
+// concept:   call arguments
+
+#include "hir/hir_builder.hpp"
+#include "hir/builder/detail.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <functional>
+#include <limits>
+#include <numeric>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <unordered_set>
+#include <utility>
+
+#include "base/integer_ops.hpp"
+#include "base/parse.hpp"
+#include "base/string_interner.hpp"
+#include "hir/hir_references.hpp"
+#include "load/unit_loader.hpp"
+
+namespace muc {
+
+using namespace hir_detail;
+
+HirExprId HirBuilder::build_argument(const ast::Expr& argument,
+                                     const hir::HirLocal& parameter, Span span) {
+  const bool by_ref = parameter.mode == hir::ParamMode::Ref ||
+                      parameter.mode == hir::ParamMode::ConstRef ||
+                      parameter.mode == hir::ParamMode::MoveRef;
+  if (!by_ref) {
+    if (types_.kind(parameter.type) == TypeKind::Array) {
+      error(span, DiagId::SemaUnsupported,
+            "a static array cannot be passed by value; take a 'const ref' or a pointer");
+      return make_error(span);
+    }
+    if (parameter.mode == hir::ParamMode::Move) {
+      const bool explicit_move = unwrap_move_expr(&argument) != nullptr;
+      const bool temporary = !place_capable_expr(argument);
+      if (!explicit_move && !temporary) {
+        error(span, DiagId::SemaUnsupported,
+              "a 'move' parameter requires a temporary or an explicit 'move' argument");
+      }
+    }
+    HirExprId value = build_expr(argument, parameter.type);
+    if (types_.is_struct(parameter.type) && types_.info(parameter.type).is_nocopy &&
+        std::holds_alternative<hir::HirPlaceRead>(unit_.expr(value).data) &&
+        !move_exprs_.contains(value.value())) {
+      error(span, DiagId::SemaUnsupported,
+            "cannot copy a value of a nocopy type as an argument");
+    }
+    if (value.valid() && std::holds_alternative<hir::HirMove>(unit_.expr(value).data) &&
+        (types_.is_class(unit_.expr(value).type) ||
+         types_.is_interface_value(unit_.expr(value).type) ||
+         types_.is_delegate(unit_.expr(value).type) ||
+         types_.is_dynamic_array(unit_.expr(value).type) ||
+         types_.is_weak(unit_.expr(value).type))) {
+      // A `move` parameter takes the reference directly; MIR transfers it to the callee.
+      if (parameter.mode == hir::ParamMode::Move) return value;
+      const TypeId type = unit_.expr(value).type;
+      const LocalId temp = add_local(interner_.intern("$move_arg"), type, false,
+                                     false, span, false);
+      pending_stmts_.push_back(
+          unit_.add_stmt(span, hir::HirLocalDecl{temp, value}));
+      return unit_.add_expr(type, span, hir::HirPlaceRead{hir::HirPlace{temp, {}}});
+    }
+    return value;
+  }
+  std::optional<hir::HirPlace> place;
+  if (place_capable_expr(argument)) {
+    place = resolve_place(argument);
+  } else if (argument.kind == ast::NodeKind::Call) {
+    // A ref-returning call is a place; bind the parameter to the returned storage.
+    bool handled = false;
+    place = resolve_ref_assignment_place(argument, span, &handled,
+                                         parameter.mode != hir::ParamMode::ConstRef);
+    if (!handled) place.reset();
+  }
+  if (!place) {
+    error(span, DiagId::SemaTypeMismatch,
+          "a ref argument must be an addressable lvalue");
+    return make_error(span);
+  }
+  check_moved_place(*place, span);
+  if ((parameter.mode == hir::ParamMode::Ref ||
+       parameter.mode == hir::ParamMode::MoveRef) &&
+      place->projections.empty()) {
+    // The callee may write through a mutable ref parameter.
+    initialized_locals_.insert(place->local.value());
+  }
+  const bool readonly_place =
+      types_.is_const(place_type(*place)) ||
+      current_->locals[place->local.value()].is_const;
+  if (parameter.mode != hir::ParamMode::ConstRef && readonly_place) {
+    error(span, DiagId::SemaConstAssignment,
+          "a mutable ref argument cannot bind a const value");
+  }
+  // A `ref` parameter is a pointer to a borrowed place: the callee may read or write it
+  // without an `unsafe` block, so the referent must be naturally aligned. Packed fields and
+  // other unaligned subobjects require an explicit `unsafe` binding.
+  require_aligned_place(*place, place_type(*place), span, "ref argument");
+  if (parameter.mode == hir::ParamMode::MoveRef) {    // `move ref` transfers ownership at the call site, including exceptional exits
+    // (S07.4.R02.7).
+    const LocalId base = place->local;
+    const auto depth = local_control_depth_.find(base.value());
+    const std::uint32_t declared_depth = depth == local_control_depth_.end()
+                                             ? 0
+                                             : depth->second;
+    if (move_barrier_depth_ > 0 && control_depth_ > declared_depth) {
+      error(span, DiagId::SemaUnsupported,
+            "cannot move a variable declared outside a branch or loop");
+    } else {
+      mark_place_moved(place_key(*place));
+    }
+  }
+  return unit_.add_expr(parameter.type, span, hir::HirAddressOf{*place});
+}
+
+std::optional<std::uint32_t> HirBuilder::place_alignment(
+    const hir::HirPlace& place) const {
+  if (current_ == nullptr || !place.local.valid() ||
+      place.local.value() >= current_->locals.size()) {
+    return std::nullopt;
+  }
+  TypeId type = current_->locals[place.local.value()].type;
+  if (!types_.valid(type)) return std::nullopt;
+  std::uint64_t alignment = types_.info(type).align;
+  for (const hir::HirProjection& projection : place.projections) {
+    switch (projection.kind) {
+      case hir::HirProjection::Kind::Field: {
+        const TypeKind kind = types_.kind(type);
+        if (kind != TypeKind::Struct && kind != TypeKind::Union) return std::nullopt;
+        if (projection.field >= types_.info(type).fields.size()) return std::nullopt;
+        const StructField& field = types_.info(type).fields[projection.field];
+        alignment = std::gcd(alignment, static_cast<std::uint64_t>(field.offset));
+        type = field.type;
+        break;
+      }
+      case hir::HirProjection::Kind::Index: {
+        if (types_.kind(type) != TypeKind::Array) return std::nullopt;
+        const TypeId element = types_.info(type).element;
+        alignment = std::gcd(alignment, static_cast<std::uint64_t>(
+                                            types_.info(element).align));
+        type = element;
+        break;
+      }
+      case hir::HirProjection::Kind::VariantTag:
+        type = types_.int_type();
+        break;
+      case hir::HirProjection::Kind::VariantPayload: {
+        if (types_.kind(type) != TypeKind::Variant) return std::nullopt;
+        const TypeInfo& info = types_.info(type);
+        if (projection.field >= info.alternatives.size() ||
+            projection.payload_index >=
+                info.alternatives[projection.field].payload.size()) {
+          return std::nullopt;
+        }
+        alignment =
+            std::gcd(alignment, static_cast<std::uint64_t>(info.payload_offset));
+        type = info.alternatives[projection.field].payload[projection.payload_index];
+        break;
+      }
+      case hir::HirProjection::Kind::Deref:
+      case hir::HirProjection::Kind::PtrIndex:
+        return std::nullopt;
+    }
+  }
+  return static_cast<std::uint32_t>(alignment);
+}
+
+void HirBuilder::require_aligned_place(const hir::HirPlace& place, TypeId referent,
+                                       Span span, const char* what) {
+  if (unsafe_depth_ > 0) return;
+  const TypeId type = types_.unqualified(referent);
+  if (!types_.valid(type)) return;
+  const std::optional<std::uint32_t> alignment = place_alignment(place);
+  if (!alignment.has_value() || *alignment >= types_.info(type).align) return;
+  error(span, DiagId::SemaUnsafeRequired,
+        std::string("a ") + what +
+            " is not aligned for its type; bind it inside an 'unsafe' block");
+}
+
+void HirBuilder::check_ref_return_type(const hir::HirFunction& function, Span span) {
+  if (function.returns_ref && types_.is_void(function.return_type)) {
+    error(span, DiagId::SemaTypeMismatch, "a ref return type cannot be 'void'");
+  }
+}
+
+hir::HirFunction& HirBuilder::apply_returns_ref(hir::HirFunction& function) {  if (function.returns_ref && !types_.is_void(function.return_type) &&
+      !types_.is_error(function.return_type)) {
+    function.return_type = types_.pointer_to(function.return_type);
+  }
+  return function;
+}
+
+HirExprId HirBuilder::read_ref_result(HirExprId call, Span span) {
+  const TypeId type = unit_.expr(call).type;
+  if (!types_.is_pointer(type)) return call;
+  return unit_.add_expr(types_.info(type).element, span, hir::HirDeref{call});
+}
+
+HirExprId HirBuilder::ref_argument_for(HirExprId value,
+                                       const hir::HirLocal& parameter, Span span) {
+  if (!parameter.is_ref) return materialize_copy(value, span);
+  const TypeId pointer_type =
+      types_.is_pointer(parameter.type) ? parameter.type
+                                        : types_.pointer_to(parameter.type);
+  if (auto* read = std::get_if<hir::HirPlaceRead>(&unit_.expr(value).data)) {
+    require_aligned_place(read->place, types_.info(pointer_type).element, span,
+                          "ref argument");
+    bool indexed = false;
+    for (const hir::HirProjection& projection : read->place.projections) {
+      if ((projection.kind == hir::HirProjection::Kind::Index ||
+           projection.kind == hir::HirProjection::Kind::PtrIndex) &&
+          projection.index.valid()) {
+        indexed = true;
+        break;
+      }
+    }
+    hir::HirPlace address_place = read->place;
+    if (indexed) {
+      address_place = compound_write_place(&read->place, span);
+    }
+    return unit_.add_expr(pointer_type, span,
+                          hir::HirAddressOfRead{value, std::move(address_place)});
+  }
+  const LocalId temp = add_local(interner_.intern("$refarg"), unit_.expr(value).type,
+                                 false, false, span, false);
+  pending_stmts_.push_back(
+      unit_.add_stmt(span, hir::HirLocalDecl{temp, value}));
+  const hir::HirPlace place{temp, {}};
+  const HirExprId read =
+      unit_.add_expr(unit_.expr(value).type, span, hir::HirPlaceRead{place});
+  return unit_.add_expr(pointer_type, span, hir::HirAddressOfRead{read, place});
+}
+
+std::optional<hir::HirPlace> HirBuilder::prepare_move_receiver(
+    const ast::Expr& receiver_expr, TypeId receiver_type, Span span, bool via_pointer,
+    const std::optional<hir::HirPlace>& receiver_place) {
+  if (via_pointer) {
+    error(span, DiagId::SemaUnsupported,
+          "a move method cannot be called through '->'");
+    return std::nullopt;
+  }
+  const TypeId base = types_.unqualified(receiver_type);
+  if (types_.is_error(base) || types_.is_void(base)) return std::nullopt;
+  const bool explicit_move = unwrap_move_expr(&receiver_expr) != nullptr;
+  const bool temporary_receiver = !place_capable_expr(receiver_expr);
+  std::unordered_set<std::uint32_t> seen;
+  const bool copyable = type_copyable(base, seen);
+  if (!explicit_move && !temporary_receiver && !copyable) {
+    error(span, DiagId::SemaUnsupported,
+          "a move method receiver is move-only; write '(move value).method(...)'");
+    return std::nullopt;
+  }
+  // An explicit move or a temporary already produced an owned place; use it directly.
+  if ((explicit_move || temporary_receiver) && receiver_place.has_value()) {
+    return *receiver_place;
+  }
+  HirExprId value;
+  if (receiver_place.has_value()) {
+    const TypeId place_type_value = place_type(*receiver_place);
+    value = unit_.add_expr(place_type_value, span,
+                           hir::HirPlaceRead{*receiver_place});
+    if (place_type_value != base) {
+      value = unit_.add_expr(base, span, hir::HirConvert{value});
+    }
+  } else {
+    value = build_expr(receiver_expr, base);
+  }
+  if (!value.valid() || types_.is_error(unit_.expr(value).type)) {
+    return std::nullopt;
+  }
+  const LocalId temp = add_local(
+      interner_.intern("$move_receiver" + std::to_string(match_counter_++)), base,
+      false, false, span, false);
+  pending_stmts_.push_back(unit_.add_stmt(span, hir::HirLocalDecl{temp, value}));
+  return hir::HirPlace{temp, {}};
+}
+
+HirExprId HirBuilder::ref_argument(HirExprId value, FuncId callee, Span span) {
+  const hir::HirFunction& function = unit_.function(callee);
+  if (function.params.size() < 2) return value;
+  const hir::HirLocal& parameter = function.locals[function.params[1].value()];
+  if (!parameter.is_ref) return value;
+  const TypeId pointer_type =
+      types_.is_pointer(parameter.type) ? parameter.type
+                                        : types_.pointer_to(parameter.type);
+  if (auto* read = std::get_if<hir::HirPlaceRead>(&unit_.expr(value).data)) {
+    require_aligned_place(read->place, types_.info(pointer_type).element, span,
+                          "ref argument");
+    bool indexed = false;
+    for (const hir::HirProjection& projection : read->place.projections) {
+      if ((projection.kind == hir::HirProjection::Kind::Index ||
+           projection.kind == hir::HirProjection::Kind::PtrIndex) &&
+          projection.index.valid()) {
+        indexed = true;
+        break;
+      }
+    }
+    hir::HirPlace address_place = read->place;
+    if (indexed) {
+      address_place = compound_write_place(&read->place, span);
+    }
+    return unit_.add_expr(pointer_type, span,
+                          hir::HirAddressOfRead{value, std::move(address_place)});
+  }
+  const LocalId temp = add_local(interner_.intern("$refarg"), unit_.expr(value).type,
+                                 false, false, span, false);
+  pending_stmts_.push_back(
+      unit_.add_stmt(span, hir::HirLocalDecl{temp, value}));
+  const hir::HirPlace place{temp, {}};
+  const HirExprId read =
+      unit_.add_expr(unit_.expr(value).type, span, hir::HirPlaceRead{place});
+  return unit_.add_expr(pointer_type, span, hir::HirAddressOfRead{read, place});
+}
+
+HirExprId HirBuilder::build_generic_ref_argument(
+    const ast::Expr& argument, const ast::Param& parameter,
+    std::optional<InternedString> type_parameter, Span span) {
+  TypeId referent = types_.error_type();
+  if (type_parameter.has_value()) {
+    if (const auto bound = type_bindings_.find(*type_parameter);
+        bound != type_bindings_.end()) {
+      referent = bound->second;
+    } else if (place_capable_expr(argument)) {
+      if (std::optional<hir::HirPlace> place = resolve_place(argument)) {
+        referent = place_type(*place);
+        if (!types_.is_error(referent)) type_bindings_[*type_parameter] = referent;
+      }
+    }
+  } else if (parameter.type != nullptr) {
+    referent = lower_type(*parameter.type);
+  }
+  if (types_.is_error(referent)) {
+    error(span, DiagId::SemaTypeMismatch,
+          "cannot determine the referent type of a ref argument");
+    return make_error(span);
+  }
+  const hir::HirLocal synthetic{InternedString{}, types_.pointer_to(referent), true,
+                                param_is_const(parameter.mode), span, true,
+                                param_mode(parameter.mode)};
+  return build_argument(argument, synthetic, span);
+}
+
+std::optional<hir::HirPlace> HirBuilder::resolve_ref_assignment_place(
+    const ast::Expr& target, Span span, bool* handled, bool for_write) {
+  *handled = false;
+  if (target.kind == ast::NodeKind::Paren) {
+    return resolve_ref_assignment_place(
+        *static_cast<const ast::ParenExpr&>(target).inner, span, handled, for_write);
+  }
+
+  if (target.kind == ast::NodeKind::Field) {
+    const auto& field_expr = static_cast<const ast::FieldExpr&>(target);
+    if (field_expr.arrow) return std::nullopt;
+    bool base_handled = false;
+    std::optional<hir::HirPlace> base =
+        resolve_ref_assignment_place(*field_expr.base, span, &base_handled, for_write);
+    if (!base_handled) return std::nullopt;
+    *handled = true;
+    if (!base.has_value()) return std::nullopt;
+    const TypeId base_type = place_type(*base);
+    if (!types_.is_struct(base_type) && !types_.is_union(base_type)) {
+      error(span, DiagId::SemaTypeMismatch,
+            "field assignment through a ref return requires a struct base");
+      return std::nullopt;
+    }
+    const TypeInfo& info = types_.info(base_type);
+    for (std::size_t i = 0; i < info.fields.size(); ++i) {
+      if (info.fields[i].name != interner_.view(field_expr.field)) continue;
+      base->projections.push_back(hir::HirProjection{
+          hir::HirProjection::Kind::Field, HirExprId{}, static_cast<std::uint32_t>(i)});
+      return base;
+    }
+    error(span, DiagId::SemaUnknownName,
+          "struct '" + std::string(info.name) + "' has no field '" +
+              std::string(interner_.view(field_expr.field)) + "'");
+    return std::nullopt;
+  }
+  if (target.kind == ast::NodeKind::Call) {
+    const auto callee = direct_callee(static_cast<const ast::CallExpr&>(target));
+    if (!callee.has_value() || !unit_.function(*callee).returns_ref) return std::nullopt;
+    *handled = true;
+    if (for_write &&
+        (unit_.function(*callee).returns_const_ref || current_method_is_const_)) {
+      error(span, DiagId::SemaConstAssignment,
+            "cannot assign through a const ref return");
+      return std::nullopt;
+    }
+    const HirExprId pointer = build_expr(target, TypeId{}, true);
+    const TypeId pointer_type = unit_.expr(pointer).type;
+    if (!types_.is_pointer(pointer_type)) {
+      error(span, DiagId::SemaTypeMismatch,
+            "a ref-returning call did not produce a reference");
+      return std::nullopt;
+    }
+    const LocalId temp = add_local(interner_.intern("$ref"), pointer_type, false, false,
+                                   span, false);
+    pending_stmts_.push_back(
+        unit_.add_stmt(span, hir::HirLocalDecl{temp, pointer}));
+    return hir::HirPlace{temp, {hir::HirProjection{
+                                   hir::HirProjection::Kind::Deref, HirExprId{}, 0}}};
+  }
+  if (target.kind == ast::NodeKind::Index) {
+    const auto& index_target = static_cast<const ast::IndexExpr&>(target);
+    const auto base_guess = guess_expr_type(*index_target.base);
+    if (base_guess.has_value() && types_.is_interface_value(*base_guess)) {
+      *handled = true;
+      std::optional<hir::HirPlace> receiver = materialize_place(*index_target.base);
+      if (!receiver.has_value()) return std::nullopt;
+      const TypeId interface_type =
+          types_.is_dynamic_interface(*base_guess) ? types_.info(*base_guess).element
+                                                   : *base_guess;
+      const std::size_t index_count = 1 + index_target.extra_indices.size();
+      const std::vector<InterfaceSig>* signatures =
+          dispatchable_signatures(interface_type);
+      const InterfaceSig* signature = nullptr;
+      std::optional<std::uint32_t> slot;
+      if (signatures != nullptr) {
+        for (std::size_t i = 0; i < signatures->size(); ++i) {
+          const InterfaceSig& candidate = (*signatures)[i];
+          if (candidate.name != interner_.intern("operator[]")) continue;
+          if (candidate.params.size() != index_count) continue;
+          bool isize_params = true;
+          for (TypeId param : candidate.params) {
+            isize_params = isize_params && param == types_.isize_type();
+          }
+          if (!isize_params) continue;
+          slot = static_cast<std::uint32_t>(i);
+          signature = &candidate;
+          break;
+        }
+      }
+      if (!slot.has_value() || signature == nullptr) {
+        error(span, DiagId::SemaTypeMismatch,
+              "interface '" + std::string(types_.name(interface_type)) + "' has no " +
+                  std::to_string(index_count) + "-index operator[]");
+        return std::nullopt;
+      }
+      if (!signature->returns_ref) {
+        error(span, DiagId::SemaTypeMismatch,
+              "interface operator[] must return ref to support assignment");
+        return std::nullopt;
+      }
+      if (signature->returns_const_ref) {
+        error(span, DiagId::SemaConstAssignment,
+              "cannot assign through a const ref interface operator[]");
+        return std::nullopt;
+      }
+      if (unsafe_depth_ == 0) {
+        error(span, DiagId::SemaUnsafeRequired,
+              "dynamic ref-returning subscript requires an 'unsafe' block");
+        return std::nullopt;
+      }
+      std::vector<HirExprId> index_values{build_index(*index_target.index, span)};
+      for (const ast::Expr* extra : index_target.extra_indices) {
+        index_values.push_back(build_index(*extra, span));
+      }
+      const HirExprId receiver_value =
+          unit_.add_expr(*base_guess, span, hir::HirPlaceRead{*receiver});
+      const TypeId pointer_type = types_.pointer_to(signature->return_type);
+      const HirExprId pointer = unit_.add_expr(
+          pointer_type, span,
+          hir::HirDynamicCall{receiver_value, interface_type, *slot,
+                              std::move(index_values)});
+      const LocalId temp = add_local(interner_.intern("$ref"), pointer_type, false,
+                                     false, span, false);
+      pending_stmts_.push_back(
+          unit_.add_stmt(span, hir::HirLocalDecl{temp, pointer}));
+      return hir::HirPlace{temp, {hir::HirProjection{
+                                     hir::HirProjection::Kind::Deref, HirExprId{}, 0}}};
+    }
+    if (!base_guess.has_value() ||
+        (!types_.is_struct(*base_guess) && !types_.is_class(*base_guess)) ||
+        !operator_types_.contains(base_guess->value())) {
+      return std::nullopt;
+    }
+    *handled = true;
+    std::optional<hir::HirPlace> receiver;
+    HirExprId base_value;
+    if (place_capable_expr(*index_target.base)) {
+      receiver = resolve_place(*index_target.base);
+    }
+    if (!receiver.has_value()) base_value = build_expr(*index_target.base, TypeId{});
+    const TypeId owner =
+        types_.unqualified(receiver.has_value() ? place_type(*receiver)
+                                                : unit_.expr(base_value).type);
+    std::vector<HirExprId> index_values{build_index(*index_target.index, span)};
+    for (const ast::Expr* extra : index_target.extra_indices) {
+      index_values.push_back(build_index(*extra, span));
+    }
+    const std::vector<TypeId> index_types(index_values.size(), types_.isize_type());
+    const std::vector<FuncId> found =
+        matching_operators_multi(owner, interner_.intern("[]"), index_types);
+    if (found.size() != 1) {
+      error(span, DiagId::SemaTypeMismatch,
+            found.empty() ? "no matching operator '[]' for assignment"
+                          : "call to operator '[]' is ambiguous");
+      return std::nullopt;
+    }
+    const hir::HirFunction& function = unit_.function(found.front());
+    if (!function.returns_ref) {
+      if (is_string_type(owner)) {
+        error(span, DiagId::SemaConstAssignment,
+              "String is immutable; its bytes cannot be assigned");
+      } else {
+        error(span, DiagId::SemaTypeMismatch,
+              "operator[] must return ref to support assignment");
+      }
+      return std::nullopt;
+    }
+    if (for_write && function.returns_const_ref) {
+      error(span, DiagId::SemaConstAssignment,
+            "cannot assign through a const ref operator[]");
+      return std::nullopt;
+    }
+    const HirExprId pointer = build_operator_call_multi(found.front(), receiver, base_value,
+                                                        index_values, span);
+    const TypeId pointer_type = unit_.expr(pointer).type;
+    if (!types_.is_pointer(pointer_type)) {
+      error(span, DiagId::SemaTypeMismatch,
+            "ref-returning operator[] did not produce a reference");
+      return std::nullopt;
+    }
+    const LocalId temp = add_local(interner_.intern("$ref"), pointer_type, false, false,
+                                   span, false);
+    pending_stmts_.push_back(
+        unit_.add_stmt(span, hir::HirLocalDecl{temp, pointer}));
+    return hir::HirPlace{temp, {hir::HirProjection{
+                                   hir::HirProjection::Kind::Deref, HirExprId{}, 0}}};
+  }
+  return std::nullopt;
+}
+
+std::optional<FuncId> HirBuilder::direct_callee(const ast::CallExpr& call) {
+  if (call.callee == nullptr) return std::nullopt;
+  if (call.callee->kind == ast::NodeKind::Identifier) {
+    const auto& name = static_cast<const ast::IdentifierExpr&>(*call.callee).name;
+    if (const auto found = function_symbols_.find(name);
+        found != function_symbols_.end()) {
+      for (const FunctionSymbol& symbol : found->second) {
+        if (symbol.unit == current_unit_) return symbol.id;
+      }
+      if (!found->second.empty()) return found->second.front().id;
+    }
+    if (current_this_.valid()) {
+      if (const auto method = find_method(current_method_owner_, name);
+          method.has_value()) {
+        return *method;
+      }
+    }
+    return std::nullopt;
+  }
+  if (call.callee->kind == ast::NodeKind::Field) {
+    const auto& member = static_cast<const ast::FieldExpr&>(*call.callee);
+    if (member.arrow) return std::nullopt;
+    if (const auto owner = static_call_owner(*member.base); owner.has_value()) {
+      if (const auto method = find_static_method(*owner, member.field);
+          method.has_value()) {
+        return *method;
+      }
+    }
+    const auto receiver = guess_expr_type(*member.base);
+    if (!receiver.has_value()) return std::nullopt;
+    if (const auto method = find_method(*receiver, member.field);
+        method.has_value()) {
+      return *method;
+    }
+  }
+  return std::nullopt;
+}
+}  // namespace muc

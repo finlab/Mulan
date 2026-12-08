@@ -1,0 +1,514 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Zhang Guolong
+
+// owns:      unary, conditional, cast, is, question, sizeof, and offsetof lowering
+// not:       literal/name/call expression lowering
+// pass:      sema → hir
+// concept:   operator expressions
+
+#include "hir/hir_builder.hpp"
+#include "hir/builder/detail.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <functional>
+#include <limits>
+#include <numeric>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <unordered_set>
+#include <utility>
+
+#include "base/integer_ops.hpp"
+#include "base/parse.hpp"
+#include "base/string_interner.hpp"
+#include "hir/hir_references.hpp"
+#include "load/unit_loader.hpp"
+
+namespace muc {
+
+using namespace hir_detail;
+
+HirExprId HirBuilder::build_unary_expression(const ast::Expr& expr, TypeId expected) {
+  const auto finish = [&](HirExprId id) { return coerce(id, expected, expr.span); };
+  const auto add = [&](TypeId type, hir::HirExprData data) {
+    return unit_.add_expr(type, expr.span, std::move(data));
+  };
+  if (expr.kind == ast::NodeKind::Paren) {
+        return build_expr(*static_cast<const ast::ParenExpr&>(expr).inner, expected);
+  }
+  if (expr.kind == ast::NodeKind::Unary) {
+        const auto& unary = static_cast<const ast::UnaryExpr&>(expr);
+        // `-9223372036854775808` (long minimum): the magnitude 2^63 is only valid directly
+        // under a unary `-` (S01.4.R03.5).
+        if (unary.op == UnaryOp::Negate && unary.operand != nullptr &&
+            unary.operand->kind == ast::NodeKind::IntLiteral) {
+          const auto& literal = static_cast<const ast::IntLiteral&>(*unary.operand);
+          constexpr std::uint64_t kLongMinMagnitude = 0x8000000000000000ULL;
+          if ((literal.suffix == IntSuffix::None ||
+               literal.suffix == IntSuffix::L) &&
+              literal.value == kLongMinMagnitude) {
+            const TypeId type = expected == types_.long_type() ? expected : types_.long_type();
+            return finish(add(type, hir::HirIntLiteral{kLongMinMagnitude}));
+          }
+        }
+        if (unary.op == UnaryOp::AddressOf) {
+          if (!place_capable_expr(*unary.operand) &&
+              unary.operand->kind != ast::NodeKind::Paren &&
+              unary.operand->kind != ast::NodeKind::Call) {
+            error(expr.span, DiagId::SemaTypeMismatch,
+                  "cannot take the address of a temporary value");
+            return make_error(expr.span);
+          }
+          if (auto global = build_global_place(*unary.operand, expr.span);
+              global.has_value()) {
+            return finish(add(types_.pointer_to(place_type(*global)),
+                              hir::HirAddressOf{*global}));
+          }
+          if (unary.operand->kind == ast::NodeKind::Identifier) {
+            const auto& identifier =
+                static_cast<const ast::IdentifierExpr&>(*unary.operand);
+            if (!find_local(identifier.name)) {
+              if (const auto external = find_extern_var(identifier.name, expr.span);
+                  external.has_value()) {
+                return finish(add(types_.pointer_to(external->type),
+                                  hir::HirGlobalAddress{external->symbol, external->type}));
+              }
+            }
+          }
+          std::optional<hir::HirPlace> place = resolve_place(*unary.operand);
+          if (!place) return make_error(expr.span);
+          const TypeId place_type_ = place_type(*place);
+          if (types_.is_error(place_type_)) return make_error(expr.span);
+          return finish(add(types_.pointer_to(place_type_), hir::HirAddressOf{*place}));
+        }
+        if (unary.op == UnaryOp::Deref) {
+          const HirExprId pointer = build_expr(*unary.operand, TypeId{});
+          const TypeId pointer_type = unit_.expr(pointer).type;
+          TypeId type = types_.error_type();
+          if (types_.is_pointer(pointer_type)) {
+            type = types_.info(pointer_type).element;
+          } else if (!types_.is_error(pointer_type)) {
+            error(expr.span, DiagId::SemaInvalidOperand, "'*' requires a pointer operand");
+          }
+          if (unsafe_depth_ == 0 && !types_.is_error(pointer_type)) {
+            error(expr.span, DiagId::SemaUnsafeRequired,
+                  "dereferencing a pointer requires an 'unsafe' block");
+          }
+          return finish(add(type, hir::HirDeref{pointer}));
+        }
+        if (unary.op == UnaryOp::Move) {
+          std::optional<hir::HirPlace> place = resolve_place(*unary.operand);
+          if (!place) {
+            error(expr.span, DiagId::SemaUnsupported, "'move' needs a variable name");
+            return make_error(expr.span);
+          }
+          check_moved_place(*place, expr.span);
+          const TypeId moved_type = place_type(*place);
+          if (types_.is_error(moved_type)) return make_error(expr.span);
+          if (types_.is_const(moved_type) ||
+              (place->projections.empty() &&
+               current_->locals[place->local.value()].is_const)) {
+            error(expr.span, DiagId::SemaConstAssignment, "cannot move a const value");
+            return make_error(expr.span);
+          }
+          if (types_.kind(moved_type) == TypeKind::Struct ||
+              types_.kind(moved_type) == TypeKind::Variant ||
+              types_.kind(moved_type) == TypeKind::Union) {
+            std::unordered_set<std::uint32_t> seen;
+            if (!type_movable(moved_type, seen)) {
+              error(expr.span, DiagId::SemaUnsupported,
+                    "cannot move a value of a nomove type");
+            }
+          }
+          // Dynamic indices are not tracked; safe code cannot prove which element moved.
+          // A move receiver points at an owned temporary, so moves through `this` are safe.
+          const bool owned_receiver_place =
+              current_receiver_by_value_ && place->local == current_this_;
+          const bool dynamic_place =
+              place_has_dynamic_projection(*place) && !owned_receiver_place;
+          if (dynamic_place && unsafe_depth_ == 0) {
+            error(expr.span, DiagId::SemaUnsafeRequired,
+                  "moving through a dynamic index requires an 'unsafe' block");
+          }
+          if (!dynamic_place) mark_place_moved(place_key(*place));
+          const bool handle_move = types_.is_class(moved_type) ||
+                                   types_.is_interface_value(moved_type) ||
+                                   types_.is_delegate(moved_type) ||
+                                   types_.is_dynamic_array(moved_type) ||
+                                   types_.is_weak(moved_type);
+          const HirExprId moved =
+              handle_move
+                  ? unit_.add_expr(moved_type, expr.span, hir::HirMove{*place})
+                  : unit_.add_expr(moved_type, expr.span, hir::HirPlaceRead{*place});
+          move_exprs_.insert(moved.value());
+          return finish(moved);
+        }
+        if (unary.op == UnaryOp::Negate || unary.op == UnaryOp::Positive ||
+            unary.op == UnaryOp::BitNot) {
+          const auto operand_guess = guess_expr_type(*unary.operand);
+          if (operand_guess.has_value() && types_.is_struct(*operand_guess) &&
+              operator_types_.contains(operand_guess->value())) {
+            std::optional<hir::HirPlace> place;
+            if (place_capable_expr(*unary.operand)) place = resolve_place(*unary.operand);
+            HirExprId value;
+            if (!place.has_value()) value = build_expr(*unary.operand, TypeId{});
+            if (auto user = build_user_unary(place, value, unary.op, expr.span)) {
+              return finish(*user);
+            }
+            return make_error(expr.span);
+          }
+        }
+        const TypeId operand_expected = unary.op == UnaryOp::LogicalNot ? types_.bool_type() : TypeId{};
+        const HirExprId operand = build_expr(*unary.operand, operand_expected);
+        const TypeId operand_type = unit_.expr(operand).type;
+        if (types_.is_class(operand_type) && operator_types_.contains(operand_type.value())) {
+          if (unary.op == UnaryOp::Negate || unary.op == UnaryOp::Positive ||
+              unary.op == UnaryOp::BitNot) {
+            if (auto user = build_user_unary(std::nullopt, operand, unary.op, expr.span)) {
+              return finish(*user);
+            }
+            return make_error(expr.span);
+          }
+        }
+        TypeId type = types_.error_type();
+        switch (unary.op) {
+          case UnaryOp::LogicalNot:
+            if (types_.is_bool(operand_type) || types_.is_error(operand_type)) {
+              type = types_.bool_type();
+            } else {
+              error(expr.span, DiagId::SemaInvalidOperand, "'not' requires a bool operand");
+            }
+            break;
+          case UnaryOp::Negate:
+          case UnaryOp::Positive:
+            if (types_.is_numeric(operand_type) || types_.is_error(operand_type)) {
+              type = operand_type;
+            } else {
+              error(expr.span, DiagId::SemaInvalidOperand, "unary operator requires a number");
+            }
+            break;
+          case UnaryOp::BitNot:
+            if (types_.is_integer(operand_type) || types_.is_error(operand_type)) {
+              type = operand_type;
+            } else {
+              error(expr.span, DiagId::SemaInvalidOperand, "'~' requires an integer operand");
+            }
+            break;
+          case UnaryOp::Move: break;  // handled above
+          case UnaryOp::AddressOf:
+          case UnaryOp::Deref:
+            break;  // handled above
+        }
+        return finish(add(type, hir::HirUnary{unary.op, operand}));
+  }
+  return make_error(expr.span);
+}
+
+HirExprId HirBuilder::build_conditional_expression(const ast::Expr& expr, TypeId expected) {
+  const auto finish = [&](HirExprId id) { return coerce(id, expected, expr.span); };
+  const auto add = [&](TypeId type, hir::HirExprData data) {
+    return unit_.add_expr(type, expr.span, std::move(data));
+  };
+  if (expr.kind == ast::NodeKind::Conditional) {
+        const auto& conditional = static_cast<const ast::ConditionalExpr&>(expr);
+        const HirExprId condition = build_expr(*conditional.condition, types_.bool_type());
+        if (!types_.is_bool(unit_.expr(condition).type) && !types_.is_error(unit_.expr(condition).type)) {
+          error(expr.span, DiagId::SemaTypeMismatch, "'?:' condition must be bool");
+        }
+        // Branch-local move state: each arm may consume a value independently; after the
+        // conditional the union (possibly moved) applies (strict merge).
+        const auto initial_moved = moved_places_;
+        HirExprId then_expr = build_expr(*conditional.then_expr, TypeId{});
+        auto then_moved = std::move(moved_places_);
+        moved_places_ = initial_moved;
+        HirExprId else_expr = build_expr(*conditional.else_expr, TypeId{});
+        auto else_moved = std::move(moved_places_);
+        moved_places_ = std::move(then_moved);
+        moved_places_.insert(else_moved.begin(), else_moved.end());
+        TypeId then_type = unit_.expr(then_expr).type;
+        TypeId else_type = unit_.expr(else_expr).type;
+        TypeId type = types_.error_type();
+        if (then_type == else_type) {
+          type = then_type;
+        } else if (convert_to(else_expr, then_type)) {
+          type = then_type;
+        } else if (convert_to(then_expr, else_type)) {
+          type = else_type;
+        } else {
+          error(expr.span, DiagId::SemaTypeMismatch,
+                "'?:' branches have no common type: '" + type_name(then_type) + "' and '" +
+                    type_name(else_type) + "'");
+        }
+        return finish(add(type, hir::HirConditional{condition, then_expr, else_expr}));
+  }
+  return make_error(expr.span);
+}
+
+HirExprId HirBuilder::build_is_expression(const ast::Expr& expr, TypeId expected) {
+  const auto finish = [&](HirExprId id) { return coerce(id, expected, expr.span); };
+  const auto add = [&](TypeId type, hir::HirExprData data) {
+    return unit_.add_expr(type, expr.span, std::move(data));
+  };
+  if (expr.kind == ast::NodeKind::Is) {
+        const auto& is_expr = static_cast<const ast::IsExpr&>(expr);
+        if (!is_expr.bindings.empty()) {
+          error(expr.span, DiagId::SemaUnsupported,
+                "'is' bindings are only allowed in an if condition");
+          return make_error(expr.span);
+        }
+        const HirExprId value = build_expr(*is_expr.value, TypeId{});
+        const TypeId from = unit_.expr(value).type;
+        if (types_.is_variant(from) && is_expr.type != nullptr &&
+            is_expr.type->kind == ast::NodeKind::NamedType) {
+          // `v is Some`: a tag test against the named alternative (S03.5).
+          const auto& named = static_cast<const ast::NamedType&>(*is_expr.type);
+          const std::string_view name = interner_.view(named.name);
+          const TypeInfo& info = types_.info(from);
+          for (std::size_t i = 0; i < info.alternatives.size(); ++i) {
+            if (info.alternatives[i].name != name) continue;
+            const LocalId temp = add_local(
+                interner_.intern("$is" + std::to_string(match_counter_++)), from,
+                false, false, expr.span, false);
+            pending_stmts_.push_back(unit_.add_stmt(expr.span,
+                                                    hir::HirLocalDecl{temp, value}));
+            const auto tag_place = hir::HirPlace{
+                temp,
+                {hir::HirProjection{hir::HirProjection::Kind::VariantTag, HirExprId{}, 0}}};
+            const HirExprId tag = unit_.add_expr(types_.int_type(), expr.span,
+                                                 hir::HirPlaceRead{tag_place});
+            const HirExprId alt_value = unit_.add_expr(
+                types_.int_type(), expr.span,
+                hir::HirIntLiteral{static_cast<std::uint64_t>(i)});
+            return finish(add(types_.bool_type(),
+                              hir::HirBinary{BinaryOp::Equal, tag, alt_value}));
+          }
+        }
+        const TypeId target = is_expr.type != nullptr ? lower_type(*is_expr.type)
+                                                      : types_.error_type();
+        if (types_.is_interface_value(from) && types_.is_class(target)) {
+          const TypeId source_interface =
+              types_.is_dynamic_interface(from) ? types_.info(from).element : from;
+          if (!class_conforms(target, source_interface)) {
+            const HirExprId null_value =
+                unit_.add_expr(from, expr.span, hir::HirNullLiteral{});
+            const HirExprId comparison = unit_.add_expr(
+                types_.bool_type(), expr.span,
+                hir::HirBinary{BinaryOp::NotEqual, value, null_value});
+            const HirExprId false_value = unit_.add_expr(
+                types_.bool_type(), expr.span, hir::HirBoolLiteral{false});
+            return finish(add(types_.bool_type(),
+                              hir::HirBinary{BinaryOp::LogicalAnd, comparison,
+                                            false_value}));
+          }
+          return finish(add(types_.bool_type(), hir::HirDynamicIs{value, target}));
+        }
+        if (types_.is_interface_value(from) && types_.is_interface(target)) {
+          return finish(add(types_.bool_type(), hir::HirDynamicIs{value, target}));
+        }
+        if (types_.is_class(from) && (types_.is_class(target) ||
+                                      types_.is_interface(target))) {
+          bool possible = true;
+          if (types_.is_class(target)) {
+            possible = target == from;
+          } else {
+            possible = class_conforms(from, target);
+          }
+          if (!possible) {
+            const HirExprId null_value =
+                unit_.add_expr(from, expr.span, hir::HirNullLiteral{});
+            const HirExprId comparison = unit_.add_expr(
+                types_.bool_type(), expr.span,
+                hir::HirBinary{BinaryOp::NotEqual, value, null_value});
+            const HirExprId false_value = unit_.add_expr(
+                types_.bool_type(), expr.span, hir::HirBoolLiteral{false});
+            return finish(add(types_.bool_type(),
+                              hir::HirBinary{BinaryOp::LogicalAnd, comparison,
+                                            false_value}));
+          }
+          const HirExprId null_value = unit_.add_expr(from, expr.span, hir::HirNullLiteral{});
+          return finish(add(types_.bool_type(),
+                            hir::HirBinary{BinaryOp::NotEqual, value, null_value}));
+        }
+        error(expr.span, DiagId::SemaUnsupported,
+              "'is' supports class/interface values and class/interface targets");
+        return make_error(expr.span);
+  }
+  return make_error(expr.span);
+}
+
+HirExprId HirBuilder::build_cast_expression(const ast::Expr& expr, TypeId expected) {
+  const auto finish = [&](HirExprId id) { return coerce(id, expected, expr.span); };
+  const auto add = [&](TypeId type, hir::HirExprData data) {
+    return unit_.add_expr(type, expr.span, std::move(data));
+  };
+  if (expr.kind == ast::NodeKind::Cast) {
+        const auto& cast = static_cast<const ast::CastExpr&>(expr);
+        const TypeId target = cast.type != nullptr ? lower_type(*cast.type) : types_.error_type();
+        HirExprId value = build_expr(*cast.value, TypeId{});
+        const TypeId from = unit_.expr(value).type;
+        if (types_.is_interface_value(from) && types_.is_class(target)) {
+          const TypeId source_interface =
+              types_.is_dynamic_interface(from) ? types_.info(from).element : from;
+          if (!class_conforms(target, source_interface)) {
+            error(expr.span, DiagId::SemaTypeMismatch,
+                  "'" + type_name(target) + "' does not conform to the interface");
+          }
+          return finish(add(target, hir::HirDynamicCast{value, target}));
+        }
+        if (types_.is_interface_value(from) && types_.is_interface(target)) {
+          return finish(add(types_.dynamic_interface_type(target),
+                            hir::HirDynamicCast{value, target}));
+        }
+        if (types_.is_class(from) && types_.is_class(target)) {
+          if (from != target) {
+            error(expr.span, DiagId::SemaTypeMismatch,
+                  "classes have no inheritance; this downcast cannot succeed");
+            return make_error(expr.span);
+          }
+          return finish(value);
+        }
+        if (types_.is_class(from) && types_.is_interface(target)) {
+          if (!class_conforms(from, target)) {
+            error(expr.span, DiagId::SemaTypeMismatch,
+                  "'" + type_name(from) + "' does not conform to the interface");
+            return make_error(expr.span);
+          }
+          if (!convert_to(value, target)) {
+            return make_error(expr.span);
+          }
+          return finish(value);
+        }
+        if (!types_.explicitly_convertible(from, target)) {
+          error(expr.span, DiagId::SemaTypeMismatch,
+                "cannot cast '" + type_name(from) + "' to '" + type_name(target) + "'");
+        }
+        return finish(add(target, hir::HirCast{value}));
+  }
+  return make_error(expr.span);
+}
+
+HirExprId HirBuilder::build_question_expression(const ast::Expr& expr, TypeId expected) {
+  const auto finish = [&](HirExprId id) { return coerce(id, expected, expr.span); };
+  const auto add = [&](TypeId type, hir::HirExprData data) {
+    return unit_.add_expr(type, expr.span, std::move(data));
+  };
+  if (expr.kind == ast::NodeKind::Question) {
+        const auto& question = static_cast<const ast::QuestionExpr&>(expr);
+        const HirExprId value = build_expr(*question.value, TypeId{});
+        const TypeId source = unit_.expr(value).type;
+        const TypeId result = current_->return_type;
+        const auto source_some = variant_alt(source, "Some");
+        const auto source_ok = variant_alt(source, "Ok");
+        const auto target_some = variant_alt(result, "Some");
+        const auto target_ok = variant_alt(result, "Ok");
+        if (source_some.has_value() && target_some.has_value()) {
+          return finish(add(types_.info(source).alternatives[*source_some].payload[0],
+                            hir::HirQuestion{value, true}));
+        }
+        if (source_ok.has_value() && target_ok.has_value()) {
+          const TypeInfo& source_info = types_.info(source);
+          const TypeInfo& result_info = types_.info(result);
+          if (source_info.alternatives.size() != 2 ||
+              result_info.alternatives.size() != 2 ||
+              source_info.alternatives[1].payload.empty() ||
+              result_info.alternatives[1].payload.empty() ||
+              source_info.alternatives[1].payload[0] !=
+                  result_info.alternatives[1].payload[0]) {
+            error(expr.span, DiagId::SemaTypeMismatch,
+                  "'?' requires the function to return Result with the same error type");
+          }
+          return finish(add(source_info.alternatives[*source_ok].payload[0],
+                            hir::HirQuestion{value, false}));
+        }
+        error(expr.span, DiagId::SemaTypeMismatch,
+              "'?' requires Option or Result values with a compatible return type");
+        return make_error(expr.span);
+  }
+  return make_error(expr.span);
+}
+
+HirExprId HirBuilder::build_sizeof_expression(const ast::Expr& expr, TypeId expected) {
+  const auto finish = [&](HirExprId id) { return coerce(id, expected, expr.span); };
+  const auto add = [&](TypeId type, hir::HirExprData data) {
+    return unit_.add_expr(type, expr.span, std::move(data));
+  };
+  if (expr.kind == ast::NodeKind::SizeofType) {
+        const auto& sizeof_expr = static_cast<const ast::SizeofTypeExpr&>(expr);
+        const TypeId operand_type =
+            sizeof_expr.type != nullptr ? lower_type(*sizeof_expr.type) : types_.error_type();
+        if (types_.is_void(operand_type)) {
+          error(expr.span, DiagId::SemaVoidValue,
+                std::string("'") + (sizeof_expr.is_alignof ? "alignof" : "sizeof") +
+                    "(void)' is not allowed");
+          return make_error(expr.span);
+        }
+        if (types_.is_error(operand_type)) return make_error(expr.span);
+        const TypeInfo& info = types_.info(operand_type);
+        std::uint64_t value = 0;
+        if (sizeof_expr.is_alignof) {
+          value = info.align;
+        } else {
+          value = (info.bits + 7) / 8;
+        }
+        return finish(add(types_.isize_type(), hir::HirIntLiteral{value}));
+  }
+  if (expr.kind == ast::NodeKind::SizeofExpr) {
+        const auto& sizeof_expr = static_cast<const ast::SizeofExpr&>(expr);
+        const auto operand_type =
+            sizeof_expr.operand != nullptr ? sizeof_operand_type(*sizeof_expr.operand)
+                                           : std::nullopt;
+        if (!operand_type.has_value()) {
+          error(expr.span, DiagId::SemaUnknownType,
+                "cannot determine the type of the '" +
+                    std::string(sizeof_expr.is_alignof ? "alignof" : "sizeof") + "' operand");
+          return make_error(expr.span);
+        }
+        if (types_.is_void(*operand_type)) {
+          error(expr.span, DiagId::SemaVoidValue,
+                std::string("'") + (sizeof_expr.is_alignof ? "alignof" : "sizeof") +
+                    "(void)' is not allowed");
+          return make_error(expr.span);
+        }
+        if (types_.is_error(*operand_type)) return make_error(expr.span);
+        const TypeInfo& info = types_.info(*operand_type);
+        const std::uint64_t value =
+            sizeof_expr.is_alignof ? info.align : (info.bits + 7) / 8;
+        return finish(add(types_.isize_type(), hir::HirIntLiteral{value}));
+  }
+  return make_error(expr.span);
+}
+
+HirExprId HirBuilder::build_offsetof_expression(const ast::Expr& expr, TypeId expected) {
+  const auto finish = [&](HirExprId id) { return coerce(id, expected, expr.span); };
+  const auto add = [&](TypeId type, hir::HirExprData data) {
+    return unit_.add_expr(type, expr.span, std::move(data));
+  };
+  if (expr.kind == ast::NodeKind::Offsetof) {
+        const auto& offsetof_expr = static_cast<const ast::OffsetofExpr&>(expr);
+        const TypeId struct_type =
+            offsetof_expr.type != nullptr ? lower_type(*offsetof_expr.type) : types_.error_type();
+        if (types_.is_error(struct_type)) return make_error(expr.span);
+        if (!types_.is_struct(struct_type) && !types_.is_union(struct_type)) {
+          error(expr.span, DiagId::SemaTypeMismatch,
+                "'offsetof' requires a struct or union type");
+          return make_error(expr.span);
+        }
+        const TypeInfo& info = types_.info(struct_type);
+        for (const StructField& field : info.fields) {
+          if (field.name == interner_.view(offsetof_expr.field)) {
+            return finish(add(types_.isize_type(), hir::HirIntLiteral{field.offset}));
+          }
+        }
+        error(expr.span, DiagId::SemaUnknownName,
+              "struct '" + std::string(types_.name(struct_type)) + "' has no field '" +
+                  std::string(interner_.view(offsetof_expr.field)) + "'");
+        return make_error(expr.span);
+  }
+  return make_error(expr.span);
+}
+}  // namespace muc

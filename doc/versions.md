@@ -5363,3 +5363,19 @@ Commit the macOS `cstd` arms, completing the three-platform C99 surface.
   323/323 CTest and full regression locally.
 - `tools/cstdgen/README.md` records the three-arm status and the remaining
   drift check as the next step.
+
+#### build 748 — 2026-12-08
+
+Split the HIR builder into per-concept translation units. No behavior change.
+
+- `src/hir/hir_builder.cpp` (18.5k lines, ~820 KB) is replaced by
+  `src/hir/builder/`: 31 translation units (`driver`, declarations, conformance,
+  generics, instantiation, types/traits, statements/places, expressions) plus
+  `detail.hpp`/`detail.cpp` for the helpers shared across them.
+- The 3k-line `build_nonbinary_expression` switch is now a dispatcher; each
+  expression category (literals, names, calls, operators, aggregates) lowers in
+  its own file behind a guarded helper.
+- Every builder `.cpp` is under 1000 lines (largest: 984). The old
+  `-mbig-obj` workaround for COFF section limits is no longer needed.
+- Verified with a clean rebuild (zero warnings) and the full suite: 323/323
+  CTest.

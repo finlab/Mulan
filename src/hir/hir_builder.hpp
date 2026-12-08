@@ -6,6 +6,24 @@
 // pass:      sema → hir
 // concept:   HIR building
 
+// The implementation is split by concept under `hir/builder/`:
+//   driver.cpp            constructor, pass order, visibility
+//   decl_type.cpp         enum/union/variant/struct/interface declarations
+//   conformance.cpp       interface signatures and conformance tables
+//   symbols.cpp           extern/export symbols and method lookup
+//   extensions.cpp        extension methods and synthesized members
+//   functions.cpp         function declarations and extern signatures
+//   globals.cpp           globals, constants, default arguments
+//   builtins.cpp          assert/debug_assert builtins
+//   bodies.cpp            function bodies, flow facts, moved-place tracking
+//   generic*.cpp          generic resolution and call instantiation
+//   instantiate_*.cpp     generic interface/class/variant instantiation
+//   type.cpp, traits.cpp  type-expression lowering and type traits
+//   comptime.cpp          comptime environment, manifest constants, strings
+//   stmt.cpp, place.cpp, assign.cpp, for.cpp, match*.cpp   statements and places
+//   expr*.cpp             expression entry points and per-category lowering
+// `detail.hpp` holds the helpers shared by those translation units.
+
 #pragma once
 
 #include <cstdint>
@@ -194,6 +212,34 @@ class HirBuilder {
   [[nodiscard]] HirExprId build_binary_expression(const ast::BinaryExpr& binary, TypeId expected);
   [[nodiscard]] HirExprId build_nonbinary_expression(const ast::Expr& expr, TypeId expected,
                                                     bool want_ref_pointer);
+  // Per-node expression lowering, one translation unit per expression category.
+  [[nodiscard]] HirExprId build_literal_expression(const ast::Expr& expr, TypeId expected);
+  [[nodiscard]] HirExprId build_string_expression(const ast::Expr& expr, TypeId expected);
+  [[nodiscard]] HirExprId build_identifier_expression(const ast::Expr& expr, TypeId expected);
+  [[nodiscard]] HirExprId build_this_expression(const ast::Expr& expr, TypeId expected);
+  [[nodiscard]] HirExprId build_field_expression(const ast::Expr& expr, TypeId expected);
+  [[nodiscard]] HirExprId build_index_expression(const ast::Expr& expr, TypeId expected);
+  [[nodiscard]] HirExprId build_para_expression(const ast::Expr& expr, TypeId expected);
+  [[nodiscard]] HirExprId build_unary_expression(const ast::Expr& expr, TypeId expected);
+  [[nodiscard]] HirExprId build_conditional_expression(const ast::Expr& expr, TypeId expected);
+  [[nodiscard]] HirExprId build_is_expression(const ast::Expr& expr, TypeId expected);
+  [[nodiscard]] HirExprId build_cast_expression(const ast::Expr& expr, TypeId expected);
+  [[nodiscard]] HirExprId build_question_expression(const ast::Expr& expr, TypeId expected);
+  [[nodiscard]] HirExprId build_sizeof_expression(const ast::Expr& expr, TypeId expected);
+  [[nodiscard]] HirExprId build_offsetof_expression(const ast::Expr& expr, TypeId expected);
+  [[nodiscard]] HirExprId build_new_expression(const ast::Expr& expr, TypeId expected);
+  [[nodiscard]] HirExprId build_array_literal_expression(const ast::Expr& expr,
+                                                         TypeId expected);
+  [[nodiscard]] HirExprId build_call_expression(const ast::CallExpr& call,
+                                                const ast::Expr& expr, TypeId expected,
+                                                bool want_ref_pointer);
+  [[nodiscard]] HirExprId build_field_call_expression(const ast::CallExpr& call,
+                                                      const ast::Expr& expr, TypeId expected,
+                                                      bool want_ref_pointer);
+  [[nodiscard]] HirExprId build_identifier_call_expression(const ast::CallExpr& call,
+                                                           const ast::Expr& expr,
+                                                           TypeId expected,
+                                                           bool want_ref_pointer);
   [[nodiscard]] HirExprId build_lambda_expression(const ast::LambdaExpr& lambda, TypeId expected);
   std::optional<TypeId> statement_return_type(HirStmtId statement);
   std::uint32_t lambda_counter_ = 0;

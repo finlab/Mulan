@@ -1,0 +1,341 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Zhang Guolong
+
+// owns:      assignment and compound-assignment lowering
+// not:       for-in/match lowering
+// pass:      sema → hir
+// concept:   assignment lowering
+
+#include "hir/hir_builder.hpp"
+#include "hir/builder/detail.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <functional>
+#include <limits>
+#include <numeric>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <unordered_set>
+#include <utility>
+
+#include "base/integer_ops.hpp"
+#include "base/parse.hpp"
+#include "base/string_interner.hpp"
+#include "hir/hir_references.hpp"
+#include "load/unit_loader.hpp"
+
+namespace muc {
+
+using namespace hir_detail;
+
+HirStmtId HirBuilder::build_assignment(const ast::AssignStmt& assign) {
+  if (assign.target == nullptr) return {};
+  // S06.2.R01.1: `this` is the implicit receiver and cannot be rebound.
+  if (assign.target->kind == ast::NodeKind::This) {
+    error(assign.span, DiagId::SemaUnsupported, "cannot assign to 'this'");
+    return {};
+  }
+  if (!place_capable_expr(*assign.target) &&
+      assign.target->kind != ast::NodeKind::Call) {
+    error(assign.span, DiagId::SemaTypeMismatch,
+          "left side of assignment is not an assignable place");
+    return {};
+  }
+  if (assign.target->kind == ast::NodeKind::Identifier &&
+      assign.op != ast::AssignOp::Assign) {
+    const auto& identifier = static_cast<const ast::IdentifierExpr&>(*assign.target);
+    if (!find_local(identifier.name)) {
+      if (const auto external = find_extern_var(identifier.name, assign.span);
+          external.has_value()) {
+        if (unsafe_depth_ == 0) {
+          error(assign.span, DiagId::SemaUnsafeRequired,
+                "writing a global variable requires an 'unsafe' block");
+        }
+        const TypeId type = external->type;
+        const BinaryOp op = *compound_op(assign.op);
+        HirExprId lhs = unit_.add_expr(type, assign.span,
+                                       hir::HirExternRead{external->symbol});
+        HirExprId rhs = build_expr(*assign.value, TypeId{});
+        const TypeId rhs_type = unit_.expr(rhs).type;
+        TypeId lhs_type = type;
+        const bool pointer_arithmetic =
+            types_.is_pointer(lhs_type) &&
+            (op == BinaryOp::Add || op == BinaryOp::Subtract) &&
+            types_.is_integer(rhs_type);
+        if (!pointer_arithmetic && lhs_type != rhs_type) {
+          if (convert_to(rhs, lhs_type)) {
+          } else if (convert_to(lhs, rhs_type)) {
+            lhs_type = unit_.expr(lhs).type;
+          } else {
+            error(assign.span, DiagId::SemaTypeMismatch,
+                  "operand types do not match");
+            return {};
+          }
+        }
+        const HirExprId combined = unit_.add_expr(
+            lhs_type, assign.span, hir::HirBinary{op, lhs, rhs});
+        return unit_.add_stmt(
+            assign.span,
+            hir::HirExternStore{external->symbol, type, combined});
+      }
+    }
+  }
+  if (assign.target->kind == ast::NodeKind::Identifier &&
+      assign.op == ast::AssignOp::Assign) {
+    const auto& identifier = static_cast<const ast::IdentifierExpr&>(*assign.target);
+    if (!find_local(identifier.name)) {
+      if (const auto external = find_extern_var(identifier.name, assign.span);
+          external.has_value()) {
+        if (unsafe_depth_ == 0) {
+          error(assign.span, DiagId::SemaUnsafeRequired,
+                "writing a global variable requires an 'unsafe' block");
+        }
+        const HirExprId value = build_expr(*assign.value, external->type);
+        const EscapeOrigins origins = expr_origins(value);
+        if (origins.frame) {
+          error(assign.span, DiagId::SemaUnsupported,
+                "a ref capture of a function-local cannot escape into a global");
+        }
+        note_escape(origins);
+        return unit_.add_stmt(
+            assign.span, hir::HirExternStore{external->symbol, external->type, value});
+      }
+    }
+  }
+  bool ref_target_handled = false;
+  std::optional<hir::HirPlace> place =
+      build_global_place(*assign.target, assign.span);
+  if (!place.has_value()) {
+    place = resolve_ref_assignment_place(*assign.target, assign.span,
+                                         &ref_target_handled);
+  }
+  if (ref_target_handled && !place) return {};
+  if (!ref_target_handled && assign.target->kind == ast::NodeKind::Call) {
+    error(assign.span, DiagId::SemaTypeMismatch,
+          "cannot assign to a call that does not return a ref");
+    return {};
+  }
+  if (!place) {
+    const bool simple_local_assign =
+        assign.op == ast::AssignOp::Assign &&
+        assign.target->kind == ast::NodeKind::Identifier;
+    const bool saved_allow_moved = allow_moved_place_;
+    allow_moved_place_ = simple_local_assign;
+    place = resolve_place(*assign.target);
+    allow_moved_place_ = saved_allow_moved;
+    if (!place) return {};
+  }
+  if (place->projections.empty() && current_func_id_.valid() &&
+      readonly_locals_[current_func_id_.value()].contains(place->local.value())) {
+    error(assign.span, DiagId::SemaConstAssignment, "the for-in index is read-only");
+    return {};
+  }
+  if (assign.op != ast::AssignOp::Assign) check_moved_place(*place, assign.span);
+  if (current_method_is_const_ && place->local == current_this_) {
+    error(assign.span, DiagId::SemaConstMethod,
+          "cannot modify fields in a const method");
+  }
+  const TypeId target_type = place_type(*place);
+  if (types_.is_const(target_type)) {
+    error(assign.span, DiagId::SemaConstAssignment,
+          "cannot assign to a const value");
+    return {};
+  }
+  check_const_field_write(*place, assign.span);
+  const hir::HirLocal& local_info = current_->locals[place->local.value()];
+  if (local_info.is_const) {
+    error(assign.span, DiagId::SemaConstAssignment,
+          "cannot assign to const local '" +
+              std::string(interner_.view(local_info.name)) + "'");
+  }
+
+  if (assign.op != ast::AssignOp::Assign &&
+      (types_.is_struct(target_type) || types_.is_class(target_type))) {
+    const char* symbol = assign_symbol(assign.op);
+    const std::optional<BinaryOp> base = assign_binary(assign.op);
+    if (symbol != nullptr && base.has_value()) {
+      hir::HirPlace write_place = compound_write_place(&*place, assign.span);
+      const HirExprId value = build_expr(*assign.value, TypeId{});
+      const TypeId value_type = unit_.expr(value).type;
+      const std::vector<FuncId> direct = matching_operators(
+          target_type, interner_.intern(symbol), value_type, true);
+      if (direct.size() > 1) {
+        error(assign.span, DiagId::SemaTypeMismatch,
+              "call to operator '" + std::string(symbol) + "' is ambiguous");
+        return {};
+      }
+      if (direct.size() == 1) {
+        const HirExprId call = build_operator_call(
+            direct.front(), *place, HirExprId{}, value, true, assign.span);
+        return unit_.add_stmt(assign.span, hir::HirExprStmt{call});
+      }
+      const char* base_symbol = binary_symbol(*base);
+      const HirExprId lhs_value = unit_.add_expr(
+          target_type, assign.target->span, hir::HirPlaceRead{*place});
+      const auto derived = build_static_binary(*place, lhs_value, std::nullopt, value,
+                                               *base, assign.span);
+      if (derived.has_value()) {
+        HirExprId combined = *derived;
+        if (types_.is_error(unit_.expr(combined).type)) return {};
+        if (!convert_to(combined, target_type)) {
+          error(assign.span, DiagId::SemaTypeMismatch,
+                "operator '" + std::string(base_symbol) +
+                    "' result cannot be assigned back to '" +
+                    std::string(types_.name(target_type)) + "'");
+          return {};
+        }
+        if (const auto hook = hook_for(target_type, false, true)) {
+          const HirExprId slot = unit_.add_expr(types_.pointer_to(target_type),
+                                                assign.span, hir::HirAddressOf{write_place});
+          const HirExprId argument = ref_argument(combined, *hook, assign.span);
+          const HirExprId call = unit_.add_expr(
+              types_.void_type(), assign.span, hir::HirCall{*hook, {slot, argument}});
+          note_call_arguments(*hook, 0, {slot, argument}, assign.span);
+          return unit_.add_stmt(assign.span, hir::HirExprStmt{call});
+        }
+        return unit_.add_stmt(assign.span, hir::HirAssign{write_place, combined});
+      }
+      error(assign.span, DiagId::SemaTypeMismatch,
+            "no matching operator '" + std::string(symbol) + "' for '" +
+                std::string(types_.name(target_type)) + "'");
+      return {};
+    }
+  }
+
+  if (assign.op == ast::AssignOp::Assign) {
+    if (types_.kind(target_type) == TypeKind::Array) {
+      // C array semantics: no whole-array assignment; copy with `std.mem.copy` or per element.
+      error(assign.span, DiagId::SemaUnsupported,
+            "a static array cannot be assigned as a whole; assign elements or use "
+            "'std.mem.copy'");
+      return {};
+    }
+    HirExprId value = build_expr(*assign.value, target_type);
+    if (const auto* move = std::get_if<hir::HirMove>(&unit_.expr(value).data);
+        move != nullptr && same_place(move->place, *place)) {
+      error(assign.span, DiagId::SemaUnsupported, "cannot move a value into itself");
+      return {};
+    }
+    if (types_.is_struct(target_type) && types_.info(target_type).is_nocopy &&
+        std::holds_alternative<hir::HirPlaceRead>(unit_.expr(value).data) &&
+        !move_exprs_.contains(value.value())) {
+      error(assign.span, DiagId::SemaUnsupported,
+            "cannot copy a value of a nocopy type");
+      return {};
+    }
+    const EscapeOrigins origins = expr_origins(value);
+    if (place->projections.empty()) {
+      merge_origins(place->local, origins);
+    } else if (!origins.empty()) {
+      if (origins.frame && aliases_caller_storage(*place)) {
+        error(assign.span, DiagId::SemaUnsupported,
+              "a ref capture of a function-local cannot escape into caller-owned storage");
+      }
+      // Writing through a caller-owned handle/pointer stores into storage that outlives
+      // the call; writing into a local aggregate keeps the borrow local to this frame.
+      // A constructor's `this` is neither: the object is not reachable until it is returned,
+      // and the constructed value inherits the arguments' origins at the call site.
+      const bool constructing =
+          current_is_constructor() && place->local == current_this_;
+      if (!constructing && aliases_caller_storage(*place)) {
+        note_escape(origins);
+      } else {
+        merge_origins(place->local, origins);
+      }
+    }
+    const bool from_lvalue =
+        std::holds_alternative<hir::HirPlaceRead>(unit_.expr(value).data);
+    clear_moved_place(place_key(*place));
+    if (place->projections.empty()) initialized_locals_.insert(place->local.value());
+    bool value_from_place = from_lvalue;
+    bool moving = from_lvalue && move_exprs_.contains(value.value());
+    if (types_.is_struct(target_type) && !from_lvalue &&
+        unit_.expr(value).type == target_type &&
+        (hook_for(target_type, true, true).has_value() ||
+         hook_for(target_type, false, true).has_value())) {
+      // A prvalue of the destination type is a temporary: materialize it once and assign
+      // from that place, preferring the move hook so the old value is released exactly once.
+      const LocalId temp = add_local(interner_.intern("$tmp_assign_value"), target_type,
+                                     false, false, assign.span, false);
+      pending_stmts_.push_back(
+          unit_.add_stmt(assign.span, hir::HirLocalDecl{temp, value}));
+      value = unit_.add_expr(target_type, assign.span,
+                             hir::HirPlaceRead{hir::HirPlace{temp, {}}});
+      value_from_place = true;
+      moving = hook_for(target_type, true, true).has_value();
+    }
+    if (types_.is_struct(target_type) && value_from_place &&
+        unit_.expr(value).type == target_type) {
+      if (const auto hook = hook_for(target_type, moving, true)) {
+        const HirExprId slot = unit_.add_expr(types_.pointer_to(target_type), assign.span,
+                                              hir::HirAddressOf{*place});
+        const HirExprId argument = ref_argument(value, *hook, assign.span);
+        const HirExprId call = unit_.add_expr(types_.void_type(), assign.span,
+                                              hir::HirCall{*hook, {slot, argument}});
+        note_call_arguments(*hook, 0, {slot, argument}, assign.span);
+        const HirStmtId call_stmt = unit_.add_stmt(assign.span, hir::HirExprStmt{call});
+        if (moving) {
+          // The move assignment consumed the source; leave it as a zeroed shell.
+          if (const auto* read = std::get_if<hir::HirPlaceRead>(&unit_.expr(value).data)) {
+            const HirStmtId clear = unit_.add_stmt(
+                assign.span,
+                hir::HirAssign{read->place, zero_expr(target_type, assign.span)});
+            return unit_.add_stmt(assign.span,
+                                  hir::HirStmtGroup{{call_stmt, clear}});
+          }
+        }
+        return call_stmt;
+      }
+    }
+    return unit_.add_stmt(assign.span, hir::HirAssign{*place, value});
+  }
+
+  // A compound assignment reads and writes the place, and HIR is a tree: index expressions
+  // are materialized once, then referenced by two distinct read nodes.
+  hir::HirPlace write_place = compound_write_place(&*place, assign.span);
+
+  const BinaryOp op = *compound_op(assign.op);
+  HirExprId lhs = unit_.add_expr(target_type, assign.target->span, hir::HirPlaceRead{*place});
+  HirExprId rhs = build_expr(*assign.value, TypeId{});
+  TypeId lhs_type = target_type;
+  const TypeId rhs_type = unit_.expr(rhs).type;
+  const bool pointer_arithmetic =
+      types_.is_pointer(lhs_type) && (op == BinaryOp::Add || op == BinaryOp::Subtract);
+  if (pointer_arithmetic) {
+    if (!types_.is_integer(rhs_type)) {
+      error(assign.span, DiagId::SemaInvalidOperand,
+            "pointer arithmetic requires an integer operand");
+    }
+  } else if (lhs_type != rhs_type) {
+    if (convert_to(rhs, lhs_type)) {
+      // rhs now has the local's type
+    } else if (convert_to(lhs, rhs_type)) {
+      lhs_type = unit_.expr(lhs).type;
+    } else {
+      error(assign.span, DiagId::SemaTypeMismatch,
+            "operand types do not match: '" + type_name(lhs_type) + "' and '" +
+                type_name(rhs_type) + "'");
+      lhs_type = types_.error_type();
+    }
+  }
+
+  const bool allowed = pointer_arithmetic ||
+                       (is_arithmetic(op) ? types_.is_numeric(lhs_type)
+                                          : types_.is_integer(lhs_type)) ||
+                       types_.is_error(lhs_type);
+  if (!allowed) {
+    error(assign.span, DiagId::SemaInvalidOperand,
+          "compound assignment operand type is not allowed");
+  }
+  const HirExprId combined = unit_.add_expr(
+      types_.is_error(lhs_type) ? types_.error_type() : lhs_type, assign.span,
+      hir::HirBinary{op, lhs, rhs});
+  const HirExprId value = coerce(combined, target_type, assign.span);
+  return unit_.add_stmt(assign.span, hir::HirAssign{write_place, value});
+}
+}  // namespace muc

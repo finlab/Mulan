@@ -1,0 +1,317 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Zhang Guolong
+
+// owns:      HirBuilder construction, the pass driver, and visibility/signature-closure helpers
+// not:       passes and per-feature lowering (see the other builder files)
+// pass:      sema → hir
+// concept:   HIR builder driver
+
+#include "hir/hir_builder.hpp"
+#include "hir/builder/detail.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <functional>
+#include <limits>
+#include <numeric>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <unordered_set>
+#include <utility>
+
+#include "base/integer_ops.hpp"
+#include "base/parse.hpp"
+#include "base/string_interner.hpp"
+#include "hir/hir_references.hpp"
+#include "load/unit_loader.hpp"
+
+namespace muc {
+
+using namespace hir_detail;
+
+HirBuilder::HirBuilder(const ast::Program& program, const SourceManager& sources,
+                       StringInterner& interner, TypeTable& types, DiagnosticSink& diag,
+                       std::uint32_t max_nesting)
+    : HirBuilder(std::vector<const ast::Program*>{&program}, {}, sources, interner, types,
+                 diag, false, max_nesting) {}
+
+HirBuilder::HirBuilder(std::vector<const ast::Program*> programs,
+                       std::vector<std::vector<std::size_t>> uses, const SourceManager& sources,
+                       StringInterner& interner, TypeTable& types, DiagnosticSink& diag,
+                       bool single_threaded, std::uint32_t max_nesting,
+                       std::optional<std::uint32_t> lazy_bodies_unit)
+    : max_nesting_(max_nesting == 0 ? 1 : max_nesting),
+      programs_(std::move(programs)),
+      uses_(std::move(uses)),
+      single_threaded_(single_threaded),
+      sources_(sources),
+      interner_(interner),
+      types_(types),
+      diag_(diag),
+      lazy_bodies_unit_(lazy_bodies_unit) {
+  uses_.resize(programs_.size());
+  for (std::size_t i = 0; i < programs_.size(); ++i) {
+    if (!programs_[i]->unit_name.empty()) {
+      unit_by_name_.emplace(programs_[i]->unit_name, static_cast<std::uint32_t>(i));
+    }
+  }
+}
+
+hir::HirUnit HirBuilder::build() {
+  // Bodies (and generic instantiations discovered while building them) append functions; reserve
+  // up front so `current_` and other element references stay valid while building.
+  unit_.functions.reserve(static_cast<std::size_t>(programs_.size()) * 512 + 1024);
+  record_builtin_extensions();
+  declare_aliases();
+  declare_enums();
+  declare_union_names();
+  declare_struct_names();
+  complete_prelude_string_body();
+  declare_variants();
+  declare_interfaces();
+  collect_signature_closure();
+  check_type_name_conflicts();
+  declare_struct_bodies();
+
+  declare_extensions();
+  declare_extern_vars();
+  declare_export_vars();
+  declare_global_vars();
+  declare_global_consts();
+  declare_functions();
+  synthesize_default_constructors();
+  validate_manual_lifecycle();
+  check_conformance();
+  build_bodies();
+  validate_generic_manual_lifecycle();
+  resolve_param_escapes();
+  for (const auto& [type, dtor] : dtor_ids_) {
+    unit_.destructors.emplace(type, dtor);
+  }
+  const auto publish = [&](const auto& from, auto& to) {
+    for (const auto& [type, function] : from) to.emplace(type, function);
+  };
+  publish(copy_ctor_ids_, unit_.copy_constructors);
+  publish(move_ctor_ids_, unit_.move_constructors);
+  publish(copy_assign_ids_, unit_.copy_assignments);
+  publish(move_assign_ids_, unit_.move_assignments);
+  for (const auto& [key, functions] : operator_ids_) {
+    unit_.operators.emplace(key, functions);
+  }
+  return std::move(unit_);
+}
+
+void HirBuilder::error(Span span, DiagId id, std::string message,
+                       std::vector<std::string> notes) {
+  Diagnostic diagnostic = make_diagnostic(id, std::move(message));
+  diagnostic.primary = span;
+  for (std::string& note : notes) diagnostic.notes.push_back(std::move(note));
+  constexpr std::size_t kMaxInstanceNotes = 8;
+  std::size_t appended = 0;
+  for (auto it = current_instance_notes_.rbegin(); it != current_instance_notes_.rend();
+       ++it) {
+    if (appended == kMaxInstanceNotes) {
+      diagnostic.notes.push_back("... (further instantiation frames omitted)");
+      break;
+    }
+    diagnostic.notes.push_back(*it);
+    ++appended;
+  }
+  diag_.report(std::move(diagnostic));
+}
+
+hir::ParamMode HirBuilder::param_mode(ast::ParamMode mode) const {
+  switch (mode) {
+    case ast::ParamMode::Const: return hir::ParamMode::Const;
+    case ast::ParamMode::Ref: return hir::ParamMode::Ref;
+    case ast::ParamMode::ConstRef: return hir::ParamMode::ConstRef;
+    case ast::ParamMode::MoveRef: return hir::ParamMode::MoveRef;
+    case ast::ParamMode::Move: return hir::ParamMode::Move;
+    case ast::ParamMode::Value: break;
+  }
+  return hir::ParamMode::Value;
+}
+
+std::string HirBuilder::type_name(TypeId type) const {
+  return types_.valid(type) ? std::string(types_.name(type)) : std::string("<invalid>");
+}
+
+bool HirBuilder::can_see(std::uint32_t unit, ast::Visibility visibility) const {
+  return can_see_from(current_unit_, unit, visibility);
+}
+
+bool HirBuilder::can_see_from(std::uint32_t consumer, std::uint32_t unit,
+                              ast::Visibility visibility) const {
+  if (unit == consumer) return true;
+  if (visibility == ast::Visibility::Private) return false;
+  // Unit gate (S15.3.R01.4): private units gate everything; internal units gate other
+  // libraries; effective visibility = min(declaration, unit gate, library).
+  const ast::Program& target = *programs_[unit];
+  if (target.unit_visibility == ast::Visibility::Private) return false;
+  if (target.unit_visibility == ast::Visibility::Internal &&
+      unit_library(target.unit_name) !=
+          unit_library(programs_[consumer]->unit_name)) {
+    return false;
+  }
+  for (std::size_t used : uses_[consumer]) {
+    if (used == unit) return true;
+  }
+  return false;
+}
+
+bool HirBuilder::closure_visible(std::uint32_t consumer, std::uint32_t provider,
+                                 std::string_view name) const {
+  const std::string key = type_key(provider, name, ast::Visibility::Public);
+  for (std::size_t used : uses_[consumer]) {
+    const auto found = signature_exports_.find(static_cast<std::uint32_t>(used));
+    if (found != signature_exports_.end() && found->second.contains(key)) return true;
+  }
+  return false;
+}
+
+void HirBuilder::collect_signature_closure() {
+  const auto collect_type = [&](const ast::TypeExpr* type, std::vector<std::string>& out,
+                                const auto& self) -> void {
+    if (type == nullptr) return;
+    switch (type->kind) {
+      case ast::NodeKind::NamedType: {
+        const auto& named = static_cast<const ast::NamedType&>(*type);
+        if (!named.builtin) out.emplace_back(interner_.view(named.name));
+        return;
+      }
+      case ast::NodeKind::GenericType: {
+        const auto& generic = static_cast<const ast::GenericType&>(*type);
+        out.emplace_back(interner_.view(generic.name));
+        for (const ast::TypeExpr* argument : generic.args) self(argument, out, self);
+        return;
+      }
+      case ast::NodeKind::FunctionType: {
+        const auto& function = static_cast<const ast::FunctionType&>(*type);
+        for (const ast::TypeExpr* param : function.params) self(param, out, self);
+        self(function.return_type, out, self);
+        return;
+      }
+      case ast::NodeKind::PointerType:
+        self(static_cast<const ast::PointerType&>(*type).element, out, self);
+        return;
+      case ast::NodeKind::ArrayType:
+        self(static_cast<const ast::ArrayType&>(*type).element, out, self);
+        return;
+      default: return;
+    }
+  };
+
+  for (std::uint32_t unit = 0; unit < programs_.size(); ++unit) {
+    const ast::Program& program = *programs_[unit];
+    std::vector<std::string> names;
+    const auto add_function = [&](const ast::FuncDecl& function) {
+      if (function.is_private ||
+          effective_visibility(function.visibility) == ast::Visibility::Private) {
+        return;
+      }
+      collect_type(function.return_type, names, collect_type);
+      for (const ast::Param& param : function.params) {
+        collect_type(param.type, names, collect_type);
+      }
+    };
+
+    for (const ast::FuncDecl* function : program.functions) add_function(*function);
+    for (const ast::StructDecl* declaration : program.structs) {
+      if (effective_visibility(declaration->visibility) == ast::Visibility::Private) {
+        continue;
+      }
+      for (const ast::FieldDecl& field : declaration->fields) {
+        if (!field.is_private) collect_type(field.type, names, collect_type);
+      }
+      for (const ast::FuncDecl* method : declaration->methods) add_function(*method);
+    }
+    for (const ast::InterfaceDecl* declaration : program.interfaces) {
+      if (effective_visibility(declaration->visibility) == ast::Visibility::Private) {
+        continue;
+      }
+      for (const ast::InterfaceMethodDecl& method : declaration->methods) {
+        collect_type(method.return_type, names, collect_type);
+        for (const ast::Param& param : method.params) {
+          collect_type(param.type, names, collect_type);
+        }
+      }
+    }
+    for (const ast::TypeAliasDecl* declaration : program.type_aliases) {
+      if (effective_visibility(declaration->visibility) != ast::Visibility::Private) {
+        collect_type(declaration->target, names, collect_type);
+      }
+    }
+    for (const ast::ExternVarDecl* declaration : program.extern_vars) {
+      if (effective_visibility(declaration->visibility) != ast::Visibility::Private) {
+        collect_type(declaration->type, names, collect_type);
+      }
+    }
+    for (const ast::ExportVarDecl* declaration : program.export_vars) {
+      if (effective_visibility(declaration->visibility) != ast::Visibility::Private) {
+        collect_type(declaration->type, names, collect_type);
+      }
+    }
+    for (const ast::GlobalVarDecl* declaration : program.global_vars) {
+      if (effective_visibility(declaration->visibility) != ast::Visibility::Private) {
+        collect_type(declaration->type, names, collect_type);
+      }
+    }
+    for (const ast::GlobalConstDecl* declaration : program.global_consts) {
+      if (effective_visibility(declaration->visibility) != ast::Visibility::Private) {
+        collect_type(declaration->type, names, collect_type);
+      }
+    }
+
+    for (const std::string& name : names) {
+      if (name.empty() || name.find('.') != std::string::npos ||
+          named_builtin_type(name).has_value()) {
+        continue;
+      }
+      const auto record = [&](std::uint32_t provider, ast::Visibility visibility) {
+        if (provider == unit || visibility == ast::Visibility::Private) return;
+        if (!can_see_from(unit, provider, visibility)) return;
+        signature_exports_[unit].insert(type_key(provider, name, ast::Visibility::Public));
+      };
+      if (const auto found = aliases_.find(name); found != aliases_.end()) {
+        for (const AliasSymbol& symbol : found->second) record(symbol.unit, symbol.visibility);
+      }
+      if (const auto found = type_symbols_.find(interner_.intern(name));
+          found != type_symbols_.end()) {
+        for (const TypeSymbol& symbol : found->second) record(symbol.unit, symbol.visibility);
+      }
+      if (const auto found = generic_decls_.find(name); found != generic_decls_.end()) {
+        record(found->second.unit,
+               effective_visibility(found->second.declaration->visibility));
+      }
+      if (const auto found = generic_interfaces_.find(name); found != generic_interfaces_.end()) {
+        record(found->second.second,
+               effective_visibility(found->second.first->visibility));
+      }
+      if (const auto found = generic_variant_decls_.find(name);
+          found != generic_variant_decls_.end()) {
+        record(found->second.unit,
+               effective_visibility(found->second.declaration->visibility));
+      }
+    }
+  }
+}
+
+std::string HirBuilder::type_key(std::uint32_t unit, std::string_view name,
+                                 ast::Visibility /*visibility*/) const {
+  // Type identity is per declaring unit: public same-name types in different units are
+  // distinct types (unqualified lookup prefers the current unit, otherwise it is ambiguous).
+  return "$u" + std::to_string(unit) + "$" + std::string(name);
+}
+
+void HirBuilder::set_comptime_environment(const TargetInfo& target, const BuildConfig& build,
+                                          const std::map<std::string, std::string>& defines) {
+  comptime_target_ = &target;
+  comptime_build_ = &build;
+  comptime_defines_ = &defines;
+  debug_assertions_ = build.debug_assertions;
+}
+}  // namespace muc

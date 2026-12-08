@@ -1,0 +1,702 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Zhang Guolong
+
+// owns:      enum, union, variant, struct, and interface declarations
+// not:       function and value declarations
+// pass:      sema → hir
+// concept:   type declarations
+
+#include "hir/hir_builder.hpp"
+#include "hir/builder/detail.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <functional>
+#include <limits>
+#include <numeric>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <unordered_set>
+#include <utility>
+
+#include "base/integer_ops.hpp"
+#include "base/parse.hpp"
+#include "base/string_interner.hpp"
+#include "hir/hir_references.hpp"
+#include "load/unit_loader.hpp"
+
+namespace muc {
+
+using namespace hir_detail;
+
+void HirBuilder::declare_enums() {
+  for (std::size_t unit = 0; unit < programs_.size(); ++unit) {
+    current_unit_ = static_cast<std::uint32_t>(unit);
+    for (const ast::EnumDecl* declaration : programs_[unit]->enums) {
+    const std::string name(interner_.view(declaration->name));
+    const ast::Visibility visibility = effective_visibility(declaration->visibility);
+    bool duplicate = false;
+    if (const auto found = type_symbols_.find(declaration->name);
+        found != type_symbols_.end()) {
+      for (const TypeSymbol& symbol : found->second) {
+        if (symbol.unit == current_unit_) duplicate = true;
+      }
+    }
+    if (duplicate) {
+      error(declaration->span, DiagId::SemaDuplicateName, "duplicate type '" + name + "'");
+      continue;
+    }
+    std::vector<std::pair<std::string, std::int64_t>> variants;
+    std::unordered_map<std::string, bool> seen;
+    std::int64_t next = 0;
+    for (const ast::EnumVariantDecl& variant : declaration->variants) {
+      const std::string variant_name(interner_.view(variant.name));
+      if (!seen.emplace(variant_name, true).second) {
+        error(variant.span, DiagId::SemaDuplicateName,
+              "duplicate enum variant '" + variant_name + "' in '" + name + "'");
+        continue;
+      }
+      const std::int64_t value = variant.has_value ? variant.value : next;
+      if (value < std::numeric_limits<std::int32_t>::min() ||
+          value > std::numeric_limits<std::int32_t>::max()) {
+        error(variant.span, DiagId::SemaLiteralRange,
+              "enum value is outside the 'int' range");
+      }
+      variants.emplace_back(variant_name, value);
+      // Keep an out-of-range enumerator diagnosable without overflowing the
+      // compiler's signed next-value counter at INT64_MAX.
+      next = value == std::numeric_limits<std::int64_t>::max() ? value : value + 1;
+    }
+    const TypeId type = types_.enum_type(type_key(current_unit_, name, visibility), name,
+                                         variants);
+    type_symbols_[declaration->name].push_back({type, current_unit_, visibility});
+    }
+  }
+}
+
+bool HirBuilder::storage_type_complete(TypeId type) const {
+  if (types_.is_const(type)) return storage_type_complete(types_.unqualified(type));
+  switch (types_.kind(type)) {
+    case TypeKind::Array: return storage_type_complete(types_.info(type).element);
+    case TypeKind::Struct:
+    case TypeKind::Union: return types_.is_complete(type);
+    default: return true;
+  }
+}
+
+bool HirBuilder::validate_layout(const std::vector<StructFieldSpec>& fields,
+                                 ast::LayoutSpec layout, Span span) {  if (layout.align == 0) return true;
+  const std::uint32_t value = layout.align;
+  if (value == 0 || (value & (value - 1)) != 0 || value > 65536) {
+    error(span, DiagId::SemaTypeMismatch, "'align(N)' requires a power of two up to 65536");
+    return false;
+  }
+  if (!layout.packed) {
+    std::uint32_t natural = 1;
+    for (const StructFieldSpec& field : fields) {
+      natural = std::max(natural, types_.info(field.type).align);
+    }
+    if (value < natural) {
+      error(span, DiagId::SemaTypeMismatch,
+            "'align(N)' must not be smaller than the natural alignment");
+      return false;
+    }
+  }
+  return true;
+}
+
+bool HirBuilder::packed_safe(TypeId type) const {
+  if (!types_.valid(type)) return false;
+  type = types_.unqualified(type);
+  switch (types_.kind(type)) {
+    case TypeKind::Error:
+    case TypeKind::Void:
+    case TypeKind::Null:
+    case TypeKind::Bool:
+    case TypeKind::Byte:
+    case TypeKind::Char:
+    case TypeKind::Short:
+    case TypeKind::UShort:
+    case TypeKind::Int:
+    case TypeKind::UInt:
+    case TypeKind::Long:
+    case TypeKind::ULong:
+    case TypeKind::Float:
+    case TypeKind::Double:
+    case TypeKind::USize:
+    case TypeKind::ISize:
+    case TypeKind::Enum:
+    case TypeKind::Pointer:
+    case TypeKind::FunctionPointer: return true;
+    case TypeKind::Array: return packed_safe(types_.info(type).element);
+    case TypeKind::Struct:
+    case TypeKind::Union: {
+      if (!types_.is_complete(type)) return false;
+      const TypeInfo& info = types_.info(type);
+      if (info.explicit_align && info.align > 1) return false;
+      // Managed fields (RC/class/interface/delegate/weak) or user lifecycle hooks make the
+      // aggregate unsafe to pack.
+      if (types_.needs_lifecycle(type)) return false;
+      if (dtor_ids_.contains(type.value()) || copy_ctor_ids_.contains(type.value()) ||
+          move_ctor_ids_.contains(type.value()) ||
+          copy_assign_ids_.contains(type.value()) ||
+          move_assign_ids_.contains(type.value())) {
+        return false;
+      }
+      for (const StructField& field : types_.info(type).fields) {
+        if (!packed_safe(field.type)) return false;
+      }
+      return true;
+    }
+    default: return false;
+  }
+}
+
+void HirBuilder::validate_packed_fields(const std::vector<StructFieldSpec>& fields,
+                                        bool packed, bool is_union, Span span) {
+  if (!packed && !is_union) return;
+  for (const StructFieldSpec& field : fields) {
+    if (packed_safe(field.type)) continue;
+    const std::string type_name(types_.name(types_.unqualified(field.type)));
+    if (is_union) {
+      error(span, DiagId::SemaTypeMismatch,
+            "union member '" + field.name + "' has a non-packed-safe type '" + type_name +
+                "'");
+    } else {
+      error(span, DiagId::SemaTypeMismatch,
+            "packed field '" + field.name + "' has a non-packed-safe type '" + type_name +
+                "'");
+    }
+  }
+}
+
+bool HirBuilder::class_conforms(TypeId concrete, TypeId interface_type) const {
+  const auto found = class_interfaces_.find(concrete.value());
+  return found != class_interfaces_.end() &&
+         std::find(found->second.begin(), found->second.end(), interface_type) !=
+             found->second.end();
+}
+
+std::optional<std::uint32_t> HirBuilder::variant_alt(TypeId type,
+                                                    std::string_view name) const {
+  if (!types_.is_variant(type)) return std::nullopt;
+  const TypeInfo& info = types_.info(type);
+  for (std::size_t i = 0; i < info.alternatives.size(); ++i) {
+    if (info.alternatives[i].name == name) {
+      return static_cast<std::uint32_t>(i);
+    }
+  }
+  return std::nullopt;
+}
+
+bool HirBuilder::is_throwable(TypeId type) const {
+  if (!types_.is_class(type)) return false;
+  return class_conforms(type, types_.error_interface_type()) ||
+         class_conforms(type, types_.exception_interface_type());
+}
+
+bool HirBuilder::requires_unsafe_read(TypeId type) const {
+  switch (types_.kind(type)) {
+    case TypeKind::Bool:
+    case TypeKind::Enum:
+    case TypeKind::Pointer:
+    case TypeKind::Null: return true;
+    case TypeKind::Array: return requires_unsafe_read(types_.info(type).element);
+    case TypeKind::Struct:
+    case TypeKind::Union:
+      for (const StructField& field : types_.info(type).fields) {
+        if (requires_unsafe_read(field.type)) return true;
+      }
+      return false;
+    default: return false;
+  }
+}
+
+void HirBuilder::check_union_field_read(const hir::HirPlace& place, Span span) {
+  TypeId type = current_->locals[place.local.value()].type;
+  for (const hir::HirProjection& projection : place.projections) {
+    if (projection.kind == hir::HirProjection::Kind::Index ||
+        projection.kind == hir::HirProjection::Kind::PtrIndex) {
+      type = types_.info(type).element;
+    } else if (projection.kind == hir::HirProjection::Kind::Deref) {
+      if (!types_.is_class(type)) type = types_.info(type).element;
+    } else if (projection.kind == hir::HirProjection::Kind::VariantTag) {
+      type = types_.int_type();
+    } else if (projection.kind == hir::HirProjection::Kind::VariantPayload) {
+      const TypeInfo& info = types_.info(type);
+      type = projection.field < info.alternatives.size() &&
+                     projection.payload_index <
+                         info.alternatives[projection.field].payload.size()
+                 ? info.alternatives[projection.field].payload[projection.payload_index]
+                 : types_.error_type();
+    } else {
+      if (types_.kind(type) == TypeKind::Union) {
+        const TypeInfo& info = types_.info(type);
+        if (projection.field < info.fields.size() &&
+            requires_unsafe_read(info.fields[projection.field].type) && unsafe_depth_ == 0) {
+          error(span, DiagId::SemaUnsafeRequired,
+                "reading this union member requires an 'unsafe' block");
+        }
+      }
+      const TypeInfo& info = types_.info(type);
+      type = projection.field < info.fields.size() ? info.fields[projection.field].type
+                                                    : types_.error_type();
+    }
+  }
+}
+
+void HirBuilder::declare_union_names() {
+  for (std::size_t unit = 0; unit < programs_.size(); ++unit) {
+    current_unit_ = static_cast<std::uint32_t>(unit);
+    for (const ast::UnionDecl* declaration : programs_[unit]->unions) {
+      const std::string name(interner_.view(declaration->name));
+      const ast::Visibility visibility = effective_visibility(declaration->visibility);
+      bool duplicate = false;
+      if (const auto found = type_symbols_.find(declaration->name);
+          found != type_symbols_.end()) {
+        for (const TypeSymbol& symbol : found->second) {
+          if (symbol.unit == current_unit_) duplicate = true;
+        }
+      }
+      if (duplicate) {
+        error(declaration->span, DiagId::SemaDuplicateName, "duplicate type '" + name + "'");
+        continue;
+      }
+      const TypeId type =
+          types_.declare_union(type_key(current_unit_, name, visibility), name);
+      type_symbols_[declaration->name].push_back({type, current_unit_, visibility});
+      pending_unions_.push_back({declaration, current_unit_, type});
+    }
+  }
+}
+
+void HirBuilder::complete_union_body(const PendingUnion& entry) {
+  const ast::UnionDecl* declaration = entry.declaration;
+  current_unit_ = entry.unit;
+  const std::string name(interner_.view(declaration->name));
+  std::vector<StructFieldSpec> fields;
+  std::unordered_map<std::string, bool> seen;
+  for (const ast::FieldDecl& field : declaration->fields) {
+    if (!field.name.valid()) continue;
+    const std::string field_name(interner_.view(field.name));
+    if (!seen.emplace(field_name, true).second) {
+      error(field.span, DiagId::SemaDuplicateName,
+            "duplicate union member '" + field_name + "' in '" + name + "'");
+      continue;
+    }
+    TypeId type = field.type != nullptr ? lower_type(*field.type) : types_.error_type();
+    if (types_.is_void(type)) {
+      error(field.span, DiagId::SemaVoidValue, "union member cannot have type 'void'");
+      type = types_.error_type();
+    }
+    if (!storage_type_complete(type)) {
+      error(field.span, DiagId::SemaTypeMismatch,
+            "union member '" + field_name + "' has incomplete type '" +
+                std::string(types_.name(types_.unqualified(type))) + "'");
+      type = types_.error_type();
+    }
+    fields.push_back({field_name, type, field.is_private, false, field.is_const});
+  }
+  validate_layout(fields, declaration->layout, declaration->span);
+  validate_packed_fields(fields, declaration->layout.packed, /*is_union=*/true,
+                         declaration->span);
+  types_.complete_union(entry.type, fields, declaration->layout.packed,
+                        declaration->layout.align);
+  if (!types_.layout_valid(entry.type)) {
+    error(declaration->span, DiagId::SemaTypeMismatch,
+          "union layout exceeds the supported size representation");
+  }
+}
+
+void HirBuilder::declare_variants() {
+  for (std::size_t unit = 0; unit < programs_.size(); ++unit) {
+    current_unit_ = static_cast<std::uint32_t>(unit);
+    for (const ast::VariantDecl* declaration : programs_[unit]->variants) {
+    const std::string name(interner_.view(declaration->name));
+    const ast::Visibility visibility = effective_visibility(declaration->visibility);
+    if (!declaration->type_params.empty()) {
+      if (generic_decls_.contains(name) || generic_variant_decls_.contains(name)) {
+        error(declaration->span, DiagId::SemaDuplicateName,
+              "duplicate generic type '" + name + "'");
+        continue;
+      }
+      generic_variant_decls_.emplace(name, GenericVariantDecl{declaration, current_unit_});
+      continue;
+    }
+    bool duplicate = false;
+    if (const auto found = type_symbols_.find(declaration->name);
+        found != type_symbols_.end()) {
+      for (const TypeSymbol& symbol : found->second) {
+        if (symbol.unit == current_unit_) duplicate = true;
+      }
+    }
+    if (duplicate) {
+      error(declaration->span, DiagId::SemaDuplicateName, "duplicate type '" + name + "'");
+      continue;
+    }
+    std::vector<VariantAlt> alternatives;
+    std::unordered_map<std::string, bool> seen;
+    for (const ast::VariantAltDecl& alt : declaration->alternatives) {
+      const std::string alt_name(interner_.view(alt.name));
+      if (!seen.emplace(alt_name, true).second) {
+        error(alt.span, DiagId::SemaDuplicateName,
+              "duplicate alternative '" + alt_name + "' in '" + name + "'");
+        continue;
+      }
+      VariantAlt lowered;
+      lowered.name = alt_name;
+      for (const ast::TypeExpr* payload : alt.payload) {
+        TypeId type = payload != nullptr ? lower_type(*payload) : types_.error_type();
+        if (types_.is_void(type)) {
+          error(alt.span, DiagId::SemaVoidValue, "variant payload cannot have type 'void'");
+          type = types_.error_type();
+        }
+        if (!storage_type_complete(type)) {
+          error(alt.span, DiagId::SemaTypeMismatch,
+                "variant payload has incomplete type '" +
+                    std::string(types_.name(types_.unqualified(type))) + "'");
+          type = types_.error_type();
+        }
+        lowered.payload.push_back(type);
+      }
+      alternatives.push_back(std::move(lowered));
+    }
+    if (alternatives.size() < 2) {
+      error(declaration->span, DiagId::SemaTypeMismatch,
+            "a variant needs at least two alternatives");
+    }
+    const TypeId type =
+        types_.variant_type(type_key(current_unit_, name, visibility), name, alternatives);
+    if (!types_.layout_valid(type)) {
+      error(declaration->span, DiagId::SemaTypeMismatch,
+            "variant payload layout exceeds the supported offset or size representation");
+    }
+    type_symbols_[declaration->name].push_back({type, current_unit_, visibility});
+    }
+  }
+}
+
+void HirBuilder::declare_interfaces() {
+  for (std::size_t unit = 0; unit < programs_.size(); ++unit) {
+    current_unit_ = static_cast<std::uint32_t>(unit);
+    for (const ast::InterfaceDecl* declaration : programs_[unit]->interfaces) {
+    const std::string name(interner_.view(declaration->name));
+    const ast::Visibility visibility = effective_visibility(declaration->visibility);
+    for (const ast::InterfaceMethodDecl& method : declaration->methods) {
+      (void)validate_default_arguments(method.params, false, method.span);
+      if (!declaration->type_params.empty() && method.is_static && method.is_operator) {
+        bool has_self = false;
+        for (const ast::Param& param : method.params) {
+          if (param.type != nullptr && param.type->kind == ast::NodeKind::NamedType &&
+              interner_.view(static_cast<const ast::NamedType&>(*param.type).name) ==
+                  "Self") {
+            has_self = true;
+          }
+        }
+        if (!has_self) {
+          error(method.span, DiagId::SemaTypeMismatch,
+                "a static interface operator must take at least one Self operand");
+        }
+      }
+    }
+    if (!declaration->type_params.empty()) {
+      if (generic_interfaces_.contains(name)) {
+        error(declaration->span, DiagId::SemaDuplicateName,
+              "duplicate generic interface '" + name + "'");
+        continue;
+      }
+      generic_interfaces_.emplace(name, std::pair<const ast::InterfaceDecl*, std::uint32_t>{
+                                             declaration, current_unit_});
+      continue;
+    }
+    bool duplicate = false;
+    if (const auto found = type_symbols_.find(declaration->name);
+        found != type_symbols_.end()) {
+      for (const TypeSymbol& symbol : found->second) {
+        if (symbol.unit == current_unit_) duplicate = true;
+      }
+    }
+    if (duplicate) {
+      error(declaration->span, DiagId::SemaDuplicateName, "duplicate type '" + name + "'");
+      continue;
+    }
+    const TypeId type =
+        types_.interface_type(type_key(current_unit_, name, visibility), name);
+    type_symbols_[declaration->name].push_back({type, current_unit_, visibility});
+    interface_decls_.emplace(name, std::pair<const ast::InterfaceDecl*, std::uint32_t>{
+                                       declaration, current_unit_});
+    all_interfaces_.emplace_back(type, declaration);
+    if (declaration->is_sealed) sealed_interfaces_.insert(type.value());
+    }
+  }
+
+  for (const auto& [interface_type, declaration] : all_interfaces_) {
+    const std::uint32_t saved_unit = current_unit_;
+    const auto owner = interface_decls_.find(std::string(interner_.view(declaration->name)));
+    if (owner == interface_decls_.end()) {
+      current_unit_ = saved_unit;
+      continue;
+    }
+    current_unit_ = owner->second.second;
+    std::vector<TypeId> supers;
+    for (const ast::TypeExpr* super : declaration->supers) {
+      const TypeId lowered = super != nullptr ? lower_type(*super) : types_.error_type();
+      if (types_.is_error(lowered)) continue;
+      if (!types_.is_interface(lowered)) {
+        error(super->span, DiagId::SemaTypeMismatch,
+              "an interface can only inherit from interfaces");
+        continue;
+      }
+      supers.push_back(lowered);
+    }
+    // A sealed interface's direct sub-interfaces must be sealed (S09.3.R01.6).
+    for (TypeId super : supers) {
+      if (sealed_interfaces_.contains(super.value()) && !declaration->is_sealed) {
+        error(declaration->span, DiagId::SemaUnsupported,
+              "a sub-interface of a sealed interface must be sealed");
+      }
+    }
+    interface_supers_[interface_type.value()] = std::move(supers);
+    current_unit_ = saved_unit;
+  }
+  validate_interface_hierarchy();
+}
+
+void HirBuilder::validate_interface_hierarchy() {
+  const bool saved_allow_self = allow_self_in_types_;
+  allow_self_in_types_ = true;
+  for (const auto& [interface_type, declaration] : all_interfaces_) {
+    std::vector<TypeId> supers;
+    collect_supers(interface_type, supers);
+    std::unordered_set<InternedString> seen;
+    for (const ast::InterfaceMethodDecl& method : declaration->methods) {
+      if (!method.is_operator && !seen.insert(method.name).second) {
+        error(method.span, DiagId::SemaDuplicateName,
+              "duplicate interface method '" +
+                  std::string(interner_.view(method.name)) + "'");
+      }
+      if (method.is_static) {
+        if (method.is_virtual || method.is_override || method.is_final) {
+          error(method.span, DiagId::SemaUnsupported,
+                "a static interface member cannot be virtual, override, or final");
+        }
+        if (method.is_operator && method.body != nullptr) {
+          error(method.span, DiagId::SemaUnsupported,
+                "a static interface operator cannot have a default body");
+        }
+        if (method.is_operator) {
+          bool has_self = false;
+          for (const ast::Param& param : method.params) {
+            if (param.type != nullptr &&
+                param.type->kind == ast::NodeKind::NamedType &&
+                interner_.view(static_cast<const ast::NamedType&>(*param.type).name) ==
+                    "Self") {
+              has_self = true;
+            }
+          }
+          if (!has_self) {
+            error(method.span, DiagId::SemaTypeMismatch,
+                  "a static interface operator must take at least one Self operand");
+          }
+        }
+      }
+      if (method.is_final && !method.is_override) {
+        error(method.span, DiagId::SemaUnsupported,
+              "'final' requires 'override' on an interface method");
+      }
+      if (method.is_final && method.body == nullptr) {
+        error(method.span, DiagId::SemaUnsupported,
+              "'final override' requires a default method body");
+      }
+      const InterfaceSig* inherited = nullptr;
+      for (TypeId super : supers) {
+        const std::vector<InterfaceSig>* signatures = interface_signatures(super);
+        if (signatures == nullptr) continue;
+        for (const InterfaceSig& signature : *signatures) {
+          if (signature.name == method.name) {
+            inherited = &signature;
+            break;
+          }
+        }
+        if (inherited != nullptr) break;
+      }
+      if (method.is_override) {
+        if (inherited == nullptr) {
+          error(method.span, DiagId::SemaUnknownName,
+                "'override' has no matching inherited interface method");
+        } else if (inherited->is_final) {
+          error(method.span, DiagId::SemaUnsupported,
+                "cannot override a 'final' interface method");
+        }
+      } else if (inherited != nullptr) {
+        if (inherited->is_virtual) {
+          error(method.span, DiagId::SemaUnsupported,
+                "redeclaring an inherited interface method requires 'override'");
+        } else if (!method.is_static && !inherited->is_static) {
+          error(method.span, DiagId::SemaDuplicateName,
+                "new interface method conflicts with an inherited non-virtual method");
+        }
+        // A static member may be redeclared by a child interface as an explicit
+        // default resolution (decision 86).
+      }
+    }
+  }
+  allow_self_in_types_ = saved_allow_self;
+}
+
+void HirBuilder::collect_supers(TypeId interface_type, std::vector<TypeId>& out) const {
+  const auto found = interface_supers_.find(interface_type.value());
+  if (found == interface_supers_.end()) return;
+  for (TypeId super : found->second) {
+    if (std::find(out.begin(), out.end(), super) != out.end()) continue;
+    out.push_back(super);
+    collect_supers(super, out);
+  }
+}
+
+void HirBuilder::declare_struct_names() {
+  pending_aggregates_.clear();
+  // Register every named aggregate as an incomplete placeholder so fields/payloads can
+  // reference the enclosing type (or a later sibling) through pointers/weak/dynamic arrays.
+  // Bodies are laid out in declare_struct_bodies() after variants are declared.
+  for (std::size_t unit = 0; unit < programs_.size(); ++unit) {
+    current_unit_ = static_cast<std::uint32_t>(unit);
+    for (const ast::StructDecl* declaration : programs_[unit]->structs) {
+      const std::string name(interner_.view(declaration->name));
+      const ast::Visibility visibility = effective_visibility(declaration->visibility);
+      if (!declaration->type_params.empty()) {
+        if (generic_decls_.contains(name)) {
+          error(declaration->span, DiagId::SemaDuplicateName,
+                "duplicate generic type '" + name + "'");
+          continue;
+        }
+        generic_decls_.emplace(name, GenericDecl{declaration, current_unit_});
+        continue;
+      }
+      bool duplicate = false;
+      if (const auto found = type_symbols_.find(declaration->name);
+          found != type_symbols_.end()) {
+        for (const TypeSymbol& symbol : found->second) {
+          if (symbol.unit == current_unit_) duplicate = true;
+        }
+      }
+      if (duplicate) {
+        error(declaration->span, DiagId::SemaDuplicateName, "duplicate type '" + name + "'");
+        continue;
+      }
+      const TypeId type = types_.declare_aggregate_type(
+          type_key(current_unit_, name, visibility), name, declaration->is_class);
+      if (name == "String") {
+        if (string_type_.valid()) {
+          error(declaration->span, DiagId::SemaDuplicateName,
+                "'String' is provided by the prelude and cannot be redeclared");
+          continue;
+        }
+        string_type_ = type;
+        string_decl_span_ = declaration->span;
+      }
+      type_symbols_[declaration->name].push_back({type, current_unit_, visibility});
+      pending_aggregates_.push_back({declaration, current_unit_, type});
+    }
+  }
+}
+
+void HirBuilder::complete_struct_body(const PendingAggregate& entry) {
+  const ast::StructDecl* declaration = entry.declaration;
+  current_unit_ = entry.unit;
+  const std::string name(interner_.view(declaration->name));
+  std::vector<StructFieldSpec> fields;
+  std::unordered_map<std::string, bool> seen;
+  for (const ast::FieldDecl& field : declaration->fields) {
+    if (!field.name.valid()) continue;
+    const std::string field_name(interner_.view(field.name));
+    if (!seen.emplace(field_name, true).second) {
+      error(field.span, DiagId::SemaDuplicateName,
+            "duplicate field '" + field_name + "' in '" + name + "'");
+      continue;
+    }
+    TypeId type = field.type != nullptr ? lower_type(*field.type) : types_.error_type();
+    if (types_.is_void(type)) {
+      error(field.span, DiagId::SemaVoidValue, "struct field cannot have type 'void'");
+      type = types_.error_type();
+    }
+    if (types_.is_weak(type) && !declaration->is_class) {
+      error(field.span, DiagId::SemaTypeMismatch,
+            "weak fields are only allowed on classes");
+    }
+    if (!storage_type_complete(type)) {
+      error(field.span, DiagId::SemaTypeMismatch,
+            "field '" + field_name + "' has incomplete type '" +
+                std::string(types_.name(types_.unqualified(type))) + "'");
+      type = types_.error_type();
+    }
+    fields.push_back({field_name, type, field.is_private, false, field.is_const});
+  }
+  validate_layout(fields, declaration->layout, declaration->span);
+  if (!declaration->is_class) {
+    validate_packed_fields(fields, declaration->layout.packed, /*is_union=*/false,
+                           declaration->span);
+  }
+  if (declaration->is_class) {
+    types_.complete_class(entry.type, fields);
+  } else {
+    types_.complete_struct(entry.type, fields, declaration->layout.packed,
+                           declaration->layout.align, declaration->is_nocopy,
+                           declaration->is_nomove);
+  }
+  if (!types_.layout_valid(entry.type)) {
+    error(declaration->span, DiagId::SemaTypeMismatch,
+          "class or struct layout exceeds the supported offset or size representation");
+  }
+  declared_structs_.emplace_back(entry.type, declaration);
+}
+
+void HirBuilder::declare_struct_bodies() {
+  // Structs, classes, and unions are completed in source order so a field can name an
+  // aggregate declared earlier in the same unit, regardless of the declaration kind.
+  struct Work {
+    std::uint32_t unit = 0;
+    std::uint32_t begin = 0;
+    bool is_union = false;
+    std::size_t index = 0;
+  };
+  std::vector<Work> work;
+  work.reserve(pending_aggregates_.size() + pending_unions_.size());
+  for (std::size_t i = 0; i < pending_aggregates_.size(); ++i) {
+    if (pending_aggregates_[i].declaration == nullptr) continue;
+    work.push_back({pending_aggregates_[i].unit,
+                    pending_aggregates_[i].declaration->span.begin, false, i});
+  }
+  for (std::size_t i = 0; i < pending_unions_.size(); ++i) {
+    work.push_back({pending_unions_[i].unit,
+                    pending_unions_[i].declaration->span.begin, true, i});
+  }
+  std::sort(work.begin(), work.end(), [](const Work& lhs, const Work& rhs) {
+    if (lhs.unit != rhs.unit) return lhs.unit < rhs.unit;
+    return lhs.begin < rhs.begin;
+  });
+  for (const Work& item : work) {
+    if (item.is_union) {
+      complete_union_body(pending_unions_[item.index]);
+    } else if (pending_aggregates_[item.index].declaration != nullptr) {
+      complete_struct_body(pending_aggregates_[item.index]);
+    }
+  }
+  pending_aggregates_.clear();
+  pending_unions_.clear();
+}
+
+void HirBuilder::complete_prelude_string_body() {
+  if (!string_type_.valid()) return;
+  for (PendingAggregate& entry : pending_aggregates_) {
+    if (entry.type != string_type_ || entry.declaration == nullptr) continue;
+    complete_struct_body(entry);
+    entry.declaration = nullptr;
+    return;
+  }
+}
+}  // namespace muc

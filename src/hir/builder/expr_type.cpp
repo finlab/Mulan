@@ -1,0 +1,370 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Zhang Guolong
+
+// owns:      expression type guessing and constructor selection
+// not:       expression lowering
+// pass:      sema → hir
+// concept:   expression type inference
+
+#include "hir/hir_builder.hpp"
+#include "hir/builder/detail.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <functional>
+#include <limits>
+#include <numeric>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <unordered_set>
+#include <utility>
+
+#include "base/integer_ops.hpp"
+#include "base/parse.hpp"
+#include "base/string_interner.hpp"
+#include "hir/hir_references.hpp"
+#include "load/unit_loader.hpp"
+
+namespace muc {
+
+using namespace hir_detail;
+
+std::optional<TypeId> HirBuilder::guess_expr_type(const ast::Expr& expr) {
+  switch (expr.kind) {
+    case ast::NodeKind::IntLiteral: {
+      const auto& literal = static_cast<const ast::IntLiteral&>(expr);
+      switch (literal.suffix) {
+        case IntSuffix::U: return types_.uint_type();
+        case IntSuffix::L: return types_.long_type();
+        case IntSuffix::UL: return types_.ulong_type();
+        default: return types_.int_type();
+      }
+    }
+    case ast::NodeKind::FloatLiteral:
+      return static_cast<const ast::FloatLiteral&>(expr).is_float32
+                 ? types_.float_type()
+                 : types_.double_type();
+    case ast::NodeKind::BoolLiteral: return types_.bool_type();
+    case ast::NodeKind::CharLiteral: return types_.char_type();
+    case ast::NodeKind::StringLiteral: return string_type_;
+    case ast::NodeKind::NullLiteral: return types_.null_type();
+    case ast::NodeKind::Paren:
+      return guess_expr_type(*static_cast<const ast::ParenExpr&>(expr).inner);
+    case ast::NodeKind::Identifier: {
+      const auto& identifier = static_cast<const ast::IdentifierExpr&>(expr);
+      if (const auto local = find_local(identifier.name); local.has_value()) {
+        const hir::HirLocal& info = current_->locals[local->value()];
+        // A `ref`/`const ref` parameter is a pointer internally, but an expression that
+        // names it reads the referent (S06.4). `this` stays the receiver pointer.
+        if (local != current_this_ && info.is_ref && types_.is_pointer(info.type)) {
+          return types_.unqualified(types_.info(info.type).element);
+        }
+        return info.type;
+      }
+      if (const auto external = find_extern_var(identifier.name, expr.span);
+          external.has_value()) {
+        return external->type;
+      }
+      if (const auto builtin = comptime_constant(identifier.name); builtin.has_value()) {
+        return builtin->type;
+      }
+      return std::nullopt;
+    }
+    case ast::NodeKind::Call: {
+      const auto& call = static_cast<const ast::CallExpr&>(expr);
+      if (call.callee->kind == ast::NodeKind::Field) {
+        const auto& member = static_cast<const ast::FieldExpr&>(*call.callee);
+        const auto base = guess_expr_type(*member.base);
+        if (!base.has_value()) return std::nullopt;
+        if (types_.is_variant(*base) &&
+            variant_alt(*base, interner_.view(member.field)).has_value()) {
+          return base;
+        }
+        const auto method = find_method(*base, member.field);
+        if (!method.has_value()) return std::nullopt;
+        return unit_.function(*method).return_type;
+      }
+      if (call.callee->kind != ast::NodeKind::Identifier) return std::nullopt;
+      const auto& callee = static_cast<const ast::IdentifierExpr&>(*call.callee);
+      if (const auto type = peek_type(interner_.view(callee.name));
+          type.has_value()) {
+        return type;
+      }
+      if (const auto functions = function_symbols_.find(callee.name);
+          functions != function_symbols_.end() && !functions->second.empty()) {
+        return unit_.function(functions->second.front().id).return_type;
+      }
+      if (call.type_args.empty()) {
+        const auto candidates =
+            find_generic_functions(std::string(interner_.view(callee.name)));
+        if (const auto* generic = pick_generic_function(candidates, call)) {
+          const ast::FuncDecl* declaration = generic->declaration;
+          if (declaration != nullptr &&
+              declaration->params.size() == call.args.size() &&
+              declaration->return_type != nullptr) {
+            const auto saved = type_bindings_;
+            bool ok = true;
+            for (std::size_t i = 0; i < call.args.size() && ok; ++i) {
+              const ast::TypeExpr* param = declaration->params[i].type;
+              if (param == nullptr || param->kind != ast::NodeKind::NamedType) {
+                continue;
+              }
+              const auto& named = static_cast<const ast::NamedType&>(*param);
+              if (std::find(declaration->type_params.begin(),
+                            declaration->type_params.end(),
+                            named.name) == declaration->type_params.end()) {
+                continue;
+              }
+              const auto argument = guess_expr_type(*call.args[i]);
+              if (!argument.has_value()) {
+                ok = false;
+                break;
+              }
+              type_bindings_[named.name] = *argument;
+            }
+            if (ok && !type_bindings_.empty()) {
+              const TypeId result = lower_type(*declaration->return_type);
+              type_bindings_ = saved;
+              return result;
+            }
+            type_bindings_ = saved;
+          }
+        }
+      }
+      if (!call.type_args.empty()) {
+        const auto candidates =
+            find_generic_functions(std::string(interner_.view(callee.name)));
+        if (const auto* generic = pick_generic_function(candidates, call)) {
+          const ast::FuncDecl* declaration = generic->declaration;
+          if (declaration != nullptr &&
+              declaration->type_params.size() == call.type_args.size() &&
+              declaration->return_type != nullptr) {
+            const auto saved = type_bindings_;
+            for (std::size_t i = 0; i < call.type_args.size(); ++i) {
+              if (call.type_args[i] != nullptr) {
+                type_bindings_[declaration->type_params[i]] =
+                    lower_type(*call.type_args[i]);
+              }
+            }
+            const TypeId result = lower_type(*declaration->return_type);
+            type_bindings_ = saved;
+            return result;
+          }
+        }
+      }
+      return std::nullopt;
+    }
+    case ast::NodeKind::Field: {
+      const auto& field = static_cast<const ast::FieldExpr&>(expr);
+      const auto base = guess_expr_type(*field.base);
+      if (!base.has_value()) return std::nullopt;
+      if (types_.is_variant(*base) &&
+          variant_alt(*base, interner_.view(field.field)).has_value()) {
+        return base;
+      }
+      const TypeKind kind = types_.kind(*base);
+      if (kind != TypeKind::Struct && kind != TypeKind::Class &&
+          kind != TypeKind::Union) {
+        return std::nullopt;
+      }
+      for (const StructField& candidate : types_.info(*base).fields) {
+        if (candidate.name == interner_.view(field.field)) return candidate.type;
+      }
+      return std::nullopt;
+    }
+    case ast::NodeKind::Cast: {
+      const auto& cast = static_cast<const ast::CastExpr&>(expr);
+      return cast.type != nullptr ? std::optional<TypeId>(lower_type(*cast.type))
+                                  : std::nullopt;
+    }
+    case ast::NodeKind::TypeName: {
+      const auto& type_name = static_cast<const ast::TypeNameExpr&>(expr);
+      if (type_name.type == nullptr) return std::nullopt;
+      return lower_type(*type_name.type);
+    }
+    case ast::NodeKind::Unary: {
+      const auto& unary = static_cast<const ast::UnaryExpr&>(expr);
+      const auto operand = guess_expr_type(*unary.operand);
+      if (!operand.has_value()) return std::nullopt;
+      if (unary.op == UnaryOp::Deref) {
+        return (types_.is_pointer(*operand) ||
+                types_.kind(*operand) == TypeKind::Array)
+                   ? std::optional<TypeId>(types_.info(*operand).element)
+                   : std::nullopt;
+      }
+      if (unary.op == UnaryOp::AddressOf) return types_.pointer_to(*operand);
+      if (unary.op == UnaryOp::LogicalNot) return types_.bool_type();
+      return operand;
+    }
+    case ast::NodeKind::Binary: {
+      const auto& binary = static_cast<const ast::BinaryExpr&>(expr);
+      switch (binary.op) {
+        case BinaryOp::LogicalOr:
+        case BinaryOp::LogicalAnd:
+        case BinaryOp::Less:
+        case BinaryOp::LessEqual:
+        case BinaryOp::Greater:
+        case BinaryOp::GreaterEqual:
+        case BinaryOp::Equal:
+        case BinaryOp::NotEqual: return types_.bool_type();
+        default: break;
+      }
+      if (const auto lhs = guess_expr_type(*binary.lhs); lhs.has_value()) return lhs;
+      return guess_expr_type(*binary.rhs);
+    }
+    case ast::NodeKind::Conditional: {
+      const auto& conditional = static_cast<const ast::ConditionalExpr&>(expr);
+      if (const auto then_type = guess_expr_type(*conditional.then_expr);
+          then_type.has_value()) {
+        return then_type;
+      }
+      return guess_expr_type(*conditional.else_expr);
+    }
+    case ast::NodeKind::Is: return types_.bool_type();
+    case ast::NodeKind::MatchExpr: {
+      const auto& match_expr = static_cast<const ast::MatchExpr&>(expr);
+      for (const ast::MatchArmAst& arm : match_expr.arms) {
+        if (arm.value == nullptr) continue;
+        if (const auto type = guess_expr_type(*arm.value); type.has_value()) return type;
+      }
+      return std::nullopt;
+    }
+    case ast::NodeKind::SizeofType:
+    case ast::NodeKind::SizeofExpr: return types_.isize_type();
+    case ast::NodeKind::Index: {
+      const auto& index = static_cast<const ast::IndexExpr&>(expr);
+      auto base = guess_expr_type(*index.base);
+      if (!base.has_value()) return std::nullopt;
+      const std::size_t count = 1 + index.extra_indices.size();
+      for (std::size_t i = 0; i < count; ++i) {
+        if (!types_.is_pointer(*base) && !types_.is_dynamic_array(*base) &&
+            types_.kind(*base) != TypeKind::Array) {
+          return std::nullopt;
+        }
+        base = types_.info(*base).element;
+      }
+      return base;
+    }
+    default: return std::nullopt;
+  }
+}
+
+std::optional<FuncId> HirBuilder::select_constructor(
+    TypeId type, const std::vector<ast::Expr*>& args,
+    const std::vector<InternedString>& names, bool any_named, Span span) {
+  const std::size_t argc = args.size();
+  const auto found = ctor_lists_.find(type.value());
+  if (found == ctor_lists_.end()) return std::nullopt;
+  std::vector<FuncId> matches;
+  for (FuncId id : found->second) {
+    const hir::HirFunction& function = unit_.function(id);
+    const std::size_t param_count =
+        function.params.size() > 0 ? function.params.size() - 1 : 0;
+    if (!any_named) {
+      if (param_count == argc) matches.push_back(id);
+      continue;
+    }
+    if (argc != param_count || names.size() != argc) continue;
+    std::vector<bool> seen(param_count, false);
+    bool ok = true;
+    for (InternedString name : names) {
+      if (!name.valid()) {
+        ok = false;
+        break;
+      }
+      const std::string_view text = interner_.view(name);
+      std::optional<std::size_t> slot;
+      for (std::size_t p = 0; p < param_count; ++p) {
+        if (interner_.view(function.locals[function.params[p + 1].value()].name) ==
+            text) {
+          slot = p;
+          break;
+        }
+      }
+      if (!slot.has_value() || seen[*slot]) {
+        ok = false;
+        break;
+      }
+      seen[*slot] = true;
+    }
+    if (ok) matches.push_back(id);
+  }
+  if (matches.size() > 1 && !any_named) {
+    std::vector<FuncId> typed;
+    for (FuncId id : matches) {
+      const hir::HirFunction& function = unit_.function(id);
+      bool ok = true;
+      for (std::size_t i = 0; i < args.size() && ok; ++i) {
+        const auto argument_type = guess_expr_type(*args[i]);
+        if (!argument_type.has_value()) {
+          ok = false;
+          break;
+        }
+        const TypeId param = function.locals[function.params[i + 1].value()].type;
+        ok = types_.implicitly_convertible(*argument_type, param);
+      }
+      if (ok) typed.push_back(id);
+    }
+    if (typed.size() == 1) return typed.front();
+    if (!typed.empty()) matches = std::move(typed);
+  }
+  if (matches.size() == 1) return matches.front();
+  if (matches.empty()) {
+    error(span, DiagId::SemaArgumentCount,
+          "no constructor of '" + std::string(types_.name(type)) + "' matches " +
+              std::to_string(argc) + " argument(s)");
+  } else {
+    error(span, DiagId::SemaArgumentCount,
+          "constructor call for '" + std::string(types_.name(type)) +
+              "' is ambiguous");
+  }
+  return std::nullopt;
+}
+
+std::optional<TypeId> HirBuilder::statement_return_type(HirStmtId statement) {
+  if (!statement.valid()) return std::nullopt;
+  const hir::HirStmt& stmt = unit_.stmt(statement);
+  return std::visit(
+      [&](const auto& data) -> std::optional<TypeId> {
+        using T = std::decay_t<decltype(data)>;
+        if constexpr (std::is_same_v<T, hir::HirReturn>) {
+          if (!data.value.valid()) return types_.void_type();
+          return unit_.expr(data.value).type;
+        } else if constexpr (std::is_same_v<T, hir::HirBlock> ||
+                             std::is_same_v<T, hir::HirStmtGroup>) {
+          for (HirStmtId inner : data.stmts) {
+            if (auto found = statement_return_type(inner); found.has_value()) return found;
+          }
+          return std::nullopt;
+        } else if constexpr (std::is_same_v<T, hir::HirIf>) {
+          if (auto found = statement_return_type(data.then_branch); found.has_value()) {
+            return found;
+          }
+          return statement_return_type(data.else_branch);
+        } else if constexpr (std::is_same_v<T, hir::HirWhile> ||
+                             std::is_same_v<T, hir::HirFor>) {
+          return statement_return_type(data.body);
+        } else if constexpr (std::is_same_v<T, hir::HirTry>) {
+          if (auto found = statement_return_type(data.body); found.has_value()) return found;
+          for (const hir::HirCatch& clause : data.catches) {
+            if (auto found = statement_return_type(clause.body); found.has_value()) {
+              return found;
+            }
+          }
+          return std::nullopt;
+        } else if constexpr (std::is_same_v<T, hir::HirPara>) {
+          for (HirStmtId section : data.sections) {
+            if (auto found = statement_return_type(section); found.has_value()) return found;
+          }
+          return std::nullopt;
+        } else {
+          return std::nullopt;
+        }
+      },
+      stmt.data);
+}
+}  // namespace muc
