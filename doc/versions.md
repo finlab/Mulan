@@ -5317,3 +5317,18 @@ Add memory-class aggregate lowering and call-site ABI attributes.
   AAPCS64 lowering is verified with `llc` (stack parameter, x8 sret).
 - Windows: 323/323 CTest, 725/725 regression. Linux: 324/324 CTest,
   725/725 regression.
+
+
+#### build 745 — 2026-12-08
+
+Generate cstd.defs and stdint typedefs from a target probe.
+
+- `gen_defs.py` compiles and runs one C probe on the target and records type
+  sizes, alignments, signedness, and `tm`/`lconv` offsets. Hand-written
+  platform type arms are gone.
+- The stdint fixed/least/fast/intmax/intptr typedefs are generated into a
+  fragment; the hand-written stdint manuals are removed.
+- `merge.py` combines per-platform defs into the existing `#if` tree. The same
+  probe is the macOS/ARM64 generation path for CI.
+- Windows: 323/323 CTest, 725/725 regression. Linux: 324/324 CTest,
+  725/725 regression.

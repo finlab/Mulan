@@ -293,6 +293,10 @@ def emit_mu(result: dict) -> str:
         "macos": "TargetOS.MacOS",
     }[os_name]
     lines.append("#if target_os == %s {" % guard)
+    types = HERE / "generated" / ("%s.%s.types.mu" % (result["unit"], os_name))
+    if types.exists():
+        for line in types.read_text(encoding="utf-8").splitlines():
+            lines.append(line)
     consts = HERE / "generated" / ("%s.%s.consts.mu" % (result["unit"], os_name))
     if consts.exists():
         for line in consts.read_text(encoding="utf-8").splitlines():

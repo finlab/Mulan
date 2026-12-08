@@ -5,6 +5,34 @@ use std.comptime;
 use cstd.defs;
 
 #if target_os == TargetOS.Windows {
+public type int8_t = char;
+public type uint8_t = byte;
+public type int16_t = short;
+public type uint16_t = ushort;
+public type int32_t = int;
+public type uint32_t = uint;
+public type int64_t = long;
+public type uint64_t = ulong;
+public type int_least8_t = char;
+public type int_least16_t = short;
+public type int_least32_t = int;
+public type int_least64_t = long;
+public type int_fast8_t = char;
+public type int_fast16_t = short;
+public type int_fast32_t = int;
+public type int_fast64_t = long;
+public type intmax_t = long;
+public type intptr_t = long;
+public type uint_least8_t = byte;
+public type uint_least16_t = ushort;
+public type uint_least32_t = uint;
+public type uint_least64_t = ulong;
+public type uint_fast8_t = byte;
+public type uint_fast16_t = ushort;
+public type uint_fast32_t = uint;
+public type uint_fast64_t = ulong;
+public type uintmax_t = ulong;
+public type uintptr_t = ulong;
     // generated constants from <stdint.h>
     public const char INT8_MIN = -128;
     public const char INT8_MAX = 127;
@@ -57,42 +85,36 @@ use cstd.defs;
     public const wchar_t WCHAR_MAX = 65535;
     public const wint_t WINT_MIN = 0;
     public const wint_t WINT_MAX = 65535;
-// <stdint.h> typedefs.  The language's fixed-width primitives are
-    // char/byte, short/ushort, int/uint, long/ulong; the alias names keep C code
-    // readable.  The fast/least widths were probed from the UCRT headers.
-    public type int8_t = char;
-    public type uint8_t = byte;
-    public type int16_t = short;
-    public type uint16_t = ushort;
-    public type int32_t = int;
-    public type uint32_t = uint;
-    public type int64_t = long;
-    public type uint64_t = ulong;
-
-    public type int_least8_t = char;
-    public type uint_least8_t = byte;
-    public type int_least16_t = short;
-    public type uint_least16_t = ushort;
-    public type int_least32_t = int;
-    public type uint_least32_t = uint;
-    public type int_least64_t = long;
-    public type uint_least64_t = ulong;
-
-    public type int_fast8_t = char;
-    public type uint_fast8_t = byte;
-    public type int_fast16_t = short;
-    public type uint_fast16_t = ushort;
-    public type int_fast32_t = int;
-    public type uint_fast32_t = uint;
-    public type int_fast64_t = long;
-    public type uint_fast64_t = ulong;
-
-    public type intptr_t = isize;
-    public type uintptr_t = usize;
-    public type intmax_t = long;
-    public type uintmax_t = ulong;
 }
 #elif target_os == TargetOS.Linux {
+public type int8_t = char;
+public type uint8_t = byte;
+public type int16_t = short;
+public type uint16_t = ushort;
+public type int32_t = int;
+public type uint32_t = uint;
+public type int64_t = long;
+public type uint64_t = ulong;
+public type int_least8_t = char;
+public type int_least16_t = short;
+public type int_least32_t = int;
+public type int_least64_t = long;
+public type int_fast8_t = char;
+public type int_fast16_t = long;
+public type int_fast32_t = long;
+public type int_fast64_t = long;
+public type intmax_t = long;
+public type intptr_t = long;
+public type uint_least8_t = byte;
+public type uint_least16_t = ushort;
+public type uint_least32_t = uint;
+public type uint_least64_t = ulong;
+public type uint_fast8_t = byte;
+public type uint_fast16_t = ulong;
+public type uint_fast32_t = ulong;
+public type uint_fast64_t = ulong;
+public type uintmax_t = ulong;
+public type uintptr_t = ulong;
     // generated constants from <stdint.h>
     public const char INT8_MIN = -128;
     public const char INT8_MAX = 127;
@@ -145,39 +167,6 @@ use cstd.defs;
     public const wchar_t WCHAR_MAX = 2147483647;
     public const wint_t WINT_MIN = 0;
     public const wint_t WINT_MAX = 4294967295;
-// <stdint.h> typedefs for glibc.  int_fast16/32/64 are 64-bit `long` on
-    // x86_64 glibc; int_fast8 is signed char.
-    public type int8_t = char;
-    public type uint8_t = byte;
-    public type int16_t = short;
-    public type uint16_t = ushort;
-    public type int32_t = int;
-    public type uint32_t = uint;
-    public type int64_t = long;
-    public type uint64_t = ulong;
-
-    public type int_least8_t = char;
-    public type uint_least8_t = byte;
-    public type int_least16_t = short;
-    public type uint_least16_t = ushort;
-    public type int_least32_t = int;
-    public type uint_least32_t = uint;
-    public type int_least64_t = long;
-    public type uint_least64_t = ulong;
-
-    public type int_fast8_t = char;
-    public type uint_fast8_t = byte;
-    public type int_fast16_t = long;
-    public type uint_fast16_t = ulong;
-    public type int_fast32_t = long;
-    public type uint_fast32_t = ulong;
-    public type int_fast64_t = long;
-    public type uint_fast64_t = ulong;
-
-    public type intptr_t = isize;
-    public type uintptr_t = usize;
-    public type intmax_t = long;
-    public type uintmax_t = ulong;
 }
 #else {
     #error "cstd.stdint: macOS arm not generated yet"

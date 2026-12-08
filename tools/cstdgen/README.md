@@ -21,23 +21,17 @@ the surface can be re-derived and diffed instead of being maintained by hand.
   glibc's 64-bit `int_fast16/32_t` are handled with platform-aware constant
   types.
 - **Merged and installed**: `libs/cstd` now contains the Windows + Linux `#if`
-  tree. On Windows the full suite passes (CTest 323/323, regression 724/724).
-  macOS/libSystem is **not generated yet** (needs a Mac or CI runner); its arm
-  is an explicit `#error`, so a macOS build fails loudly instead of using
-  another platform's declarations.
-- **Linux validation**: declarations are generated from glibc, pass a Mulan
-  syntax/type check, and the native `smoke/linux_smoke.mu` now compiles, links,
-  and runs against glibc using a Linux compiler built with LLVM 21. The
-  compiler needed a small `LLVM_VERSION_MAJOR >= 23` guard around
-  `DISourceLanguageName`; older LLVM passes the unsigned language code.
-  A full Linux CTest run was not completed (the temporary WSL build hit an
-  environment I/O error); the smoke and a Mulan type check are the current
-  evidence.
-
-### Known compiler issues exposed by the smoke tests
-
-- `struct lconv` field offsets match UCRT, but the C struct is larger (152
-  bytes vs the 88-byte C99 field set); treat it as pointer-only for now.
+  tree. Windows passes CTest 323/323 and regression 725/725. macOS/libSystem is
+  **not generated yet** (needs a Mac or CI runner); its arm is an explicit
+  `#error`, so a macOS build fails loudly instead of using another platform's
+  declarations.
+- **Linux validation**: declarations are generated from glibc; the native
+  `smoke/linux_smoke.mu` and the full CTest/regression suites pass with a Linux
+  compiler built against LLVM 21 (324/324 CTest, 725/725 regression).
+- **Generated defs**: `gen_defs.py` compiles one C probe on the target and emits
+  `cstd.defs` plus the stdint typedefs (sizes, alignments, signedness, `tm`/
+  `lconv` offsets). The hand-written platform arms and stdint manuals are gone;
+  the same probe is the macOS/ARM64 generation path.
 
 ## Why a manifest instead of "import every declaration"
 
@@ -54,8 +48,10 @@ extensions belong in `cstd.win32` / `cstd.posix` later, not in `cstd.*`.
   `int`/`uint`. No parallel `c_long` vocabulary is introduced.
 - `wchar_t`, `wint_t`, `time_t`, `clock_t`, `fpos_t`, `FILE`, `tm`, `lconv`,
   `div_t`/`ldiv_t`/`lldiv_t`, `mbstate_t`, `wctype_t`, `wctrans_t`, `fenv_t`,
-  `fexcept_t`, `sig_atomic_t`, `imaxdiv_t` live in `defs.mu`.
-- `cstd` does not reference `std.ctypes`; `defs.mu` is the single owner of the
+  `fexcept_t`, `sig_atomic_t`, `imaxdiv_t` live in the generated `cstd.defs`;
+  the stdint fixed/least/fast/intmax/intptr typedefs are generated into
+  `cstd.stdint`.
+- `cstd` does not reference `std.ctypes`; `cstd.defs` is the single owner of the
   C type vocabulary.
 
 ### Platform API notes
@@ -88,14 +84,14 @@ extensions belong in `cstd.win32` / `cstd.posix` later, not in `cstd.*`.
 ```text
 manifest.json          C99 symbol list per unit
 constants.json         curated C99 macro constants per unit
-defs.mu                shared C scalar/opaque types
+gen_defs.py            target probe → cstd.defs + stdint typedefs
 extract_gcc.py         gcc -aux-info → JSON → .mu
 gen_consts.py          probe compile/run → constants fragment
 gen_windows.py         run every Windows unit
 gen_linux.py           run every Linux/glibc unit (run inside WSL/Linux)
 merge.py               combine per-platform arms into out/merged
 manual/<unit>.<os>.mu  hand-written platform glue (accessors, stdin/errno)
-generated/             generated constants fragments
+generated/             generated constants/types fragments
 out/windows/           staged Windows units
 out/linux/             staged Linux units
 out/merged/            Windows + Linux #if tree (macOS arm is #error)

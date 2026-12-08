@@ -8,7 +8,6 @@ for that target instead of silently using another platform's declarations.
 from __future__ import annotations
 
 import argparse
-import shutil
 import sys
 from pathlib import Path
 
@@ -29,6 +28,18 @@ def split_arm(path: Path, os_name: str) -> tuple[list[str], list[str]]:
     return lines[:start], body
 
 
+def split_full(path: Path) -> tuple[list[str], list[str]]:
+    """Split a single-platform unit (defs) into its header and body."""
+    lines = path.read_text(encoding="utf-8").splitlines()
+    for index, line in enumerate(lines):
+        if line.startswith("use std.comptime;"):
+            return lines[: index + 2], lines[index + 2 :]
+    for index, line in enumerate(lines):
+        if line.startswith("public unit;"):
+            return lines[: index + 2], lines[index + 2 :]
+    raise SystemExit("no unit header in " + str(path))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--windows", default=str(HERE / "out" / "windows" / "cstd"))
@@ -43,13 +54,15 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=True)
 
     for path in sorted(windows.glob("*.mu")):
-        if path.name == "defs.mu":
-            continue
         linux_path = linux / path.name
         if not linux_path.exists():
             raise SystemExit("missing Linux unit: " + str(linux_path))
-        header, win_body = split_arm(path, "Windows")
-        _, linux_body = split_arm(linux_path, "Linux")
+        if path.name == "defs.mu":
+            header, win_body = split_full(path)
+            _, linux_body = split_full(linux_path)
+        else:
+            header, win_body = split_arm(path, "Windows")
+            _, linux_body = split_arm(linux_path, "Linux")
         merged = list(header)
         merged.append("#if target_os == TargetOS.Windows {")
         merged.extend(win_body)
@@ -63,8 +76,7 @@ def main() -> int:
         merged.append("")
         (out / path.name).write_text("\n".join(merged), encoding="utf-8", newline="\n")
 
-    shutil.copy2(windows / "defs.mu", out / "defs.mu")
-    print("merged %d units into %s" % (len(list(out.glob('*.mu'))) - 1, out))
+    print("merged %d units into %s" % (len(list(out.glob('*.mu'))), out))
     return 0
 
 

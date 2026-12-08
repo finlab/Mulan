@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -61,6 +60,20 @@ def main() -> int:
             check=True,
         )
 
+    subprocess.run(
+        [
+            sys.executable,
+            str(HERE / "gen_defs.py"),
+            "--gcc",
+            args.gcc,
+            "--out-defs",
+            str(out / "cstd" / "defs.mu"),
+            "--out-stdint",
+            str(generated / "stdint.linux.types.mu"),
+        ],
+        check=True,
+    )
+
     for unit in UNITS:
         subprocess.run(
             [
@@ -79,7 +92,6 @@ def main() -> int:
             ],
             check=True,
         )
-    shutil.copy2(HERE / "defs.mu", out / "cstd" / "defs.mu")
     print("staged %d units in %s" % (len(UNITS), out))
     return 0
 
