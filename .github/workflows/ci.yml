@@ -72,8 +72,10 @@ jobs:
       - name: Regression
         run: python3 tests/regression/run.py --muc build/muc
 
-  macos-arm64:
-    runs-on: macos-14
+  macos-x64:
+    # macos-14 arm64 is not available to this repository; use the Intel image
+    # until an arm64 runner is available. The generated arm is macOS/x86_64.
+    runs-on: macos-13
     steps:
       - uses: actions/checkout@v4
       - name: Install toolchain
@@ -97,5 +99,5 @@ jobs:
       - name: Upload generated macOS cstd
         uses: actions/upload-artifact@v4
         with:
-          name: cstd-macos
+          name: cstd-macos-x64
           path: tools/cstdgen/out/macos/
