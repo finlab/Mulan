@@ -37,7 +37,7 @@ struct Emitted {
 
   explicit Emitted(std::string text, muc::TargetInfo requested_target = muc::host_target(),
                    std::filesystem::path output_path = {},
-                   muc::OptLevel opt = muc::OptLevel::O0)
+                   muc::OptLevel opt = muc::OptLevel::O0, bool debug_info = false)
       : target(std::move(requested_target)), types(target) {
     if (muctest::needs_string_prelude(text)) {
       text = std::string(muctest::kStringPrelude) + text;
@@ -49,7 +49,8 @@ struct Emitted {
     muc::HirBuilder hir_builder(program, sources, interner, types, diag);
     muc::hir::HirUnit hir = hir_builder.build();
     muc::mir::MirUnit mir = muc::MirLowering(hir, types, interner).lower();
-    result = muc::codegen_llvm(mir, types, target, interner, sources, output_path, opt);
+    result = muc::codegen_llvm(mir, types, target, interner, sources, output_path, opt,
+                               debug_info);
   }
 };
 
@@ -98,6 +99,43 @@ MU_TEST(codegen, opt_levels_promote_locals) {
       CHECK(optimized.result.ir.find("alloca i32") == std::string::npos);
     }
   }
+}
+
+MU_TEST(codegen, emits_debug_variables_for_params_and_locals) {
+  Emitted emitted(
+      "struct Point { int x; int y; }\n"
+      "int pick(Point muc_p, int* muc_q) {\n"
+      "  int muc_total = muc_p.x + muc_p.y;\n"
+      "  // SAFETY: muc_q points at a live int owned by the caller.\n"
+      "  unsafe { muc_total = muc_total + *muc_q; }\n"
+      "  return muc_total;\n"
+      "}\n"
+      "int main() { int v = 3; Point pt = {1, 2}; return pick(pt, &v) - 6; }\n",
+      muc::host_target(), {}, muc::OptLevel::O0, /*debug_info=*/true);
+  CHECK(!emitted.diag.has_errors());
+  CHECK(emitted.result.ok);
+  if (!emitted.result.ok) return;
+  const std::string& ir = emitted.result.ir;
+  CHECK(ir.find("!DILocalVariable(name: \"muc_p\", arg: 1") != std::string::npos);
+  CHECK(ir.find("!DILocalVariable(name: \"muc_q\", arg: 2") != std::string::npos);
+  CHECK(ir.find("!DILocalVariable(name: \"muc_total\"") != std::string::npos);
+  CHECK(ir.find("!DIBasicType(name: \"int\", size: 32, encoding: DW_ATE_signed)") !=
+        std::string::npos);
+  CHECK(ir.find("!DIDerivedType(tag: DW_TAG_pointer_type") != std::string::npos);
+  CHECK(ir.find("!DIBasicType(tag: DW_TAG_unspecified_type, name: \"Point\")") !=
+        std::string::npos);
+  CHECK(ir.find("#dbg_declare(") != std::string::npos ||
+        ir.find("llvm.dbg.declare") != std::string::npos);
+}
+
+MU_TEST(codegen, omits_debug_info_when_disabled) {
+  Emitted emitted("int main() { int value = 3; return value; }\n", muc::host_target(), {},
+                  muc::OptLevel::O0, /*debug_info=*/false);
+  CHECK(emitted.result.ok);
+  if (!emitted.result.ok) return;
+  CHECK(emitted.result.ir.find("!DILocalVariable") == std::string::npos);
+  CHECK(emitted.result.ir.find("!DIBasicType") == std::string::npos);
+  CHECK(emitted.result.ir.find("dbg.declare") == std::string::npos);
 }
 
 MU_TEST(codegen, lowers_explicit_casts) {

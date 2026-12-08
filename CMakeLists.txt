@@ -84,6 +84,7 @@ add_library(muc_core STATIC
   src/mir/mir_printer.cpp
   src/mir/mir_verify.cpp
   src/codegen/llvm_codegen.cpp
+  src/codegen/debug_info.cpp
 )
 target_include_directories(muc_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_compile_definitions(muc_core PUBLIC
@@ -266,9 +267,29 @@ if(MUC_BUILD_TESTS)
   add_test(NAME cli_dump_llvm COMMAND muc --dump-llvm "${MUC_MINIMAL}")
   set_tests_properties(cli_dump_llvm PROPERTIES
     PASS_REGULAR_EXPRESSION "define i32 @main")
-  add_test(NAME cli_dump_llvm_debug COMMAND muc --dump-llvm -g "${MUC_MINIMAL}")
+  add_test(NAME cli_dump_llvm_debug COMMAND muc --dump-llvm --release -O0 -g "${MUC_MINIMAL}")
   set_tests_properties(cli_dump_llvm_debug PROPERTIES
     PASS_REGULAR_EXPRESSION "!DICompileUnit")
+  set(MUC_DEBUG_FIXTURE "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/fixtures/debug_info.mu")
+  add_test(NAME cli_debug_ir
+    COMMAND ${CMAKE_COMMAND}
+      -DMUC=$<TARGET_FILE:muc>
+      "-DENTRY=${MUC_DEBUG_FIXTURE}"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/run_debug_ir.cmake")
+  find_program(MUC_LLVM_DWARFDUMP NAMES llvm-dwarfdump llvm-dwarfdump-${LLVM_VERSION_MAJOR}
+    HINTS "${LLVM_TOOLS_BINARY_DIR}")
+  if(MUC_LLVM_DWARFDUMP)
+    set(MUC_DEBUG_FIXTURE_EXE
+        "${CMAKE_CURRENT_BINARY_DIR}/tests/debug_info${CMAKE_EXECUTABLE_SUFFIX}")
+    add_test(NAME cli_debug_dwarf
+      COMMAND ${CMAKE_COMMAND}
+        -DMUC=$<TARGET_FILE:muc>
+        "-DENTRY=${MUC_DEBUG_FIXTURE}"
+        "-DEXE=${MUC_DEBUG_FIXTURE_EXE}"
+        "-DDWARFDUMP=${MUC_LLVM_DWARFDUMP}"
+        "-DCC=${CMAKE_C_COMPILER}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/run_dwarf_check.cmake")
+  endif()
   set(MUC_MINIMAL_G_EXE
       "${CMAKE_CURRENT_BINARY_DIR}/tests/minimal_g${CMAKE_EXECUTABLE_SUFFIX}")
   add_test(NAME cli_build_run_minimal_g

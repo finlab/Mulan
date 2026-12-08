@@ -5119,3 +5119,21 @@ Implement `std.debug.assert` and `debug_assert` (S18.5.R12).
   568/568 unit, 722/722 regression, 318/318 CTest.
 - No generated-code change for code that does not use these builtins; the failure path
   allocates only on failure.
+
+#### build 732 — 2026-12-08
+
+Add DWARF variable and type DIEs for `-g`.
+
+- New `src/codegen/debug_info.{hpp,cpp}` builds a TypeId-keyed DIType cache: scalar builtins and
+  pointers get real basic/pointer types; composite and handle kinds use name-only
+  `DW_TAG_unspecified_type` (or pointer-to-unspecified) as truthful fallbacks.
+- Function signatures now carry the return type and source-level parameters (plus the variadic
+  marker), and `-g` emits `DILocalVariable` + `dbg.declare` for named, non-temp parameters and
+  locals in the entry block. Receivers are marked artificial; compiler `$` locals are skipped.
+- Every path is gated on `debug_info`; release/non-`-g` IR is unchanged. Variable locations are
+  best-effort at O1-O3; O0 is the correctness contract.
+- Tests: codegen unit tests for variable/type metadata and the no-`-g` isolation, `cli_debug_ir`
+  (all-of IR metadata checks), and a guarded `cli_debug_dwarf` end-to-end `llvm-dwarfdump`
+  check. 570/570 unit, 722/722 regression, 320/320 CTest.
+- Performance: release (non-`-g`) generated code and artifacts are unchanged; `-g` grows only
+  debug metadata/sections (no L1 size claim recorded).

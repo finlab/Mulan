@@ -49,6 +49,7 @@
 #include <llvm/TargetParser/Triple.h>
 
 #include "base/string_interner.hpp"
+#include "codegen/debug_info.hpp"
 
 namespace muc {
 namespace {
@@ -82,6 +83,8 @@ class Generator {
   void create_debug_info() {
     if (!debug_info_) return;
     di_builder_ = std::make_unique<llvm::DIBuilder>(*module_);
+    debug_info_builder_ =
+        std::make_unique<DebugInfoBuilder>(types_, *di_builder_, context_);
     module_->addModuleFlag(llvm::Module::Warning, "Debug Info Version",
                            llvm::DEBUG_METADATA_VERSION);
     module_->addModuleFlag(llvm::Module::Warning, "Dwarf Version", 5);
@@ -107,8 +110,8 @@ class Generator {
     if (file == nullptr) return;
     const std::string_view name = interner_.view(function.name);
     const LineColumn position = sources_.line_column(function.span);
-    llvm::DISubroutineType* signature = di_builder_->createSubroutineType(
-        di_builder_->getOrCreateTypeArray(llvm::ArrayRef<llvm::Metadata*>()));
+    llvm::DISubroutineType* signature =
+        debug_info_builder_->signature(function);
     llvm::DISubprogram* subprogram = di_builder_->createFunction(
         file, llvm::StringRef(name.data(), name.size()), "", file, position.line,
         signature, position.line, llvm::DINode::FlagZero,
@@ -448,6 +451,12 @@ class Generator {
     const auto subprogram = di_subprograms_.find(function.id.value());
     current_di_subprogram_ =
         subprogram == di_subprograms_.end() ? nullptr : subprogram->second;
+    if (debug_info_builder_ != nullptr && subprogram != di_subprograms_.end()) {
+      const LineColumn position = sources_.line_column(function.span);
+      debug_info_builder_->emit_variables(
+          function, interner_, slots, subprogram->second, debug_file(function.span),
+          blocks.at(function.entry.value()), position.line, position.column);
+    }
     for (std::size_t b = 0; b < function.blocks.size(); ++b) {
       builder.SetInsertPoint(blocks.at(b));
       const mir::BasicBlock& block = function.blocks[b];
@@ -2866,6 +2875,7 @@ class Generator {
   llvm::BasicBlock* block_at(BlockId id) { return current_blocks_->at(id.value()); }
 
   std::unique_ptr<llvm::DIBuilder> di_builder_;
+  std::unique_ptr<DebugInfoBuilder> debug_info_builder_;
   llvm::DICompileUnit* di_compile_unit_ = nullptr;
   std::unordered_map<std::uint32_t, llvm::DIFile*> di_files_;
   std::unordered_map<std::uint32_t, llvm::DISubprogram*> di_subprograms_;
