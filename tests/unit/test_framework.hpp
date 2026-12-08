@@ -75,6 +75,10 @@ void check_eq(const A& actual, const B& expected, const char* actual_expression,
 }
 
 inline int run_all() {
+  // CTest redirects stdout to a file. If a test crashes, block-buffered output is lost and
+  // the failing case cannot be identified; keep the stream unbuffered so the last printed
+  // label survives a segfault.
+  std::cout << std::unitbuf;
   std::size_t failed = 0;
   for (const Test& test : registry()) {
     const std::string label = test.suite + "." + test.name;
