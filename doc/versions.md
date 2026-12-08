@@ -5215,3 +5215,17 @@ Normalize manifest constants and diagnose invisible aliases.
 - The direct cross-unit `const`-vs-literal comparison (`EOF == -1`) remains a
   known miscompile and is documented in `tools/cstdgen/README.md`.
 - Tests: 323/323 CTest, 722/722 regression.
+
+
+#### build 738 — 2026-12-08
+
+Honor the optimization level in the target machine and stabilize Windows probes.
+
+- `createTargetMachine` now receives a `CodeGenOptLevel` derived from `OptLevel`.
+  Before this, `-O0` still ran the backend at its default O2 and could fold a
+  cross-unit constant comparison to the wrong result (`EOF == -1`).
+- Windows functions carry `no-stack-arg-probe` until codegen selects the triple
+  by linker toolchain: the windows-msvc backend emits `__chkstk`, while MinGW
+  provides `___chkstk_ms`. Probes are hardening, not ABI.
+- New regression `const_cross_unit` covers EOF-style comparisons.
+  323/323 CTest and 723/723 regression.

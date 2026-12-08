@@ -150,7 +150,15 @@ class Generator {
     // Linux host compilers commonly link executables as PIE by default.
     std::optional<llvm::Reloc::Model> relocation;
     if (target_.os == Os::Linux) relocation = llvm::Reloc::PIC_;
-    machine_.reset(llvm_target->createTargetMachine(triple, "", "", options, relocation));
+    // The target machine defaults to Default (O2) codegen; without this mapping
+    // `-O0` would still run optimized instruction selection/DAG combines.
+    const llvm::CodeGenOptLevel codegen_level =
+        opt_ == OptLevel::O0   ? llvm::CodeGenOptLevel::None
+        : opt_ == OptLevel::O1 ? llvm::CodeGenOptLevel::Less
+        : opt_ == OptLevel::O2 ? llvm::CodeGenOptLevel::Default
+                               : llvm::CodeGenOptLevel::Aggressive;
+    machine_.reset(llvm_target->createTargetMachine(triple, "", "", options, relocation,
+                                                    std::nullopt, codegen_level));
     if (!machine_) return fail("cannot create a target machine for '" + target_.triple + "'");
 
     llvm_layout_ = machine_->createDataLayout().getStringRepresentation();
@@ -379,6 +387,12 @@ class Generator {
     // Keep unwind tables and frame pointers available for debuggers and future EH work.
     llvm_function->addFnAttr(llvm::Attribute::UWTable);
     llvm_function->addFnAttr("frame-pointer", "all");
+    if (target_.os == Os::Windows && function.entry.valid()) {
+      // The windows-msvc backend emits __chkstk, but MinGW provides ___chkstk_ms.
+      // Suppress probes until codegen selects the triple by linker toolchain; probes
+      // are stack-clash hardening, not part of the ABI.
+      llvm_function->addFnAttr("no-stack-arg-probe");
+    }
     if (c_abi) {
       unsigned index = 0;
       if (return_coercion == CAggregate::ByRef) {
