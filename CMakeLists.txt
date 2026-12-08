@@ -83,6 +83,7 @@ add_library(muc_core STATIC
   src/syntax/parse/parser_expr.cpp
   src/load/unit_loader.cpp
   src/types/type_table.cpp
+  src/types/type_table_construct.cpp
   src/hir/hir.cpp
   src/hir/directive_layout.cpp
   src/hir/builder/detail.cpp

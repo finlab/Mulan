@@ -5433,3 +5433,14 @@ Split LLVM code generation into per-area translation units. No behavior change.
   header; all other methods are out-of-line definitions.
 - Every codegen `.cpp` is under 1000 lines (largest: 891).
 - Verified with 323/323 CTest.
+
+#### build 753 — 2026-12-08
+
+Split the type table implementation. No behavior change.
+
+- `src/types/type_table.cpp` (1k lines) keeps layout queries and conversion
+  rules; composite construction and interning move to
+  `type_table_construct.cpp`. The layout helpers live inline in
+  `type_table_detail.hpp`.
+- Both translation units are under 1000 lines (largest: 635).
+- Verified with 323/323 CTest.
