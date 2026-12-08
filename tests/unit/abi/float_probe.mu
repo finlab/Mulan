@@ -26,6 +26,12 @@ struct F3 {
     float c;
 }
 
+struct S3 {
+    long a;
+    long b;
+    long c;
+}
+
 extern float f2_sum(F2 v);
 extern F2 f2_make(float a, float b);
 extern double d2_sum(D2 v);
@@ -36,6 +42,8 @@ extern double id_sum(ID v);
 extern ID id_make(long i, double d);
 extern float f3_sum(F3 v);
 extern F3 f3_make(float a, float b, float c);
+extern long s3_sum(S3 v);
+extern S3 s3_make(long a, long b, long c);
 
 int main() {
     // SAFETY: every call follows the C helper's contract.
@@ -64,6 +72,11 @@ int main() {
         if f3_sum(h) != 6.0f { return 9; }
         F3 i = f3_make(4.0f, 5.0f, 6.0f);
         if i.a != 4.0f or i.b != 5.0f or i.c != 6.0f { return 10; }
+
+        S3 s = S3(1, 2, 3);
+        if s3_sum(s) != 6 { return 11; }
+        S3 t = s3_make(4, 5, 6);
+        if t.a != 4 or t.b != 5 or t.c != 6 { return 12; }
     }
     return 0;
 }

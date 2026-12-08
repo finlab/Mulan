@@ -2663,10 +2663,13 @@ class Generator {
               args.push_back(sret_slot);
               params.push_back(llvm::PointerType::getUnqual(context_));
             }
+            std::vector<TypeId> arg_types;
+            arg_types.reserve(data.args.size());
             for (std::size_t i = 0; i < data.args.size(); ++i) {
               const TypeId arg_type =
                   i < signature.fields.size() ? signature.fields[i].type
                                               : data.args[i].type;
+              arg_types.push_back(arg_type);
               llvm::Value* value = operand(builder, data.args[i]);
               const CAggregate coercion =
                   c_abi ? c_aggregate(arg_type) : CAggregate::None;
@@ -2694,8 +2697,12 @@ class Generator {
                     : (return_coercion == CAggregate::ByRef
                            ? llvm::Type::getVoidTy(context_)
                            : type(signature.element));
-            llvm::Value* result = builder.CreateCall(
+            llvm::CallInst* result = builder.CreateCall(
                 llvm::FunctionType::get(return_type, params, false), callee, args);
+            if (c_abi) {
+              add_c_abi_call_attrs(result, signature.element, arg_types,
+                                   is_delegate ? 1u : 0u);
+            }
             if (data.has_destination) {
               if (is_value_coercion(return_coercion)) {
                 builder.CreateStore(
@@ -2742,8 +2749,11 @@ class Generator {
               sret_slot = entry_alloca(builder, type(callee.return_type));
               args.push_back(sret_slot);
             }
+            std::vector<TypeId> arg_types;
+            arg_types.reserve(data.args.size());
             for (std::size_t i = 0; i < data.args.size(); ++i) {
               const mir::Operand& arg = data.args[i];
+              arg_types.push_back(arg.type);
               llvm::Value* value = operand(builder, arg);
               // C ABI coercion applies to fixed and variadic aggregate arguments alike
               // (S17.2.R01); scalar varargs still get default promotions.
@@ -2767,7 +2777,11 @@ class Generator {
               }
               args.push_back(value);
             }
-            llvm::Value* call = builder.CreateCall(llvm_functions_.at(data.callee.value()), args);
+            llvm::CallInst* call =
+                builder.CreateCall(llvm_functions_.at(data.callee.value()), args);
+            if (c_abi) {
+              add_c_abi_call_attrs(call, callee.return_type, arg_types, 0);
+            }
             if (data.has_destination) {
               if (is_value_coercion(return_coercion)) {
                 builder.CreateStore(
@@ -2960,11 +2974,12 @@ class Generator {
 
   [[nodiscard]] CAggregate sysv_aggregate(TypeId id) const {
     const std::uint64_t bytes = bytes_of(types_.info(id));
-    if (bytes == 0 || bytes > 16) return CAggregate::None;
+    if (bytes == 0) return CAggregate::None;
+    if (bytes > 16) return CAggregate::ByRef;
     std::array<SysvClass, 2> chunks{SysvClass::None, SysvClass::None};
     bool memory = false;
     classify_sysv(id, 0, chunks, memory);
-    if (memory) return CAggregate::None;
+    if (memory) return CAggregate::ByRef;
     const SysvClass first = chunks[0];
     const SysvClass second = chunks[1];
     if (first == SysvClass::None && second == SysvClass::None) return CAggregate::None;
@@ -3053,7 +3068,8 @@ class Generator {
     std::uint32_t hfa_count = 0;
     if (aapcs_hfa(id, hfa_count)) return CAggregate::Hfa;
     const std::uint64_t bytes = bytes_of(types_.info(id));
-    if (bytes == 0 || bytes > 16) return CAggregate::None;
+    if (bytes == 0) return CAggregate::None;
+    if (bytes > 16) return CAggregate::ByRef;
     return bytes <= 8 ? CAggregate::Int : CAggregate::IntPair;
   }
 
@@ -3091,6 +3107,27 @@ class Generator {
       case CAggregate::SseInt: return sysv_coerce_type(type_id);
       case CAggregate::Hfa: return hfa_type(type_id);
       default: return type(type_id);
+    }
+  }
+
+  // ABI-lowering attributes must be present on the call as well as the declaration:
+  // sret selects the hidden-return register (x8 on AAPCS64), and byval copies a
+  // memory-class aggregate onto the callee's stack slot.
+  void add_c_abi_call_attrs(llvm::CallInst* call, TypeId return_type,
+                            const std::vector<TypeId>& arg_types,
+                            unsigned first_index) {
+    unsigned index = first_index;
+    if (c_aggregate(return_type) == CAggregate::ByRef) {
+      call->addParamAttr(
+          index, llvm::Attribute::getWithStructRetType(context_, type(return_type)));
+      ++index;
+    }
+    for (TypeId arg_type : arg_types) {
+      if (c_aggregate(arg_type) == CAggregate::ByRef) {
+        call->addParamAttr(
+            index, llvm::Attribute::getWithByValType(context_, type(arg_type)));
+      }
+      ++index;
     }
   }
 

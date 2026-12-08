@@ -40,3 +40,12 @@ ID id_make(long i, double d) { ID v = {i, d}; return v; }
 
 float f3_sum(F3 v) { return v.a + v.b + v.c; }
 F3 f3_make(float a, float b, float c) { F3 v = {a, b, c}; return v; }
+
+typedef struct {
+    long a;
+    long b;
+    long c;
+} S3;
+
+long s3_sum(S3 v) { return v.a + v.b + v.c; }
+S3 s3_make(long a, long b, long c) { S3 v = {a, b, c}; return v; }

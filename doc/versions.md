@@ -5302,3 +5302,18 @@ Complete SysV x86_64 and AAPCS64 aggregate classification.
 - New `float_probe`/`float_helper` C ABI test covers F2/D2/DI/ID/F3 on Linux.
 - Windows: 323/323 CTest, 725/725 regression. Linux: 324/324 CTest,
   725/725 regression.
+
+
+#### build 744 — 2026-12-08
+
+Add memory-class aggregate lowering and call-site ABI attributes.
+
+- SysV x86_64 and AAPCS64 aggregates larger than 16 bytes (and SysV
+  packed/unaligned aggregates) use ByRef: byval parameters and sret returns.
+- Calls now carry sret/byval attributes. sret selects the hidden-return
+  register (x8 on AAPCS64); byval copies a memory-class aggregate to the
+  callee's stack slot.
+- The float ABI probe gains S3 (three longs, 24 bytes). Linux passes it;
+  AAPCS64 lowering is verified with `llc` (stack parameter, x8 sret).
+- Windows: 323/323 CTest, 725/725 regression. Linux: 324/324 CTest,
+  725/725 regression.
