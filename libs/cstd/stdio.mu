@@ -58,7 +58,7 @@ extern int ungetc(int p0, FILE* p1);
     public const int _IONBF = 4;
     extern int fseek(FILE* p0, int p1, int p2);
     extern int ftell(FILE* p0);
-// UCRT turns stdin/stdout/stderr into accessor macros over __acrt_iob_func;
+    // UCRT turns stdin/stdout/stderr into accessor macros over __acrt_iob_func;
     // there is no data symbol to bind.  Keep the C spelling as a function.
     extern FILE* __acrt_iob_func(uint index);
     /// # Safety
@@ -90,7 +90,7 @@ extern int ungetc(int p0, FILE* p1);
     public const int _IONBF = 2;
     extern int fseek(FILE* p0, long p1, int p2);
     extern long ftell(FILE* p0);
-// glibc exposes stdin/stdout/stderr as data symbols; bind them directly.
+    // glibc exposes stdin/stdout/stderr as data symbols; bind them directly.
     extern FILE* stdin;
     extern FILE* stdout;
     extern FILE* stderr;
@@ -105,8 +105,8 @@ extern int ungetc(int p0, FILE* p1);
     public const int _IONBF = 2;
     extern int fseek(FILE* p0, long p1, int p2);
     extern long ftell(FILE* p0);
-// Darwin exposes stdin/stdout/stderr as __stdinp/__stdoutp/__stderrp data
-    // symbols; the C headers wrap them in macros.  Keep a function spelling so the
+    // Darwin exposes stdin/stdout/stderr as __stdinp/__stdoutp/__stderrp data
+        // symbols; the C headers wrap them in macros.  Keep a function spelling so the
     // API matches the Windows arm.
     extern FILE* __stdinp;
     extern FILE* __stdoutp;

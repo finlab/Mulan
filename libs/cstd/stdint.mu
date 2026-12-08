@@ -72,10 +72,10 @@ public const int SIG_ATOMIC_MAX = 2147483647;
 public const size_t SIZE_MAX = 18446744073709551615;
 
 #if target_os == TargetOS.Windows {
-public type int_fast16_t = short;
-public type int_fast32_t = int;
-public type uint_fast16_t = ushort;
-public type uint_fast32_t = uint;
+    public type int_fast16_t = short;
+    public type int_fast32_t = int;
+    public type uint_fast16_t = ushort;
+    public type uint_fast32_t = uint;
     public const short INT_FAST16_MIN = -32768;
     public const short INT_FAST16_MAX = 32767;
     public const ushort UINT_FAST16_MAX = 65535;
@@ -88,10 +88,10 @@ public type uint_fast32_t = uint;
     public const wint_t WINT_MAX = 65535;
 }
 #elif target_os == TargetOS.Linux {
-public type int_fast16_t = long;
-public type int_fast32_t = long;
-public type uint_fast16_t = ulong;
-public type uint_fast32_t = ulong;
+    public type int_fast16_t = long;
+    public type int_fast32_t = long;
+    public type uint_fast16_t = ulong;
+    public type uint_fast32_t = ulong;
     public const long INT_FAST16_MIN = (-9223372036854775807 - 1);
     public const long INT_FAST16_MAX = 9223372036854775807;
     public const ulong UINT_FAST16_MAX = 18446744073709551615;
@@ -104,10 +104,10 @@ public type uint_fast32_t = ulong;
     public const wint_t WINT_MAX = 4294967295;
 }
 #elif target_os == TargetOS.MacOS {
-public type int_fast16_t = short;
-public type int_fast32_t = int;
-public type uint_fast16_t = ushort;
-public type uint_fast32_t = uint;
+    public type int_fast16_t = short;
+    public type int_fast32_t = int;
+    public type uint_fast16_t = ushort;
+    public type uint_fast32_t = uint;
     public const long INT_FAST16_MIN = -32768;
     public const long INT_FAST16_MAX = 32767;
     public const ulong UINT_FAST16_MAX = 65535;

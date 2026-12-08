@@ -29,8 +29,8 @@ extern wctype_t wctype(char* p0);
     extern int iswalnum(wint_t p0);
 }
 #elif target_os == TargetOS.MacOS {
-// Darwin declares the isw* and tow* families as macros over __istype, so the
-    // clang AST has no FunctionDecl.  The C99 functions are still exported by
+    // Darwin declares the isw* and tow* families as macros over __istype, so the
+        // clang AST has no FunctionDecl.  The C99 functions are still exported by
     // libSystem; declare the missing ones explicitly.
     extern int iswalnum(wint_t p0);
 }

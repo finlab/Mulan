@@ -156,6 +156,11 @@ a whole struct/method). A struct whose fields differ is never cut in half; the
 complete struct stays in the arms. Comments immediately above a declaration
 travel with it.
 
+Arm content is re-indented to a four-space base, preserving relative nesting;
+comment lines that were generated at column zero are raised to the arm's base
+indentation. Shared declarations are placed at column zero. Both are
+mechanical steps, so the layout is the same on every regeneration.
+
 After merging, each platform's text is re-evaluated from the merged file and
 compared with the original arm as a multiset (only the order may differ); the
 tool refuses to write a unit that loses or duplicates an element. Running the

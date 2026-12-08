@@ -106,11 +106,33 @@ def _normalized(element: list[str]) -> str:
     return "\n".join(line.strip() for line in element if line.strip())
 
 
-def _dedent(element: list[str]) -> list[str]:
-    first = next((line for line in element if line.strip()), "")
-    if first.startswith("    "):
-        return [line[4:] if line.startswith("    ") else line for line in element]
-    return element
+def _reindent(element: list[str], target: int) -> list[str]:
+    """Shift an element so its first code line starts at `target` spaces.
+
+    Relative nesting is preserved and no non-blank line is left shallower than
+    the target, which also repairs comment lines that were generated at column
+    zero inside an otherwise indented arm.
+    """
+    code_indent = None
+    for line in element:
+        stripped = line.strip()
+        if stripped and not stripped.startswith("//"):
+            code_indent = len(line) - len(line.lstrip())
+            break
+    if code_indent is None:
+        first = next((line for line in element if line.strip()), "")
+        code_indent = len(first) - len(first.lstrip())
+    shift = target - code_indent
+    out: list[str] = []
+    for line in element:
+        if not line.strip():
+            out.append(line)
+            continue
+        indent = len(line) - len(line.lstrip()) + shift
+        if indent < target:
+            indent = target
+        out.append(" " * indent + line.lstrip())
+    return out
 
 
 def merge_arms(header: list[str], order: list[str], bodies: dict[str, list[str]],
@@ -135,7 +157,7 @@ def merge_arms(header: list[str], order: list[str], bodies: dict[str, list[str]]
     used: Counter[str] = Counter()
     for element, key in zip(sequences[order[0]], normalized[order[0]]):
         if used[key] < common_count[key]:
-            out.extend(_dedent(element))
+            out.extend(_reindent(element, 0))
             used[key] += 1
 
     remaining: dict[str, list[list[str]]] = {}
@@ -154,12 +176,12 @@ def merge_arms(header: list[str], order: list[str], bodies: dict[str, list[str]]
             out.append("")
         out.append("#if target_os == TargetOS.%s {" % order[0])
         for element in remaining[order[0]]:
-            out.extend(element)
+            out.extend(_reindent(element, 4))
         out.append("}")
         for name in order[1:]:
             out.append("#elif target_os == TargetOS.%s {" % name)
             for element in remaining[name]:
-                out.extend(element)
+                out.extend(_reindent(element, 4))
             out.append("}")
         if os_error:
             out.append("#else {")
