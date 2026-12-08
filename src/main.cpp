@@ -465,6 +465,18 @@ int build_file(const char* path, const std::string& output, const std::string& c
     std::cerr << "muc: linking failed: " << link_command << '\n';
     return kExitFailure;
   }
+  if (front_end.target.os == muc::Os::MacOS && front_end.build.debug_info &&
+      !uses_msvc_linker(cc)) {
+    // Mach-O keeps DWARF in the object files; dsymutil must run before they are
+    // removed to produce the .dSYM bundle debuggers consume.
+    const std::string dsym = output + ".dSYM";
+    const std::string dsym_command =
+        "dsymutil " + shell_quote(output) + " -o " + shell_quote(dsym);
+    if (run_command(dsym_command) != 0) {
+      std::cerr << "muc: dsymutil failed: " << dsym_command << '\n';
+      return kExitFailure;
+    }
+  }
   std::error_code ignored;
   std::filesystem::remove(object_path, ignored);
 

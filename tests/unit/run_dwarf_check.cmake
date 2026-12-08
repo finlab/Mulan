@@ -8,8 +8,16 @@ if(NOT status EQUAL 0)
   message(FATAL_ERROR "debug build failed (${status}):\n${output}\n${errors}")
 endif()
 
+# Mach-O keeps DWARF in the object files; muc build -g produces a .dSYM bundle.
+if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
+  get_filename_component(DWARF_EXE_NAME "${EXE}" NAME)
+  set(DWARF_INPUT "${EXE}.dSYM/Contents/Resources/DWARF/${DWARF_EXE_NAME}")
+else()
+  set(DWARF_INPUT "${EXE}")
+endif()
+
 execute_process(
-  COMMAND "${DWARFDUMP}" --debug-info --name=muc_dbg_pick --show-children "${EXE}"
+  COMMAND "${DWARFDUMP}" --debug-info --name=muc_dbg_pick --show-children "${DWARF_INPUT}"
   RESULT_VARIABLE status
   OUTPUT_VARIABLE output
   ERROR_VARIABLE errors)
@@ -32,7 +40,7 @@ foreach(pattern IN LISTS REQUIRED)
 endforeach()
 
 execute_process(
-  COMMAND "${DWARFDUMP}" --debug-info "${EXE}"
+  COMMAND "${DWARFDUMP}" --debug-info "${DWARF_INPUT}"
   RESULT_VARIABLE status
   OUTPUT_VARIABLE output
   ERROR_VARIABLE errors)
