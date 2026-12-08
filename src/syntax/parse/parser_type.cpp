@@ -1,0 +1,447 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Zhang Guolong
+
+// owns:      type expressions, constraints, parameters, and statement-boundary lookahead
+// not:       expression and statement parsing
+// pass:      syntax
+// concept:   types
+
+#include "syntax/parse/parser.hpp"
+#include "syntax/parse/parser_detail.hpp"
+
+#include <algorithm>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+#include "base/string_interner.hpp"
+#include "syntax/lex/lexer.hpp"
+
+namespace muc {
+
+using namespace parser_detail;
+
+bool Parser::at_primitive_type() const { return is_primitive_kind(peek().kind); }
+
+ast::ConstraintExpr* Parser::parse_constraint() {
+  ast::ConstraintExpr* left = parse_constraint_term();
+  while (left != nullptr && match(TokenKind::Pipe)) {
+    ast::ConstraintExpr* right = parse_constraint_term();
+    if (right == nullptr) return nullptr;
+    left = program_.make<ast::ConstraintExpr>(
+        finish(left->span), ast::ConstraintExpr::Kind::Or, nullptr, left, right);
+  }
+  return left;
+}
+
+ast::ConstraintExpr* Parser::parse_constraint_term() {
+  NestingGuard guard(*this);
+  if (!guard.ok()) return nullptr;
+  ast::ConstraintExpr* left = nullptr;
+  if (match(TokenKind::LParen)) {
+    left = parse_constraint();
+    if (left == nullptr) return nullptr;
+    if (!expect(TokenKind::RParen, "')'")) return nullptr;
+  } else if (at(TokenKind::Identifier) && peek(1).kind == TokenKind::LParen) {
+    const Token& name = peek();
+    const InternedString predicate = intern(advance());
+    advance();  // '('
+    ast::TypeExpr* argument = parse_type();
+    if (argument == nullptr) return nullptr;
+    if (!expect(TokenKind::RParen, "')'")) return nullptr;
+    left = program_.make<ast::ConstraintExpr>(
+        name.span, ast::ConstraintExpr::Kind::Atom, nullptr, nullptr, nullptr);
+    left->predicate = predicate;
+    left->predicate_arg = argument;
+  } else {
+    ast::TypeExpr* atom = parse_type();
+    if (atom == nullptr) return nullptr;
+    left = program_.make<ast::ConstraintExpr>(
+        atom->span, ast::ConstraintExpr::Kind::Atom, atom, nullptr, nullptr);
+  }
+  while (left != nullptr && match(TokenKind::Ampersand)) {
+    ast::ConstraintExpr* right = parse_constraint_term();
+    if (right == nullptr) return nullptr;
+    left = program_.make<ast::ConstraintExpr>(
+        left->span, ast::ConstraintExpr::Kind::And, nullptr, left, right);
+  }
+  return left;
+}
+
+ast::TypeExpr* Parser::parse_type() {
+  NestingGuard guard(*this);
+  if (!guard.ok()) return nullptr;
+  const Span start = peek().span;
+  bool is_const = false;
+  bool is_weak = false;
+  bool is_dynamic = false;
+  bool is_unsafe = false;
+  bool is_delegate = false;
+  if (at(TokenKind::Identifier) && token_text(peek()) == "delegate" &&
+      peek(1).kind == TokenKind::LParen) {
+    advance();
+    is_delegate = true;
+  }
+  while (true) {
+    if (match(TokenKind::KwConst)) {
+      is_const = true;
+    } else if (match(TokenKind::KwWeak)) {
+      is_weak = true;
+    } else if (match(TokenKind::KwDynamic)) {
+      is_dynamic = true;
+    } else if (match(TokenKind::KwUnsafe)) {
+      is_unsafe = true;
+    } else {
+      break;
+    }
+  }
+
+  ast::TypeExpr* type = parse_type_core();
+  if (type == nullptr) return nullptr;
+  if (is_const) {
+    // A leading `const` qualifies the pointee/element for pointer/array types
+    // (`const T*` / `const T[]`), otherwise the type itself.
+    ast::TypeExpr* target = type;
+    while (true) {
+      if (target->kind == ast::NodeKind::PointerType) {
+        target = static_cast<ast::PointerType*>(target)->element;
+      } else if (target->kind == ast::NodeKind::ArrayType) {
+        target = static_cast<ast::ArrayType*>(target)->element;
+      } else {
+        break;
+      }
+    }
+    if (target != nullptr) target->is_const = true;
+  }
+  type->is_weak = is_weak || type->is_weak;
+  type->is_dynamic = is_dynamic || type->is_dynamic;
+  if (is_unsafe) {
+    if (type->kind != ast::NodeKind::FunctionType) {
+      error(peek(), DiagId::SemaUnsupported,
+            "'unsafe' applies only to function types");
+    } else {
+      static_cast<ast::FunctionType*>(type)->is_unsafe = true;
+    }
+  }
+  if (is_delegate) {
+    if (type->kind != ast::NodeKind::FunctionType) {
+      error(peek(), DiagId::SemaUnsupported,
+            "'delegate' applies only to function types");
+    } else {
+      static_cast<ast::FunctionType*>(type)->is_delegate = true;
+    }
+  }
+
+  std::size_t suffix_depth = 0;
+  // Array suffixes are collected per pointer segment and folded outermost-first, so
+  // `T[2][4]` is two `T[4]` rows and `[]` may only be the first array suffix.
+  std::vector<ast::Node*> pending_lengths;
+  const auto flush_arrays = [&]() {
+    if (pending_lengths.empty()) return;
+    for (std::size_t i = 0; i < pending_lengths.size(); ++i) {
+      if (pending_lengths[i] == nullptr && i != 0) {
+        error(peek(), DiagId::ParseUnexpectedToken,
+              "'[]' must be the first (outermost) array suffix");
+      }
+    }
+    ast::TypeExpr* built = type;
+    for (std::size_t i = pending_lengths.size(); i-- > 0;) {
+      built = program_.make<ast::ArrayType>(finish(start), built, pending_lengths[i]);
+    }
+    type = built;
+    pending_lengths.clear();
+  };
+  while (!at_end()) {
+    if (match(TokenKind::Star)) {
+      if (++suffix_depth > max_nesting_) {
+        error(peek(), DiagId::ParseNestingTooDeep,
+              "nesting exceeds the " + std::to_string(max_nesting_) + "-level limit");
+        return nullptr;
+      }
+      flush_arrays();
+      type = program_.make<ast::PointerType>(finish(start), type);
+      continue;
+    }
+    if (match(TokenKind::LBracket)) {
+      if (++suffix_depth > max_nesting_) {
+        error(peek(), DiagId::ParseNestingTooDeep,
+              "nesting exceeds the " + std::to_string(max_nesting_) + "-level limit");
+        return nullptr;
+      }
+      if (at(TokenKind::RBracket)) {
+        // `T[]`: one-dimensional RC array; only valid as the first array suffix.
+        advance();
+        pending_lengths.push_back(nullptr);
+        continue;
+      }
+      if (at(TokenKind::Comma)) {
+        error(peek(), DiagId::ParseUnexpectedToken,
+              "dynamic arrays are one-dimensional; write 'T[][N]' for rows of static arrays");
+        while (!at_end() && !at(TokenKind::RBracket)) advance();
+        if (!expect(TokenKind::RBracket, "']'")) return type;
+        pending_lengths.push_back(nullptr);
+        continue;
+      }
+      ast::Expr* length = parse_expression();
+      if (length == nullptr) return type;
+      if (at(TokenKind::Comma)) {
+        error(peek(), DiagId::ParseUnexpectedToken,
+              "a static array type takes one length per bracket; write 'T[2][3]'");
+        while (!at_end() && !at(TokenKind::RBracket)) advance();
+      }
+      if (!expect(TokenKind::RBracket, "']'")) return type;
+      pending_lengths.push_back(length);
+      continue;
+    }
+    if (match(TokenKind::KwConst)) {
+      // Trailing const qualifies the pointer/array itself (`T* const`).
+      flush_arrays();
+      type->is_const = true;
+      continue;
+    }
+    break;
+  }
+  flush_arrays();
+  return type;
+}
+
+ast::TypeExpr* Parser::parse_type_core() {
+  const Span start = peek().span;
+  if (match(TokenKind::LParen)) {
+    std::vector<ast::TypeExpr*> params;
+    if (!at(TokenKind::RParen)) {
+      do {
+        ast::TypeExpr* param = parse_type();
+        if (param == nullptr) break;
+        params.push_back(param);
+      } while (match(TokenKind::Comma));
+    }
+    if (!expect(TokenKind::RParen, "')'")) return nullptr;
+    if (!expect(TokenKind::FatArrow, "'=>' in a function type")) return nullptr;
+    ast::TypeExpr* return_type = parse_type();
+    if (return_type == nullptr) return nullptr;
+    const bool is_noexcept = match(TokenKind::KwNoexcept);
+    return program_.make<ast::FunctionType>(finish(start), std::move(params),
+                                            return_type, false, is_noexcept);
+  }
+  if (at_primitive_type() || at(TokenKind::KwSelf)) {
+    const Token& token = peek();
+    const InternedString name = intern(token);
+    advance();
+    return program_.make<ast::NamedType>(token.span, name, true);
+  }
+  if (at(TokenKind::Identifier)) {
+    const Token& token = peek();
+    std::string dotted(token_text(token));
+    InternedString name = intern(token);
+    advance();
+    // Unit-qualified type name (`a.b.T`, S15.3.R03): dots are part of the logical name.
+    while (at(TokenKind::Dot) && peek(1).kind == TokenKind::Identifier) {
+      advance();
+      dotted += ".";
+      dotted += std::string(token_text(peek()));
+      advance();
+    }
+    if (dotted.find('.') != std::string::npos) {
+      name = interner_.intern(dotted);
+    }
+    if (match(TokenKind::Less)) {
+      std::vector<ast::TypeExpr*> args;
+      std::vector<ast::Expr*> value_args;
+      if (!at_greater()) {
+        do {
+          // A value argument starts with an integer literal (S10.3.R10); the declaration
+          // decides per position whether it is a type or a value.
+          if (at(TokenKind::IntegerLiteral) ||
+              (at(TokenKind::Minus) && peek(1).kind == TokenKind::IntegerLiteral)) {
+            // parse_unary stops before binary operators so  terminates the list.
+            ast::Expr* value = parse_unary();
+            if (value == nullptr) break;
+            args.push_back(nullptr);
+            value_args.push_back(value);
+            continue;
+          }
+          ast::TypeExpr* argument = parse_type();
+          if (argument == nullptr) break;
+          args.push_back(argument);
+          value_args.push_back(nullptr);
+        } while (match(TokenKind::Comma));
+      }
+      if (!consume_greater()) {
+        error_expected("'>'");
+        return nullptr;
+      }
+      auto* generic = program_.make<ast::GenericType>(finish(token.span), name,
+                                                      std::move(args));
+      generic->value_args = std::move(value_args);
+      return generic;
+    }
+    return program_.make<ast::NamedType>(token.span, name, false);
+  }
+  error(peek(), DiagId::ParseExpectedToken,
+        "expected a type, found " + std::string(token_kind_name(peek().kind)));
+  return nullptr;
+}
+
+std::vector<ast::Param> Parser::parse_params(bool* variadic) {
+  std::vector<ast::Param> params;
+  if (at(TokenKind::RParen)) return params;
+
+  do {
+    if (at(TokenKind::Ellipsis)) {
+      advance();
+      if (variadic != nullptr) *variadic = true;
+      break;
+    }
+    ast::Param param;
+    param.span = peek().span;
+    if (match(TokenKind::KwRef)) {
+      param.mode = ast::ParamMode::Ref;
+    } else if (match(TokenKind::KwMove)) {
+      param.mode = match(TokenKind::KwRef) ? ast::ParamMode::MoveRef : ast::ParamMode::Move;
+    } else if (at(TokenKind::KwConst) && peek(1).kind == TokenKind::KwRef) {
+      advance();
+      advance();
+      param.mode = ast::ParamMode::ConstRef;
+    } else if (match(TokenKind::KwConst)) {
+      param.mode = ast::ParamMode::Const;
+    }
+
+    param.type = parse_type();
+    if (param.type == nullptr) {
+      // Skip to the end of the parameter list so parsing can continue.
+      while (!at_end() && !at(TokenKind::RParen) && !at(TokenKind::Comma)) advance();
+    } else if (at(TokenKind::Identifier)) {
+      param.name = intern(advance());
+      param.span = finish(param.span);
+      if (match(TokenKind::Equal)) param.default_value = parse_expression();
+    } else {
+      error(peek(), DiagId::ParseExpectedToken,
+            "expected a parameter name, found " + std::string(token_kind_name(peek().kind)));
+      while (!at_end() && !at(TokenKind::RParen) && !at(TokenKind::Comma)) advance();
+    }
+    params.push_back(param);
+  } while (match(TokenKind::Comma));
+
+  return params;
+}
+
+ast::BlockStmt* Parser::parse_block() {
+  const Span start = peek().span;
+  if (!expect(TokenKind::LBrace, "'{'")) return nullptr;
+
+  auto* block = program_.make<ast::BlockStmt>(start);
+  while (!at(TokenKind::RBrace) && !at_end()) {
+    const std::size_t before = pos_;
+    ast::Stmt* statement = parse_statement();
+    if (statement != nullptr) block->stmts.push_back(statement);
+    if (pos_ == before) advance();
+  }
+  if (!expect(TokenKind::RBrace, "'}'")) {
+    block->span = finish(start);
+    return block;
+  }
+  block->span = finish(start);
+  return block;
+}
+
+bool Parser::generic_decl_ahead(std::size_t less_pos) const {
+  // `G<...> name` at statement start, where G may be a generic type from another unit.
+  int depth = 0;
+  std::size_t i = less_pos;
+  while (true) {
+    const TokenKind kind = peek(i).kind;
+    if (kind == TokenKind::EndOfFile) return false;
+    if (kind == TokenKind::Less) {
+      ++depth;
+    } else if (kind == TokenKind::Greater) {
+      --depth;
+      if (depth == 0) {
+        ++i;
+        break;
+      }
+    } else if (kind == TokenKind::ShiftRight) {
+      depth -= 2;
+      if (depth <= 0) {
+        ++i;
+        break;
+      }
+    }
+    ++i;
+  }
+  if (peek(i).kind != TokenKind::Identifier) return false;
+  const TokenKind after = peek(i + 1).kind;
+  return after == TokenKind::Equal || after == TokenKind::Semicolon ||
+         after == TokenKind::Comma || after == TokenKind::LBracket ||
+         after == TokenKind::Star;
+}
+
+bool Parser::at_decl_statement() const {
+  const TokenKind kind = peek().kind;
+  if (kind == TokenKind::KwConst || kind == TokenKind::KwAuto ||
+      kind == TokenKind::KwDynamic) {
+    return true;
+  }
+  if (is_primitive_kind(kind) || kind == TokenKind::KwSelf) return true;
+  if (kind != TokenKind::Identifier) return false;
+  if (token_text(peek()) == "delegate" && peek(1).kind == TokenKind::LParen) {
+    return true;
+  }
+  // In a dotted name the token after the last component distinguishes a qualified
+  // declaration from a member call, even when the first component is a known type.
+  if (peek(1).kind == TokenKind::Dot) {
+    std::size_t look = 1;
+    while (peek(look).kind == TokenKind::Dot && peek(look + 1).kind == TokenKind::Identifier) {
+      look += 2;
+    }
+    if (peek(look).kind == TokenKind::Less) return generic_decl_ahead(look);
+    if (declared_types_.contains(std::string(token_text(peek(look - 1))))) {
+      // `obj.Item[i] = value` can still be a field access when Item is also a type.
+      // Walk complete type suffixes, then look for the declaration's variable name.
+      while (true) {
+        if (peek(look).kind == TokenKind::Star || peek(look).kind == TokenKind::KwConst) {
+          ++look;
+        } else if (peek(look).kind == TokenKind::LBracket) {
+          std::size_t depth = 1;
+          while (depth != 0) {
+            const TokenKind next = peek(++look).kind;
+            if (next == TokenKind::EndOfFile || next == TokenKind::Semicolon) return false;
+            if (next == TokenKind::LBracket) ++depth;
+            if (next == TokenKind::RBracket) --depth;
+          }
+          ++look;
+        } else {
+          break;
+        }
+      }
+    }
+    return peek(look).kind == TokenKind::Identifier;
+  }
+  if (peek(1).kind == TokenKind::LParen || generic_type_access_ahead(1)) return false;
+  // A known user type or a generic type parameter starts a declaration, including
+  // pointer/array declarators (`P* q`, `T[] a`).
+  const std::string type_name(token_text(peek()));
+  if (declared_types_.contains(type_name) || scoped_type_params_.contains(type_name)) {
+    return true;
+  }
+  // Builtin value/error type names are not in `declared_types_` but still start a
+  // declaration with pointer/array declarators (`String[] parts`).
+  if (type_name == "String" || type_name == "Error" || type_name == "Exception" ||
+      type_name == "IndexError" || type_name == "NullReferenceError" ||
+      type_name == "TypeCastError" || type_name == "WeakExpiredError" ||
+      type_name == "BorrowConflictError" || type_name == "InvalidOperationError" ||
+      type_name == "ArithmeticError" || type_name == "OutOfMemoryError" ||
+      type_name == "ThreadStartError") {
+    return true;
+  }
+  // Generic type names (local or imported) start a declaration: `G<int> value = ...`.
+  if (peek(1).kind == TokenKind::Less && generic_decl_ahead(1)) return true;
+  return peek(1).kind == TokenKind::Identifier;
+}
+}  // namespace muc

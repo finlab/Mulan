@@ -5379,3 +5379,15 @@ Split the HIR builder into per-concept translation units. No behavior change.
   `-mbig-obj` workaround for COFF section limits is no longer needed.
 - Verified with a clean rebuild (zero warnings) and the full suite: 323/323
   CTest.
+
+#### build 749 — 2026-12-08
+
+Split the parser into per-grammar-area translation units. No behavior change.
+
+- `src/syntax/parse/parser.cpp` (3.9k lines) is replaced by `parser.cpp`
+  (cursor and entry points), `parser_fstring`, `parser_lookahead`,
+  `parser_decl`, `parser_decl_aggregate`, `parser_decl_enum`, `parser_type`,
+  `parser_stmt`, `parser_match`, and `parser_expr`. Shared token helpers live
+  in `parser_detail.hpp`.
+- Every parser `.cpp` is under 1000 lines (largest: 707).
+- Verified with 323/323 CTest.

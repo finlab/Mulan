@@ -1,0 +1,729 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Zhang Guolong
+
+// owns:      top-level item dispatch, function declarations, type aliases, and extend blocks
+// not:       aggregate type declarations
+// pass:      syntax
+// concept:   declarations
+
+#include "syntax/parse/parser.hpp"
+#include "syntax/parse/parser_detail.hpp"
+
+#include <algorithm>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+#include "base/string_interner.hpp"
+#include "syntax/lex/lexer.hpp"
+
+namespace muc {
+
+using namespace parser_detail;
+
+void Parser::parse_top_item() {
+  ast::Visibility visibility = ast::Visibility::None;
+  switch (peek().kind) {
+    case TokenKind::KwPublic: visibility = ast::Visibility::Public; advance(); break;
+    case TokenKind::KwPrivate: visibility = ast::Visibility::Private; advance(); break;
+    case TokenKind::KwInternal: visibility = ast::Visibility::Internal; advance(); break;
+    default: break;
+  }
+  // Contextual `builtin` marks a toolchain-provided function declaration (S18.5.R10).
+  const bool is_builtin = match(TokenKind::KwBuiltin);
+  // Contextual `type` introduces a unit-level type alias (S10.3.R06).
+  if (type_alias_ahead()) {
+    parse_type_alias(visibility);
+    return;
+  }
+  // Contextual `sealed` / `open` before `interface` (S09.3.R01.2); `open` is the default.
+  if (at(TokenKind::Identifier) && peek(1).kind == TokenKind::KwInterface) {
+    const std::string_view modifier = token_text(peek());
+    if (modifier == "sealed" || modifier == "open") {
+      const bool is_sealed = modifier == "sealed";
+      advance();
+      parse_interface_decl(visibility, is_sealed);
+      return;
+    }
+  }
+  if (at(TokenKind::KwUnit) || at(TokenKind::KwUse)) {
+    const bool is_use = at(TokenKind::KwUse);
+    advance();
+    if (is_use) match(TokenKind::Dot);  // `use .relative;`
+    std::string name;
+    // `unit;` / `public unit;` omit the name (it defaults to the file stem, S15.3.R01.3).
+    if (is_use || !at(TokenKind::Semicolon)) {
+      if (!at(TokenKind::Identifier)) {
+        error(peek(), DiagId::ParseExpectedToken,
+              is_use ? "expected a unit name after 'use'"
+                     : "expected a unit name or ';' after 'unit'");
+        skip_top_item();
+        return;
+      }
+      name = std::string(token_text(peek()));
+      advance();
+      while (match(TokenKind::Dot)) {
+        if (!at(TokenKind::Identifier)) {
+          error(peek(), DiagId::ParseExpectedToken,
+                "expected a unit name segment after '.'");
+          skip_top_item();
+          return;
+        }
+        name += ".";
+        name += std::string(token_text(peek()));
+        advance();
+      }
+    }
+    if (is_use) {
+      program_.uses.push_back(std::move(name));
+      // `use a.b, c.d, ...;` — a comma list with an accepted trailing comma (S15.3.R02.1).
+      while (match(TokenKind::Comma)) {
+        if (at(TokenKind::Semicolon)) break;
+        match(TokenKind::Dot);  // `use .relative;`-style relative entry
+        if (!at(TokenKind::Identifier)) {
+          error(peek(), DiagId::ParseExpectedToken,
+                "expected a unit name after ','");
+          skip_top_item();
+          return;
+        }
+        std::string next(token_text(peek()));
+        advance();
+        while (match(TokenKind::Dot)) {
+          if (!at(TokenKind::Identifier)) {
+            error(peek(), DiagId::ParseExpectedToken,
+                  "expected a unit name segment after '.'");
+            skip_top_item();
+            return;
+          }
+          next += ".";
+          next += std::string(token_text(peek()));
+          advance();
+        }
+        program_.uses.push_back(std::move(next));
+      }
+      if (!expect(TokenKind::Semicolon, "';'")) {
+        skip_top_item();
+      }
+      return;
+    }
+    if (!expect(TokenKind::Semicolon, "';'")) {
+      skip_top_item();
+      return;
+    }
+    program_.unit_name = std::move(name);
+    if (visibility == ast::Visibility::Public) {
+      program_.unit_visibility = ast::Visibility::Public;
+    } else if (visibility == ast::Visibility::Private) {
+      program_.unit_visibility = ast::Visibility::Private;
+    }
+    return;
+  }
+
+  const Token unsafe_token = peek();
+  const bool is_unsafe = match(TokenKind::KwUnsafe);
+  if (at(TokenKind::KwConst) && peek(1).kind != TokenKind::KwRef) {
+    // Distinguish a unit-level const declaration from a function whose return type is
+    // const-qualified (`const int X = 5;` vs `const S* f() { ... }`).
+    const std::size_t saved = pos_;
+    ast::TypeExpr* probe = parse_type();
+    if (probe != nullptr && at(TokenKind::Identifier)) {
+      const std::size_t after_name = pos_ + 1;
+      const TokenKind after_kind =
+          after_name < tokens_.tokens.size() ? tokens_.tokens[after_name].kind
+                                             : TokenKind::EndOfFile;
+      if (after_kind != TokenKind::LParen && after_kind != TokenKind::Less) {
+        pos_ = saved;
+        match(TokenKind::KwConst);  // manifest constants are immutable already
+        ast::TypeExpr* type = parse_type();
+        if (type == nullptr) {
+          skip_top_item();
+          return;
+        }
+        if (!at(TokenKind::Identifier)) {
+          error(peek(), DiagId::ParseExpectedToken, "expected a constant name");
+          skip_top_item();
+          return;
+        }
+        const Token& name_token = peek();
+        const InternedString name = intern(advance());
+        if (!match(TokenKind::Equal)) {
+          error(peek(), DiagId::ParseExpectedToken,
+                "a unit-level const requires an initializer");
+          skip_top_item();
+          return;
+        }
+        ast::Expr* init = parse_expression();
+        if (!expect(TokenKind::Semicolon, "';'")) {
+          skip_top_item();
+          return;
+        }
+        if (init == nullptr) return;
+        program_.global_consts.push_back(program_.make<ast::GlobalConstDecl>(
+            finish(name_token.span), visibility, name, type, init));
+        if (const auto constant = eval_int_constant(*init); constant.has_value()) {
+          manifest_values_[std::string(interner_.view(name))] = *constant;
+        }
+        return;
+      }
+    }
+    // A function declaration with a const-qualified return type.
+    pos_ = saved;
+    pending_greater_ = 0;
+  }
+
+  if (match(TokenKind::KwExtend)) {
+    ast::TypeExpr* target = parse_type();
+    if (target == nullptr) {
+      skip_top_item();
+      return;
+    }
+    if (at(TokenKind::LBrace)) {
+      std::vector<ast::FuncDecl*> methods = parse_extend_methods();
+      program_.extends.push_back(program_.make<ast::ExtendDecl>(
+          finish(peek().span), target, std::vector<ast::TypeExpr*>{},
+          std::move(methods)));
+      return;
+    }
+    if (!(at(TokenKind::Identifier) && token_text(peek()) == "with")) {
+      error(peek(), DiagId::ParseExpectedToken,
+            "expected '{' (extension methods) or 'with' after the extended type");
+      skip_top_item();
+      return;
+    }
+    advance();
+    std::vector<ast::TypeExpr*> interfaces;
+    do {
+      ast::TypeExpr* interface = parse_type();
+      if (interface == nullptr) {
+        skip_top_item();
+        return;
+      }
+      interfaces.push_back(interface);
+    } while (match(TokenKind::Comma));
+    if (!expect(TokenKind::Semicolon, "';'")) {
+      skip_top_item();
+      return;
+    }
+    program_.extends.push_back(
+        program_.make<ast::ExtendDecl>(finish(peek().span), target, std::move(interfaces)));
+    return;
+  }
+
+  bool is_nocopy = false;
+  bool is_nomove = false;
+  while (at(TokenKind::Identifier) &&
+         (token_text(peek()) == "nocopy" || token_text(peek()) == "nomove")) {
+    if (token_text(peek()) == "nocopy") {
+      if (is_nocopy) error(peek(), DiagId::SemaDuplicateName, "duplicate 'nocopy' modifier");
+      is_nocopy = true;
+    } else {
+      if (is_nomove) error(peek(), DiagId::SemaDuplicateName, "duplicate 'nomove' modifier");
+      is_nomove = true;
+    }
+    advance();
+  }
+
+  ast::LayoutSpec layout;
+  while (at(TokenKind::KwPacked) ||
+         (at(TokenKind::Identifier) && token_text(peek()) == "align" &&
+          peek(1).kind == TokenKind::LParen)) {
+    if (match(TokenKind::KwPacked)) {
+      if (layout.packed) {
+        error(peek(), DiagId::SemaDuplicateName, "duplicate 'packed' layout modifier");
+      }
+      layout.packed = true;
+    } else {
+      advance();  // 'align'
+      advance();  // '('
+      const Token* value_token = nullptr;
+      std::optional<std::uint32_t> align_value;
+      if (at(TokenKind::IntegerLiteral)) {
+        value_token = &peek();
+        align_value = static_cast<std::uint32_t>(value_token->int_value);
+        advance();
+      } else if (at(TokenKind::Identifier)) {
+        value_token = &peek();
+        const auto found =
+            manifest_values_.find(std::string(token_text(*value_token)));
+        if (found != manifest_values_.end()) {
+          align_value = static_cast<std::uint32_t>(found->second);
+        }
+        advance();
+      } else {
+        error(peek(), DiagId::ParseExpectedToken,
+              "'align' requires a positive integer constant");
+        skip_top_item();
+        return;
+      }
+      if (!align_value.has_value()) {
+        error(*value_token, DiagId::ParseExpectedToken,
+              "'align' requires a positive integer constant");
+        skip_top_item();
+        return;
+      }
+      if (layout.align != 0) {
+        error(*value_token, DiagId::SemaDuplicateName,
+              "duplicate 'align(N)' layout modifier");
+      }
+      layout.align = *align_value;
+      if (!expect(TokenKind::RParen, "')'")) {
+        skip_top_item();
+        return;
+      }
+    }
+  }
+
+  if (at(TokenKind::KwStruct)) {
+    auto* declaration = parse_struct_decl(visibility, layout);
+    if (declaration != nullptr) {
+      declaration->is_nocopy = is_nocopy;
+      declaration->is_nomove = is_nomove;
+    }
+    return;
+  }
+  if (at(TokenKind::KwClass)) {
+    if (layout.packed || layout.align != 0) {
+      error(peek(), DiagId::SemaUnsupported,
+            "layout modifiers are not allowed on classes");
+    }
+    if (is_nocopy || is_nomove) {
+      error(peek(), DiagId::SemaUnsupported,
+            "nocopy/nomove modifiers are not allowed on classes");
+    }
+    parse_struct_decl(visibility, ast::LayoutSpec{}, true);
+    return;
+  }
+  if (at(TokenKind::KwEnum)) {
+    if (layout.packed || layout.align != 0) {
+      error(peek(), DiagId::SemaUnsupported,
+            "layout modifiers are not allowed on enums");
+    }
+    parse_enum_decl(visibility);
+    return;
+  }
+  if (at(TokenKind::KwUnion)) {
+    parse_union_decl(visibility, layout);
+    return;
+  }
+  if (at(TokenKind::KwVariant)) {
+    parse_variant_decl(visibility, layout);
+    return;
+  }
+  if (at(TokenKind::KwInterface)) {
+    if (layout.packed || layout.align != 0) {
+      error(peek(), DiagId::SemaUnsupported,
+            "layout modifiers are not allowed on interfaces");
+    }
+    parse_interface_decl(visibility);
+    return;
+  }
+  if (layout.packed || layout.align != 0) {
+    error(peek(), DiagId::SemaUnsupported,
+          "layout modifiers apply only to struct or union declarations");
+    skip_top_item();
+    return;
+  }
+
+  if (match(TokenKind::KwExport)) {
+    const std::size_t saved = pos_;
+    ast::TypeExpr* type = parse_type();
+    if (type != nullptr && at(TokenKind::Identifier)) {
+      const Token& name_token = peek();
+      const InternedString name = intern(advance());
+      ast::Expr* initializer = nullptr;
+      if (match(TokenKind::Equal)) {
+        initializer = parse_expression();
+      }
+      if (match(TokenKind::Semicolon)) {
+        auto* declaration = program_.make<ast::ExportVarDecl>(
+            finish(name_token.span), visibility, name, type);
+        declaration->initializer = initializer;
+        program_.export_vars.push_back(declaration);
+        return;
+      }
+    }
+    pos_ = saved;
+    pending_greater_ = 0;
+    if (is_unsafe) check_unsafe_fn_safety_doc(unsafe_token);
+    parse_function(visibility, is_unsafe, false, true);
+    return;
+  }
+  if (match(TokenKind::KwExtern)) {
+    const std::size_t saved = pos_;
+    ast::TypeExpr* type = parse_type();
+    if (type != nullptr && at(TokenKind::Identifier)) {
+      const Token& name_token = peek();
+      const InternedString name = intern(advance());
+      if (match(TokenKind::Semicolon)) {
+        auto* declaration = program_.make<ast::ExternVarDecl>(
+            finish(name_token.span), visibility, name, type);
+        program_.extern_vars.push_back(declaration);
+        return;
+      }
+    }
+    pos_ = saved;
+    pending_greater_ = 0;
+    if (is_unsafe) check_unsafe_fn_safety_doc(unsafe_token);
+    parse_function(visibility, is_unsafe, true);
+    return;
+  }
+  if (!at(TokenKind::KwRef) &&
+      !(at(TokenKind::KwConst) && peek(1).kind == TokenKind::KwRef)) {
+    const std::size_t saved = pos_;
+    ast::TypeExpr* type = parse_type();
+    if (type != nullptr && at(TokenKind::Identifier)) {
+      const Token& name_token = peek();
+      const InternedString name = intern(advance());
+      if (match(TokenKind::Semicolon)) {
+        if (!is_unsafe) {
+          error(name_token, DiagId::SemaUnsupported,
+                "unit-level variables must be declared unsafe");
+        }
+        program_.global_vars.push_back(program_.make<ast::GlobalVarDecl>(
+            finish(name_token.span), visibility, name, type, is_unsafe));
+        return;
+      }
+      if (match(TokenKind::Equal)) {
+        error(name_token, DiagId::SemaUnsupported,
+              "an unsafe unit variable is zero-initialized and cannot have an initializer");
+        (void)parse_expression();
+        (void)expect(TokenKind::Semicolon, "';'");
+        return;
+      }
+    }
+    pos_ = saved;
+    pending_greater_ = 0;
+  }
+  if (at_function_start()) {
+    if (is_unsafe) check_unsafe_fn_safety_doc(unsafe_token);
+    parse_function(visibility, is_unsafe, false, false, is_builtin);
+    return;
+  }
+
+  error(peek(), DiagId::ParseUnexpectedToken,
+        "expected a function declaration, found " + std::string(token_kind_name(peek().kind)) +
+            " (only functions are parsed at this stage)");
+  skip_top_item();
+}
+
+void Parser::parse_function(ast::Visibility visibility, bool is_unsafe,
+                            bool is_extern, bool is_export, bool is_builtin) {
+  const Span start = peek().span;
+
+  bool returns_ref = false;
+  bool returns_const_ref = false;
+  if (match(TokenKind::KwRef)) {
+    returns_ref = true;
+  } else if (at(TokenKind::KwConst) && peek(1).kind == TokenKind::KwRef) {
+    advance();
+    advance();
+    returns_ref = true;
+    returns_const_ref = true;
+  }
+
+  ast::TypeExpr* return_type = parse_type();
+  if (return_type == nullptr) {
+    skip_top_item();
+    return;
+  }
+  if (!at(TokenKind::Identifier)) {
+    error(peek(), DiagId::ParseExpectedToken,
+          "expected a function name, found " + std::string(token_kind_name(peek().kind)));
+    skip_top_item();
+    return;
+  }
+  const InternedString name = intern(advance());
+
+  std::vector<InternedString> type_params;
+  std::vector<ast::ConstraintExpr*> type_constraints;
+  std::vector<bool> value_params;
+  if (match(TokenKind::Less)) {
+    do {
+      if (!at(TokenKind::Identifier)) {
+        error(peek(), DiagId::ParseExpectedToken, "expected a type parameter name");
+        break;
+      }
+      type_params.push_back(intern(advance()));
+      bool is_value_param = false;
+      if (match(TokenKind::Colon)) {
+        // `<N: isize>` declares a compile-time value parameter (S10.3.R10).
+        if (at(TokenKind::KwIsize) &&
+            (peek(1).kind == TokenKind::Comma || peek(1).kind == TokenKind::Greater)) {
+          advance();
+          is_value_param = true;
+          type_constraints.push_back(nullptr);
+        } else {
+          type_constraints.push_back(parse_constraint());
+        }
+      } else {
+        type_constraints.push_back(nullptr);
+      }
+      value_params.push_back(is_value_param);
+    } while (match(TokenKind::Comma));
+    if (!consume_greater()) {
+      error_expected("'>'");
+      skip_top_item();
+      return;
+    }
+  }
+
+  ScopedTypeParams type_param_scope(*this, type_params, interner_);
+
+  if (!expect(TokenKind::LParen, "'('")) {
+    skip_top_item();
+    return;
+  }
+  bool is_variadic = false;
+  std::vector<ast::Param> params = parse_params(&is_variadic);
+  if (!expect(TokenKind::RParen, "')'")) {
+    skip_top_item();
+    return;
+  }
+  const bool is_noexcept = match(TokenKind::KwNoexcept);
+
+  ast::BlockStmt* body = nullptr;
+  if (match(TokenKind::Semicolon)) {
+    body = nullptr;
+  } else if (is_extern) {
+    error(peek(), DiagId::SemaUnsupported,
+          "an extern declaration cannot have a body");
+    skip_top_item();
+    return;
+  } else if (at(TokenKind::LBrace)) {
+    body = parse_block();
+  } else {
+    error_expected("'{' or ';'");
+    skip_top_item();
+    return;
+  }
+
+  auto* function = program_.make<ast::FuncDecl>(finish(start), visibility, is_unsafe, returns_ref,
+                                                return_type, name, std::move(params), body);
+  function->is_extern = is_extern;
+  function->is_export = is_export;
+  function->is_builtin = is_builtin;
+  if (is_builtin && body != nullptr) {
+    error(peek(), DiagId::SemaUnsupported,
+          "a builtin declaration cannot have a body");
+    function->body = nullptr;
+  }
+  function->returns_const_ref = returns_const_ref;
+  function->is_noexcept = is_noexcept;
+  function->is_variadic = is_variadic;
+  if (is_variadic && !is_extern) {
+    error(peek(), DiagId::SemaUnsupported,
+          "variadic parameters are only allowed on extern functions");
+  }
+  function->type_params = std::move(type_params);
+  function->type_constraints = std::move(type_constraints);
+  function->value_params = std::move(value_params);
+  program_.functions.push_back(function);
+}
+
+bool Parser::type_alias_ahead() const {
+  if (!at(TokenKind::Identifier) || token_text(peek()) != "type") return false;
+  if (peek(1).kind != TokenKind::Identifier) return false;
+  std::size_t i = 2;
+  if (peek(i).kind == TokenKind::Less) {
+    int depth = 0;
+    bool done = false;
+    while (!done) {
+      const TokenKind kind = peek(i).kind;
+      if (kind == TokenKind::EndOfFile) return false;
+      if (kind == TokenKind::Less) {
+        ++depth;
+      } else if (kind == TokenKind::Greater) {
+        --depth;
+        if (depth == 0) done = true;
+      } else if (kind == TokenKind::ShiftRight) {
+        depth -= 2;
+        if (depth <= 0) done = true;
+      }
+      ++i;
+    }
+  }
+  return peek(i).kind == TokenKind::Equal;
+}
+
+ast::TypeAliasDecl* Parser::parse_type_alias(ast::Visibility visibility) {
+  const Span start = peek().span;
+  advance();  // 'type'
+  const InternedString name = intern(advance());
+  std::vector<InternedString> type_params;
+  std::vector<ast::ConstraintExpr*> type_constraints;
+  std::vector<bool> value_params;
+  if (match(TokenKind::Less)) {
+    do {
+      if (!at(TokenKind::Identifier)) {
+        error(peek(), DiagId::ParseExpectedToken, "expected a type parameter name");
+        break;
+      }
+      type_params.push_back(intern(advance()));
+      bool is_value_param = false;
+      if (match(TokenKind::Colon)) {
+        // `<N: isize>` declares a compile-time value parameter (S10.3.R10).
+        if (at(TokenKind::KwIsize) &&
+            (peek(1).kind == TokenKind::Comma || peek(1).kind == TokenKind::Greater)) {
+          advance();
+          is_value_param = true;
+          type_constraints.push_back(nullptr);
+        } else {
+          type_constraints.push_back(parse_constraint());
+        }
+      } else {
+        type_constraints.push_back(nullptr);
+      }
+      value_params.push_back(is_value_param);
+    } while (match(TokenKind::Comma));
+    if (!expect(TokenKind::Greater, "'>'")) {
+      skip_top_item();
+      return nullptr;
+    }
+  }
+  if (!expect(TokenKind::Equal, "'=' in a type alias")) {
+    skip_top_item();
+    return nullptr;
+  }
+  ast::TypeExpr* target = parse_type();
+  if (target == nullptr) {
+    skip_top_item();
+    return nullptr;
+  }
+  if (!expect(TokenKind::Semicolon, "';'")) {
+    skip_top_item();
+    return nullptr;
+  }
+  auto* declaration = program_.make<ast::TypeAliasDecl>(
+      finish(start), visibility, name, target);
+  declaration->type_params = std::move(type_params);
+  declaration->type_constraints = std::move(type_constraints);
+  declaration->value_params = std::move(value_params);
+  program_.type_aliases.push_back(declaration);
+  declared_types_.insert(std::string(interner_.view(name)));
+  return declaration;
+}
+
+std::vector<ast::FuncDecl*> Parser::parse_extend_methods() {
+  std::vector<ast::FuncDecl*> methods;
+  if (!expect(TokenKind::LBrace, "'{'")) return methods;
+  while (!at(TokenKind::RBrace) && !at_end()) {
+    if (at(TokenKind::KwStatic)) {
+      error(peek(), DiagId::SemaUnsupported,
+            "an extension cannot declare a static method");
+      skip_statement();
+      continue;
+    }
+    const Span member_start = peek().span;
+    bool returns_ref = false;
+    bool returns_const_ref = false;
+    if (match(TokenKind::KwRef)) {
+      returns_ref = true;
+    } else if (at(TokenKind::KwConst) && peek(1).kind == TokenKind::KwRef) {
+      advance();  // 'const'
+      advance();  // 'ref'
+      returns_ref = true;
+      returns_const_ref = true;
+    }
+    ast::TypeExpr* type = parse_type();
+    if (type == nullptr) {
+      skip_statement();
+      continue;
+    }
+    if (at(TokenKind::Identifier) && token_text(peek()) == "operator") {
+      error(peek(), DiagId::SemaUnsupported,
+            "operators cannot be declared in an extension");
+      skip_statement();
+      continue;
+    }
+    if (!at(TokenKind::Identifier)) {
+      error(peek(), DiagId::ParseExpectedToken, "expected an extension method name");
+      skip_statement();
+      continue;
+    }
+    if (peek(1).kind != TokenKind::LParen && peek(1).kind != TokenKind::Less) {
+      error(peek(), DiagId::ParseExpectedToken,
+            "expected '(' or '<' after the method name");
+      skip_statement();
+      continue;
+    }
+    const InternedString method_name = intern(advance());
+    std::vector<InternedString> method_type_params;
+    std::vector<ast::ConstraintExpr*> method_type_constraints;
+    std::vector<bool> method_value_params;
+    if (match(TokenKind::Less)) {
+      do {
+        if (!at(TokenKind::Identifier)) {
+          error(peek(), DiagId::ParseExpectedToken,
+                "expected a method type parameter name");
+          break;
+        }
+        method_type_params.push_back(intern(advance()));
+        bool is_value_param = false;
+        if (match(TokenKind::Colon)) {
+          if (at(TokenKind::KwIsize) &&
+              (peek(1).kind == TokenKind::Comma ||
+               peek(1).kind == TokenKind::Greater)) {
+            advance();
+            is_value_param = true;
+            method_type_constraints.push_back(nullptr);
+          } else {
+            method_type_constraints.push_back(parse_constraint());
+          }
+        } else {
+          method_type_constraints.push_back(nullptr);
+        }
+        method_value_params.push_back(is_value_param);
+      } while (match(TokenKind::Comma));
+      if (!consume_greater()) {
+        error_expected("'>'");
+        skip_statement();
+        continue;
+      }
+    }
+    ScopedTypeParams method_type_params_scope(*this, method_type_params, interner_);
+    advance();  // '('
+    std::vector<ast::Param> params = parse_params();
+    if (!expect(TokenKind::RParen, "')'")) {
+      skip_statement();
+      continue;
+    }
+    const bool is_const_method = match(TokenKind::KwConst);
+    const bool method_noexcept = match(TokenKind::KwNoexcept);
+    const bool is_move_method = match(TokenKind::KwMove);
+    if (is_move_method && is_const_method) {
+      error(peek(), DiagId::SemaUnsupported,
+            "a method cannot be both const and move");
+    }
+    if (!at(TokenKind::LBrace)) {
+      error_expected("'{' for an extension method body");
+      skip_statement();
+      continue;
+    }
+    ast::BlockStmt* body = parse_block();
+    if (body == nullptr) continue;
+    ast::FuncDecl* method = program_.make<ast::FuncDecl>(
+        finish(member_start), ast::Visibility::None, false, false, type, method_name,
+        std::move(params), body);
+    method->type_params = std::move(method_type_params);
+    method->type_constraints = std::move(method_type_constraints);
+    method->value_params = std::move(method_value_params);
+    method->is_const_method = is_const_method;
+    method->is_move_method = is_move_method;
+    method->returns_ref = returns_ref;
+    method->returns_const_ref = returns_const_ref;
+    method->is_noexcept = method_noexcept;
+    methods.push_back(method);
+  }
+  if (!expect(TokenKind::RBrace, "'}'")) {
+    skip_top_item();
+  }
+  match(TokenKind::Semicolon);
+  return methods;
+}
+}  // namespace muc

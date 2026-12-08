@@ -1,0 +1,234 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Zhang Guolong
+
+// owns:      variant, union, and enum declarations
+// not:       struct/class and interface declarations
+// pass:      syntax
+// concept:   enum/union declarations
+
+#include "syntax/parse/parser.hpp"
+#include "syntax/parse/parser_detail.hpp"
+
+#include <algorithm>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+#include "base/string_interner.hpp"
+#include "syntax/lex/lexer.hpp"
+
+namespace muc {
+
+using namespace parser_detail;
+
+ast::VariantDecl* Parser::parse_variant_decl(ast::Visibility visibility,
+                                             ast::LayoutSpec layout) {
+  const Span start = peek().span;
+  advance();  // 'variant'
+  if (layout.packed || layout.align != 0) {
+    error(peek(), DiagId::SemaUnsupported,
+          "layout modifiers are not allowed on variants");
+  }
+  if (!at(TokenKind::Identifier)) {
+    error(peek(), DiagId::ParseExpectedToken, "expected a variant name");
+    skip_top_item();
+    return nullptr;
+  }
+  const InternedString name = intern(advance());
+  std::vector<InternedString> type_params;
+  std::vector<ast::ConstraintExpr*> type_constraints;
+  if (match(TokenKind::Less)) {
+    do {
+      if (!at(TokenKind::Identifier)) {
+        error(peek(), DiagId::ParseExpectedToken, "expected a type parameter name");
+        break;
+      }
+      type_params.push_back(intern(advance()));
+      if (match(TokenKind::Colon)) {
+        type_constraints.push_back(parse_constraint());
+      } else {
+        type_constraints.push_back(nullptr);
+      }
+    } while (match(TokenKind::Comma));
+    if (!consume_greater()) {
+      error_expected("'>'");
+      skip_top_item();
+      return nullptr;
+    }
+  }
+  if (!expect(TokenKind::LBrace, "'{'")) {
+    skip_top_item();
+    return nullptr;
+  }
+
+  std::vector<ast::VariantAltDecl> alternatives;
+  while (!at(TokenKind::RBrace) && !at_end()) {
+    if (!at(TokenKind::Identifier)) {
+      error(peek(), DiagId::ParseExpectedToken, "expected an alternative name");
+      skip_statement();
+      continue;
+    }
+    ast::VariantAltDecl alternative;
+    alternative.span = peek().span;
+    alternative.name = intern(advance());
+    if (!at(TokenKind::Semicolon)) {
+      do {
+        ast::TypeExpr* type = parse_type();
+        if (type == nullptr) break;
+        alternative.payload.push_back(type);
+      } while (match(TokenKind::Comma));
+    }
+    if (!expect(TokenKind::Semicolon, "';'")) skip_statement();
+    alternatives.push_back(alternative);
+  }
+  if (!expect(TokenKind::RBrace, "'}'")) {
+    skip_top_item();
+    return nullptr;
+  }
+  match(TokenKind::Semicolon);
+  if (alternatives.size() < 2) {
+    error(peek(), DiagId::SemaTypeMismatch, "a variant needs at least two alternatives");
+  }
+
+  auto* declaration = program_.make<ast::VariantDecl>(finish(start), visibility, name,
+                                                     std::move(alternatives));
+  declaration->type_params = std::move(type_params);
+  declaration->type_constraints = std::move(type_constraints);
+  program_.variants.push_back(declaration);
+  declared_types_.insert(std::string(interner_.view(name)));
+  return declaration;
+}
+
+ast::UnionDecl* Parser::parse_union_decl(ast::Visibility visibility,
+                                         ast::LayoutSpec layout) {
+  const Span start = peek().span;
+  advance();  // 'union'
+
+  if (!at(TokenKind::Identifier)) {
+    error(peek(), DiagId::ParseExpectedToken, "expected a union name");
+    skip_top_item();
+    return nullptr;
+  }
+  const InternedString name = intern(advance());
+  if (!expect(TokenKind::LBrace, "'{'")) {
+    skip_top_item();
+    return nullptr;
+  }
+
+  std::vector<ast::FieldDecl> fields;
+  bool section_private = false;
+  while (!at(TokenKind::RBrace) && !at_end()) {
+    if ((at(TokenKind::KwPublic) || at(TokenKind::KwPrivate)) &&
+        peek(1).kind == TokenKind::Colon) {
+      section_private = at(TokenKind::KwPrivate);
+      advance();
+      advance();
+      continue;
+    }
+    const Token member_start = peek();
+    ast::TypeExpr* type = parse_type();
+    if (type == nullptr) {
+      skip_statement();
+      continue;
+    }
+    if (!at(TokenKind::Identifier)) {
+      error(peek(), DiagId::ParseExpectedToken, "expected a union member name");
+      skip_statement();
+      continue;
+    }
+    if (peek(1).kind == TokenKind::LParen) {
+      error(member_start, DiagId::SemaUnsupported, "unions cannot declare methods");
+      skip_statement();
+      continue;
+    }
+    do {
+      const Token& field_name = advance();
+      ast::FieldDecl field;
+      field.span = field_name.span;
+      field.type = type;
+      field.name = intern(field_name);
+      field.is_private = section_private;
+      fields.push_back(field);
+    } while (match(TokenKind::Comma));
+    if (!expect(TokenKind::Semicolon, "';'")) skip_statement();
+  }
+  if (!expect(TokenKind::RBrace, "'}'")) {
+    skip_top_item();
+    return nullptr;
+  }
+  match(TokenKind::Semicolon);
+
+  auto* declaration = program_.make<ast::UnionDecl>(finish(start), visibility, name,
+                                                    std::move(fields), layout);
+  program_.unions.push_back(declaration);
+  declared_types_.insert(std::string(interner_.view(name)));
+  return declaration;
+}
+
+ast::EnumDecl* Parser::parse_enum_decl(ast::Visibility visibility) {
+  const Span start = peek().span;
+  advance();  // 'enum'
+
+  if (!at(TokenKind::Identifier)) {
+    error(peek(), DiagId::ParseExpectedToken, "expected an enum name");
+    skip_top_item();
+    return nullptr;
+  }
+  const InternedString name = intern(advance());
+  if (!expect(TokenKind::LBrace, "'{'")) {
+    skip_top_item();
+    return nullptr;
+  }
+
+  std::vector<ast::EnumVariantDecl> variants;
+  while (!at(TokenKind::RBrace) && !at_end()) {
+    if (!at(TokenKind::Identifier)) {
+      error(peek(), DiagId::ParseExpectedToken, "expected an enum variant name");
+      skip_statement();
+      continue;
+    }
+    const Token& variant_token = advance();
+    ast::EnumVariantDecl variant;
+    variant.span = variant_token.span;
+    variant.name = intern(variant_token);
+    if (match(TokenKind::Equal)) {
+      bool negative = false;
+      if (at(TokenKind::Minus)) {
+        negative = true;
+        advance();
+      } else {
+        match(TokenKind::Plus);
+      }
+      if (!at(TokenKind::IntegerLiteral)) {
+        error(peek(), DiagId::ParseExpectedToken,
+              "enum value must be an integer literal");
+        skip_statement();
+        continue;
+      }
+      const Token& value = advance();
+      variant.has_value = true;
+      variant.value = negative ? -static_cast<std::int64_t>(value.int_value)
+                               : static_cast<std::int64_t>(value.int_value);
+    }
+    variants.push_back(variant);
+    if (!match(TokenKind::Comma)) break;
+  }
+  if (!expect(TokenKind::RBrace, "'}'")) {
+    skip_top_item();
+    return nullptr;
+  }
+  match(TokenKind::Semicolon);
+
+  auto* declaration = program_.make<ast::EnumDecl>(finish(start), visibility, name,
+                                                  std::move(variants));
+  program_.enums.push_back(declaration);
+  declared_types_.insert(std::string(interner_.view(name)));
+  return declaration;
+}
+}  // namespace muc

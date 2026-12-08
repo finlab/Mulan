@@ -72,6 +72,15 @@ add_library(muc_core STATIC
   src/syntax/lex/token.cpp
   src/syntax/lex/lexer.cpp
   src/syntax/parse/parser.cpp
+  src/syntax/parse/parser_fstring.cpp
+  src/syntax/parse/parser_lookahead.cpp
+  src/syntax/parse/parser_decl.cpp
+  src/syntax/parse/parser_decl_aggregate.cpp
+  src/syntax/parse/parser_decl_enum.cpp
+  src/syntax/parse/parser_type.cpp
+  src/syntax/parse/parser_stmt.cpp
+  src/syntax/parse/parser_match.cpp
+  src/syntax/parse/parser_expr.cpp
   src/load/unit_loader.cpp
   src/types/type_table.cpp
   src/hir/hir.cpp
