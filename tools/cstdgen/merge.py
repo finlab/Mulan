@@ -44,12 +44,15 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--windows", default=str(HERE / "out" / "windows" / "cstd"))
     parser.add_argument("--linux", default=str(HERE / "out" / "linux" / "cstd"))
+    parser.add_argument("--macos", default=str(HERE / "out" / "macos" / "cstd"))
     parser.add_argument("--out", default=str(HERE / "out" / "merged" / "cstd"))
     parser.add_argument("--os-error", default="macOS arm not generated yet")
     args = parser.parse_args()
 
     windows = Path(args.windows)
     linux = Path(args.linux)
+    macos = Path(args.macos)
+    has_macos = (macos / "defs.mu").exists()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
 
@@ -57,12 +60,17 @@ def main() -> int:
         linux_path = linux / path.name
         if not linux_path.exists():
             raise SystemExit("missing Linux unit: " + str(linux_path))
+        macos_path = macos / path.name
+        if has_macos and not macos_path.exists():
+            raise SystemExit("missing macOS unit: " + str(macos_path))
         if path.name == "defs.mu":
             header, win_body = split_full(path)
             _, linux_body = split_full(linux_path)
+            macos_body = split_full(macos_path)[1] if has_macos else []
         else:
             header, win_body = split_arm(path, "Windows")
             _, linux_body = split_arm(linux_path, "Linux")
+            macos_body = split_arm(macos_path, "MacOS")[1] if has_macos else []
         merged = list(header)
         merged.append("#if target_os == TargetOS.Windows {")
         merged.extend(win_body)
@@ -70,6 +78,10 @@ def main() -> int:
         merged.append("#elif target_os == TargetOS.Linux {")
         merged.extend(linux_body)
         merged.append("}")
+        if has_macos:
+            merged.append("#elif target_os == TargetOS.MacOS {")
+            merged.extend(macos_body)
+            merged.append("}")
         merged.append("#else {")
         merged.append('    #error "cstd.%s: %s"' % (path.stem, args.os_error))
         merged.append("}")

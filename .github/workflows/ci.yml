@@ -1,0 +1,101 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  windows-ucrt64:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-llvm
+            mingw-w64-ucrt-x86_64-python
+      - name: Configure
+        run: >
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
+          -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++
+          -DLLVM_DIR=C:/msys64/ucrt64/lib/cmake/llvm
+      - name: Build
+        run: cmake --build build
+      - name: CTest
+        run: ctest --test-dir build --output-on-failure
+      - name: Regression
+        run: python tests/regression/run.py --muc build/muc.exe
+
+  linux-x64:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y llvm-18-dev cmake ninja-build python3
+      - name: Configure
+        run: >
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
+          -DLLVM_DIR=/usr/lib/llvm-18/lib/cmake/llvm
+      - name: Build
+        run: cmake --build build
+      - name: CTest
+        run: ctest --test-dir build --output-on-failure
+      - name: Regression
+        run: python3 tests/regression/run.py --muc build/muc
+
+  linux-arm64:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y llvm-18-dev cmake ninja-build python3
+      - name: Configure
+        run: >
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
+          -DLLVM_DIR=/usr/lib/llvm-18/lib/cmake/llvm
+      - name: Build
+        run: cmake --build build
+      - name: CTest
+        run: ctest --test-dir build --output-on-failure
+      - name: Regression
+        run: python3 tests/regression/run.py --muc build/muc
+
+  macos-arm64:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain
+        run: brew install llvm cmake ninja
+      - name: Configure
+        run: |
+          LLVM_PREFIX="$(brew --prefix llvm)"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+            -DLLVM_DIR="$LLVM_PREFIX/lib/cmake/llvm"
+      - name: Build
+        run: cmake --build build
+      - name: Generate macOS cstd
+        run: |
+          python3 tools/cstdgen/gen_macos.py --cc clang
+          python3 tools/cstdgen/merge_into_libs.py
+      - name: CTest
+        run: ctest --test-dir build --output-on-failure
+      - name: Regression
+        run: python3 tests/regression/run.py --muc build/muc
+      - name: Upload generated macOS cstd
+        uses: actions/upload-artifact@v4
+        with:
+          name: cstd-macos
+          path: tools/cstdgen/out/macos/

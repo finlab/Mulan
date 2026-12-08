@@ -5332,3 +5332,18 @@ Generate cstd.defs and stdint typedefs from a target probe.
   probe is the macOS/ARM64 generation path for CI.
 - Windows: 323/323 CTest, 725/725 regression. Linux: 324/324 CTest,
   725/725 regression.
+
+
+#### build 746 — 2026-12-08
+
+Add macOS cstd generation and the CI matrix.
+
+- `extract_clang.py` parses clang AST JSON (Apple clang has no `-aux-info`);
+  on Linux its extraction matches gcc for every function unit.
+- `gen_macos.py` probes the target ABI and generates the macOS units;
+  `merge_into_libs.py` installs the generated arm into `libs/cstd` for CI
+  testing. Darwin stdio/errno glue is added under `manual/`.
+- CI matrix: Windows UCRT64, Linux x64, Linux ARM64, macOS ARM64. The macOS job
+  generates cstd, runs CTest/regression, and uploads the `cstd-macos` artifact.
+- The committed `libs/cstd` macOS arm remains an explicit `#error` until the
+  generated artifact is reviewed and committed.

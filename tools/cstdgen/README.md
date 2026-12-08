@@ -21,10 +21,10 @@ the surface can be re-derived and diffed instead of being maintained by hand.
   glibc's 64-bit `int_fast16/32_t` are handled with platform-aware constant
   types.
 - **Merged and installed**: `libs/cstd` now contains the Windows + Linux `#if`
-  tree. Windows passes CTest 323/323 and regression 725/725. macOS/libSystem is
-  **not generated yet** (needs a Mac or CI runner); its arm is an explicit
-  `#error`, so a macOS build fails loudly instead of using another platform's
-  declarations.
+  tree. Windows passes CTest 323/323 and regression 725/725. macOS/libSystem
+  generation is implemented (`gen_macos.py` uses clang AST JSON + the target
+  probe), but the committed arm is still an explicit `#error` until the macOS
+  CI job runs and its artifact is committed.
 - **Linux validation**: declarations are generated from glibc; the native
   `smoke/linux_smoke.mu` and the full CTest/regression suites pass with a Linux
   compiler built against LLVM 21 (324/324 CTest, 725/725 regression).
@@ -89,7 +89,10 @@ extract_gcc.py         gcc -aux-info → JSON → .mu
 gen_consts.py          probe compile/run → constants fragment
 gen_windows.py         run every Windows unit
 gen_linux.py           run every Linux/glibc unit (run inside WSL/Linux)
+gen_macos.py           run every macOS/libSystem unit (Apple clang)
+extract_clang.py       clang AST JSON → JSON → .mu (macOS)
 merge.py               combine per-platform arms into out/merged
+merge_into_libs.py     install a generated macOS arm into libs/cstd (CI)
 manual/<unit>.<os>.mu  hand-written platform glue (accessors, stdin/errno)
 generated/             generated constants/types fragments
 out/windows/           staged Windows units
@@ -124,14 +127,19 @@ python3 tools/cstdgen/gen_linux.py --gcc gcc
 # Linux native smoke (with a Linux muc built from this tree)
 muc build tools/cstdgen/smoke/linux_smoke.mu -o /tmp/linux_smoke --run
 
+# macOS (Apple clang): generate and install the arm for CI/local testing
+python3 tools/cstdgen/gen_macos.py --cc clang
+python3 tools/cstdgen/merge_into_libs.py
+
 # merge Windows + Linux into out/merged
 python tools/cstdgen/merge.py
 ```
 
 ## Next steps
 
-1. Generate macOS/libSystem units on a Mac or CI runner, then re-run `merge.py`.
-2. Re-run the native Linux link/run smoke once the live source builds with the
-   required LLVM version (the declarations already pass syntax/type checking).
-3. Add a CI drift check: regenerate each platform and `git diff --exit-code`.
-4. CI: regenerate per platform and `git diff --exit-code` (drift check).
+1. Run the macOS CI job, review the `cstd-macos` artifact, and commit the
+   generated arms into `libs/cstd`.
+2. Add the CI drift check (regenerate each platform + `git diff --exit-code`)
+   once all three platform arms are committed.
+3. Windows x64 float-aggregate classification (MSVC XMM rules) remains a
+   separate task.
