@@ -29,6 +29,10 @@ jobs:
           -DLLVM_DIR=C:/msys64/ucrt64/lib/cmake/llvm
       - name: Build
         run: cmake --build build
+      - name: Check cstd drift
+        run: |
+          python tools/cstdgen/gen_windows.py --gcc gcc
+          python tools/cstdgen/check_drift.py --platform windows
       - name: CTest
         run: ctest --test-dir build --output-on-failure
       - name: Regression
@@ -48,6 +52,10 @@ jobs:
           -DLLVM_DIR=/usr/lib/llvm-18/lib/cmake/llvm
       - name: Build
         run: cmake --build build
+      - name: Check cstd drift
+        run: |
+          python3 tools/cstdgen/gen_linux.py --gcc gcc
+          python3 tools/cstdgen/check_drift.py --platform linux
       - name: CTest
         run: ctest --test-dir build --output-on-failure
       - name: Regression
@@ -67,6 +75,10 @@ jobs:
           -DLLVM_DIR=/usr/lib/llvm-18/lib/cmake/llvm
       - name: Build
         run: cmake --build build
+      - name: Check cstd drift
+        run: |
+          python3 tools/cstdgen/gen_linux.py --gcc gcc
+          python3 tools/cstdgen/check_drift.py --platform linux
       - name: CTest
         run: ctest --test-dir build --output-on-failure
       - name: Regression
@@ -91,6 +103,8 @@ jobs:
         run: |
           python3 tools/cstdgen/gen_macos.py --cc clang
           python3 tools/cstdgen/merge_into_libs.py
+      - name: Check cstd drift
+        run: git diff --exit-code -- libs/cstd
       - name: CTest
         run: ctest --test-dir build --output-on-failure
       - name: Regression

@@ -97,6 +97,7 @@ gen_macos.py           run every macOS/libSystem unit (Apple clang)
 extract_clang.py       clang AST JSON → JSON → .mu (macOS)
 merge.py               deduplicate + combine per-platform arms into out/merged
 merge_into_libs.py     install a generated macOS arm into libs/cstd (CI)
+check_drift.py         compare a fresh platform arm with the committed units
 manual/<unit>.<os>.mu  hand-written platform glue (accessors, stdin/errno)
 generated/             generated constants/types fragments
 out/windows/           staged Windows units
@@ -168,7 +169,9 @@ merge again on an already deduplicated unit is a no-op.
 
 ## Next steps
 
-1. Add the CI drift check (regenerate each platform + `git diff --exit-code`)
-   now that all three platform arms are committed.
-2. Windows x64 float-aggregate classification (MSVC XMM rules) remains a
+1. Windows x64 float-aggregate classification (MSVC XMM rules) remains a
    separate task.
+
+CI regenerates each platform's arm and compares it with the committed units
+(Windows/Linux run `check_drift.py`; macOS installs the fresh arm and checks
+`git diff --exit-code -- libs/cstd`), so header drift fails the build.
