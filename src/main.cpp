@@ -457,6 +457,9 @@ int build_file(const char* path, const std::string& output, const std::string& c
 
   std::string link_command =
       shell_quote(cc) + " " + shell_quote(object_path) + " -o " + shell_quote(output);
+  // Mach-O linkers keep DWARF only when the driver is asked for debug info; the
+  // flag is harmless for ELF/COFF and cl rejects it, so skip cl.
+  if (front_end.build.debug_info && !uses_msvc_linker(cc)) link_command += " -g";
   if (front_end.target.os == muc::Os::Linux) link_command += " -lm";
   if (run_command(link_command) != 0) {
     std::cerr << "muc: linking failed: " << link_command << '\n';
