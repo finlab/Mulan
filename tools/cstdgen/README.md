@@ -21,7 +21,7 @@ the surface can be re-derived and diffed instead of being maintained by hand.
   glibc's 64-bit `int_fast16/32_t` are handled with platform-aware constant
   types.
 - **Merged and installed**: `libs/cstd` now contains the Windows + Linux `#if`
-  tree. On Windows the full suite passes (CTest 318/318, regression 715/715).
+  tree. On Windows the full suite passes (CTest 323/323, regression 723/723).
   macOS/libSystem is **not generated yet** (needs a Mac or CI runner); its arm
   is an explicit `#error`, so a macOS build fails loudly instead of using
   another platform's declarations.
@@ -39,13 +39,11 @@ the surface can be re-derived and diffed instead of being maintained by hand.
 These are compiler defects, not cstd defects; the smoke tests work around them
 until the compiler fixes land:
 
-1. Direct comparison of a cross-unit `public const` against a literal
-   (`if EOF != -1`) miscompiles. Copy the constant into a local first.
-2. Signature closure is not implemented yet: naming a type that is only visible
+1. Signature closure is not implemented yet: naming a type that is only visible
    through a signature (for example `intmax_t` from `cstd.inttypes`) now reports
    `E_SEMA_UNKNOWN_TYPE` with an "add use ..." hint instead of crashing the MIR
    verifier. Add `use cstd.stdint;` (the owning unit) explicitly.
-3. `struct lconv` field offsets match UCRT, but the C struct is larger (152
+2. `struct lconv` field offsets match UCRT, but the C struct is larger (152
    bytes vs the 88-byte C99 field set); treat it as pointer-only for now.
 
 ## Why a manifest instead of "import every declaration"
