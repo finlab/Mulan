@@ -186,11 +186,11 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
                     place->local.value() < function_->locals.size() &&
                     (function_->locals[place->local.value()].is_temp ||
                      function_->locals[place->local.value()].block_scoped) &&
-                    (types_.is_class(value.type) ||
-                     types_.is_interface_value(value.type) ||
-                     types_.is_delegate(value.type) ||
-                     types_.is_dynamic_array(value.type) ||
-                     types_.is_variant(value.type))) {
+                    (types_.is_variant(value.type) ||
+                     managed_value(value.type))) {
+                  // A returned managed temporary transfers into a snapshot: the
+                  // statement-end release below would otherwise free it before the
+                  // return retain.
                   temp_place = *place;
                   transfer_temp = true;
                 }

@@ -89,7 +89,14 @@ bool MirLowering::emit_struct_drop(LocalId local, Span span) {
             mir::Projection::Kind::Field, MirLocalId{},
             static_cast<std::uint32_t>(i)});
         if (types_.is_struct(field_type)) {
-          if (this->contains_user_destructor(field_type)) self(self, field_place, field_type);
+          if (this->contains_user_destructor(field_type)) {
+            self(self, field_place, field_type);
+          } else if (release_needed(field_type)) {
+            // A managed struct field without its own destructor is released as a value.
+            emit(mir::Stmt{span,
+                           mir::ReleaseStmt{mir::Operand{field_type, field_place}}});
+            emit(mir::Stmt{span, mir::ClearStmt{field_place, field_type}});
+          }
         } else if (release_needed(field_type)) {
           emit(mir::Stmt{span,
                          mir::ReleaseStmt{mir::Operand{field_type, field_place}}});
@@ -130,7 +137,15 @@ void MirLowering::emit_raw_drop(const mir::Place& place, TypeId type, Span span)
       field_place.projections.push_back(mir::Projection{
           mir::Projection::Kind::Field, MirLocalId{}, static_cast<std::uint32_t>(i)});
       if (types_.is_struct(field_type)) {
-        if (contains_user_destructor(field_type)) emit_raw_drop(field_place, field_type, span);
+        if (contains_user_destructor(field_type)) {
+          emit_raw_drop(field_place, field_type, span);
+        } else if (release_needed(field_type)) {
+          // A managed struct field without its own destructor is released as a value.
+          block(current_block_).stmts.push_back(
+              mir::Stmt{span, mir::ReleaseStmt{mir::Operand{field_type, field_place}}});
+          block(current_block_).stmts.push_back(
+              mir::Stmt{span, mir::ClearStmt{field_place, field_type}});
+        }
       } else if (release_needed(field_type)) {
         block(current_block_).stmts.push_back(
             mir::Stmt{span, mir::ReleaseStmt{mir::Operand{field_type, field_place}}});

@@ -348,11 +348,9 @@ mir::Operand MirLowering::lower_expr_call(const hir::HirExpr& expr,
   const MirLocalId destination = new_temp(expr.type);
   call.has_destination = true;
   call.destination = mir::Place{destination, {}};
-  if (types_.is_class(expr.type) || types_.is_variant(expr.type) ||
-      types_.is_delegate(expr.type) ||
-      (types_.kind(expr.type) == TypeKind::Array &&
-       types_.needs_lifecycle(expr.type))) {
-    // A returned handle used as a temporary is released at statement end.
+  if (managed_value(expr.type)) {
+    // A returned managed value used as a temporary is released at statement end; without
+    // this the per-iteration value of a call inside a loop is only released at return.
     function_->locals[destination.value()].block_scoped = true;
     statement_temps_.push_back(destination);
   }

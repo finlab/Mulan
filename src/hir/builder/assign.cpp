@@ -292,6 +292,18 @@ HirStmtId HirBuilder::build_assignment(const ast::AssignStmt& assign) {
         return call_stmt;
       }
     }
+    if (moving && value_from_place &&
+        (types_.is_struct(target_type) || types_.is_variant(target_type) ||
+         types_.is_union(target_type))) {
+      // A field-derived aggregate has no assignment hook: `dest = move src` transfers the
+      // managed value in place. Mark the read as an explicit move so MIR stores the bits
+      // without a retain and zeroes the source (S07.4.R02.1); a plain store would retain
+      // the value and leak the reference when the source is a hook parameter or a shell.
+      if (auto* read = std::get_if<hir::HirPlaceRead>(&unit_.expr(value).data)) {
+        const hir::HirPlace moved_place = read->place;
+        unit_.expr(value).data = hir::HirMove{moved_place};
+      }
+    }
     return unit_.add_stmt(assign.span, hir::HirAssign{*place, value});
   }
 

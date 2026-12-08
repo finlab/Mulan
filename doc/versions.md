@@ -5490,3 +5490,25 @@ Report mem-intrinsic safety violations as user diagnostics.
   user messages.
 - Unit tests cover the user-failure flag, span, and message. Full CTest
   323/323, regression 727/727.
+
+#### build 757 — 2026-12-09
+
+Release managed struct values at statement end and on nested drops.
+
+- Call results of managed types now include managed structs (`String` and other RC
+  structs) as statement temporaries: `take(owned())` inside a loop releases each
+  iteration's value at the end of its statement instead of only at function return.
+- A returned managed temporary transfers into a snapshot before the statement-end
+  release, so `return String.__format_integer(...)` keeps the value alive across the
+  return retain (f-string fixtures regressed without this).
+- Dropping a manual-lifecycle struct now releases managed struct fields that have no
+  user destructor of their own (released as a value), in both the scope drop and the
+  constructor-unwind drop.
+- `dest = move src` on a field-derived aggregate (struct/variant/union without an
+  assignment hook) lowers as a transfer: the bits move, the source is zeroed, and no
+  retain is inserted (S07.4.R02.1). A move hook that transfers a managed struct field
+  no longer leaks one reference per call, where the callee's by-value shell is never
+  dropped.
+- Regression `rc_managed_struct_fields` covers the statement temporary, the nested
+  field drop, and the move-hook transfer; the live counter must return to zero and
+  the case fails on the previous build. Full CTest 323/323, regression 728/728.
