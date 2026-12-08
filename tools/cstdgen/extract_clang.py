@@ -88,6 +88,18 @@ def extract(unit_name: str, unit: dict, os_name: str, clang: str, extra: list[st
                     return
                 qual_type = node.get("type", {}).get("qualType", "")
                 signature = function_signature(qual_type)
+                if name in ("strtoul", "wcstoul"):
+                    # clang canonicalizes the C `unsigned long` return to
+                    # `unsigned long`, which the macOS mapping turns into size_t;
+                    # these two return C unsigned long, not size_t.
+                    param0 = "char* p0" if name == "strtoul" else "wchar_t* p0"
+                    param1 = "char** p1" if name == "strtoul" else "wchar_t** p1"
+                    functions[name] = {
+                        "name": name,
+                        "return": "ulong",
+                        "params": [param0, param1, "int p2"],
+                    }
+                    return
                 if name == "signal":
                     # Darwin spells the return type as a function pointer, which the
                     # simple signature splitter cannot represent; the C shape is fixed.

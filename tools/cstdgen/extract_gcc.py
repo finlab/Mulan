@@ -186,6 +186,14 @@ def map_type(text: str, os_name: str) -> str:
     lowered = text.strip()
     if lowered in UNSUPPORTED or "long double" in lowered or "_Complex" in lowered:
         raise UnsupportedType(lowered)
+    # macOS clang canonicalizes size_t to unsigned long in qualType; keep the
+    # C stdlib size_t spelling so the prelude's `usize` sizes stay compatible.
+    if os_name == "macos" and lowered in (
+        "unsigned long",
+        "unsigned long int",
+        "long unsigned int",
+    ):
+        return "size_t"
     if lowered in PRIMITIVES:
         return PRIMITIVES[lowered]
     if lowered in LONG_TYPES:
