@@ -1,0 +1,288 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Zhang Guolong
+
+// owns:      the MIR verifier implementation class (declarations)
+// not:       the verify_mir entry point (mir_verify.cpp) or method bodies (mir_verify_*.cpp)
+// pass:      mir
+// concept:   MIR verification internals
+
+#pragma once
+
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <set>
+#include <string>
+#include <tuple>
+#include <type_traits>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+#include "mir/mir.hpp"
+#include "mir/mir_verify.hpp"
+#include "types/type_table.hpp"
+
+namespace muc {
+namespace mir_verify_detail {
+
+class Verifier {
+ public:
+  Verifier(const mir::MirUnit& unit, const TypeTable& types,
+           const std::unordered_set<std::uint32_t>* dtor_types, MirVerifyOptions options);
+  std::optional<std::string> run();
+ private:
+  bool fail(std::string message);
+  [[nodiscard]] std::optional<TypeId> local_type(const mir::MirFunction& function,
+                                                 MirLocalId id) const;
+  // Whether destroying a value of `type` must run user destructors somewhere inside it
+  // (static arrays and variant payloads included). The type table cannot see user
+  // destructors, so the lowering supplies the set of types that declare one.
+  [[nodiscard]] bool contains_user_destructor(TypeId type) const;
+  [[nodiscard]] bool release_needed(TypeId type) const;
+  [[nodiscard]] std::optional<TypeId> place_type(const mir::MirFunction& function,
+                                                 const mir::Place& place, const char* where);
+  bool check_operand(const mir::MirFunction& function, const mir::Operand& operand,
+                     const char* where, bool allow_void = false);
+  bool rvalue_type(const mir::MirFunction& function, const mir::Rvalue& rvalue, TypeId* out,
+                   const char* where);
+  void verify_function(const mir::MirFunction& function, std::size_t index);
+  // A runtime check that must execute before a guarded access in the same basic block.
+  struct CheckKey {
+    enum class Kind : std::uint8_t { Bounds, Null };
+    Kind kind = Kind::Bounds;
+    std::uint32_t root = 0;
+    std::string path;
+    std::uint32_t index = 0;
+    bool operator<(const CheckKey& other) const {
+      return std::tie(kind, root, path, index) <
+             std::tie(other.kind, other.root, other.path, other.index);
+    }
+    bool operator==(const CheckKey& other) const {
+      return std::tie(kind, root, path, index) ==
+             std::tie(other.kind, other.root, other.path, other.index);
+    }
+  };
+  struct PointerOrigin {
+    std::uint32_t root = 0;
+    std::uint64_t offset = 0;
+    std::uint64_t capacity = 0;
+    bool offset_known = false;
+    bool capacity_known = false;
+    bool operator==(const PointerOrigin&) const = default;
+  };
+  struct CheckState {
+    std::set<CheckKey> available;
+    // Dynamic-length temp -> the array place it was read from.
+    std::map<std::uint32_t, std::pair<std::uint32_t, std::string>> dynamic_lengths;
+    // Integer locals assigned from a constant in this block (literal indices are in-range by
+    // construction when the array length is static).
+    std::map<std::uint32_t, std::uint64_t> constants;
+    // Pointer-typed locals whose address origin is known (address-of/copy/cast chains).
+    std::map<std::uint32_t, PointerOrigin> origins;
+    // Pointer-typed locals that are definitely null (null literal or cast of one).
+    std::set<std::uint32_t> null_pointers;
+  };
+  static void append_projection_key(std::string& path, const mir::Projection& projection);
+  [[nodiscard]] static std::string place_path(const mir::Place& place);
+  [[nodiscard]] static std::optional<MirLocalId> simple_place_local(
+      const mir::Operand& operand);
+  // Best-effort projection type; a nullopt here means the type pass reports the error.
+  [[nodiscard]] std::optional<TypeId> lenient_place_type(const mir::MirFunction& function,
+                                                         const mir::Place& place) const;
+  // Requires a prior check for every indexed projection and every class-handle dereference
+  // in `place`. Unchecked statements (unsafe blocks/functions) are exempt. A static-array
+  // index that is a non-negative constant below the length is safe by construction.
+  bool require_place_checks(const mir::MirFunction& function, const mir::Place& place,
+                            bool unsafe, const CheckState& state);
+  template <class Fn>
+  static void for_each_rvalue_place(const mir::Rvalue& rvalue, Fn&& fn) {
+    const auto operand = [&](const mir::Operand& value) {
+      if (const auto* place = std::get_if<mir::Place>(&value.value)) fn(*place);
+    };
+    std::visit(
+        [&](const auto& data) {
+          using T = std::decay_t<decltype(data)>;
+          if constexpr (std::is_same_v<T, mir::Operand>) {
+            operand(data);
+          } else if constexpr (std::is_same_v<T, mir::UnaryRvalue>) {
+            operand(data.operand);
+          } else if constexpr (std::is_same_v<T, mir::BinaryRvalue>) {
+            operand(data.lhs);
+            operand(data.rhs);
+          } else if constexpr (std::is_same_v<T, mir::CastRvalue>) {
+            operand(data.operand);
+          } else if constexpr (std::is_same_v<T, mir::AddressRvalue>) {
+            fn(data.place);
+          }
+        },
+        rvalue);
+  }
+  template <class Fn>
+  static void for_each_stmt_place(const mir::Stmt& statement, Fn&& fn) {
+    const auto operand = [&](const mir::Operand& value) {
+      if (const auto* place = std::get_if<mir::Place>(&value.value)) fn(*place);
+    };
+    std::visit(
+        [&](const auto& data) {
+          using T = std::decay_t<decltype(data)>;
+          if constexpr (std::is_same_v<T, mir::AssignStmt>) {
+            fn(data.place);
+            for_each_rvalue_place(data.rvalue, fn);
+          } else if constexpr (std::is_same_v<T, mir::ClearStmt>) {
+            fn(data.place);
+          } else if constexpr (std::is_same_v<T, mir::CallStmt>) {
+            for (const mir::Operand& arg : data.args) operand(arg);
+            if (data.has_destination) fn(data.destination);
+          } else if constexpr (std::is_same_v<T, mir::CheckBoundsStmt>) {
+            operand(data.index);
+            if (data.has_dynamic_length) operand(data.length_operand);
+          } else if constexpr (std::is_same_v<T, mir::CheckNullStmt>) {
+            operand(data.pointer);
+          } else if constexpr (std::is_same_v<T, mir::CheckArithmeticStmt>) {
+            operand(data.lhs);
+            operand(data.rhs);
+          } else if constexpr (std::is_same_v<T, mir::CheckFloatToIntStmt>) {
+            operand(data.value);
+          } else if constexpr (std::is_same_v<T, mir::WeakUpgradeStmt>) {
+            operand(data.weak);
+          } else if constexpr (std::is_same_v<T, mir::BorrowAcquireStmt> ||
+                               std::is_same_v<T, mir::BorrowReleaseStmt> ||
+                               std::is_same_v<T, mir::BorrowCheckStmt>) {
+            operand(data.value);
+          } else if constexpr (std::is_same_v<T, mir::TagCheckStmt>) {
+            operand(data.value);
+          } else if constexpr (std::is_same_v<T, mir::FreeObjectStmt>) {
+            operand(data.value);
+          } else if constexpr (std::is_same_v<T, mir::MakeDynamicStmt>) {
+            operand(data.value);
+          } else if constexpr (std::is_same_v<T, mir::DynamicCallStmt>) {
+            for (const mir::Operand& arg : data.args) operand(arg);
+          } else if constexpr (std::is_same_v<T, mir::ExternStoreStmt>) {
+            operand(data.value);
+          } else if constexpr (std::is_same_v<T, mir::DelegateIsNullStmt>) {
+            operand(data.value);
+          } else if constexpr (std::is_same_v<T, mir::DelegateEqualsStmt>) {
+            operand(data.left);
+            operand(data.right);
+          } else if constexpr (std::is_same_v<T, mir::DynamicLengthStmt>) {
+            operand(data.value);
+          } else if constexpr (std::is_same_v<T, mir::NewArrayStmt>) {
+            operand(data.length);
+          } else if constexpr (std::is_same_v<T, mir::ArrayElementAddressStmt>) {
+            operand(data.array);
+            operand(data.index);
+          } else if constexpr (std::is_same_v<T, mir::MakeCapturingDelegateStmt>) {
+            for (const mir::Operand& capture : data.captures) operand(capture);
+          } else if constexpr (std::is_same_v<T, mir::MakeDelegateStmt>) {
+            operand(data.value);
+          } else if constexpr (std::is_same_v<T, mir::IndirectCallStmt>) {
+            operand(data.callee);
+            for (const mir::Operand& arg : data.args) operand(arg);
+          } else if constexpr (std::is_same_v<T, mir::RetainStmt> ||
+                               std::is_same_v<T, mir::ReleaseStmt>) {
+            operand(data.value);
+          } else if constexpr (std::is_same_v<T, mir::ThrowStmt>) {
+            if (!data.rethrow) operand(data.value);
+          }
+        },
+        statement.data);
+  }
+  void kill_check_keys(std::uint32_t root, CheckState& state);
+  void kill_invalidated(const mir::Stmt& statement, CheckState& state);
+  using KeySet = std::set<CheckKey>;
+  using EdgeKey = std::pair<std::size_t, std::size_t>;
+  static std::optional<CheckKey> bounds_key(const mir::CheckBoundsStmt& check);
+  static std::optional<CheckKey> null_key(const mir::CheckNullStmt& check);
+  template <class Fn>
+  static void for_each_fail_block(const mir::Stmt& statement, Fn&& fn) {
+    std::visit(
+        [&](const auto& data) {
+          using T = std::decay_t<decltype(data)>;
+          if constexpr (std::is_same_v<T, mir::CheckBoundsStmt> ||
+                        std::is_same_v<T, mir::CheckNullStmt> ||
+                        std::is_same_v<T, mir::CheckArithmeticStmt> ||
+                        std::is_same_v<T, mir::CheckFloatToIntStmt> ||
+                        std::is_same_v<T, mir::TagCheckStmt> ||
+                        std::is_same_v<T, mir::BorrowCheckStmt> ||
+                        std::is_same_v<T, mir::DynamicCastStmt>) {
+            fn(data.fail);
+          } else if constexpr (std::is_same_v<T, mir::WeakUpgradeStmt>) {
+            if (data.throwing) fn(data.fail);
+          } else if constexpr (std::is_same_v<T, mir::NewArrayStmt>) {
+            fn(data.arithmetic_fail);
+            fn(data.oom_fail);
+          }
+        },
+        statement.data);
+  }
+  // A direct integer assignment, a cast of one, or a bare copy of a known-constant local.
+  static void apply_constant_assignment(const mir::Stmt& statement, CheckState& state);
+  [[nodiscard]] std::uint64_t type_bytes(TypeId type) const;
+  // The address origin of `&place`: the root local, the byte offset, and how many bytes from
+  // that address remain inside the addressed place. Dynamic indices and pointer dereferences
+  // make the origin unknown (nullopt); they are not needed for the ref/mem checks today.
+  [[nodiscard]] std::optional<PointerOrigin> pointer_origin_for_place(
+      const mir::MirFunction& function, const mir::Place& place,
+      const CheckState& state) const;
+  void apply_pointer_origin(const mir::MirFunction& function, const mir::Stmt& statement,
+                            CheckState& state);
+  [[nodiscard]] std::optional<std::uint64_t> constant_value(
+      const CheckState& state, const mir::Operand& operand) const;
+  [[nodiscard]] static std::optional<std::uint32_t> pointer_local(
+      const mir::Operand& operand);
+  [[nodiscard]] std::optional<std::uint32_t> origin_alignment(
+      const mir::MirFunction& function, const PointerOrigin& origin) const;
+  // Byte-range rules for the recognized C memory operations: destination/source capacity for
+  // constant lengths, memcpy overlap, and null pointers. These are memory-safety errors even
+  // in unsafe code, so the unsafe flag does not exempt them.
+  bool check_mem_intrinsic(const mir::CallStmt& call, const CheckState& state);
+  // Ref arguments must bind a naturally aligned place: the callee may read or write through
+  // the reference without an unsafe block. Unsafe call sites take responsibility.
+  bool check_ref_alignment(const mir::MirFunction& function, const mir::CallStmt& call,
+                           bool unsafe, const CheckState& state);
+  // The availability state after one statement: killed keys, then the keys it establishes.
+  CheckState simulate_out(const mir::MirFunction& function, const mir::Stmt& statement,
+                          CheckState state);
+  static bool same_flow_state(const CheckState& left, const CheckState& right);
+  static CheckState join_flow_states(const CheckState& left, const CheckState& right);
+  // Cross-block must analysis: a bounds/null check is available at a use only when every
+  // path from the entry establishes it and no write to the guarded root or index kills it.
+  // Fail edges carry the state at the failing check. A block without predecessors (dead
+  // code) starts from the universal set, so it can never authorize a use by itself.
+  void verify_check_order(const mir::MirFunction& function, std::size_t function_index);
+  // Per-block verification with the computed entry state. Constants and dynamic-length
+  // definitions are block-local: lowering materializes them immediately before their check.
+  void verify_block_check_order(const mir::MirFunction& function, std::size_t function_index,
+                                std::size_t block_index, const CheckState& in_state);
+  bool check_policy(mir::CheckPolicy policy, bool unsafe, const char* where);
+  bool check_fail_block(const mir::MirFunction& function, BlockId fail_block, TypeId expected,
+                        const char* where);
+  void verify_block(const mir::MirFunction& function, std::size_t function_index,
+                    const mir::BasicBlock& block);
+  void verify_initialization(const mir::MirFunction& function, std::size_t function_index,
+                             const std::vector<bool>& is_param);
+  // May-analysis over the CFG: every borrow guard acquired on any path must be released
+  // before that path reaches a return, and a guard may not be acquired while already active.
+  // Edge-state may-analysis over the CFG. A failing check branches before the rest of its
+  // block runs, so each fail edge is recorded with the guard state at that check, not the
+  // block-end state. Every guard acquired on a path must be released before a return.
+  void verify_borrow_guards(const mir::MirFunction& function, std::size_t function_index);
+  void check_place_initialized(const mir::MirFunction& /*function*/, std::size_t function_index,
+                               std::size_t block_index, const mir::Place& place,
+                               const std::vector<bool>& initialized, bool require_root);
+  void check_operand_initialized(const mir::MirFunction& function, std::size_t function_index,
+                                 std::size_t block_index, const mir::Operand& operand,
+                                 const std::vector<bool>& initialized);
+  void check_rvalue_initialized(const mir::MirFunction& function, std::size_t function_index,
+                                std::size_t block_index, const mir::Rvalue& rvalue,
+                                const std::vector<bool>& initialized);
+  const mir::MirUnit& unit_;
+  const TypeTable& types_;
+  const std::unordered_set<std::uint32_t>* dtor_types_;
+  MirVerifyOptions options_;
+  std::string error_;
+};
+
+}  // namespace mir_verify_detail
+}  // namespace muc

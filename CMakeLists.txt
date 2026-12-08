@@ -136,6 +136,10 @@ add_library(muc_core STATIC
   src/mir/mir_lower_expr_category.cpp
   src/mir/mir_printer.cpp
   src/mir/mir_verify.cpp
+  src/mir/mir_verify_core.cpp
+  src/mir/mir_verify_type.cpp
+  src/mir/mir_verify_checks.cpp
+  src/mir/mir_verify_init.cpp
   src/codegen/llvm_codegen.cpp
   src/codegen/debug_info.cpp
 )

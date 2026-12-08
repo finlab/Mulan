@@ -5406,3 +5406,16 @@ Split MIR lowering into per-area translation units. No behavior change.
   to out-of-line helpers.
 - Every lowering `.cpp` is under 1000 lines (largest: 635).
 - Verified with 323/323 CTest.
+
+#### build 751 — 2026-12-08
+
+Split the MIR verifier into per-area translation units. No behavior change.
+
+- `src/mir/mir_verify.cpp` (2.8k lines) now only exposes `verify_mir`; the
+  `Verifier` class declarations live in `mir_verify_internal.hpp`, and the
+  bodies are split across `mir_verify_core`, `mir_verify_type`,
+  `mir_verify_checks`, and `mir_verify_init`.
+- The verifier's template helpers stay inline in the internal header; all
+  other methods are out-of-line definitions.
+- Every verifier `.cpp` is under 1000 lines (largest: 858).
+- Verified with 323/323 CTest.
