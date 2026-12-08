@@ -137,8 +137,8 @@ python tools/cstdgen/merge.py
 
 ## Next steps
 
-1. Run the macOS CI job, review the `cstd-macos-x64` artifact, and commit the
-   generated arms (an arm64 runner is still unavailable to this repository).
+1. Run the macOS CI job, review the `cstd-macos-arm64` artifact, and commit the
+   generated arms.
 2. Add the CI drift check (regenerate each platform + `git diff --exit-code`)
    once all three platform arms are committed.
 3. Windows x64 float-aggregate classification (MSVC XMM rules) remains a
