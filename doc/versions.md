@@ -5475,3 +5475,18 @@ Deduplicate the platform arms in `libs/cstd`. No API or behavior change.
   `string.mu`/`ctype.mu` have no arms at all, while `math.mu` keeps only
   `lrint`/`lround`/`scalbln` in arms (C `long` spelling).
 - Every unit type-checks for all three targets; Windows CTest 323/323 passes.
+
+#### build 756 — 2026-12-09
+
+Report mem-intrinsic safety violations as user diagnostics.
+
+- `verify_mir_detailed` keeps the failure category and source span;
+  `verify_mir` remains the string-only wrapper used by tests.
+- `check_mem_intrinsic` marks null-with-nonzero-length, length-past-the-object,
+  memcpy same-address, and memcpy overlap as user violations at the call span;
+  shape/type inconsistencies stay internal compiler errors.
+- The driver reports them as `E_MEM_INTRINSIC` with a primary span instead of
+  "internal error: MIR verifier"; function/block prefixes are not added to
+  user messages.
+- Unit tests cover the user-failure flag, span, and message. Full CTest
+  323/323, regression 727/727.

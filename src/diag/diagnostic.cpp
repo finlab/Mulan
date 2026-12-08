@@ -92,6 +92,8 @@ constexpr DiagInfo kDiagnostics[] = {
     {DiagId::AssertAsValue, Severity::Error, "E_ASSERT_AS_VALUE",
      "assert cannot be used as a value"},
     {DiagId::DirectiveError, Severity::Error, "E_DIRECTIVE", "invalid directive"},
+    {DiagId::MemIntrinsicViolation, Severity::Error, "E_MEM_INTRINSIC",
+     "invalid memory intrinsic call"},
 };
 
 static_assert(sizeof(kDiagnostics) / sizeof(kDiagnostics[0]) ==

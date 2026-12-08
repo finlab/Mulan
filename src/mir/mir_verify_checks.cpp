@@ -312,7 +312,8 @@ namespace mir_verify_detail {
   }
 
 
-  bool Verifier::check_mem_intrinsic(const mir::CallStmt& call, const Verifier::CheckState& state) {
+  bool Verifier::check_mem_intrinsic(const mir::CallStmt& call, Span span,
+                                     const Verifier::CheckState& state) {
     if (call.mem == mir::MemIntrinsic::None) return true;
     if (!call.callee.valid() || call.callee.value() >= unit_.functions.size()) {
       return fail("mem intrinsic: callee out of range");
@@ -341,7 +342,7 @@ namespace mir_verify_detail {
       return local.has_value() && state.null_pointers.contains(*local);
     };
     if (non_zero_length && (null_argument(0) || (!fill && null_argument(1)))) {
-      return fail("mem intrinsic: null pointer with a nonzero or unknown length");
+      return fail_user(span, "mem intrinsic: null pointer with a nonzero or unknown length");
     }
 
     const auto origin = [&](std::size_t index) -> std::optional<PointerOrigin> {
@@ -356,8 +357,8 @@ namespace mir_verify_detail {
       const std::optional<PointerOrigin> known = origin(index);
       if (!known.has_value() || !known->capacity_known) return true;
       if (*length > known->capacity) {
-        return fail(std::string("mem intrinsic: ") + what +
-                    " length exceeds the object's size");
+        return fail_user(span, std::string("mem intrinsic: ") + what +
+                                " length exceeds the object's size");
       }
       return true;
     };
@@ -369,7 +370,8 @@ namespace mir_verify_detail {
       const std::optional<std::uint32_t> source_local = pointer_local(call.args[1]);
       if (destination_local.has_value() && source_local.has_value() &&
           *destination_local == *source_local) {
-        return fail("mem intrinsic: memcpy source and destination are the same address");
+        return fail_user(span,
+                          "mem intrinsic: memcpy source and destination are the same address");
       }
       const std::optional<PointerOrigin> destination = origin(0);
       const std::optional<PointerOrigin> source = origin(1);
@@ -381,7 +383,7 @@ namespace mir_verify_detail {
         const std::uint64_t source_begin = source->offset;
         const std::uint64_t source_end = source_begin + *length;
         if (destination_begin < source_end && source_begin < destination_end) {
-          return fail("mem intrinsic: memcpy source and destination overlap");
+          return fail_user(span, "mem intrinsic: memcpy source and destination overlap");
         }
       }
     }
@@ -591,8 +593,10 @@ namespace mir_verify_detail {
         }
       });
       if (!error_.empty()) {
-        error_ = "function " + std::to_string(function_index) + ", block " +
-                 std::to_string(block_index) + ": " + error_;
+        if (!failure_user_reported_) {
+          error_ = "function " + std::to_string(function_index) + ", block " +
+                   std::to_string(block_index) + ": " + error_;
+        }
         return;
       }
 
@@ -601,7 +605,7 @@ namespace mir_verify_detail {
       apply_pointer_origin(function, statement, state);
 
       if (const auto* call = std::get_if<mir::CallStmt>(&statement.data)) {
-        if (!check_mem_intrinsic(*call, state)) return;
+        if (!check_mem_intrinsic(*call, statement.span, state)) return;
         if (!check_ref_alignment(function, *call, statement.unsafe, state)) return;
       }
 
@@ -655,8 +659,10 @@ namespace mir_verify_detail {
       }
     }
     if (!error_.empty()) {
-      error_ = "function " + std::to_string(function_index) + ", block " +
-               std::to_string(block_index) + ": " + error_;
+      if (!failure_user_reported_) {
+        error_ = "function " + std::to_string(function_index) + ", block " +
+                 std::to_string(block_index) + ": " + error_;
+      }
       return;
     }
 
@@ -681,7 +687,7 @@ namespace mir_verify_detail {
             }
           },
           *block.terminator);
-      if (!error_.empty()) {
+      if (!error_.empty() && !failure_user_reported_) {
         error_ = "function " + std::to_string(function_index) + ", block " +
                  std::to_string(block_index) + ": " + error_;
       }

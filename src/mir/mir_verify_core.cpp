@@ -46,6 +46,16 @@ namespace mir_verify_detail {
   }
 
 
+  bool Verifier::fail_user(Span span, std::string message) {
+    if (error_.empty()) {
+      error_ = std::move(message);
+      failure_span_ = span;
+      failure_user_reported_ = true;
+    }
+    return false;
+  }
+
+
   [[nodiscard]] std::optional<TypeId> Verifier::local_type(const mir::MirFunction& function,
                                                  MirLocalId id) const {
     if (!id.valid() || id.value() >= function.locals.size()) return std::nullopt;

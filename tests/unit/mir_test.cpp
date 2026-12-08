@@ -67,6 +67,10 @@ struct LoweredMir {
     return muc::verify_mir(unit, types, nullptr, verify_options);
   }
 
+  [[nodiscard]] std::optional<muc::MirVerifyFailure> verify_detailed() const {
+    return muc::verify_mir_detailed(unit, types, nullptr, verify_options);
+  }
+
   [[nodiscard]] std::string dump() const { return muc::print_mir(unit, types, interner); }
 };
 
@@ -1018,6 +1022,24 @@ MU_TEST(mir, verifier_rejects_memcpy_past_the_destination) {
   const auto error = lowered.verify();
   CHECK(error.has_value());
   if (error.has_value()) CHECK(error->find("exceeds the object's size") != std::string::npos);
+}
+
+MU_TEST(mir, mem_violations_are_user_failures_with_a_span) {
+  LoweredMir lowered(std::string(kMemPrelude) +
+                     "int f(byte[8]* src) {\n"
+                     "    Buf b = {};\n"
+                     "    // SAFETY: test.\n"
+                     "    unsafe { memcpy((&b.data) as void*, src as void*, 12); }\n"
+                     "    return 0;\n"
+                     "}\n");
+  CHECK(!lowered.diag.has_errors());
+  const auto failure = lowered.verify_detailed();
+  CHECK(failure.has_value());
+  if (failure.has_value()) {
+    CHECK(failure->user_reported);
+    CHECK(failure->span.valid());
+    CHECK(failure->message.find("exceeds the object's size") != std::string::npos);
+  }
 }
 
 MU_TEST(mir, verifier_rejects_overlapping_memcpy_but_allows_memmove) {

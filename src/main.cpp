@@ -22,6 +22,7 @@
 #include <string_view>
 #include <thread>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #ifndef _WIN32
@@ -265,12 +266,20 @@ struct FrontEnd {
       (void)destructor;
       dtor_types.insert(type);
     }
-    if (const auto error = muc::verify_mir(mir_unit, types, &dtor_types,
-                                           {build.checks.bounds, build.checks.null})) {
+    if (auto error = muc::verify_mir_detailed(mir_unit, types, &dtor_types,
+                                              {build.checks.bounds, build.checks.null})) {
       if (std::getenv("MUC_DUMP_ON_FAIL") != nullptr) {
         std::cerr << muc::print_mir(mir_unit, types, interner);
       }
-      return report_internal("MIR verifier", *error);
+      if (error->user_reported) {
+        muc::Diagnostic diagnostic =
+            muc::make_diagnostic(muc::DiagId::MemIntrinsicViolation, error->message);
+        diagnostic.primary = error->span;
+        diag.report(std::move(diagnostic));
+        report_user_errors();
+        return false;
+      }
+      return report_internal("MIR verifier", error->message);
     }
     return true;
   }

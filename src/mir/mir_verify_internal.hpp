@@ -31,8 +31,12 @@ class Verifier {
   Verifier(const mir::MirUnit& unit, const TypeTable& types,
            const std::unordered_set<std::uint32_t>* dtor_types, MirVerifyOptions options);
   std::optional<std::string> run();
+  [[nodiscard]] Span failure_span() const { return failure_span_; }
+  [[nodiscard]] bool failure_user_reported() const { return failure_user_reported_; }
  private:
   bool fail(std::string message);
+  // A violation of a safety rule in user code: reported at `span` as a diagnostic.
+  bool fail_user(Span span, std::string message);
   [[nodiscard]] std::optional<TypeId> local_type(const mir::MirFunction& function,
                                                  MirLocalId id) const;
   // Whether destroying a value of `type` must run user destructors somewhere inside it
@@ -236,7 +240,8 @@ class Verifier {
   // Byte-range rules for the recognized C memory operations: destination/source capacity for
   // constant lengths, memcpy overlap, and null pointers. These are memory-safety errors even
   // in unsafe code, so the unsafe flag does not exempt them.
-  bool check_mem_intrinsic(const mir::CallStmt& call, const CheckState& state);
+  bool check_mem_intrinsic(const mir::CallStmt& call, Span span,
+                           const CheckState& state);
   // Ref arguments must bind a naturally aligned place: the callee may read or write through
   // the reference without an unsafe block. Unsafe call sites take responsibility.
   bool check_ref_alignment(const mir::MirFunction& function, const mir::CallStmt& call,
@@ -282,6 +287,8 @@ class Verifier {
   const std::unordered_set<std::uint32_t>* dtor_types_;
   MirVerifyOptions options_;
   std::string error_;
+  Span failure_span_;
+  bool failure_user_reported_ = false;
 };
 
 }  // namespace mir_verify_detail
