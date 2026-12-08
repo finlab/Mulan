@@ -30,6 +30,19 @@ use cstd.defs;
     extern size_t strftime(char* p0, size_t p1, char* p2, tm* p3);
     extern time_t time(time_t* p0);
 }
+#elif target_os == TargetOS.MacOS {
+    // generated constants from <time.h>
+    public const long CLOCKS_PER_SEC = 1000000;
+    extern char* asctime(tm* p0);
+    extern clock_t clock();
+    extern char* ctime(time_t* p0);
+    extern double difftime(time_t p0, time_t p1);
+    extern tm* gmtime(time_t* p0);
+    extern tm* localtime(time_t* p0);
+    extern time_t mktime(tm* p0);
+    extern size_t strftime(char* p0, size_t p1, char* p2, tm* p3);
+    extern time_t time(time_t* p0);
+}
 #else {
     #error "cstd.time: macOS arm not generated yet"
 }

@@ -86,6 +86,47 @@ use cstd.defs;
     extern size_t wcstombs(char* p0, wchar_t* p1, size_t p2);
     extern int wctomb(char* p0, wchar_t p1);
 }
+#elif target_os == TargetOS.MacOS {
+    // generated constants from <stdlib.h>
+    public const int EXIT_SUCCESS = 0;
+    public const int EXIT_FAILURE = 1;
+    public const int RAND_MAX = 2147483647;
+    extern void _Exit(int p0);
+    extern void abort();
+    extern int abs(int p0);
+    extern int atexit(() => void p0);
+    extern double atof(char* p0);
+    extern int atoi(char* p0);
+    extern long atol(char* p0);
+    extern long atoll(char* p0);
+    extern void* bsearch(void* p0, void* p1, size_t p2, size_t p3, (void*, void*) => int p4);
+    extern void* calloc(size_t p0, size_t p1);
+    extern div_t div(int p0, int p1);
+    extern void exit(int p0);
+    extern void free(void* p0);
+    extern char* getenv(char* p0);
+    extern long labs(long p0);
+    extern ldiv_t ldiv(long p0, long p1);
+    extern long llabs(long p0);
+    extern lldiv_t lldiv(long p0, long p1);
+    extern void* malloc(size_t p0);
+    extern int mblen(char* p0, size_t p1);
+    extern size_t mbstowcs(wchar_t* p0, char* p1, size_t p2);
+    extern int mbtowc(wchar_t* p0, char* p1, size_t p2);
+    extern void qsort(void* p0, size_t p1, size_t p2, (void*, void*) => int p3);
+    extern int rand();
+    extern void* realloc(void* p0, size_t p1);
+    extern void srand(uint p0);
+    extern double strtod(char* p0, char** p1);
+    extern float strtof(char* p0, char** p1);
+    extern long strtol(char* p0, char** p1, int p2);
+    extern long strtoll(char* p0, char** p1, int p2);
+    extern ulong strtoul(char* p0, char** p1, int p2);
+    extern ulong strtoull(char* p0, char** p1, int p2);
+    extern int system(char* p0);
+    extern size_t wcstombs(char* p0, wchar_t* p1, size_t p2);
+    extern int wctomb(char* p0, wchar_t p1);
+}
 #else {
     #error "cstd.stdlib: macOS arm not generated yet"
 }

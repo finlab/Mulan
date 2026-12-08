@@ -52,6 +52,30 @@ use cstd.defs;
     extern int fetestexcept(int p0);
     extern int feupdateenv(fenv_t* p0);
 }
+#elif target_os == TargetOS.MacOS {
+    // generated constants from <fenv.h>
+    public const int FE_DIVBYZERO = 2;
+    public const int FE_INEXACT = 16;
+    public const int FE_INVALID = 1;
+    public const int FE_OVERFLOW = 4;
+    public const int FE_UNDERFLOW = 8;
+    public const int FE_ALL_EXCEPT = 159;
+    public const int FE_DOWNWARD = 8388608;
+    public const int FE_TONEAREST = 0;
+    public const int FE_TOWARDZERO = 12582912;
+    public const int FE_UPWARD = 4194304;
+    extern int feclearexcept(int p0);
+    extern int fegetenv(fenv_t* p0);
+    extern int fegetexceptflag(fexcept_t* p0, int p1);
+    extern int fegetround();
+    extern int feholdexcept(fenv_t* p0);
+    extern int feraiseexcept(int p0);
+    extern int fesetenv(fenv_t* p0);
+    extern int fesetexceptflag(fexcept_t* p0, int p1);
+    extern int fesetround(int p0);
+    extern int fetestexcept(int p0);
+    extern int feupdateenv(fenv_t* p0);
+}
 #else {
     #error "cstd.fenv: macOS arm not generated yet"
 }

@@ -52,6 +52,30 @@ use cstd.defs;
     extern char* strtok(char* p0, char* p1);
     extern size_t strxfrm(char* p0, char* p1, size_t p2);
 }
+#elif target_os == TargetOS.MacOS {
+    extern void* memchr(void* p0, int p1, size_t p2);
+    extern int memcmp(void* p0, void* p1, size_t p2);
+    extern void* memcpy(void* p0, void* p1, size_t p2);
+    extern void* memmove(void* p0, void* p1, size_t p2);
+    extern void* memset(void* p0, int p1, size_t p2);
+    extern char* strcat(char* p0, char* p1);
+    extern char* strchr(char* p0, int p1);
+    extern int strcmp(char* p0, char* p1);
+    extern int strcoll(char* p0, char* p1);
+    extern char* strcpy(char* p0, char* p1);
+    extern size_t strcspn(char* p0, char* p1);
+    extern char* strerror(int p0);
+    extern size_t strlen(char* p0);
+    extern char* strncat(char* p0, char* p1, size_t p2);
+    extern int strncmp(char* p0, char* p1, size_t p2);
+    extern char* strncpy(char* p0, char* p1, size_t p2);
+    extern char* strpbrk(char* p0, char* p1);
+    extern char* strrchr(char* p0, int p1);
+    extern size_t strspn(char* p0, char* p1);
+    extern char* strstr(char* p0, char* p1);
+    extern char* strtok(char* p0, char* p1);
+    extern size_t strxfrm(char* p0, char* p1, size_t p2);
+}
 #else {
     #error "cstd.string: macOS arm not generated yet"
 }

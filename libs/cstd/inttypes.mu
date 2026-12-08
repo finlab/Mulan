@@ -21,6 +21,14 @@ use cstd.stdint;
     extern intmax_t wcstoimax(wchar_t* p0, wchar_t** p1, int p2);
     extern uintmax_t wcstoumax(wchar_t* p0, wchar_t** p1, int p2);
 }
+#elif target_os == TargetOS.MacOS {
+    extern intmax_t imaxabs(intmax_t p0);
+    extern imaxdiv_t imaxdiv(intmax_t p0, intmax_t p1);
+    extern intmax_t strtoimax(char* p0, char** p1, int p2);
+    extern uintmax_t strtoumax(char* p0, char** p1, int p2);
+    extern intmax_t wcstoimax(wchar_t* p0, wchar_t** p1, int p2);
+    extern uintmax_t wcstoumax(wchar_t* p0, wchar_t** p1, int p2);
+}
 #else {
     #error "cstd.inttypes: macOS arm not generated yet"
 }

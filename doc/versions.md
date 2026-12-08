@@ -5347,3 +5347,19 @@ Add macOS cstd generation and the CI matrix.
   generates cstd, runs CTest/regression, and uploads the `cstd-macos` artifact.
 - The committed `libs/cstd` macOS arm remains an explicit `#error` until the
   generated artifact is reviewed and committed.
+
+#### build 747 — 2026-12-08
+
+Commit the macOS `cstd` arms, completing the three-platform C99 surface.
+
+- All 17 units (`cstd.defs` plus 16 headers) now carry Windows, Linux, and
+  macOS `#if` arms in `libs/cstd`; the macOS arm comes from the CI-generated
+  `cstd-macos-arm64` artifact and was installed with `merge_into_libs.py`.
+- Darwin gaps are covered: `wctype` declares the 14 `isw*`/`tow*` functions
+  that libSystem exposes as macros (18 total), and `stdlib` includes
+  `qsort`/`bsearch`/`atexit` after stripping clang nullability qualifiers.
+- Verified with the artifact-producing run: macOS ARM64 322/322 CTest and
+  725/725 regression, Linux x64/ARM64 324/324 and 725/725; Windows UCRT64
+  323/323 CTest and full regression locally.
+- `tools/cstdgen/README.md` records the three-arm status and the remaining
+  drift check as the next step.

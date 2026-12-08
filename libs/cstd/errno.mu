@@ -34,6 +34,21 @@ use cstd.defs;
         unsafe { return __errno_location(); }
     }
 }
+#elif target_os == TargetOS.MacOS {
+    // generated constants from <errno.h>
+    public const int EDOM = 33;
+    public const int ERANGE = 34;
+    public const int EILSEQ = 92;
+// Darwin exposes errno through __error(), not as a data symbol.
+    extern int* __error();
+
+    /// # Safety
+    /// Returns the thread's errno slot for libSystem; assignment follows C rules.
+    public unsafe int* errno_ptr() {
+        // SAFETY: __error() is the Darwin accessor for the current thread.
+        unsafe { return __error(); }
+    }
+}
 #else {
     #error "cstd.errno: macOS arm not generated yet"
 }

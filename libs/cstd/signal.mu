@@ -26,6 +26,17 @@ use cstd.defs;
     extern int raise(int p0);
     extern signal_handler signal(int p0, signal_handler p1);
 }
+#elif target_os == TargetOS.MacOS {
+    // generated constants from <signal.h>
+    public const int SIGABRT = 6;
+    public const int SIGFPE = 8;
+    public const int SIGILL = 4;
+    public const int SIGINT = 2;
+    public const int SIGSEGV = 11;
+    public const int SIGTERM = 15;
+    extern int raise(int p0);
+    extern signal_handler signal(int p0, signal_handler p1);
+}
 #else {
     #error "cstd.signal: macOS arm not generated yet"
 }

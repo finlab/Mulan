@@ -140,6 +140,87 @@ use cstd.defs;
     extern FILE* stdout;
     extern FILE* stderr;
 }
+#elif target_os == TargetOS.MacOS {
+    // generated constants from <stdio.h>
+    public const int EOF = -1;
+    public const int BUFSIZ = 1024;
+    public const int FILENAME_MAX = 1024;
+    public const int FOPEN_MAX = 20;
+    public const int TMP_MAX = 308915776;
+    public const int L_tmpnam = 1024;
+    public const int SEEK_SET = 0;
+    public const int SEEK_CUR = 1;
+    public const int SEEK_END = 2;
+    public const int _IOFBF = 0;
+    public const int _IOLBF = 1;
+    public const int _IONBF = 2;
+    extern void clearerr(FILE* p0);
+    extern int fclose(FILE* p0);
+    extern int feof(FILE* p0);
+    extern int ferror(FILE* p0);
+    extern int fflush(FILE* p0);
+    extern int fgetc(FILE* p0);
+    extern int fgetpos(FILE* p0, fpos_t* p1);
+    extern char* fgets(char* p0, int p1, FILE* p2);
+    extern FILE* fopen(char* p0, char* p1);
+    extern int fprintf(FILE* p0, char* p1, ...);
+    extern int fputc(int p0, FILE* p1);
+    extern int fputs(char* p0, FILE* p1);
+    extern size_t fread(void* p0, size_t p1, size_t p2, FILE* p3);
+    extern FILE* freopen(char* p0, char* p1, FILE* p2);
+    extern int fscanf(FILE* p0, char* p1, ...);
+    extern int fseek(FILE* p0, long p1, int p2);
+    extern int fsetpos(FILE* p0, fpos_t* p1);
+    extern long ftell(FILE* p0);
+    extern size_t fwrite(void* p0, size_t p1, size_t p2, FILE* p3);
+    extern int getc(FILE* p0);
+    extern int getchar();
+    extern char* gets(char* p0);
+    extern void perror(char* p0);
+    extern int printf(char* p0, ...);
+    extern int putc(int p0, FILE* p1);
+    extern int putchar(int p0);
+    extern int puts(char* p0);
+    extern int remove(char* p0);
+    extern int rename(char* p0, char* p1);
+    extern void rewind(FILE* p0);
+    extern int scanf(char* p0, ...);
+    extern void setbuf(FILE* p0, char* p1);
+    extern int setvbuf(FILE* p0, char* p1, int p2, size_t p3);
+    extern int snprintf(char* p0, size_t p1, char* p2, ...);
+    extern int sprintf(char* p0, char* p1, ...);
+    extern int sscanf(char* p0, char* p1, ...);
+    extern FILE* tmpfile();
+    extern char* tmpnam(char* p0);
+    extern int ungetc(int p0, FILE* p1);
+// Darwin exposes stdin/stdout/stderr as __stdinp/__stdoutp/__stderrp data
+    // symbols; the C headers wrap them in macros.  Keep a function spelling so the
+    // API matches the Windows arm.
+    extern FILE* __stdinp;
+    extern FILE* __stdoutp;
+    extern FILE* __stderrp;
+
+    /// # Safety
+    /// Returns the process-wide C stream handle; the caller follows C stdio rules.
+    public unsafe FILE* stdin() {
+        // SAFETY: __stdinp is the libSystem stdin data symbol.
+        unsafe { return __stdinp; }
+    }
+
+    /// # Safety
+    /// Returns the process-wide C stream handle; the caller follows C stdio rules.
+    public unsafe FILE* stdout() {
+        // SAFETY: __stdoutp is the libSystem stdout data symbol.
+        unsafe { return __stdoutp; }
+    }
+
+    /// # Safety
+    /// Returns the process-wide C stream handle; the caller follows C stdio rules.
+    public unsafe FILE* stderr() {
+        // SAFETY: __stderrp is the libSystem stderr data symbol.
+        unsafe { return __stderrp; }
+    }
+}
 #else {
     #error "cstd.stdio: macOS arm not generated yet"
 }

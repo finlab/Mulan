@@ -26,6 +26,17 @@ use cstd.defs;
     extern lconv* localeconv();
     extern char* setlocale(int p0, char* p1);
 }
+#elif target_os == TargetOS.MacOS {
+    // generated constants from <locale.h>
+    public const int LC_ALL = 0;
+    public const int LC_COLLATE = 1;
+    public const int LC_CTYPE = 2;
+    public const int LC_MONETARY = 3;
+    public const int LC_NUMERIC = 4;
+    public const int LC_TIME = 5;
+    extern lconv* localeconv();
+    extern char* setlocale(int p0, char* p1);
+}
 #else {
     #error "cstd.locale: macOS arm not generated yet"
 }
