@@ -5286,3 +5286,19 @@ Complete integer aggregate coercion for SysV/AAPCS64.
   the full C interop matrix (structs by value/sret, unions, varargs, callbacks).
 - Windows: 323/323 CTest, 725/725 regression. Linux: 323/323 CTest,
   725/725 regression.
+
+
+#### build 743 — 2026-12-08
+
+Complete SysV x86_64 and AAPCS64 aggregate classification.
+
+- SysV x86_64: eightbyte classification (INTEGER/SSE), including SSE pairs and
+  mixed INTEGER/SSE aggregates. Packed/unaligned and >16-byte aggregates stay
+  uncoerced for now.
+- AAPCS64: HFA detection (1-4 homogeneous floats/doubles) and integer packing
+  for non-HFA aggregates up to 16 bytes. HFA lowering verified with `llc`:
+  `{float,float}` uses s0/s1, `{double,double}` d0/d1, `{float,float,float}`
+  s0/s1/s2; mixed non-HFA uses x0/x1.
+- New `float_probe`/`float_helper` C ABI test covers F2/D2/DI/ID/F3 on Linux.
+- Windows: 323/323 CTest, 725/725 regression. Linux: 324/324 CTest,
+  725/725 regression.

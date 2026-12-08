@@ -18,6 +18,8 @@
 #include <unordered_map>
 #include <utility>
 #include <variant>
+#include <algorithm>
+#include <array>
 #include <vector>
 
 #include <llvm/Analysis/CGSCCPassManager.h>
@@ -365,8 +367,7 @@ class Generator {
     llvm::Type* return_type =
         return_coercion == CAggregate::None
             ? type(function.return_type)
-            : (return_coercion == CAggregate::Int ||
-               return_coercion == CAggregate::IntPair)
+            : (is_value_coercion(return_coercion))
                   ? coerce_type(function.return_type)
                   : llvm::Type::getVoidTy(context_);
     std::vector<llvm::Type*> params;
@@ -379,8 +380,7 @@ class Generator {
       const CAggregate coercion = c_abi ? c_aggregate(param_type) : CAggregate::None;
       params.push_back(coercion == CAggregate::None
                            ? type(param_type)
-                           : (coercion == CAggregate::Int ||
-                              coercion == CAggregate::IntPair)
+                           : (is_value_coercion(coercion))
                                  ? coerce_type(param_type)
                                  : llvm::PointerType::getUnqual(context_));
     }
@@ -456,7 +456,7 @@ class Generator {
       llvm::Argument* argument = llvm_function->getArg(argument_index++);
       const TypeId param_type = function.locals[param.value()].type;
       const CAggregate coercion = c_abi ? c_aggregate(param_type) : CAggregate::None;
-      if (coercion == CAggregate::Int || coercion == CAggregate::IntPair) {
+      if (is_value_coercion(coercion)) {
         builder.CreateStore(argument,
                             builder.CreateBitCast(
                                 slots.at(param.value()),
@@ -2671,7 +2671,7 @@ class Generator {
               const CAggregate coercion =
                   c_abi ? c_aggregate(arg_type) : CAggregate::None;
               llvm::Type* param_type = type(arg_type);
-              if (coercion == CAggregate::Int || coercion == CAggregate::IntPair) {
+              if (is_value_coercion(coercion)) {
                 llvm::Value* temp = entry_alloca(builder, value->getType());
                 builder.CreateStore(value, temp);
                 param_type = coerce_type(arg_type);
@@ -2689,8 +2689,7 @@ class Generator {
               args.push_back(value);
             }
             llvm::Type* return_type =
-                (return_coercion == CAggregate::Int ||
-                 return_coercion == CAggregate::IntPair)
+                (is_value_coercion(return_coercion))
                     ? coerce_type(signature.element)
                     : (return_coercion == CAggregate::ByRef
                            ? llvm::Type::getVoidTy(context_)
@@ -2698,8 +2697,7 @@ class Generator {
             llvm::Value* result = builder.CreateCall(
                 llvm::FunctionType::get(return_type, params, false), callee, args);
             if (data.has_destination) {
-              if (return_coercion == CAggregate::Int ||
-                  return_coercion == CAggregate::IntPair) {
+              if (is_value_coercion(return_coercion)) {
                 builder.CreateStore(
                     result, builder.CreateBitCast(
                                 slot(data.destination),
@@ -2755,7 +2753,7 @@ class Generator {
                   i >= callee.params.size()) {
                 value = promote_vararg(builder, value, arg.type);
               }
-              if (coercion == CAggregate::Int || coercion == CAggregate::IntPair) {
+              if (is_value_coercion(coercion)) {
                 llvm::Value* temp = entry_alloca(builder, value->getType());
                 builder.CreateStore(value, temp);
                 value = builder.CreateLoad(
@@ -2771,8 +2769,7 @@ class Generator {
             }
             llvm::Value* call = builder.CreateCall(llvm_functions_.at(data.callee.value()), args);
             if (data.has_destination) {
-              if (return_coercion == CAggregate::Int ||
-                  return_coercion == CAggregate::IntPair) {
+              if (is_value_coercion(return_coercion)) {
                 builder.CreateStore(
                     call, builder.CreateBitCast(
                               slot(data.destination.local),
@@ -2808,8 +2805,7 @@ class Generator {
               const CAggregate coercion =
                   (fn.is_extern || fn.is_export) ? c_aggregate(fn.return_type)
                                                  : CAggregate::None;
-              if (coercion == CAggregate::Int ||
-                  coercion == CAggregate::IntPair) {
+              if (is_value_coercion(coercion)) {
                 llvm::Value* temp = entry_alloca(builder, value->getType());
                 builder.CreateStore(value, temp);
                 llvm::Value* bits = builder.CreateLoad(
@@ -2837,48 +2833,228 @@ class Generator {
   // in its frontend because LLVM's backend lowers raw aggregate IR element-wise (an 8-byte
   // struct would go into two i32 registers instead of one). Sizes up to 8 bytes pass as an
   // integer of the same size; larger values pass by reference (byval / sret).
-  enum class CAggregate : std::uint8_t { None, Int, IntPair, ByRef };
+  enum class CAggregate : std::uint8_t {
+    None,
+    Int,
+    IntPair,
+    Sse,
+    SsePair,
+    IntSse,
+    SseInt,
+    Hfa,
+    ByRef,
+  };
+
+  static constexpr bool is_value_coercion(CAggregate coercion) {
+    return coercion != CAggregate::None && coercion != CAggregate::ByRef;
+  }
 
   [[nodiscard]] bool c_abi_windows() const {
     return target_.os == Os::Windows && target_.arch == Arch::X86_64;
   }
 
-  // SysV/AAPCS64 pass integer-only aggregates of at most sixteen bytes in one or two
-  // integer registers; the Windows x64 ABI uses one integer for <=8 and memory above.
-  // Float aggregates need SSE/HFA classes and stay uncoerced until that lands.
-  [[nodiscard]] bool integer_only_aggregate(TypeId id) const {
-    const TypeKind kind = types_.kind(id);
-    if (kind == TypeKind::Array) return integer_only_aggregate(types_.info(id).element);
-    if (kind == TypeKind::Union) {
-      // Union fields overlap: an INTEGER field makes the eightbyte INTEGER on SysV and
-      // the union is not an HFA on AAPCS64.
-      for (const StructField& field : types_.info(id).fields) {
-        const TypeKind field_kind = types_.kind(field.type);
-        if (types_.is_integer(field.type) || types_.is_pointer(field.type) ||
-            types_.is_enum(field.type) || types_.is_bool(field.type)) {
-          return true;
+  [[nodiscard]] static std::uint64_t bytes_of(const TypeInfo& info) {
+    return (info.bits + 7) / 8;
+  }
+
+  enum class SysvClass : std::uint8_t { None, Integer, Sse };
+
+  static void merge_sysv(SysvClass& destination, SysvClass source) {
+    if (source == SysvClass::None) return;
+    if (destination == SysvClass::None) {
+      destination = source;
+      return;
+    }
+    if (destination == SysvClass::Integer || source == SysvClass::Integer) {
+      destination = SysvClass::Integer;
+    }
+  }
+
+  void mark_sysv(std::uint64_t offset, std::uint64_t size, SysvClass cls,
+                 std::array<SysvClass, 2>& chunks, bool& memory) const {
+    if (size == 0) return;
+    if (offset + size > 16) {
+      memory = true;
+      return;
+    }
+    const std::uint64_t first = offset / 8;
+    const std::uint64_t last = (offset + size - 1) / 8;
+    if (last > 1) {
+      memory = true;
+      return;
+    }
+    for (std::uint64_t index = first; index <= last; ++index) {
+      merge_sysv(chunks[index], cls);
+    }
+  }
+
+  void classify_sysv(TypeId id, std::uint64_t base, std::array<SysvClass, 2>& chunks,
+                     bool& memory) const {
+    if (memory) return;
+    const TypeInfo& info = types_.info(id);
+    if (types_.is_float(id)) {
+      mark_sysv(base, bytes_of(info), SysvClass::Sse, chunks, memory);
+      return;
+    }
+    if (types_.is_integer(id) || types_.is_pointer(id) || types_.is_enum(id) ||
+        types_.is_bool(id)) {
+      mark_sysv(base, bytes_of(info), SysvClass::Integer, chunks, memory);
+      return;
+    }
+    switch (types_.kind(id)) {
+      case TypeKind::Array: {
+        const std::uint64_t element_bytes = bytes_of(types_.info(info.element));
+        if (info.length == 0 || element_bytes == 0) return;
+        const std::uint64_t total = element_bytes * info.length;
+        if (total > 16 || base + total > 16) {
+          memory = true;
+          return;
         }
-        if ((field_kind == TypeKind::Struct || field_kind == TypeKind::Union ||
-             field_kind == TypeKind::Array) &&
-            integer_only_aggregate(field.type)) {
-          return true;
+        for (std::uint64_t index = 0; index < info.length; ++index) {
+          classify_sysv(info.element, base + index * element_bytes, chunks, memory);
+          if (memory) return;
         }
+        return;
       }
+      case TypeKind::Union: {
+        std::array<SysvClass, 2> merged{SysvClass::None, SysvClass::None};
+        for (const StructField& field : info.fields) {
+          std::array<SysvClass, 2> local{SysvClass::None, SysvClass::None};
+          bool local_memory = false;
+          classify_sysv(field.type, base, local, local_memory);
+          if (local_memory) {
+            memory = true;
+            return;
+          }
+          for (std::size_t index = 0; index < merged.size(); ++index) {
+            merge_sysv(merged[index], local[index]);
+          }
+        }
+        for (std::size_t index = 0; index < chunks.size(); ++index) {
+          merge_sysv(chunks[index], merged[index]);
+        }
+        return;
+      }
+      case TypeKind::Struct: {
+        if (info.packed) {
+          memory = true;
+          return;
+        }
+        for (const StructField& field : info.fields) {
+          const std::uint64_t field_offset = base + field.offset;
+          const TypeInfo& field_info = types_.info(field.type);
+          if (field_info.align > 1 && field_offset % field_info.align != 0) {
+            memory = true;
+            return;
+          }
+          classify_sysv(field.type, field_offset, chunks, memory);
+          if (memory) return;
+        }
+        return;
+      }
+      default:
+        memory = true;
+        return;
+    }
+  }
+
+  [[nodiscard]] CAggregate sysv_aggregate(TypeId id) const {
+    const std::uint64_t bytes = bytes_of(types_.info(id));
+    if (bytes == 0 || bytes > 16) return CAggregate::None;
+    std::array<SysvClass, 2> chunks{SysvClass::None, SysvClass::None};
+    bool memory = false;
+    classify_sysv(id, 0, chunks, memory);
+    if (memory) return CAggregate::None;
+    const SysvClass first = chunks[0];
+    const SysvClass second = chunks[1];
+    if (first == SysvClass::None && second == SysvClass::None) return CAggregate::None;
+    if (first == SysvClass::None || second == SysvClass::None) {
+      const SysvClass only = first == SysvClass::None ? second : first;
+      return only == SysvClass::Integer ? CAggregate::Int : CAggregate::Sse;
+    }
+    if (first == SysvClass::Integer && second == SysvClass::Integer) {
+      return CAggregate::IntPair;
+    }
+    if (first == SysvClass::Sse && second == SysvClass::Sse) {
+      return CAggregate::SsePair;
+    }
+    return first == SysvClass::Integer ? CAggregate::IntSse : CAggregate::SseInt;
+  }
+
+  [[nodiscard]] llvm::Type* sysv_coerce_type(TypeId id) {
+    const std::uint64_t bytes = bytes_of(types_.info(id));
+    std::array<SysvClass, 2> chunks{SysvClass::None, SysvClass::None};
+    bool memory = false;
+    classify_sysv(id, 0, chunks, memory);
+    std::vector<llvm::Type*> types;
+    for (std::size_t index = 0; index < chunks.size(); ++index) {
+      if (chunks[index] == SysvClass::None) continue;
+      const std::uint64_t size = std::min<std::uint64_t>(8, bytes - index * 8);
+      if (chunks[index] == SysvClass::Integer) {
+        types.push_back(llvm::Type::getIntNTy(context_, static_cast<unsigned>(size * 8)));
+      } else {
+        types.push_back(size <= 4 ? llvm::Type::getFloatTy(context_)
+                                  : llvm::Type::getDoubleTy(context_));
+      }
+    }
+    if (types.size() == 1) return types.front();
+    return llvm::StructType::get(context_, types);
+  }
+
+  bool collect_hfa(TypeId id, std::vector<TypeId>& leaves) const {
+    if (types_.is_float(id)) {
+      leaves.push_back(id);
+      return leaves.size() <= 4;
+    }
+    const TypeInfo& info = types_.info(id);
+    if (types_.kind(id) == TypeKind::Array) {
+      if (info.length == 0 || info.length > 4) return false;
+      for (std::uint64_t index = 0; index < info.length; ++index) {
+        if (!collect_hfa(info.element, leaves)) return false;
+      }
+      return true;
+    }
+    if (types_.kind(id) == TypeKind::Struct && !info.packed) {
+      for (const StructField& field : info.fields) {
+        if (!collect_hfa(field.type, leaves)) return false;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  [[nodiscard]] bool aapcs_hfa(TypeId id, std::uint32_t& count) const {
+    std::vector<TypeId> leaves;
+    if (!collect_hfa(id, leaves) || leaves.empty() || leaves.size() > 4) return false;
+    const TypeId base = leaves.front();
+    if (!types_.is_float(base)) return false;
+    for (TypeId leaf : leaves) {
+      if (leaf != base) return false;
+    }
+    if (bytes_of(types_.info(id)) != leaves.size() * bytes_of(types_.info(base))) {
       return false;
     }
-    if (kind != TypeKind::Struct) return false;
-    for (const StructField& field : types_.info(id).fields) {
-      const TypeKind field_kind = types_.kind(field.type);
-      if (types_.is_float(field.type)) return false;
-      if (field_kind == TypeKind::Struct || field_kind == TypeKind::Union ||
-          field_kind == TypeKind::Array) {
-        if (!integer_only_aggregate(field.type)) return false;
-      } else if (!types_.is_integer(field.type) && !types_.is_pointer(field.type) &&
-                 !types_.is_enum(field.type) && !types_.is_bool(field.type)) {
-        return false;
-      }
-    }
+    count = static_cast<std::uint32_t>(leaves.size());
     return true;
+  }
+
+  [[nodiscard]] llvm::Type* hfa_type(TypeId id) {
+    std::vector<TypeId> leaves;
+    collect_hfa(id, leaves);
+    if (leaves.empty()) return type(id);
+    if (leaves.size() == 1) return type(leaves.front());
+    std::vector<llvm::Type*> fields;
+    fields.reserve(leaves.size());
+    for (TypeId leaf : leaves) fields.push_back(type(leaf));
+    return llvm::StructType::get(context_, fields);
+  }
+
+  [[nodiscard]] CAggregate aapcs_aggregate(TypeId id) const {
+    std::uint32_t hfa_count = 0;
+    if (aapcs_hfa(id, hfa_count)) return CAggregate::Hfa;
+    const std::uint64_t bytes = bytes_of(types_.info(id));
+    if (bytes == 0 || bytes > 16) return CAggregate::None;
+    return bytes <= 8 ? CAggregate::Int : CAggregate::IntPair;
   }
 
   [[nodiscard]] CAggregate c_aggregate(TypeId type_id) const {
@@ -2887,25 +3063,35 @@ class Generator {
         kind != TypeKind::Array) {
       return CAggregate::None;
     }
-    const std::uint64_t bytes = (types_.info(type_id).bits + 7) / 8;
-    if (c_abi_windows()) return bytes <= 8 ? CAggregate::Int : CAggregate::ByRef;
-    if (bytes == 0 || bytes > 16 || !integer_only_aggregate(type_id)) {
-      return CAggregate::None;
+    if (c_abi_windows()) {
+      const std::uint64_t bytes = bytes_of(types_.info(type_id));
+      return bytes <= 8 ? CAggregate::Int : CAggregate::ByRef;
     }
-    return bytes <= 8 ? CAggregate::Int : CAggregate::IntPair;
+    if (target_.os == Os::Windows) return CAggregate::None;
+    if (target_.arch == Arch::X86_64) return sysv_aggregate(type_id);
+    if (target_.arch == Arch::AArch64) return aapcs_aggregate(type_id);
+    return CAggregate::None;
   }
 
   [[nodiscard]] llvm::Type* coerce_int_type(TypeId type_id) {
     return llvm::Type::getIntNTy(
-        context_, static_cast<unsigned>(((types_.info(type_id).bits + 7) / 8) * 8));
+        context_, static_cast<unsigned>(bytes_of(types_.info(type_id)) * 8));
   }
 
   [[nodiscard]] llvm::Type* coerce_type(TypeId type_id) {
-    if (c_aggregate(type_id) == CAggregate::IntPair) {
-      llvm::Type* i64 = llvm::Type::getInt64Ty(context_);
-      return llvm::StructType::get(context_, {i64, i64});
+    switch (c_aggregate(type_id)) {
+      case CAggregate::Int: return coerce_int_type(type_id);
+      case CAggregate::IntPair: {
+        llvm::Type* i64 = llvm::Type::getInt64Ty(context_);
+        return llvm::StructType::get(context_, {i64, i64});
+      }
+      case CAggregate::Sse:
+      case CAggregate::SsePair:
+      case CAggregate::IntSse:
+      case CAggregate::SseInt: return sysv_coerce_type(type_id);
+      case CAggregate::Hfa: return hfa_type(type_id);
+      default: return type(type_id);
     }
-    return coerce_int_type(type_id);
   }
 
   llvm::AllocaInst* entry_alloca(llvm::IRBuilder<>& builder, llvm::Type* ty) {

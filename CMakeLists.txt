@@ -1141,6 +1141,19 @@ if(MUC_BUILD_TESTS)
               -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/abi/run_abi_test.cmake)
   endif()
 
+  if(UNIX AND NOT APPLE)
+    # SysV x86_64 SSE/mixed aggregates. AAPCS64 HFA lowering is assembly-validated
+    # but has no runtime runner yet.
+    add_test(NAME cli_abi_float_structs
+      COMMAND ${CMAKE_COMMAND}
+              -DMUC=$<TARGET_FILE:muc>
+              -DCC=${CMAKE_C_COMPILER}
+              -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/abi/float_probe.mu
+              -DHELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/abi/float_helper.c
+              -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/tests/float_probe${CMAKE_EXECUTABLE_SUFFIX}
+              -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/abi/run_abi_test.cmake)
+  endif()
+
   set(MUC_VARIANT_TAGCHECK
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/fixtures/variant_payload_tagcheck.mu")
   set(MUC_VARIANT_TAGCHECK_EXE
