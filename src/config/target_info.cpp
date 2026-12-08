@@ -9,6 +9,9 @@
 #include "config/target_info.hpp"
 
 #include <algorithm>
+// `_UCRT` comes from the CRT headers, not from the compiler driver; <cstdio> pulls
+// them in on every supported host without host-specific macro tests.
+#include <cstdio>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -59,7 +62,8 @@ std::optional<Abi> abi_from(std::string_view text) {
 
 Abi default_abi(Os os) {
   switch (os) {
-    case Os::Windows: return Abi::Msvc;
+    // msvcrt is not a supported runtime; the default Windows target is UCRT.
+    case Os::Windows: return Abi::Ucrt;
     case Os::Linux: return Abi::Gnu;
     case Os::MacOS: return Abi::Darwin;
     case Os::Freestanding: return Abi::None;
@@ -132,7 +136,8 @@ Result<TargetInfo, TargetErrorInfo> make_target(Os os, Arch arch, Abi abi) {
       target.long_double_bits = 64;  // long double == double
       target.long_double_align = 8;
       target.eh_abi = EhAbi::MsvcSeh;
-      target.crt = abi == Abi::Ucrt ? CrtKind::Ucrt : CrtKind::Msvcrt;
+      // msvcrt is not a supported runtime; both Windows ABI spellings mean UCRT.
+      target.crt = CrtKind::Ucrt;
       target.has_threads = true;
       target.has_tls = true;
       target.has_dynamic_linking = true;
@@ -348,6 +353,53 @@ Result<TargetInfo, TargetErrorInfo> parse_target(std::string_view triple) {
   }
 
   return make_target(*os, *arch, abi);
+}
+
+Result<TargetInfo, TargetErrorInfo> parse_target_option(std::string_view spec) {
+  const auto parts = split_triple(spec);
+  // Full triples start with the architecture; the language CLI spelling starts with the OS.
+  if (parts.size() >= 3 && arch_from(parts[0])) return parse_target(spec);
+  if (parts.empty() || parts.size() > 3) {
+    return Result<TargetInfo, TargetErrorInfo>::err(
+        {TargetError::MalformedTriple,
+         "malformed --target '" + std::string(spec) +
+             "' (expected <os>[-<arch>[-<abi>]])"});
+  }
+
+  const auto os = os_from(parts[0]);
+  if (!os) {
+    return Result<TargetInfo, TargetErrorInfo>::err(
+        {TargetError::UnknownOs, "unknown target OS '" + std::string(parts[0]) + "'"});
+  }
+  if (*os == Os::Freestanding) {
+    return Result<TargetInfo, TargetErrorInfo>::err(
+        {TargetError::UnknownOs,
+         "freestanding is not selectable with --target (0.1 targets are Windows/Linux/macOS)"});
+  }
+
+  Arch arch = host_target().arch;
+  if (parts.size() >= 2) {
+    const auto parsed = arch_from(parts[1]);
+    if (!parsed) {
+      return Result<TargetInfo, TargetErrorInfo>::err(
+          {TargetError::UnknownArch,
+           "unknown target architecture '" + std::string(parts[1]) +
+               "' (the ABI must follow an explicit arch)"});
+    }
+    arch = *parsed;
+  }
+
+  Abi abi = default_abi(*os);
+  if (parts.size() == 3) {
+    const auto parsed = abi_from(parts[2]);
+    if (!parsed) {
+      return Result<TargetInfo, TargetErrorInfo>::err(
+          {TargetError::UnknownAbi, "unknown target ABI '" + std::string(parts[2]) + "'"});
+    }
+    abi = *parsed;
+  }
+
+  return make_target(*os, arch, abi);
 }
 
 std::vector<TargetInfo> supported_targets() {

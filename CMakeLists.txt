@@ -187,6 +187,19 @@ if(MUC_BUILD_TESTS)
     COMMAND muc --dump-config --bounds=off --null=off --overflow=on)
   set_tests_properties(cli_dump_config_checks PROPERTIES
     PASS_REGULAR_EXPRESSION "checks.bounds = off")
+  add_test(NAME cli_target_dump_config_linux COMMAND muc --target linux --dump-config)
+  set_tests_properties(cli_target_dump_config_linux PROPERTIES
+    PASS_REGULAR_EXPRESSION "target_os = TargetOS.Linux")
+  add_test(NAME cli_target_check_linux
+    COMMAND muc --target linux --check
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/fixtures/minimal.mu")
+  set_tests_properties(cli_target_check_linux PROPERTIES
+    PASS_REGULAR_EXPRESSION "ok: ")
+  add_test(NAME cli_target_build_cross_rejected
+    COMMAND muc --target linux build
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/fixtures/minimal.mu"
+            -o "${CMAKE_CURRENT_BINARY_DIR}/tests/cross_target${CMAKE_EXECUTABLE_SUFFIX}")
+  set_tests_properties(cli_target_build_cross_rejected PROPERTIES WILL_FAIL TRUE)
   set(MUC_RELEASE_SMOKE
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/regression/cases/advanced.mu")
   set(MUC_RELEASE_SMOKE_EXE

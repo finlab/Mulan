@@ -5183,3 +5183,20 @@ Import the C99 C standard library surface from platform headers.
   are excluded and recorded in the per-platform JSON.
 - Tests: full CTest 323/323 and regression 722/722 on Windows; a native Linux
   `smoke/linux_smoke.mu` compiles, links, and runs against glibc with LLVM 21.
+
+
+#### build 736 — 2026-12-08
+
+Add `--target` and make UCRT the Windows target runtime.
+
+- `--target <os>[-<arch>[-<abi>]]` (and full triples) selects the target for
+  check/dump commands; `build` stays native-only and rejects a cross OS/arch.
+- `--dump-config` and `--dump-target` follow `--target`; `--target windows`
+  defaults to UCRT. Both Windows ABI spellings now carry `CrtKind::Ucrt`;
+  msvcrt is no longer a supported runtime.
+- `host_target()` detects UCRT through `<cstdio>`; a ucrt64 build reports
+  `x86_64-pc-windows-ucrt`.
+- Guard `DISourceLanguageName` behind LLVM 23 so the compiler also builds with
+  LLVM 18/21.
+- Tests: unit target-option cases and three CLI target tests. 323/323 CTest
+  and 722/722 regression on Windows; the ucrt64 build passes 572/572 unit tests.

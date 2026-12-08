@@ -99,6 +99,11 @@ struct TargetErrorInfo {
 // fallback to the host.
 [[nodiscard]] Result<TargetInfo, TargetErrorInfo> parse_target(std::string_view triple);
 
+// Parses the language CLI spelling `os[-arch[-abi]]` (S18.5.R11), or a full
+// `<arch>-<vendor>-<os>[-<abi>]` triple for convenience. Omitted arch/abi take the
+// host arch and the OS default ABI.
+[[nodiscard]] Result<TargetInfo, TargetErrorInfo> parse_target_option(std::string_view spec);
+
 [[nodiscard]] std::vector<TargetInfo> supported_targets();
 
 // TargetInfo stores the data layout as a version-independent target fact. LLVM

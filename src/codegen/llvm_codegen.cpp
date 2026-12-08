@@ -97,7 +97,11 @@ class Generator {
     llvm::DIFile* file = debug_file(file_span);
     if (file == nullptr) return;
     di_compile_unit_ = di_builder_->createCompileUnit(
+#if LLVM_VERSION_MAJOR >= 23
         llvm::DISourceLanguageName(llvm::dwarf::DW_LANG_C_plus_plus), file, "muc",
+#else
+        llvm::dwarf::DW_LANG_C_plus_plus, file, "muc",
+#endif
         opt_ != OptLevel::O0, "", 0);
     debug_info_builder_ = std::make_unique<DebugInfoBuilder>(
         types_, *di_builder_, context_, di_compile_unit_, file, sources_);

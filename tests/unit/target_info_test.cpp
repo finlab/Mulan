@@ -26,9 +26,38 @@ MU_TEST(target, parses_windows_msvc) {
   CHECK_EQ(target.size_t_bits, target.pointer_bits);
   CHECK(target.char_signed);
   CHECK(target.eh_abi == muc::EhAbi::MsvcSeh);
-  CHECK(target.crt == muc::CrtKind::Msvcrt);
+  CHECK(target.crt == muc::CrtKind::Ucrt);
   CHECK(target.data_layout.find("m:w") != std::string::npos);
   CHECK_EQ(target.canonical_triple(), std::string("x86_64-pc-windows-msvc"));
+}
+
+MU_TEST(target, parses_cli_target_option) {
+  auto windows = muc::parse_target_option("windows");
+  CHECK(windows.has_value());
+  CHECK(windows.value().os == muc::Os::Windows);
+  CHECK(windows.value().arch == muc::host_target().arch);
+  CHECK(windows.value().abi == muc::Abi::Ucrt);
+  CHECK(windows.value().crt == muc::CrtKind::Ucrt);
+
+  auto linux_arm = muc::parse_target_option("linux-aarch64");
+  CHECK(linux_arm.has_value());
+  CHECK(linux_arm.value().os == muc::Os::Linux);
+  CHECK(linux_arm.value().arch == muc::Arch::AArch64);
+  CHECK(linux_arm.value().abi == muc::Abi::Gnu);
+
+  auto macos = muc::parse_target_option("macos");
+  CHECK(macos.has_value());
+  CHECK(macos.value().os == muc::Os::MacOS);
+  CHECK(macos.value().abi == muc::Abi::Darwin);
+
+  auto full = muc::parse_target_option("x86_64-pc-windows-ucrt");
+  CHECK(full.has_value());
+  CHECK(full.value() == muc::parse_target("x86_64-pc-windows-ucrt").value());
+
+  CHECK(!muc::parse_target_option("plan9").has_value());
+  CHECK(!muc::parse_target_option("linux-riscv64").has_value());
+  // An ABI must follow an explicit arch.
+  CHECK(!muc::parse_target_option("linux-gnu").has_value());
 }
 
 MU_TEST(target, parses_linux_aarch64_facts) {

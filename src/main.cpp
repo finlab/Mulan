@@ -65,6 +65,7 @@ constexpr char kUsage[] =
     "  --version              print the compiler version and build number\n"
     "  --list-targets         print every supported target triple\n"
     "  --dump-target [TRIPLE] print the resolved target facts (host when TRIPLE is absent)\n"
+    "  --target SPEC          select <os>[-<arch>[-<abi>]]; build is native-only\n"
     "  --dump-tokens FILE     print the token stream of FILE\n"
     "  --check FILE           lex, parse, and lower FILE to HIR; report diagnostics\n"
     "  --dump-hir FILE        print the HIR of FILE\n"
@@ -167,6 +168,8 @@ int dump_tokens(const char* path) {
 // One front-end run: every command that needs more than tokens shares this pipeline.
 // Library search roots collected from `-I`; the default `libs` root is always appended.
 std::vector<std::filesystem::path> g_include_roots;
+// Explicit --target (S18.5.R11); absent means the host target.
+std::optional<muc::TargetInfo> g_target;
 // Build profile shared by every command that accepts the build options (S18.5.R11).
 muc::BuildConfig g_build_config;
 bool g_debug_info_requested = false;
@@ -207,7 +210,8 @@ struct FrontEnd {
   muc::hir::HirUnit hir_unit;
   muc::mir::MirUnit mir_unit;
 
-  FrontEnd() : target(muc::host_target()), types(target) {}
+  FrontEnd()
+      : target(g_target.has_value() ? *g_target : muc::host_target()), types(target) {}
 
   [[nodiscard]] std::size_t token_count() const { return entry_tokens; }
 
@@ -419,6 +423,14 @@ int build_file(const char* path, const std::string& output, const std::string& c
                const std::map<std::string, std::string>& defines) {
   FrontEnd front_end;
   front_end.defines = defines;
+  // 0.1 builds are native-only: check/dump may target any supported triple, but the
+  // object is linked by the host C toolchain.
+  const muc::TargetInfo host = muc::host_target();
+  if (front_end.target.os != host.os || front_end.target.arch != host.arch) {
+    std::cerr << "muc: native builds only: --target " << front_end.target.triple
+              << " does not match host " << host.triple << '\n';
+    return kExitFailure;
+  }
   if (!front_end.run(path)) return kExitFailure;
 
   const std::string object_path = output + ".o";
@@ -536,7 +548,7 @@ bool reserved_define_name(std::string_view name) {
 }
 
 int dump_config(const std::map<std::string, std::string>& defines) {
-  const TargetInfo target = muc::host_target();
+  const TargetInfo target = g_target.has_value() ? *g_target : muc::host_target();
   const muc::BuildConfig build = selected_build_config();
   std::cout << "target_os = TargetOS." << muc::target_os_member(target.os) << '\n'
             << "target_arch = TargetArch." << muc::target_arch_member(target.arch) << '\n'
@@ -1043,6 +1055,29 @@ int run(int argc, char** argv) {
       g_single_thread = true;
       continue;
     }
+    if (argument == "--target" || argument.rfind("--target=", 0) == 0) {
+      std::string_view spec;
+      if (argument == "--target") {
+        if (i + 1 >= argc) {
+          std::cerr << "muc: --target requires <os>[-<arch>[-<abi>]]\n";
+          return kExitUsage;
+        }
+        spec = argv[++i];
+      } else {
+        spec = argument.substr(9);
+      }
+      if (g_target.has_value()) {
+        std::cerr << "muc: --target may be given only once\n";
+        return kExitUsage;
+      }
+      auto parsed = muc::parse_target_option(spec);
+      if (!parsed) {
+        std::cerr << "muc: " << parsed.error().message << '\n';
+        return kExitFailure;
+      }
+      g_target = parsed.value();
+      continue;
+    }
     args.push_back(argv[i]);
   }
 
@@ -1078,6 +1113,8 @@ int run(int argc, char** argv) {
         return kExitFailure;
       }
       std::cout << parsed.value().describe();
+    } else if (g_target.has_value()) {
+      std::cout << g_target->describe();
     } else {
       std::cout << muc::host_target().describe();
     }
