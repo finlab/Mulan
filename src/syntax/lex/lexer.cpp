@@ -8,8 +8,9 @@
 
 #include "syntax/lex/lexer.hpp"
 
-#include <charconv>
+#include <cerrno>
 #include <cstdint>
+#include <cstdlib>
 #include <optional>
 #include <string>
 
@@ -415,11 +416,13 @@ void Lexer::lex_number() {
     for (std::size_t i = begin; i < numeric_end; ++i) {
       if (text_[i] != '_') cleaned.push_back(text_[i]);
     }
-    const char* first = cleaned.data();
-    const char* last = cleaned.data() + cleaned.size();
-    double value = 0.0;
-    const auto result = std::from_chars(first, last, value, std::chars_format::general);
-    if (result.ec != std::errc() || result.ptr != last) {
+    // Apple libc++ does not implement the floating-point std::from_chars overload.
+    // The compiler runs in the C locale (it never calls setlocale), so strtod has
+    // the same decimal-point and range semantics as the old from_chars path.
+    char* end = nullptr;
+    errno = 0;
+    const double value = std::strtod(cleaned.c_str(), &end);
+    if (errno == ERANGE || end != cleaned.c_str() + cleaned.size()) {
       report(DiagId::LexInvalidNumber, begin, numeric_end, "invalid float literal");
     } else {
       token.float_value = value;
