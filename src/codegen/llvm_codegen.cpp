@@ -2837,15 +2837,42 @@ class Generator {
     return target_.os == Os::Windows && target_.arch == Arch::X86_64;
   }
 
+  // SysV/AAPCS64 pass an integer-only aggregate of at most eight bytes in one integer
+  // register; the Windows x64 ABI does the same. Float aggregates need SSE/HFA classes
+  // and stay uncoerced until that classification lands.
+  [[nodiscard]] bool integer_only_aggregate(TypeId id) const {
+    const TypeKind kind = types_.kind(id);
+    if (kind == TypeKind::Array) return integer_only_aggregate(types_.info(id).element);
+    if (kind != TypeKind::Struct && kind != TypeKind::Union) return false;
+    for (const StructField& field : types_.info(id).fields) {
+      const TypeKind field_kind = types_.kind(field.type);
+      if (types_.is_float(field.type)) return false;
+      if (field_kind == TypeKind::Struct || field_kind == TypeKind::Union ||
+          field_kind == TypeKind::Array) {
+        if (!integer_only_aggregate(field.type)) return false;
+      } else if (!types_.is_integer(field.type) && !types_.is_pointer(field.type) &&
+                 !types_.is_enum(field.type) && !types_.is_bool(field.type)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   [[nodiscard]] CAggregate c_aggregate(TypeId type_id) const {
-    if (!c_abi_windows()) return CAggregate::None;
     const TypeKind kind = types_.kind(type_id);
     if (kind != TypeKind::Struct && kind != TypeKind::Union &&
         kind != TypeKind::Array) {
       return CAggregate::None;
     }
     const std::uint64_t bytes = (types_.info(type_id).bits + 7) / 8;
-    return bytes <= 8 ? CAggregate::Int : CAggregate::ByRef;
+    // Windows x64: ≤8-byte aggregates are passed/returned as one integer; larger ones
+    // by reference. SysV/AAPCS64: only integer-class aggregates of ≤8 bytes use the
+    // integer form (float aggregates need SSE/HFA classes).
+    if (c_abi_windows()) return bytes <= 8 ? CAggregate::Int : CAggregate::ByRef;
+    if (bytes > 0 && bytes <= 8 && integer_only_aggregate(type_id)) {
+      return CAggregate::Int;
+    }
+    return CAggregate::None;
   }
 
   [[nodiscard]] llvm::Type* coerce_int_type(TypeId type_id) {

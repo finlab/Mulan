@@ -5256,3 +5256,18 @@ Implement one-level signature closure for type names.
 - `intmax_t` referenced by `cstd.inttypes` signatures now resolves to the
   `cstd.stdint` alias without `use cstd.stdint;`.
 - New regression `signature_closure`. 323/323 CTest, 724/724 regression.
+
+
+#### build 741 — 2026-12-08
+
+Coerce ≤8-byte integer aggregates for the SysV/AAPCS64 C ABI.
+
+- `c_aggregate` now uses the one-integer form for integer-only aggregates on
+  Linux/macOS as well as Windows. This fixes `div_t` returns (and 8-byte
+  integer struct parameters) on Linux.
+- Float aggregates and aggregate parameters larger than 8 bytes remain
+  uncoerced; `cli_abi_c_structs` stays Windows-only until full SysV/AAPCS64
+  eightbyte/HFA classification lands.
+- New `div_family` regression covers `div`/`ldiv`/`lldiv`/`imaxdiv`.
+- Windows: 323/323 CTest, 725/725 regression. Linux: 322/322 CTest,
+  725/725 regression.
