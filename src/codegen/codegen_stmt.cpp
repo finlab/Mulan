@@ -1,0 +1,890 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Zhang Guolong
+
+// owns:      statement and terminator lowering
+// not:       expression lowering
+// pass:      codegen
+// concept:   LLVM code generation
+
+#include "codegen/codegen_internal.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <limits>
+#include <memory>
+#include <optional>
+#include <string>
+#include <type_traits>
+#include <unordered_map>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#include <llvm/Analysis/CGSCCPassManager.h>
+#include <llvm/Analysis/LoopAnalysisManager.h>
+#include <llvm/BinaryFormat/Dwarf.h>
+#include <llvm/Config/llvm-config.h>
+#include <llvm/IR/DIBuilder.h>
+#include <llvm/IR/DebugInfoMetadata.h>
+#include <llvm/IR/BasicBlock.h>
+#include <llvm/IR/Constants.h>
+#include <llvm/IR/DerivedTypes.h>
+#include <llvm/IR/Function.h>
+#include <llvm/IR/IRBuilder.h>
+#include <llvm/IR/Intrinsics.h>
+#include <llvm/IR/LegacyPassManager.h>
+#include <llvm/IR/LLVMContext.h>
+#include <llvm/IR/Module.h>
+#include <llvm/IR/Type.h>
+#include <llvm/IR/Verifier.h>
+#include <llvm/MC/TargetRegistry.h>
+#include <llvm/Passes/OptimizationLevel.h>
+#include <llvm/Passes/PassBuilder.h>
+#include <llvm/Support/Alignment.h>
+#include <llvm/Support/FileSystem.h>
+#include <llvm/Support/TargetSelect.h>
+#include <llvm/Support/raw_ostream.h>
+#include <llvm/Target/TargetMachine.h>
+#include <llvm/Target/TargetOptions.h>
+#include <llvm/TargetParser/Triple.h>
+
+namespace muc {
+namespace codegen_detail {
+
+  void Generator::lower_stmt(llvm::IRBuilder<>& builder, const mir::Stmt& statement) {
+    set_debug_location(builder, statement.span);
+    std::visit(
+        [&](const auto& data) {
+          using T = std::decay_t<decltype(data)>;
+          if constexpr (std::is_same_v<T, mir::AssignStmt>) {
+            llvm::Value* value = rvalue(builder, data.rvalue);
+            if (value != nullptr) {
+              llvm::Value* address = place_address(builder, data.place);
+              builder.CreateStore(value, address);
+            }
+          } else if constexpr (std::is_same_v<T, mir::ClearStmt>) {
+            llvm::Value* address = place_address(builder, data.place);
+            builder.CreateStore(llvm::Constant::getNullValue(type(data.type)), address);
+          } else if constexpr (std::is_same_v<T, mir::CheckBoundsStmt>) {
+            llvm::Value* index = operand(builder, data.index);
+            llvm::Type* index_type = type(types_.isize_type());
+            llvm::Value* negative =
+                builder.CreateICmpSLT(index, llvm::ConstantInt::get(index_type, 0));
+            llvm::Value* length = data.has_dynamic_length
+                                      ? operand(builder, data.length_operand)
+                                      : llvm::ConstantInt::get(index_type, data.length);
+            llvm::Value* too_large = builder.CreateICmpSGE(index, length);
+            llvm::Value* failed = builder.CreateOr(negative, too_large);
+            branch_on_failure(builder, failed, data.fail);
+          } else if constexpr (std::is_same_v<T, mir::CheckNullStmt>) {
+            llvm::Value* pointer = operand(builder, data.pointer);
+            if (types_.is_delegate(data.pointer.type) ||
+                types_.is_interface_value(data.pointer.type)) {
+              pointer = builder.CreateExtractValue(pointer, {0});
+            }
+            llvm::Value* failed = builder.CreateICmpEQ(
+                pointer, llvm::ConstantPointerNull::get(llvm::PointerType::getUnqual(context_)));
+            branch_on_failure(builder, failed, data.fail);
+          } else if constexpr (std::is_same_v<T, mir::CheckArithmeticStmt>) {
+            llvm::Value* lhs = operand(builder, data.lhs);
+            llvm::Value* rhs = operand(builder, data.rhs);
+            llvm::IntegerType* ty =
+                llvm::cast<llvm::IntegerType>(type(data.lhs.type));
+            const std::uint64_t bits = types_.info(data.lhs.type).bits;
+            const bool is_signed = types_.is_signed_integer(data.lhs.type);
+            llvm::Value* failed = nullptr;
+            const auto add_failure = [&](llvm::Value* condition) {
+              failed = failed ? builder.CreateOr(failed, condition) : condition;
+            };
+            if (data.op == BinaryOp::Divide || data.op == BinaryOp::Remainder) {
+              add_failure(builder.CreateICmpEQ(rhs, llvm::ConstantInt::get(ty, 0)));
+              if (is_signed) {
+                const std::int64_t minimum =
+                    bits == 64 ? std::numeric_limits<std::int64_t>::min()
+                               : -(std::int64_t{1} << (bits - 1));
+                llvm::Value* overflow = builder.CreateAnd(
+                    builder.CreateICmpEQ(lhs, llvm::ConstantInt::getSigned(ty, minimum)),
+                    builder.CreateICmpEQ(rhs, llvm::ConstantInt::getSigned(ty, -1)));
+                add_failure(overflow);
+              }
+            } else if (data.op == BinaryOp::ShiftLeft ||
+                       data.op == BinaryOp::ShiftRight) {
+              // Counts below zero or at/above the width are invalid; compare in i64 so a
+              // negative signed count reads as a huge unsigned value.
+              llvm::IntegerType* count_ty =
+                  llvm::cast<llvm::IntegerType>(type(data.rhs.type));
+              llvm::Value* count = rhs;
+              llvm::Type* i64_type = builder.getInt64Ty();
+              if (count_ty->getBitWidth() < 64) {
+                count = types_.is_signed_integer(data.rhs.type)
+                            ? builder.CreateSExt(count, i64_type)
+                            : builder.CreateZExt(count, i64_type);
+              }
+              llvm::Value* invalid = builder.CreateICmpUGE(
+                  count, llvm::ConstantInt::get(i64_type, bits));
+              add_failure(invalid);
+              if (is_signed && data.op == BinaryOp::ShiftLeft) {
+                llvm::Value* count_as_ty =
+                    count_ty->getBitWidth() < bits
+                        ? builder.CreateZExt(rhs, ty)
+                        : (count_ty->getBitWidth() > bits
+                               ? builder.CreateTrunc(rhs, ty)
+                               : rhs);
+                llvm::Value* safe_count = builder.CreateSelect(
+                    invalid, llvm::ConstantInt::get(ty, 0), count_as_ty);
+                llvm::Value* shifted = builder.CreateShl(lhs, safe_count);
+                llvm::Value* restored = builder.CreateAShr(shifted, safe_count);
+                add_failure(builder.CreateICmpNE(restored, lhs));
+              }
+            } else if (is_signed && (data.op == BinaryOp::Add ||
+                                     data.op == BinaryOp::Subtract ||
+                                     data.op == BinaryOp::Multiply)) {
+              const llvm::Intrinsic::ID intrinsic_id =
+                  data.op == BinaryOp::Add
+                      ? llvm::Intrinsic::sadd_with_overflow
+                      : (data.op == BinaryOp::Subtract
+                             ? llvm::Intrinsic::ssub_with_overflow
+                             : llvm::Intrinsic::smul_with_overflow);
+              llvm::Value* pair = builder.CreateIntrinsic(intrinsic_id, {ty}, {lhs, rhs});
+              add_failure(builder.CreateExtractValue(pair, 1));
+            }
+            if (failed != nullptr) branch_on_failure(builder, failed, data.fail);
+          } else if constexpr (std::is_same_v<T, mir::CheckFloatToIntStmt>) {
+            llvm::Value* value = operand(builder, data.value);
+            llvm::Type* float_ty = type(data.value.type);
+            const std::uint64_t bits = types_.info(data.to).bits;
+            const bool is_signed = types_.is_signed_integer(data.to);
+            const double upper =
+                std::ldexp(1.0, static_cast<int>(is_signed ? bits - 1 : bits));
+            const double lower = is_signed ? -upper : 0.0;
+            llvm::Value* invalid =
+                builder.CreateFCmpUNO(value, value);
+            llvm::Value* too_low = builder.CreateFCmpOLT(
+                value, llvm::ConstantFP::get(float_ty, lower));
+            llvm::Value* too_high = builder.CreateFCmpOGE(
+                value, llvm::ConstantFP::get(float_ty, upper));
+            llvm::Value* failed = builder.CreateOr(
+                invalid, builder.CreateOr(too_low, too_high));
+            branch_on_failure(builder, failed, data.fail);
+          } else if constexpr (std::is_same_v<T, mir::BorrowAcquireStmt>) {
+            llvm::PointerType* ptr_ty = llvm::PointerType::getUnqual(context_);
+            llvm::Value* address = operand_address(builder, data.value);
+            llvm::Value* handle = builder.CreateLoad(type(data.value.type), address);
+            llvm::BasicBlock* acquired =
+                llvm::BasicBlock::Create(context_, "borrow.acq", current_llvm_function_);
+            llvm::BasicBlock* done =
+                llvm::BasicBlock::Create(context_, "borrow.done", current_llvm_function_);
+            builder.CreateCondBr(
+                builder.CreateICmpEQ(handle, llvm::ConstantPointerNull::get(ptr_ty)),
+                done, acquired);
+            builder.SetInsertPoint(acquired);
+            emit_retain_at(builder, data.value.type, address);
+            llvm::Type* i64 = llvm::Type::getInt64Ty(context_);
+            llvm::Value* word =
+                builder.CreateLoad(i64, borrow_word_address(builder, data.value.type, handle));
+            builder.CreateStore(
+                builder.CreateAdd(word, llvm::ConstantInt::get(i64, 1)),
+                borrow_word_address(builder, data.value.type, handle));
+            builder.CreateBr(done);
+            builder.SetInsertPoint(done);
+            builder.CreateStore(handle, slot(data.destination));
+          } else if constexpr (std::is_same_v<T, mir::BorrowReleaseStmt>) {
+            llvm::PointerType* ptr_ty = llvm::PointerType::getUnqual(context_);
+            llvm::Value* address = operand_address(builder, data.value);
+            llvm::Value* handle = builder.CreateLoad(type(data.value.type), address);
+            llvm::BasicBlock* release =
+                llvm::BasicBlock::Create(context_, "borrow.rel", current_llvm_function_);
+            llvm::BasicBlock* done =
+                llvm::BasicBlock::Create(context_, "borrow.done", current_llvm_function_);
+            builder.CreateCondBr(
+                builder.CreateICmpEQ(handle, llvm::ConstantPointerNull::get(ptr_ty)),
+                done, release);
+            builder.SetInsertPoint(release);
+            llvm::Type* i64 = llvm::Type::getInt64Ty(context_);
+            llvm::Value* word =
+                builder.CreateLoad(i64, borrow_word_address(builder, data.value.type, handle));
+            builder.CreateStore(
+                builder.CreateSub(word, llvm::ConstantInt::get(i64, 1)),
+                borrow_word_address(builder, data.value.type, handle));
+            emit_release_at(builder, data.value.type, address);
+            builder.CreateBr(done);
+            builder.SetInsertPoint(done);
+          } else if constexpr (std::is_same_v<T, mir::TagCheckStmt>) {
+            llvm::Value* address = operand_address(builder, data.value);
+            llvm::Value* tag = builder.CreateLoad(llvm::Type::getInt32Ty(context_), address);
+            branch_on_failure(
+                builder,
+                builder.CreateICmpNE(tag, llvm::ConstantInt::get(
+                                             llvm::Type::getInt32Ty(context_),
+                                             data.alternative)),
+                data.fail);
+          } else if constexpr (std::is_same_v<T, mir::BorrowCheckStmt>) {
+            llvm::PointerType* ptr_ty = llvm::PointerType::getUnqual(context_);
+            llvm::Value* address = operand_address(builder, data.value);
+            llvm::Value* handle = builder.CreateLoad(type(data.value.type), address);
+            llvm::BasicBlock* test =
+                llvm::BasicBlock::Create(context_, "borrow.test", current_llvm_function_);
+            llvm::BasicBlock* done =
+                llvm::BasicBlock::Create(context_, "borrow.done", current_llvm_function_);
+            builder.CreateCondBr(
+                builder.CreateICmpEQ(handle, llvm::ConstantPointerNull::get(ptr_ty)),
+                done, test);
+            builder.SetInsertPoint(test);
+            llvm::Type* i64 = llvm::Type::getInt64Ty(context_);
+            llvm::Value* word =
+                builder.CreateLoad(i64, borrow_word_address(builder, data.value.type, handle));
+            branch_on_failure(
+                builder, builder.CreateICmpNE(word, llvm::ConstantInt::get(i64, 0)),
+                data.fail);
+            builder.CreateBr(done);
+            builder.SetInsertPoint(done);
+          } else if constexpr (std::is_same_v<T, mir::WeakUpgradeStmt>) {
+            llvm::Value* weak = operand(builder, data.weak);
+            llvm::Value* upgraded = builder.CreateCall(weak_upgrade_hook_, {weak});
+            if (data.throwing) {
+              llvm::Value* failed = builder.CreateICmpEQ(
+                  upgraded, llvm::ConstantPointerNull::get(
+                                llvm::PointerType::getUnqual(context_)));
+              branch_on_failure(builder, failed, data.fail);
+            }
+            builder.CreateStore(upgraded, slot(data.destination));
+          } else if constexpr (std::is_same_v<T, mir::RaiseExceptionStmt>) {
+            builder.CreateStore(
+                llvm::ConstantPointerNull::get(
+                    llvm::PointerType::getUnqual(context_)),
+                exc_value_);
+            builder.CreateStore(
+                llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_),
+                                       static_cast<std::uint64_t>(data.tag.value())),
+                exc_tag_);
+            builder.CreateStore(
+                llvm::ConstantInt::get(llvm::Type::getInt8Ty(context_), 1),
+                exc_pending_);
+          } else if constexpr (std::is_same_v<T, mir::MakeDynamicStmt>) {
+            const TypeId dynamic_type =
+                current_function_->locals[data.destination.value()].type;
+            llvm::Value* address = slot(data.destination);
+            llvm::Value* data_value = operand(builder, data.value);
+            std::vector<llvm::Constant*> methods;
+            methods.reserve(data.methods.size() + 1);
+            methods.push_back(class_drop(data.concrete));  // slot 0: drop
+            for (FuncId method : data.methods) {
+              methods.push_back(llvm_functions_.at(method.value()));
+            }
+            auto* array_type =
+                llvm::ArrayType::get(llvm::PointerType::getUnqual(context_),
+                                     methods.size());
+            auto* table = new llvm::GlobalVariable(
+                *module_, array_type, true, llvm::GlobalValue::InternalLinkage,
+                llvm::ConstantArray::get(array_type, methods), ".vtable");
+            // The dynamic value owns a reference to the object.
+            builder.CreateCall(retain_hook_, {data_value});
+            builder.CreateStore(data_value,
+                                builder.CreateStructGEP(type(dynamic_type), address, 0));
+            builder.CreateStore(table,
+                                builder.CreateStructGEP(type(dynamic_type), address, 1));
+            builder.CreateStore(
+                llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_),
+                                       static_cast<std::uint64_t>(data.concrete.value())),
+                builder.CreateStructGEP(type(dynamic_type), address, 2));
+          } else if constexpr (std::is_same_v<T, mir::DynamicUpcastStmt>) {
+            const TypeId source_type =
+                current_function_->locals[data.receiver.value()].type;
+            const TypeId target_type =
+                current_function_->locals[data.destination.value()].type;
+            llvm::Value* source_address = slot(data.receiver);
+            llvm::Value* data_value = builder.CreateLoad(
+                llvm::PointerType::getUnqual(context_),
+                builder.CreateStructGEP(type(source_type), source_address, 0));
+            llvm::Value* tag = builder.CreateLoad(
+                llvm::Type::getInt64Ty(context_),
+                builder.CreateStructGEP(type(source_type), source_address, 2));
+            llvm::Value* table =
+                builder.CreateCall(iface_table(data.target_interface), {tag});
+            builder.CreateCall(retain_hook_, {data_value});
+            llvm::Value* target_address = slot(data.destination);
+            builder.CreateStore(
+                data_value,
+                builder.CreateStructGEP(type(target_type), target_address, 0));
+            builder.CreateStore(
+                table,
+                builder.CreateStructGEP(type(target_type), target_address, 1));
+            builder.CreateStore(
+                tag,
+                builder.CreateStructGEP(type(target_type), target_address, 2));
+          } else if constexpr (std::is_same_v<T, mir::DynamicIsStmt>) {
+            const TypeId dynamic_type =
+                current_function_->locals[data.receiver.value()].type;
+            llvm::Value* address = slot(data.receiver);
+            llvm::Value* tag = builder.CreateLoad(
+                llvm::Type::getInt64Ty(context_),
+                builder.CreateStructGEP(type(dynamic_type), address, 2));
+            llvm::Value* match = nullptr;
+            if (types_.is_interface(data.concrete)) {
+              for (const mir::MirUnit::Conformance& conformance : unit_.conformances) {
+                if (conformance.interface_type != data.concrete) continue;
+                llvm::Value* equal = builder.CreateICmpEQ(
+                    tag, llvm::ConstantInt::get(
+                             llvm::Type::getInt64Ty(context_),
+                             static_cast<std::uint64_t>(conformance.concrete.value())));
+                match = match == nullptr ? equal : builder.CreateOr(match, equal);
+              }
+              if (match == nullptr) match = llvm::ConstantInt::getFalse(context_);
+            } else {
+              match = builder.CreateICmpEQ(
+                  tag, llvm::ConstantInt::get(
+                           llvm::Type::getInt64Ty(context_),
+                           static_cast<std::uint64_t>(data.concrete.value())));
+            }
+            builder.CreateStore(builder.CreateZExt(match,
+                                                   llvm::Type::getInt8Ty(context_)),
+                                slot(data.destination));
+          } else if constexpr (std::is_same_v<T, mir::DynamicCastStmt>) {
+            const TypeId dynamic_type =
+                current_function_->locals[data.receiver.value()].type;
+            llvm::Value* address = slot(data.receiver);
+            llvm::Value* data_value = builder.CreateLoad(
+                llvm::PointerType::getUnqual(context_),
+                builder.CreateStructGEP(type(dynamic_type), address, 0));
+            llvm::Value* tag = builder.CreateLoad(
+                llvm::Type::getInt64Ty(context_),
+                builder.CreateStructGEP(type(dynamic_type), address, 2));
+            llvm::Value* match = nullptr;
+            if (types_.is_interface(data.concrete)) {
+              for (const mir::MirUnit::Conformance& conformance : unit_.conformances) {
+                if (conformance.interface_type != data.concrete) continue;
+                llvm::Value* equal = builder.CreateICmpEQ(
+                    tag, llvm::ConstantInt::get(
+                             llvm::Type::getInt64Ty(context_),
+                             static_cast<std::uint64_t>(conformance.concrete.value())));
+                match = match == nullptr ? equal : builder.CreateOr(match, equal);
+              }
+              if (match == nullptr) match = llvm::ConstantInt::getFalse(context_);
+            } else {
+              match = builder.CreateICmpEQ(
+                  tag, llvm::ConstantInt::get(
+                           llvm::Type::getInt64Ty(context_),
+                           static_cast<std::uint64_t>(data.concrete.value())));
+            }
+            llvm::BasicBlock* ok =
+                llvm::BasicBlock::Create(context_, "cast.ok", current_llvm_function_);
+            builder.CreateCondBr(match, ok, current_blocks_->at(data.fail.value()));
+            builder.SetInsertPoint(ok);
+            builder.CreateCall(retain_hook_, {data_value});
+            const TypeId destination_type =
+                current_function_->locals[data.destination.value()].type;
+            if (types_.is_dynamic_interface(destination_type)) {
+              llvm::Value* table =
+                  builder.CreateCall(iface_table(data.concrete), {tag});
+              llvm::Value* destination_address = slot(data.destination);
+              builder.CreateStore(
+                  data_value,
+                  builder.CreateStructGEP(type(destination_type), destination_address, 0));
+              builder.CreateStore(
+                  table,
+                  builder.CreateStructGEP(type(destination_type), destination_address, 1));
+              builder.CreateStore(
+                  tag,
+                  builder.CreateStructGEP(type(destination_type), destination_address, 2));
+            } else {
+              builder.CreateStore(data_value, slot(data.destination));
+            }
+          } else if constexpr (std::is_same_v<T, mir::DynamicCallStmt>) {
+            const TypeId dynamic_type =
+                current_function_->locals[data.receiver.value()].type;
+            llvm::Value* address = slot(data.receiver);
+            llvm::Value* data_value = builder.CreateLoad(
+                llvm::PointerType::getUnqual(context_),
+                builder.CreateStructGEP(type(dynamic_type), address, 0));
+            llvm::Value* itable = builder.CreateLoad(
+                llvm::PointerType::getUnqual(context_),
+                builder.CreateStructGEP(type(dynamic_type), address, 1));
+            llvm::Value* entry =
+                builder.CreateLoad(llvm::PointerType::getUnqual(context_),
+                                   builder.CreateGEP(
+                                       llvm::PointerType::getUnqual(context_), itable,
+                                       llvm::ConstantInt::get(
+                                           llvm::Type::getInt64Ty(context_),
+                                           data.slot + 1)));
+            std::vector<llvm::Type*> params{llvm::PointerType::getUnqual(context_)};
+            std::vector<llvm::Value*> args{data_value};
+            for (const mir::Operand& arg : data.args) {
+              params.push_back(type(arg.type));
+              args.push_back(operand(builder, arg));
+            }
+            llvm::Type* return_type =
+                data.has_destination
+                    ? type(current_function_->locals[data.destination.value()].type)
+                    : llvm::Type::getVoidTy(context_);
+            llvm::Value* result = builder.CreateCall(
+                llvm::FunctionType::get(return_type, params, false), entry, args);
+            if (data.has_destination) builder.CreateStore(result, slot(data.destination));
+          } else if constexpr (std::is_same_v<T, mir::ExceptionPendingStmt>) {
+            llvm::Value* pending =
+                builder.CreateLoad(llvm::Type::getInt8Ty(context_), exc_pending_);
+            builder.CreateStore(
+                builder.CreateICmpNE(pending, llvm::ConstantInt::get(
+                                                  llvm::Type::getInt8Ty(context_), 0)),
+                slot(data.destination));
+          } else if constexpr (std::is_same_v<T, mir::SetExceptionPendingStmt>) {
+            builder.CreateStore(
+                llvm::ConstantInt::get(llvm::Type::getInt8Ty(context_),
+                                       data.pending ? 1 : 0),
+                exc_pending_);
+          } else if constexpr (std::is_same_v<T, mir::RestoreExceptionPendingStmt>) {
+            llvm::Value* saved =
+                builder.CreateLoad(llvm::Type::getInt8Ty(context_), slot(data.source));
+            builder.CreateStore(saved, exc_pending_);
+          } else if constexpr (std::is_same_v<T, mir::ExceptionStateStmt>) {
+            builder.CreateStore(
+                builder.CreateLoad(llvm::PointerType::getUnqual(context_), exc_value_),
+                slot(data.value));
+            builder.CreateStore(
+                builder.CreateLoad(llvm::Type::getInt64Ty(context_), exc_tag_),
+                slot(data.tag));
+          } else if constexpr (std::is_same_v<T, mir::RestoreExceptionStateStmt>) {
+            builder.CreateStore(
+                builder.CreateLoad(llvm::PointerType::getUnqual(context_),
+                                   slot(data.value)),
+                exc_value_);
+            builder.CreateStore(
+                builder.CreateLoad(llvm::Type::getInt64Ty(context_), slot(data.tag)),
+                exc_tag_);
+          } else if constexpr (std::is_same_v<T, mir::UncaughtCheckStmt>) {
+            llvm::Value* pending =
+                builder.CreateLoad(llvm::Type::getInt8Ty(context_), exc_pending_);
+            llvm::Value* raised = builder.CreateICmpNE(
+                pending, llvm::ConstantInt::get(llvm::Type::getInt8Ty(context_), 0));
+            llvm::BasicBlock* report =
+                llvm::BasicBlock::Create(context_, "uncaught", current_llvm_function_);
+            llvm::BasicBlock* done =
+                llvm::BasicBlock::Create(context_, "uncaught.done",
+                                         current_llvm_function_);
+            builder.CreateCondBr(raised, report, done);
+            builder.SetInsertPoint(report);
+            builder.CreateCall(printf_, {string_literal("uncaught exception\n")});
+            // abort() need not flush stdio. Preserve the diagnostic when stdout is a pipe.
+            auto* ptr = llvm::PointerType::getUnqual(context_);
+            auto flush = module_->getOrInsertFunction(
+                "fflush", llvm::FunctionType::get(llvm::Type::getInt32Ty(context_), {ptr}, false));
+            builder.CreateCall(flush, {llvm::ConstantPointerNull::get(ptr)});
+            builder.CreateCall(abort_);
+            builder.CreateUnreachable();
+            builder.SetInsertPoint(done);
+          } else if constexpr (std::is_same_v<T, mir::ThrowStmt>) {
+            llvm::Type* i64 = llvm::Type::getInt64Ty(context_);
+            if (!data.rethrow) {
+              llvm::Value* value = operand(builder, data.value);
+              builder.CreateCall(retain_hook_, {value});
+              builder.CreateStore(value, exc_value_);
+              builder.CreateStore(
+                  llvm::ConstantInt::get(i64,
+                                         static_cast<std::uint64_t>(data.tag.value())),
+                  exc_tag_);
+            } else {
+              // The runtime takes a fresh reference for the propagated exception; the catch
+              // binding releases its own reference when the handler unwinds.
+              if (data.raw_value.valid()) {
+                llvm::Value* value = builder.CreateLoad(
+                    llvm::PointerType::getUnqual(context_), slot(data.raw_value));
+                builder.CreateCall(retain_hook_, {value});
+                builder.CreateStore(value, exc_value_);
+                llvm::Value* tag = builder.CreateLoad(
+                    llvm::Type::getInt64Ty(context_), slot(data.tag_local));
+                builder.CreateStore(tag, exc_tag_);
+              } else {
+                llvm::Value* value = builder.CreateLoad(
+                    llvm::PointerType::getUnqual(context_), exc_value_);
+                builder.CreateCall(retain_hook_, {value});
+              }
+            }
+            builder.CreateStore(
+                llvm::ConstantInt::get(llvm::Type::getInt8Ty(context_), 1),
+                exc_pending_);
+          } else if constexpr (std::is_same_v<T, mir::CatchMatchStmt>) {
+            llvm::Value* tag = builder.CreateLoad(llvm::Type::getInt64Ty(context_),
+                                                   exc_tag_);
+            llvm::Value* match = nullptr;
+            if (types_.is_interface(data.type)) {
+              for (const mir::MirUnit::Conformance& conformance : unit_.conformances) {
+                if (conformance.interface_type != data.type) continue;
+                llvm::Value* equal = builder.CreateICmpEQ(
+                    tag, llvm::ConstantInt::get(
+                             llvm::Type::getInt64Ty(context_),
+                             static_cast<std::uint64_t>(conformance.concrete.value())));
+                match = match == nullptr ? equal : builder.CreateOr(match, equal);
+              }
+              if (match == nullptr) {
+                match = llvm::ConstantInt::getFalse(context_);
+              }
+            } else {
+              match = builder.CreateICmpEQ(
+                  tag, llvm::ConstantInt::get(
+                           llvm::Type::getInt64Ty(context_),
+                           static_cast<std::uint64_t>(data.type.value())));
+            }
+            builder.CreateStore(builder.CreateZExt(match,
+                                                   llvm::Type::getInt8Ty(context_)),
+                                slot(data.destination));
+          } else if constexpr (std::is_same_v<T, mir::CatchBindStmt>) {
+            llvm::Value* value = builder.CreateLoad(
+                llvm::PointerType::getUnqual(context_), exc_value_);
+            if (data.dynamic_binding) {
+              llvm::Value* tag = builder.CreateLoad(
+                  llvm::Type::getInt64Ty(context_), exc_tag_);
+              llvm::Value* table =
+                  builder.CreateCall(iface_table(data.type), {tag});
+              const TypeId dynamic_type =
+                  current_function_->locals[data.destination.value()].type;
+              llvm::Value* address = slot(data.destination);
+              builder.CreateStore(value,
+                                  builder.CreateStructGEP(type(dynamic_type), address, 0));
+              builder.CreateStore(table,
+                                  builder.CreateStructGEP(type(dynamic_type), address, 1));
+              builder.CreateStore(
+                  tag, builder.CreateStructGEP(type(dynamic_type), address, 2));
+            } else {
+              builder.CreateStore(value, slot(data.destination));
+            }
+            if (data.value_destination.valid()) {
+              builder.CreateStore(value, slot(data.value_destination));
+            }
+            if (data.tag_destination.valid()) {
+              llvm::Value* tag = builder.CreateLoad(
+                  llvm::Type::getInt64Ty(context_), exc_tag_);
+              builder.CreateStore(tag, slot(data.tag_destination));
+            }
+          } else if constexpr (std::is_same_v<T, mir::DelegateEqualsStmt>) {
+            llvm::Value* left = operand(builder, data.left);
+            llvm::Value* right = operand(builder, data.right);
+            llvm::Value* code_equal = builder.CreateICmpEQ(
+                builder.CreateExtractValue(left, {0}),
+                builder.CreateExtractValue(right, {0}));
+            llvm::Value* env_equal = builder.CreateICmpEQ(
+                builder.CreateExtractValue(left, {1}),
+                builder.CreateExtractValue(right, {1}));
+            builder.CreateStore(builder.CreateAnd(code_equal, env_equal),
+                                slot(data.destination));
+          } else if constexpr (std::is_same_v<T, mir::DelegateIsNullStmt>) {
+            llvm::Value* value = operand(builder, data.value);
+            llvm::Value* code = builder.CreateExtractValue(value, {0});
+            builder.CreateStore(
+                builder.CreateICmpEQ(
+                    code, llvm::ConstantPointerNull::get(
+                              llvm::PointerType::getUnqual(context_))),
+                slot(data.destination));
+          } else if constexpr (std::is_same_v<T, mir::DynamicLengthStmt>) {
+            llvm::Type* i64 = llvm::Type::getInt64Ty(context_);
+            llvm::Value* handle = operand(builder, data.value);
+            llvm::Value* length = builder.CreateLoad(
+                i64, builder.CreateGEP(llvm::Type::getInt8Ty(context_), handle,
+                                       llvm::ConstantInt::get(i64, 8)));
+            builder.CreateStore(length, slot(data.destination));
+          } else if constexpr (std::is_same_v<T, mir::NewArrayStmt>) {
+            llvm::Type* i64 = llvm::Type::getInt64Ty(context_);
+            llvm::Type* i8 = llvm::Type::getInt8Ty(context_);
+            // Header: { rc@0, outer length@8, active borrows@16 }, then the element data.
+            const std::uint64_t data_offset = 24;
+            llvm::Value* length = operand(builder, data.length);
+            const std::uint64_t element_bytes =
+                (types_.info(data.element).bits + 7) / 8;
+            if (data.arithmetic_fail.valid()) {
+              // S13.3.R01.3: a negative length or a byte-count overflow is a size error.
+              llvm::Value* negative =
+                  builder.CreateICmpSLT(length, llvm::ConstantInt::get(i64, 0));
+              branch_on_failure(builder, negative, data.arithmetic_fail);
+              if (element_bytes != 0) {
+                const std::uint64_t max_length =
+                    (std::numeric_limits<std::uint64_t>::max() - data_offset) /
+                    element_bytes;
+                llvm::Value* overflow = builder.CreateICmpUGT(
+                    length, llvm::ConstantInt::get(i64, max_length));
+                branch_on_failure(builder, overflow, data.arithmetic_fail);
+              }
+            }
+            llvm::Value* bytes = builder.CreateAdd(
+                llvm::ConstantInt::get(i64, data_offset),
+                builder.CreateMul(length,
+                                  llvm::ConstantInt::get(i64, element_bytes)));
+            llvm::Value* block = builder.CreateCall(
+                calloc_, {llvm::ConstantInt::get(i64, 1), bytes});
+            if (data.oom_fail.valid()) {
+              llvm::Value* failed = builder.CreateICmpEQ(
+                  block, llvm::ConstantPointerNull::get(
+                             llvm::PointerType::getUnqual(context_)));
+              branch_on_failure(builder, failed, data.oom_fail);
+            }
+            builder.CreateStore(llvm::ConstantInt::get(i64, 1), block);
+            builder.CreateStore(
+                length, builder.CreateGEP(i8, block, llvm::ConstantInt::get(i64, 8)));
+            builder.CreateStore(block, slot(data.destination));
+          } else if constexpr (std::is_same_v<T, mir::ArrayElementAddressStmt>) {
+            llvm::Type* i64 = llvm::Type::getInt64Ty(context_);
+            llvm::Type* i8 = llvm::Type::getInt8Ty(context_);
+            llvm::Value* handle = operand(builder, data.array);
+            llvm::Value* data_address = builder.CreateGEP(
+                i8, handle, llvm::ConstantInt::get(i64, 24));
+            llvm::Value* index = operand(builder, data.index);
+            const std::uint64_t element_bytes =
+                (types_.info(data.element).bits + 7) / 8;
+            llvm::Value* address = builder.CreateGEP(
+                i8, data_address,
+                builder.CreateMul(index,
+                                  llvm::ConstantInt::get(i64, element_bytes)));
+            builder.CreateStore(address, slot(data.destination));
+          } else if constexpr (std::is_same_v<T, mir::MakeCapturingDelegateStmt>) {
+            llvm::Type* i64 = llvm::Type::getInt64Ty(context_);
+            const TypeId delegate =
+                current_function_->locals[data.destination.value()].type;
+            llvm::Value* env = builder.CreateCall(
+                calloc_,
+                {llvm::ConstantInt::get(i64, 1),
+                 llvm::ConstantInt::get(
+                     i64, (types_.info(data.env_type).bits + 7) / 8)});
+            builder.CreateStore(llvm::ConstantInt::get(i64, 1), env);
+            builder.CreateStore(
+                env_drop(data.env_type),
+                builder.CreateStructGEP(type(data.env_type), env, 1));
+            const TypeInfo& env_info = types_.info(data.env_type);
+            for (std::size_t i = 0; i < data.captures.size(); ++i) {
+              llvm::Value* capture = operand(builder, data.captures[i]);
+              const TypeId capture_type = env_info.fields[i + 2].type;
+              const bool weak_capture = env_info.fields[i + 2].is_weak;
+              if (types_.is_class(capture_type)) {
+                builder.CreateCall(weak_capture ? weak_retain_hook_ : retain_hook_,
+                                   {capture});
+              } else if (types_.is_delegate(capture_type)) {
+                builder.CreateCall(
+                    array_retain_hook_,
+                    {builder.CreateExtractValue(capture, {1})});
+              }
+              builder.CreateStore(
+                  capture,
+                  builder.CreateStructGEP(type(data.env_type), env,
+                                          static_cast<unsigned>(i + 2)));
+            }
+            llvm::Value* destination = slot(data.destination);
+            builder.CreateStore(
+                llvm_functions_.at(data.function.value()),
+                builder.CreateStructGEP(type(delegate), destination, 0));
+            builder.CreateStore(
+                env, builder.CreateStructGEP(type(delegate), destination, 1));
+          } else if constexpr (std::is_same_v<T, mir::MakeDelegateStmt>) {
+            llvm::Type* ptr = llvm::PointerType::getUnqual(context_);
+            const TypeId delegate = current_function_->locals[data.destination.value()].type;
+            llvm::Value* slot_value = slot(data.destination);
+            llvm::Value* code = data.source.valid() ? delegate_thunk(data.source)
+                                                    : operand(builder, data.value);
+            builder.CreateStore(code,
+                                builder.CreateStructGEP(type(delegate), slot_value, 0));
+            builder.CreateStore(llvm::ConstantPointerNull::get(
+                                    llvm::cast<llvm::PointerType>(ptr)),
+                                builder.CreateStructGEP(type(delegate), slot_value, 1));
+          } else if constexpr (std::is_same_v<T, mir::IndirectCallStmt>) {
+            llvm::Value* callee = operand(builder, data.callee);
+            const TypeInfo& signature = types_.info(data.callee.type);
+            const bool is_delegate = types_.is_delegate(data.callee.type);
+            // Unsafe (non-delegate) function pointers are C ABI (S17.3.R01); their
+            // aggregate arguments/returns use the same Win64 coercion as direct calls.
+            const bool c_abi = !is_delegate && signature.is_unsafe;
+            const CAggregate return_coercion =
+                c_abi ? c_aggregate(signature.element) : CAggregate::None;
+            std::vector<llvm::Type*> params;
+            std::vector<llvm::Value*> args;
+            if (is_delegate) {
+              llvm::Value* env = builder.CreateExtractValue(callee, {1});
+              callee = builder.CreateExtractValue(callee, {0});
+              params.push_back(llvm::PointerType::getUnqual(context_));
+              args.push_back(env);
+            }
+            llvm::Value* sret_slot = nullptr;
+            if (return_coercion == CAggregate::ByRef) {
+              sret_slot = entry_alloca(builder, type(signature.element));
+              args.push_back(sret_slot);
+              params.push_back(llvm::PointerType::getUnqual(context_));
+            }
+            std::vector<TypeId> arg_types;
+            arg_types.reserve(data.args.size());
+            for (std::size_t i = 0; i < data.args.size(); ++i) {
+              const TypeId arg_type =
+                  i < signature.fields.size() ? signature.fields[i].type
+                                              : data.args[i].type;
+              arg_types.push_back(arg_type);
+              llvm::Value* value = operand(builder, data.args[i]);
+              const CAggregate coercion =
+                  c_abi ? c_aggregate(arg_type) : CAggregate::None;
+              llvm::Type* param_type = type(arg_type);
+              if (is_value_coercion(coercion)) {
+                llvm::Value* temp = entry_alloca(builder, value->getType());
+                builder.CreateStore(value, temp);
+                param_type = coerce_type(arg_type);
+                value = builder.CreateLoad(
+                    param_type,
+                    builder.CreateBitCast(
+                        temp, llvm::PointerType::get(context_, 0)));
+              } else if (coercion == CAggregate::ByRef) {
+                llvm::Value* temp = entry_alloca(builder, value->getType());
+                builder.CreateStore(value, temp);
+                param_type = llvm::PointerType::getUnqual(context_);
+                value = temp;
+              }
+              params.push_back(param_type);
+              args.push_back(value);
+            }
+            llvm::Type* return_type =
+                (is_value_coercion(return_coercion))
+                    ? coerce_type(signature.element)
+                    : (return_coercion == CAggregate::ByRef
+                           ? llvm::Type::getVoidTy(context_)
+                           : type(signature.element));
+            llvm::CallInst* result = builder.CreateCall(
+                llvm::FunctionType::get(return_type, params, false), callee, args);
+            if (c_abi) {
+              add_c_abi_call_attrs(result, signature.element, arg_types,
+                                   is_delegate ? 1u : 0u);
+            }
+            if (data.has_destination) {
+              if (is_value_coercion(return_coercion)) {
+                builder.CreateStore(
+                    result, builder.CreateBitCast(
+                                slot(data.destination),
+                                llvm::PointerType::get(context_, 0)));
+              } else if (return_coercion == CAggregate::ByRef) {
+                builder.CreateStore(
+                    builder.CreateLoad(type(signature.element), sret_slot),
+                    slot(data.destination));
+              } else {
+                builder.CreateStore(result, slot(data.destination));
+              }
+            }
+          } else if constexpr (std::is_same_v<T, mir::ExternStoreStmt>) {
+            builder.CreateStore(
+                operand(builder, data.value),
+                extern_global(data.name, data.type));
+          } else if constexpr (std::is_same_v<T, mir::RetainStmt>) {
+            emit_retain_at(builder, data.value.type, operand_address(builder, data.value));
+          } else if constexpr (std::is_same_v<T, mir::ReleaseStmt>) {
+            emit_release_at(builder, data.value.type, operand_address(builder, data.value));
+          } else if constexpr (std::is_same_v<T, mir::AllocateStmt>) {
+            llvm::Value* raw = builder.CreateCall(
+                calloc_, {llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_), 1),
+                          llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_),
+                                                 data.bytes)});
+            // The object header stores the packed [strong:u32|weak:u32] reference counts.
+            builder.CreateStore(llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_), 1),
+                                raw);
+            builder.CreateStore(raw, slot(data.destination));
+          } else if constexpr (std::is_same_v<T, mir::FreeObjectStmt>) {
+            // A constructor that threw leaves no constructed object: only the storage goes.
+            builder.CreateCall(free_, {operand(builder, data.value)});
+          } else {
+            const mir::MirFunction& callee = unit_.functions.at(data.callee.value());
+            const bool c_abi = callee.is_extern || callee.is_export;
+            const CAggregate return_coercion =
+                c_abi ? c_aggregate(callee.return_type) : CAggregate::None;
+            llvm::Value* sret_slot = nullptr;
+            std::vector<llvm::Value*> args;
+            args.reserve(data.args.size() + 1);
+            if (return_coercion == CAggregate::ByRef) {
+              sret_slot = entry_alloca(builder, type(callee.return_type));
+              args.push_back(sret_slot);
+            }
+            std::vector<TypeId> arg_types;
+            arg_types.reserve(data.args.size());
+            for (std::size_t i = 0; i < data.args.size(); ++i) {
+              const mir::Operand& arg = data.args[i];
+              arg_types.push_back(arg.type);
+              llvm::Value* value = operand(builder, arg);
+              // C ABI coercion applies to fixed and variadic aggregate arguments alike
+              // (S17.2.R01); scalar varargs still get default promotions.
+              const CAggregate coercion = c_abi ? c_aggregate(arg.type)
+                                                : CAggregate::None;
+              if (coercion == CAggregate::None && callee.is_variadic &&
+                  i >= callee.params.size()) {
+                value = promote_vararg(builder, value, arg.type);
+              }
+              if (is_value_coercion(coercion)) {
+                llvm::Value* temp = entry_alloca(builder, value->getType());
+                builder.CreateStore(value, temp);
+                value = builder.CreateLoad(
+                    coerce_type(arg.type),
+                    builder.CreateBitCast(
+                        temp, llvm::PointerType::get(context_, 0)));
+              } else if (coercion == CAggregate::ByRef) {
+                llvm::Value* temp = entry_alloca(builder, value->getType());
+                builder.CreateStore(value, temp);
+                value = temp;
+              }
+              args.push_back(value);
+            }
+            llvm::CallInst* call =
+                builder.CreateCall(llvm_functions_.at(data.callee.value()), args);
+            if (c_abi) {
+              add_c_abi_call_attrs(call, callee.return_type, arg_types, 0);
+            }
+            if (data.has_destination) {
+              if (is_value_coercion(return_coercion)) {
+                builder.CreateStore(
+                    call, builder.CreateBitCast(
+                              slot(data.destination.local),
+                              llvm::PointerType::get(context_, 0)));
+              } else if (return_coercion == CAggregate::ByRef) {
+                builder.CreateStore(
+                    builder.CreateLoad(type(callee.return_type), sret_slot),
+                    slot(data.destination.local));
+              } else {
+                builder.CreateStore(call, slot(data.destination.local));
+              }
+            }
+          }
+        },
+        statement.data);
+  }
+
+
+  void Generator::lower_terminator(llvm::IRBuilder<>& builder, const mir::Terminator& terminator) {
+    std::visit(
+        [&](const auto& data) {
+          using T = std::decay_t<decltype(data)>;
+          if constexpr (std::is_same_v<T, mir::GotoTerminator>) {
+            builder.CreateBr(block_at(data.target));
+          } else if constexpr (std::is_same_v<T, mir::BranchTerminator>) {
+            llvm::Value* condition = operand(builder, data.condition);
+            llvm::Value* test = builder.CreateICmpNE(
+                condition, llvm::ConstantInt::get(llvm::Type::getInt8Ty(context_), 0));
+            builder.CreateCondBr(test, block_at(data.then_block), block_at(data.else_block));
+          } else if constexpr (std::is_same_v<T, mir::ReturnTerminator>) {
+            if (data.has_value) {
+              llvm::Value* value = operand(builder, data.value);
+              const mir::MirFunction& fn = *current_function_;
+              const CAggregate coercion =
+                  (fn.is_extern || fn.is_export) ? c_aggregate(fn.return_type)
+                                                 : CAggregate::None;
+              if (is_value_coercion(coercion)) {
+                llvm::Value* temp = entry_alloca(builder, value->getType());
+                builder.CreateStore(value, temp);
+                llvm::Value* bits = builder.CreateLoad(
+                    coerce_type(fn.return_type),
+                    builder.CreateBitCast(
+                        temp, llvm::PointerType::get(context_, 0)));
+                builder.CreateRet(bits);
+              } else if (coercion == CAggregate::ByRef) {
+                builder.CreateStore(value, current_sret_);
+                builder.CreateRetVoid();
+              } else {
+                builder.CreateRet(value);
+              }
+            } else {
+              builder.CreateRetVoid();
+            }
+          } else {
+            builder.CreateUnreachable();
+          }
+        },
+        terminator);
+  }
+
+}  // namespace codegen_detail
+}  // namespace muc

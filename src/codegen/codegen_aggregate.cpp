@@ -1,0 +1,491 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Zhang Guolong
+
+// owns:      aggregate, class, interface, and lifecycle helpers
+// not:       scalar expression lowering
+// pass:      codegen
+// concept:   LLVM code generation
+
+#include "codegen/codegen_internal.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <limits>
+#include <memory>
+#include <optional>
+#include <string>
+#include <type_traits>
+#include <unordered_map>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#include <llvm/Analysis/CGSCCPassManager.h>
+#include <llvm/Analysis/LoopAnalysisManager.h>
+#include <llvm/BinaryFormat/Dwarf.h>
+#include <llvm/Config/llvm-config.h>
+#include <llvm/IR/DIBuilder.h>
+#include <llvm/IR/DebugInfoMetadata.h>
+#include <llvm/IR/BasicBlock.h>
+#include <llvm/IR/Constants.h>
+#include <llvm/IR/DerivedTypes.h>
+#include <llvm/IR/Function.h>
+#include <llvm/IR/IRBuilder.h>
+#include <llvm/IR/Intrinsics.h>
+#include <llvm/IR/LegacyPassManager.h>
+#include <llvm/IR/LLVMContext.h>
+#include <llvm/IR/Module.h>
+#include <llvm/IR/Type.h>
+#include <llvm/IR/Verifier.h>
+#include <llvm/MC/TargetRegistry.h>
+#include <llvm/Passes/OptimizationLevel.h>
+#include <llvm/Passes/PassBuilder.h>
+#include <llvm/Support/Alignment.h>
+#include <llvm/Support/FileSystem.h>
+#include <llvm/Support/TargetSelect.h>
+#include <llvm/Support/raw_ostream.h>
+#include <llvm/Target/TargetMachine.h>
+#include <llvm/Target/TargetOptions.h>
+#include <llvm/TargetParser/Triple.h>
+
+namespace muc {
+namespace codegen_detail {
+
+  llvm::Value* Generator::iface_vtable(const mir::MirUnit::Conformance& conformance) {
+    const std::uint64_t key =
+        (static_cast<std::uint64_t>(conformance.concrete.value()) << 32) |
+        conformance.interface_type.value();
+    const auto cached = iface_tables_.find(key);
+    if (cached != iface_tables_.end()) return cached->second;
+    std::vector<llvm::Constant*> slots;
+    slots.push_back(class_drop(conformance.concrete));
+    for (FuncId method : conformance.methods) {
+      slots.push_back(llvm_functions_.at(method.value()));
+    }
+    auto* array_type =
+        llvm::ArrayType::get(llvm::PointerType::getUnqual(context_), slots.size());
+    auto* table = new llvm::GlobalVariable(
+        *module_, array_type, true, llvm::GlobalValue::InternalLinkage,
+        llvm::ConstantArray::get(array_type, slots), ".iface.vtable");
+    iface_tables_[key] = table;
+    return table;
+  }
+
+
+  llvm::Function* Generator::iface_table(TypeId interface_type) {
+    const auto cached = iface_lookup_.find(interface_type.value());
+    if (cached != iface_lookup_.end()) return cached->second;
+    llvm::Type* ptr = llvm::PointerType::getUnqual(context_);
+    llvm::Function* function = llvm::Function::Create(
+        llvm::FunctionType::get(ptr, {llvm::Type::getInt64Ty(context_)}, false),
+        llvm::GlobalValue::InternalLinkage,
+        "muc_iface_" + std::to_string(interface_type.value()), *module_);
+    iface_lookup_[interface_type.value()] = function;
+
+    llvm::IRBuilder<> builder(llvm::BasicBlock::Create(context_, "entry", function));
+    llvm::Value* tag = function->getArg(0);
+    llvm::BasicBlock* current = builder.GetInsertBlock();
+    for (const mir::MirUnit::Conformance& conformance : unit_.conformances) {
+      if (conformance.interface_type != interface_type) continue;
+      llvm::BasicBlock* hit =
+          llvm::BasicBlock::Create(context_, "iface.hit", function);
+      llvm::BasicBlock* next =
+          llvm::BasicBlock::Create(context_, "iface.next", function);
+      builder.SetInsertPoint(current);
+      llvm::Value* equal = builder.CreateICmpEQ(
+          tag, llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_),
+                                      static_cast<std::uint64_t>(
+                                          conformance.concrete.value())));
+      builder.CreateCondBr(equal, hit, next);
+      builder.SetInsertPoint(hit);
+      builder.CreateRet(iface_vtable(conformance));
+      current = next;
+    }
+    builder.SetInsertPoint(current);
+    builder.CreateRet(llvm::ConstantPointerNull::get(llvm::cast<llvm::PointerType>(ptr)));
+    return function;
+  }
+
+
+  llvm::Function* Generator::class_drop(TypeId id) {
+    const auto found = drop_functions_.find(id.value());
+    if (found != drop_functions_.end()) return found->second;
+
+    llvm::Type* ptr = llvm::PointerType::getUnqual(context_);
+    llvm::Type* void_type = llvm::Type::getVoidTy(context_);
+    llvm::Function* function = llvm::Function::Create(
+        llvm::FunctionType::get(void_type, {ptr}, false), llvm::Function::ExternalLinkage,
+        "muc_rt_drop_" + std::to_string(id.value()), *module_);
+    drop_functions_[id.value()] = function;
+
+    llvm::BasicBlock* entry = llvm::BasicBlock::Create(context_, "entry", function);
+    llvm::BasicBlock* body = llvm::BasicBlock::Create(context_, "body", function);
+    llvm::BasicBlock* destroy = llvm::BasicBlock::Create(context_, "destroy", function);
+    llvm::BasicBlock* free_block = llvm::BasicBlock::Create(context_, "free", function);
+    llvm::BasicBlock* done = llvm::BasicBlock::Create(context_, "done", function);
+    llvm::Value* object = function->getArg(0);
+    llvm::IRBuilder<> builder(entry);
+    builder.CreateCondBr(
+        builder.CreateICmpEQ(object, llvm::ConstantPointerNull::get(
+                                         llvm::cast<llvm::PointerType>(ptr))),
+        done, body);
+
+    builder.SetInsertPoint(body);
+    const auto [strong, weak] = load_rc_counts(builder, object);
+    llvm::Value* next = builder.CreateSub(
+        strong, llvm::ConstantInt::get(llvm::Type::getInt32Ty(context_), 1));
+    builder.CreateStore(pack_rc_counts(builder, next, weak), object);
+    builder.CreateCondBr(
+        builder.CreateICmpEQ(next, llvm::ConstantInt::get(
+                                       llvm::Type::getInt32Ty(context_), 0)),
+        destroy, done);
+
+    builder.SetInsertPoint(destroy);
+    const std::string dtor_name = std::string(types_.name(id)) + ".__dtor";
+    for (std::size_t i = 0; i < unit_.functions.size(); ++i) {
+      if (std::string(interner_.view(unit_.functions[i].name)) == dtor_name) {
+        builder.CreateCall(llvm_functions_[i], {object});
+        break;
+      }
+    }
+    for (std::size_t i = 0; i < types_.info(id).fields.size(); ++i) {
+      const TypeId field_type = types_.info(id).fields[i].type;
+      llvm::Value* field_address =
+          object_address(builder, id, object, static_cast<std::uint32_t>(i));
+      emit_release_at(builder, field_type, field_address);
+    }
+    builder.CreateCondBr(
+        builder.CreateICmpEQ(weak, llvm::ConstantInt::get(
+                                       llvm::Type::getInt32Ty(context_), 0)),
+        free_block, done);
+    builder.SetInsertPoint(free_block);
+    builder.CreateCall(free_, {object});
+    builder.CreateBr(done);
+
+    builder.SetInsertPoint(done);
+    builder.CreateRetVoid();
+    return function;
+  }
+
+
+  [[nodiscard]] bool Generator::value_has_dtor(TypeId id) const {
+    if (!types_.valid(id)) return false;
+    switch (types_.kind(id)) {
+      case TypeKind::Struct: {
+        if (unit_.destructors.contains(id.value())) return true;
+        for (const StructField& field : types_.info(id).fields) {
+          if (value_has_dtor(field.type)) return true;
+        }
+        return false;
+      }
+      case TypeKind::Array: return value_has_dtor(types_.info(id).element);
+      case TypeKind::Variant: {
+        for (const VariantAlt& alternative : types_.info(id).alternatives) {
+          for (TypeId payload : alternative.payload) {
+            if (value_has_dtor(payload)) return true;
+          }
+        }
+        return false;
+      }
+      default: return false;
+    }
+  }
+
+
+  [[nodiscard]] bool Generator::aggregate_lifecycle(TypeId id) const {
+    if (!types_.needs_lifecycle(id) && !value_has_dtor(id)) return false;
+    const TypeKind k = types_.kind(id);
+    return k == TypeKind::Variant || k == TypeKind::Struct || k == TypeKind::Array;
+  }
+
+
+  llvm::Value* Generator::operand_address(llvm::IRBuilder<>& builder, const mir::Operand& value) {
+    if (const auto* place = std::get_if<mir::Place>(&value.value)) {
+      return place_address(builder, *place);
+    }
+    // The spill slot must live in the entry block: an alloca in an inner block turns the
+    // whole frame into a dynamic one (a __chkstk prologue that MinGW cannot link).
+    llvm::Function* parent = builder.GetInsertBlock()->getParent();
+    llvm::AllocaInst* slot = builder.CreateAlloca(type(value.type));
+    llvm::BasicBlock& entry_block = parent->getEntryBlock();
+    slot->removeFromParent();
+    slot->insertInto(&entry_block, entry_block.getFirstInsertionPt());
+    builder.CreateStore(operand(builder, value), slot);
+    return slot;
+  }
+
+
+  llvm::Value* Generator::data_pointer_of(llvm::IRBuilder<>& builder, llvm::Value* value) {
+    return builder.CreateExtractValue(value, {0});
+  }
+
+
+  llvm::Value* Generator::borrow_word_address(llvm::IRBuilder<>& builder, TypeId type_id,
+                                   llvm::Value* handle) {
+    const std::uint64_t offset =
+        types_.is_class(type_id) ? types_.info(type_id).borrow_offset : 16;
+    return builder.CreateGEP(llvm::Type::getInt8Ty(context_), handle,
+                             llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_), offset));
+  }
+
+
+  void Generator::emit_release_at(llvm::IRBuilder<>& builder, TypeId type_id, llvm::Value* addr) {
+    if (aggregate_lifecycle(type_id)) {
+      builder.CreateCall(aggregate_release_fn(type_id), {addr});
+      return;
+    }
+    if (!types_.needs_lifecycle(type_id)) return;
+    llvm::Value* value = builder.CreateLoad(type(type_id), addr);
+    if (types_.is_weak(type_id)) {
+      builder.CreateCall(weak_release_hook_, {value});
+      return;
+    }
+    if (types_.is_delegate(type_id)) {
+      builder.CreateCall(env_release_hook_,
+                         {builder.CreateExtractValue(value, {1})});
+      return;
+    }
+    if (types_.is_dynamic_array(type_id)) {
+      const TypeId element = types_.info(type_id).element;
+      llvm::Value* element_size = llvm::ConstantInt::get(
+          llvm::Type::getInt64Ty(context_), (types_.info(element).bits + 7) / 8);
+      const bool struct_dtor = types_.kind(element) == TypeKind::Struct &&
+                               unit_.destructors.contains(element.value());
+      const bool element_aggregate = !struct_dtor && aggregate_lifecycle(element);
+      const bool interface_element = types_.is_interface_value(element);
+      llvm::Function* hook =
+          struct_dtor || element_aggregate
+              ? array_release_struct_hook_
+              : interface_element ? array_release_interface_hook_
+                                  : array_release_hook_;
+      llvm::Value* element_drop =
+          struct_dtor
+              ? static_cast<llvm::Value*>(
+                    llvm_functions_.at(unit_.destructors.at(element.value()).value()))
+              : types_.is_class(element)
+                          ? static_cast<llvm::Value*>(class_drop(element))
+                          : element_aggregate
+                                ? static_cast<llvm::Value*>(aggregate_release_fn(element))
+                                : llvm::ConstantPointerNull::get(
+                                      llvm::PointerType::getUnqual(context_));
+      builder.CreateCall(
+          hook, {value, element_size, element_drop,
+                 llvm::ConstantInt::get(
+                     llvm::Type::getInt64Ty(context_), 24)});
+      return;
+    }
+    if (types_.is_interface_value(type_id)) {
+      llvm::Function* parent = builder.GetInsertBlock()->getParent();
+      llvm::BasicBlock* release_block =
+          llvm::BasicBlock::Create(context_, "dyn.release", parent);
+      llvm::BasicBlock* done_block = llvm::BasicBlock::Create(context_, "dyn.done", parent);
+      builder.CreateCondBr(
+          builder.CreateICmpEQ(data_pointer_of(builder, value),
+                               llvm::ConstantPointerNull::get(
+                                   llvm::PointerType::getUnqual(context_))),
+          done_block, release_block);
+      builder.SetInsertPoint(release_block);
+      llvm::Value* drop_fn = builder.CreateLoad(
+          llvm::PointerType::getUnqual(context_),
+          builder.CreateGEP(llvm::PointerType::getUnqual(context_),
+                            builder.CreateExtractValue(value, {1}),
+                            llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_), 0)));
+      builder.CreateCall(
+          llvm::FunctionType::get(llvm::Type::getVoidTy(context_),
+                                  {llvm::PointerType::getUnqual(context_)}, false),
+          drop_fn, {data_pointer_of(builder, value)});
+      builder.CreateBr(done_block);
+      builder.SetInsertPoint(done_block);
+      return;
+    }
+    if (types_.is_class(type_id)) {
+      builder.CreateCall(class_drop(type_id), {value});
+    }
+  }
+
+
+  void Generator::emit_retain_at(llvm::IRBuilder<>& builder, TypeId type_id, llvm::Value* addr) {
+    if (aggregate_lifecycle(type_id)) {
+      builder.CreateCall(aggregate_retain_fn(type_id), {addr});
+      return;
+    }
+    if (!types_.needs_lifecycle(type_id)) return;
+    llvm::Value* value = builder.CreateLoad(type(type_id), addr);
+    if (types_.is_weak(type_id)) {
+      builder.CreateCall(weak_retain_hook_, {value});
+      return;
+    }
+    if (types_.is_delegate(type_id)) {
+      builder.CreateCall(array_retain_hook_,
+                         {builder.CreateExtractValue(value, {1})});
+      return;
+    }
+    if (types_.is_interface_value(type_id)) {
+      value = builder.CreateExtractValue(value, {0});
+    }
+    builder.CreateCall(retain_hook_, {value});
+  }
+
+
+  llvm::Function* Generator::aggregate_release_fn(TypeId id) {
+    if (const auto found = aggregate_release_fn_.find(id.value());
+        found != aggregate_release_fn_.end()) {
+      return found->second;
+    }
+    return build_aggregate_fn(id, false, aggregate_release_fn_);
+  }
+
+
+  llvm::Function* Generator::aggregate_retain_fn(TypeId id) {
+    if (const auto found = aggregate_retain_fn_.find(id.value());
+        found != aggregate_retain_fn_.end()) {
+      return found->second;
+    }
+    return build_aggregate_fn(id, true, aggregate_retain_fn_);
+  }
+
+
+  llvm::Function* Generator::build_aggregate_fn(TypeId id, bool retain,
+                                     std::unordered_map<std::uint32_t, llvm::Function*>& cache) {
+    llvm::Type* ptr = llvm::PointerType::getUnqual(context_);
+    const char* prefix = retain ? "muc_rt_retain_value_" : "muc_rt_release_value_";
+    llvm::Function* function = llvm::Function::Create(
+        llvm::FunctionType::get(llvm::Type::getVoidTy(context_), {ptr}, false),
+        llvm::GlobalValue::InternalLinkage,
+        std::string(prefix) + std::to_string(id.value()), *module_);
+    cache[id.value()] = function;  // register before the body: nested/shared types recur
+    llvm::IRBuilder<> builder(llvm::BasicBlock::Create(context_, "entry", function));
+    llvm::Value* base = function->getArg(0);
+    const TypeInfo& info = types_.info(id);
+    llvm::Type* i64 = llvm::Type::getInt64Ty(context_);
+    llvm::Type* i32 = llvm::Type::getInt32Ty(context_);
+    const auto step = [&](llvm::IRBuilder<>& b2, TypeId t, llvm::Value* a) {
+      if (retain) {
+        emit_retain_at(b2, t, a);
+      } else {
+        emit_release_at(b2, t, a);
+      }
+    };
+
+    if (types_.kind(id) == TypeKind::Struct) {
+      if (const auto dtor = unit_.destructors.find(id.value());
+          dtor != unit_.destructors.end()) {
+        if (!retain) {
+          builder.CreateCall(llvm_functions_.at(dtor->second.value()), {base});
+        }
+        builder.CreateRetVoid();
+        return function;
+      }
+      for (std::size_t i = 0; i < info.fields.size(); ++i) {
+        step(builder, info.fields[i].type,
+             struct_field_address(builder, id, base, static_cast<std::uint32_t>(i), false));
+      }
+      builder.CreateRetVoid();
+      return function;
+    }
+
+    if (types_.kind(id) == TypeKind::Array) {
+      const TypeId element = info.element;
+      const std::uint64_t count = info.length;
+      llvm::Type* element_llvm = type(element);
+      auto* loop_entry = llvm::BasicBlock::Create(context_, "loop.entry", function);
+      auto* loop_cond = llvm::BasicBlock::Create(context_, "loop.cond", function);
+      auto* loop_body = llvm::BasicBlock::Create(context_, "loop.body", function);
+      auto* exit_block = llvm::BasicBlock::Create(context_, "loop.done", function);
+      builder.CreateBr(count == 0 ? exit_block : loop_entry);
+      builder.SetInsertPoint(loop_entry);
+      builder.CreateBr(loop_cond);
+      builder.SetInsertPoint(loop_cond);
+      llvm::PHINode* index = builder.CreatePHI(i64, 2);
+      index->addIncoming(llvm::ConstantInt::get(i64, 0), loop_entry);
+      builder.CreateCondBr(builder.CreateICmpUGE(index, llvm::ConstantInt::get(i64, count)),
+                           exit_block, loop_body);
+      builder.SetInsertPoint(loop_body);
+      llvm::Value* element_address =
+          builder.CreateGEP(element_llvm, builder.CreateBitCast(base, ptr), index);
+      step(builder, element, element_address);
+      // step() may end in a nested block (interface null-check diamonds); the latch must
+      // attach to the real current block, not the nominal loop_body.
+      llvm::BasicBlock* latch = builder.GetInsertBlock();
+      index->addIncoming(builder.CreateAdd(index, llvm::ConstantInt::get(i64, 1)), latch);
+      builder.CreateBr(loop_cond);
+      builder.SetInsertPoint(exit_block);
+      builder.CreateRetVoid();
+      return function;
+    }
+
+    // Variant: load the i32 tag at offset 0 and branch per alternative; only the active
+    // payload's managed slots are touched.
+    llvm::Value* tag = builder.CreateLoad(i32, base);
+    auto* exit_block = llvm::BasicBlock::Create(context_, "done", function);
+    for (std::size_t alt = 0; alt < info.alternatives.size(); ++alt) {
+      bool any = false;
+      for (TypeId payload : info.alternatives[alt].payload) {
+        if (types_.needs_lifecycle(payload)) any = true;
+      }
+      if (!any) continue;
+      auto* body = llvm::BasicBlock::Create(
+          context_, "alt" + std::to_string(alt), function);
+      auto* next_test = llvm::BasicBlock::Create(
+          context_, "alttest" + std::to_string(alt + 1), function);
+      builder.CreateCondBr(
+          builder.CreateICmpEQ(tag, llvm::ConstantInt::get(i32, static_cast<std::uint32_t>(alt))),
+          body, next_test);
+      builder.SetInsertPoint(body);
+      for (std::size_t slot = 0; slot < info.alternatives[alt].payload.size(); ++slot) {
+        const TypeId payload = info.alternatives[alt].payload[slot];
+        if (!types_.needs_lifecycle(payload)) continue;
+        const std::uint64_t offset =
+            info.payload_offset + info.alternatives[alt].payload_offsets[slot];
+        step(builder, payload,
+             builder.CreateGEP(llvm::Type::getInt8Ty(context_), base,
+                               llvm::ConstantInt::get(i64, offset)));
+      }
+      builder.CreateBr(exit_block);
+      builder.SetInsertPoint(next_test);
+    }
+    builder.CreateBr(exit_block);
+    builder.SetInsertPoint(exit_block);
+    builder.CreateRetVoid();
+    return function;
+  }
+
+
+  llvm::Value* Generator::struct_field_address(llvm::IRBuilder<>& builder, TypeId id,
+                                    llvm::Value* base, std::uint32_t index,
+                                    [[maybe_unused]] bool object) {
+    const std::uint64_t offset =
+        types_.info(id).fields.at(index).offset;
+    return builder.CreateGEP(llvm::Type::getInt8Ty(context_), base,
+                             llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_),
+                                                    offset));
+  }
+
+
+  llvm::Value* Generator::object_address(llvm::IRBuilder<>& builder, TypeId id, llvm::Value* base,
+                              std::uint32_t index) {
+    return struct_field_address(builder, id, base, index, true);
+  }
+
+
+  llvm::Type* Generator::object_type(TypeId id) {
+    const TypeInfo& info = types_.info(id);
+    std::vector<llvm::Type*> fields;
+    fields.reserve(info.fields.size() + 1);
+    fields.push_back(llvm::Type::getInt64Ty(context_));  // refcount
+    for (const StructField& field : info.fields) fields.push_back(type(field.type));
+    fields.push_back(llvm::Type::getInt64Ty(context_));  // active borrows
+    llvm::StructType* struct_type = llvm::StructType::get(context_, fields);
+    const std::uint64_t want = (info.object_bits + 7) / 8;
+    const std::uint64_t have = module_->getDataLayout().getTypeAllocSize(struct_type);
+    if (want > have) {
+      fields.push_back(llvm::ArrayType::get(llvm::Type::getInt8Ty(context_), want - have));
+      struct_type = llvm::StructType::get(context_, fields);
+    }
+    return struct_type;
+  }
+
+}  // namespace codegen_detail
+}  // namespace muc

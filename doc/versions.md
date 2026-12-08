@@ -5419,3 +5419,17 @@ Split the MIR verifier into per-area translation units. No behavior change.
   other methods are out-of-line definitions.
 - Every verifier `.cpp` is under 1000 lines (largest: 858).
 - Verified with 323/323 CTest.
+
+#### build 752 — 2026-12-08
+
+Split LLVM code generation into per-area translation units. No behavior change.
+
+- `src/codegen/llvm_codegen.cpp` (3.3k lines) now only exposes `codegen_llvm`;
+  the `Generator` class declarations live in `codegen_internal.hpp`, and the
+  bodies are split across `codegen_generator` (setup, debug info, output),
+  `codegen_function`, `codegen_runtime`, `codegen_expr`, `codegen_stmt`,
+  `codegen_aggregate`, and `codegen_cabi`.
+- Nested ABI enums and the `constexpr` classifier stay inline in the internal
+  header; all other methods are out-of-line definitions.
+- Every codegen `.cpp` is under 1000 lines (largest: 891).
+- Verified with 323/323 CTest.

@@ -1,0 +1,433 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Zhang Guolong
+
+// owns:      generator construction, module setup, debug info, and output
+// not:       expression/statement lowering
+// pass:      codegen
+// concept:   LLVM code generation
+
+#include "codegen/codegen_internal.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <limits>
+#include <memory>
+#include <optional>
+#include <string>
+#include <type_traits>
+#include <unordered_map>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#include <llvm/Analysis/CGSCCPassManager.h>
+#include <llvm/Analysis/LoopAnalysisManager.h>
+#include <llvm/BinaryFormat/Dwarf.h>
+#include <llvm/Config/llvm-config.h>
+#include <llvm/IR/DIBuilder.h>
+#include <llvm/IR/DebugInfoMetadata.h>
+#include <llvm/IR/BasicBlock.h>
+#include <llvm/IR/Constants.h>
+#include <llvm/IR/DerivedTypes.h>
+#include <llvm/IR/Function.h>
+#include <llvm/IR/IRBuilder.h>
+#include <llvm/IR/Intrinsics.h>
+#include <llvm/IR/LegacyPassManager.h>
+#include <llvm/IR/LLVMContext.h>
+#include <llvm/IR/Module.h>
+#include <llvm/IR/Type.h>
+#include <llvm/IR/Verifier.h>
+#include <llvm/MC/TargetRegistry.h>
+#include <llvm/Passes/OptimizationLevel.h>
+#include <llvm/Passes/PassBuilder.h>
+#include <llvm/Support/Alignment.h>
+#include <llvm/Support/FileSystem.h>
+#include <llvm/Support/TargetSelect.h>
+#include <llvm/Support/raw_ostream.h>
+#include <llvm/Target/TargetMachine.h>
+#include <llvm/Target/TargetOptions.h>
+#include <llvm/TargetParser/Triple.h>
+
+namespace muc {
+namespace codegen_detail {
+
+  Generator::Generator(const mir::MirUnit& unit, const TypeTable& types, const TargetInfo& target,
+            const StringInterner& interner, const SourceManager& sources, OptLevel opt,
+            bool debug_info, bool mingw_windows)
+      : unit_(unit),
+        types_(types),
+        target_(target),
+        interner_(interner),
+        sources_(sources),
+        context_(),
+        module_(std::make_unique<llvm::Module>("mulan", context_)),
+        opt_(opt),
+        debug_info_(debug_info),
+        mingw_windows_(mingw_windows) {}
+
+
+  llvm::DIFile* Generator::debug_file(Span span) {
+    if (!span.valid() || span.file.value() >= sources_.file_count()) return nullptr;
+    auto [it, inserted] = di_files_.try_emplace(span.file.value(), nullptr);
+    if (inserted) {
+      const std::filesystem::path path(sources_.file(span.file).path);
+      it->second = di_builder_->createFile(path.filename().string(),
+                                           path.parent_path().string());
+    }
+    return it->second;
+  }
+
+
+  void Generator::create_debug_info() {
+    if (!debug_info_) return;
+    di_builder_ = std::make_unique<llvm::DIBuilder>(*module_);
+    module_->addModuleFlag(llvm::Module::Warning, "Debug Info Version",
+                           llvm::DEBUG_METADATA_VERSION);
+    module_->addModuleFlag(llvm::Module::Warning, "Dwarf Version", 5);
+    Span file_span;
+    for (const mir::MirFunction& function : unit_.functions) {
+      if (function.span.valid()) {
+        file_span = function.span;
+        break;
+      }
+    }
+    if (!file_span.valid()) return;
+    llvm::DIFile* file = debug_file(file_span);
+    if (file == nullptr) return;
+    di_compile_unit_ = di_builder_->createCompileUnit(
+#if LLVM_VERSION_MAJOR >= 23
+        llvm::DISourceLanguageName(llvm::dwarf::DW_LANG_C_plus_plus), file, "muc",
+#else
+        llvm::dwarf::DW_LANG_C_plus_plus, file, "muc",
+#endif
+        opt_ != OptLevel::O0, "", 0);
+    debug_info_builder_ = std::make_unique<DebugInfoBuilder>(
+        types_, *di_builder_, context_, di_compile_unit_, file, sources_);
+  }
+
+
+  void Generator::attach_debug_subprogram(const mir::MirFunction& function,
+                               llvm::Function* llvm_function) {
+    if (di_builder_ == nullptr || debug_info_builder_ == nullptr || !function.entry.valid()) {
+      return;
+    }
+    llvm::DIFile* file = debug_file(function.span);
+    if (file == nullptr) return;
+    const std::string_view name = interner_.view(function.name);
+    const LineColumn position = sources_.line_column(function.span);
+    llvm::DISubroutineType* signature =
+        debug_info_builder_->signature(function);
+    llvm::DISubprogram* subprogram = di_builder_->createFunction(
+        file, llvm::StringRef(name.data(), name.size()), "", file, position.line,
+        signature, position.line, llvm::DINode::FlagZero,
+        llvm::DISubprogram::SPFlagDefinition);
+    llvm_function->setSubprogram(subprogram);
+    di_subprograms_[function.id.value()] = subprogram;
+  }
+
+
+  void Generator::set_debug_location(llvm::IRBuilder<>& builder, Span span) {
+    if (current_di_subprogram_ == nullptr || !span.valid()) return;
+    const LineColumn position = sources_.line_column(span);
+    builder.SetCurrentDebugLocation(llvm::DILocation::get(
+        context_, position.line, position.column, current_di_subprogram_));
+  }
+
+
+  bool Generator::build() {
+    initialize_targets();
+
+    // MinGW links against ___chkstk_ms while the MSVC environment expects __chkstk;
+    // emit the GNU environment when the host linker is MinGW. Type layout and symbol
+    // mangling are identical on x64 COFF, so TargetInfo stays the authority.
+    std::string codegen_triple = target_.triple;
+    if (target_.os == Os::Windows && mingw_windows_) {
+      codegen_triple = std::string(arch_name(target_.arch)) + "-pc-windows-gnu";
+    }
+#if LLVM_VERSION_MAJOR >= 21
+    const llvm::Triple triple(codegen_triple);
+#else
+    const llvm::StringRef triple(codegen_triple);
+#endif
+    std::string lookup_error;
+    const llvm::Target* llvm_target = llvm::TargetRegistry::lookupTarget(triple, lookup_error);
+    if (llvm_target == nullptr) {
+      return fail("no LLVM target for '" + target_.triple + "': " + lookup_error);
+    }
+    llvm::TargetOptions options;
+    // Linux host compilers commonly link executables as PIE by default.
+    std::optional<llvm::Reloc::Model> relocation;
+    if (target_.os == Os::Linux) relocation = llvm::Reloc::PIC_;
+    // The target machine defaults to Default (O2) codegen; without this mapping
+    // `-O0` would still run optimized instruction selection/DAG combines.
+    const llvm::CodeGenOptLevel codegen_level =
+        opt_ == OptLevel::O0   ? llvm::CodeGenOptLevel::None
+        : opt_ == OptLevel::O1 ? llvm::CodeGenOptLevel::Less
+        : opt_ == OptLevel::O2 ? llvm::CodeGenOptLevel::Default
+                               : llvm::CodeGenOptLevel::Aggressive;
+    machine_.reset(llvm_target->createTargetMachine(triple, "", "", options, relocation,
+                                                    std::nullopt, codegen_level));
+    if (!machine_) return fail("cannot create a target machine for '" + target_.triple + "'");
+
+    llvm_layout_ = machine_->createDataLayout().getStringRepresentation();
+    if (!data_layout_matches(target_.data_layout, llvm_layout_)) {
+      return fail("internal: TargetInfo data layout does not match LLVM\n  TargetInfo: " +
+                  target_.data_layout + "\n  LLVM:       " + llvm_layout_);
+    }
+    module_->setTargetTriple(triple);
+    module_->setDataLayout(llvm_layout_);
+    create_runtime();
+    for (const mir::MirDefinedGlobal& global : unit_.defined_globals) {
+      extern_global(global.name, global.type);
+    }
+
+    create_debug_info();
+    for (const mir::MirFunction& function : unit_.functions) build_function_declaration(function);
+    for (const mir::MirFunction& function : unit_.functions) {
+      if (function.entry.valid()) build_function_body(function);
+    }
+    if (di_builder_ != nullptr) di_builder_->finalize();
+
+    if (!verify_module()) return false;
+    if (opt_ != OptLevel::O0) {
+      optimize_module();
+      if (!verify_module()) return false;
+    }
+    return true;
+  }
+
+
+  [[nodiscard]] std::string Generator::ir() const {
+    std::string text;
+    llvm::raw_string_ostream stream(text);
+    module_->print(stream, nullptr);
+    stream.flush();
+    return text;
+  }
+
+
+  bool Generator::write_object(const std::filesystem::path& path) {
+    std::error_code ec;
+    llvm::raw_fd_ostream output(path.string(), ec, llvm::sys::fs::OF_None);
+    if (ec) return fail("cannot open object file '" + path.string() + "': " + ec.message());
+
+    llvm::legacy::PassManager passes;
+#if LLVM_VERSION_MAJOR >= 18
+    constexpr auto object_file = llvm::CodeGenFileType::ObjectFile;
+#else
+    constexpr auto object_file = llvm::CGFT_ObjectFile;
+#endif
+    if (machine_->addPassesToEmitFile(passes, output, nullptr, object_file)) {
+      return fail("this target cannot emit object files");
+    }
+    passes.run(*module_);
+    output.close();
+    if (output.has_error()) {
+      // raw_fd_ostream's destructor calls reportFatalUsageError when the error flag is
+      // still set; clear it so the driver can report the failure as a normal diagnostic.
+      const std::string message = output.error().message();
+      output.clear_error();
+      return fail("failed while writing object file '" + path.string() + "': " + message);
+    }
+    return true;
+  }
+
+
+  [[nodiscard]] const std::string& Generator::error() const { return error_; }
+
+
+  [[nodiscard]] const std::string& Generator::llvm_layout() const { return llvm_layout_; }
+
+
+  bool Generator::verify_module() {
+    std::string verify_error;
+    llvm::raw_string_ostream verify_stream(verify_error);
+    if (!llvm::verifyModule(*module_, &verify_stream)) return true;
+    verify_stream.flush();
+    if (std::getenv("MUC_DUMP_IR_ON_FAIL") != nullptr) {
+      module_->print(llvm::errs(), nullptr);
+    }
+    return fail("generated module failed verification:\n" + verify_error);
+  }
+
+
+  void Generator::optimize_module() {
+    llvm::LoopAnalysisManager loop_analyses;
+    llvm::FunctionAnalysisManager function_analyses;
+    llvm::CGSCCAnalysisManager cgscc_analyses;
+    llvm::ModuleAnalysisManager module_analyses;
+    llvm::PassBuilder builder(machine_.get());
+    builder.registerModuleAnalyses(module_analyses);
+    builder.registerCGSCCAnalyses(cgscc_analyses);
+    builder.registerFunctionAnalyses(function_analyses);
+    builder.registerLoopAnalyses(loop_analyses);
+    builder.crossRegisterProxies(loop_analyses, function_analyses, cgscc_analyses,
+                                 module_analyses);
+    llvm::OptimizationLevel level = llvm::OptimizationLevel::O2;
+    switch (opt_) {
+      case OptLevel::O0: level = llvm::OptimizationLevel::O0; break;
+      case OptLevel::O1: level = llvm::OptimizationLevel::O1; break;
+      case OptLevel::O2: level = llvm::OptimizationLevel::O2; break;
+      case OptLevel::O3: level = llvm::OptimizationLevel::O3; break;
+    }
+    llvm::ModulePassManager passes =
+        level == llvm::OptimizationLevel::O0
+            ? builder.buildO0DefaultPipeline(level)
+            : builder.buildPerModuleDefaultPipeline(level);
+    passes.run(*module_, module_analyses);
+  }
+
+
+  void Generator::initialize_targets() {
+    static const bool initialized = [] {
+      // TargetInfo accepts every architecture in the supported matrix, not only the
+      // architecture running the compiler. Register every LLVM target that this build linked.
+      llvm::InitializeAllTargetInfos();
+      llvm::InitializeAllTargets();
+      llvm::InitializeAllTargetMCs();
+      llvm::InitializeAllAsmPrinters();
+      llvm::InitializeAllAsmParsers();
+      return true;
+    }();
+    (void)initialized;
+  }
+
+
+  bool Generator::fail(std::string message) {
+    if (error_.empty()) error_ = std::move(message);
+    return false;
+  }
+
+
+  [[nodiscard]] llvm::Type* Generator::type(TypeId id) {
+    const TypeInfo& info = types_.info(id);
+    switch (info.kind) {
+      case TypeKind::Void: return llvm::Type::getVoidTy(context_);
+      case TypeKind::Bool:
+      case TypeKind::Byte:
+      case TypeKind::Char: return llvm::Type::getInt8Ty(context_);
+      case TypeKind::Short:
+      case TypeKind::UShort: return llvm::Type::getInt16Ty(context_);
+      case TypeKind::Int:
+      case TypeKind::UInt: return llvm::Type::getInt32Ty(context_);
+      case TypeKind::Long:
+      case TypeKind::ULong: return llvm::Type::getInt64Ty(context_);
+      case TypeKind::USize:
+      case TypeKind::ISize:
+        return llvm::Type::getIntNTy(context_, static_cast<unsigned>(info.bits));
+      case TypeKind::Float: return llvm::Type::getFloatTy(context_);
+      case TypeKind::Double: return llvm::Type::getDoubleTy(context_);
+      case TypeKind::Null:
+      case TypeKind::Pointer: return llvm::PointerType::getUnqual(context_);
+      case TypeKind::Const: return type(info.element);
+      case TypeKind::Array:
+        return llvm::ArrayType::get(type(info.element), static_cast<std::uint64_t>(info.length));
+      case TypeKind::Class: return llvm::PointerType::getUnqual(context_);
+      case TypeKind::Weak: return llvm::PointerType::getUnqual(context_);
+      case TypeKind::DynamicInterface:
+      case TypeKind::Interface:
+        return llvm::StructType::get(context_,
+                                     {llvm::PointerType::getUnqual(context_),
+                                      llvm::PointerType::getUnqual(context_),
+                                      llvm::Type::getInt64Ty(context_)});
+      case TypeKind::Struct: {
+        std::vector<llvm::Type*> fields;
+        fields.reserve(info.fields.size());
+        for (const StructField& field : info.fields) fields.push_back(type(field.type));
+        llvm::StructType* struct_type = llvm::StructType::get(context_, fields, info.packed);
+        // align(N)/packed padding can exceed LLVM's natural size; pad with bytes so array
+        // strides and sizeof agree with the layout facts.
+        const std::uint64_t want = (info.bits + 7) / 8;
+        const std::uint64_t have = module_->getDataLayout().getTypeAllocSize(struct_type);
+        if (want > have) {
+          fields.push_back(
+              llvm::ArrayType::get(llvm::Type::getInt8Ty(context_), want - have));
+          struct_type = llvm::StructType::get(context_, fields, info.packed);
+        }
+        return struct_type;
+      }
+      case TypeKind::Enum: return llvm::Type::getInt32Ty(context_);
+      case TypeKind::Union:
+      case TypeKind::Variant:
+        return llvm::ArrayType::get(llvm::Type::getInt8Ty(context_),
+                                    (info.bits + 7) / 8);
+      case TypeKind::FunctionPointer:
+      case TypeKind::DynamicArray: return llvm::PointerType::getUnqual(context_);
+      case TypeKind::Delegate:
+        return llvm::StructType::get(context_,
+                                     {llvm::PointerType::getUnqual(context_),
+                                      llvm::PointerType::getUnqual(context_)});
+      case TypeKind::Self:
+      case TypeKind::Error: break;
+    }
+    fail("internal: cannot lower type '" + std::string(types_.name(id)) + "' to LLVM");
+    return llvm::Type::getInt8Ty(context_);
+  }
+
+
+  [[nodiscard]] bool Generator::is_float(TypeId id) const { return types_.is_float(id); }
+
+
+  [[nodiscard]] bool Generator::is_signed(TypeId id) const { return types_.is_signed_integer(id); }
+
+
+  llvm::GlobalVariable* Generator::extern_global(InternedString name, TypeId type_id) {
+    const std::string key = std::string(interner_.view(name));
+    if (const auto found = extern_globals_.find(key); found != extern_globals_.end()) {
+      return found->second;
+    }
+    // Exported variables are defined here; extern imports stay external.
+    llvm::Constant* initializer = nullptr;
+    for (const mir::MirDefinedGlobal& global : unit_.defined_globals) {
+      if (interner_.view(global.name) == key) {
+        llvm::Type* storage = type(global.type);
+        using Kind = mir::MirGlobalInitializer::Kind;
+        switch (global.initializer.kind) {
+          case Kind::Integer:
+          case Kind::Bool:
+          case Kind::Char:
+            initializer = llvm::ConstantInt::get(storage, global.initializer.bits);
+            break;
+          case Kind::Float: {
+            double value = 0.0;
+            std::memcpy(&value, &global.initializer.bits, sizeof(value));
+            initializer = llvm::ConstantFP::get(storage, value);
+            break;
+          }
+          case Kind::Null:
+            initializer = llvm::Constant::getNullValue(storage);
+            break;
+          case Kind::None:
+          default:
+            initializer = llvm::Constant::getNullValue(storage);
+            break;
+        }
+        break;
+      }
+    }
+    auto* global = new llvm::GlobalVariable(
+        *module_, type(type_id), false, llvm::GlobalValue::ExternalLinkage, initializer,
+        key);
+    extern_globals_[key] = global;
+    return global;
+  }
+
+
+  llvm::Value* Generator::string_literal(std::string_view text) {
+    return llvm::IRBuilder<>(context_).CreateGlobalString(text, ".muc.str", 0, module_.get());
+  }
+
+
+  [[nodiscard]] std::pair<std::string, int> Generator::source_location(Span span) const {
+    if (!span.valid()) return {"<unknown>", 0};
+    const LineColumn position = sources_.line_column(span);
+    return {sources_.file(span.file).path, static_cast<int>(position.line)};
+  }
+
+
+  llvm::BasicBlock* Generator::block_at(BlockId id) { return current_blocks_->at(id.value()); }
+
+}  // namespace codegen_detail
+}  // namespace muc

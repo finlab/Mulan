@@ -1,0 +1,267 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Zhang Guolong
+
+// owns:      function declarations, bodies, slots, and place addresses
+// not:       expression/statement lowering
+// pass:      codegen
+// concept:   LLVM code generation
+
+#include "codegen/codegen_internal.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <limits>
+#include <memory>
+#include <optional>
+#include <string>
+#include <type_traits>
+#include <unordered_map>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#include <llvm/Analysis/CGSCCPassManager.h>
+#include <llvm/Analysis/LoopAnalysisManager.h>
+#include <llvm/BinaryFormat/Dwarf.h>
+#include <llvm/Config/llvm-config.h>
+#include <llvm/IR/DIBuilder.h>
+#include <llvm/IR/DebugInfoMetadata.h>
+#include <llvm/IR/BasicBlock.h>
+#include <llvm/IR/Constants.h>
+#include <llvm/IR/DerivedTypes.h>
+#include <llvm/IR/Function.h>
+#include <llvm/IR/IRBuilder.h>
+#include <llvm/IR/Intrinsics.h>
+#include <llvm/IR/LegacyPassManager.h>
+#include <llvm/IR/LLVMContext.h>
+#include <llvm/IR/Module.h>
+#include <llvm/IR/Type.h>
+#include <llvm/IR/Verifier.h>
+#include <llvm/MC/TargetRegistry.h>
+#include <llvm/Passes/OptimizationLevel.h>
+#include <llvm/Passes/PassBuilder.h>
+#include <llvm/Support/Alignment.h>
+#include <llvm/Support/FileSystem.h>
+#include <llvm/Support/TargetSelect.h>
+#include <llvm/Support/raw_ostream.h>
+#include <llvm/Target/TargetMachine.h>
+#include <llvm/Target/TargetOptions.h>
+#include <llvm/TargetParser/Triple.h>
+
+namespace muc {
+namespace codegen_detail {
+
+  void Generator::build_function_declaration(const mir::MirFunction& function) {
+    const bool c_abi = function.is_extern || function.is_export;
+    const CAggregate return_coercion =
+        c_abi ? c_aggregate(function.return_type) : CAggregate::None;
+    llvm::Type* return_type =
+        return_coercion == CAggregate::None
+            ? type(function.return_type)
+            : (is_value_coercion(return_coercion))
+                  ? coerce_type(function.return_type)
+                  : llvm::Type::getVoidTy(context_);
+    std::vector<llvm::Type*> params;
+    params.reserve(function.params.size() + 1);
+    if (return_coercion == CAggregate::ByRef) {
+      params.push_back(llvm::PointerType::getUnqual(context_));
+    }
+    for (MirLocalId param : function.params) {
+      const TypeId param_type = function.locals[param.value()].type;
+      const CAggregate coercion = c_abi ? c_aggregate(param_type) : CAggregate::None;
+      params.push_back(coercion == CAggregate::None
+                           ? type(param_type)
+                           : (is_value_coercion(coercion))
+                                 ? coerce_type(param_type)
+                                 : llvm::PointerType::getUnqual(context_));
+    }
+    auto* function_type =
+        llvm::FunctionType::get(return_type, params, function.is_variadic);
+    // Reuse an existing declaration with the same signature (the runtime pre-declares
+    // malloc/free/printf); a direct Create would uniquify the symbol (`malloc.8`) and break
+    // linking of the C ABI.
+    llvm::Function* llvm_function = nullptr;
+    if (llvm::Function* existing = module_->getFunction(interner_.view(function.name));
+        existing != nullptr && existing->getFunctionType() == function_type) {
+      llvm_function = existing;
+    } else {
+      llvm_function = llvm::Function::Create(
+          function_type, llvm::GlobalValue::ExternalLinkage, interner_.view(function.name),
+          *module_);
+    }
+    // Keep unwind tables and frame pointers available for debuggers and future EH work.
+    llvm_function->addFnAttr(llvm::Attribute::UWTable);
+    llvm_function->addFnAttr("frame-pointer", "all");
+    if (c_abi) {
+      unsigned index = 0;
+      if (return_coercion == CAggregate::ByRef) {
+        llvm_function->addParamAttr(
+            0, llvm::Attribute::getWithStructRetType(context_,
+                                                     type(function.return_type)));
+        ++index;
+      }
+      for (MirLocalId param : function.params) {
+        const TypeId param_type = function.locals[param.value()].type;
+        if (c_aggregate(param_type) == CAggregate::ByRef &&
+            target_.arch == Arch::X86_64) {
+          // AAPCS64 passes a memory-class composite as a plain pointer to a caller
+          // copy; clang does not use byval there. SysV x86_64/Windows x64 do.
+          llvm_function->addParamAttr(
+              index, llvm::Attribute::getWithByValType(context_, type(param_type)));
+        }
+        ++index;
+      }
+    }
+    attach_debug_subprogram(function, llvm_function);
+    llvm_functions_.push_back(llvm_function);
+  }
+
+
+  void Generator::build_function_body(const mir::MirFunction& function) {
+    llvm::Function* llvm_function = llvm_functions_.at(function.id.value());
+    std::vector<llvm::BasicBlock*> blocks;
+    blocks.reserve(function.blocks.size());
+    for (std::size_t i = 0; i < function.blocks.size(); ++i) {
+      blocks.push_back(
+          llvm::BasicBlock::Create(context_, "bb" + std::to_string(i), llvm_function));
+    }
+
+    llvm::IRBuilder<> builder(context_);
+    builder.SetInsertPoint(blocks.at(function.entry.value()));
+
+    std::vector<llvm::AllocaInst*> slots(function.locals.size(), nullptr);
+    for (std::size_t i = 0; i < function.locals.size(); ++i) {
+      const mir::MirLocal& local = function.locals[i];
+      const std::string name = local.is_temp ? "t" + std::to_string(i)
+                                             : std::string(interner_.view(local.name));
+      slots[i] = builder.CreateAlloca(type(local.type), nullptr, name);
+      const std::uint32_t align = types_.info(local.type).align;
+      slots[i]->setAlignment(llvm::Align(align == 0 ? 1 : align));
+    }
+
+    const bool c_abi = function.is_extern || function.is_export;
+    const CAggregate return_coercion =
+        c_abi ? c_aggregate(function.return_type) : CAggregate::None;
+    current_sret_ = nullptr;
+    unsigned argument_index = 0;
+    if (return_coercion == CAggregate::ByRef) {
+      current_sret_ = llvm_function->getArg(argument_index++);
+    }
+    for (MirLocalId param : function.params) {
+      llvm::Argument* argument = llvm_function->getArg(argument_index++);
+      const TypeId param_type = function.locals[param.value()].type;
+      const CAggregate coercion = c_abi ? c_aggregate(param_type) : CAggregate::None;
+      if (is_value_coercion(coercion)) {
+        builder.CreateStore(argument,
+                            builder.CreateBitCast(
+                                slots.at(param.value()),
+                                llvm::PointerType::get(context_, 0)));
+      } else if (coercion == CAggregate::ByRef) {
+        const std::uint64_t bytes = (types_.info(param_type).bits + 7) / 8;
+        const llvm::Align align(types_.info(param_type).align == 0
+                                    ? 1
+                                    : types_.info(param_type).align);
+        builder.CreateMemCpy(slots.at(param.value()), align, argument, align, bytes);
+      } else {
+        builder.CreateStore(argument, slots.at(param.value()));
+      }
+    }
+
+    current_function_ = &function;
+    current_llvm_function_ = llvm_function;
+    current_slots_ = &slots;
+    current_blocks_ = &blocks;
+    const auto subprogram = di_subprograms_.find(function.id.value());
+    current_di_subprogram_ =
+        subprogram == di_subprograms_.end() ? nullptr : subprogram->second;
+    if (debug_info_builder_ != nullptr && subprogram != di_subprograms_.end()) {
+      const LineColumn position = sources_.line_column(function.span);
+      debug_info_builder_->emit_variables(
+          function, interner_, slots, subprogram->second, debug_file(function.span),
+          blocks.at(function.entry.value()), position.line, position.column);
+    }
+    for (std::size_t b = 0; b < function.blocks.size(); ++b) {
+      builder.SetInsertPoint(blocks.at(b));
+      const mir::BasicBlock& block = function.blocks[b];
+      for (const mir::Stmt& statement : block.stmts) lower_stmt(builder, statement);
+      lower_terminator(builder, *block.terminator);
+    }
+    current_function_ = nullptr;
+    current_llvm_function_ = nullptr;
+    current_slots_ = nullptr;
+    current_blocks_ = nullptr;
+    current_di_subprogram_ = nullptr;
+  }
+
+
+  llvm::Value* Generator::slot(MirLocalId id) {
+    return current_slots_->at(id.value());
+  }
+
+
+  llvm::Value* Generator::place_address(llvm::IRBuilder<>& builder, const mir::Place& place) {
+    llvm::Value* address = slot(place.local);
+    TypeId current = current_function_->locals.at(place.local.value()).type;
+    llvm::Type* index_type = type(types_.isize_type());
+    for (const mir::Projection& projection : place.projections) {
+      if (projection.kind == mir::Projection::Kind::Index) {
+        llvm::Type* array_type = type(current);
+        llvm::Value* index = builder.CreateLoad(index_type, slot(projection.index));
+        address = builder.CreateInBoundsGEP(array_type, address,
+                                            {llvm::ConstantInt::get(index_type, 0), index});
+        current = types_.info(current).element;
+      } else if (projection.kind == mir::Projection::Kind::DynamicIndex) {
+        llvm::Type* i8 = llvm::Type::getInt8Ty(context_);
+        llvm::Value* handle = builder.CreateLoad(
+            llvm::PointerType::getUnqual(context_), address);
+        llvm::Value* data = builder.CreateGEP(
+            i8, handle, llvm::ConstantInt::get(index_type, 24));
+        llvm::Value* offset = builder.CreateLoad(index_type, slot(projection.index));
+        const std::uint64_t element_bytes =
+            (types_.info(types_.info(current).element).bits + 7) / 8;
+        address = builder.CreateGEP(
+            i8, data,
+            builder.CreateMul(offset,
+                              llvm::ConstantInt::get(index_type, element_bytes)));
+        current = types_.info(current).element;
+      } else if (projection.kind == mir::Projection::Kind::Field) {
+        if (types_.kind(current) == TypeKind::Struct) {
+          address = struct_field_address(builder, current, address, projection.field, false);
+        } else if (types_.kind(current) == TypeKind::Class) {
+          // Object layout starts with the refcount header, hence field + 1.
+          address =
+              object_address(builder, current, address, projection.field);
+        }
+        // Union members all start at offset 0, so the address is unchanged.
+        current = types_.info(current).fields.at(projection.field).type;
+      } else if (projection.kind == mir::Projection::Kind::VariantTag) {
+        // Tag is an int at offset 0.
+        current = types_.int_type();
+      } else if (projection.kind == mir::Projection::Kind::VariantPayload) {
+        const TypeInfo& info = types_.info(current);
+        const VariantAlt& alt = info.alternatives.at(projection.field);
+        const std::uint64_t offset =
+            info.payload_offset + alt.payload_offsets.at(projection.payload_index);
+        address = builder.CreateGEP(llvm::Type::getInt8Ty(context_), address,
+                                    llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_),
+                                                           offset));
+        current = alt.payload.at(projection.payload_index);
+      } else if (projection.kind == mir::Projection::Kind::PtrIndex) {
+        llvm::Value* pointer = builder.CreateLoad(type(current), address);
+        llvm::Value* index = builder.CreateLoad(index_type, slot(projection.index));
+        const TypeId element = types_.info(current).element;
+        address = builder.CreateInBoundsGEP(type(element), pointer, index);
+        current = element;
+      } else {
+        // The address points at the pointer value; load it and use it as the new address.
+        address = builder.CreateLoad(type(current), address);
+        if (!types_.is_class(current)) current = types_.info(current).element;
+      }
+    }
+    return address;
+  }
+
+}  // namespace codegen_detail
+}  // namespace muc

@@ -141,6 +141,13 @@ add_library(muc_core STATIC
   src/mir/mir_verify_checks.cpp
   src/mir/mir_verify_init.cpp
   src/codegen/llvm_codegen.cpp
+  src/codegen/codegen_generator.cpp
+  src/codegen/codegen_function.cpp
+  src/codegen/codegen_runtime.cpp
+  src/codegen/codegen_expr.cpp
+  src/codegen/codegen_stmt.cpp
+  src/codegen/codegen_aggregate.cpp
+  src/codegen/codegen_cabi.cpp
   src/codegen/debug_info.cpp
 )
 target_include_directories(muc_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")

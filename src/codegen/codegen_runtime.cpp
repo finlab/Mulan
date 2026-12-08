@@ -1,0 +1,757 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Zhang Guolong
+
+// owns:      the runtime support functions emitted into each module
+// not:       function body lowering
+// pass:      codegen
+// concept:   LLVM code generation
+
+#include "codegen/codegen_internal.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <limits>
+#include <memory>
+#include <optional>
+#include <string>
+#include <type_traits>
+#include <unordered_map>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#include <llvm/Analysis/CGSCCPassManager.h>
+#include <llvm/Analysis/LoopAnalysisManager.h>
+#include <llvm/BinaryFormat/Dwarf.h>
+#include <llvm/Config/llvm-config.h>
+#include <llvm/IR/DIBuilder.h>
+#include <llvm/IR/DebugInfoMetadata.h>
+#include <llvm/IR/BasicBlock.h>
+#include <llvm/IR/Constants.h>
+#include <llvm/IR/DerivedTypes.h>
+#include <llvm/IR/Function.h>
+#include <llvm/IR/IRBuilder.h>
+#include <llvm/IR/Intrinsics.h>
+#include <llvm/IR/LegacyPassManager.h>
+#include <llvm/IR/LLVMContext.h>
+#include <llvm/IR/Module.h>
+#include <llvm/IR/Type.h>
+#include <llvm/IR/Verifier.h>
+#include <llvm/MC/TargetRegistry.h>
+#include <llvm/Passes/OptimizationLevel.h>
+#include <llvm/Passes/PassBuilder.h>
+#include <llvm/Support/Alignment.h>
+#include <llvm/Support/FileSystem.h>
+#include <llvm/Support/TargetSelect.h>
+#include <llvm/Support/raw_ostream.h>
+#include <llvm/Target/TargetMachine.h>
+#include <llvm/Target/TargetOptions.h>
+#include <llvm/TargetParser/Triple.h>
+
+namespace muc {
+namespace codegen_detail {
+
+  void Generator::create_runtime() {
+    llvm::Type* ptr = llvm::PointerType::getUnqual(context_);
+    llvm::Type* void_type = llvm::Type::getVoidTy(context_);
+    auto* printf_type =
+        llvm::FunctionType::get(llvm::Type::getInt32Ty(context_),
+                                {llvm::PointerType::getUnqual(context_)}, true);
+    printf_ = module_->getOrInsertFunction("printf", printf_type);
+    abort_ = module_->getOrInsertFunction(
+        "abort", llvm::FunctionType::get(llvm::Type::getVoidTy(context_), false));
+    malloc_ = module_->getOrInsertFunction(
+        "malloc", llvm::FunctionType::get(llvm::PointerType::getUnqual(context_),
+                                          {llvm::Type::getInt64Ty(context_)}, false));
+    calloc_ = module_->getOrInsertFunction(
+        "calloc", llvm::FunctionType::get(llvm::PointerType::getUnqual(context_),
+                                          {llvm::Type::getInt64Ty(context_),
+                                           llvm::Type::getInt64Ty(context_)},
+                                          false));
+    free_ = module_->getOrInsertFunction(
+        "free", llvm::FunctionType::get(llvm::Type::getVoidTy(context_),
+                                        {llvm::PointerType::getUnqual(context_)}, false));
+
+    retain_hook_ = llvm::Function::Create(
+        llvm::FunctionType::get(void_type, {ptr}, false),
+        llvm::Function::ExternalLinkage, "muc_rt_retain", *module_);
+    {
+      llvm::BasicBlock* entry = llvm::BasicBlock::Create(context_, "entry", retain_hook_);
+      llvm::BasicBlock* body = llvm::BasicBlock::Create(context_, "body", retain_hook_);
+      llvm::BasicBlock* grow = llvm::BasicBlock::Create(context_, "grow", retain_hook_);
+      llvm::BasicBlock* overflow =
+          llvm::BasicBlock::Create(context_, "overflow", retain_hook_);
+      llvm::BasicBlock* done = llvm::BasicBlock::Create(context_, "done", retain_hook_);
+      llvm::IRBuilder<> builder(entry);
+      llvm::Value* null =
+          builder.CreateICmpEQ(retain_hook_->getArg(0),
+                               llvm::ConstantPointerNull::get(
+                                   llvm::PointerType::getUnqual(context_)));
+      builder.CreateCondBr(null, done, body);
+      builder.SetInsertPoint(body);
+      const auto [strong, weak] = load_rc_counts(builder, retain_hook_->getArg(0));
+      builder.CreateCondBr(
+          builder.CreateICmpEQ(strong, llvm::ConstantInt::get(
+                                           llvm::Type::getInt32Ty(context_), 0xFFFFFFFFu)),
+          overflow, grow);
+      builder.SetInsertPoint(grow);
+      llvm::Value* next = builder.CreateAdd(
+          strong, llvm::ConstantInt::get(llvm::Type::getInt32Ty(context_), 1));
+      builder.CreateStore(pack_rc_counts(builder, next, weak), retain_hook_->getArg(0));
+      builder.CreateBr(done);
+      builder.SetInsertPoint(overflow);
+      builder.CreateCall(abort_);
+      builder.CreateUnreachable();
+      builder.SetInsertPoint(done);
+      builder.CreateRetVoid();
+    }
+
+    release_hook_ = llvm::Function::Create(
+        llvm::FunctionType::get(void_type, {ptr}, false),
+        llvm::Function::ExternalLinkage, "muc_rt_release", *module_);
+    {
+      llvm::BasicBlock* entry = llvm::BasicBlock::Create(context_, "entry", release_hook_);
+      llvm::BasicBlock* body = llvm::BasicBlock::Create(context_, "body", release_hook_);
+      llvm::BasicBlock* decrement = llvm::BasicBlock::Create(context_, "decrement", release_hook_);
+      llvm::BasicBlock* underflow =
+          llvm::BasicBlock::Create(context_, "underflow", release_hook_);
+      llvm::BasicBlock* check_weak =
+          llvm::BasicBlock::Create(context_, "check.weak", release_hook_);
+      llvm::BasicBlock* free_block =
+          llvm::BasicBlock::Create(context_, "free", release_hook_);
+      llvm::BasicBlock* done = llvm::BasicBlock::Create(context_, "done", release_hook_);
+      llvm::IRBuilder<> builder(entry);
+      llvm::Value* pointer = release_hook_->getArg(0);
+      llvm::Value* null = builder.CreateICmpEQ(
+          pointer, llvm::ConstantPointerNull::get(
+                       llvm::PointerType::getUnqual(context_)));
+      builder.CreateCondBr(null, done, body);
+      builder.SetInsertPoint(body);
+      const auto [strong, weak] = load_rc_counts(builder, pointer);
+      builder.CreateCondBr(
+          builder.CreateICmpEQ(strong, llvm::ConstantInt::get(
+                                           llvm::Type::getInt32Ty(context_), 0)),
+          underflow, decrement);
+      builder.SetInsertPoint(decrement);
+      llvm::Value* next = builder.CreateSub(
+          strong, llvm::ConstantInt::get(llvm::Type::getInt32Ty(context_), 1));
+      builder.CreateStore(pack_rc_counts(builder, next, weak), pointer);
+      builder.CreateCondBr(
+          builder.CreateICmpEQ(next, llvm::ConstantInt::get(
+                                         llvm::Type::getInt32Ty(context_), 0)),
+          check_weak, done);
+      builder.SetInsertPoint(check_weak);
+      builder.CreateCondBr(
+          builder.CreateICmpEQ(weak, llvm::ConstantInt::get(
+                                         llvm::Type::getInt32Ty(context_), 0)),
+          free_block, done);
+      builder.SetInsertPoint(underflow);
+      builder.CreateCall(abort_);
+      builder.CreateUnreachable();
+      builder.SetInsertPoint(free_block);
+      builder.CreateCall(free_, {pointer});
+      builder.CreateBr(done);
+      builder.SetInsertPoint(done);
+      builder.CreateRetVoid();
+    }
+
+    llvm::Type* i64 = llvm::Type::getInt64Ty(context_);
+    llvm::Type* i32 = llvm::Type::getInt32Ty(context_);
+    weak_retain_hook_ = llvm::Function::Create(
+        llvm::FunctionType::get(void_type, {ptr}, false),
+        llvm::Function::ExternalLinkage, "muc_rt_weak_retain", *module_);
+    {
+      llvm::BasicBlock* entry =
+          llvm::BasicBlock::Create(context_, "entry", weak_retain_hook_);
+      llvm::BasicBlock* body = llvm::BasicBlock::Create(context_, "body", weak_retain_hook_);
+      llvm::BasicBlock* grow = llvm::BasicBlock::Create(context_, "grow", weak_retain_hook_);
+      llvm::BasicBlock* overflow =
+          llvm::BasicBlock::Create(context_, "overflow", weak_retain_hook_);
+      llvm::BasicBlock* done = llvm::BasicBlock::Create(context_, "done", weak_retain_hook_);
+      llvm::IRBuilder<> builder(entry);
+      builder.CreateCondBr(
+          builder.CreateICmpEQ(weak_retain_hook_->getArg(0),
+                               llvm::ConstantPointerNull::get(
+                                   llvm::cast<llvm::PointerType>(ptr))),
+          done, body);
+      builder.SetInsertPoint(body);
+      const auto [strong, weak] = load_rc_counts(builder, weak_retain_hook_->getArg(0));
+      builder.CreateCondBr(
+          builder.CreateICmpEQ(weak, llvm::ConstantInt::get(i32, 0xFFFFFFFFu)), overflow,
+          grow);
+      builder.SetInsertPoint(grow);
+      llvm::Value* next = builder.CreateAdd(weak, llvm::ConstantInt::get(i32, 1));
+      builder.CreateStore(pack_rc_counts(builder, strong, next),
+                          weak_retain_hook_->getArg(0));
+      builder.CreateBr(done);
+      builder.SetInsertPoint(overflow);
+      builder.CreateCall(abort_);
+      builder.CreateUnreachable();
+      builder.SetInsertPoint(done);
+      builder.CreateRetVoid();
+    }
+
+    weak_release_hook_ = llvm::Function::Create(
+        llvm::FunctionType::get(void_type, {ptr}, false),
+        llvm::Function::ExternalLinkage, "muc_rt_weak_release", *module_);
+    {
+      llvm::BasicBlock* entry =
+          llvm::BasicBlock::Create(context_, "entry", weak_release_hook_);
+      llvm::BasicBlock* body =
+          llvm::BasicBlock::Create(context_, "body", weak_release_hook_);
+      llvm::BasicBlock* decrement =
+          llvm::BasicBlock::Create(context_, "decrement", weak_release_hook_);
+      llvm::BasicBlock* underflow =
+          llvm::BasicBlock::Create(context_, "underflow", weak_release_hook_);
+      llvm::BasicBlock* check_strong =
+          llvm::BasicBlock::Create(context_, "check.strong", weak_release_hook_);
+      llvm::BasicBlock* free_block =
+          llvm::BasicBlock::Create(context_, "free", weak_release_hook_);
+      llvm::BasicBlock* done =
+          llvm::BasicBlock::Create(context_, "done", weak_release_hook_);
+      llvm::IRBuilder<> builder(entry);
+      llvm::Value* pointer = weak_release_hook_->getArg(0);
+      builder.CreateCondBr(
+          builder.CreateICmpEQ(pointer,
+                               llvm::ConstantPointerNull::get(
+                                   llvm::cast<llvm::PointerType>(ptr))),
+          done, body);
+      builder.SetInsertPoint(body);
+      const auto [strong, weak] = load_rc_counts(builder, pointer);
+      builder.CreateCondBr(
+          builder.CreateICmpEQ(weak, llvm::ConstantInt::get(i32, 0)),
+          underflow, decrement);
+      builder.SetInsertPoint(decrement);
+      llvm::Value* next = builder.CreateSub(weak, llvm::ConstantInt::get(i32, 1));
+      builder.CreateStore(pack_rc_counts(builder, strong, next), pointer);
+      builder.CreateCondBr(
+          builder.CreateICmpEQ(next, llvm::ConstantInt::get(i32, 0)),
+          check_strong, done);
+      builder.SetInsertPoint(check_strong);
+      builder.CreateCondBr(
+          builder.CreateICmpEQ(strong, llvm::ConstantInt::get(i32, 0)),
+          free_block, done);
+      builder.SetInsertPoint(underflow);
+      builder.CreateCall(abort_);
+      builder.CreateUnreachable();
+      builder.SetInsertPoint(free_block);
+      builder.CreateCall(free_, {pointer});
+      builder.CreateBr(done);
+      builder.SetInsertPoint(done);
+      builder.CreateRetVoid();
+    }
+
+    weak_upgrade_hook_ = llvm::Function::Create(
+        llvm::FunctionType::get(ptr, {ptr}, false), llvm::Function::ExternalLinkage,
+        "muc_rt_weak_upgrade", *module_);
+    {
+      llvm::BasicBlock* entry =
+          llvm::BasicBlock::Create(context_, "entry", weak_upgrade_hook_);
+      llvm::BasicBlock* body =
+          llvm::BasicBlock::Create(context_, "body", weak_upgrade_hook_);
+      llvm::BasicBlock* grow =
+          llvm::BasicBlock::Create(context_, "grow", weak_upgrade_hook_);
+      llvm::BasicBlock* check =
+          llvm::BasicBlock::Create(context_, "check", weak_upgrade_hook_);
+      llvm::BasicBlock* overflow =
+          llvm::BasicBlock::Create(context_, "overflow", weak_upgrade_hook_);
+      llvm::BasicBlock* null_block =
+          llvm::BasicBlock::Create(context_, "null", weak_upgrade_hook_);
+      llvm::BasicBlock* done =
+          llvm::BasicBlock::Create(context_, "done", weak_upgrade_hook_);
+      llvm::IRBuilder<> builder(entry);
+      builder.CreateCondBr(
+          builder.CreateICmpEQ(weak_upgrade_hook_->getArg(0),
+                               llvm::ConstantPointerNull::get(
+                                   llvm::cast<llvm::PointerType>(ptr))),
+          null_block, body);
+      builder.SetInsertPoint(body);
+      const auto [strong, weak] = load_rc_counts(builder, weak_upgrade_hook_->getArg(0));
+      builder.CreateCondBr(
+          builder.CreateICmpEQ(strong, llvm::ConstantInt::get(i32, 0)), null_block,
+          check);
+      builder.SetInsertPoint(check);
+      builder.CreateCondBr(
+          builder.CreateICmpEQ(strong, llvm::ConstantInt::get(i32, 0xFFFFFFFFu)),
+          overflow, grow);
+      builder.SetInsertPoint(overflow);
+      builder.CreateCall(abort_);
+      builder.CreateUnreachable();
+      builder.SetInsertPoint(grow);
+      llvm::Value* next = builder.CreateAdd(strong, llvm::ConstantInt::get(i32, 1));
+      builder.CreateStore(pack_rc_counts(builder, next, weak),
+                          weak_upgrade_hook_->getArg(0));
+      builder.CreateRet(weak_upgrade_hook_->getArg(0));
+      builder.SetInsertPoint(null_block);
+      builder.CreateBr(done);
+      builder.SetInsertPoint(done);
+      builder.CreateRet(
+          llvm::ConstantPointerNull::get(llvm::cast<llvm::PointerType>(ptr)));
+    }
+
+    exc_value_ = new llvm::GlobalVariable(
+        *module_, ptr, false, llvm::GlobalValue::InternalLinkage,
+        llvm::ConstantPointerNull::get(llvm::cast<llvm::PointerType>(ptr)),
+        "muc_exc_value");
+    exc_tag_ = new llvm::GlobalVariable(*module_, i64, false,
+                                        llvm::GlobalValue::InternalLinkage,
+                                        llvm::ConstantInt::get(i64, 0), "muc_exc_tag");
+    exc_pending_ = new llvm::GlobalVariable(
+        *module_, llvm::Type::getInt8Ty(context_), false,
+        llvm::GlobalValue::InternalLinkage,
+        llvm::ConstantInt::get(llvm::Type::getInt8Ty(context_), 0), "muc_exc_pending");
+
+    copy_hook_ = llvm::Function::Create(
+        llvm::FunctionType::get(llvm::Type::getVoidTy(context_),
+                                {llvm::PointerType::getUnqual(context_),
+                                 llvm::PointerType::getUnqual(context_),
+                                 llvm::Type::getInt64Ty(context_)},
+                                false),
+        llvm::Function::ExternalLinkage, "muc_rt_copy", *module_);
+    {
+      llvm::BasicBlock* entry = llvm::BasicBlock::Create(context_, "entry", copy_hook_);
+      llvm::BasicBlock* cond = llvm::BasicBlock::Create(context_, "cond", copy_hook_);
+      llvm::BasicBlock* body = llvm::BasicBlock::Create(context_, "body", copy_hook_);
+      llvm::BasicBlock* done = llvm::BasicBlock::Create(context_, "done", copy_hook_);
+      llvm::IRBuilder<> builder(entry);
+      builder.CreateBr(cond);
+      builder.SetInsertPoint(cond);
+      llvm::PHINode* index = builder.CreatePHI(llvm::Type::getInt64Ty(context_), 2);
+      index->addIncoming(llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_), 0),
+                         entry);
+      builder.CreateCondBr(
+          builder.CreateICmpUGE(index, copy_hook_->getArg(2)), done, body);
+      builder.SetInsertPoint(body);
+      llvm::Value* byte = builder.CreateLoad(
+          llvm::Type::getInt8Ty(context_),
+          builder.CreateGEP(llvm::Type::getInt8Ty(context_), copy_hook_->getArg(1),
+                            index));
+      builder.CreateStore(
+          byte, builder.CreateGEP(llvm::Type::getInt8Ty(context_),
+                                  copy_hook_->getArg(0), index));
+      llvm::Value* next = builder.CreateAdd(
+          index, llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_), 1));
+      index->addIncoming(next, body);
+      builder.CreateBr(cond);
+      builder.SetInsertPoint(done);
+      builder.CreateRetVoid();
+    }
+
+    array_retain_hook_ = llvm::Function::Create(
+        llvm::FunctionType::get(llvm::Type::getVoidTy(context_), {ptr}, false),
+        llvm::GlobalValue::ExternalLinkage, "muc_rt_array_retain", *module_);
+    {
+      llvm::IRBuilder<> builder(
+          llvm::BasicBlock::Create(context_, "entry", array_retain_hook_));
+      llvm::BasicBlock* done =
+          llvm::BasicBlock::Create(context_, "done", array_retain_hook_);
+      llvm::BasicBlock* increment =
+          llvm::BasicBlock::Create(context_, "inc", array_retain_hook_);
+      builder.CreateCondBr(
+          builder.CreateICmpEQ(
+              array_retain_hook_->getArg(0),
+              llvm::ConstantPointerNull::get(llvm::PointerType::getUnqual(context_))),
+          done, increment);
+      builder.SetInsertPoint(increment);
+      llvm::Value* rc = builder.CreateLoad(i64, array_retain_hook_->getArg(0));
+      builder.CreateStore(
+          builder.CreateAdd(rc, llvm::ConstantInt::get(i64, 1)),
+          array_retain_hook_->getArg(0));
+      builder.CreateBr(done);
+      builder.SetInsertPoint(done);
+      builder.CreateRetVoid();
+    }
+
+    array_release_hook_ = llvm::Function::Create(
+        llvm::FunctionType::get(llvm::Type::getVoidTy(context_),
+                                {ptr, i64, ptr, i64}, false),
+        llvm::GlobalValue::ExternalLinkage, "muc_rt_array_release", *module_);
+    {
+      llvm::IRBuilder<> builder(
+          llvm::BasicBlock::Create(context_, "entry", array_release_hook_));
+      llvm::BasicBlock* done =
+          llvm::BasicBlock::Create(context_, "done", array_release_hook_);
+      llvm::BasicBlock* decrement =
+          llvm::BasicBlock::Create(context_, "dec", array_release_hook_);
+      llvm::BasicBlock* drop_check =
+          llvm::BasicBlock::Create(context_, "drop.check", array_release_hook_);
+      llvm::BasicBlock* loop_entry =
+          llvm::BasicBlock::Create(context_, "drop.entry", array_release_hook_);
+      llvm::BasicBlock* loop_cond =
+          llvm::BasicBlock::Create(context_, "drop.cond", array_release_hook_);
+      llvm::BasicBlock* loop_body =
+          llvm::BasicBlock::Create(context_, "drop.body", array_release_hook_);
+      llvm::BasicBlock* call_drop =
+          llvm::BasicBlock::Create(context_, "drop.call", array_release_hook_);
+      llvm::BasicBlock* loop_next =
+          llvm::BasicBlock::Create(context_, "drop.next", array_release_hook_);
+      llvm::BasicBlock* release =
+          llvm::BasicBlock::Create(context_, "free", array_release_hook_);
+      builder.CreateCondBr(
+          builder.CreateICmpEQ(
+              array_release_hook_->getArg(0),
+              llvm::ConstantPointerNull::get(llvm::PointerType::getUnqual(context_))),
+          done, decrement);
+      builder.SetInsertPoint(decrement);
+      llvm::Value* rc = builder.CreateLoad(i64, array_release_hook_->getArg(0));
+      llvm::Value* next = builder.CreateSub(rc, llvm::ConstantInt::get(i64, 1));
+      builder.CreateStore(next, array_release_hook_->getArg(0));
+      builder.CreateCondBr(
+          builder.CreateICmpEQ(next, llvm::ConstantInt::get(i64, 0)), drop_check,
+          done);
+      builder.SetInsertPoint(drop_check);
+      builder.CreateCondBr(
+          builder.CreateICmpEQ(
+              array_release_hook_->getArg(2),
+              llvm::ConstantPointerNull::get(llvm::PointerType::getUnqual(context_))),
+          release, loop_entry);
+      builder.SetInsertPoint(loop_entry);
+      builder.CreateBr(loop_cond);
+      builder.SetInsertPoint(loop_cond);
+      llvm::PHINode* index = builder.CreatePHI(i64, 2);
+      index->addIncoming(llvm::ConstantInt::get(i64, 0), loop_entry);
+      llvm::Value* length = builder.CreateLoad(
+          i64, builder.CreateGEP(llvm::Type::getInt8Ty(context_),
+                                 array_release_hook_->getArg(0),
+                                 llvm::ConstantInt::get(i64, 8)));
+      builder.CreateCondBr(builder.CreateICmpUGE(index, length), release, loop_body);
+      builder.SetInsertPoint(loop_body);
+      llvm::Value* element_address = builder.CreateGEP(
+          llvm::Type::getInt8Ty(context_), array_release_hook_->getArg(0),
+          builder.CreateAdd(array_release_hook_->getArg(3),
+                            builder.CreateMul(index, array_release_hook_->getArg(1))));
+      llvm::Value* element =
+          builder.CreateLoad(llvm::PointerType::getUnqual(context_), element_address);
+      builder.CreateCondBr(
+          builder.CreateICmpEQ(
+              element,
+              llvm::ConstantPointerNull::get(llvm::PointerType::getUnqual(context_))),
+          loop_next, call_drop);
+      builder.SetInsertPoint(call_drop);
+      builder.CreateCall(
+          llvm::FunctionType::get(llvm::Type::getVoidTy(context_),
+                                  {llvm::PointerType::getUnqual(context_)}, false),
+          array_release_hook_->getArg(2), {element});
+      builder.CreateBr(loop_next);
+      builder.SetInsertPoint(loop_next);
+      llvm::Value* index_next =
+          builder.CreateAdd(index, llvm::ConstantInt::get(i64, 1));
+      index->addIncoming(index_next, loop_next);
+      builder.CreateBr(loop_cond);
+      builder.SetInsertPoint(release);
+      builder.CreateCall(free_, {array_release_hook_->getArg(0)});
+      builder.CreateBr(done);
+      builder.SetInsertPoint(done);
+      builder.CreateRetVoid();
+    }
+
+
+    array_release_interface_hook_ = llvm::Function::Create(
+        llvm::FunctionType::get(llvm::Type::getVoidTy(context_), {ptr, i64, ptr, i64},
+                                false),
+        llvm::GlobalValue::ExternalLinkage, "muc_rt_array_release_interface", *module_);
+    {
+      llvm::IRBuilder<> builder(llvm::BasicBlock::Create(
+          context_, "entry", array_release_interface_hook_));
+      llvm::BasicBlock* done = llvm::BasicBlock::Create(
+          context_, "done", array_release_interface_hook_);
+      llvm::BasicBlock* decrement = llvm::BasicBlock::Create(
+          context_, "dec", array_release_interface_hook_);
+      llvm::BasicBlock* loop_entry = llvm::BasicBlock::Create(
+          context_, "drop.entry", array_release_interface_hook_);
+      llvm::BasicBlock* loop_cond = llvm::BasicBlock::Create(
+          context_, "drop.cond", array_release_interface_hook_);
+      llvm::BasicBlock* loop_body = llvm::BasicBlock::Create(
+          context_, "drop.body", array_release_interface_hook_);
+      llvm::BasicBlock* call_drop = llvm::BasicBlock::Create(
+          context_, "drop.call", array_release_interface_hook_);
+      llvm::BasicBlock* loop_next = llvm::BasicBlock::Create(
+          context_, "drop.next", array_release_interface_hook_);
+      llvm::BasicBlock* release = llvm::BasicBlock::Create(
+          context_, "free", array_release_interface_hook_);
+      builder.CreateCondBr(
+          builder.CreateICmpEQ(
+              array_release_interface_hook_->getArg(0),
+              llvm::ConstantPointerNull::get(llvm::PointerType::getUnqual(context_))),
+          done, decrement);
+      builder.SetInsertPoint(decrement);
+      llvm::Value* rc = builder.CreateLoad(i64, array_release_interface_hook_->getArg(0));
+      llvm::Value* next = builder.CreateSub(rc, llvm::ConstantInt::get(i64, 1));
+      builder.CreateStore(next, array_release_interface_hook_->getArg(0));
+      builder.CreateCondBr(
+          builder.CreateICmpEQ(next, llvm::ConstantInt::get(i64, 0)), loop_entry, done);
+      builder.SetInsertPoint(loop_entry);
+      builder.CreateBr(loop_cond);
+      builder.SetInsertPoint(loop_cond);
+      llvm::PHINode* index = builder.CreatePHI(i64, 2);
+      index->addIncoming(llvm::ConstantInt::get(i64, 0), loop_entry);
+      llvm::Value* length = builder.CreateLoad(
+          i64, builder.CreateGEP(llvm::Type::getInt8Ty(context_),
+                                 array_release_interface_hook_->getArg(0),
+                                 llvm::ConstantInt::get(i64, 8)));
+      builder.CreateCondBr(builder.CreateICmpUGE(index, length), release, loop_body);
+      builder.SetInsertPoint(loop_body);
+      llvm::Value* element_address = builder.CreateGEP(
+          llvm::Type::getInt8Ty(context_), array_release_interface_hook_->getArg(0),
+          builder.CreateAdd(array_release_interface_hook_->getArg(3),
+                            builder.CreateMul(index, array_release_interface_hook_->getArg(1))));
+      llvm::Value* data = builder.CreateLoad(
+          llvm::PointerType::getUnqual(context_), element_address);
+      builder.CreateCondBr(
+          builder.CreateICmpEQ(
+              data, llvm::ConstantPointerNull::get(
+                        llvm::PointerType::getUnqual(context_))),
+          loop_next, call_drop);
+      builder.SetInsertPoint(call_drop);
+      llvm::Value* itable = builder.CreateLoad(
+          llvm::PointerType::getUnqual(context_),
+          builder.CreateGEP(llvm::Type::getInt8Ty(context_), element_address,
+                            llvm::ConstantInt::get(i64, 8)));
+      llvm::Value* destroy_fn = builder.CreateLoad(
+          llvm::PointerType::getUnqual(context_),
+          builder.CreateGEP(llvm::PointerType::getUnqual(context_), itable,
+                            llvm::ConstantInt::get(i64, 0)));
+      builder.CreateCall(
+          llvm::FunctionType::get(llvm::Type::getVoidTy(context_),
+                                  {llvm::PointerType::getUnqual(context_)}, false),
+          destroy_fn, {data});
+      builder.CreateBr(loop_next);
+      builder.SetInsertPoint(loop_next);
+      llvm::Value* index_next = builder.CreateAdd(index, llvm::ConstantInt::get(i64, 1));
+      index->addIncoming(index_next, loop_next);
+      builder.CreateBr(loop_cond);
+      builder.SetInsertPoint(release);
+      builder.CreateCall(free_, {array_release_interface_hook_->getArg(0)});
+      builder.CreateBr(done);
+      builder.SetInsertPoint(done);
+      builder.CreateRetVoid();
+    }
+
+    array_release_struct_hook_ = llvm::Function::Create(
+        llvm::FunctionType::get(llvm::Type::getVoidTy(context_),
+                                {ptr, i64, ptr, i64}, false),
+        llvm::GlobalValue::ExternalLinkage, "muc_rt_array_release_struct",
+        *module_);
+    {
+      llvm::IRBuilder<> builder(llvm::BasicBlock::Create(
+          context_, "entry", array_release_struct_hook_));
+      llvm::BasicBlock* done = llvm::BasicBlock::Create(
+          context_, "done", array_release_struct_hook_);
+      llvm::BasicBlock* decrement = llvm::BasicBlock::Create(
+          context_, "dec", array_release_struct_hook_);
+      llvm::BasicBlock* loop_entry = llvm::BasicBlock::Create(
+          context_, "drop.entry", array_release_struct_hook_);
+      llvm::BasicBlock* loop_cond = llvm::BasicBlock::Create(
+          context_, "drop.cond", array_release_struct_hook_);
+      llvm::BasicBlock* loop_body = llvm::BasicBlock::Create(
+          context_, "drop.body", array_release_struct_hook_);
+      llvm::BasicBlock* release = llvm::BasicBlock::Create(
+          context_, "free", array_release_struct_hook_);
+      builder.CreateCondBr(
+          builder.CreateICmpEQ(
+              array_release_struct_hook_->getArg(0),
+              llvm::ConstantPointerNull::get(llvm::PointerType::getUnqual(context_))),
+          done, decrement);
+      builder.SetInsertPoint(decrement);
+      llvm::Value* rc =
+          builder.CreateLoad(i64, array_release_struct_hook_->getArg(0));
+      llvm::Value* next = builder.CreateSub(rc, llvm::ConstantInt::get(i64, 1));
+      builder.CreateStore(next, array_release_struct_hook_->getArg(0));
+      builder.CreateCondBr(
+          builder.CreateICmpEQ(next, llvm::ConstantInt::get(i64, 0)), loop_entry,
+          done);
+      builder.SetInsertPoint(loop_entry);
+      builder.CreateBr(loop_cond);
+      builder.SetInsertPoint(loop_cond);
+      llvm::PHINode* index = builder.CreatePHI(i64, 2);
+      index->addIncoming(llvm::ConstantInt::get(i64, 0), loop_entry);
+      llvm::Value* length = builder.CreateLoad(
+          i64, builder.CreateGEP(llvm::Type::getInt8Ty(context_),
+                                 array_release_struct_hook_->getArg(0),
+                                 llvm::ConstantInt::get(i64, 8)));
+      builder.CreateCondBr(builder.CreateICmpUGE(index, length), release, loop_body);
+      builder.SetInsertPoint(loop_body);
+      llvm::Value* element_address = builder.CreateGEP(
+          llvm::Type::getInt8Ty(context_), array_release_struct_hook_->getArg(0),
+          builder.CreateAdd(array_release_struct_hook_->getArg(3),
+                            builder.CreateMul(index, array_release_struct_hook_->getArg(1))));
+      builder.CreateCall(
+          llvm::FunctionType::get(llvm::Type::getVoidTy(context_),
+                                  {llvm::PointerType::getUnqual(context_)}, false),
+          array_release_struct_hook_->getArg(2), {element_address});
+      llvm::Value* index_next =
+          builder.CreateAdd(index, llvm::ConstantInt::get(i64, 1));
+      index->addIncoming(index_next, loop_body);
+      builder.CreateBr(loop_cond);
+      builder.SetInsertPoint(release);
+      builder.CreateCall(free_, {array_release_struct_hook_->getArg(0)});
+      builder.CreateBr(done);
+      builder.SetInsertPoint(done);
+      builder.CreateRetVoid();
+    }
+
+    env_release_hook_ = llvm::Function::Create(
+        llvm::FunctionType::get(llvm::Type::getVoidTy(context_), {ptr}, false),
+        llvm::GlobalValue::ExternalLinkage, "muc_rt_env_release", *module_);
+    {
+      llvm::IRBuilder<> builder(
+          llvm::BasicBlock::Create(context_, "entry", env_release_hook_));
+      llvm::BasicBlock* done =
+          llvm::BasicBlock::Create(context_, "done", env_release_hook_);
+      llvm::BasicBlock* decrement =
+          llvm::BasicBlock::Create(context_, "dec", env_release_hook_);
+      llvm::BasicBlock* free_block =
+          llvm::BasicBlock::Create(context_, "free", env_release_hook_);
+      builder.CreateCondBr(
+          builder.CreateICmpEQ(
+              env_release_hook_->getArg(0),
+              llvm::ConstantPointerNull::get(llvm::PointerType::getUnqual(context_))),
+          done, decrement);
+      builder.SetInsertPoint(decrement);
+      llvm::Value* rc = builder.CreateLoad(i64, env_release_hook_->getArg(0));
+      llvm::Value* next = builder.CreateSub(rc, llvm::ConstantInt::get(i64, 1));
+      builder.CreateStore(next, env_release_hook_->getArg(0));
+      builder.CreateCondBr(
+          builder.CreateICmpEQ(next, llvm::ConstantInt::get(i64, 0)), free_block,
+          done);
+      builder.SetInsertPoint(free_block);
+      llvm::Value* drop_fn = builder.CreateLoad(
+          ptr, builder.CreateGEP(llvm::Type::getInt8Ty(context_),
+                                 env_release_hook_->getArg(0),
+                                 llvm::ConstantInt::get(i64, 8)));
+      builder.CreateCall(
+          llvm::FunctionType::get(llvm::Type::getVoidTy(context_), {ptr}, false),
+          drop_fn, {env_release_hook_->getArg(0)});
+      builder.CreateCall(free_, {env_release_hook_->getArg(0)});
+      builder.CreateBr(done);
+      builder.SetInsertPoint(done);
+      builder.CreateRetVoid();
+    }
+
+    bounds_hook_ = llvm::Function::Create(
+        llvm::FunctionType::get(void_type, {i64, i64, ptr, i32}, false),
+        llvm::Function::ExternalLinkage, "muc_rt_bounds_fail", *module_);
+    {
+      llvm::IRBuilder<> builder(llvm::BasicBlock::Create(context_, "entry", bounds_hook_));
+      llvm::Value* format = string_literal(
+          "%s:%d: bounds check failed (index %lld, length %lld)\n");
+      std::vector<llvm::Value*> args{format, bounds_hook_->getArg(2), bounds_hook_->getArg(3),
+                                     bounds_hook_->getArg(0), bounds_hook_->getArg(1)};
+      builder.CreateCall(printf_, args);
+      builder.CreateCall(abort_);
+      builder.CreateUnreachable();
+    }
+
+    null_hook_ = llvm::Function::Create(
+        llvm::FunctionType::get(void_type, {ptr, i32}, false),
+        llvm::Function::ExternalLinkage, "muc_rt_null_fail", *module_);
+    {
+      llvm::IRBuilder<> builder(llvm::BasicBlock::Create(context_, "entry", null_hook_));
+      llvm::Value* format = string_literal("%s:%d: null pointer dereference\n");
+      std::vector<llvm::Value*> args{format, null_hook_->getArg(0), null_hook_->getArg(1)};
+      builder.CreateCall(printf_, args);
+      builder.CreateCall(abort_);
+      builder.CreateUnreachable();
+    }
+  }
+
+
+  void Generator::branch_on_failure(llvm::IRBuilder<>& builder, llvm::Value* condition,
+                         BlockId fail_block) {
+    llvm::BasicBlock* ok =
+        llvm::BasicBlock::Create(context_, "check.ok", current_llvm_function_);
+    builder.CreateCondBr(condition, current_blocks_->at(fail_block.value()), ok);
+    builder.SetInsertPoint(ok);
+  }
+
+
+  void Generator::emit_guard(llvm::IRBuilder<>& builder, llvm::Value* condition, llvm::Function* hook,
+                  const std::vector<llvm::Value*>& args) {
+    llvm::BasicBlock* ok =
+        llvm::BasicBlock::Create(context_, "check.ok", current_llvm_function_);
+    llvm::BasicBlock* fail_block =
+        llvm::BasicBlock::Create(context_, "check.fail", current_llvm_function_);
+    builder.CreateCondBr(condition, fail_block, ok);
+    builder.SetInsertPoint(fail_block);
+    builder.CreateCall(hook, args);
+    builder.CreateUnreachable();
+    builder.SetInsertPoint(ok);
+  }
+
+
+  llvm::Function* Generator::env_drop(TypeId env_type) {
+    if (const auto found = env_drops_.find(env_type.value());
+        found != env_drops_.end()) {
+      return found->second;
+    }
+    llvm::Function* drop = llvm::Function::Create(
+        llvm::FunctionType::get(llvm::Type::getVoidTy(context_),
+                                {llvm::PointerType::getUnqual(context_)}, false),
+        llvm::GlobalValue::InternalLinkage,
+        "muc_env_drop_" + std::to_string(env_type.value()), *module_);
+    llvm::IRBuilder<> builder(
+        llvm::BasicBlock::Create(context_, "entry", drop));
+    const TypeInfo& env = types_.info(env_type);
+    for (std::size_t i = 2; i < env.fields.size(); ++i) {
+      const TypeId field_type = env.fields[i].type;
+      llvm::Value* address = builder.CreateStructGEP(
+          type(env_type), drop->getArg(0), static_cast<unsigned>(i));
+      if (types_.is_class(field_type)) {
+        llvm::Value* handle = builder.CreateLoad(
+            llvm::PointerType::getUnqual(context_), address);
+        builder.CreateCall(env.fields[i].is_weak ? weak_release_hook_ : class_drop(field_type),
+                           {handle});
+      } else if (types_.is_delegate(field_type)) {
+        llvm::Value* delegate_value = builder.CreateLoad(type(field_type), address);
+        builder.CreateCall(
+            env_release_hook_,
+            {builder.CreateExtractValue(delegate_value, {1})});
+      } else if (types_.kind(field_type) == TypeKind::Struct &&
+                 unit_.destructors.contains(field_type.value())) {
+        builder.CreateCall(
+            llvm_functions_.at(
+                unit_.destructors.at(field_type.value()).value()),
+            {address});
+      }
+    }
+    builder.CreateRetVoid();
+    env_drops_[env_type.value()] = drop;
+    return drop;
+  }
+
+
+  llvm::Function* Generator::delegate_thunk(FuncId id) {
+    if (const auto found = delegate_thunks_.find(id.value());
+        found != delegate_thunks_.end()) {
+      return found->second;
+    }
+    const mir::MirFunction& target = unit_.functions.at(id.value());
+    std::vector<llvm::Type*> params{llvm::PointerType::getUnqual(context_)};
+    for (MirLocalId param : target.params) {
+      params.push_back(type(target.locals[param.value()].type));
+    }
+    llvm::Function* thunk = llvm::Function::Create(
+        llvm::FunctionType::get(type(target.return_type), params, false),
+        llvm::GlobalValue::InternalLinkage,
+        "muc_delegate_thunk_" + std::to_string(id.value()), *module_);
+    llvm::IRBuilder<> builder(
+        llvm::BasicBlock::Create(context_, "entry", thunk));
+    std::vector<llvm::Value*> args;
+    for (std::size_t i = 1; i < params.size(); ++i) {
+      args.push_back(thunk->getArg(static_cast<unsigned>(i)));
+    }
+    llvm::Value* result =
+        builder.CreateCall(llvm_functions_.at(id.value()), args);
+    if (types_.is_void(target.return_type)) {
+      builder.CreateRetVoid();
+    } else {
+      builder.CreateRet(result);
+    }
+    delegate_thunks_[id.value()] = thunk;
+    return thunk;
+  }
+
+}  // namespace codegen_detail
+}  // namespace muc
