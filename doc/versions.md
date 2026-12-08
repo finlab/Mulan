@@ -5244,3 +5244,15 @@ Select the COFF environment from the linker toolchain.
 - `TargetInfo` stays the layout/ABI authority; the object environment is a
   driver/codegen concern.
 - Tests: 323/323 CTest, 723/723 regression.
+
+
+#### build 740 — 2026-12-08
+
+Implement one-level signature closure for type names.
+
+- A type directly referenced by a used unit's public signature (functions,
+  methods, fields, aliases, extern/export vars) is visible to the consumer
+  without a direct `use` on the declaring unit, per S15.4.
+- `intmax_t` referenced by `cstd.inttypes` signatures now resolves to the
+  `cstd.stdint` alias without `use cstd.stdint;`.
+- New regression `signature_closure`. 323/323 CTest, 724/724 regression.

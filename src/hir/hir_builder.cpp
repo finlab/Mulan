@@ -593,6 +593,7 @@ hir::HirUnit HirBuilder::build() {
   complete_prelude_string_body();
   declare_variants();
   declare_interfaces();
+  collect_signature_closure();
   check_type_name_conflicts();
   declare_struct_bodies();
 
@@ -1233,7 +1234,12 @@ std::string HirBuilder::type_name(TypeId type) const {
 }
 
 bool HirBuilder::can_see(std::uint32_t unit, ast::Visibility visibility) const {
-  if (unit == current_unit_) return true;
+  return can_see_from(current_unit_, unit, visibility);
+}
+
+bool HirBuilder::can_see_from(std::uint32_t consumer, std::uint32_t unit,
+                              ast::Visibility visibility) const {
+  if (unit == consumer) return true;
   if (visibility == ast::Visibility::Private) return false;
   // Unit gate (S15.3.R01.4): private units gate everything; internal units gate other
   // libraries; effective visibility = min(declaration, unit gate, library).
@@ -1241,13 +1247,150 @@ bool HirBuilder::can_see(std::uint32_t unit, ast::Visibility visibility) const {
   if (target.unit_visibility == ast::Visibility::Private) return false;
   if (target.unit_visibility == ast::Visibility::Internal &&
       unit_library(target.unit_name) !=
-          unit_library(programs_[current_unit_]->unit_name)) {
+          unit_library(programs_[consumer]->unit_name)) {
     return false;
   }
-  for (std::size_t used : uses_[current_unit_]) {
+  for (std::size_t used : uses_[consumer]) {
     if (used == unit) return true;
   }
   return false;
+}
+
+bool HirBuilder::closure_visible(std::uint32_t consumer, std::uint32_t provider,
+                                 std::string_view name) const {
+  const std::string key = type_key(provider, name, ast::Visibility::Public);
+  for (std::size_t used : uses_[consumer]) {
+    const auto found = signature_exports_.find(static_cast<std::uint32_t>(used));
+    if (found != signature_exports_.end() && found->second.contains(key)) return true;
+  }
+  return false;
+}
+
+void HirBuilder::collect_signature_closure() {
+  const auto collect_type = [&](const ast::TypeExpr* type, std::vector<std::string>& out,
+                                const auto& self) -> void {
+    if (type == nullptr) return;
+    switch (type->kind) {
+      case ast::NodeKind::NamedType: {
+        const auto& named = static_cast<const ast::NamedType&>(*type);
+        if (!named.builtin) out.emplace_back(interner_.view(named.name));
+        return;
+      }
+      case ast::NodeKind::GenericType: {
+        const auto& generic = static_cast<const ast::GenericType&>(*type);
+        out.emplace_back(interner_.view(generic.name));
+        for (const ast::TypeExpr* argument : generic.args) self(argument, out, self);
+        return;
+      }
+      case ast::NodeKind::FunctionType: {
+        const auto& function = static_cast<const ast::FunctionType&>(*type);
+        for (const ast::TypeExpr* param : function.params) self(param, out, self);
+        self(function.return_type, out, self);
+        return;
+      }
+      case ast::NodeKind::PointerType:
+        self(static_cast<const ast::PointerType&>(*type).element, out, self);
+        return;
+      case ast::NodeKind::ArrayType:
+        self(static_cast<const ast::ArrayType&>(*type).element, out, self);
+        return;
+      default: return;
+    }
+  };
+
+  for (std::uint32_t unit = 0; unit < programs_.size(); ++unit) {
+    const ast::Program& program = *programs_[unit];
+    std::vector<std::string> names;
+    const auto add_function = [&](const ast::FuncDecl& function) {
+      if (function.is_private ||
+          effective_visibility(function.visibility) == ast::Visibility::Private) {
+        return;
+      }
+      collect_type(function.return_type, names, collect_type);
+      for (const ast::Param& param : function.params) {
+        collect_type(param.type, names, collect_type);
+      }
+    };
+
+    for (const ast::FuncDecl* function : program.functions) add_function(*function);
+    for (const ast::StructDecl* declaration : program.structs) {
+      if (effective_visibility(declaration->visibility) == ast::Visibility::Private) {
+        continue;
+      }
+      for (const ast::FieldDecl& field : declaration->fields) {
+        if (!field.is_private) collect_type(field.type, names, collect_type);
+      }
+      for (const ast::FuncDecl* method : declaration->methods) add_function(*method);
+    }
+    for (const ast::InterfaceDecl* declaration : program.interfaces) {
+      if (effective_visibility(declaration->visibility) == ast::Visibility::Private) {
+        continue;
+      }
+      for (const ast::InterfaceMethodDecl& method : declaration->methods) {
+        collect_type(method.return_type, names, collect_type);
+        for (const ast::Param& param : method.params) {
+          collect_type(param.type, names, collect_type);
+        }
+      }
+    }
+    for (const ast::TypeAliasDecl* declaration : program.type_aliases) {
+      if (effective_visibility(declaration->visibility) != ast::Visibility::Private) {
+        collect_type(declaration->target, names, collect_type);
+      }
+    }
+    for (const ast::ExternVarDecl* declaration : program.extern_vars) {
+      if (effective_visibility(declaration->visibility) != ast::Visibility::Private) {
+        collect_type(declaration->type, names, collect_type);
+      }
+    }
+    for (const ast::ExportVarDecl* declaration : program.export_vars) {
+      if (effective_visibility(declaration->visibility) != ast::Visibility::Private) {
+        collect_type(declaration->type, names, collect_type);
+      }
+    }
+    for (const ast::GlobalVarDecl* declaration : program.global_vars) {
+      if (effective_visibility(declaration->visibility) != ast::Visibility::Private) {
+        collect_type(declaration->type, names, collect_type);
+      }
+    }
+    for (const ast::GlobalConstDecl* declaration : program.global_consts) {
+      if (effective_visibility(declaration->visibility) != ast::Visibility::Private) {
+        collect_type(declaration->type, names, collect_type);
+      }
+    }
+
+    for (const std::string& name : names) {
+      if (name.empty() || name.find('.') != std::string::npos ||
+          named_builtin_type(name).has_value()) {
+        continue;
+      }
+      const auto record = [&](std::uint32_t provider, ast::Visibility visibility) {
+        if (provider == unit || visibility == ast::Visibility::Private) return;
+        if (!can_see_from(unit, provider, visibility)) return;
+        signature_exports_[unit].insert(type_key(provider, name, ast::Visibility::Public));
+      };
+      if (const auto found = aliases_.find(name); found != aliases_.end()) {
+        for (const AliasSymbol& symbol : found->second) record(symbol.unit, symbol.visibility);
+      }
+      if (const auto found = type_symbols_.find(interner_.intern(name));
+          found != type_symbols_.end()) {
+        for (const TypeSymbol& symbol : found->second) record(symbol.unit, symbol.visibility);
+      }
+      if (const auto found = generic_decls_.find(name); found != generic_decls_.end()) {
+        record(found->second.unit,
+               effective_visibility(found->second.declaration->visibility));
+      }
+      if (const auto found = generic_interfaces_.find(name); found != generic_interfaces_.end()) {
+        record(found->second.second,
+               effective_visibility(found->second.first->visibility));
+      }
+      if (const auto found = generic_variant_decls_.find(name);
+          found != generic_variant_decls_.end()) {
+        record(found->second.unit,
+               effective_visibility(found->second.declaration->visibility));
+      }
+    }
+  }
 }
 
 std::string HirBuilder::type_key(std::uint32_t unit, std::string_view name,
@@ -1564,7 +1707,10 @@ std::optional<TypeId> HirBuilder::find_type(std::string_view name, Span span) {
   if (found != type_symbols_.end()) {
     std::optional<TypeId> result;
     for (const TypeSymbol& symbol : found->second) {
-      if (!can_see(symbol.unit, symbol.visibility)) continue;
+      if (!can_see(symbol.unit, symbol.visibility) &&
+          !closure_visible(current_unit_, symbol.unit, name)) {
+        continue;
+      }
       if (symbol.unit == current_unit_) return symbol.type;
       if (result.has_value()) {
         error(span, DiagId::SemaDuplicateName, "ambiguous type name '" + std::string(name) + "'");
@@ -3717,7 +3863,10 @@ std::optional<HirBuilder::AliasSymbol> HirBuilder::find_alias(std::string_view n
   if (found == aliases_.end()) return std::nullopt;
   std::optional<AliasSymbol> result;
   for (const AliasSymbol& symbol : found->second) {
-    if (!can_see(symbol.unit, symbol.visibility)) continue;
+    if (!can_see(symbol.unit, symbol.visibility) &&
+        !closure_visible(current_unit_, symbol.unit, name)) {
+      continue;
+    }
     if (result.has_value()) {
       error(span, DiagId::SemaDuplicateName,
             "ambiguous type alias '" + std::string(name) + "'");

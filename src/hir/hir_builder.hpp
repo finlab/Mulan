@@ -430,6 +430,14 @@ class HirBuilder {
   std::unordered_set<std::uint32_t> implicit_ctor_ids_;
   std::unordered_set<std::uint32_t> synthesizing_default_ctors_;
   [[nodiscard]] bool can_see(std::uint32_t unit, ast::Visibility visibility) const;
+  [[nodiscard]] bool can_see_from(std::uint32_t consumer, std::uint32_t unit,
+                                  ast::Visibility visibility) const;
+  // Signature closure (S15.4.R02): a type directly referenced by a used unit's public
+  // signature is visible to the consumer even without `use` on the declaring unit.
+  [[nodiscard]] bool closure_visible(std::uint32_t consumer, std::uint32_t provider,
+                                     std::string_view name) const;
+  void collect_signature_closure();
+  std::unordered_map<std::uint32_t, std::unordered_set<std::string>> signature_exports_;
   // True when some bit patterns of the type are not valid values (S03.4.R02).
   bool validate_layout(const std::vector<StructFieldSpec>& fields, ast::LayoutSpec layout,
                        Span span);
