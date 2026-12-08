@@ -205,7 +205,10 @@ function(muc_copy_runtime_dlls target)
   endforeach()
 endfunction()
 
-add_executable(muc src/main.cpp)
+add_executable(muc
+  src/main.cpp
+  src/driver_tools.cpp
+  src/driver_test_runner.cpp)
 # Development-tree standard library root, used when the driver runs outside the source
 # tree (CTest runs from the build directory). `-I` and the relative `libs` root win first.
 target_compile_definitions(muc PRIVATE

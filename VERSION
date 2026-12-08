@@ -3,4 +3,4 @@
 version = 0.0.1
 # build: monotonic build counter; +1 when a complete feature or logical task lands,
 #        not for small edits (see doc/versions.md).
-build   = 753
+build   = 754

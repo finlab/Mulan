@@ -5444,3 +5444,15 @@ Split the type table implementation. No behavior change.
   `type_table_detail.hpp`.
 - Both translation units are under 1000 lines (largest: 635).
 - Verified with 323/323 CTest.
+
+#### build 754 — 2026-12-08
+
+Split the driver sources. No behavior change.
+
+- `src/main.cpp` keeps the front-end pipeline and CLI dispatch; the process
+  helpers (quoting, command execution, path resolution) move to
+  `driver_tools.cpp`, and the `muc test` runner moves to
+  `driver_test_runner.cpp`. Shared declarations and driver-wide state live in
+  `driver_internal.hpp`.
+- `main.cpp` drops from 1.2k to 771 lines; every driver `.cpp` is under 1000.
+- Verified with 323/323 CTest.
