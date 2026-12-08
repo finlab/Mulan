@@ -122,10 +122,31 @@ MU_TEST(codegen, emits_debug_variables_for_params_and_locals) {
   CHECK(ir.find("!DIBasicType(name: \"int\", size: 32, encoding: DW_ATE_signed)") !=
         std::string::npos);
   CHECK(ir.find("!DIDerivedType(tag: DW_TAG_pointer_type") != std::string::npos);
-  CHECK(ir.find("!DIBasicType(tag: DW_TAG_unspecified_type, name: \"Point\")") !=
+  CHECK(ir.find("!DICompositeType(tag: DW_TAG_structure_type, name: \"Point\"") !=
         std::string::npos);
+  CHECK(ir.find("!DIDerivedType(tag: DW_TAG_member, name: \"x\"") != std::string::npos);
   CHECK(ir.find("#dbg_declare(") != std::string::npos ||
         ir.find("llvm.dbg.declare") != std::string::npos);
+}
+
+MU_TEST(codegen, emits_debug_composite_types) {
+  Emitted emitted(
+      "enum Color { Red, Green }\n"
+      "struct Holder { Color c; int[3] values; }\n"
+      "int main() { Holder h = {}; return 0; }\n",
+      muc::host_target(), {}, muc::OptLevel::O0, /*debug_info=*/true);
+  CHECK(!emitted.diag.has_errors());
+  CHECK(emitted.result.ok);
+  if (!emitted.result.ok) return;
+  const std::string& ir = emitted.result.ir;
+  CHECK(ir.find("!DICompositeType(tag: DW_TAG_structure_type, name: \"Holder\"") !=
+        std::string::npos);
+  CHECK(ir.find("!DICompositeType(tag: DW_TAG_enumeration_type, name: \"Color\"") !=
+        std::string::npos);
+  CHECK(ir.find("!DICompositeType(tag: DW_TAG_array_type") != std::string::npos);
+  CHECK(ir.find("!DIEnumerator(name: \"Red\"") != std::string::npos);
+  CHECK(ir.find("!DIDerivedType(tag: DW_TAG_member, name: \"c\"") != std::string::npos);
+  CHECK(ir.find("!DIDerivedType(tag: DW_TAG_member, name: \"values\"") != std::string::npos);
 }
 
 MU_TEST(codegen, omits_debug_info_when_disabled) {

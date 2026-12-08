@@ -17,6 +17,7 @@
 
 #include "base/string_interner.hpp"
 #include "mir/mir.hpp"
+#include "source/source_manager.hpp"
 
 namespace muc {
 
@@ -69,30 +70,138 @@ llvm::DIType* DebugInfoBuilder::di_type(TypeId id) {
                                           static_cast<std::uint32_t>(info.align * 8));
       break;
     }
-    case TypeKind::Class:
-    case TypeKind::Weak:
+    case TypeKind::Class: {
+      llvm::DIType* object = di_class_object(id, name, info);
+      if (object == nullptr) object = builder_.createUnspecifiedType(name);
+      result = builder_.createPointerType(object, info.bits,
+                                          static_cast<std::uint32_t>(info.align * 8));
+      break;
+    }
+    case TypeKind::Weak: {
+      llvm::DIType* pointee = nullptr;
+      if (types_.valid(info.element)) {
+        const TypeId element = types_.unqualified(info.element);
+        if (types_.valid(element) && types_.kind(element) == TypeKind::Class) {
+          pointee = di_class_object(element, types_.name(element), types_.info(element));
+        }
+      }
+      if (pointee == nullptr) pointee = builder_.createUnspecifiedType(name);
+      result = builder_.createPointerType(pointee, info.bits,
+                                          static_cast<std::uint32_t>(info.align * 8));
+      break;
+    }
     case TypeKind::DynamicArray:
-    case TypeKind::FunctionPointer: {
-      // The value is pointer-represented; the pointee/object layout is deferred.
+    case TypeKind::FunctionPointer:
+    case TypeKind::DynamicInterface: {
       llvm::DIType* opaque = builder_.createUnspecifiedType(name);
       result = builder_.createPointerType(opaque, info.bits,
                                           static_cast<std::uint32_t>(info.align * 8));
       break;
     }
-    case TypeKind::Array:
-    case TypeKind::Struct:
-    case TypeKind::Enum:
-    case TypeKind::Union:
+    case TypeKind::Struct: result = di_aggregate(id, name, info, /*is_union=*/false); break;
+    case TypeKind::Union: result = di_aggregate(id, name, info, /*is_union=*/true); break;
+    case TypeKind::Array: {
+      llvm::DIType* element = di_type(info.element);
+      if (element == nullptr) element = builder_.createUnspecifiedType(name);
+      std::vector<llvm::Metadata*> subscripts;
+      subscripts.push_back(
+          builder_.getOrCreateSubrange(0, static_cast<std::int64_t>(info.length)));
+      result = builder_.createArrayType(
+          info.bits, static_cast<std::uint32_t>(info.align * 8), element,
+          builder_.getOrCreateArray(subscripts));
+      break;
+    }
+    case TypeKind::Enum: {
+      std::vector<llvm::Metadata*> elements;
+      elements.reserve(info.variants.size());
+      for (const EnumVariant& variant : info.variants) {
+        elements.push_back(builder_.createEnumerator(
+            variant.name, static_cast<std::uint64_t>(variant.value), /*IsUnsigned=*/false));
+      }
+      result = builder_.createEnumerationType(
+          scope_, name, file_, 0, info.bits, static_cast<std::uint32_t>(info.align * 8),
+          builder_.getOrCreateArray(elements), di_type(types_.int_type()), 0, name);
+      break;
+    }
     case TypeKind::Variant:
     case TypeKind::Interface:
-    case TypeKind::DynamicInterface:
     case TypeKind::Delegate:
-      // Composite layouts are a later increment; the name-only fallback stays truthful.
       result = builder_.createUnspecifiedType(name);
       break;
   }
   cache_.emplace(id.value(), result);
   return result;
+}
+
+llvm::DIType* DebugInfoBuilder::forward_decl(TypeId id, llvm::StringRef name,
+                                             bool is_union) {
+  if (const auto found = forwards_.find(id.value()); found != forwards_.end()) {
+    return found->second;
+  }
+  llvm::DIType* result = builder_.createForwardDecl(
+      is_union ? llvm::dwarf::DW_TAG_union_type : llvm::dwarf::DW_TAG_structure_type, name,
+      scope_, file_, 0, 0, 0, 0, name);
+  forwards_[id.value()] = result;
+  return result;
+}
+
+llvm::DIType* DebugInfoBuilder::di_aggregate(TypeId id, llvm::StringRef name,
+                                             const TypeInfo& info, bool is_union) {
+  if (file_ == nullptr || scope_ == nullptr) return builder_.createUnspecifiedType(name);
+  if (building_.contains(id.value())) return forward_decl(id, name, is_union);
+  building_.insert(id.value());
+  std::vector<llvm::Metadata*> elements;
+  elements.reserve(info.fields.size());
+  for (const StructField& field : info.fields) {
+    llvm::DIType* field_type = di_type(field.type);
+    if (field_type == nullptr) continue;
+    const TypeInfo& field_info = types_.info(field.type);
+    elements.push_back(builder_.createMemberType(
+        scope_, field.name, file_, 0, field_info.bits,
+        static_cast<std::uint32_t>(field_info.align * 8),
+        static_cast<std::uint64_t>(field.offset) * 8, llvm::DINode::FlagZero, field_type));
+  }
+  const llvm::DINodeArray members = builder_.getOrCreateArray(elements);
+  const std::uint32_t align =
+      static_cast<std::uint32_t>((info.align == 0 ? 1 : info.align) * 8);
+  llvm::DIType* result =
+      is_union ? builder_.createUnionType(scope_, name, file_, 0, info.bits, align,
+                                          llvm::DINode::FlagZero, members, 0, name)
+               : builder_.createStructType(
+                     scope_, name, file_, 0, info.bits, align, llvm::DINode::FlagZero,
+                     nullptr, members, 0, nullptr, name);
+  building_.erase(id.value());
+  cache_[id.value()] = result;
+  return result;
+}
+
+llvm::DIType* DebugInfoBuilder::di_class_object(TypeId id, llvm::StringRef name,
+                                                const TypeInfo& info) {
+  if (file_ == nullptr || scope_ == nullptr) return nullptr;
+  if (const auto found = objects_.find(id.value()); found != objects_.end()) {
+    return found->second;
+  }
+  if (building_.contains(id.value())) return forward_decl(id, name, false);
+  building_.insert(id.value());
+  std::vector<llvm::Metadata*> elements;
+  elements.reserve(info.fields.size());
+  for (const StructField& field : info.fields) {
+    llvm::DIType* field_type = di_type(field.type);
+    if (field_type == nullptr) continue;
+    const TypeInfo& field_info = types_.info(field.type);
+    elements.push_back(builder_.createMemberType(
+        scope_, field.name, file_, 0, field_info.bits,
+        static_cast<std::uint32_t>(field_info.align * 8),
+        static_cast<std::uint64_t>(field.offset) * 8, llvm::DINode::FlagZero, field_type));
+  }
+  const std::uint32_t align = static_cast<std::uint32_t>(
+      (info.object_align == 0 ? 1 : info.object_align) * 8);
+  llvm::DIType* object = builder_.createStructType(
+      scope_, name, file_, 0, info.object_bits, align, llvm::DINode::FlagZero, nullptr,
+      builder_.getOrCreateArray(elements), 0, nullptr, name);
+  building_.erase(id.value());
+  objects_[id.value()] = object;
+  return object;
 }
 
 llvm::DISubroutineType* DebugInfoBuilder::signature(const mir::MirFunction& function) {
@@ -115,10 +224,12 @@ void DebugInfoBuilder::emit_variables(const mir::MirFunction& function,
   if (subprogram == nullptr || file == nullptr || entry == nullptr) return;
   if (slots.size() != function.locals.size()) return;
   llvm::DIExpression* expression = builder_.createExpression();
-  llvm::DILocation* location =
-      llvm::DILocation::get(context_, line, column, subprogram);
   const auto is_named = [&](const mir::MirLocal& local) {
     return !local.is_temp && local.name.valid() && !local.is_trusted;
+  };
+  const auto position_of = [&](const mir::MirLocal& local) {
+    return local.span.valid() ? sources_.line_column(local.span)
+                              : LineColumn{line, column};
   };
 
   for (std::size_t index = 0; index < function.params.size(); ++index) {
@@ -131,9 +242,12 @@ void DebugInfoBuilder::emit_variables(const mir::MirFunction& function,
     const llvm::StringRef name(raw_name.data(), raw_name.size());
     const llvm::DINode::DIFlags flags =
         local.is_receiver ? llvm::DINode::FlagArtificial : llvm::DINode::FlagZero;
+    const LineColumn position = position_of(local);
     llvm::DILocalVariable* variable = builder_.createParameterVariable(
-        subprogram, name, static_cast<unsigned>(index + 1), file, line, type,
+        subprogram, name, static_cast<unsigned>(index + 1), file, position.line, type,
         /*AlwaysPreserve=*/false, flags);
+    llvm::DILocation* location =
+        llvm::DILocation::get(context_, position.line, position.column, subprogram);
     builder_.insertDeclare(slots.at(local_index), variable, expression, location, entry);
   }
 
@@ -144,8 +258,11 @@ void DebugInfoBuilder::emit_variables(const mir::MirFunction& function,
     if (type == nullptr) continue;
     const std::string_view raw_name = interner.view(local.name);
     const llvm::StringRef name(raw_name.data(), raw_name.size());
+    const LineColumn position = position_of(local);
     llvm::DILocalVariable* variable = builder_.createAutoVariable(
-        subprogram, name, file, line, type, /*AlwaysPreserve=*/false);
+        subprogram, name, file, position.line, type, /*AlwaysPreserve=*/false);
+    llvm::DILocation* location =
+        llvm::DILocation::get(context_, position.line, position.column, subprogram);
     builder_.insertDeclare(slots.at(index), variable, expression, location, entry);
   }
 }

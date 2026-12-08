@@ -83,8 +83,6 @@ class Generator {
   void create_debug_info() {
     if (!debug_info_) return;
     di_builder_ = std::make_unique<llvm::DIBuilder>(*module_);
-    debug_info_builder_ =
-        std::make_unique<DebugInfoBuilder>(types_, *di_builder_, context_);
     module_->addModuleFlag(llvm::Module::Warning, "Debug Info Version",
                            llvm::DEBUG_METADATA_VERSION);
     module_->addModuleFlag(llvm::Module::Warning, "Dwarf Version", 5);
@@ -101,11 +99,15 @@ class Generator {
     di_compile_unit_ = di_builder_->createCompileUnit(
         llvm::DISourceLanguageName(llvm::dwarf::DW_LANG_C_plus_plus), file, "muc",
         opt_ != OptLevel::O0, "", 0);
+    debug_info_builder_ = std::make_unique<DebugInfoBuilder>(
+        types_, *di_builder_, context_, di_compile_unit_, file, sources_);
   }
 
   void attach_debug_subprogram(const mir::MirFunction& function,
                                llvm::Function* llvm_function) {
-    if (di_builder_ == nullptr || !function.entry.valid()) return;
+    if (di_builder_ == nullptr || debug_info_builder_ == nullptr || !function.entry.valid()) {
+      return;
+    }
     llvm::DIFile* file = debug_file(function.span);
     if (file == nullptr) return;
     const std::string_view name = interner_.view(function.name);

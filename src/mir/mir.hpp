@@ -21,6 +21,16 @@
 namespace muc::mir {
 
 struct MirLocal {
+  MirLocal() = default;
+  MirLocal(InternedString name, TypeId type, bool is_param, bool is_temp, bool block_scoped,
+           bool is_borrow_guard)
+      : name(name),
+        type(type),
+        is_param(is_param),
+        is_temp(is_temp),
+        block_scoped(block_scoped),
+        is_borrow_guard(is_borrow_guard) {}
+
   InternedString name;  // invalid for compiler temporaries
   TypeId type;
   bool is_param = false;
@@ -39,6 +49,8 @@ struct MirLocal {
   // Compiler-managed pointer (closure environment, self binding): lowering guarantees a
   // valid, aligned address, so dereferencing it is trusted even in safe statements.
   bool is_trusted = false;
+  // Source position of the declaration; invalid for compiler temporaries.
+  Span span;
 };
 
 // Index is the only projection today; field/deref join with aggregates and pointers.

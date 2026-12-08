@@ -40,8 +40,10 @@ if(NOT status EQUAL 0)
   message(FATAL_ERROR "full dwarfdump failed (${status}):\n${output}\n${errors}")
 endif()
 set(REQUIRED
-  "DW_TAG_unspecified_type"
+  "DW_TAG_structure_type"
   "DW_AT_name\t(\"Point\")"
+  "DW_TAG_member"
+  "DW_AT_name\t(\"x\")"
   "DW_TAG_base_type"
   "DW_ATE_signed")
 foreach(pattern IN LISTS REQUIRED)

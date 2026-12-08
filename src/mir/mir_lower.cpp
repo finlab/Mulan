@@ -299,6 +299,7 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
   for (std::size_t i = 0; i < function.locals.size(); ++i) {
     const hir::HirLocal& local = function.locals[i];
     lowered.locals.push_back({local.name, local.type, local.is_param, false, false, false});
+    lowered.locals.back().span = local.span;
     if ((class_receiver || implicit_receiver) && i == function.params.front().value()) {
       lowered.locals.back().is_receiver = true;
     }

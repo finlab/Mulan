@@ -5137,3 +5137,19 @@ Add DWARF variable and type DIEs for `-g`.
   check. 570/570 unit, 722/722 regression, 320/320 CTest.
 - Performance: release (non-`-g`) generated code and artifacts are unchanged; `-g` grows only
   debug metadata/sections (no L1 size claim recorded).
+
+#### build 733 — 2026-12-08
+
+Extend `-g` DWARF with composite types and per-variable declaration lines.
+
+- `debug_info` now emits `DICompositeType` for structs, unions, enums, arrays, and class object
+  layouts (class values are pointers to the object DIE); self/mutual references use forward
+  declarations with matching unique identifiers. Members carry size, alignment, and bit
+  offsets; packed structs keep their true offsets.
+- `MirLocal` carries the HIR declaration `Span`; `DILocalVariable` and `dbg.declare` now use
+  the variable's own line/column instead of the function line.
+- Still opaque: dynamic arrays, delegates, function pointers, variants, and interfaces
+  (pointer/handle representations); `const` wrappers are unwrapped.
+- Tests: a codegen composite-metadata test, updated IR/dumper checks for structure members,
+  and per-local declaration lines. 571/571 unit, 722/722 regression, 320/320 CTest.
+- No generated-code change; only `-g` debug metadata changes.

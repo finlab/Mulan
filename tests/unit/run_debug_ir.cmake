@@ -14,7 +14,10 @@ set(REQUIRED
   "!DILocalVariable(name: \"muc_dbg_total\""
   "!DIBasicType(name: \"int\", size: 32, encoding: DW_ATE_signed)"
   "!DIDerivedType(tag: DW_TAG_pointer_type"
-  "!DIBasicType(tag: DW_TAG_unspecified_type, name: \"Point\")")
+  "!DICompositeType(tag: DW_TAG_structure_type, name: \"Point\""
+  "!DIDerivedType(tag: DW_TAG_member, name: \"x\""
+  "!DIDerivedType(tag: DW_TAG_member, name: \"y\""
+  )
 foreach(pattern IN LISTS REQUIRED)
   string(FIND "${output}" "${pattern}" found)
   if(found EQUAL -1)
