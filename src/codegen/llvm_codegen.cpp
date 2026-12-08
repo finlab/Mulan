@@ -365,8 +365,9 @@ class Generator {
     llvm::Type* return_type =
         return_coercion == CAggregate::None
             ? type(function.return_type)
-            : return_coercion == CAggregate::Int
-                  ? coerce_int_type(function.return_type)
+            : (return_coercion == CAggregate::Int ||
+               return_coercion == CAggregate::IntPair)
+                  ? coerce_type(function.return_type)
                   : llvm::Type::getVoidTy(context_);
     std::vector<llvm::Type*> params;
     params.reserve(function.params.size() + 1);
@@ -378,8 +379,9 @@ class Generator {
       const CAggregate coercion = c_abi ? c_aggregate(param_type) : CAggregate::None;
       params.push_back(coercion == CAggregate::None
                            ? type(param_type)
-                           : coercion == CAggregate::Int
-                                 ? coerce_int_type(param_type)
+                           : (coercion == CAggregate::Int ||
+                              coercion == CAggregate::IntPair)
+                                 ? coerce_type(param_type)
                                  : llvm::PointerType::getUnqual(context_));
     }
     auto* function_type =
@@ -454,7 +456,7 @@ class Generator {
       llvm::Argument* argument = llvm_function->getArg(argument_index++);
       const TypeId param_type = function.locals[param.value()].type;
       const CAggregate coercion = c_abi ? c_aggregate(param_type) : CAggregate::None;
-      if (coercion == CAggregate::Int) {
+      if (coercion == CAggregate::Int || coercion == CAggregate::IntPair) {
         builder.CreateStore(argument,
                             builder.CreateBitCast(
                                 slots.at(param.value()),
@@ -2669,10 +2671,10 @@ class Generator {
               const CAggregate coercion =
                   c_abi ? c_aggregate(arg_type) : CAggregate::None;
               llvm::Type* param_type = type(arg_type);
-              if (coercion == CAggregate::Int) {
+              if (coercion == CAggregate::Int || coercion == CAggregate::IntPair) {
                 llvm::Value* temp = entry_alloca(builder, value->getType());
                 builder.CreateStore(value, temp);
-                param_type = coerce_int_type(arg_type);
+                param_type = coerce_type(arg_type);
                 value = builder.CreateLoad(
                     param_type,
                     builder.CreateBitCast(
@@ -2687,15 +2689,17 @@ class Generator {
               args.push_back(value);
             }
             llvm::Type* return_type =
-                return_coercion == CAggregate::Int
-                    ? coerce_int_type(signature.element)
+                (return_coercion == CAggregate::Int ||
+                 return_coercion == CAggregate::IntPair)
+                    ? coerce_type(signature.element)
                     : (return_coercion == CAggregate::ByRef
                            ? llvm::Type::getVoidTy(context_)
                            : type(signature.element));
             llvm::Value* result = builder.CreateCall(
                 llvm::FunctionType::get(return_type, params, false), callee, args);
             if (data.has_destination) {
-              if (return_coercion == CAggregate::Int) {
+              if (return_coercion == CAggregate::Int ||
+                  return_coercion == CAggregate::IntPair) {
                 builder.CreateStore(
                     result, builder.CreateBitCast(
                                 slot(data.destination),
@@ -2751,11 +2755,11 @@ class Generator {
                   i >= callee.params.size()) {
                 value = promote_vararg(builder, value, arg.type);
               }
-              if (coercion == CAggregate::Int) {
+              if (coercion == CAggregate::Int || coercion == CAggregate::IntPair) {
                 llvm::Value* temp = entry_alloca(builder, value->getType());
                 builder.CreateStore(value, temp);
                 value = builder.CreateLoad(
-                    coerce_int_type(arg.type),
+                    coerce_type(arg.type),
                     builder.CreateBitCast(
                         temp, llvm::PointerType::get(context_, 0)));
               } else if (coercion == CAggregate::ByRef) {
@@ -2767,7 +2771,8 @@ class Generator {
             }
             llvm::Value* call = builder.CreateCall(llvm_functions_.at(data.callee.value()), args);
             if (data.has_destination) {
-              if (return_coercion == CAggregate::Int) {
+              if (return_coercion == CAggregate::Int ||
+                  return_coercion == CAggregate::IntPair) {
                 builder.CreateStore(
                     call, builder.CreateBitCast(
                               slot(data.destination.local),
@@ -2803,11 +2808,12 @@ class Generator {
               const CAggregate coercion =
                   (fn.is_extern || fn.is_export) ? c_aggregate(fn.return_type)
                                                  : CAggregate::None;
-              if (coercion == CAggregate::Int) {
+              if (coercion == CAggregate::Int ||
+                  coercion == CAggregate::IntPair) {
                 llvm::Value* temp = entry_alloca(builder, value->getType());
                 builder.CreateStore(value, temp);
                 llvm::Value* bits = builder.CreateLoad(
-                    coerce_int_type(fn.return_type),
+                    coerce_type(fn.return_type),
                     builder.CreateBitCast(
                         temp, llvm::PointerType::get(context_, 0)));
                 builder.CreateRet(bits);
@@ -2831,19 +2837,36 @@ class Generator {
   // in its frontend because LLVM's backend lowers raw aggregate IR element-wise (an 8-byte
   // struct would go into two i32 registers instead of one). Sizes up to 8 bytes pass as an
   // integer of the same size; larger values pass by reference (byval / sret).
-  enum class CAggregate : std::uint8_t { None, Int, ByRef };
+  enum class CAggregate : std::uint8_t { None, Int, IntPair, ByRef };
 
   [[nodiscard]] bool c_abi_windows() const {
     return target_.os == Os::Windows && target_.arch == Arch::X86_64;
   }
 
-  // SysV/AAPCS64 pass an integer-only aggregate of at most eight bytes in one integer
-  // register; the Windows x64 ABI does the same. Float aggregates need SSE/HFA classes
-  // and stay uncoerced until that classification lands.
+  // SysV/AAPCS64 pass integer-only aggregates of at most sixteen bytes in one or two
+  // integer registers; the Windows x64 ABI uses one integer for <=8 and memory above.
+  // Float aggregates need SSE/HFA classes and stay uncoerced until that lands.
   [[nodiscard]] bool integer_only_aggregate(TypeId id) const {
     const TypeKind kind = types_.kind(id);
     if (kind == TypeKind::Array) return integer_only_aggregate(types_.info(id).element);
-    if (kind != TypeKind::Struct && kind != TypeKind::Union) return false;
+    if (kind == TypeKind::Union) {
+      // Union fields overlap: an INTEGER field makes the eightbyte INTEGER on SysV and
+      // the union is not an HFA on AAPCS64.
+      for (const StructField& field : types_.info(id).fields) {
+        const TypeKind field_kind = types_.kind(field.type);
+        if (types_.is_integer(field.type) || types_.is_pointer(field.type) ||
+            types_.is_enum(field.type) || types_.is_bool(field.type)) {
+          return true;
+        }
+        if ((field_kind == TypeKind::Struct || field_kind == TypeKind::Union ||
+             field_kind == TypeKind::Array) &&
+            integer_only_aggregate(field.type)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (kind != TypeKind::Struct) return false;
     for (const StructField& field : types_.info(id).fields) {
       const TypeKind field_kind = types_.kind(field.type);
       if (types_.is_float(field.type)) return false;
@@ -2865,19 +2888,24 @@ class Generator {
       return CAggregate::None;
     }
     const std::uint64_t bytes = (types_.info(type_id).bits + 7) / 8;
-    // Windows x64: ≤8-byte aggregates are passed/returned as one integer; larger ones
-    // by reference. SysV/AAPCS64: only integer-class aggregates of ≤8 bytes use the
-    // integer form (float aggregates need SSE/HFA classes).
     if (c_abi_windows()) return bytes <= 8 ? CAggregate::Int : CAggregate::ByRef;
-    if (bytes > 0 && bytes <= 8 && integer_only_aggregate(type_id)) {
-      return CAggregate::Int;
+    if (bytes == 0 || bytes > 16 || !integer_only_aggregate(type_id)) {
+      return CAggregate::None;
     }
-    return CAggregate::None;
+    return bytes <= 8 ? CAggregate::Int : CAggregate::IntPair;
   }
 
   [[nodiscard]] llvm::Type* coerce_int_type(TypeId type_id) {
     return llvm::Type::getIntNTy(
         context_, static_cast<unsigned>(((types_.info(type_id).bits + 7) / 8) * 8));
+  }
+
+  [[nodiscard]] llvm::Type* coerce_type(TypeId type_id) {
+    if (c_aggregate(type_id) == CAggregate::IntPair) {
+      llvm::Type* i64 = llvm::Type::getInt64Ty(context_);
+      return llvm::StructType::get(context_, {i64, i64});
+    }
+    return coerce_int_type(type_id);
   }
 
   llvm::AllocaInst* entry_alloca(llvm::IRBuilder<>& builder, llvm::Type* ty) {

@@ -1128,9 +1128,9 @@ if(MUC_BUILD_TESTS)
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/fixtures/para_capture_this.mu")
   set_tests_properties(cli_check_para_capture_this PROPERTIES WILL_FAIL TRUE)
 
-  if(WIN32)
-    # The probe exercises the Windows x64 aggregate coercion. SysV/AArch64 aggregate
-    # coercion is not implemented yet, so the test is Windows-only.
+  if(WIN32 OR (UNIX AND NOT APPLE))
+    # Windows x64 and SysV x86_64 integer aggregate coercion are implemented;
+    # AAPCS64/macOS awaits validation.
     add_test(NAME cli_abi_c_structs
       COMMAND ${CMAKE_COMMAND}
               -DMUC=$<TARGET_FILE:muc>

@@ -5271,3 +5271,18 @@ Coerce ≤8-byte integer aggregates for the SysV/AAPCS64 C ABI.
 - New `div_family` regression covers `div`/`ldiv`/`lldiv`/`imaxdiv`.
 - Windows: 323/323 CTest, 725/725 regression. Linux: 322/322 CTest,
   725/725 regression.
+
+
+#### build 742 — 2026-12-08
+
+Complete integer aggregate coercion for SysV/AAPCS64.
+
+- `IntPair` coerces 9–16-byte integer aggregates to `{i64, i64}`, covering
+  `Big` structs by value/return and aggregate varargs on Linux/AArch64.
+- Unions with an integer member classify INTEGER (SysV) / non-HFA (AAPCS64).
+- Float aggregates and aggregate parameters larger than 16 bytes remain
+  uncoerced until the full eightbyte/HFA classification lands.
+- `cli_abi_c_structs` now runs on Windows and Linux; the Linux probe passes
+  the full C interop matrix (structs by value/sret, unions, varargs, callbacks).
+- Windows: 323/323 CTest, 725/725 regression. Linux: 323/323 CTest,
+  725/725 regression.
