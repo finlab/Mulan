@@ -115,12 +115,43 @@ else()
   unset(_target_lower)
 endif()
 
+# Runtime DLLs that the toolchain and LLVM load from their `bin` directory. Git for Windows
+# and MSYS2 both provide a `mingw64/bin` on PATH; when Git's directory wins the search, the
+# loader picks its older libwinpthread-1.dll, which lacks nanosleep64, and the process dies
+# at startup with STATUS_ENTRYPOINT_NOT_FOUND (0xc0000139). The application directory is
+# searched before PATH, so copying the runtime next to our executables pins the toolchain
+# the binaries were actually built with.
+function(muc_copy_runtime_dlls target)
+  if(NOT MINGW)
+    return()
+  endif()
+  get_filename_component(_compiler_bin "${CMAKE_CXX_COMPILER}" DIRECTORY)
+  set(_dll_dirs "${_compiler_bin}")
+  if(LLVM_TOOLS_BINARY_DIR AND NOT LLVM_TOOLS_BINARY_DIR STREQUAL _compiler_bin)
+    list(PREPEND _dll_dirs "${LLVM_TOOLS_BINARY_DIR}")
+  endif()
+  foreach(_dll
+      libwinpthread-1.dll libstdc++-6.dll libgcc_s_seh-1.dll
+      libffi-8.dll zlib1.dll libzstd.dll libxml2-16.dll)
+    foreach(_dir IN LISTS _dll_dirs)
+      if(EXISTS "${_dir}/${_dll}")
+        add_custom_command(TARGET ${target} POST_BUILD
+          COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                  "${_dir}/${_dll}" "$<TARGET_FILE_DIR:${target}>/${_dll}"
+          VERBATIM)
+        break()
+      endif()
+    endforeach()
+  endforeach()
+endfunction()
+
 add_executable(muc src/main.cpp)
 # Development-tree standard library root, used when the driver runs outside the source
 # tree (CTest runs from the build directory). `-I` and the relative `libs` root win first.
 target_compile_definitions(muc PRIVATE
   MUC_SOURCE_LIBS="${CMAKE_CURRENT_SOURCE_DIR}/libs")
 target_link_libraries(muc PRIVATE muc_core ${MUC_LLVM_LIBS})
+muc_copy_runtime_dlls(muc)
 # Nested input recurses; 32 MB keeps the default 256-level limit stack-safe.
 if(MINGW)
   target_link_options(muc PRIVATE -Wl,--stack,33554432)
@@ -149,6 +180,7 @@ if(MUC_BUILD_TESTS)
     tests/unit/codegen_test.cpp
   )
   target_link_libraries(muc_unit_tests PRIVATE muc_core ${MUC_LLVM_LIBS})
+  muc_copy_runtime_dlls(muc_unit_tests)
   if(LLVM_TARGETS_TO_BUILD STREQUAL "all" OR "AArch64" IN_LIST LLVM_TARGETS_TO_BUILD)
     target_compile_definitions(muc_unit_tests PRIVATE MUC_TEST_AARCH64_TARGET=1)
   endif()
