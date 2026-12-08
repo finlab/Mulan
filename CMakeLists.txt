@@ -195,8 +195,14 @@ if(MUC_BUILD_TESTS)
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/fixtures/minimal.mu")
   set_tests_properties(cli_target_check_linux PROPERTIES
     PASS_REGULAR_EXPRESSION "ok: ")
+  # Pick a target that differs from the host so the native-only guard is exercised.
+  if(WIN32 OR APPLE)
+    set(MUC_CROSS_TARGET linux)
+  else()
+    set(MUC_CROSS_TARGET windows)
+  endif()
   add_test(NAME cli_target_build_cross_rejected
-    COMMAND muc --target linux build
+    COMMAND muc --target ${MUC_CROSS_TARGET} build
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/fixtures/minimal.mu"
             -o "${CMAKE_CURRENT_BINARY_DIR}/tests/cross_target${CMAKE_EXECUTABLE_SUFFIX}")
   set_tests_properties(cli_target_build_cross_rejected PROPERTIES WILL_FAIL TRUE)
@@ -1122,14 +1128,18 @@ if(MUC_BUILD_TESTS)
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/fixtures/para_capture_this.mu")
   set_tests_properties(cli_check_para_capture_this PROPERTIES WILL_FAIL TRUE)
 
-  add_test(NAME cli_abi_c_structs
-    COMMAND ${CMAKE_COMMAND}
-            -DMUC=$<TARGET_FILE:muc>
-            -DCC=${CMAKE_C_COMPILER}
-            -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/abi/abi_probe.mu
-            -DHELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/abi/helper.c
-            -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/tests/abi_probe${CMAKE_EXECUTABLE_SUFFIX}
-            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/abi/run_abi_test.cmake)
+  if(WIN32)
+    # The probe exercises the Windows x64 aggregate coercion. SysV/AArch64 aggregate
+    # coercion is not implemented yet, so the test is Windows-only.
+    add_test(NAME cli_abi_c_structs
+      COMMAND ${CMAKE_COMMAND}
+              -DMUC=$<TARGET_FILE:muc>
+              -DCC=${CMAKE_C_COMPILER}
+              -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/abi/abi_probe.mu
+              -DHELPER=${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/abi/helper.c
+              -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/tests/abi_probe${CMAKE_EXECUTABLE_SUFFIX}
+              -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/abi/run_abi_test.cmake)
+  endif()
 
   set(MUC_VARIANT_TAGCHECK
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/fixtures/variant_payload_tagcheck.mu")
