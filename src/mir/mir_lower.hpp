@@ -97,6 +97,21 @@ class MirLowering {
   bool emitting_drop_ = false;
   void emit_scope_drops(std::size_t stop_depth, Span span, bool include_top_level = false);
   [[nodiscard]] mir::Operand lower_expr(HirExprId id);
+  // Large expression categories are lowered out of line; `lower_expr` dispatches to them.
+  [[nodiscard]] mir::Operand lower_expr_construct(const hir::HirExpr& expr,
+                                                  const hir::HirConstruct& data);
+  [[nodiscard]] mir::Operand lower_expr_new_array(const hir::HirExpr& expr,
+                                                  const hir::HirNewArray& data);
+  [[nodiscard]] mir::Operand lower_expr_question(const hir::HirExpr& expr,
+                                                 const hir::HirQuestion& data);
+  [[nodiscard]] mir::Operand lower_expr_call(const hir::HirExpr& expr,
+                                             const hir::HirCall& data);
+  [[nodiscard]] mir::Operand lower_expr_weak_upgrade_option(
+      const hir::HirExpr& expr, const hir::HirWeakUpgradeOption& data);
+  [[nodiscard]] mir::Operand lower_expr_binary(const hir::HirExpr& expr,
+                                               const hir::HirBinary& data);
+  [[nodiscard]] mir::Operand lower_expr_conditional(const hir::HirExpr& expr,
+                                                    const hir::HirConditional& data);
   [[nodiscard]] mir::Place lower_place(const hir::HirPlace& place, TypeId* out_type, Span span);
   // Transfers handle arguments for `move T` parameters immediately before a call. The raw
   // destination is not owned by this function, so exception/return cleanup must skip it.

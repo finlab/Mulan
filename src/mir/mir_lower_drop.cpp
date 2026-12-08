@@ -1,0 +1,234 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Zhang Guolong
+
+// owns:      scope drops, constructor cleanup, and destructor protection
+// not:       statement lowering
+// pass:      lower
+// concept:   MIR lowering
+
+#include "mir/mir_lower.hpp"
+
+#include <cassert>
+#include <functional>
+#include <stdexcept>
+#include <type_traits>
+#include <unordered_set>
+#include <utility>
+#include <variant>
+
+namespace muc {
+
+namespace {
+
+
+
+}  // namespace
+
+bool MirLowering::contains_user_destructor(TypeId type) const {
+  if (!types_.valid(type)) return false;
+  switch (types_.kind(type)) {
+    case TypeKind::Struct: {
+      if (hir_.destructors.contains(type.value())) return true;
+      for (const StructField& field : types_.info(type).fields) {
+        if (contains_user_destructor(field.type)) return true;
+      }
+      return false;
+    }
+    case TypeKind::Array: return contains_user_destructor(types_.info(type).element);
+    case TypeKind::Variant: {
+      for (const VariantAlt& alternative : types_.info(type).alternatives) {
+        for (TypeId payload : alternative.payload) {
+          if (contains_user_destructor(payload)) return true;
+        }
+      }
+      return false;
+    }
+    default: return false;
+  }
+}
+
+bool MirLowering::release_needed(TypeId type) const {
+  if (managed_value(type)) return true;
+  // A static array has no handle to release, but its leaves may still own destructors.
+  return types_.kind(type) == TypeKind::Array && contains_user_destructor(type);
+}
+
+bool MirLowering::emit_struct_drop(LocalId local, Span span) {
+  const TypeId type = function_->locals[local.value()].type;
+  if (!types_.is_struct(type)) return false;
+  if (!current_block_.valid() || block(current_block_).terminator) return false;
+  // A struct with no user destructor still destroys its fields: recurse into fields that
+  // have a user destructor (directly or nested). Managed fields without a destructor are
+  // released by the recursive walk as well.
+  if (!contains_user_destructor(type)) return false;
+  const auto drop_place = [&](const auto& self, const mir::Place& place,
+                              TypeId place_type) -> void {
+    if (types_.is_struct(place_type)) {
+      const TypeInfo& info = types_.info(place_type);
+      if (const auto dtor = hir_.destructors.find(place_type.value());
+          dtor != hir_.destructors.end()) {
+        const TypeId pointer_type = types_.pointer_to(place_type);
+        const MirLocalId pointer = new_temp(pointer_type);
+        mir::AssignStmt address;
+        address.place = mir::Place{pointer, {}};
+        address.rvalue = mir::AddressRvalue{place};
+        emit(mir::Stmt{span, std::move(address)});
+        mir::CallStmt call;
+        call.callee = dtor->second;
+        call.args.push_back(mir::Operand{pointer_type, mir::Place{pointer, {}}});
+        emitting_drop_ = true;
+        emit(mir::Stmt{span, std::move(call)});
+        // Destructors are implicitly noexcept: an escaping exception terminates.
+        emit(mir::Stmt{span, mir::UncaughtCheckStmt{}});
+        emitting_drop_ = false;
+      }
+      for (std::size_t i = info.fields.size(); i-- > 0;) {
+        const TypeId field_type = info.fields[i].type;
+        mir::Place field_place = place;
+        field_place.projections.push_back(mir::Projection{
+            mir::Projection::Kind::Field, MirLocalId{},
+            static_cast<std::uint32_t>(i)});
+        if (types_.is_struct(field_type)) {
+          if (this->contains_user_destructor(field_type)) self(self, field_place, field_type);
+        } else if (release_needed(field_type)) {
+          emit(mir::Stmt{span,
+                         mir::ReleaseStmt{mir::Operand{field_type, field_place}}});
+          emit(mir::Stmt{span, mir::ClearStmt{field_place, field_type}});
+        }
+      }
+      return;
+    }
+    if (release_needed(place_type)) {
+      emit(mir::Stmt{span, mir::ReleaseStmt{mir::Operand{place_type, place}}});
+      emit(mir::Stmt{span, mir::ClearStmt{place, place_type}});
+    }
+  };
+  drop_place(drop_place, mir::Place{MirLocalId{local.value()}, {}}, type);
+  return true;
+}
+
+void MirLowering::emit_raw_drop(const mir::Place& place, TypeId type, Span span) {
+  mir::BasicBlock& bb = block(current_block_);
+  if (types_.is_struct(type)) {
+    const TypeInfo& info = types_.info(type);
+    if (const auto dtor = hir_.destructors.find(type.value());
+        dtor != hir_.destructors.end()) {
+      const TypeId pointer_type = types_.pointer_to(type);
+      const MirLocalId pointer = new_temp(pointer_type);
+      mir::AssignStmt address;
+      address.place = mir::Place{pointer, {}};
+      address.rvalue = mir::AddressRvalue{place};
+      bb.stmts.push_back(mir::Stmt{span, std::move(address)});
+      mir::CallStmt call;
+      call.callee = dtor->second;
+      call.args.push_back(mir::Operand{pointer_type, mir::Place{pointer, {}}});
+      bb.stmts.push_back(mir::Stmt{span, std::move(call)});
+    }
+    for (std::size_t i = info.fields.size(); i-- > 0;) {
+      const TypeId field_type = info.fields[i].type;
+      mir::Place field_place = place;
+      field_place.projections.push_back(mir::Projection{
+          mir::Projection::Kind::Field, MirLocalId{}, static_cast<std::uint32_t>(i)});
+      if (types_.is_struct(field_type)) {
+        if (contains_user_destructor(field_type)) emit_raw_drop(field_place, field_type, span);
+      } else if (release_needed(field_type)) {
+        block(current_block_).stmts.push_back(
+            mir::Stmt{span, mir::ReleaseStmt{mir::Operand{field_type, field_place}}});
+        block(current_block_).stmts.push_back(
+            mir::Stmt{span, mir::ClearStmt{field_place, field_type}});
+      }
+    }
+    // Leave the storage zeroed so a second cleanup (delegating constructors) is a no-op.
+    mir::AssignStmt zero;
+    zero.place = place;
+    zero.rvalue = mir::ZeroRvalue{type};
+    block(current_block_).stmts.push_back(mir::Stmt{span, std::move(zero)});
+    return;
+  }
+  if (release_needed(type)) {
+    block(current_block_).stmts.push_back(
+        mir::Stmt{span, mir::ReleaseStmt{mir::Operand{type, place}}});
+    block(current_block_).stmts.push_back(mir::Stmt{span, mir::ClearStmt{place, type}});
+  }
+}
+
+void MirLowering::fill_ctor_cleanup(const hir::HirFunction& function) {
+  if (!ctor_cleanup_.valid()) return;
+  const TypeId owner = function.constructor_owner;
+  if (!types_.valid(owner) || function.params.empty()) return;
+  current_block_ = ctor_cleanup_;
+  const auto& info = types_.info(owner);
+  const MirLocalId self{function.params.front().value()};
+  for (std::size_t i = info.fields.size(); i-- > 0;) {
+    const TypeId field_type = info.fields[i].type;
+    mir::Place field_place{
+        self, {mir::Projection{mir::Projection::Kind::Deref, MirLocalId{}, 0},
+               mir::Projection{mir::Projection::Kind::Field, MirLocalId{},
+                               static_cast<std::uint32_t>(i)}}};
+    if (types_.is_struct(field_type) && contains_user_destructor(field_type)) {
+      const auto found = field_flags_.find(static_cast<std::uint32_t>(i));
+      if (found == field_flags_.end()) continue;
+      const BlockId drop_block = new_block();
+      const BlockId cont_block = new_block();
+      set_terminator(mir::BranchTerminator{
+          mir::Operand{types_.bool_type(), mir::Place{found->second, {}}}, drop_block,
+          cont_block});
+      current_block_ = drop_block;
+      emit_raw_drop(field_place, field_type, function.body.valid()
+                                                 ? hir_.stmt(function.body).span
+                                                 : Span{});
+      set_terminator(mir::GotoTerminator{cont_block});
+      current_block_ = cont_block;
+      continue;
+    }
+    if (managed_value(field_type)) {
+      const Span span = function.body.valid() ? hir_.stmt(function.body).span : Span{};
+      block(current_block_).stmts.push_back(
+          mir::Stmt{span, mir::ReleaseStmt{mir::Operand{field_type, field_place}}});
+      block(current_block_).stmts.push_back(
+          mir::Stmt{span, mir::ClearStmt{field_place, field_type}});
+    }
+  }
+  set_terminator(mir::GotoTerminator{function_unwind_});
+}
+
+void MirLowering::emit_scope_drops(std::size_t stop_depth, Span span,
+                                   bool include_top_level) {
+  if (!current_block_.valid()) return;
+  for (std::size_t depth = block_scopes_.size(); depth > stop_depth; --depth) {
+    for (auto it = block_scopes_[depth - 1].rbegin();
+         it != block_scopes_[depth - 1].rend(); ++it) {
+      if (!it->valid() || it->value() >= function_->locals.size()) continue;
+      if (function_->locals[it->value()].is_transferred) continue;
+      if (include_top_level || it->value() >= top_level_locals_.size() ||
+          !top_level_locals_[it->value()]) {
+        if (pending_init_locals_.contains(it->value())) continue;
+        // Values whose leaves own destructors must not be destroyed before their declaration
+        // ran: unlike a handle they are not zero-initialized at entry, and destroying zeroed
+        // elements would run destructors on unconstructed objects.
+        {
+          const TypeId type = function_->locals[it->value()].type;
+          if ((types_.kind(type) == TypeKind::Array ||
+               types_.kind(type) == TypeKind::Struct ||
+               types_.kind(type) == TypeKind::Variant) &&
+              contains_user_destructor(type) &&
+              !initialized_locals_.contains(it->value())) {
+            continue;
+          }
+        }
+        const TypeId type = function_->locals[it->value()].type;
+        const bool dropped_fields = emit_struct_drop(*it, span);
+        if (!dropped_fields && release_needed(type)) {
+          mir::Place place{MirLocalId{it->value()}, {}};
+          if (function_->locals[it->value()].is_borrow_guard) {
+            emit(mir::Stmt{span, mir::BorrowReleaseStmt{mir::Operand{type, place}}});
+          } else {
+            emit(mir::Stmt{span, mir::ReleaseStmt{mir::Operand{type, place}}});
+          }
+          emit(mir::Stmt{span, mir::ClearStmt{place, type}});
+        }
+      }
+    }
+  }
+}
+}  // namespace muc

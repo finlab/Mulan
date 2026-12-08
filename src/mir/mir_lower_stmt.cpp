@@ -1,0 +1,635 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Zhang Guolong
+
+// owns:      statement lowering and temporary releases
+// not:       expression and place lowering
+// pass:      lower
+// concept:   MIR lowering
+
+#include "mir/mir_lower.hpp"
+
+#include <cassert>
+#include <functional>
+#include <stdexcept>
+#include <type_traits>
+#include <unordered_set>
+#include <utility>
+#include <variant>
+
+namespace muc {
+
+namespace {
+
+
+
+}  // namespace
+
+void MirLowering::lower_stmt(const hir::HirStmt& statement) {
+  if (!current_block_.valid()) return;  // dead code after a return
+
+  const std::size_t temp_mark = statement_temps_.size();
+  statement_temp_marks_.push_back(temp_mark);
+  std::visit(
+      [&](const auto& data) {
+        using T = std::decay_t<decltype(data)>;
+        if constexpr (std::is_same_v<T, hir::HirBlock>) {
+          std::vector<LocalId> declared;
+          for (HirStmtId child : data.stmts) {
+            if (const auto* decl =
+                    std::get_if<hir::HirLocalDecl>(&hir_.stmt(child).data)) {
+              if (decl->local.valid()) declared.push_back(decl->local);
+            }
+            if (const auto* group =
+                    std::get_if<hir::HirStmtGroup>(&hir_.stmt(child).data)) {
+              for (HirStmtId member : group->stmts) {
+                if (const auto* decl =
+                        std::get_if<hir::HirLocalDecl>(&hir_.stmt(member).data)) {
+                  if (!decl->local.valid() ||
+                      decl->local.value() >= function_->locals.size()) {
+                    continue;
+                  }
+                  // `$tmp*` locals are scoped and dropped by the group itself.
+                  const InternedString name =
+                      function_->locals[decl->local.value()].name;
+                  if (name.valid() && interner_.view(name).rfind("$tmp", 0) == 0) {
+                    continue;
+                  }
+                  declared.push_back(decl->local);
+                }
+              }
+            }
+          }
+          for (LocalId scoped : declared) {
+            if (!scoped.valid() || scoped.value() >= function_->locals.size()) continue;
+            const bool top = scoped.value() < top_level_locals_.size() &&
+                             top_level_locals_[scoped.value()];
+            if (!top) function_->locals[scoped.value()].block_scoped = true;
+          }
+          block_scopes_.push_back(std::move(declared));
+          for (HirStmtId child : data.stmts) {
+            lower_stmt(hir_.stmt(child));
+          }
+          emit_scope_drops(block_scopes_.size() - 1, statement.span);
+          block_scopes_.pop_back();
+        } else if constexpr (std::is_same_v<T, hir::HirTagCheck>) {
+          TypeId variant_type = types_.error_type();
+          mir::Place variant = lower_place(data.variant, &variant_type, statement.span);
+          mir::TagCheckStmt check;
+          check.value = mir::Operand{variant_type, std::move(variant)};
+          check.alternative = data.alternative;
+          check.fail = emit_raise(types_.borrow_conflict_error_type(), statement.span);
+          emit(mir::Stmt{statement.span, std::move(check)});
+        } else if constexpr (std::is_same_v<T, hir::HirBorrowAcquire>) {
+          function_->locals[data.destination.value()].is_borrow_guard = true;
+          TypeId source_type = types_.error_type();
+          mir::Place source = lower_place(data.source, &source_type, statement.span);
+          mir::BorrowAcquireStmt acquire;
+          acquire.destination = MirLocalId{data.destination.value()};
+          acquire.value = mir::Operand{source_type, std::move(source)};
+          emit(mir::Stmt{statement.span, std::move(acquire)});
+        } else if constexpr (std::is_same_v<T, hir::HirStmtGroup>) {
+          // Leading members materialize temporaries for the final statement; scope them to
+          // the group so they are released at the end of the full statement.
+          std::vector<LocalId> declared;
+          const auto materialization_temp = [&](LocalId id) {
+            if (!id.valid() || id.value() >= function_->locals.size()) return false;
+            const InternedString name = function_->locals[id.value()].name;
+            if (!name.valid()) return false;
+            return interner_.view(name).rfind("$tmp", 0) == 0;
+          };
+          for (std::size_t i = 0; i + 1 < data.stmts.size(); ++i) {
+            const hir::HirStmt& member = hir_.stmt(data.stmts[i]);
+            if (const auto* decl = std::get_if<hir::HirLocalDecl>(&member.data)) {
+              if (materialization_temp(decl->local)) declared.push_back(decl->local);
+            } else if (const auto* assign = std::get_if<hir::HirAssign>(&member.data)) {
+              // Materialized temporaries are introduced by a pending whole-local assign.
+              if (assign->place.projections.empty() &&
+                  materialization_temp(assign->place.local)) {
+                declared.push_back(assign->place.local);
+              }
+            }
+          }
+          for (LocalId scoped : declared) {
+            if (!scoped.valid() || scoped.value() >= function_->locals.size()) continue;
+            function_->locals[scoped.value()].block_scoped = true;
+          }
+          block_scopes_.push_back(std::move(declared));
+          for (HirStmtId child : data.stmts) {
+            lower_stmt(hir_.stmt(child));
+          }
+          emit_scope_drops(block_scopes_.size() - 1, statement.span);
+          block_scopes_.pop_back();
+        } else if constexpr (std::is_same_v<T, hir::HirReturn>) {
+          mir::ReturnTerminator terminator;
+          const auto is_lifecycle_hook = [&](const auto& hooks) {
+            for (const auto& [type, id] : hooks) {
+              (void)type;
+              if (id == function_->id) return true;
+            }
+            return false;
+          };
+          const bool in_lifecycle_hook =
+              is_lifecycle_hook(hir_.copy_constructors) ||
+              is_lifecycle_hook(hir_.move_constructors) ||
+              is_lifecycle_hook(hir_.copy_assignments) ||
+              is_lifecycle_hook(hir_.move_assignments);
+          // Locals that a return path drops before the `return` terminator, and by-value
+          // struct parameters (also dropped there): a return value that reads through them
+          // must be evaluated first.
+          bool drops_before_return = false;
+          for (const mir::MirLocal& local : function_->locals) {
+            if (local.is_param && in_lifecycle_hook) continue;
+            const bool struct_dtor =
+                types_.is_struct(local.type) &&
+                hir_.destructors.contains(local.type.value());
+            if (struct_dtor || (!local.is_param && managed_value(local.type))) {
+              drops_before_return = true;
+              break;
+            }
+          }
+          if (data.value.valid()) {
+            terminator.has_value = true;
+            if (const auto* move = std::get_if<hir::HirMove>(&hir_.expr(data.value).data)) {
+              TypeId source_type = types_.error_type();
+              mir::Place source = lower_place(move->place, &source_type, statement.span);
+              const TypeId value_type = hir_.expr(data.value).type;
+              const MirLocalId snapshot = new_temp(value_type);
+              mir::AssignStmt store;
+              store.place = mir::Place{snapshot, {}};
+              store.rvalue = mir::Operand{value_type, source};
+              store.moves = true;
+              emit(mir::Stmt{statement.span, std::move(store)});
+              mir::AssignStmt clear;
+              clear.place = std::move(source);
+              clear.rvalue = mir::ZeroRvalue{source_type};
+              emit(mir::Stmt{statement.span, std::move(clear)});
+              terminator.value = mir::Operand{value_type, mir::Place{snapshot, {}}};
+            } else {
+              mir::Operand value = lower_expr(data.value);
+              bool transfer_temp = false;
+              std::optional<mir::Place> temp_place;
+              if (const auto* read =
+                      std::get_if<hir::HirPlaceRead>(&hir_.expr(data.value).data);
+                  read != nullptr && read->place.projections.empty() &&
+                  read->place.local.valid() &&
+                  read->place.local.value() < function_->locals.size()) {
+                const InternedString local_name =
+                    function_->locals[read->place.local.value()].name;
+                transfer_temp =
+                    local_name.valid() &&
+                    interner_.view(local_name).rfind("$", 0) == 0;
+              }
+              if (!transfer_temp) {
+                if (const auto* place = std::get_if<mir::Place>(&value.value);
+                    place != nullptr && place->projections.empty() &&
+                    place->local.valid() &&
+                    place->local.value() < function_->locals.size() &&
+                    (function_->locals[place->local.value()].is_temp ||
+                     function_->locals[place->local.value()].block_scoped) &&
+                    (types_.is_class(value.type) ||
+                     types_.is_interface_value(value.type) ||
+                     types_.is_delegate(value.type) ||
+                     types_.is_dynamic_array(value.type) ||
+                     types_.is_variant(value.type))) {
+                  temp_place = *place;
+                  transfer_temp = true;
+                }
+              }
+              if (drops_before_return || transfer_temp) {
+                const MirLocalId snapshot = new_temp(value.type);
+                mir::AssignStmt store;
+                store.place = mir::Place{snapshot, {}};
+                store.rvalue = std::move(value);
+                store.moves = transfer_temp;
+                emit(mir::Stmt{statement.span, std::move(store)});
+                if (transfer_temp) {
+                  if (temp_place.has_value()) {
+                    const TypeId cleared_type = hir_.expr(data.value).type;
+                    if (types_.is_variant(cleared_type)) {
+                      mir::AssignStmt zero;
+                      zero.place = *temp_place;
+                      zero.rvalue = mir::ZeroRvalue{cleared_type};
+                      zero.moves = true;
+                      emit(mir::Stmt{statement.span, std::move(zero)});
+                    } else {
+                      emit(mir::Stmt{
+                          statement.span,
+                          mir::ClearStmt{*temp_place, cleared_type}});
+                    }
+                  } else {
+                    const auto* read =
+                        std::get_if<hir::HirPlaceRead>(&hir_.expr(data.value).data);
+                    TypeId source_type = types_.error_type();
+                    mir::Place source =
+                        lower_place(read->place, &source_type, statement.span);
+                    mir::AssignStmt clear;
+                    clear.place = std::move(source);
+                    clear.rvalue = mir::ZeroRvalue{source_type};
+                    clear.moves = types_.is_variant(source_type);
+                    emit(mir::Stmt{statement.span, std::move(clear)});
+                  }
+                }
+                terminator.value = mir::Operand{value.type, mir::Place{snapshot, {}}};
+              } else {
+                terminator.value = std::move(value);
+              }
+            }
+          }
+          emit_statement_temp_releases(temp_mark, statement.span);
+          emit_scope_drops(0, statement.span);
+          set_terminator(std::move(terminator));
+          current_block_ = BlockId{};
+        } else if constexpr (std::is_same_v<T, hir::HirExprStmt>) {
+          (void)lower_expr(data.expr);
+        } else if constexpr (std::is_same_v<T, hir::HirLocalDecl>) {
+          // The local does not exist until its initializer finishes: an exception raised
+          // while evaluating the initializer must not drop (or run the destructor of) it.
+          struct PendingInit {
+            std::unordered_set<std::uint32_t>& set;
+            std::uint32_t id;
+            ~PendingInit() { set.erase(id); }
+          } pending_init_guard{pending_init_locals_, data.local.value()};
+          pending_init_locals_.insert(data.local.value());
+          // The declaration is initialized on every path that leaves this statement.
+          struct MarkInitialized {
+            std::unordered_set<std::uint32_t>& set;
+            std::uint32_t id;
+            ~MarkInitialized() { set.insert(id); }
+          } mark_initialized{initialized_locals_, data.local.value()};
+          const hir::HirExpr& init_expr = hir_.expr(data.init);
+          if (const auto* move = std::get_if<hir::HirMove>(&init_expr.data);
+              move != nullptr && managed_value(init_expr.type)) {
+            TypeId source_type = types_.error_type();
+            mir::Place source = lower_place(move->place, &source_type, statement.span);
+            mir::AssignStmt assign;
+            assign.place = mir::Place{MirLocalId{data.local.value()}, {}};
+            assign.rvalue = mir::Operand{init_expr.type, source};
+            assign.moves = true;
+            emit(mir::Stmt{statement.span, std::move(assign)});
+            mir::ClearStmt clear;
+            clear.place = std::move(source);
+            clear.type = source_type;
+            emit(mir::Stmt{statement.span, std::move(clear)});
+            return;
+          }
+          if (const auto* literal = std::get_if<hir::HirStructLiteral>(&init_expr.data)) {
+            // Zero the whole value first so empty literals still initialize the local and
+            // omitted fields are well defined.
+            mir::AssignStmt zero;
+            zero.place = mir::Place{MirLocalId{data.local.value()}, {}};
+            zero.rvalue = mir::ZeroRvalue{init_expr.type};
+            emit(mir::Stmt{statement.span, std::move(zero)});
+            for (std::size_t i = 0; i < literal->fields.size(); ++i) {
+              mir::Place place{
+                  MirLocalId{data.local.value()},
+                  {mir::Projection{mir::Projection::Kind::Field, MirLocalId{},
+                                   static_cast<std::uint32_t>(i)}}};
+              mir::AssignStmt store;
+              store.place = std::move(place);
+              store.rvalue = lower_expr(literal->fields[i]);
+              emit(mir::Stmt{statement.span, std::move(store)});
+            }
+            return;
+          }
+          if (const auto* literal = std::get_if<hir::HirArrayLiteral>(&init_expr.data)) {
+            // Array literals are only allowed as initializers; store element by element so the
+            // index projection stays the single representation of element access.
+            for (std::size_t i = 0; i < literal->elements.size(); ++i) {
+              const MirLocalId index = new_temp(types_.isize_type());
+              mir::AssignStmt store_index;
+              store_index.place = mir::Place{index, {}};
+              store_index.rvalue = mir::Operand{types_.isize_type(), mir::IntConstant{i}};
+              emit(mir::Stmt{statement.span, std::move(store_index)});
+
+              mir::Place place{MirLocalId{data.local.value()},
+                               {mir::Projection{mir::Projection::Kind::Index, index}}};
+              mir::AssignStmt store;
+              store.place = std::move(place);
+              store.rvalue = lower_expr(literal->elements[i]);
+              emit(mir::Stmt{statement.span, std::move(store)});
+            }
+            return;
+          }
+
+          mir::Operand init = lower_expr(data.init);
+          if (std::holds_alternative<mir::VoidValue>(init.value)) {
+            internal("local variable initialized with a void value");
+          }
+          const bool managed = managed_value(init_expr.type);
+          if (managed) {
+            if (const auto* place = std::get_if<mir::Place>(&init.value);
+                place != nullptr && place->projections.empty() &&
+                function_->locals[place->local.value()].is_temp) {
+              mir::Place source = *place;
+              mir::AssignStmt moved;
+              moved.place = mir::Place{MirLocalId{data.local.value()}, {}};
+              moved.rvalue = mir::Operand{init_expr.type, source};
+              moved.moves = true;
+              emit(mir::Stmt{statement.span, std::move(moved)});
+              // The source place keeps its own (possibly unqualified) type; a const
+              // conversion only changed the operand view.
+              const TypeId source_type =
+                  function_->locals[source.local.value()].type;
+              emit(mir::Stmt{statement.span, mir::ClearStmt{source, source_type}});
+              return;
+            }
+          }
+          mir::AssignStmt assign;
+          assign.place = mir::Place{MirLocalId{data.local.value()}, {}};
+          assign.rvalue = std::move(init);
+          emit(mir::Stmt{statement.span, std::move(assign)});
+        } else if constexpr (std::is_same_v<T, hir::HirAssign>) {
+          const hir::HirExpr& value_expr = hir_.expr(data.value);
+          TypeId place_type = types_.error_type();
+          mir::Place place = lower_place(data.place, &place_type, statement.span);
+          if (const auto* move = std::get_if<hir::HirMove>(&value_expr.data);
+              move != nullptr && managed_value(value_expr.type)) {
+            TypeId source_type = types_.error_type();
+            mir::Place source = lower_place(move->place, &source_type, statement.span);
+            mir::AssignStmt assign;
+            assign.place = std::move(place);
+            assign.rvalue = mir::Operand{value_expr.type, source};
+            assign.moves = true;
+            emit(mir::Stmt{statement.span, std::move(assign)});
+            mir::ClearStmt clear;
+            clear.place = std::move(source);
+            clear.type = source_type;
+            emit(mir::Stmt{statement.span, std::move(clear)});
+            return;
+          }
+          mir::Operand value = lower_expr(data.value);
+          if (std::holds_alternative<mir::VoidValue>(value.value)) {
+            internal("assignment of a void value");
+          }
+          mir::AssignStmt assign;
+          assign.place = std::move(place);
+          assign.rvalue = std::move(value);
+          emit(mir::Stmt{statement.span, std::move(assign)});
+        } else if constexpr (std::is_same_v<T, hir::HirWeakBind>) {
+          mir::WeakUpgradeStmt upgrade;
+          upgrade.destination = MirLocalId{data.local.value()};
+          upgrade.weak = lower_expr(data.value);
+          upgrade.fail = emit_raise(types_.weak_error_type(), statement.span);
+          emit(mir::Stmt{statement.span, std::move(upgrade)});
+        } else if constexpr (std::is_same_v<T, hir::HirIf>) {
+          mir::Operand condition = lower_expr(data.condition);
+          const BlockId then_block = new_block();
+          const bool has_else = data.else_branch.valid();
+          const BlockId else_block = has_else ? new_block() : BlockId{};
+          const BlockId join_block = new_block();
+
+          mir::BranchTerminator branch;
+          branch.condition = std::move(condition);
+          branch.then_block = then_block;
+          branch.else_block = has_else ? else_block : join_block;
+          set_terminator(std::move(branch));
+
+          current_block_ = then_block;
+          lower_stmt(hir_.stmt(data.then_branch));
+          const bool then_falls = current_block_.valid();
+          if (then_falls) set_terminator(mir::GotoTerminator{join_block});
+
+          bool else_falls = true;  // without an `else`, the branch edge reaches the join
+          if (has_else) {
+            current_block_ = else_block;
+            lower_stmt(hir_.stmt(data.else_branch));
+            else_falls = current_block_.valid();
+            if (else_falls) set_terminator(mir::GotoTerminator{join_block});
+          }
+
+          current_block_ = join_block;
+          if (!then_falls && has_else && !else_falls) {
+            // Every path returned: the join is unreachable and later statements are dead.
+            set_terminator(mir::UnreachableTerminator{});
+            current_block_ = BlockId{};
+          }
+        } else if constexpr (std::is_same_v<T, hir::HirWhile>) {
+          const BlockId header = new_block();
+          const BlockId body = new_block();
+          const BlockId exit_block = new_block();
+          set_terminator(mir::GotoTerminator{header});
+
+          current_block_ = header;
+          mir::Operand condition = lower_expr(data.condition);
+          mir::BranchTerminator branch;
+          branch.condition = std::move(condition);
+          branch.then_block = body;
+          branch.else_block = exit_block;
+          set_terminator(std::move(branch));
+
+          current_block_ = body;
+          loop_stack_.push_back({exit_block, header});
+          loop_scope_depths_.push_back(block_scopes_.size());
+          lower_stmt(hir_.stmt(data.body));
+          loop_scope_depths_.pop_back();
+          loop_stack_.pop_back();
+          if (current_block_.valid()) set_terminator(mir::GotoTerminator{header});
+
+          current_block_ = exit_block;
+        } else if constexpr (std::is_same_v<T, hir::HirFor>) {
+          if (data.init.valid()) lower_stmt(hir_.stmt(data.init));
+
+          const BlockId header = new_block();
+          const BlockId body = new_block();
+          const BlockId step = new_block();
+          const BlockId exit_block = new_block();
+          set_terminator(mir::GotoTerminator{header});
+
+          current_block_ = header;
+          if (data.condition.valid()) {
+            mir::Operand condition = lower_expr(data.condition);
+            set_terminator(mir::BranchTerminator{std::move(condition), body, exit_block});
+          } else {
+            set_terminator(mir::GotoTerminator{body});
+          }
+
+          current_block_ = body;
+          loop_stack_.push_back({exit_block, step});
+          loop_scope_depths_.push_back(block_scopes_.size());
+          lower_stmt(hir_.stmt(data.body));
+          if (current_block_.valid()) set_terminator(mir::GotoTerminator{step});
+
+          current_block_ = step;
+          // The step block is part of the loop: a guard emitted there may break out
+          // before the induction update wraps.
+          if (data.step.valid()) lower_stmt(hir_.stmt(data.step));
+          if (current_block_.valid()) set_terminator(mir::GotoTerminator{header});
+          loop_scope_depths_.pop_back();
+          loop_stack_.pop_back();
+
+          current_block_ = exit_block;
+        } else if constexpr (std::is_same_v<T, hir::HirUnsafeBlock>) {
+          // Statements lowered inside keep the unchecked marker; the verifier then exempts
+          // them from the runtime-check requirements.
+          ++unsafe_depth_;
+          lower_stmt(hir_.stmt(data.body));
+          --unsafe_depth_;
+        } else if constexpr (std::is_same_v<T, hir::HirExternStore>) {
+          mir::ExternStoreStmt store;
+          store.name = data.name;
+          store.type = data.type;
+          store.value = lower_expr(data.value);
+          emit(mir::Stmt{statement.span, std::move(store)});
+        } else if constexpr (std::is_same_v<T, hir::HirThrow>) {
+          mir::ThrowStmt thrown;
+          thrown.rethrow = data.rethrow;
+          if (!data.rethrow) {
+            thrown.value = lower_expr(data.value);
+            thrown.tag = thrown.value.type;
+          } else if (data.value_binding.valid() && data.tag_binding.valid()) {
+            // Concrete-class `throw;`: rethrow the captured handle with its captured tag.
+            thrown.raw_value = MirLocalId{data.value_binding.value()};
+            thrown.tag_from_local = true;
+            thrown.tag_local = MirLocalId{data.tag_binding.value()};
+          }
+          emit_scope_drops(
+              try_scope_depths_.empty() ? 0 : try_scope_depths_.back(),
+              statement.span);
+          emit(mir::Stmt{statement.span, std::move(thrown)});
+          // The runtime retained the exception value; abandon the statement's temporaries
+          // (including the thrown value expression) on this path.
+          if (!statement_temp_marks_.empty()) {
+            emit_temp_releases_from(statement_temp_marks_.back(), statement.span);
+          }
+          const BlockId target =
+              exception_targets_.empty() ? ensure_unwind() : exception_targets_.back();
+          set_terminator(mir::GotoTerminator{target});
+          current_block_ = BlockId{};
+        } else if constexpr (std::is_same_v<T, hir::HirPara>) {
+          // Sequential bootstrap: sections capture the enclosing scope and run in order.
+          for (HirStmtId section : data.sections) {
+            lower_stmt(hir_.stmt(section));
+          }
+        } else if constexpr (std::is_same_v<T, hir::HirTry>) {
+          lower_try(data, statement.span);
+        } else if constexpr (std::is_same_v<T, hir::HirUnreachable>) {
+          set_terminator(mir::UnreachableTerminator{});
+          current_block_ = BlockId{};
+        } else if constexpr (std::is_same_v<T, hir::HirBreak>) {
+          if (loop_stack_.empty()) internal("break outside a loop reached MIR lowering");
+          emit_scope_drops(loop_scope_depths_.empty() ? 0 : loop_scope_depths_.back(),
+                           statement.span);
+          set_terminator(mir::GotoTerminator{loop_stack_.back().break_target});
+          current_block_ = BlockId{};
+        } else if constexpr (std::is_same_v<T, hir::HirContinue>) {
+          if (loop_stack_.empty()) internal("continue outside a loop reached MIR lowering");
+          emit_scope_drops(loop_scope_depths_.empty() ? 0 : loop_scope_depths_.back(),
+                           statement.span);
+          set_terminator(mir::GotoTerminator{loop_stack_.back().continue_target});
+          current_block_ = BlockId{};
+        }
+      }, statement.data);
+
+  statement_temp_marks_.pop_back();
+  // Release owned temporaries created by this statement's expressions.
+  emit_statement_temp_releases(temp_mark, statement.span);
+  // Record that a member-init step finished constructing its field (unwind drops it).
+  if (current_block_.valid()) {
+    const auto mark = hir_.constructed_field_marks.find(statement.id.value());
+    if (mark != hir_.constructed_field_marks.end()) {
+      const auto set_flag = [&](MirLocalId flag) {
+        mir::AssignStmt set;
+        set.place = mir::Place{flag, {}};
+        set.rvalue = mir::Operand{types_.bool_type(), mir::BoolConstant{true}};
+        emit(mir::Stmt{statement.span, std::move(set)});
+      };
+      if (mark->second == hir::kAllFieldsConstructed) {
+        for (const auto& [index, flag] : field_flags_) {
+          (void)index;
+          set_flag(flag);
+        }
+      } else {
+        const auto flag = field_flags_.find(mark->second);
+        if (flag != field_flags_.end()) set_flag(flag->second);
+      }
+    }
+    // A body assignment directly constructs a struct field through its assignment hook:
+    // treat the field as constructed once the assignment completed.
+    if (ctor_this_.valid()) {
+      if (const auto* assign = std::get_if<hir::HirAssign>(&statement.data);
+          assign != nullptr && assign->place.local == ctor_this_ &&
+          assign->place.projections.size() == 2 &&
+          assign->place.projections[0].kind == hir::HirProjection::Kind::Deref &&
+          assign->place.projections[1].kind == hir::HirProjection::Kind::Field) {
+        const auto flag = field_flags_.find(assign->place.projections[1].field);
+        if (flag != field_flags_.end()) {
+          mir::AssignStmt set;
+          set.place = mir::Place{flag->second, {}};
+          set.rvalue = mir::Operand{types_.bool_type(), mir::BoolConstant{true}};
+          emit(mir::Stmt{statement.span, std::move(set)});
+        }
+      }
+    }
+  }
+}
+
+void MirLowering::emit_statement_temp_releases(std::size_t mark, Span span) {
+  emit_temp_releases_from(mark, span);
+  if (statement_temps_.size() > mark) statement_temps_.resize(mark);
+}
+
+void MirLowering::emit_temp_releases_from(std::size_t mark, Span span) {
+  if (!current_block_.valid()) return;
+  for (std::size_t i = statement_temps_.size(); i > mark; --i) {
+    const MirLocalId id = statement_temps_[i - 1];
+    if (!id.valid() || id.value() >= function_->locals.size()) continue;
+    bool constructing = false;
+    for (MirLocalId candidate : constructing_temps_) {
+      if (candidate.value() == id.value()) {
+        constructing = true;
+        break;
+      }
+    }
+    if (constructing) continue;  // partially constructed: the destructor must not run
+    const TypeId type = function_->locals[id.value()].type;
+    if (!managed_value(type)) continue;
+    mir::Place place{id, {}};
+    emit(mir::Stmt{span, mir::ReleaseStmt{mir::Operand{type, place}}});
+    if (types_.is_variant(type) || types_.kind(type) == TypeKind::Array) {
+      // ClearStmt accepts only handle-like locals; zero a variant bitwise without RC.
+      mir::AssignStmt zero;
+      zero.place = place;
+      zero.rvalue = mir::ZeroRvalue{type};
+      zero.moves = true;
+      emit(mir::Stmt{span, std::move(zero)});
+    } else {
+      emit(mir::Stmt{span, mir::ClearStmt{place, type}});
+    }
+  }
+}
+
+void MirLowering::transfer_move_arguments(FuncId callee, std::size_t first_param,
+                                          std::vector<mir::Operand>& args, Span span) {
+  const hir::HirFunction& function = hir_.function(callee);
+  for (std::size_t i = 0; i < args.size(); ++i) {
+    const std::size_t parameter_index = first_param + i;
+    if (parameter_index >= function.params.size()) continue;
+    const hir::HirLocal& parameter =
+        function.locals[function.params[parameter_index].value()];
+    if (parameter.mode != hir::ParamMode::Move) continue;
+    const TypeId type = args[i].type;
+    const bool handle = types_.is_class(type) || types_.is_interface_value(type) ||
+                        types_.is_dynamic_array(type) || types_.is_delegate(type) ||
+                        types_.is_weak(type);
+    // Managed aggregates without user lifecycle hooks can be relocated bitwise. Manual
+    // lifecycle structs keep the existing move-hook path, which already clears the source.
+    const bool relocatable = handle || (managed_value(type) && !contains_user_destructor(type));
+    if (!relocatable) continue;
+    const auto* source = std::get_if<mir::Place>(&args[i].value);
+    if (source == nullptr) continue;  // null constant: nothing owns the value
+    const MirLocalId pass = new_temp(type);
+    // The callee owns this reference after the call; this function must not release it.
+    function_->locals[pass.value()].is_transferred = true;
+    mir::AssignStmt move;
+    move.place = mir::Place{pass, {}};
+    move.rvalue = mir::Operand{type, *source};
+    move.moves = true;
+    emit(mir::Stmt{span, std::move(move)});
+    mir::ClearStmt clear;
+    clear.place = *source;
+    clear.type = type;
+    emit(mir::Stmt{span, std::move(clear)});
+    args[i] = copy_of(pass, type);
+  }
+}
+}  // namespace muc

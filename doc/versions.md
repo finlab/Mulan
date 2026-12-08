@@ -5391,3 +5391,18 @@ Split the parser into per-grammar-area translation units. No behavior change.
   in `parser_detail.hpp`.
 - Every parser `.cpp` is under 1000 lines (largest: 707).
 - Verified with 323/323 CTest.
+
+#### build 750 — 2026-12-08
+
+Split MIR lowering into per-area translation units. No behavior change.
+
+- `src/mir/mir_lower.cpp` (2.8k lines) is replaced by `mir_lower.cpp`
+  (driver and CFG helpers), `mir_lower_function`, `mir_lower_class_rc`,
+  `mir_lower_drop`, `mir_lower_stmt`, `mir_lower_place`, `mir_lower_expr`,
+  and `mir_lower_expr_category`. `mir_lower_detail.hpp` holds the shared
+  void-operand helper.
+- The 1k-line `lower_expr` visitor dispatches seven large categories
+  (construct, new-array, call, question, weak upgrade, binary, conditional)
+  to out-of-line helpers.
+- Every lowering `.cpp` is under 1000 lines (largest: 635).
+- Verified with 323/323 CTest.

@@ -1,0 +1,550 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Zhang Guolong
+
+// owns:      expression lowering and the large out-of-line categories
+// not:       statement and place lowering
+// pass:      lower
+// concept:   MIR lowering
+
+#include "mir/mir_lower.hpp"
+#include "mir/mir_lower_detail.hpp"
+
+#include <cassert>
+#include <functional>
+#include <stdexcept>
+#include <type_traits>
+#include <unordered_set>
+#include <utility>
+#include <variant>
+
+namespace muc {
+
+using namespace mir_lower_detail;
+
+mir::Operand MirLowering::lower_expr(HirExprId id) {
+  const hir::HirExpr& expr = hir_.expr(id);
+
+  return std::visit(
+      [&](const auto& data) -> mir::Operand {
+        using T = std::decay_t<decltype(data)>;
+        if constexpr (std::is_same_v<T, hir::HirError>) {
+          internal("error expression reached MIR lowering");
+        } else if constexpr (std::is_same_v<T, hir::HirIntLiteral>) {
+          return mir::Operand{expr.type, mir::IntConstant{data.value}};
+        } else if constexpr (std::is_same_v<T, hir::HirFloatLiteral>) {
+          return mir::Operand{expr.type, mir::FloatConstant{data.value}};
+        } else if constexpr (std::is_same_v<T, hir::HirCharLiteral>) {
+          return mir::Operand{expr.type, mir::CharConstant{data.value}};
+        } else if constexpr (std::is_same_v<T, hir::HirBoolLiteral>) {
+          return mir::Operand{expr.type, mir::BoolConstant{data.value}};
+        } else if constexpr (std::is_same_v<T, hir::HirNullLiteral>) {
+          return mir::Operand{expr.type, mir::NullConstant{}};
+        } else if constexpr (std::is_same_v<T, hir::HirCStringLiteral>) {
+          return mir::Operand{expr.type, mir::CStringConstant{data.value}};
+        } else if constexpr (std::is_same_v<T, hir::HirPlaceRead>) {
+          TypeId place_type = types_.error_type();
+          mir::Place place = lower_place(data.place, &place_type, expr.span);
+          return mir::Operand{expr.type, std::move(place)};
+        } else if constexpr (std::is_same_v<T, hir::HirStructLiteral>) {
+          const MirLocalId destination = new_temp(expr.type);
+          for (std::size_t i = 0; i < data.fields.size(); ++i) {
+            mir::Place place{destination,
+                             {mir::Projection{mir::Projection::Kind::Field, MirLocalId{},
+                                              static_cast<std::uint32_t>(i)}}};
+            mir::AssignStmt store;
+            store.place = std::move(place);
+            store.rvalue = lower_expr(data.fields[i]);
+            emit(mir::Stmt{expr.span, std::move(store)});
+          }
+          return copy_of(destination, expr.type);
+        } else if constexpr (std::is_same_v<T, hir::HirVariantConstruct>) {
+          const MirLocalId destination = new_temp(expr.type);
+          // A constructed variant used as a temporary is released at statement end; storing
+          // it elsewhere leaves a retained reference (same rule as call results).
+          function_->locals[destination.value()].block_scoped = true;
+          statement_temps_.push_back(destination);
+          mir::AssignStmt zero;
+          zero.place = mir::Place{destination, {}};
+          zero.rvalue = mir::ZeroRvalue{expr.type};
+          emit(mir::Stmt{expr.span, std::move(zero)});
+
+          mir::AssignStmt tag;
+          tag.place = mir::Place{
+              destination,
+              {mir::Projection{mir::Projection::Kind::VariantTag, MirLocalId{}, 0, 0}}};
+          tag.rvalue = mir::Operand{types_.int_type(), mir::IntConstant{data.alternative}};
+          emit(mir::Stmt{expr.span, std::move(tag)});
+
+          for (std::size_t i = 0; i < data.args.size(); ++i) {
+            mir::AssignStmt payload;
+            payload.place = mir::Place{
+                destination,
+                {mir::Projection{mir::Projection::Kind::VariantPayload, MirLocalId{},
+                                 data.alternative, static_cast<std::uint32_t>(i)}}};
+            const hir::HirExpr& argument = hir_.expr(data.args[i]);
+            const mir::Operand value = lower_expr(data.args[i]);
+            payload.rvalue = value;
+            emit(mir::Stmt{expr.span, std::move(payload)});
+            // The payload store retained a freshly constructed managed temporary; release the
+            // source shell now instead of leaving it to function teardown (which never runs for
+            // a returned variant).
+            const bool temporary =
+                std::holds_alternative<hir::HirConstruct>(argument.data) ||
+                std::holds_alternative<hir::HirCall>(argument.data) ||
+                std::holds_alternative<hir::HirVariantConstruct>(argument.data) ||
+                std::holds_alternative<hir::HirArrayLiteral>(argument.data);
+            if (temporary && managed_value(value.type) &&
+                (types_.is_class(value.type) || types_.is_interface_value(value.type) ||
+                 types_.is_delegate(value.type) || types_.is_dynamic_array(value.type)) &&
+                std::holds_alternative<mir::Place>(value.value)) {
+              const mir::Place source = std::get<mir::Place>(value.value);
+              emit(mir::Stmt{expr.span,
+                             mir::ReleaseStmt{mir::Operand{value.type, source}}});
+              emit(mir::Stmt{expr.span, mir::ClearStmt{source, value.type}});
+            }
+          }
+          return copy_of(destination, expr.type);
+        } else if constexpr (std::is_same_v<T, hir::HirUnionLiteral>) {
+          const MirLocalId destination = new_temp(expr.type);
+          mir::AssignStmt zero;
+          zero.place = mir::Place{destination, {}};
+          zero.rvalue = mir::ZeroRvalue{expr.type};
+          emit(mir::Stmt{expr.span, std::move(zero)});
+
+          mir::Place place{destination,
+                           {mir::Projection{mir::Projection::Kind::Field, MirLocalId{}, 0}}};
+          mir::AssignStmt store;
+          store.place = std::move(place);
+          store.rvalue = lower_expr(data.value);
+          emit(mir::Stmt{expr.span, std::move(store)});
+          return copy_of(destination, expr.type);
+        } else if constexpr (std::is_same_v<T, hir::HirArrayLiteral>) {
+          const MirLocalId destination = new_temp(expr.type);
+          mir::AssignStmt zero;
+          zero.place = mir::Place{destination, {}};
+          zero.rvalue = mir::ZeroRvalue{expr.type};
+          emit(mir::Stmt{expr.span, std::move(zero)});
+          for (std::size_t i = 0; i < data.elements.size(); ++i) {
+            const MirLocalId index = new_temp(types_.isize_type());
+            mir::AssignStmt store_index;
+            store_index.place = mir::Place{index, {}};
+            store_index.rvalue = mir::Operand{types_.isize_type(), mir::IntConstant{i}};
+            emit(mir::Stmt{expr.span, std::move(store_index)});
+            mir::AssignStmt store;
+            store.place = mir::Place{destination,
+                                     {mir::Projection{mir::Projection::Kind::Index, index}}};
+            store.rvalue = lower_expr(data.elements[i]);
+            emit(mir::Stmt{expr.span, std::move(store)});
+          }
+          return copy_of(destination, expr.type);
+        } else if constexpr (std::is_same_v<T, hir::HirMakeDynamic>) {
+          const MirLocalId destination = new_temp(expr.type);
+          function_->locals[destination.value()].block_scoped = true;
+          statement_temps_.push_back(destination);
+          mir::MakeDynamicStmt make;
+          make.destination = destination;
+          make.value = lower_expr(data.value);
+          make.interface_type = types_.is_dynamic_interface(expr.type)
+                                    ? types_.info(expr.type).element
+                                    : expr.type;
+          make.concrete = make.value.type;
+          make.methods = data.methods;
+          emit(mir::Stmt{expr.span, std::move(make)});
+          return copy_of(destination, expr.type);
+        } else if constexpr (std::is_same_v<T, hir::HirDynamicUpcast>) {
+          mir::Operand receiver_value = lower_expr(data.value);
+          const MirLocalId receiver = new_temp(receiver_value.type);
+          function_->locals[receiver.value()].block_scoped = true;
+          statement_temps_.push_back(receiver);
+          mir::AssignStmt store;
+          store.place = mir::Place{receiver, {}};
+          store.rvalue = std::move(receiver_value);
+          emit(mir::Stmt{expr.span, std::move(store)});
+          const MirLocalId destination = new_temp(expr.type);
+          function_->locals[destination.value()].block_scoped = true;
+          statement_temps_.push_back(destination);
+          mir::DynamicUpcastStmt upcast;
+          upcast.receiver = receiver;
+          upcast.destination = destination;
+          upcast.target_interface = data.target_interface;
+          emit(mir::Stmt{expr.span, std::move(upcast)});
+          return copy_of(destination, expr.type);
+        } else if constexpr (std::is_same_v<T, hir::HirDynamicIs>) {
+          mir::Operand receiver_value = lower_expr(data.value);
+          const MirLocalId receiver = new_temp(receiver_value.type);
+          function_->locals[receiver.value()].block_scoped = true;
+          statement_temps_.push_back(receiver);
+          mir::AssignStmt store;
+          store.place = mir::Place{receiver, {}};
+          store.rvalue = std::move(receiver_value);
+          emit(mir::Stmt{expr.span, std::move(store)});
+          const MirLocalId destination = new_temp(types_.bool_type());
+          mir::DynamicIsStmt test;
+          test.receiver = receiver;
+          test.concrete = data.concrete;
+          test.destination = destination;
+          emit(mir::Stmt{expr.span, std::move(test)});
+          return copy_of(destination, types_.bool_type());
+        } else if constexpr (std::is_same_v<T, hir::HirDynamicCast>) {
+          mir::Operand receiver_value = lower_expr(data.value);
+          const MirLocalId receiver = new_temp(receiver_value.type);
+          function_->locals[receiver.value()].block_scoped = true;
+          statement_temps_.push_back(receiver);
+          mir::AssignStmt store;
+          store.place = mir::Place{receiver, {}};
+          store.rvalue = std::move(receiver_value);
+          emit(mir::Stmt{expr.span, std::move(store)});
+          const MirLocalId destination = new_temp(expr.type);
+          function_->locals[destination.value()].block_scoped = true;
+          statement_temps_.push_back(destination);
+          mir::DynamicCastStmt cast;
+          cast.receiver = receiver;
+          cast.concrete = data.concrete;
+          cast.destination = destination;
+          cast.fail = emit_raise(types_.type_cast_error_type(), expr.span);
+          emit(mir::Stmt{expr.span, std::move(cast)});
+          return copy_of(destination, expr.type);
+        } else if constexpr (std::is_same_v<T, hir::HirDynamicCall>) {
+          // The receiver has its own dynamic type, not the call return type.
+          mir::Operand receiver_value = lower_expr(data.receiver);
+          const MirLocalId receiver = new_temp(receiver_value.type);
+          function_->locals[receiver.value()].block_scoped = true;
+          statement_temps_.push_back(receiver);
+          mir::AssignStmt store;
+          store.place = mir::Place{receiver, {}};
+          store.rvalue = std::move(receiver_value);
+          emit(mir::Stmt{expr.span, std::move(store)});
+          if (null_checks_) {
+            mir::CheckNullStmt null_check;
+            null_check.pointer = copy_of(receiver, receiver_value.type);
+            null_check.fail = emit_raise(types_.null_reference_error_type(), expr.span);
+            emit(mir::Stmt{expr.span, std::move(null_check)});
+          }
+
+          std::vector<mir::Operand> args;
+          args.reserve(data.args.size());
+          for (HirExprId arg : data.args) args.push_back(lower_expr(arg));
+
+          mir::DynamicCallStmt call;
+          call.receiver = receiver;
+          call.interface_type = data.interface_type;
+          call.slot = data.slot;
+          call.args = std::move(args);
+          if (types_.is_void(expr.type)) {
+            emit(mir::Stmt{expr.span, std::move(call)});
+            return void_operand(expr.type);
+          }
+          const MirLocalId destination = new_temp(expr.type);
+          function_->locals[destination.value()].block_scoped = true;
+          statement_temps_.push_back(destination);
+          call.has_destination = true;
+          call.destination = destination;
+          emit(mir::Stmt{expr.span, std::move(call)});
+          return copy_of(destination, expr.type);
+        } else if constexpr (std::is_same_v<T, hir::HirConstruct>) {
+            return lower_expr_construct(expr, data);
+        } else if constexpr (std::is_same_v<T, hir::HirZero>) {
+          const MirLocalId destination = new_temp(expr.type);
+          mir::AssignStmt assign;
+          assign.place = mir::Place{destination, {}};
+          assign.rvalue = mir::ZeroRvalue{expr.type};
+          emit(mir::Stmt{expr.span, std::move(assign)});
+          return copy_of(destination, expr.type);
+        } else if constexpr (std::is_same_v<T, hir::HirAddressOf>) {
+          TypeId place_type = types_.error_type();
+          mir::Place place = lower_place(data.place, &place_type, expr.span);
+          const TypeId address_type = types_.pointer_to(place_type);
+          const MirLocalId destination = new_temp(address_type);
+          mir::AssignStmt assign;
+          assign.place = mir::Place{destination, {}};
+          assign.rvalue = mir::AddressRvalue{std::move(place)};
+          emit(mir::Stmt{expr.span, std::move(assign)});
+          if (address_type != expr.type) {
+            if (types_.const_compatible(address_type, expr.type)) {
+              return mir::Operand{expr.type, mir::Place{destination, {}}};
+            }
+            const MirLocalId converted = new_temp(expr.type);
+            mir::AssignStmt convert;
+            convert.place = mir::Place{converted, {}};
+            convert.rvalue = mir::CastRvalue{
+                mir::Operand{address_type, mir::Place{destination, {}}}, expr.type,
+                true};
+            emit(mir::Stmt{expr.span, std::move(convert)});
+            return copy_of(converted, expr.type);
+          }
+          return copy_of(destination, expr.type);
+        } else if constexpr (std::is_same_v<T, hir::HirDeref>) {
+          mir::Operand pointer = lower_expr(data.pointer);
+          const TypeId pointer_type = pointer.type;
+          const MirLocalId pointer_local = new_temp(pointer.type);
+          mir::AssignStmt store;
+          store.place = mir::Place{pointer_local, {}};
+          store.rvalue = std::move(pointer);
+          emit(mir::Stmt{expr.span, std::move(store)});
+
+          if (null_checks_) {
+            mir::CheckNullStmt check;
+            check.pointer = copy_of(pointer_local, pointer_type);
+            check.fail = emit_raise(types_.null_reference_error_type(), expr.span);
+            emit(mir::Stmt{expr.span, std::move(check)});
+          }
+
+          mir::Place place;
+          place.local = pointer_local;
+          place.projections.push_back(
+              mir::Projection{mir::Projection::Kind::Deref, MirLocalId{}, 0});
+          return mir::Operand{expr.type, std::move(place)};
+        } else if constexpr (std::is_same_v<T, hir::HirUnary>) {
+          mir::Operand operand = lower_expr(data.operand);
+          if (overflow_checks_ && data.op == UnaryOp::Negate &&
+              types_.is_integer(expr.type) &&
+              types_.is_signed_integer(expr.type)) {
+            // Negation overflow is `0 - x` overflow (S04.5.R01).
+            mir::CheckArithmeticStmt check;
+            check.op = BinaryOp::Subtract;
+            check.lhs = mir::Operand{expr.type, mir::IntConstant{0}};
+            check.rhs = operand;
+            check.fail = emit_raise(types_.arithmetic_error_type(), expr.span);
+            emit(mir::Stmt{expr.span, std::move(check)});
+          }
+          const MirLocalId destination = new_temp(expr.type);
+          mir::AssignStmt assign;
+          assign.place = mir::Place{destination, {}};
+          assign.rvalue = mir::UnaryRvalue{data.op, std::move(operand)};
+          emit(mir::Stmt{expr.span, std::move(assign)});
+          return copy_of(destination, expr.type);
+        } else if constexpr (std::is_same_v<T, hir::HirBinary>) {
+            return lower_expr_binary(expr, data);
+        } else if constexpr (std::is_same_v<T, hir::HirConditional>) {
+            return lower_expr_conditional(expr, data);
+        } else if constexpr (std::is_same_v<T, hir::HirCall>) {
+            return lower_expr_call(expr, data);
+        } else if constexpr (std::is_same_v<T, hir::HirDelegateEquals>) {
+          const MirLocalId destination = new_temp(types_.bool_type());
+          mir::DelegateEqualsStmt equals;
+          equals.left = lower_expr(data.left);
+          equals.right = lower_expr(data.right);
+          equals.destination = destination;
+          emit(mir::Stmt{expr.span, std::move(equals)});
+          return copy_of(destination, types_.bool_type());
+        } else if constexpr (std::is_same_v<T, hir::HirDelegateIsNull>) {
+          const MirLocalId destination = new_temp(types_.bool_type());
+          mir::DelegateIsNullStmt check;
+          check.value = lower_expr(data.value);
+          check.destination = destination;
+          emit(mir::Stmt{expr.span, std::move(check)});
+          return copy_of(destination, types_.bool_type());
+        } else if constexpr (std::is_same_v<T, hir::HirDynamicLength>) {
+          mir::Operand array = lower_expr(data.value);
+          const MirLocalId destination = new_temp(types_.isize_type());
+          mir::DynamicLengthStmt length;
+          length.value = std::move(array);
+          length.destination = destination;
+          emit(mir::Stmt{expr.span, std::move(length)});
+          return copy_of(destination, types_.isize_type());
+        } else if constexpr (std::is_same_v<T, hir::HirMakeCapturingDelegate>) {
+          const MirLocalId destination = new_temp(expr.type);
+          function_->locals[destination.value()].block_scoped = true;
+          statement_temps_.push_back(destination);
+          mir::MakeCapturingDelegateStmt make;
+          make.function = data.function;
+          make.env_type = data.env_type;
+          for (HirExprId capture : data.captures) {
+            make.captures.push_back(lower_expr(capture));
+          }
+          make.destination = destination;
+          emit(mir::Stmt{expr.span, std::move(make)});
+          return copy_of(destination, expr.type);
+        } else if constexpr (std::is_same_v<T, hir::HirNewArray>) {
+            return lower_expr_new_array(expr, data);
+        } else if constexpr (std::is_same_v<T, hir::HirMakeDelegate>) {
+          const MirLocalId destination = new_temp(expr.type);
+          function_->locals[destination.value()].block_scoped = true;
+          statement_temps_.push_back(destination);
+          mir::MakeDelegateStmt make;
+          make.value = lower_expr(data.value);
+          make.destination = destination;
+          make.source = data.source;
+          emit(mir::Stmt{expr.span, std::move(make)});
+          return copy_of(destination, expr.type);
+        } else if constexpr (std::is_same_v<T, hir::HirFunctionValue>) {
+          const MirLocalId destination = new_temp(expr.type);
+          mir::AssignStmt assign;
+          assign.place = mir::Place{destination, {}};
+          assign.rvalue = mir::FunctionAddressRvalue{data.function, expr.type};
+          emit(mir::Stmt{expr.span, std::move(assign)});
+          return copy_of(destination, expr.type);
+        } else if constexpr (std::is_same_v<T, hir::HirIndirectCall>) {
+          mir::Operand callee_value = lower_expr(data.callee);
+          const TypeId callee_type = callee_value.type;
+          const MirLocalId callee = new_temp(callee_type);
+          const bool managed_callee = types_.is_delegate(callee_type);
+          if (managed_callee) {
+            // The callee copy owns an environment reference for the duration of the call.
+            function_->locals[callee.value()].block_scoped = true;
+          }
+          mir::AssignStmt store_callee;
+          store_callee.place = mir::Place{callee, {}};
+          std::optional<mir::Place> callee_source;
+          if (managed_callee) {
+            if (auto* place = std::get_if<mir::Place>(&callee_value.value);
+                place != nullptr && place->projections.empty() &&
+                function_->locals[place->local.value()].is_temp) {
+              // Move an rvalue callee (for example an immediately invoked lambda) into the
+              // call-only temp; the call releases that reference afterwards.
+              callee_source = *place;
+              store_callee.moves = true;
+            }
+          }
+          store_callee.rvalue = std::move(callee_value);
+          emit(mir::Stmt{expr.span, std::move(store_callee)});
+          if (callee_source.has_value()) {
+            emit(mir::Stmt{expr.span,
+                           mir::ClearStmt{*callee_source, callee_type}});
+          }
+
+          if (null_checks_ &&
+              (types_.is_function_pointer(callee_type) ||
+               types_.is_delegate(callee_type))) {
+            mir::CheckNullStmt check;
+            check.pointer = mir::Operand{callee_type, mir::Place{callee, {}}};
+            check.fail = emit_raise(types_.null_reference_error_type(), expr.span);
+            emit(mir::Stmt{expr.span, std::move(check)});
+          }
+
+          std::vector<mir::Operand> args;
+          for (HirExprId arg : data.args) args.push_back(lower_expr(arg));
+
+          mir::IndirectCallStmt call;
+          call.callee = mir::Operand{callee_type, mir::Place{callee, {}}};
+          call.args = std::move(args);
+          if (types_.is_void(expr.type)) {
+            emit(mir::Stmt{expr.span, std::move(call)});
+            if (managed_callee) {
+              emit(mir::Stmt{expr.span, mir::ReleaseStmt{mir::Operand{
+                                             callee_type, mir::Place{callee, {}}}}});
+              emit(mir::Stmt{expr.span, mir::ClearStmt{mir::Place{callee, {}}, callee_type}});
+            }
+            return void_operand(expr.type);
+          }
+          const MirLocalId destination = new_temp(expr.type);
+          call.has_destination = true;
+          call.destination = destination;
+          emit(mir::Stmt{expr.span, std::move(call)});
+          if (managed_callee) {
+            emit(mir::Stmt{expr.span, mir::ReleaseStmt{mir::Operand{
+                                           callee_type, mir::Place{callee, {}}}}});
+            emit(mir::Stmt{expr.span, mir::ClearStmt{mir::Place{callee, {}}, callee_type}});
+          }
+          return copy_of(destination, expr.type);
+        } else if constexpr (std::is_same_v<T, hir::HirGlobalAddress>) {
+          const MirLocalId destination = new_temp(expr.type);
+          mir::AssignStmt assign;
+          assign.place = mir::Place{destination, {}};
+          assign.rvalue = mir::GlobalAddressRvalue{data.name, data.base_type, expr.type};
+          emit(mir::Stmt{expr.span, std::move(assign)});
+          return copy_of(destination, expr.type);
+        } else if constexpr (std::is_same_v<T, hir::HirExternRead>) {
+          const MirLocalId destination = new_temp(expr.type);
+          mir::AssignStmt assign;
+          assign.place = mir::Place{destination, {}};
+          assign.rvalue = mir::ExternGlobalRvalue{data.name, expr.type};
+          emit(mir::Stmt{expr.span, std::move(assign)});
+          return copy_of(destination, expr.type);
+        } else if constexpr (std::is_same_v<T, hir::HirStringLiteral>) {
+          // Literal construction goes through the prelude factory, so the compiler never
+          // depends on the library layout (S13.4.R02.8).
+          const std::string_view text = interner_.view(data.value);
+          const MirLocalId destination = new_temp(expr.type);
+          mir::CallStmt call;
+          call.callee = data.factory;
+          call.args.push_back(mir::Operand{
+              types_.pointer_to(types_.char_type()),
+              mir::CStringConstant{data.value}});
+          call.args.push_back(mir::Operand{types_.isize_type(),
+                                           mir::IntConstant{text.size()}});
+          call.has_destination = true;
+          call.destination = mir::Place{destination, {}};
+          emit(mir::Stmt{expr.span, std::move(call)});
+          return copy_of(destination, expr.type);
+        } else if constexpr (std::is_same_v<T, hir::HirQuestion>) {
+            return lower_expr_question(expr, data);
+        } else if constexpr (std::is_same_v<T, hir::HirWeakUpgrade>) {
+          const MirLocalId destination = new_temp(expr.type);
+          mir::WeakUpgradeStmt upgrade;
+          upgrade.destination = destination;
+          upgrade.weak = lower_expr(data.value);
+          upgrade.fail = BlockId{};
+          upgrade.throwing = false;
+          emit(mir::Stmt{expr.span, std::move(upgrade)});
+          return copy_of(destination, expr.type);
+        } else if constexpr (std::is_same_v<T, hir::HirWeakUpgradeOption>) {
+            return lower_expr_weak_upgrade_option(expr, data);
+        } else if constexpr (std::is_same_v<T, hir::HirMove>) {
+          TypeId place_type = types_.error_type();
+          mir::Place place = lower_place(data.place, &place_type, expr.span);
+          return mir::Operand{expr.type, std::move(place)};
+        } else if constexpr (std::is_same_v<T, hir::HirAddressOfRead>) {
+          TypeId place_type = types_.error_type();
+          mir::Place place = lower_place(data.place, &place_type, expr.span);
+          const TypeId address_type = types_.pointer_to(place_type);
+          const MirLocalId destination = new_temp(address_type);
+          mir::AssignStmt assign;
+          assign.place = mir::Place{destination, {}};
+          assign.rvalue = mir::AddressRvalue{std::move(place)};
+          emit(mir::Stmt{expr.span, std::move(assign)});
+          if (address_type != expr.type) {
+            if (types_.const_compatible(address_type, expr.type)) {
+              return mir::Operand{expr.type, mir::Place{destination, {}}};
+            }
+            const MirLocalId converted = new_temp(expr.type);
+            mir::AssignStmt convert;
+            convert.place = mir::Place{converted, {}};
+            convert.rvalue = mir::CastRvalue{
+                mir::Operand{address_type, mir::Place{destination, {}}}, expr.type,
+                true};
+            emit(mir::Stmt{expr.span, std::move(convert)});
+            return copy_of(converted, expr.type);
+          }
+          return copy_of(destination, expr.type);
+        } else if constexpr (std::is_same_v<T, hir::HirConvert>) {
+          mir::Operand operand = lower_expr(data.value);
+          if (types_.const_compatible(operand.type, expr.type)) {
+            // Const-only conversions have the same representation; no runtime cast.
+            return mir::Operand{expr.type, std::move(operand.value)};
+          }
+          if (types_.is_weak(expr.type) && types_.is_class(operand.type)) {
+            // Strong-to-weak is a representation-preserving view; ownership is handled by
+            // the destination (weak_retain/weak_release), not by a temporary.
+            return mir::Operand{expr.type, std::move(operand.value)};
+          }
+          const MirLocalId destination = new_temp(expr.type);
+          mir::AssignStmt assign;
+          assign.place = mir::Place{destination, {}};
+          assign.rvalue = mir::CastRvalue{std::move(operand), expr.type, false};
+          emit(mir::Stmt{expr.span, std::move(assign)});
+          return copy_of(destination, expr.type);
+        } else if constexpr (std::is_same_v<T, hir::HirCast>) {
+          mir::Operand operand = lower_expr(data.value);
+          if (types_.is_float(hir_.expr(data.value).type) &&
+              types_.is_integer(expr.type)) {
+            mir::CheckFloatToIntStmt check;
+            check.value = operand;
+            check.to = expr.type;
+            check.fail = emit_raise(types_.arithmetic_error_type(), expr.span);
+            emit(mir::Stmt{expr.span, std::move(check)});
+          }
+          const MirLocalId destination = new_temp(expr.type);
+          mir::AssignStmt assign;
+          assign.place = mir::Place{destination, {}};
+          assign.rvalue = mir::CastRvalue{std::move(operand), expr.type, true};
+          emit(mir::Stmt{expr.span, std::move(assign)});
+          return copy_of(destination, expr.type);
+        } else {
+          internal("unhandled HIR expression in MIR lowering");
+        }
+      },
+      expr.data);
+}
+
+}  // namespace muc

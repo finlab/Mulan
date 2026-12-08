@@ -127,6 +127,13 @@ add_library(muc_core STATIC
   src/hir/hir_references.cpp
   src/hir/hir_verify.cpp
   src/mir/mir_lower.cpp
+  src/mir/mir_lower_function.cpp
+  src/mir/mir_lower_class_rc.cpp
+  src/mir/mir_lower_drop.cpp
+  src/mir/mir_lower_stmt.cpp
+  src/mir/mir_lower_place.cpp
+  src/mir/mir_lower_expr.cpp
+  src/mir/mir_lower_expr_category.cpp
   src/mir/mir_printer.cpp
   src/mir/mir_verify.cpp
   src/codegen/llvm_codegen.cpp

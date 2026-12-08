@@ -1,0 +1,344 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Zhang Guolong
+
+// owns:      per-function lowering, reference-value marking, and memory intrinsics
+// not:       expression and statement lowering
+// pass:      lower
+// concept:   MIR lowering
+
+#include "mir/mir_lower.hpp"
+
+#include <cassert>
+#include <functional>
+#include <stdexcept>
+#include <type_traits>
+#include <unordered_set>
+#include <utility>
+#include <variant>
+
+namespace muc {
+
+namespace {
+
+
+
+}  // namespace
+
+mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, std::size_t index) {
+  mir::MirFunction lowered;
+  lowered.id = FuncId{static_cast<std::uint32_t>(index)};
+  lowered.name = function.name;
+  lowered.return_type = function.return_type;
+  lowered.returns_ref = function.returns_ref;
+  lowered.is_extern = function.is_extern;
+  lowered.is_export = function.is_export;
+  lowered.is_unsafe = function.is_unsafe;
+  lowered.is_noexcept = function.is_noexcept;
+  lowered.is_variadic = function.is_variadic;
+  lowered.span = function.body.valid() ? hir_.stmt(function.body).span : function.locals.empty()
+                                                    ? Span{}
+                                                    : function.locals.front().span;
+  const bool class_receiver = function.is_class_method && !function.params.empty();
+  const bool implicit_receiver =
+      !function.params.empty() &&
+      interner_.view(function.locals[function.params.front().value()].name) == "this";
+  for (std::size_t i = 0; i < function.locals.size(); ++i) {
+    const hir::HirLocal& local = function.locals[i];
+    lowered.locals.push_back({local.name, local.type, local.is_param, false, false, false});
+    lowered.locals.back().span = local.span;
+    if ((class_receiver || implicit_receiver) && i == function.params.front().value()) {
+      lowered.locals.back().is_receiver = true;
+    }
+    lowered.locals.back().is_move_param =
+        local.is_param && !local.is_ref && local.mode == hir::ParamMode::Move;
+    lowered.locals.back().is_ref = local.is_ref;
+    // Compiler-generated locals use a `$` prefix; pointer bindings among them (`$env`,
+    // `$this`, `$self`, `$ref`, ...) are managed and aligned by lowering.
+    const std::string_view local_name = interner_.view(local.name);
+    lowered.locals.back().is_trusted =
+        !local_name.empty() && local_name.front() == '$';
+  }
+  for (LocalId param : function.params) lowered.params.push_back(MirLocalId{param.value()});
+
+  function_ = &lowered;
+  unsafe_depth_ = 0;
+  function_unsafe_ = function.is_unsafe;
+  block_scopes_.clear();
+  statement_temps_.clear();
+  // Local ids are per function; a previous function's initialized set must not leak.
+  initialized_locals_.clear();
+  current_block_ = BlockId{};
+  function_unwind_ = BlockId{};
+  exception_targets_.clear();
+  ctor_cleanup_ = BlockId{};
+  field_flags_.clear();
+  ctor_this_ = LocalId{};
+  if (function.body.valid()) {
+    lowered.entry = new_block();
+    current_block_ = lowered.entry;
+    const auto has_struct_dtor = [&](TypeId type) {
+      return types_.is_struct(type) && hir_.destructors.contains(type.value());
+    };
+    const std::function<bool(TypeId)> has_dtor_field = [&](TypeId type) -> bool {
+      if (!types_.is_struct(type)) return false;
+      for (const StructField& field : types_.info(type).fields) {
+        if (has_struct_dtor(field.type) || has_dtor_field(field.type)) return true;
+      }
+      return false;
+    };
+    top_level_locals_.assign(lowered.locals.size(), false);
+    std::vector<bool>& top_level = top_level_locals_;
+    if (function.is_constructor && types_.valid(function.constructor_owner)) {
+      // Fields that are structs with destructors need a "construction finished" flag so an
+      // unwind drops only the fields whose constructor returned (S07.2.R04.3/R04.4).
+      bool needs_cleanup = false;
+      for (const StructField& field : types_.info(function.constructor_owner).fields) {
+        if (types_.is_struct(field.type) ? contains_user_destructor(field.type)
+                                         : managed_value(field.type)) {
+          needs_cleanup = true;
+          break;
+        }
+      }
+      if (needs_cleanup) {
+        ctor_cleanup_ = new_block();
+        if (!function_unwind_.valid()) function_unwind_ = new_block();
+        if (!function.params.empty()) ctor_this_ = function.params.front();
+        const auto& fields = types_.info(function.constructor_owner).fields;
+        for (std::size_t i = 0; i < fields.size(); ++i) {
+          if (!types_.is_struct(fields[i].type) ||
+              !contains_user_destructor(fields[i].type)) {
+            continue;
+          }
+          const MirLocalId flag = new_temp(types_.bool_type());
+          field_flags_[static_cast<std::uint32_t>(i)] = flag;
+          mir::AssignStmt zero;
+          zero.place = mir::Place{flag, {}};
+          zero.rvalue = mir::Operand{types_.bool_type(), mir::BoolConstant{false}};
+          emit(mir::Stmt{lowered.span, std::move(zero)});
+        }
+      }
+    }
+    if (const auto* body = std::get_if<hir::HirBlock>(&hir_.stmt(function.body).data)) {
+      for (HirStmtId child : body->stmts) {
+        if (const auto* decl = std::get_if<hir::HirLocalDecl>(&hir_.stmt(child).data)) {
+          if (decl->local.valid() && decl->local.value() < top_level.size()) {
+            top_level[decl->local.value()] = true;
+          }
+        }
+        if (const auto* group = std::get_if<hir::HirStmtGroup>(&hir_.stmt(child).data)) {
+          for (HirStmtId member : group->stmts) {
+            if (const auto* decl =
+                    std::get_if<hir::HirLocalDecl>(&hir_.stmt(member).data)) {
+              if (!decl->local.valid() || decl->local.value() >= top_level.size()) {
+                continue;
+              }
+              const InternedString name = lowered.locals[decl->local.value()].name;
+              if (name.valid() && interner_.view(name).rfind("$tmp", 0) == 0) {
+                continue;  // group-scoped materialization temporary
+              }
+              top_level[decl->local.value()] = true;
+            }
+          }
+        }
+      }
+    }
+    // By-value struct parameters own their copy; the return-path pass below drops them.
+    // S05.2.R04.12: structural-mutation entries reject active borrows. `const` methods and
+    // the borrow-only surface (subscript, cursor protocol, construction/destruction) are
+    // read-only or structure-neutral and stay silent.
+    const auto borrow_check = [&](TypeId type, mir::Place place) {
+      mir::BorrowCheckStmt check;
+      check.value = mir::Operand{type, std::move(place)};
+      check.fail = emit_raise(types_.borrow_conflict_error_type(), lowered.span);
+      emit(mir::Stmt{lowered.span, std::move(check)});
+    };
+    if (function.is_class_method && !function.is_const_method && !function.params.empty()) {
+      const std::string_view full = interner_.view(function.name);
+      const std::size_t dot = full.rfind('.');
+      const std::string_view method = dot == std::string_view::npos ? full : full.substr(dot + 1);
+      // `__op_index_<n>` is the mangled `operator[]`: the borrow-only subscript role
+      // (S05.2.R04.16); cursor protocol and construction/destruction are structure-neutral.
+      const bool borrow_only =
+          method.starts_with("__op_index") || method == "next" || method == "current" ||
+          method == "iterator" || method == "__ctor" || method == "__dtor";
+      if (!borrow_only) {
+        const LocalId self = function.params.front();
+        borrow_check(lowered.locals[self.value()].type,
+                     mir::Place{MirLocalId{self.value()}, {}});
+      }
+    }
+    for (LocalId param : function.params) {
+      const hir::HirLocal& local = function.locals[param.value()];
+      if (!local.is_ref || local.is_const) continue;
+      const TypeId owner = types_.info(lowered.locals[param.value()].type).element;
+      if (!types_.is_class(owner) && !types_.is_dynamic_array(owner)) continue;
+      mir::Place place{MirLocalId{param.value()}, {}};
+      place.projections.push_back(
+          mir::Projection{mir::Projection::Kind::Deref, MirLocalId{}, 0});
+      borrow_check(owner, std::move(place));
+    }
+    // Zero struct locals that own a destructor so every return path can drop safely.
+    for (std::size_t i = 0; i < lowered.locals.size(); ++i) {
+      const mir::MirLocal& local = lowered.locals[i];
+      if (local.is_param ||
+          (!has_struct_dtor(local.type) && !has_dtor_field(local.type))) {
+        continue;
+      }
+      mir::AssignStmt zero;
+      zero.place = mir::Place{MirLocalId{static_cast<std::uint32_t>(i)}, {}};
+      zero.rvalue = mir::ZeroRvalue{local.type};
+      emit(mir::Stmt{lowered.span, std::move(zero)});
+    }
+    lower_stmt(hir_.stmt(function.body));
+
+    // A straight-line function may fall off its end; HIR rejects that for non-void functions,
+    // and the verifier re-checks the return type, so lowering only needs a terminal here.
+    if (current_block_.valid() && !block(current_block_).terminator) {
+      if (types_.is_void(lowered.return_type)) {
+        set_terminator(mir::ReturnTerminator{});
+      } else {
+        // All paths returned; a trailing block without predecessors is dead.
+        set_terminator(mir::UnreachableTerminator{});
+      }
+    }
+    if (function_unwind_.valid()) {
+      current_block_ = function_unwind_;
+      // Only the entry point reports an uncaught exception; other functions return a default
+      // value with the pending flag set so callers can continue unwinding.
+      if (interner_.view(function.name) == "main" || lowered.is_noexcept) {
+        mir::Stmt uncaught{lowered.span, mir::UncaughtCheckStmt{}};
+        block(current_block_).stmts.push_back(std::move(uncaught));
+      }
+      if (types_.is_void(lowered.return_type)) {
+        set_terminator(mir::ReturnTerminator{});
+      } else {
+        const MirLocalId fallback = new_temp(lowered.return_type);
+        mir::AssignStmt zero;
+        zero.place = mir::Place{fallback, {}};
+        zero.rvalue = mir::ZeroRvalue{lowered.return_type};
+        emit(mir::Stmt{lowered.span, std::move(zero)});
+        mir::ReturnTerminator ret;
+        ret.has_value = true;
+        ret.value = mir::Operand{lowered.return_type, mir::Place{fallback, {}}};
+        set_terminator(std::move(ret));
+      }
+    }
+
+    // Run struct destructors in reverse declaration order before each return.
+    const auto is_lifecycle_hook = [&](const auto& hooks) {
+      for (const auto& [type, id] : hooks) {
+        if (id == lowered.id) return true;
+      }
+      return false;
+    };
+    const bool lifecycle_hook =
+        is_lifecycle_hook(hir_.copy_constructors) ||
+        is_lifecycle_hook(hir_.move_constructors) ||
+        is_lifecycle_hook(hir_.copy_assignments) ||
+        is_lifecycle_hook(hir_.move_assignments);
+    const std::size_t local_count = lowered.locals.size();
+    for (mir::BasicBlock& bb : lowered.blocks) {
+      if (!bb.terminator) continue;
+      if (!std::holds_alternative<mir::ReturnTerminator>(*bb.terminator)) continue;
+      for (std::size_t i = local_count; i-- > 0;) {
+        const mir::MirLocal& local = lowered.locals[i];
+        if (local.is_transferred) continue;
+        if (!has_struct_dtor(local.type)) continue;
+        if (local.is_param && lifecycle_hook) continue;
+        if (!local.is_param &&
+            (i >= top_level_locals_.size() || !top_level[i])) {
+          continue;
+        }
+        const auto destructor = hir_.destructors.find(local.type.value());
+        if (destructor == hir_.destructors.end()) continue;
+        const TypeId pointer_type = types_.pointer_to(local.type);
+        const MirLocalId pointer = new_temp(pointer_type);
+        mir::AssignStmt address;
+        address.place = mir::Place{pointer, {}};
+        address.rvalue = mir::AddressRvalue{
+            mir::Place{MirLocalId{static_cast<std::uint32_t>(i)}, {}}};
+        bb.stmts.push_back(mir::Stmt{lowered.span, std::move(address)});
+        mir::CallStmt call;
+        call.callee = destructor->second;
+        call.args.push_back(mir::Operand{pointer_type, mir::Place{pointer, {}}});
+        bb.stmts.push_back(mir::Stmt{lowered.span, std::move(call)});
+      }
+    }
+    fill_ctor_cleanup(function);
+  }
+
+  function_ = nullptr;
+  return lowered;
+}
+
+void MirLowering::mark_ref_return_values(mir::MirUnit& unit) {
+  const auto mark = [](mir::MirFunction& function, MirLocalId id) {
+    if (!id.valid() || id.value() >= function.locals.size()) return false;
+    if (function.locals[id.value()].is_ref) return false;
+    function.locals[id.value()].is_ref = true;
+    return true;
+  };
+  bool changed = true;
+  while (changed) {
+    changed = false;
+    for (mir::MirFunction& function : unit.functions) {
+      for (mir::BasicBlock& block : function.blocks) {
+        for (mir::Stmt& statement : block.stmts) {
+          if (const auto* call = std::get_if<mir::CallStmt>(&statement.data)) {
+            if (!call->has_destination || !call->callee.valid() ||
+                call->callee.value() >= unit.functions.size()) {
+              continue;
+            }
+            if (unit.functions[call->callee.value()].returns_ref) {
+              changed = mark(function, call->destination.local) || changed;
+            }
+            continue;
+          }
+          const auto* assign = std::get_if<mir::AssignStmt>(&statement.data);
+          if (assign == nullptr || !assign->place.projections.empty()) continue;
+          const auto* operand = std::get_if<mir::Operand>(&assign->rvalue);
+          const mir::Operand* value = operand;
+          if (value == nullptr) {
+            if (const auto* cast = std::get_if<mir::CastRvalue>(&assign->rvalue)) {
+              value = &cast->operand;
+            }
+          }
+          if (value == nullptr) continue;
+          const auto* place = std::get_if<mir::Place>(&value->value);
+          if (place == nullptr || !place->projections.empty() ||
+              !place->local.valid() || place->local.value() >= function.locals.size()) {
+            continue;
+          }
+          if (!function.locals[place->local.value()].is_ref) continue;
+          changed = mark(function, assign->place.local) || changed;
+        }
+      }
+    }
+  }
+}
+
+mir::MemIntrinsic MirLowering::mem_intrinsic(    FuncId callee, const std::vector<mir::Operand>& args) const {
+  const hir::HirFunction& function = hir_.function(callee);
+  if (!function.is_extern || args.size() != 3) return mir::MemIntrinsic::None;
+  const std::string_view name = interner_.view(function.name);
+  const auto pointer = [&](const mir::Operand& arg) {
+    return types_.is_pointer(arg.type) || types_.is_null(arg.type);
+  };
+  const auto integer = [&](const mir::Operand& arg) {
+    return types_.is_integer(arg.type) || types_.is_enum(arg.type);
+  };
+  if (name == "memcpy" && pointer(args[0]) && pointer(args[1]) && integer(args[2])) {
+    return mir::MemIntrinsic::Copy;
+  }
+  if (name == "memmove" && pointer(args[0]) && pointer(args[1]) && integer(args[2])) {
+    return mir::MemIntrinsic::Move;
+  }
+  if (name == "memset" && pointer(args[0]) && integer(args[1]) && integer(args[2])) {
+    return mir::MemIntrinsic::Fill;
+  }
+  if (name == "memcmp" && pointer(args[0]) && pointer(args[1]) && integer(args[2])) {
+    return mir::MemIntrinsic::Compare;
+  }
+  return mir::MemIntrinsic::None;
+}
+}  // namespace muc
