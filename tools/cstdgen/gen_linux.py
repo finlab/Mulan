@@ -1,0 +1,88 @@
+#!/usr/bin/env python3
+"""Regenerate the staged Linux/glibc cstd units."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+
+UNITS = [
+    "stdio",
+    "stdlib",
+    "string",
+    "math",
+    "time",
+    "ctype",
+    "locale",
+    "signal",
+    "wchar",
+    "wctype",
+    "fenv",
+    "inttypes",
+    "errno",
+    "limits",
+    "stdint",
+    "floats",
+]
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--gcc", default="gcc", help="system gcc executable")
+    parser.add_argument("--out", default=str(HERE / "out" / "linux"))
+    args = parser.parse_args()
+
+    out = Path(args.out)
+    (out / "cstd").mkdir(parents=True, exist_ok=True)
+    generated = HERE / "generated"
+    generated.mkdir(exist_ok=True)
+
+    constants = json.loads((HERE / "constants.json").read_text(encoding="utf-8"))
+    for unit in constants.get("units", {}):
+        subprocess.run(
+            [
+                sys.executable,
+                str(HERE / "gen_consts.py"),
+                "--unit",
+                unit,
+                "--os",
+                "linux",
+                "--gcc",
+                args.gcc,
+                "--out",
+                str(generated / ("%s.linux.consts.mu" % unit)),
+            ],
+            check=True,
+        )
+
+    for unit in UNITS:
+        subprocess.run(
+            [
+                sys.executable,
+                str(HERE / "extract_gcc.py"),
+                "--unit",
+                unit,
+                "--os",
+                "linux",
+                "--gcc",
+                args.gcc,
+                "--out",
+                str(out / (unit + ".json")),
+                "--mu",
+                str(out / "cstd" / (unit + ".mu")),
+            ],
+            check=True,
+        )
+    shutil.copy2(HERE / "defs.mu", out / "cstd" / "defs.mu")
+    print("staged %d units in %s" % (len(UNITS), out))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

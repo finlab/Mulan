@@ -5167,3 +5167,19 @@ Finish the DWARF handle/composite pass for `-g`.
 - Tests: a codegen handle-DIE test (delegate + dynamic interface) and a const-wrapper check.
   572/572 unit, 722/722 regression, 320/320 CTest.
 - No generated-code change; only `-g` debug metadata changes.
+
+
+#### build 735 — 2026-12-08
+
+Import the C99 C standard library surface from platform headers.
+
+- `tools/cstdgen/` extracts prototypes with `gcc -aux-info`, lists the C99
+  symbols in `manifest.json`, probes macro constants, and merges per-platform
+  arms. `defs.mu` owns the C type vocabulary; `std.ctypes` is not used.
+- `libs/cstd` now has 16 C99 units plus `cstd.defs`: 322 functions and 131
+  constants per platform, generated from UCRT and glibc headers. macOS is an
+  explicit `#error` until its arm is generated.
+- `va_list`/`v*`, `long double`, `_Complex`, macro-only headers, and `setjmp`
+  are excluded and recorded in the per-platform JSON.
+- Tests: full CTest 323/323 and regression 722/722 on Windows; a native Linux
+  `smoke/linux_smoke.mu` compiles, links, and runs against glibc with LLVM 21.

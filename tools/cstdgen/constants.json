@@ -1,0 +1,583 @@
+{
+  "_comment": "Curated C99 macro constants per unit. Types are abstract; the emitter maps long/ulong per platform and clong/culong to the C long width. skip entries are macros that are not values (function-pointer constants, runtime-dependent macros) or long double only.",
+  "units": {
+    "stdio": [
+      {
+        "name": "EOF",
+        "type": "int"
+      },
+      {
+        "name": "BUFSIZ",
+        "type": "int"
+      },
+      {
+        "name": "FILENAME_MAX",
+        "type": "int"
+      },
+      {
+        "name": "FOPEN_MAX",
+        "type": "int"
+      },
+      {
+        "name": "TMP_MAX",
+        "type": "int"
+      },
+      {
+        "name": "L_tmpnam",
+        "type": "int"
+      },
+      {
+        "name": "SEEK_SET",
+        "type": "int"
+      },
+      {
+        "name": "SEEK_CUR",
+        "type": "int"
+      },
+      {
+        "name": "SEEK_END",
+        "type": "int"
+      },
+      {
+        "name": "_IOFBF",
+        "type": "int"
+      },
+      {
+        "name": "_IOLBF",
+        "type": "int"
+      },
+      {
+        "name": "_IONBF",
+        "type": "int"
+      }
+    ],
+    "stdlib": [
+      {
+        "name": "EXIT_SUCCESS",
+        "type": "int"
+      },
+      {
+        "name": "EXIT_FAILURE",
+        "type": "int"
+      },
+      {
+        "name": "RAND_MAX",
+        "type": "int"
+      }
+    ],
+    "errno": [
+      {
+        "name": "EDOM",
+        "type": "int"
+      },
+      {
+        "name": "ERANGE",
+        "type": "int"
+      },
+      {
+        "name": "EILSEQ",
+        "type": "int"
+      }
+    ],
+    "limits": [
+      {
+        "name": "CHAR_BIT",
+        "type": "int"
+      },
+      {
+        "name": "SCHAR_MIN",
+        "type": "int"
+      },
+      {
+        "name": "SCHAR_MAX",
+        "type": "int"
+      },
+      {
+        "name": "UCHAR_MAX",
+        "type": "int"
+      },
+      {
+        "name": "CHAR_MIN",
+        "type": "int"
+      },
+      {
+        "name": "CHAR_MAX",
+        "type": "int"
+      },
+      {
+        "name": "SHRT_MIN",
+        "type": "int"
+      },
+      {
+        "name": "SHRT_MAX",
+        "type": "int"
+      },
+      {
+        "name": "USHRT_MAX",
+        "type": "int"
+      },
+      {
+        "name": "INT_MIN",
+        "type": "int"
+      },
+      {
+        "name": "INT_MAX",
+        "type": "int"
+      },
+      {
+        "name": "UINT_MAX",
+        "type": "uint"
+      },
+      {
+        "name": "LONG_MIN",
+        "type": "long"
+      },
+      {
+        "name": "LONG_MAX",
+        "type": "long"
+      },
+      {
+        "name": "ULONG_MAX",
+        "type": "ulong"
+      },
+      {
+        "name": "LLONG_MIN",
+        "type": "int64"
+      },
+      {
+        "name": "LLONG_MAX",
+        "type": "int64"
+      },
+      {
+        "name": "ULLONG_MAX",
+        "type": "uint64"
+      },
+      {
+        "name": "MB_LEN_MAX",
+        "type": "int"
+      }
+    ],
+    "stdint": [
+      {
+        "name": "INT8_MIN",
+        "type": "int8"
+      },
+      {
+        "name": "INT8_MAX",
+        "type": "int8"
+      },
+      {
+        "name": "UINT8_MAX",
+        "type": "uint8"
+      },
+      {
+        "name": "INT16_MIN",
+        "type": "int16"
+      },
+      {
+        "name": "INT16_MAX",
+        "type": "int16"
+      },
+      {
+        "name": "UINT16_MAX",
+        "type": "uint16"
+      },
+      {
+        "name": "INT32_MIN",
+        "type": "int32"
+      },
+      {
+        "name": "INT32_MAX",
+        "type": "int32"
+      },
+      {
+        "name": "UINT32_MAX",
+        "type": "uint32"
+      },
+      {
+        "name": "INT64_MIN",
+        "type": "int64"
+      },
+      {
+        "name": "INT64_MAX",
+        "type": "int64"
+      },
+      {
+        "name": "UINT64_MAX",
+        "type": "uint64"
+      },
+      {
+        "name": "INT_LEAST8_MIN",
+        "type": "int8"
+      },
+      {
+        "name": "INT_LEAST8_MAX",
+        "type": "int8"
+      },
+      {
+        "name": "UINT_LEAST8_MAX",
+        "type": "uint8"
+      },
+      {
+        "name": "INT_LEAST16_MIN",
+        "type": "int16"
+      },
+      {
+        "name": "INT_LEAST16_MAX",
+        "type": "int16"
+      },
+      {
+        "name": "UINT_LEAST16_MAX",
+        "type": "uint16"
+      },
+      {
+        "name": "INT_LEAST32_MIN",
+        "type": "int32"
+      },
+      {
+        "name": "INT_LEAST32_MAX",
+        "type": "int32"
+      },
+      {
+        "name": "UINT_LEAST32_MAX",
+        "type": "uint32"
+      },
+      {
+        "name": "INT_LEAST64_MIN",
+        "type": "int64"
+      },
+      {
+        "name": "INT_LEAST64_MAX",
+        "type": "int64"
+      },
+      {
+        "name": "UINT_LEAST64_MAX",
+        "type": "uint64"
+      },
+      {
+        "name": "INT_FAST8_MIN",
+        "type": "int8"
+      },
+      {
+        "name": "INT_FAST8_MAX",
+        "type": "int8"
+      },
+      {
+        "name": "UINT_FAST8_MAX",
+        "type": "uint8"
+      },
+      {
+        "name": "INT_FAST16_MIN",
+        "type": "intfast16"
+      },
+      {
+        "name": "INT_FAST16_MAX",
+        "type": "intfast16"
+      },
+      {
+        "name": "UINT_FAST16_MAX",
+        "type": "uintfast16"
+      },
+      {
+        "name": "INT_FAST32_MIN",
+        "type": "intfast32"
+      },
+      {
+        "name": "INT_FAST32_MAX",
+        "type": "intfast32"
+      },
+      {
+        "name": "UINT_FAST32_MAX",
+        "type": "uintfast32"
+      },
+      {
+        "name": "INT_FAST64_MIN",
+        "type": "int64"
+      },
+      {
+        "name": "INT_FAST64_MAX",
+        "type": "int64"
+      },
+      {
+        "name": "UINT_FAST64_MAX",
+        "type": "uint64"
+      },
+      {
+        "name": "INTPTR_MIN",
+        "type": "intptr"
+      },
+      {
+        "name": "INTPTR_MAX",
+        "type": "intptr"
+      },
+      {
+        "name": "UINTPTR_MAX",
+        "type": "uintptr"
+      },
+      {
+        "name": "INTMAX_MIN",
+        "type": "int64"
+      },
+      {
+        "name": "INTMAX_MAX",
+        "type": "int64"
+      },
+      {
+        "name": "UINTMAX_MAX",
+        "type": "uint64"
+      },
+      {
+        "name": "PTRDIFF_MIN",
+        "type": "ptrdiff"
+      },
+      {
+        "name": "PTRDIFF_MAX",
+        "type": "ptrdiff"
+      },
+      {
+        "name": "SIG_ATOMIC_MIN",
+        "type": "int"
+      },
+      {
+        "name": "SIG_ATOMIC_MAX",
+        "type": "int"
+      },
+      {
+        "name": "SIZE_MAX",
+        "type": "size"
+      },
+      {
+        "name": "WCHAR_MIN",
+        "type": "wchar"
+      },
+      {
+        "name": "WCHAR_MAX",
+        "type": "wchar"
+      },
+      {
+        "name": "WINT_MIN",
+        "type": "wint"
+      },
+      {
+        "name": "WINT_MAX",
+        "type": "wint"
+      }
+    ],
+    "locale": [
+      {
+        "name": "LC_ALL",
+        "type": "int"
+      },
+      {
+        "name": "LC_COLLATE",
+        "type": "int"
+      },
+      {
+        "name": "LC_CTYPE",
+        "type": "int"
+      },
+      {
+        "name": "LC_MONETARY",
+        "type": "int"
+      },
+      {
+        "name": "LC_NUMERIC",
+        "type": "int"
+      },
+      {
+        "name": "LC_TIME",
+        "type": "int"
+      }
+    ],
+    "signal": [
+      {
+        "name": "SIGABRT",
+        "type": "int"
+      },
+      {
+        "name": "SIGFPE",
+        "type": "int"
+      },
+      {
+        "name": "SIGILL",
+        "type": "int"
+      },
+      {
+        "name": "SIGINT",
+        "type": "int"
+      },
+      {
+        "name": "SIGSEGV",
+        "type": "int"
+      },
+      {
+        "name": "SIGTERM",
+        "type": "int"
+      },
+      {
+        "name": "SIG_DFL",
+        "type": "skip"
+      },
+      {
+        "name": "SIG_ERR",
+        "type": "skip"
+      },
+      {
+        "name": "SIG_IGN",
+        "type": "skip"
+      }
+    ],
+    "fenv": [
+      {
+        "name": "FE_DIVBYZERO",
+        "type": "int"
+      },
+      {
+        "name": "FE_INEXACT",
+        "type": "int"
+      },
+      {
+        "name": "FE_INVALID",
+        "type": "int"
+      },
+      {
+        "name": "FE_OVERFLOW",
+        "type": "int"
+      },
+      {
+        "name": "FE_UNDERFLOW",
+        "type": "int"
+      },
+      {
+        "name": "FE_ALL_EXCEPT",
+        "type": "int"
+      },
+      {
+        "name": "FE_DOWNWARD",
+        "type": "int"
+      },
+      {
+        "name": "FE_TONEAREST",
+        "type": "int"
+      },
+      {
+        "name": "FE_TOWARDZERO",
+        "type": "int"
+      },
+      {
+        "name": "FE_UPWARD",
+        "type": "int"
+      },
+      {
+        "name": "FE_DFL_ENV",
+        "type": "skip"
+      }
+    ],
+    "wchar": [
+      {
+        "name": "WEOF",
+        "type": "wint"
+      }
+    ],
+    "time": [
+      {
+        "name": "CLOCKS_PER_SEC",
+        "type": "long"
+      },
+      {
+        "name": "TIME_UTC",
+        "type": "skip"
+      }
+    ],
+    "floats": [
+      {
+        "name": "FLT_RADIX",
+        "type": "int"
+      },
+      {
+        "name": "FLT_MANT_DIG",
+        "type": "int"
+      },
+      {
+        "name": "DBL_MANT_DIG",
+        "type": "int"
+      },
+      {
+        "name": "FLT_DIG",
+        "type": "int"
+      },
+      {
+        "name": "DBL_DIG",
+        "type": "int"
+      },
+      {
+        "name": "FLT_MIN_EXP",
+        "type": "int"
+      },
+      {
+        "name": "FLT_MAX_EXP",
+        "type": "int"
+      },
+      {
+        "name": "DBL_MIN_EXP",
+        "type": "int"
+      },
+      {
+        "name": "DBL_MAX_EXP",
+        "type": "int"
+      },
+      {
+        "name": "FLT_MIN_10_EXP",
+        "type": "int"
+      },
+      {
+        "name": "FLT_MAX_10_EXP",
+        "type": "int"
+      },
+      {
+        "name": "DBL_MIN_10_EXP",
+        "type": "int"
+      },
+      {
+        "name": "DBL_MAX_10_EXP",
+        "type": "int"
+      },
+      {
+        "name": "FLT_MAX",
+        "type": "double"
+      },
+      {
+        "name": "DBL_MAX",
+        "type": "double"
+      },
+      {
+        "name": "FLT_EPSILON",
+        "type": "double"
+      },
+      {
+        "name": "DBL_EPSILON",
+        "type": "double"
+      },
+      {
+        "name": "FLT_MIN",
+        "type": "double"
+      },
+      {
+        "name": "DBL_MIN",
+        "type": "double"
+      },
+      {
+        "name": "DECIMAL_DIG",
+        "type": "skip"
+      },
+      {
+        "name": "FLT_ROUNDS",
+        "type": "skip"
+      },
+      {
+        "name": "FLT_EVAL_METHOD",
+        "type": "skip"
+      }
+    ]
+  }
+}
