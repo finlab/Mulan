@@ -38,5 +38,5 @@ use cstd.defs;
     extern char* setlocale(int p0, char* p1);
 }
 #else {
-    #error "cstd.locale: macOS arm not generated yet"
+    #error "cstd.locale: no arm for this target"
 }

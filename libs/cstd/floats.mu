@@ -71,5 +71,5 @@ use cstd.defs;
     public const double DBL_MIN = 2.2250738585072014e-308;
 }
 #else {
-    #error "cstd.floats: macOS arm not generated yet"
+    #error "cstd.floats: no arm for this target"
 }

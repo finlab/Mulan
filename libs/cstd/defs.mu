@@ -218,5 +218,5 @@ public struct imaxdiv_t {
 public type signal_handler = (int) => void;
 }
 #else {
-    #error "cstd.defs: macOS arm not generated yet"
+    #error "cstd.defs: no arm for this target"
 }

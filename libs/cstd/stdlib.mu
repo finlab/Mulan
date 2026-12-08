@@ -128,5 +128,5 @@ use cstd.defs;
     extern int wctomb(char* p0, wchar_t p1);
 }
 #else {
-    #error "cstd.stdlib: macOS arm not generated yet"
+    #error "cstd.stdlib: no arm for this target"
 }

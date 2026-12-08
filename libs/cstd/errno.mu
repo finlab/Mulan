@@ -50,5 +50,5 @@ use cstd.defs;
     }
 }
 #else {
-    #error "cstd.errno: macOS arm not generated yet"
+    #error "cstd.errno: no arm for this target"
 }

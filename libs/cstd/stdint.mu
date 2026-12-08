@@ -251,5 +251,5 @@ public type uintptr_t = ulong;
     public const wint_t WINT_MAX = 2147483647;
 }
 #else {
-    #error "cstd.stdint: macOS arm not generated yet"
+    #error "cstd.stdint: no arm for this target"
 }

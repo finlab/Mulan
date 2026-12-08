@@ -77,5 +77,5 @@ use cstd.defs;
     extern int feupdateenv(fenv_t* p0);
 }
 #else {
-    #error "cstd.fenv: macOS arm not generated yet"
+    #error "cstd.fenv: no arm for this target"
 }

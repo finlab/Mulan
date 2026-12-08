@@ -77,5 +77,5 @@ use cstd.defs;
     extern size_t strxfrm(char* p0, char* p1, size_t p2);
 }
 #else {
-    #error "cstd.string: macOS arm not generated yet"
+    #error "cstd.string: no arm for this target"
 }

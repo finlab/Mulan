@@ -68,5 +68,5 @@ use cstd.defs;
     extern wint_t towupper(wint_t p0);
 }
 #else {
-    #error "cstd.wctype: macOS arm not generated yet"
+    #error "cstd.wctype: no arm for this target"
 }

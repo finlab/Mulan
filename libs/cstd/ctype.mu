@@ -53,5 +53,5 @@ use cstd.defs;
     extern int toupper(int p0);
 }
 #else {
-    #error "cstd.ctype: macOS arm not generated yet"
+    #error "cstd.ctype: no arm for this target"
 }

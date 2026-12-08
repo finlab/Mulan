@@ -173,5 +173,5 @@ use cstd.defs;
     extern int wscanf(wchar_t* p0, ...);
 }
 #else {
-    #error "cstd.wchar: macOS arm not generated yet"
+    #error "cstd.wchar: no arm for this target"
 }

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Merge per-platform staged units into one source tree with #if arms.
 
-macOS is not generated yet, so every merged unit ends with an explicit #error
-for that target instead of silently using another platform's declarations.
+Each merged unit ends with an explicit #error for any other target instead of
+silently using another platform's declarations.
 """
 
 from __future__ import annotations
@@ -46,7 +46,7 @@ def main() -> int:
     parser.add_argument("--linux", default=str(HERE / "out" / "linux" / "cstd"))
     parser.add_argument("--macos", default=str(HERE / "out" / "macos" / "cstd"))
     parser.add_argument("--out", default=str(HERE / "out" / "merged" / "cstd"))
-    parser.add_argument("--os-error", default="macOS arm not generated yet")
+    parser.add_argument("--os-error", default="no arm for this target")
     args = parser.parse_args()
 
     windows = Path(args.windows)

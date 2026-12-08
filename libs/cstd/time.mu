@@ -44,5 +44,5 @@ use cstd.defs;
     extern time_t time(time_t* p0);
 }
 #else {
-    #error "cstd.time: macOS arm not generated yet"
+    #error "cstd.time: no arm for this target"
 }

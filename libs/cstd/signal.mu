@@ -38,5 +38,5 @@ use cstd.defs;
     extern signal_handler signal(int p0, signal_handler p1);
 }
 #else {
-    #error "cstd.signal: macOS arm not generated yet"
+    #error "cstd.signal: no arm for this target"
 }

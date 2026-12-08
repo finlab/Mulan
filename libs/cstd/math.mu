@@ -347,5 +347,5 @@ use cstd.defs;
     extern float truncf(float p0);
 }
 #else {
-    #error "cstd.math: macOS arm not generated yet"
+    #error "cstd.math: no arm for this target"
 }

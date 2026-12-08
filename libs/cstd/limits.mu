@@ -71,5 +71,5 @@ use cstd.defs;
     public const int MB_LEN_MAX = 6;
 }
 #else {
-    #error "cstd.limits: macOS arm not generated yet"
+    #error "cstd.limits: no arm for this target"
 }

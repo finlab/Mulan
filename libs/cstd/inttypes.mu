@@ -30,5 +30,5 @@ use cstd.stdint;
     extern uintmax_t wcstoumax(wchar_t* p0, wchar_t** p1, int p2);
 }
 #else {
-    #error "cstd.inttypes: macOS arm not generated yet"
+    #error "cstd.inttypes: no arm for this target"
 }

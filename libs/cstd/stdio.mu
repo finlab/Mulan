@@ -222,5 +222,5 @@ use cstd.defs;
     }
 }
 #else {
-    #error "cstd.stdio: macOS arm not generated yet"
+    #error "cstd.stdio: no arm for this target"
 }
