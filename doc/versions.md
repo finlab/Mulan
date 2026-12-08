@@ -5200,3 +5200,18 @@ Add `--target` and make UCRT the Windows target runtime.
   LLVM 18/21.
 - Tests: unit target-option cases and three CLI target tests. 323/323 CTest
   and 722/722 regression on Windows; the ucrt64 build passes 572/572 unit tests.
+
+
+#### build 737 — 2026-12-08
+
+Normalize manifest constants and diagnose invisible aliases.
+
+- Unit constants are masked/sign-extended to their declared type width when
+  lowered to HIR; fixes width-boundary constants such as
+  `const int N = -2147483648`.
+- An alias that exists but is not visible now reports `E_SEMA_UNKNOWN_TYPE`
+  with the owning unit ("add 'use ...;'") instead of letting an error type
+  reach the MIR verifier.
+- The direct cross-unit `const`-vs-literal comparison (`EOF == -1`) remains a
+  known miscompile and is documented in `tools/cstdgen/README.md`.
+- Tests: 323/323 CTest, 722/722 regression.

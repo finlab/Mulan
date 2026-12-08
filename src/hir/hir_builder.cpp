@@ -4443,9 +4443,21 @@ HirExprId HirBuilder::build_manifest_value(const ManifestConstant& value, Span s
   if (value.kind == ManifestConstant::Kind::Null) {
     return unit_.add_expr(value.type, span, hir::HirNullLiteral{});
   }
+  // Integer literals carry the two's-complement bit pattern of their expression type.
+  // Manifest values are stored as signed 64-bit mathematical values, so a negative
+  // `int` must be masked to 32 bits before comparison/folding (otherwise -1 becomes
+  // 0xFFFFFFFFFFFFFFFF and `EOF == -1` is false).
+  const auto literal_bits = [&](TypeId type) -> std::uint64_t {
+    const std::uint64_t bits = types_.info(type).bits;
+    if (bits == 0 || bits > 64) return static_cast<std::uint64_t>(value.integer);
+    const bool is_unsigned =
+        types_.is_integer(type) && !types_.is_signed_integer(type);
+    return static_cast<std::uint64_t>(
+        int_ops::wrap_integer(value.integer, static_cast<int>(bits), is_unsigned));
+  };
   if (types_.is_enum(value.type)) {
     return unit_.add_expr(value.type, span,
-                          hir::HirIntLiteral{static_cast<std::uint64_t>(value.integer)});
+                          hir::HirIntLiteral{literal_bits(value.type)});
   }
   if (types_.is_bool(value.type)) {
     return unit_.add_expr(value.type, span,
@@ -4453,7 +4465,7 @@ HirExprId HirBuilder::build_manifest_value(const ManifestConstant& value, Span s
   }
   if (types_.is_integer(value.type)) {
     return unit_.add_expr(value.type, span,
-                          hir::HirIntLiteral{static_cast<std::uint64_t>(value.integer)});
+                          hir::HirIntLiteral{literal_bits(value.type)});
   }
   return unit_.add_expr(value.type, span, hir::HirFloatLiteral{value.floating});
 }
@@ -9115,7 +9127,26 @@ TypeId HirBuilder::lower_type_impl(const ast::TypeExpr& type) {
         base = *builtin;
       } else if (aliases_.contains(std::string(name))) {
         const auto alias = find_alias(name, type.span);
-        if (!alias.has_value()) return types_.error_type();
+        if (!alias.has_value()) {
+          // find_alias already reports ambiguity. If no alias is visible at all, produce a
+          // user-facing diagnostic instead of letting an error type reach MIR (which would
+          // surface as an internal verifier error).
+          bool any_visible = false;
+          std::string owner;
+          for (const AliasSymbol& symbol : aliases_[std::string(name)]) {
+            if (can_see(symbol.unit, symbol.visibility)) {
+              any_visible = true;
+              break;
+            }
+            if (owner.empty()) owner = programs_[symbol.unit]->unit_name;
+          }
+          if (!any_visible) {
+            error(type.span, DiagId::SemaUnknownType,
+                  "type alias '" + std::string(name) + "' is not visible; add 'use " +
+                      owner + ";'");
+          }
+          return types_.error_type();
+        }
         base = expand_alias(*alias, {}, {}, type.span);
         if (types_.is_error(base)) return base;
       } else if (const auto user = find_type(name, type.span)) {
