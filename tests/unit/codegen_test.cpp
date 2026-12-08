@@ -72,7 +72,8 @@ MU_TEST(codegen, target_info_data_layout_matches_llvm) {
   Emitted emitted("int main() { return 0; }\n");
   CHECK(emitted.result.ok);
   if (!emitted.result.ok) return;
-  CHECK_EQ(emitted.result.llvm_data_layout, emitted.target.data_layout);
+  CHECK(muc::data_layout_matches(emitted.target.data_layout,
+                                 emitted.result.llvm_data_layout));
 }
 
 MU_TEST(codegen, lowers_locals_and_control_flow) {
