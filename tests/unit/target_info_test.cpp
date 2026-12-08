@@ -166,6 +166,17 @@ MU_TEST(target, data_layout_accepts_the_llvm_aarch64_function_pointer_suffix) {
   CHECK(!muc::data_layout_matches("e-m:e-i64:64", "e-m:w-i64:64-Fn32"));
 }
 
+MU_TEST(target, data_layout_tolerates_pointer_spec_versions) {
+  constexpr std::string_view kLlvm18 =
+      "e-m:e-i8:8:32-i16:16:32-i64:64-i128:128-n32:64-S128";
+  constexpr std::string_view kLlvm21 =
+      "e-m:e-p270:32:32-p271:32:32-p272:64:64-i8:8:32-i16:16:32-i64:64-i128:128-"
+      "n32:64-S128-Fn32";
+  CHECK(muc::data_layout_matches(kLlvm18, kLlvm21));
+  CHECK(muc::data_layout_matches(kLlvm21, kLlvm18));
+  CHECK(!muc::data_layout_matches("e-m:e-i8:8:32", "e-m:w-i8:8:32"));
+}
+
 MU_TEST(target, rejects_triples_with_empty_or_unconsumed_components) {
   for (const auto* triple : {"x86_64--linux-gnu", "x86_64-unknown-linux-extra-gnu",
                              "x86_64-unknown-linux-"}) {

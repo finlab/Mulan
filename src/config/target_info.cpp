@@ -420,15 +420,30 @@ std::vector<TargetInfo> supported_targets() {
 }
 
 bool data_layout_matches(std::string_view expected, std::string_view actual) {
-  if (expected == actual) return true;
-  // LLVM 21+ appends `-Fn32` to the AArch64 data layout. Function-pointer
-  // alignment does not participate in the compiler's type layout, so the
-  // version-specific suffix must not reject an otherwise identical target.
-  constexpr std::string_view kFunctionAlignment = "-Fn32";
-  if (actual.size() > kFunctionAlignment.size() && actual.ends_with(kFunctionAlignment)) {
-    return expected == actual.substr(0, actual.size() - kFunctionAlignment.size());
-  }
-  return false;
+  // Pointer address-space specs (`p270:32:32`, ...) and the AArch64 function
+  // alignment (`Fn32`) are LLVM-version-specific and do not participate in the
+  // compiler's type layout. LLVM 18 omits them while 21/23 add them, so compare
+  // the remaining components exactly.
+  const auto normalize = [](std::string_view layout) {
+    std::string result;
+    std::size_t begin = 0;
+    while (begin <= layout.size()) {
+      const std::size_t dash = layout.find('-', begin);
+      const std::string_view component =
+          dash == std::string_view::npos ? layout.substr(begin)
+                                         : layout.substr(begin, dash - begin);
+      const bool pointer_spec = component.size() > 1 && component[0] == 'p' &&
+                                component[1] >= '0' && component[1] <= '9';
+      if (!component.empty() && component != "Fn32" && !pointer_spec) {
+        if (!result.empty()) result.push_back('-');
+        result.append(component);
+      }
+      if (dash == std::string_view::npos) break;
+      begin = dash + 1;
+    }
+    return result;
+  };
+  return normalize(expected) == normalize(actual);
 }
 
 TargetInfo host_target() {
