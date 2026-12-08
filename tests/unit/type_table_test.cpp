@@ -332,11 +332,11 @@ MU_TEST(types, nested_array_layout_tracks_forward_declared_elements) {
   CHECK_EQ(t.info(node).object_bits, 256u);
 }
 
-MU_TEST(types, plain_char_signedness_follows_the_target) {
+MU_TEST(types, plain_char_is_signed_on_every_target) {
   Types msvc("x86_64-pc-windows-msvc");
   CHECK(msvc.table.is_signed_integer(msvc.table.char_type()));
   Types aarch64("aarch64-unknown-linux-gnu");
-  CHECK(!aarch64.table.is_signed_integer(aarch64.table.char_type()));
+  CHECK(aarch64.table.is_signed_integer(aarch64.table.char_type()));
   CHECK(aarch64.table.is_signed_integer(aarch64.table.long_type()));
   CHECK(!aarch64.table.is_signed_integer(aarch64.table.ulong_type()));
 }

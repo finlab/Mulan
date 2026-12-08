@@ -126,13 +126,15 @@ bool TypeTable::has_layout(TypeId id) const {
 TypeTable::TypeTable(const TargetInfo& target)
     : pointer_bits_(target.pointer_bits),
       pointer_align_(target.pointer_align),
-      char_signed_(target.char_signed) {
+      // Mulan `char` is signed 8-bit on every target (S02.4.R01); TargetInfo.char_signed
+      // describes the platform C `char` for cstd/FFI, not the language primitive.
+      char_signed_(true) {
   types_.push_back({TypeKind::Error, 0, 1, {}, 0, "<error>", {}, {}, false, false, false, {}, 0, 0, 1, false, false});
   // Scalar widths/signedness come from config/builtin_layout.hpp so the directive evaluator
   // and the type table share one definition.
   const auto add_builtin = [&](TypeKind kind, std::string_view name) {
     const auto layout =
-        builtin_layout(name, target.pointer_bits, target.pointer_align, target.char_signed);
+        builtin_layout(name, target.pointer_bits, target.pointer_align, true);
     assert(layout.has_value());
     const BuiltinLayout value = layout.value_or(BuiltinLayout{});
     types_.push_back({kind, value.bits, value.align, {}, 0, std::string(name), {}, {}, false,

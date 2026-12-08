@@ -100,7 +100,7 @@ TokenStream splice_directives(const TokenStream& tokens, const SourceManager& so
       std::optional<BuiltinLayout> builtin;
       if (!type.is_dynamic && !type.is_weak) {
         builtin = builtin_layout(type.name, target.pointer_bits, target.pointer_align,
-                                 target.char_signed);
+                                 true);
         if (!builtin.has_value() || builtin->bits == 0) return std::nullopt;
       }
       std::uint64_t bits = type.is_dynamic || type.is_weak

@@ -603,7 +603,7 @@ class Evaluator {
       return std::nullopt;
     }
     if (const auto builtin = builtin_layout(ref.name, target_.pointer_bits,
-                                            target_.pointer_align, target_.char_signed);
+                                            target_.pointer_align, true);
         builtin.has_value() && !has_ops) {
       return DirectiveTypeLayout{builtin->bits, builtin->align};
     }
@@ -662,7 +662,7 @@ class Evaluator {
       return DirectiveValue{};
     }
     const auto target_layout = builtin_layout(ref.name, target_.pointer_bits,
-                                              target_.pointer_align, target_.char_signed);
+                                              target_.pointer_align, true);
     if (!target_layout.has_value() || ref.name == "void" || ref.name == "bool" ||
         ref.name == "float" || ref.name == "double" || ref.name == "null") {
       fail(span, "cast target '" + ref.name + "' is not an integer type");
