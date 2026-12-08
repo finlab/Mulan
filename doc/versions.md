@@ -5229,3 +5229,18 @@ Honor the optimization level in the target machine and stabilize Windows probes.
   provides `___chkstk_ms`. Probes are hardening, not ABI.
 - New regression `const_cross_unit` covers EOF-style comparisons.
   323/323 CTest and 723/723 regression.
+
+
+#### build 739 — 2026-12-08
+
+Select the COFF environment from the linker toolchain.
+
+- Codegen emits `x86_64/aarch64-pc-windows-gnu` objects when the selected linker
+  is MinGW-style (gcc/cc/clang), and keeps `windows-msvc`/`ucrt` for
+  cl/clang-cl. The MinGW environment resolves stack probes to `___chkstk_ms`;
+  the MSVC one to `__chkstk`.
+- Remove the temporary `no-stack-arg-probe` workaround; stack-clash probes are
+  emitted again (verified with objdump on a large-frame test).
+- `TargetInfo` stays the layout/ABI authority; the object environment is a
+  driver/codegen concern.
+- Tests: 323/323 CTest, 723/723 regression.

@@ -58,7 +58,7 @@ class Generator {
  public:
   Generator(const mir::MirUnit& unit, const TypeTable& types, const TargetInfo& target,
             const StringInterner& interner, const SourceManager& sources, OptLevel opt,
-            bool debug_info)
+            bool debug_info, bool mingw_windows)
       : unit_(unit),
         types_(types),
         target_(target),
@@ -67,7 +67,8 @@ class Generator {
         context_(),
         module_(std::make_unique<llvm::Module>("mulan", context_)),
         opt_(opt),
-        debug_info_(debug_info) {}
+        debug_info_(debug_info),
+        mingw_windows_(mingw_windows) {}
 
   llvm::DIFile* debug_file(Span span) {
     if (!span.valid() || span.file.value() >= sources_.file_count()) return nullptr;
@@ -136,10 +137,17 @@ class Generator {
   bool build() {
     initialize_targets();
 
+    // MinGW links against ___chkstk_ms while the MSVC environment expects __chkstk;
+    // emit the GNU environment when the host linker is MinGW. Type layout and symbol
+    // mangling are identical on x64 COFF, so TargetInfo stays the authority.
+    std::string codegen_triple = target_.triple;
+    if (target_.os == Os::Windows && mingw_windows_) {
+      codegen_triple = std::string(arch_name(target_.arch)) + "-pc-windows-gnu";
+    }
 #if LLVM_VERSION_MAJOR >= 21
-    const llvm::Triple triple(target_.triple);
+    const llvm::Triple triple(codegen_triple);
 #else
-    const llvm::StringRef triple(target_.triple);
+    const llvm::StringRef triple(codegen_triple);
 #endif
     std::string lookup_error;
     const llvm::Target* llvm_target = llvm::TargetRegistry::lookupTarget(triple, lookup_error);
@@ -387,12 +395,6 @@ class Generator {
     // Keep unwind tables and frame pointers available for debuggers and future EH work.
     llvm_function->addFnAttr(llvm::Attribute::UWTable);
     llvm_function->addFnAttr("frame-pointer", "all");
-    if (target_.os == Os::Windows && function.entry.valid()) {
-      // The windows-msvc backend emits __chkstk, but MinGW provides ___chkstk_ms.
-      // Suppress probes until codegen selects the triple by linker toolchain; probes
-      // are stack-clash hardening, not part of the ABI.
-      llvm_function->addFnAttr("no-stack-arg-probe");
-    }
     if (c_abi) {
       unsigned index = 0;
       if (return_coercion == CAggregate::ByRef) {
@@ -2912,6 +2914,7 @@ class Generator {
   std::string llvm_layout_;
   OptLevel opt_ = OptLevel::O0;
   bool debug_info_ = false;
+  bool mingw_windows_ = false;
   std::string error_;
   std::vector<llvm::Function*> llvm_functions_;
   const mir::MirFunction* current_function_ = nullptr;
@@ -2956,9 +2959,9 @@ CodegenResult codegen_llvm(const mir::MirUnit& unit, const TypeTable& types,
                            const TargetInfo& target, const StringInterner& interner,
                            const SourceManager& sources,
                            const std::filesystem::path& object_path, OptLevel opt,
-                           bool debug_info) {
+                           bool debug_info, bool mingw_windows) {
   CodegenResult result;
-  Generator generator(unit, types, target, interner, sources, opt, debug_info);
+  Generator generator(unit, types, target, interner, sources, opt, debug_info, mingw_windows);
   if (!generator.build()) {
     result.error = generator.error();
     result.llvm_data_layout = generator.llvm_layout();
