@@ -22,6 +22,39 @@ namespace muc {
 
 using namespace mir_lower_detail;
 
+bool MirLowering::prepare_owned_aggregate_argument(
+    const hir::HirLocal* parameter, mir::Operand& operand,
+    std::vector<std::pair<mir::Place, TypeId>>& move_sources) {
+  if (parameter == nullptr || parameter->is_ref ||
+      (parameter->mode != hir::ParamMode::Value &&
+       parameter->mode != hir::ParamMode::Const)) {
+    return false;
+  }
+  const TypeId type = parameter->type;
+  if (!types_.is_struct(type) && !types_.is_union(type) && !types_.is_variant(type)) {
+    return false;
+  }
+  // Manual-lifecycle aggregates move through their hooks; the caller materializes a
+  // `$hook` temporary and transfers it separately.
+  if (!managed_value(type) || contains_user_destructor(type)) return false;
+  auto* place = std::get_if<mir::Place>(&operand.value);
+  if (place == nullptr || !place->local.valid() ||
+      place->local.value() >= function_->locals.size()) {
+    return false;
+  }
+  mir::MirLocal& source = function_->locals[place->local.value()];
+  // A projected place (array element, field) is an lvalue: the call site retains it.
+  if (!place->projections.empty() || !source.is_temp) return true;
+  const std::uint32_t id = place->local.value();
+  statement_temps_.erase(
+      std::remove_if(statement_temps_.begin(), statement_temps_.end(),
+                     [id](MirLocalId candidate) { return candidate.value() == id; }),
+      statement_temps_.end());
+  source.is_transferred = true;
+  move_sources.emplace_back(*place, source.type);
+  return false;
+}
+
 mir::Operand MirLowering::lower_expr_construct(const hir::HirExpr& expr,
                                               const hir::HirConstruct& data) {
   if (types_.is_class(expr.type)) {
@@ -30,14 +63,27 @@ mir::Operand MirLowering::lower_expr_construct(const hir::HirExpr& expr,
     std::vector<mir::Operand> args;
     args.reserve(data.args.size() + 1);
     std::vector<std::pair<mir::Place, TypeId>> move_sources;
-    for (HirExprId arg : data.args) {
+    std::vector<mir::Operand> retain_before_call;
+    const hir::HirFunction& ctor_function = hir_.function(data.ctor);
+    for (std::size_t index = 0; index < data.args.size(); ++index) {
+      HirExprId arg = data.args[index];
+      // The implicit `this` is the constructor's first parameter.
+      const hir::HirLocal* parameter =
+          index + 1 < ctor_function.params.size()
+              ? &ctor_function.locals[ctor_function.params[index + 1].value()]
+              : nullptr;
       if (const auto* move = std::get_if<hir::HirMove>(&hir_.expr(arg).data)) {
         TypeId source_type = types_.error_type();
         mir::Place source = lower_place(move->place, &source_type, expr.span);
         args.push_back(mir::Operand{hir_.expr(arg).type, source});
         move_sources.emplace_back(std::move(source), source_type);
       } else {
-        args.push_back(lower_expr(arg));
+        mir::Operand operand = lower_expr(arg);
+        if (prepare_owned_aggregate_argument(parameter, operand, move_sources)) {
+          retain_before_call.push_back(
+              mir::Operand{operand.type, *std::get_if<mir::Place>(&operand.value)});
+        }
+        args.push_back(std::move(operand));
       }
     }
     const MirLocalId destination = new_temp(expr.type);
@@ -52,6 +98,10 @@ mir::Operand MirLowering::lower_expr_construct(const hir::HirExpr& expr,
 
     constructing_temps_.push_back(destination);
     args.insert(args.begin(), copy_of(destination, expr.type));
+    for (const mir::Operand& value : retain_before_call) {
+      // The constructor owns its by-value aggregates and releases them on every exit.
+      emit(mir::Stmt{expr.span, mir::RetainStmt{value}});
+    }
 
     mir::CallStmt call;
     call.callee = data.ctor;
@@ -87,15 +137,32 @@ mir::Operand MirLowering::lower_expr_construct(const hir::HirExpr& expr,
   args.reserve(data.args.size() + 1);
   args.push_back(copy_of(this_pointer, pointer_type));
   std::vector<std::pair<mir::Place, TypeId>> move_sources;
-  for (HirExprId arg : data.args) {
+  std::vector<mir::Operand> retain_before_call;
+  const hir::HirFunction& ctor_function = hir_.function(data.ctor);
+  for (std::size_t index = 0; index < data.args.size(); ++index) {
+    HirExprId arg = data.args[index];
+    // The implicit `this` is the constructor's first parameter.
+    const hir::HirLocal* parameter =
+        index + 1 < ctor_function.params.size()
+            ? &ctor_function.locals[ctor_function.params[index + 1].value()]
+            : nullptr;
     if (const auto* move = std::get_if<hir::HirMove>(&hir_.expr(arg).data)) {
       TypeId source_type = types_.error_type();
       mir::Place source = lower_place(move->place, &source_type, expr.span);
       args.push_back(mir::Operand{hir_.expr(arg).type, source});
       move_sources.emplace_back(std::move(source), source_type);
     } else {
-      args.push_back(lower_expr(arg));
+      mir::Operand operand = lower_expr(arg);
+      if (prepare_owned_aggregate_argument(parameter, operand, move_sources)) {
+        retain_before_call.push_back(
+            mir::Operand{operand.type, *std::get_if<mir::Place>(&operand.value)});
+      }
+      args.push_back(std::move(operand));
     }
+  }
+  for (const mir::Operand& value : retain_before_call) {
+    // The constructor owns its by-value aggregates and releases them on every exit.
+    emit(mir::Stmt{expr.span, mir::RetainStmt{value}});
   }
 
   mir::CallStmt call;
@@ -314,7 +381,23 @@ mir::Operand MirLowering::lower_expr_call(const hir::HirExpr& expr,
     function_->locals[id].is_transferred = true;
     move_sources.emplace_back(*place, function_->locals[id].type);
   };
-  for (HirExprId arg : data.args) {
+  std::vector<mir::Operand> retain_before_call;
+  for (std::size_t index = 0; index < data.args.size(); ++index) {
+    HirExprId arg = data.args[index];
+    const hir::HirLocal* parameter = nullptr;
+    if (index < callee_function.params.size()) {
+      parameter = &callee_function.locals[callee_function.params[index].value()];
+    }
+    // A by-value aggregate with managed leaves is owned by the callee: the call site
+    // hands over an owned copy (retain for an lvalue, transfer for a temporary) and the
+    // callee releases it on every exit. Manual-lifecycle structs keep their copy-hook
+    // temporaries (transfer_by_value_temp).
+    const auto take_ownership = [&](mir::Operand& operand) {
+      if (prepare_owned_aggregate_argument(parameter, operand, move_sources)) {
+        retain_before_call.push_back(
+            mir::Operand{operand.type, *std::get_if<mir::Place>(&operand.value)});
+      }
+    };
     if (const auto* move = std::get_if<hir::HirMove>(&hir_.expr(arg).data)) {
       TypeId source_type = types_.error_type();
       mir::Place source = lower_place(move->place, &source_type, expr.span);
@@ -341,12 +424,14 @@ mir::Operand MirLowering::lower_expr_call(const hir::HirExpr& expr,
         move_sources.emplace_back(std::move(source), source_type);
       } else {
         mir::Operand operand = lower_expr(arg);
-        transfer_by_value_temp(operand, args.size());
+        take_ownership(operand);
+        transfer_by_value_temp(operand, index);
         args.push_back(std::move(operand));
       }
     } else {
       mir::Operand operand = lower_expr(arg);
-      transfer_by_value_temp(operand, args.size());
+      take_ownership(operand);
+      transfer_by_value_temp(operand, index);
       args.push_back(std::move(operand));
     }
   }
@@ -364,6 +449,13 @@ mir::Operand MirLowering::lower_expr_call(const hir::HirExpr& expr,
     null_check.pointer = args.front();
     null_check.fail = emit_raise(types_.null_reference_error_type(), expr.span);
     emit(mir::Stmt{expr.span, std::move(null_check)});
+  }
+
+  for (const mir::Operand& value : retain_before_call) {
+    // The callee releases its owned by-value aggregate on every exit; this retained
+    // reference is the caller's copy handed over. Emitted after argument evaluation and
+    // the null check so a failed call never strands the extra reference.
+    emit(mir::Stmt{expr.span, mir::RetainStmt{value}});
   }
 
   mir::CallStmt call;

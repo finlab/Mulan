@@ -86,6 +86,14 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
       }
       return false;
     };
+    // Arrays and variants own their leaves even without a handle of their own; their
+    // release path destroys the element / active payload (S07.4.R07.4).
+    const auto dtor_value = [&](TypeId type) {
+      if (has_struct_dtor(type) || has_dtor_field(type)) return true;
+      return (types_.kind(type) == TypeKind::Array ||
+              types_.kind(type) == TypeKind::Variant) &&
+             contains_user_destructor(type);
+    };
     top_level_locals_.assign(lowered.locals.size(), false);
     std::vector<bool>& top_level = top_level_locals_;
     if (function.is_constructor && types_.valid(function.constructor_owner)) {
@@ -179,11 +187,10 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
           mir::Projection{mir::Projection::Kind::Deref, MirLocalId{}, 0});
       borrow_check(owner, std::move(place));
     }
-    // Zero struct locals that own a destructor so every return path can drop safely.
+    // Zero locals whose tree owns a destructor so every return path can drop safely.
     for (std::size_t i = 0; i < lowered.locals.size(); ++i) {
       const mir::MirLocal& local = lowered.locals[i];
-      if (local.is_param ||
-          (!has_struct_dtor(local.type) && !has_dtor_field(local.type))) {
+      if (local.is_param || !dtor_value(local.type)) {
         continue;
       }
       mir::AssignStmt zero;
@@ -247,7 +254,7 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
         if (local.is_transferred) continue;
         // A by-value parameter owns its value (S06.1.R02.2): the callee drops structs
         // whose tree owns a destructor, whether declared on the type or on a field.
-        if (!has_struct_dtor(local.type) && !has_dtor_field(local.type)) continue;
+        if (!dtor_value(local.type)) continue;
         if (local.is_param && lifecycle_hook) continue;
         if (!local.is_param &&
             (i >= top_level_locals_.size() || !top_level[i])) {

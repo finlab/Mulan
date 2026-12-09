@@ -73,8 +73,13 @@ bool MirLowering::contains_nomove(TypeId type) const {
 
 bool MirLowering::release_needed(TypeId type) const {
   if (managed_value(type)) return true;
-  // A static array has no handle to release, but its leaves may still own destructors.
-  return types_.kind(type) == TypeKind::Array && contains_user_destructor(type);
+  // A static array or variant has no handle of its own, but its leaves may own destructors
+  // (S07.4.R07.4: a variant destroys only its active payload).
+  if ((types_.kind(type) == TypeKind::Array || types_.kind(type) == TypeKind::Variant) &&
+      contains_user_destructor(type)) {
+    return true;
+  }
+  return false;
 }
 
 bool MirLowering::emit_struct_drop(MirLocalId local, Span span) {

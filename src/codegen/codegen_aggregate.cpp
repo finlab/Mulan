@@ -423,13 +423,17 @@ namespace codegen_detail {
     }
 
     // Variant: load the i32 tag at offset 0 and branch per alternative; only the active
-    // payload's managed slots are touched.
+    // payload's managed slots (or user destructors) are touched (S07.4.R07.4). A payload
+    // step is meaningful for aggregate leaves and for every handle-like managed type.
+    const auto payload_lifecycle = [&](TypeId payload) {
+      return aggregate_lifecycle(payload) || types_.needs_lifecycle(payload);
+    };
     llvm::Value* tag = builder.CreateLoad(i32, base);
     auto* exit_block = llvm::BasicBlock::Create(context_, "done", function);
     for (std::size_t alt = 0; alt < info.alternatives.size(); ++alt) {
       bool any = false;
       for (TypeId payload : info.alternatives[alt].payload) {
-        if (types_.needs_lifecycle(payload)) any = true;
+        if (payload_lifecycle(payload)) any = true;
       }
       if (!any) continue;
       auto* body = llvm::BasicBlock::Create(
@@ -442,7 +446,7 @@ namespace codegen_detail {
       builder.SetInsertPoint(body);
       for (std::size_t slot = 0; slot < info.alternatives[alt].payload.size(); ++slot) {
         const TypeId payload = info.alternatives[alt].payload[slot];
-        if (!types_.needs_lifecycle(payload)) continue;
+        if (!payload_lifecycle(payload)) continue;
         const std::uint64_t offset =
             info.payload_offset + info.alternatives[alt].payload_offsets[slot];
         step(builder, payload,

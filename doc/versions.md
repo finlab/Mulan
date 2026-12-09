@@ -6024,3 +6024,41 @@ Generic method overloading.
 - Compile-time-only: single-candidate lookups keep the previous path; only overload sets
   run the silent filter, and generated code is unchanged.
 - Full CTest 323/323 (regression 773/773), unit tests 579/579.
+
+#### build 780 — 2026-12-10
+
+Aggregate value semantics: by-value parameter ownership and variant payload destruction.
+
+- Variant names are registered before aggregate bodies; struct/class, union, and variant
+  bodies then complete in dependency order with a fixpoint, so a variant payload may name
+  an aggregate declared later in the unit and a struct may name a variant. A variant is a
+  complete storage type once its body is filled.
+- A variant destructor destroys only the active payload; payload alternatives whose type
+  has a user destructor now take the same release/retain path as managed payloads
+  (S07.4.R07.4).
+- A by-value aggregate parameter with managed leaves is owned by the callee: the call site
+  retains an lvalue argument or transfers a temporary (zeroed after the call), and the
+  callee releases the parameter on every exit. Direct calls, constructor calls, dynamic
+  calls, and indirect calls all follow this rule; a dynamic call reads the declared
+  parameter mode from the interface signature, and a `ref`/`const ref` aggregate stays a
+  borrow.
+- Assignment into a variant releases the previous payload. A whole static-array assignment
+  does not release the destination slot: it is an initialization store whose elements the
+  array's scope drop owns once.
+- Tests: `value_param_copy`, `variant_payload_dtor`, `dynamic_ref_aggregate_param`.
+
+## Performance / size evidence
+
+- Baseline: build 779 (paired binaries, branch `main`), x86_64-w64-mingw32 / `--release`,
+  same toolchain (MSYS2 mingw64 g++, LLVM).
+- Workload: `tests/regression/cases/sum_basic.mu` (variants and RC payloads).
+- Correctness control: `sum_basic` passed; full CTest 323/323, regression 776/776.
+
+| Metric | Before | After | Delta | Evidence |
+|---|---|---|---|---|
+| Linked size (release) | 126371 B | 124793 B | -1578 B (-1.2%) | L1 (paired builds) |
+| Workload time (30 runs) | 452 ms | 439 ms | -3% | process-spawn dominated, noise |
+
+- The codegen delta only adds releases for variant alternatives that own user destructors
+  and retain/release pairs for by-value managed aggregate parameters; programs without
+  those constructs generate identical code.

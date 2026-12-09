@@ -222,16 +222,64 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
           }
 
           std::vector<mir::Operand> args;
-          args.reserve(data.args.size());
-          for (HirExprId arg : data.args) args.push_back(lower_expr(arg));
+          std::vector<std::pair<mir::Place, TypeId>> move_sources;
+          std::vector<mir::Operand> retain_before_call;
+          // The declared modes decide ownership: a `ref`/`const ref` aggregate argument is
+          // borrowed, only a by-value one is handed to the callee. Any conformance's
+          // implementation mirrors the interface signature.
+          const auto interface_parameter = [&](std::size_t index)
+              -> const hir::HirLocal* {
+            for (const hir::HirUnit::Conformance& conformance : hir_.conformances) {
+              if (conformance.interface_type != data.interface_type ||
+                  data.slot >= conformance.methods.size()) {
+                continue;
+              }
+              const hir::HirFunction& method =
+                  hir_.function(conformance.methods[data.slot]);
+              const std::size_t param = index + 1;  // params[0] is the receiver
+              if (param < method.params.size()) {
+                return &method.locals[method.params[param].value()];
+              }
+            }
+            return nullptr;
+          };
+          for (std::size_t index = 0; index < data.args.size(); ++index) {
+            HirExprId arg = data.args[index];
+            if (const auto* move = std::get_if<hir::HirMove>(&hir_.expr(arg).data)) {
+              TypeId source_type = types_.error_type();
+              mir::Place source = lower_place(move->place, &source_type, expr.span);
+              args.push_back(mir::Operand{hir_.expr(arg).type, source});
+              move_sources.emplace_back(std::move(source), source_type);
+              continue;
+            }
+            mir::Operand operand = lower_expr(arg);
+            const hir::HirLocal* parameter = interface_parameter(index);
+            if (prepare_owned_aggregate_argument(parameter, operand, move_sources)) {
+              retain_before_call.push_back(
+                  mir::Operand{operand.type, *std::get_if<mir::Place>(&operand.value)});
+            }
+            args.push_back(std::move(operand));
+          }
+          for (const mir::Operand& value : retain_before_call) {
+            emit(mir::Stmt{expr.span, mir::RetainStmt{value}});
+          }
 
           mir::DynamicCallStmt call;
           call.receiver = receiver;
           call.interface_type = data.interface_type;
           call.slot = data.slot;
           call.args = std::move(args);
+          const auto clear_move_sources = [&]() {
+            for (auto& [source, source_type] : move_sources) {
+              mir::AssignStmt clear;
+              clear.place = std::move(source);
+              clear.rvalue = mir::ZeroRvalue{source_type};
+              emit(mir::Stmt{expr.span, std::move(clear)});
+            }
+          };
           if (types_.is_void(expr.type)) {
             emit(mir::Stmt{expr.span, std::move(call)});
+            clear_move_sources();
             return void_operand(expr.type);
           }
           const MirLocalId destination = new_temp(expr.type);
@@ -240,6 +288,7 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
           call.has_destination = true;
           call.destination = destination;
           emit(mir::Stmt{expr.span, std::move(call)});
+          clear_move_sources();
           return copy_of(destination, expr.type);
         } else if constexpr (std::is_same_v<T, hir::HirConstruct>) {
             return lower_expr_construct(expr, data);
@@ -413,13 +462,46 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
           }
 
           std::vector<mir::Operand> args;
-          for (HirExprId arg : data.args) args.push_back(lower_expr(arg));
+          std::vector<std::pair<mir::Place, TypeId>> move_sources;
+          std::vector<mir::Operand> retain_before_call;
+          for (HirExprId arg : data.args) {
+            if (const auto* move = std::get_if<hir::HirMove>(&hir_.expr(arg).data)) {
+              TypeId source_type = types_.error_type();
+              mir::Place source = lower_place(move->place, &source_type, expr.span);
+              args.push_back(mir::Operand{hir_.expr(arg).type, source});
+              move_sources.emplace_back(std::move(source), source_type);
+              continue;
+            }
+            mir::Operand operand = lower_expr(arg);
+            // Function types carry no parameter modes: every aggregate argument to an
+            // indirectly called function is by value.
+            hir::HirLocal parameter{};
+            parameter.type = hir_.expr(arg).type;
+            parameter.mode = hir::ParamMode::Value;
+            if (prepare_owned_aggregate_argument(&parameter, operand, move_sources)) {
+              retain_before_call.push_back(
+                  mir::Operand{operand.type, *std::get_if<mir::Place>(&operand.value)});
+            }
+            args.push_back(std::move(operand));
+          }
+          for (const mir::Operand& value : retain_before_call) {
+            emit(mir::Stmt{expr.span, mir::RetainStmt{value}});
+          }
+          const auto clear_move_sources = [&]() {
+            for (auto& [source, source_type] : move_sources) {
+              mir::AssignStmt clear;
+              clear.place = std::move(source);
+              clear.rvalue = mir::ZeroRvalue{source_type};
+              emit(mir::Stmt{expr.span, std::move(clear)});
+            }
+          };
 
           mir::IndirectCallStmt call;
           call.callee = mir::Operand{callee_type, mir::Place{callee, {}}};
           call.args = std::move(args);
           if (types_.is_void(expr.type)) {
             emit(mir::Stmt{expr.span, std::move(call)});
+            clear_move_sources();
             if (managed_callee) {
               emit(mir::Stmt{expr.span, mir::ReleaseStmt{mir::Operand{
                                              callee_type, mir::Place{callee, {}}}}});
@@ -431,6 +513,7 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
           call.has_destination = true;
           call.destination = destination;
           emit(mir::Stmt{expr.span, std::move(call)});
+          clear_move_sources();
           if (managed_callee) {
             emit(mir::Stmt{expr.span, mir::ReleaseStmt{mir::Operand{
                                            callee_type, mir::Place{callee, {}}}}});

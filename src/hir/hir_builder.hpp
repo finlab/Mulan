@@ -113,7 +113,9 @@ class HirBuilder {
   void declare_enums();
   void declare_union_names();
   void declare_struct_names();
-  void declare_variants();
+  // Declares variant names up front; bodies complete with the other aggregates once their
+  // payload types are laid out (declare_struct_bodies / complete_variant_body).
+  void declare_variant_names();
   void declare_interfaces();
   void declare_extern_vars();
   void declare_export_vars();
@@ -581,6 +583,21 @@ class HirBuilder {
   };
   void complete_union_body(const PendingUnion& entry);
   void complete_struct_body(const PendingAggregate& entry);
+  struct PendingVariant {
+    const ast::VariantDecl* declaration = nullptr;
+    std::uint32_t unit = 0;
+    TypeId type = {};
+  };
+  void complete_variant_body(const PendingVariant& entry);
+  // Whether every stored type in the declaration is laid out already (no pending aggregate
+  // dependency). Used to order aggregate completion without diagnostics.
+  [[nodiscard]] bool aggregate_layout_ready(const std::vector<const ast::TypeExpr*>& types,
+                                            const std::unordered_set<std::uint32_t>& pending);
+  [[nodiscard]] bool type_expr_layout_ready(const ast::TypeExpr* type,
+                                            const std::unordered_set<std::uint32_t>& pending);
+  [[nodiscard]] bool type_expr_layout_ready(
+      const ast::TypeExpr* type, const std::unordered_set<std::uint32_t>& pending,
+      int depth);
   struct InterfaceSig;
   [[nodiscard]] const std::vector<InterfaceSig>* interface_signatures(TypeId interface_type);
   // Builds one concrete->interface method table from the registered method ids.
@@ -1059,6 +1076,7 @@ class HirBuilder {
   std::vector<std::pair<TypeId, const ast::StructDecl*>> declared_structs_;
   std::vector<PendingAggregate> pending_aggregates_;
   std::vector<PendingUnion> pending_unions_;
+  std::vector<PendingVariant> pending_variants_;
 
   [[nodiscard]] static std::uint64_t method_key(TypeId owner, InternedString name) {
     return (static_cast<std::uint64_t>(owner.value()) << 32) | name.value();

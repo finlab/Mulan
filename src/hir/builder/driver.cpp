@@ -71,7 +71,7 @@ hir::HirUnit HirBuilder::build() {
   declare_union_names();
   declare_struct_names();
   complete_prelude_string_body();
-  declare_variants();
+  declare_variant_names();
   declare_interfaces();
   collect_signature_closure();
   check_type_name_conflicts();

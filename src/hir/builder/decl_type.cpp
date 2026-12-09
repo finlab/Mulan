@@ -83,7 +83,8 @@ bool HirBuilder::storage_type_complete(TypeId type) const {
   switch (types_.kind(type)) {
     case TypeKind::Array: return storage_type_complete(types_.info(type).element);
     case TypeKind::Struct:
-    case TypeKind::Union: return types_.is_complete(type);
+    case TypeKind::Union:
+    case TypeKind::Variant: return types_.is_complete(type);
     default: return true;
   }
 }
@@ -312,71 +313,81 @@ void HirBuilder::complete_union_body(const PendingUnion& entry) {
   }
 }
 
-void HirBuilder::declare_variants() {
+void HirBuilder::declare_variant_names() {
   for (std::size_t unit = 0; unit < programs_.size(); ++unit) {
     current_unit_ = static_cast<std::uint32_t>(unit);
     for (const ast::VariantDecl* declaration : programs_[unit]->variants) {
-    const std::string name(interner_.view(declaration->name));
-    const ast::Visibility visibility = effective_visibility(declaration->visibility);
-    if (!declaration->type_params.empty()) {
-      if (generic_decls_.contains(name) || generic_variant_decls_.contains(name)) {
-        error(declaration->span, DiagId::SemaDuplicateName,
-              "duplicate generic type '" + name + "'");
+      const std::string name(interner_.view(declaration->name));
+      const ast::Visibility visibility = effective_visibility(declaration->visibility);
+      if (!declaration->type_params.empty()) {
+        if (generic_decls_.contains(name) || generic_variant_decls_.contains(name)) {
+          error(declaration->span, DiagId::SemaDuplicateName,
+                "duplicate generic type '" + name + "'");
+          continue;
+        }
+        generic_variant_decls_.emplace(name, GenericVariantDecl{declaration, current_unit_});
         continue;
       }
-      generic_variant_decls_.emplace(name, GenericVariantDecl{declaration, current_unit_});
-      continue;
-    }
-    bool duplicate = false;
-    if (const auto found = type_symbols_.find(declaration->name);
-        found != type_symbols_.end()) {
-      for (const TypeSymbol& symbol : found->second) {
-        if (symbol.unit == current_unit_) duplicate = true;
+      bool duplicate = false;
+      if (const auto found = type_symbols_.find(declaration->name);
+          found != type_symbols_.end()) {
+        for (const TypeSymbol& symbol : found->second) {
+          if (symbol.unit == current_unit_) duplicate = true;
+        }
       }
-    }
-    if (duplicate) {
-      error(declaration->span, DiagId::SemaDuplicateName, "duplicate type '" + name + "'");
-      continue;
-    }
-    std::vector<VariantAlt> alternatives;
-    std::unordered_map<std::string, bool> seen;
-    for (const ast::VariantAltDecl& alt : declaration->alternatives) {
-      const std::string alt_name(interner_.view(alt.name));
-      if (!seen.emplace(alt_name, true).second) {
-        error(alt.span, DiagId::SemaDuplicateName,
-              "duplicate alternative '" + alt_name + "' in '" + name + "'");
+      if (duplicate) {
+        error(declaration->span, DiagId::SemaDuplicateName, "duplicate type '" + name + "'");
         continue;
       }
-      VariantAlt lowered;
-      lowered.name = alt_name;
-      for (const ast::TypeExpr* payload : alt.payload) {
-        TypeId type = payload != nullptr ? lower_type(*payload) : types_.error_type();
-        if (types_.is_void(type)) {
-          error(alt.span, DiagId::SemaVoidValue, "variant payload cannot have type 'void'");
-          type = types_.error_type();
-        }
-        if (!storage_type_complete(type)) {
-          error(alt.span, DiagId::SemaTypeMismatch,
-                "variant payload has incomplete type '" +
-                    std::string(types_.name(types_.unqualified(type))) + "'");
-          type = types_.error_type();
-        }
-        lowered.payload.push_back(type);
+      // Register the variant name now so struct/class fields (and signatures) can name it;
+      // the payload layout completes with the other aggregates in declare_struct_bodies.
+      const TypeId type =
+          types_.declare_variant(type_key(current_unit_, name, visibility), name);
+      type_symbols_[declaration->name].push_back({type, current_unit_, visibility});
+      pending_variants_.push_back({declaration, current_unit_, type});
+    }
+  }
+}
+
+void HirBuilder::complete_variant_body(const PendingVariant& entry) {
+  const ast::VariantDecl* declaration = entry.declaration;
+  current_unit_ = entry.unit;
+  const std::string name(interner_.view(declaration->name));
+  std::vector<VariantAlt> alternatives;
+  std::unordered_map<std::string, bool> seen;
+  for (const ast::VariantAltDecl& alt : declaration->alternatives) {
+    const std::string alt_name(interner_.view(alt.name));
+    if (!seen.emplace(alt_name, true).second) {
+      error(alt.span, DiagId::SemaDuplicateName,
+            "duplicate alternative '" + alt_name + "' in '" + name + "'");
+      continue;
+    }
+    VariantAlt lowered;
+    lowered.name = alt_name;
+    for (const ast::TypeExpr* payload : alt.payload) {
+      TypeId type = payload != nullptr ? lower_type(*payload) : types_.error_type();
+      if (types_.is_void(type)) {
+        error(alt.span, DiagId::SemaVoidValue, "variant payload cannot have type 'void'");
+        type = types_.error_type();
       }
-      alternatives.push_back(std::move(lowered));
+      if (!storage_type_complete(type)) {
+        error(alt.span, DiagId::SemaTypeMismatch,
+              "variant payload has incomplete type '" +
+                  std::string(types_.name(types_.unqualified(type))) + "'");
+        type = types_.error_type();
+      }
+      lowered.payload.push_back(type);
     }
-    if (alternatives.size() < 2) {
-      error(declaration->span, DiagId::SemaTypeMismatch,
-            "a variant needs at least two alternatives");
-    }
-    const TypeId type =
-        types_.variant_type(type_key(current_unit_, name, visibility), name, alternatives);
-    if (!types_.layout_valid(type)) {
-      error(declaration->span, DiagId::SemaTypeMismatch,
-            "variant payload layout exceeds the supported offset or size representation");
-    }
-    type_symbols_[declaration->name].push_back({type, current_unit_, visibility});
-    }
+    alternatives.push_back(std::move(lowered));
+  }
+  if (alternatives.size() < 2) {
+    error(declaration->span, DiagId::SemaTypeMismatch,
+          "a variant needs at least two alternatives");
+  }
+  types_.complete_variant(entry.type, alternatives);
+  if (!types_.layout_valid(entry.type)) {
+    error(declaration->span, DiagId::SemaTypeMismatch,
+          "variant payload layout exceeds the supported offset or size representation");
   }
 }
 
@@ -662,39 +673,153 @@ void HirBuilder::complete_struct_body(const PendingAggregate& entry) {
   declared_structs_.emplace_back(entry.type, declaration);
 }
 
+bool HirBuilder::type_expr_layout_ready(const ast::TypeExpr* type,
+                                        const std::unordered_set<std::uint32_t>& pending) {
+  return type_expr_layout_ready(type, pending, 0);
+}
+
+bool HirBuilder::type_expr_layout_ready(
+    const ast::TypeExpr* type, const std::unordered_set<std::uint32_t>& pending,
+    int depth) {
+  if (type == nullptr || depth > 16) return true;
+  switch (type->kind) {
+    case ast::NodeKind::NamedType: {
+      const auto& named = static_cast<const ast::NamedType&>(*type);
+      const std::string name(interner_.view(named.name));
+      if (const auto resolved = peek_type(name); resolved.has_value()) {
+        if (pending.contains(resolved->value())) return false;
+        return storage_type_complete(*resolved);
+      }
+      // An alias keeps its target expression; a parameterized alias cannot be resolved
+      // without instantiation and is left to completion.
+      if (const auto found = aliases_.find(name); found != aliases_.end()) {
+        for (const AliasSymbol& alias : found->second) {
+          if (alias.declaration == nullptr || alias.declaration->target == nullptr) {
+            continue;
+          }
+          if (!alias.declaration->type_params.empty()) continue;
+          if (!can_see(alias.unit, alias.visibility)) continue;
+          return type_expr_layout_ready(alias.declaration->target, pending, depth + 1);
+        }
+      }
+      return true;
+    }
+    case ast::NodeKind::PointerType: return true;
+    case ast::NodeKind::ArrayType:
+      return type_expr_layout_ready(
+          static_cast<const ast::ArrayType&>(*type).element, pending, depth + 1);
+    case ast::NodeKind::GenericType: {
+      for (const ast::TypeExpr* argument :
+           static_cast<const ast::GenericType&>(*type).args) {
+        if (!type_expr_layout_ready(argument, pending, depth + 1)) return false;
+      }
+      return true;
+    }
+    default: return true;
+  }
+}
+
+bool HirBuilder::aggregate_layout_ready(
+    const std::vector<const ast::TypeExpr*>& types,
+    const std::unordered_set<std::uint32_t>& pending) {
+  for (const ast::TypeExpr* type : types) {
+    if (!type_expr_layout_ready(type, pending)) return false;
+  }
+  return true;
+}
+
 void HirBuilder::declare_struct_bodies() {
-  // Structs, classes, and unions are completed in source order so a field can name an
-  // aggregate declared earlier in the same unit, regardless of the declaration kind.
+  // Aggregates are completed in dependency order (source order within a unit breaks ties):
+  // a variant may name a struct declared later in the same unit, and a struct may name a
+  // variant. Each pass completes every declaration whose stored types are laid out already;
+  // a remaining cycle falls through to normal completion so its diagnostic names the
+  // incomplete dependency.
   struct Work {
     std::uint32_t unit = 0;
     std::uint32_t begin = 0;
-    bool is_union = false;
+    int kind = 0;  // 0 struct/class, 1 union, 2 variant
     std::size_t index = 0;
   };
   std::vector<Work> work;
-  work.reserve(pending_aggregates_.size() + pending_unions_.size());
+  work.reserve(pending_aggregates_.size() + pending_unions_.size() +
+               pending_variants_.size());
   for (std::size_t i = 0; i < pending_aggregates_.size(); ++i) {
     if (pending_aggregates_[i].declaration == nullptr) continue;
     work.push_back({pending_aggregates_[i].unit,
-                    pending_aggregates_[i].declaration->span.begin, false, i});
+                    pending_aggregates_[i].declaration->span.begin, 0, i});
   }
   for (std::size_t i = 0; i < pending_unions_.size(); ++i) {
     work.push_back({pending_unions_[i].unit,
-                    pending_unions_[i].declaration->span.begin, true, i});
+                    pending_unions_[i].declaration->span.begin, 1, i});
+  }
+  for (std::size_t i = 0; i < pending_variants_.size(); ++i) {
+    if (pending_variants_[i].declaration == nullptr) continue;
+    work.push_back({pending_variants_[i].unit,
+                    pending_variants_[i].declaration->span.begin, 2, i});
   }
   std::sort(work.begin(), work.end(), [](const Work& lhs, const Work& rhs) {
     if (lhs.unit != rhs.unit) return lhs.unit < rhs.unit;
-    return lhs.begin < rhs.begin;
+    if (lhs.begin != rhs.begin) return lhs.begin < rhs.begin;
+    return lhs.kind < rhs.kind;
   });
-  for (const Work& item : work) {
-    if (item.is_union) {
-      complete_union_body(pending_unions_[item.index]);
-    } else if (pending_aggregates_[item.index].declaration != nullptr) {
-      complete_struct_body(pending_aggregates_[item.index]);
+  const auto stored_types = [&](const Work& item) {
+    std::vector<const ast::TypeExpr*> types;
+    if (item.kind == 0) {
+      for (const ast::FieldDecl& field :
+           pending_aggregates_[item.index].declaration->fields) {
+        types.push_back(field.type);
+      }
+    } else if (item.kind == 1) {
+      for (const ast::FieldDecl& field :
+           pending_unions_[item.index].declaration->fields) {
+        types.push_back(field.type);
+      }
+    } else {
+      for (const ast::VariantAltDecl& alt :
+           pending_variants_[item.index].declaration->alternatives) {
+        for (const ast::TypeExpr* payload : alt.payload) types.push_back(payload);
+      }
     }
+    return types;
+  };
+  const auto type_of = [&](const Work& item) {
+    if (item.kind == 0) return pending_aggregates_[item.index].type;
+    if (item.kind == 1) return pending_unions_[item.index].type;
+    return pending_variants_[item.index].type;
+  };
+  std::unordered_set<std::uint32_t> incomplete;
+  for (const Work& item : work) incomplete.insert(type_of(item).value());
+  std::vector<bool> done(work.size(), false);
+  const auto complete = [&](const Work& item) {
+    if (item.kind == 0) {
+      complete_struct_body(pending_aggregates_[item.index]);
+    } else if (item.kind == 1) {
+      complete_union_body(pending_unions_[item.index]);
+    } else {
+      complete_variant_body(pending_variants_[item.index]);
+    }
+  };
+  bool progress = true;
+  while (progress) {
+    progress = false;
+    for (std::size_t i = 0; i < work.size(); ++i) {
+      if (done[i]) continue;
+      const Work& item = work[i];
+      current_unit_ = item.unit;
+      if (!aggregate_layout_ready(stored_types(item), incomplete)) continue;
+      complete(item);
+      incomplete.erase(type_of(item).value());
+      done[i] = true;
+      progress = true;
+    }
+  }
+  for (std::size_t i = 0; i < work.size(); ++i) {
+    if (done[i]) continue;
+    complete(work[i]);
   }
   pending_aggregates_.clear();
   pending_unions_.clear();
+  pending_variants_.clear();
 }
 
 void HirBuilder::complete_prelude_string_body() {

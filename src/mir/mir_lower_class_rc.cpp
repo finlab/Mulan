@@ -84,8 +84,19 @@ void MirLowering::insert_class_rc(mir::MirUnit& unit) {
              types_.is_dynamic_array(type) || types_.is_delegate(type) ||
              types_.is_weak(type);
     };
+    // A by-value aggregate with managed leaves owns the reference the call site handed
+    // over (the caller retains an lvalue or transfers a temporary); it is released on
+    // every exit. Manual-lifecycle aggregates keep their destructor as the release path.
+    const auto by_value_aggregate_param = [&](const mir::MirLocal& local) {
+      if (!local.is_param || local.is_receiver || local.is_ref) return false;
+      if (!types_.is_struct(local.type) && !types_.is_union(local.type) &&
+          !types_.is_variant(local.type)) {
+        return false;
+      }
+      return managed_value(local.type) && !contains_user_destructor(local.type);
+    };
     const auto owned_param = [&](const mir::MirLocal& local) {
-      return by_value_handle_param(local);
+      return by_value_handle_param(local) || by_value_aggregate_param(local);
     };
     // Zero-initialize managed locals so releases are safe on every path.
     const auto managed_storage = [&](TypeId type) -> bool { return managed_value(type); };
@@ -127,11 +138,17 @@ void MirLowering::insert_class_rc(mir::MirUnit& unit) {
               assign->place.local.valid() &&
               assign->place.local.value() < function.locals.size() &&
               function.locals[assign->place.local.value()].is_transferred;
-          if (managed_value(destination) && !zero_initialization) {
+          // A whole-array assignment stores element-wise into a slot that is not itself a
+          // managed value; the array's scope drop owns the leaves once, so releasing the
+          // destination here would destroy elements that were never constructed.
+          const bool release_destination =
+              managed_value(destination) ||
+              (release_needed(destination) && types_.kind(destination) != TypeKind::Array);
+          if ((release_destination) && !zero_initialization) {
             if (const auto* operand = std::get_if<mir::Operand>(&assign->rvalue)) {
               const bool null_source =
                   std::holds_alternative<mir::NullConstant>(operand->value);
-              if (!assign->moves && !null_source) {
+              if (managed_value(destination) && !assign->moves && !null_source) {
                 if (types_.is_weak(destination)) {
                   rewritten.push_back(make_stmt(
                       stmt.span,

@@ -63,6 +63,12 @@ class MirLowering {
   // Whole values that transitively own managed handles (including variant payloads and
   // struct fields); struct-with-user-destructor is excluded because its destructor owns them.
   [[nodiscard]] bool managed_value(TypeId type) const;
+  // Prepares one argument for a by-value aggregate parameter the callee owns: a borrowed
+  // lvalue reports `true` (the call site retains it right before the call), a temporary is
+  // marked transferred and zeroed after the call via `move_sources`.
+  [[nodiscard]] bool prepare_owned_aggregate_argument(
+      const hir::HirLocal* parameter, mir::Operand& operand,
+      std::vector<std::pair<mir::Place, TypeId>>& move_sources);
   void lower_stmt(const hir::HirStmt& statement);
   // Marks locals that hold a borrowed reference: ref-returning call results and copies /
   // casts of them. Dereferencing such a local is safe (the reference is valid by contract).
