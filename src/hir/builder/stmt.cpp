@@ -178,7 +178,8 @@ HirStmtId HirBuilder::build_local_declaration(TypeId type, bool is_const,
           "a static array cannot be copied; initialize it with an initializer list, "
           "copy with 'std.mem.copy', or assign elements");
   }
-  if (types_.is_struct(type) && from_lvalue && !move_exprs_.contains(init.value())) {
+  if ((types_.is_struct(type) || types_.is_variant(type) || types_.is_union(type)) &&
+      from_lvalue && !move_exprs_.contains(init.value())) {
     std::unordered_set<std::uint32_t> copy_seen;
     if (!type_copyable(type, copy_seen)) {
       error(span, DiagId::SemaUnsupported, "cannot copy a value of a move-only type");

@@ -222,7 +222,8 @@ HirStmtId HirBuilder::build_assignment(const ast::AssignStmt& assign) {
       error(assign.span, DiagId::SemaUnsupported, "cannot move a value into itself");
       return {};
     }
-    if (types_.is_struct(target_type) &&
+    if ((types_.is_struct(target_type) || types_.is_variant(target_type) ||
+         types_.is_union(target_type)) &&
         std::holds_alternative<hir::HirPlaceRead>(unit_.expr(value).data) &&
         !move_exprs_.contains(value.value())) {
       std::unordered_set<std::uint32_t> copy_seen;
@@ -296,6 +297,13 @@ HirStmtId HirBuilder::build_assignment(const ast::AssignStmt& assign) {
         const hir::HirPlace moved_place = read->place;
         unit_.expr(value).data = hir::HirMove{moved_place};
       }
+    }
+    if (types_.is_struct(target_type) && member_hooks_needed(target_type, moving, true) &&
+        !hook_for(target_type, moving, true).has_value()) {
+      error(assign.span, DiagId::SemaUnsupported,
+            std::string("cannot ") + (moving ? "move-assign" : "copy-assign") +
+                " a value whose member type declares no matching assignment");
+      return {};
     }
     return unit_.add_stmt(assign.span, hir::HirAssign{*place, value});
   }

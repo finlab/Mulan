@@ -45,7 +45,8 @@ HirExprId HirBuilder::build_argument(const ast::Expr& argument,
       return make_error(span);
     }
     HirExprId value = build_expr(argument, parameter.type);
-    if (types_.is_struct(parameter.type) &&
+    if ((types_.is_struct(parameter.type) || types_.is_variant(parameter.type) ||
+         types_.is_union(parameter.type)) &&
         std::holds_alternative<hir::HirPlaceRead>(unit_.expr(value).data) &&
         !move_exprs_.contains(value.value())) {
       std::unordered_set<std::uint32_t> copy_seen;

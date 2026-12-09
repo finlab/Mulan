@@ -6062,3 +6062,42 @@ Aggregate value semantics: by-value parameter ownership and variant payload dest
 - The codegen delta only adds releases for variant alternatives that own user destructors
   and retain/release pairs for by-value managed aggregate parameters; programs without
   those constructs generate identical code.
+
+#### build 781 — 2026-12-10
+
+Derived lifecycle operations for no-hook structs (07 S07.4.R07, decision A).
+
+- A no-hook struct whose member tree declares lifecycle hooks now gets synthesized
+  copy/move constructors and copy/move assignment operators that call the member hooks;
+  nested no-hook structs recurse. The synthesized operations stay out of the declared-hook
+  maps, so the type remains a derived-lifecycle type (no manual-lifecycle validation) while
+  MIR sees them as ordinary hooks.
+- The synthesized copy/move constructors are constructors: a member hook that throws
+  unwinds through the normal constructor cleanup, which drops only the members whose copy
+  completed.
+- Aggregate literals copy a hook-bearing member from a borrowed place through its hook;
+  a temporary keeps the storage-transfer path. Static-array literals follow the same rule.
+- Copyability/movability derive from members again (the old "field tree owns a destructor
+  makes the aggregate non-copyable" rule is gone). Hook-bearing variant/union members and
+  hook-bearing arrays are not derived yet: whole-value copies, by-value arguments, and
+  by-value bindings of such types are rejected instead of byte-copied.
+- By-value arguments and assignments of variant/union types now check copyability, like
+  structs.
+- Tests: `derived_member_copy`; negative `derived_copy_array_member`,
+  `derived_copy_variant_payload`; the former must-fail `copy_dtor_field_aggregate` is now a
+  supported case.
+
+## Performance / size evidence
+
+- Baseline: build 780 (saved binary), same toolchain, `--release`, x86_64-w64-mingw32.
+- Workloads: `tests/regression/cases/sum_basic.mu` and a hello-world unit.
+- Correctness control: full CTest 323/323, regression 778/778.
+
+| Metric | Before | After | Delta | Evidence |
+|---|---|---|---|---|
+| Linked size, sum_basic | 126371 B | 126371 B | 0 | L1 (paired builds) |
+| Linked size, hello | 124158 B | 124158 B | 0 | L1 (paired builds) |
+
+- Synthesis only runs for aggregates whose members declare hooks, so programs without such
+  types generate identical code. The synthesized members are invoked only in copy/move
+  positions that previously did not compile or were byte copies.

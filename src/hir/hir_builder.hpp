@@ -790,10 +790,30 @@ class HirBuilder {
   std::unordered_map<std::uint32_t, FuncId> move_ctor_ids_;
   std::unordered_map<std::uint32_t, FuncId> copy_assign_ids_;
   std::unordered_map<std::uint32_t, FuncId> move_assign_ids_;
+  // Derived lifecycle operations (07 S07.4.R07, decision A): a no-hook struct whose member
+  // tree declares hooks gets a synthesized copy/move/assign that calls them. These stay out
+  // of the declared maps so the type remains a derived (not manual) lifecycle type.
+  std::unordered_map<std::uint32_t, FuncId> derived_copy_ctor_ids_;
+  std::unordered_map<std::uint32_t, FuncId> derived_move_ctor_ids_;
+  std::unordered_map<std::uint32_t, FuncId> derived_copy_assign_ids_;
+  std::unordered_map<std::uint32_t, FuncId> derived_move_assign_ids_;
+  std::unordered_set<std::uint32_t> synthesizing_derived_hooks_;
   // HIR ids of `move x` expressions; a consuming read selects the move hooks.
   std::unordered_set<std::uint32_t> move_exprs_;
   [[nodiscard]] hir::ParamMode param_mode(ast::ParamMode mode) const;
-  [[nodiscard]] std::optional<FuncId> hook_for(TypeId type, bool is_move, bool assignment) const;
+  // A hook declared by the type itself; never synthesizes.
+  [[nodiscard]] std::optional<FuncId> declared_hook_for(TypeId type, bool is_move,
+                                                        bool assignment) const;
+  [[nodiscard]] bool type_has_declared_hooks(TypeId type) const;
+  // Whether a byte-level copy/move/assign of `type` would skip a member hook somewhere in
+  // its tree (S07.4.R07). Scans fields, union members, variant payloads, and array elements.
+  [[nodiscard]] bool member_hooks_needed(TypeId type, bool is_move, bool assignment) const;
+  // Whether the derived operation can be synthesized: plain nested structs are supported;
+  // hook-bearing union/variant/array members need their own derived operations first.
+  [[nodiscard]] bool derived_hook_supported(TypeId type, bool is_move,
+                                            bool assignment) const;
+  [[nodiscard]] FuncId synthesize_derived_hook(TypeId type, bool is_move, bool assignment);
+  [[nodiscard]] std::optional<FuncId> hook_for(TypeId type, bool is_move, bool assignment);
   [[nodiscard]] std::vector<FuncId> matching_operators(TypeId owner, InternedString symbol,
                                                        TypeId operand,
                                                        bool has_operand) const;

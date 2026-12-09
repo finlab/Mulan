@@ -50,11 +50,13 @@ bool HirBuilder::type_copyable(TypeId type,
       for (const StructField& field : types_.info(type).fields) {
         if (!field_copyable(field.type, seen)) return false;
       }
-      // A no-hook struct whose field tree owns a user destructor is not copyable by
-      // derivation: a byte copy would double-own the resource (S07.4.R01.1 "没有用户
-      // 析构/独占资源"). Such an aggregate must declare its own copy hook or be nocopy.
-      std::unordered_set<std::uint32_t> dtor_seen;
-      if (type_has_user_destructor(type, dtor_seen)) return false;
+      // A member that declares hooks still copies through the derived operation
+      // (S07.4.R07.2); a member shape the derived operation cannot handle yet makes the
+      // whole aggregate non-copyable here instead of byte-copying it.
+      if (member_hooks_needed(type, false, false) &&
+          !derived_hook_supported(type, false, false)) {
+        return false;
+      }
       return true;
     }
     case TypeKind::Union:
@@ -72,6 +74,9 @@ bool HirBuilder::type_copyable(TypeId type,
           if (!field_copyable(payload, seen)) return false;
         }
       }
+      // Variant payload hooks are not derived yet; a byte copy would double-own a manual
+      // payload's resource.
+      if (member_hooks_needed(type, false, false)) return false;
       return true;
     case TypeKind::Array: return false;  // C semantics: a static array is never copyable
     default: return true;
@@ -133,6 +138,12 @@ bool HirBuilder::type_movable(TypeId type,
       }
       for (const StructField& field : types_.info(type).fields) {
         if (!type_movable(field.type, seen)) return false;
+      }
+      // Moving through a derived operation calls member move hooks (S07.4.R07.3); reject a
+      // member shape the derived operation cannot handle instead of bit-transferring it.
+      if (member_hooks_needed(type, true, false) &&
+          !derived_hook_supported(type, true, false)) {
+        return false;
       }
       return true;
     }
@@ -454,12 +465,7 @@ bool HirBuilder::c_abi_compatible(TypeId type) const {
       // C ABI structs are POD: no managed fields, no manual lifecycle hooks
       // (S17.2.R01.1); constructors/methods do not change the layout.
       if (unit_.destructors.contains(type.value())) return false;
-      if (hook_for(type, false, false).has_value() ||
-          hook_for(type, true, false).has_value() ||
-          hook_for(type, false, true).has_value() ||
-          hook_for(type, true, true).has_value()) {
-        return false;
-      }
+      if (type_has_declared_hooks(type)) return false;
       for (const StructField& field : types_.info(type).fields) {
         if (!c_abi_compatible(field.type)) return false;
       }

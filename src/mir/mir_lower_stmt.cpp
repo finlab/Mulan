@@ -371,9 +371,15 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
                   MirLocalId{data.local.value()},
                   {mir::Projection{mir::Projection::Kind::Field, MirLocalId{},
                                    static_cast<std::uint32_t>(i)}}};
+              const bool moving =
+                  std::holds_alternative<hir::HirMove>(hir_.expr(literal->fields[i]).data);
+              mir::Operand value = lower_expr(literal->fields[i]);
+              if (emit_hook_construct(place, value, value.type, moving, statement.span)) {
+                continue;
+              }
               mir::AssignStmt store;
               store.place = std::move(place);
-              store.rvalue = lower_expr(literal->fields[i]);
+              store.rvalue = std::move(value);
               emit(mir::Stmt{statement.span, std::move(store)});
             }
             return;
@@ -390,9 +396,15 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
 
               mir::Place place{MirLocalId{data.local.value()},
                                {mir::Projection{mir::Projection::Kind::Index, index}}};
+              const bool moving =
+                  std::holds_alternative<hir::HirMove>(hir_.expr(literal->elements[i]).data);
+              mir::Operand value = lower_expr(literal->elements[i]);
+              if (emit_hook_construct(place, value, value.type, moving, statement.span)) {
+                continue;
+              }
               mir::AssignStmt store;
               store.place = std::move(place);
-              store.rvalue = lower_expr(literal->elements[i]);
+              store.rvalue = std::move(value);
               emit(mir::Stmt{statement.span, std::move(store)});
             }
             return;

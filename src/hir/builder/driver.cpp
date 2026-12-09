@@ -99,6 +99,11 @@ hir::HirUnit HirBuilder::build() {
   publish(move_ctor_ids_, unit_.move_constructors);
   publish(copy_assign_ids_, unit_.copy_assignments);
   publish(move_assign_ids_, unit_.move_assignments);
+  // Derived operations are ordinary hooks to MIR (ternary copies, hook recognition).
+  publish(derived_copy_ctor_ids_, unit_.copy_constructors);
+  publish(derived_move_ctor_ids_, unit_.move_constructors);
+  publish(derived_copy_assign_ids_, unit_.copy_assignments);
+  publish(derived_move_assign_ids_, unit_.move_assignments);
   for (const auto& [key, functions] : operator_ids_) {
     unit_.operators.emplace(key, functions);
   }

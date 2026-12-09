@@ -33,12 +33,30 @@ namespace muc {
 
 using namespace hir_detail;
 
-std::optional<FuncId> HirBuilder::hook_for(TypeId type, bool is_move, bool assignment) const {
+std::optional<FuncId> HirBuilder::declared_hook_for(TypeId type, bool is_move,
+                                                   bool assignment) const {
   const auto& hooks = assignment ? (is_move ? move_assign_ids_ : copy_assign_ids_)
                                  : (is_move ? move_ctor_ids_ : copy_ctor_ids_);
   const auto found = hooks.find(type.value());
   if (found == hooks.end()) return std::nullopt;
   return found->second;
+}
+
+bool HirBuilder::type_has_declared_hooks(TypeId type) const {
+  return dtor_ids_.contains(type.value()) || copy_ctor_ids_.contains(type.value()) ||
+         move_ctor_ids_.contains(type.value()) ||
+         copy_assign_ids_.contains(type.value()) ||
+         move_assign_ids_.contains(type.value());
+}
+
+std::optional<FuncId> HirBuilder::hook_for(TypeId type, bool is_move, bool assignment) {
+  if (const auto declared = declared_hook_for(type, is_move, assignment)) {
+    return declared;
+  }
+  if (!derived_hook_supported(type, is_move, assignment)) return std::nullopt;
+  const FuncId id = synthesize_derived_hook(type, is_move, assignment);
+  if (!id.valid()) return std::nullopt;
+  return id;
 }
 
 std::vector<FuncId> HirBuilder::matching_operators(TypeId owner, InternedString symbol,

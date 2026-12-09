@@ -51,9 +51,15 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
             mir::Place place{destination,
                              {mir::Projection{mir::Projection::Kind::Field, MirLocalId{},
                                               static_cast<std::uint32_t>(i)}}};
+            const bool moving =
+                std::holds_alternative<hir::HirMove>(hir_.expr(data.fields[i]).data);
+            mir::Operand value = lower_expr(data.fields[i]);
+            if (emit_hook_construct(place, value, value.type, moving, expr.span)) {
+              continue;
+            }
             mir::AssignStmt store;
             store.place = std::move(place);
-            store.rvalue = lower_expr(data.fields[i]);
+            store.rvalue = std::move(value);
             emit(mir::Stmt{expr.span, std::move(store)});
           }
           return copy_of(destination, expr.type);
@@ -130,10 +136,17 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
             store_index.place = mir::Place{index, {}};
             store_index.rvalue = mir::Operand{types_.isize_type(), mir::IntConstant{i}};
             emit(mir::Stmt{expr.span, std::move(store_index)});
+            mir::Place element{destination,
+                               {mir::Projection{mir::Projection::Kind::Index, index}}};
+            const bool moving =
+                std::holds_alternative<hir::HirMove>(hir_.expr(data.elements[i]).data);
+            mir::Operand value = lower_expr(data.elements[i]);
+            if (emit_hook_construct(element, value, value.type, moving, expr.span)) {
+              continue;
+            }
             mir::AssignStmt store;
-            store.place = mir::Place{destination,
-                                     {mir::Projection{mir::Projection::Kind::Index, index}}};
-            store.rvalue = lower_expr(data.elements[i]);
+            store.place = std::move(element);
+            store.rvalue = std::move(value);
             emit(mir::Stmt{expr.span, std::move(store)});
           }
           return copy_of(destination, expr.type);

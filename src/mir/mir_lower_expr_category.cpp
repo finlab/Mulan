@@ -55,6 +55,44 @@ bool MirLowering::prepare_owned_aggregate_argument(
   return false;
 }
 
+bool MirLowering::emit_hook_construct(const mir::Place& destination,
+                                      const mir::Operand& source, TypeId type,
+                                      bool is_move, Span span) {
+  if (!types_.is_struct(type)) return false;
+  const auto& hooks = is_move ? hir_.move_constructors : hir_.copy_constructors;
+  const auto hook = hooks.find(type.value());
+  if (hook == hooks.end()) return false;
+  const auto* place = std::get_if<mir::Place>(&source.value);
+  if (place == nullptr) return false;
+  // A temporary transfers its storage; only a borrowed place needs the copy/move hook.
+  if (place->local.valid() && place->local.value() < function_->locals.size() &&
+      function_->locals[place->local.value()].is_temp) {
+    return false;
+  }
+  mir::AssignStmt zero;
+  zero.place = destination;
+  zero.rvalue = mir::ZeroRvalue{type};
+  emit(mir::Stmt{span, std::move(zero)});
+  const TypeId pointer_type = types_.pointer_to(type);
+  const MirLocalId self = new_temp(pointer_type);
+  mir::AssignStmt self_address;
+  self_address.place = mir::Place{self, {}};
+  self_address.rvalue = mir::AddressRvalue{destination};
+  emit(mir::Stmt{span, std::move(self_address)});
+  const MirLocalId source_pointer = new_temp(pointer_type);
+  mir::AssignStmt source_address;
+  source_address.place = mir::Place{source_pointer, {}};
+  source_address.rvalue = mir::AddressRvalue{*place};
+  emit(mir::Stmt{span, std::move(source_address)});
+  mir::CallStmt call;
+  call.callee = hook->second;
+  call.args.push_back(mir::Operand{pointer_type, mir::Place{self, {}}});
+  call.args.push_back(mir::Operand{pointer_type, mir::Place{source_pointer, {}}});
+  emit(mir::Stmt{span, std::move(call)});
+  emit_exception_check();
+  return true;
+}
+
 mir::Operand MirLowering::lower_expr_construct(const hir::HirExpr& expr,
                                               const hir::HirConstruct& data) {
   if (types_.is_class(expr.type)) {
