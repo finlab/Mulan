@@ -5586,3 +5586,32 @@ Record unsafe-operation kinds and safety notes in MIR.
 - Unit test `mir.classifies_unsafe_operations` covers pointer read/write/call/return
   classification and the safety note. Unit tests 577/577, CTest 323/323, regression
   731/731.
+
+#### build 762 — 2026-12-09
+
+Transfer whole-local managed values out of returning functions.
+
+- `return local;` for a managed value (String, class handle, dynamic array, delegate,
+  weak, managed variant) stores the value into the return slot as a transfer and zeroes
+  the local on that path instead of copying (retain) and then dropping the local. A
+  by-value managed struct parameter keeps the copy path because it is borrowed from the
+  caller.
+
+## Performance / size evidence
+
+- Baseline: build 761 / host Windows x86_64 / `--release` / MSYS2 mingw64 g++ + LLVM 23.
+- Workload: `bench/return_elision.mu` (30,000,000 iterations, checksum 165000000 in
+  both builds).
+- Correctness control: full CTest 323/323, regression 731/731 (both builds).
+
+| Metric | Before | After | Delta | Evidence |
+|---|---|---|---|---|
+| Linked size (release, workload) | 125,961 B | 125,961 B | 0 | L1 paired builds |
+| Linked size (release, hello world) | 123,985 B | 123,985 B | 0 | L1 |
+| Workload time (median, 15 interleaved runs) | 98.1 ms | 25.5 ms | −74% | L1 native; before/after ranges disjoint (92.8–108.3 vs 24.3–29.4 ms); batch drift ~±20% |
+| Compile time / peak RSS | hello 125 ms, bench 160 ms | unchanged in kind (one predicate added to return lowering; no new pass) | ≈0 | L1, not separately paired |
+
+- What shortened: the two return-copy retain/release pairs per iteration (`substr` and
+  the workload function); release IR `muc_rt_retain`/`muc_rt_release` references drop
+  from 36 to 18.
+- Tradeoff / no-gain note: none; the local is zeroed only on the returning path.

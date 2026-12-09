@@ -234,13 +234,26 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
                     local_name.valid() &&
                     interner_.view(local_name).rfind("$", 0) == 0;
               }
+              bool whole_local_value = false;
+              if (const auto* read =
+                      std::get_if<hir::HirPlaceRead>(&hir_.expr(data.value).data);
+                  read != nullptr && read->place.projections.empty() &&
+                  read->place.local.valid()) {
+                whole_local_value = true;
+              }
               if (!transfer_temp) {
                 if (const auto* place = std::get_if<mir::Place>(&value.value);
                     place != nullptr && place->projections.empty() &&
                     place->local.valid() &&
                     place->local.value() < function_->locals.size() &&
                     (function_->locals[place->local.value()].is_temp ||
-                     function_->locals[place->local.value()].block_scoped) &&
+                     function_->locals[place->local.value()].block_scoped ||
+                     // A whole local the callee owns is dead after this return: transfer
+                     // the value instead of copying and then dropping the shell. A
+                     // by-value managed struct parameter is borrowed from the caller and
+                     // keeps the copy path.
+                     (whole_local_value && !function_->locals[place->local.value()].is_param &&
+                      managed_value(value.type))) &&
                     (types_.is_variant(value.type) ||
                      managed_value(value.type) ||
                      (types_.is_struct(value.type) &&
