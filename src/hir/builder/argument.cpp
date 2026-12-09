@@ -94,7 +94,7 @@ HirExprId HirBuilder::build_argument(const ast::Expr& argument,
   check_moved_place(*place, span);
   if (parameter.mode == hir::ParamMode::Ref ||
       parameter.mode == hir::ParamMode::MoveRef) {
-    check_para_place_use(*place, span, "pass by mutable ref");
+    check_para_place_use(*place, span, "borrow");
   }
   if ((parameter.mode == hir::ParamMode::Ref ||
        parameter.mode == hir::ParamMode::MoveRef) &&
