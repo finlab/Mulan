@@ -203,6 +203,37 @@ void MirLowering::fill_ctor_cleanup(const hir::HirFunction& function) {
   current_block_ = ctor_cleanup_;
   const auto& info = types_.info(owner);
   const MirLocalId self{function.params.front().value()};
+  const Span drop_span =
+      function.body.valid() ? hir_.stmt(function.body).span : Span{};
+  if (types_.is_variant(owner)) {
+    // Only the slots whose copy completed are released; the rest may be zeroed or
+    // partially constructed (S07.2.R04.3).
+    for (std::size_t alt = info.alternatives.size(); alt-- > 0;) {
+      const VariantAlt& alternative = info.alternatives[alt];
+      for (std::size_t slot = alternative.payload.size(); slot-- > 0;) {
+        const auto found = field_flags_.find(hir::payload_mark(
+            static_cast<std::uint32_t>(alt), static_cast<std::uint32_t>(slot)));
+        if (found == field_flags_.end()) continue;
+        mir::Place payload_place{
+            self,
+            {mir::Projection{mir::Projection::Kind::Deref, MirLocalId{}, 0},
+             mir::Projection{mir::Projection::Kind::VariantPayload, MirLocalId{},
+                             static_cast<std::uint32_t>(alt),
+                             static_cast<std::uint32_t>(slot)}}};
+        const BlockId drop_block = new_block();
+        const BlockId cont_block = new_block();
+        set_terminator(mir::BranchTerminator{
+            mir::Operand{types_.bool_type(), mir::Place{found->second, {}}}, drop_block,
+            cont_block});
+        current_block_ = drop_block;
+        emit_raw_drop(payload_place, alternative.payload[slot], drop_span);
+        set_terminator(mir::GotoTerminator{cont_block});
+        current_block_ = cont_block;
+      }
+    }
+    set_terminator(mir::GotoTerminator{function_unwind_});
+    return;
+  }
   for (std::size_t i = info.fields.size(); i-- > 0;) {
     const TypeId field_type = info.fields[i].type;
     mir::Place field_place{
@@ -246,7 +277,10 @@ void MirLowering::emit_scope_drops(std::size_t stop_depth, Span span,
       if (function_->locals[it->value()].is_transferred) continue;
       if (include_top_level || it->value() >= top_level_locals_.size() ||
           !top_level_locals_[it->value()]) {
-        if (pending_init_locals_.contains(it->value())) continue;
+        if (pending_init_locals_.contains(it->value()) ||
+            group_pending_locals_.contains(it->value())) {
+          continue;
+        }
         // Values whose leaves own destructors must not be destroyed before their declaration
         // ran: unlike a handle they are not zero-initialized at entry, and destroying zeroed
         // elements would run destructors on unconstructed objects.

@@ -6170,3 +6170,39 @@ Derived variant assignment.
 
 - Variant assignment lowering only changes functions that assign hook-bearing variants;
   other programs generate identical code.
+
+#### build 784 — 2026-12-10
+
+Derived operation follow-ups: temporary scrutinees, unwind cleanup, array members.
+
+- `match`/`is` on a temporary hook-bearing variant now transfers the temporary into the
+  scrutinee declaration instead of rejecting it; `match move`/`is` on a moved hook-bearing
+  variant still requires storing it in a local. A user declaration lowered through a
+  statement group stays pending until the group's final statement completes, so a throwing
+  hook does not release the zero shell.
+- A variant constructor that throws while copying a payload slot unwinds through the
+  constructor cleanup: per-slot "constructed" flags drop exactly the slots whose copy
+  completed (S07.2.R04.3 applies to variant payloads).
+- Hook-bearing static arrays as struct/variant members get derived element-wise
+  copy/move/assignment hooks; hook-bearing arrays are no longer rejected. Multi-element
+  unwind cleanup for an array member hook that throws is not implemented.
+- A zero initializer writes storage directly instead of materializing a zero temporary and
+  assigning it (which released the zeroed destination shell).
+- Fix a dangling `TypeInfo` reference in synthesis: interning pointer types while iterating
+  could reallocate the type table.
+- Tests: `variant_temp_match`, `variant_multi_unwind`, `derived_array_member`; the former
+  negative `derived_copy_array_member` is now a supported case.
+
+## Performance / size evidence
+
+- Baseline: build 783 (saved binary), same toolchain, `--release`, x86_64-w64-mingw32.
+- Workloads: `tests/regression/cases/sum_basic.mu` and a hello-world unit.
+- Correctness control: full CTest 323/323, regression 781/781.
+
+| Metric | Before | After | Delta | Evidence |
+|---|---|---|---|---|
+| Linked size, sum_basic | 126371 B | 126371 B | 0 | L1 (paired builds) |
+| Linked size, hello | 124158 B | 124158 B | 0 | L1 (paired builds) |
+
+- The changes only affect functions that run derived variant/array operations or that throw
+  from a variant constructor; other programs generate identical code.

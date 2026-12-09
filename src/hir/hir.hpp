@@ -25,6 +25,13 @@ namespace muc::hir {
 // A member-init delegation statement constructs every field of the object, so the
 // delegating constructor's unwind cleanup treats all fields as constructed once it returns.
 inline constexpr std::uint32_t kAllFieldsConstructed = 0xFFFFFFFFu;
+// A variant constructor marks the payload slot it just copied; the high bit separates the
+// encoded (alternative, slot) key from a struct field index in `constructed_field_marks`.
+inline constexpr std::uint32_t kPayloadMark = 0x80000000u;
+[[nodiscard]] constexpr std::uint32_t payload_mark(std::uint32_t alternative,
+                                                   std::uint32_t slot) {
+  return kPayloadMark | (alternative << 16) | (slot & 0xFFFFu);
+}
 
 struct HirError {};
 

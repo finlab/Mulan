@@ -176,12 +176,28 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
             if (!scoped.valid() || scoped.value() >= function_->locals.size()) continue;
             function_->locals[scoped.value()].block_scoped = true;
           }
+          // A user declaration in a group (for example `T x = y;` lowered through a hook)
+          // is not initialized until the group's final statement completes; an exception
+          // before that must not release its zero shell.
+          std::vector<std::uint32_t> grouped;
+          for (HirStmtId child : data.stmts) {
+            const auto* decl = std::get_if<hir::HirLocalDecl>(&hir_.stmt(child).data);
+            if (decl == nullptr || !decl->local.valid() ||
+                decl->local.value() >= function_->locals.size()) {
+              continue;
+            }
+            const InternedString name = function_->locals[decl->local.value()].name;
+            if (!name.valid() || interner_.view(name).rfind("$", 0) == 0) continue;
+            grouped.push_back(decl->local.value());
+            group_pending_locals_.insert(decl->local.value());
+          }
           block_scopes_.push_back(std::move(declared));
           for (HirStmtId child : data.stmts) {
             lower_stmt(hir_.stmt(child));
           }
           emit_scope_drops(block_scopes_.size() - 1, statement.span);
           block_scopes_.pop_back();
+          for (std::uint32_t local : grouped) group_pending_locals_.erase(local);
         } else if constexpr (std::is_same_v<T, hir::HirReturn>) {
           mir::ReturnTerminator terminator;
           const auto is_lifecycle_hook = [&](const auto& hooks) {
@@ -365,6 +381,15 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
               clear.type = source_type;
               emit(mir::Stmt{statement.span, std::move(clear)});
             }
+            return;
+          }
+          if (std::holds_alternative<hir::HirZero>(init_expr.data)) {
+            // A zero initializer writes the storage directly: materializing a zero temporary
+            // and assigning it would release the zeroed destination shell.
+            mir::AssignStmt zero;
+            zero.place = mir::Place{MirLocalId{data.local.value()}, {}};
+            zero.rvalue = mir::ZeroRvalue{init_expr.type};
+            emit(mir::Stmt{statement.span, std::move(zero)});
             return;
           }
           if (const auto* literal = std::get_if<hir::HirStructLiteral>(&init_expr.data)) {
@@ -748,8 +773,15 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
           assign != nullptr && assign->place.local == ctor_this_ &&
           assign->place.projections.size() == 2 &&
           assign->place.projections[0].kind == hir::HirProjection::Kind::Deref &&
-          assign->place.projections[1].kind == hir::HirProjection::Kind::Field) {
-        const auto flag = field_flags_.find(assign->place.projections[1].field);
+          (assign->place.projections[1].kind == hir::HirProjection::Kind::Field ||
+           assign->place.projections[1].kind ==
+               hir::HirProjection::Kind::VariantPayload)) {
+        const hir::HirProjection& member = assign->place.projections[1];
+        const std::uint32_t key =
+            member.kind == hir::HirProjection::Kind::Field
+                ? member.field
+                : hir::payload_mark(member.field, member.payload_index);
+        const auto flag = field_flags_.find(key);
         if (flag != field_flags_.end()) {
           mir::AssignStmt set;
           set.place = mir::Place{flag->second, {}};

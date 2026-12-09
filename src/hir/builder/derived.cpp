@@ -60,7 +60,10 @@ bool HirBuilder::derived_hook_supported(TypeId type, bool is_move,
                                         bool assignment) const {
   if (!types_.valid(type)) return false;
   const TypeKind kind = types_.kind(type);
-  if (kind != TypeKind::Struct && kind != TypeKind::Variant) return false;
+  if (kind != TypeKind::Struct && kind != TypeKind::Variant &&
+      kind != TypeKind::Array) {
+    return false;
+  }
   // Variant assignment needs to destroy the old active payload before copying the new
   // one; that path is not derived yet.
   if (kind == TypeKind::Variant && assignment) return false;
@@ -95,7 +98,11 @@ bool HirBuilder::derived_hook_supported(TypeId type, bool is_move,
       }
       return true;
     }
-    // Hook-bearing array/union members need their own derived operation.
+    if (current_kind == TypeKind::Array) {
+      const TypeId element = types_.info(current).element;
+      return !member_hooks_needed(element, is_move, assignment) || supports(element);
+    }
+    // Hook-bearing union members need their own derived operation.
     return false;
   };
   return supports(type);
@@ -172,6 +179,10 @@ FuncId HirBuilder::synthesize_derived_hook(TypeId type, bool is_move, bool assig
 
   current_func_id_ = id;
   current_ = &unit_.function(id);
+  // Builder helpers materialize index expressions into `pending_stmts_`; capture them into
+  // this synthesized body instead of the caller's function.
+  auto saved_pending = std::move(pending_stmts_);
+  pending_stmts_.clear();
   current_this_ = this_local;
   current_method_owner_ = type;
   current_method_is_const_ = false;
@@ -221,18 +232,32 @@ FuncId HirBuilder::synthesize_derived_hook(TypeId type, bool is_move, bool assig
   const auto copy_member = [&](const hir::HirPlace& destination,
                                const hir::HirPlace& source, TypeId member_type,
                                std::vector<HirStmtId>& out) {
-    if (hook_copy_member(destination, source, member_type, out)) return;
-    if (is_move) {
-      const HirExprId moved = unit_.add_expr(member_type, span, hir::HirMove{source});
-      out.push_back(unit_.add_stmt(span, hir::HirAssign{destination, moved}));
+    const std::size_t base = out.size();
+    bool hooked = false;
+    if (!hook_copy_member(destination, source, member_type, out)) {
+      if (is_move) {
+        const HirExprId moved = unit_.add_expr(member_type, span, hir::HirMove{source});
+        out.push_back(unit_.add_stmt(span, hir::HirAssign{destination, moved}));
+      } else {
+        const HirExprId read = unit_.add_expr(member_type, span, hir::HirPlaceRead{source});
+        out.push_back(unit_.add_stmt(span, hir::HirAssign{destination, read}));
+      }
     } else {
-      const HirExprId read = unit_.add_expr(member_type, span, hir::HirPlaceRead{source});
-      out.push_back(unit_.add_stmt(span, hir::HirAssign{destination, read}));
+      hooked = true;
     }
+    // Helpers such as `ref_argument` materialize index expressions; those statements belong
+    // to this synthesized function and must precede the copy that uses them.
+    if (!pending_stmts_.empty()) {
+      out.insert(out.begin() + static_cast<std::ptrdiff_t>(base), pending_stmts_.begin(),
+                 pending_stmts_.end());
+      pending_stmts_.clear();
+    }
+    return hooked;
   };
 
   std::vector<HirStmtId> statements;
-  const TypeInfo& info = types_.info(type);
+  // Copy: interning pointer types below can reallocate the type table's storage.
+  const TypeInfo info = types_.info(type);
   const hir::HirPlace destination_base = address_place(this_local);
   const hir::HirPlace source_base = address_place(source_local);
   if (types_.is_struct(type)) {
@@ -240,6 +265,24 @@ FuncId HirBuilder::synthesize_derived_hook(TypeId type, bool is_move, bool assig
       copy_member(field_place(destination_base, static_cast<std::uint32_t>(i)),
                   field_place(source_base, static_cast<std::uint32_t>(i)),
                   info.fields[i].type, statements);
+    }
+  } else if (types_.kind(type) == TypeKind::Array) {
+    // A static array member copies element by element (the length is a compile-time
+    // constant). A member hook that throws mid-way leaks the copied elements; multi-element
+    // unwind cleanup for arrays is not implemented.
+    const TypeId element = info.element;
+    for (std::uint64_t i = 0; i < info.length; ++i) {
+      const HirExprId destination_index =
+          unit_.add_expr(types_.isize_type(), span, hir::HirIntLiteral{i});
+      const HirExprId source_index =
+          unit_.add_expr(types_.isize_type(), span, hir::HirIntLiteral{i});
+      hir::HirPlace destination = destination_base;
+      destination.projections.push_back(hir::HirProjection{
+          hir::HirProjection::Kind::Index, destination_index});
+      hir::HirPlace source = source_base;
+      source.projections.push_back(
+          hir::HirProjection{hir::HirProjection::Kind::Index, source_index});
+      copy_member(destination, source, element, statements);
     }
   } else {
     // Variant: copy the source tag, then copy the payload of the active alternative.
@@ -259,11 +302,19 @@ FuncId HirBuilder::synthesize_derived_hook(TypeId type, bool is_move, bool assig
     for (std::size_t alt = info.alternatives.size(); alt-- > 0;) {
       std::vector<HirStmtId> copies;
       for (std::size_t slot = 0; slot < info.alternatives[alt].payload.size(); ++slot) {
-        copy_member(payload_place(destination_base, static_cast<std::uint32_t>(alt),
-                                  static_cast<std::uint32_t>(slot)),
-                    payload_place(source_base, static_cast<std::uint32_t>(alt),
-                                  static_cast<std::uint32_t>(slot)),
-                    info.alternatives[alt].payload[slot], copies);
+        const bool hooked =
+            copy_member(payload_place(destination_base, static_cast<std::uint32_t>(alt),
+                                      static_cast<std::uint32_t>(slot)),
+                        payload_place(source_base, static_cast<std::uint32_t>(alt),
+                                      static_cast<std::uint32_t>(slot)),
+                        info.alternatives[alt].payload[slot], copies);
+        if (hooked && !assignment) {
+          // A throwing later slot unwinds: the constructor cleanup drops the slots marked
+          // here (S07.2.R04.3 applies to variant payloads too).
+          unit_.constructed_field_marks[unit_.stmt(copies.back()).id.value()] =
+              hir::payload_mark(static_cast<std::uint32_t>(alt),
+                                static_cast<std::uint32_t>(slot));
+        }
       }
       hir::HirBlock body_block;
       body_block.stmts = std::move(copies);
@@ -273,9 +324,15 @@ FuncId HirBuilder::synthesize_derived_hook(TypeId type, bool is_move, bool assig
     }
     statements.push_back(chain);
   }
+  // Any leftovers (a materialization generated outside `copy_member`) run first.
+  if (!pending_stmts_.empty()) {
+    statements.insert(statements.begin(), pending_stmts_.begin(), pending_stmts_.end());
+    pending_stmts_.clear();
+  }
   hir::HirBlock body;
   body.stmts = std::move(statements);
   unit_.function(id).body = unit_.add_stmt(span, std::move(body));
+  pending_stmts_ = std::move(saved_pending);
 
   current_unit_ = saved_unit;
   current_func_id_ = saved_function;
@@ -293,7 +350,8 @@ FuncId HirBuilder::synthesize_derived_hook(TypeId type, bool is_move, bool assig
 HirStmtId HirBuilder::build_variant_assignment(const hir::HirPlace& destination,
                                                HirExprId value, bool moving, Span span) {
   const TypeId type = place_type(destination);
-  const TypeInfo& info = types_.info(type);
+  // Copy: interning pointer types below can reallocate the type table's storage.
+  const TypeInfo info = types_.info(type);
   if (moving) {
     std::unordered_set<std::uint32_t> move_seen;
     if (!type_movable(type, move_seen)) {

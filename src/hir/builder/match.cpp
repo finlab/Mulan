@@ -983,11 +983,11 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
 
   HirStmtId init;
   bool hook_init = false;
+  bool declaration_init = false;
   if (variant_match && member_hooks_needed(type, false, false)) {
-    // The scrutinee temporary is an owned copy: a hook-bearing variant is constructed
-    // through its derived copy operation instead of a byte copy.
-    if (const auto* read = std::get_if<hir::HirPlaceRead>(&unit_.expr(scrutinee).data)) {
-      (void)read;
+    // The scrutinee temporary is an owned value. A borrowed place is copied through the
+    // derived copy operation; a temporary value transfers into the temporary declaration.
+    if (std::holds_alternative<hir::HirPlaceRead>(unit_.expr(scrutinee).data)) {
       if (const auto hook = hook_for(type, false, false)) {
         const HirExprId slot = unit_.add_expr(types_.pointer_to(type), span,
                                               hir::HirAddressOf{hir::HirPlace{temp, {}}});
@@ -996,22 +996,35 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
                                               hir::HirCall{*hook, {slot, argument}});
         init = unit_.add_stmt(span, hir::HirExprStmt{call});
         hook_init = true;
+      } else {
+        error(span, DiagId::SemaUnsupported,
+              "this variant has no derived copy operation");
+        declaration_init = true;
       }
-    }
-    if (!hook_init) {
+    } else if (std::holds_alternative<hir::HirMove>(unit_.expr(scrutinee).data)) {
       error(span, DiagId::SemaUnsupported,
-            "match on a temporary variant with hook-bearing payloads is not supported; "
-            "store it in a local first");
+            "'match move' on a hook-bearing variant is not supported; store it in a local "
+            "and match the local");
+      declaration_init = true;
+    } else {
+      // A constructed or returned temporary transfers its storage into the match temp.
+      declaration_init = true;
     }
   }
-  if (!hook_init) init = unit_.add_stmt(
-      span, hir::HirAssign{hir::HirPlace{temp, {}}, scrutinee});
+  if (!hook_init && !declaration_init) {
+    init = unit_.add_stmt(span, hir::HirAssign{hir::HirPlace{temp, {}}, scrutinee});
+  }
   hir::HirBlock block;
   // Declaring the scrutinee temporary in the match block lets every exit path
   // (including continue/break/return from an arm) release it through scope drops.
-  block.stmts.push_back(unit_.add_stmt(
-      span, hir::HirLocalDecl{temp, zero_expr(type, span)}));
-  block.stmts.push_back(init);
+  if (declaration_init) {
+    block.stmts.push_back(
+        unit_.add_stmt(span, hir::HirLocalDecl{temp, scrutinee}));
+  } else {
+    block.stmts.push_back(unit_.add_stmt(
+        span, hir::HirLocalDecl{temp, zero_expr(type, span)}));
+    block.stmts.push_back(init);
+  }
   block.stmts.push_back(chain);
   return unit_.add_stmt(span, std::move(block));
 }

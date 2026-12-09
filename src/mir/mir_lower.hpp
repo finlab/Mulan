@@ -101,6 +101,9 @@ class MirLowering {
   std::vector<std::size_t> statement_temp_marks_;
   // Locals whose initializer is in flight; an exception edge must not drop them yet.
   std::unordered_set<std::uint32_t> pending_init_locals_;
+  // Declarations in a statement group (for example `T x = y;` lowered through a hook) are
+  // not initialized until the group's final statement completes.
+  std::unordered_set<std::uint32_t> group_pending_locals_;
   // Locals whose declaration has finished at the current program point; scope drops on an
   // exception edge only release these (later declarations have not run at runtime).
   std::unordered_set<std::uint32_t> initialized_locals_;

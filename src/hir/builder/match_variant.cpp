@@ -318,8 +318,10 @@ HirStmtId HirBuilder::build_is_pattern_if(const ast::IfStmt& statement) {
         interner_.intern("$tmp_is" + std::to_string(match_counter_++)), from, false, false,
         statement.condition->span, false);
     bool hook_init = false;
-    if (member_hooks_needed(from, false, false)) {
-      // The temp is an owned copy: construct it through the derived copy operation.
+    bool needs_hooks = member_hooks_needed(from, false, false);
+    if (needs_hooks) {
+      // The temp is an owned value: a borrowed place is copied through the derived copy
+      // operation; a temporary transfers into the declaration below.
       if (std::holds_alternative<hir::HirPlaceRead>(unit_.expr(value).data)) {
         if (const auto hook = hook_for(from, false, false)) {
           pending_stmts_.push_back(unit_.add_stmt(
@@ -335,12 +337,14 @@ HirStmtId HirBuilder::build_is_pattern_if(const ast::IfStmt& statement) {
           pending_stmts_.push_back(
               unit_.add_stmt(statement.condition->span, hir::HirExprStmt{call}));
           hook_init = true;
+        } else {
+          error(statement.condition->span, DiagId::SemaUnsupported,
+                "this variant has no derived copy operation");
         }
-      }
-      if (!hook_init) {
+      } else if (std::holds_alternative<hir::HirMove>(unit_.expr(value).data)) {
         error(statement.condition->span, DiagId::SemaUnsupported,
-              "'is' on a temporary variant with hook-bearing payloads is not supported; "
-              "store it in a local first");
+              "'is' on a moved hook-bearing variant is not supported; store it in a local "
+              "first");
       }
     }
     if (!hook_init) {

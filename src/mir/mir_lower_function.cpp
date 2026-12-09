@@ -97,14 +97,27 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
     top_level_locals_.assign(lowered.locals.size(), false);
     std::vector<bool>& top_level = top_level_locals_;
     if (function.is_constructor && types_.valid(function.constructor_owner)) {
-      // Fields that are structs with destructors need a "construction finished" flag so an
-      // unwind drops only the fields whose constructor returned (S07.2.R04.3/R04.4).
+      // Fields or variant payload slots that own a destructor/managed value need a
+      // "construction finished" flag so an unwind drops only the members whose
+      // construction returned (S07.2.R04.3/R04.4).
+      const TypeId owner = function.constructor_owner;
+      const TypeInfo& owner_info = types_.info(owner);
+      const auto needs_flag = [&](TypeId member) {
+        return contains_user_destructor(member) || managed_value(member);
+      };
       bool needs_cleanup = false;
-      for (const StructField& field : types_.info(function.constructor_owner).fields) {
-        // User destructors (directly, nested, or array leaves) need a "constructed"
-        // flag; a managed struct field without one is zeroed at entry and can be
-        // released unconditionally.
-        if (contains_user_destructor(field.type) || managed_value(field.type)) {
+      if (types_.is_variant(owner)) {
+        for (const VariantAlt& alternative : owner_info.alternatives) {
+          for (TypeId payload : alternative.payload) {
+            if (!needs_flag(payload)) continue;
+            needs_cleanup = true;
+            break;
+          }
+          if (needs_cleanup) break;
+        }
+      } else {
+        for (const StructField& field : owner_info.fields) {
+          if (!needs_flag(field.type)) continue;
           needs_cleanup = true;
           break;
         }
@@ -113,18 +126,31 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
         ctor_cleanup_ = new_block();
         if (!function_unwind_.valid()) function_unwind_ = new_block();
         if (!function.params.empty()) ctor_this_ = function.params.front();
-        const auto& fields = types_.info(function.constructor_owner).fields;
-        for (std::size_t i = 0; i < fields.size(); ++i) {
-          if (!types_.is_struct(fields[i].type) ||
-              !contains_user_destructor(fields[i].type)) {
-            continue;
-          }
+        const auto add_flag = [&](std::uint32_t key) {
           const MirLocalId flag = new_temp(types_.bool_type());
-          field_flags_[static_cast<std::uint32_t>(i)] = flag;
+          field_flags_[key] = flag;
           mir::AssignStmt zero;
           zero.place = mir::Place{flag, {}};
           zero.rvalue = mir::Operand{types_.bool_type(), mir::BoolConstant{false}};
           emit(mir::Stmt{lowered.span, std::move(zero)});
+        };
+        if (types_.is_variant(owner)) {
+          for (std::size_t alt = 0; alt < owner_info.alternatives.size(); ++alt) {
+            const VariantAlt& alternative = owner_info.alternatives[alt];
+            for (std::size_t slot = 0; slot < alternative.payload.size(); ++slot) {
+              if (!needs_flag(alternative.payload[slot])) continue;
+              add_flag(hir::payload_mark(static_cast<std::uint32_t>(alt),
+                                         static_cast<std::uint32_t>(slot)));
+            }
+          }
+        } else {
+          for (std::size_t i = 0; i < owner_info.fields.size(); ++i) {
+            if (!types_.is_struct(owner_info.fields[i].type) ||
+                !contains_user_destructor(owner_info.fields[i].type)) {
+              continue;
+            }
+            add_flag(static_cast<std::uint32_t>(i));
+          }
         }
       }
     }
