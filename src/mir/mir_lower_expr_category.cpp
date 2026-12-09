@@ -9,6 +9,7 @@
 #include "mir/mir_lower.hpp"
 #include "mir/mir_lower_detail.hpp"
 
+#include <algorithm>
 #include <cassert>
 #include <functional>
 #include <stdexcept>
@@ -287,6 +288,35 @@ mir::Operand MirLowering::lower_expr_call(const hir::HirExpr& expr,
   std::vector<mir::Operand> args;
   args.reserve(data.args.size());
   std::vector<std::pair<mir::Place, TypeId>> move_sources;
+  const hir::HirFunction& callee_function = hir_.function(data.callee);
+  const auto transfer_by_value_temp = [&](mir::Operand& operand, std::size_t index) {
+    if (index >= callee_function.params.size()) return;
+    const hir::HirLocal& parameter =
+        callee_function.locals[callee_function.params[index].value()];
+    const bool by_value = parameter.mode == hir::ParamMode::Value ||
+                          parameter.mode == hir::ParamMode::Move;
+    if (!by_value || operand.type != parameter.type) return;
+    if (!types_.is_struct(operand.type) ||
+        !hir_.destructors.contains(operand.type.value())) {
+      return;
+    }
+    const auto* place = std::get_if<mir::Place>(&operand.value);
+    if (place == nullptr || !place->projections.empty() || !place->local.valid() ||
+        place->local.value() >= function_->locals.size()) {
+      return;
+    }
+    if (!function_->locals[place->local.value()].is_temp) return;
+    // The callee owns its by-value manual-lifecycle parameter and drops it at its
+    // return; hand the temporary over (zeroed after the call) instead of releasing
+    // the caller's copy as well.
+    const std::uint32_t id = place->local.value();
+    statement_temps_.erase(
+        std::remove_if(statement_temps_.begin(), statement_temps_.end(),
+                       [id](MirLocalId candidate) { return candidate.value() == id; }),
+        statement_temps_.end());
+    function_->locals[id].is_transferred = true;
+    move_sources.emplace_back(*place, function_->locals[id].type);
+  };
   for (HirExprId arg : data.args) {
     if (const auto* move = std::get_if<hir::HirMove>(&hir_.expr(arg).data)) {
       TypeId source_type = types_.error_type();
@@ -313,10 +343,14 @@ mir::Operand MirLowering::lower_expr_call(const hir::HirExpr& expr,
         args.push_back(mir::Operand{hir_.expr(arg).type, source});
         move_sources.emplace_back(std::move(source), source_type);
       } else {
-        args.push_back(lower_expr(arg));
+        mir::Operand operand = lower_expr(arg);
+        transfer_by_value_temp(operand, args.size());
+        args.push_back(std::move(operand));
       }
     } else {
-      args.push_back(lower_expr(arg));
+      mir::Operand operand = lower_expr(arg);
+      transfer_by_value_temp(operand, args.size());
+      args.push_back(std::move(operand));
     }
   }
   const auto clear_move_sources = [&]() {
@@ -355,6 +389,14 @@ mir::Operand MirLowering::lower_expr_call(const hir::HirExpr& expr,
     statement_temps_.push_back(destination);
   }
   emit(mir::Stmt{expr.span, std::move(call)});
+  if (types_.is_struct(expr.type) && contains_user_destructor(expr.type)) {
+    // A returned manual-lifecycle value is a temporary too: drop it (user destructor
+    // and owned fields) at statement end. Registration happens after the call so the
+    // exception edge never destroys a value that was never constructed; the local is
+    // zero-initialized at entry, so a zeroed shell is still safe to drop.
+    function_->locals[destination.value()].block_scoped = true;
+    statement_temps_.push_back(destination);
+  }
   clear_move_sources();
   return copy_of(destination, expr.type);
 }

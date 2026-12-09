@@ -251,17 +251,13 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
         }
         const auto destructor = hir_.destructors.find(local.type.value());
         if (destructor == hir_.destructors.end()) continue;
-        const TypeId pointer_type = types_.pointer_to(local.type);
-        const MirLocalId pointer = new_temp(pointer_type);
-        mir::AssignStmt address;
-        address.place = mir::Place{pointer, {}};
-        address.rvalue = mir::AddressRvalue{
-            mir::Place{MirLocalId{static_cast<std::uint32_t>(i)}, {}}};
-        bb.stmts.push_back(mir::Stmt{lowered.span, std::move(address)});
-        mir::CallStmt call;
-        call.callee = destructor->second;
-        call.args.push_back(mir::Operand{pointer_type, mir::Place{pointer, {}}});
-        bb.stmts.push_back(mir::Stmt{lowered.span, std::move(call)});
+        // Same walk as a scope drop: the user destructor runs first, then the owned
+        // fields are released and the storage is zeroed.
+        const BlockId saved = current_block_;
+        current_block_ = bb.id;
+        emit_raw_drop(mir::Place{MirLocalId{static_cast<std::uint32_t>(i)}, {}},
+                      local.type, lowered.span);
+        current_block_ = saved;
       }
     }
     fill_ctor_cleanup(function);

@@ -5512,3 +5512,26 @@ Release managed struct values at statement end and on nested drops.
 - Regression `rc_managed_struct_fields` covers the statement temporary, the nested
   field drop, and the move-hook transfer; the live counter must return to zero and
   the case fails on the previous build. Full CTest 323/323, regression 728/728.
+
+#### build 758 — 2026-12-09
+
+Run the destructor of manual-lifecycle expression temporaries.
+
+- A returned manual-lifecycle struct is an expression temporary: it registers for a
+  statement-end drop that runs the user destructor and releases the unconsumed fields
+  (registration happens after the call, so the exception edge never destroys a value
+  that was never constructed). Discarded calls, receiver materializations, and
+  temporaries held until the end of a statement now release what they own.
+- A whole-local assignment to a `$tmp*` materialization local scopes it to its block,
+  and a whole-local assignment marks the local initialized, so receiver temporaries
+  drop at block exit instead of leaking their unconsumed fields.
+- By-value manual-lifecycle parameters are owned by the callee: a temporary argument
+  hands the value over (zeroed after the call, removed from the statement temporaries)
+  instead of being released by the caller as well.
+- The return-path drop of by-value struct parameters now runs the same walk as a scope
+  drop: the user destructor first, then the owned fields, then the storage is zeroed.
+- `emit_struct_drop` is indexed by the MIR local (the HIR and MIR indices coincide for
+  declared locals).
+- Regression `manual_temp_lifetime` covers by-value temporary arguments, moved
+  arguments, receiver leftovers, and discarded temporaries. Full CTest 323/323,
+  regression 729/729.

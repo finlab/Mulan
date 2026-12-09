@@ -53,7 +53,7 @@ bool MirLowering::release_needed(TypeId type) const {
   return types_.kind(type) == TypeKind::Array && contains_user_destructor(type);
 }
 
-bool MirLowering::emit_struct_drop(LocalId local, Span span) {
+bool MirLowering::emit_struct_drop(MirLocalId local, Span span) {
   const TypeId type = function_->locals[local.value()].type;
   if (!types_.is_struct(type)) return false;
   if (!current_block_.valid() || block(current_block_).terminator) return false;
@@ -110,7 +110,7 @@ bool MirLowering::emit_struct_drop(LocalId local, Span span) {
       emit(mir::Stmt{span, mir::ClearStmt{place, place_type}});
     }
   };
-  drop_place(drop_place, mir::Place{MirLocalId{local.value()}, {}}, type);
+  drop_place(drop_place, mir::Place{local, {}}, type);
   return true;
 }
 
@@ -232,7 +232,7 @@ void MirLowering::emit_scope_drops(std::size_t stop_depth, Span span,
           }
         }
         const TypeId type = function_->locals[it->value()].type;
-        const bool dropped_fields = emit_struct_drop(*it, span);
+        const bool dropped_fields = emit_struct_drop(MirLocalId{(*it).value()}, span);
         if (!dropped_fields && release_needed(type)) {
           mir::Place place{MirLocalId{it->value()}, {}};
           if (function_->locals[it->value()].is_borrow_guard) {

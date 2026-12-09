@@ -58,6 +58,20 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
                 }
               }
             }
+            if (const auto* assign =
+                    std::get_if<hir::HirAssign>(&hir_.stmt(child).data)) {
+              // A whole-local assignment to a `$tmp*` materialization local (a method
+              // receiver, for example) scopes that local to this block so its drop
+              // runs at block exit.
+              if (assign->place.projections.empty() && assign->place.local.valid() &&
+                  assign->place.local.value() < function_->locals.size()) {
+                const InternedString name =
+                    function_->locals[assign->place.local.value()].name;
+                if (name.valid() && interner_.view(name).rfind("$tmp", 0) == 0) {
+                  declared.push_back(assign->place.local);
+                }
+              }
+            }
           }
           for (LocalId scoped : declared) {
             if (!scoped.valid() || scoped.value() >= function_->locals.size()) continue;
@@ -187,10 +201,12 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
                     (function_->locals[place->local.value()].is_temp ||
                      function_->locals[place->local.value()].block_scoped) &&
                     (types_.is_variant(value.type) ||
-                     managed_value(value.type))) {
-                  // A returned managed temporary transfers into a snapshot: the
-                  // statement-end release below would otherwise free it before the
-                  // return retain.
+                     managed_value(value.type) ||
+                     (types_.is_struct(value.type) &&
+                      contains_user_destructor(value.type)))) {
+                  // A returned temporary transfers into a snapshot: the statement-end
+                  // drop below would otherwise destroy it before the return value is
+                  // handed to the caller.
                   temp_place = *place;
                   transfer_temp = true;
                 }
@@ -205,11 +221,13 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
                 if (transfer_temp) {
                   if (temp_place.has_value()) {
                     const TypeId cleared_type = hir_.expr(data.value).type;
-                    if (types_.is_variant(cleared_type)) {
+                    if (types_.is_variant(cleared_type) ||
+                        (types_.is_struct(cleared_type) &&
+                         contains_user_destructor(cleared_type))) {
                       mir::AssignStmt zero;
                       zero.place = *temp_place;
                       zero.rvalue = mir::ZeroRvalue{cleared_type};
-                      zero.moves = true;
+                      zero.moves = types_.is_variant(cleared_type);
                       emit(mir::Stmt{statement.span, std::move(zero)});
                     } else {
                       emit(mir::Stmt{
@@ -334,12 +352,40 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
               return;
             }
           }
+          if (types_.is_struct(init_expr.type) && contains_user_destructor(init_expr.type)) {
+            if (const auto* place = std::get_if<mir::Place>(&init.value);
+                place != nullptr && place->projections.empty() &&
+                function_->locals[place->local.value()].is_temp) {
+              // A returned manual-lifecycle value transfers into the declaration; zero
+              // the temporary so its statement-end drop is a no-op.
+              mir::Place source = *place;
+              mir::AssignStmt moved;
+              moved.place = mir::Place{MirLocalId{data.local.value()}, {}};
+              moved.rvalue = mir::Operand{init_expr.type, source};
+              moved.moves = true;
+              emit(mir::Stmt{statement.span, std::move(moved)});
+              const TypeId source_type = function_->locals[source.local.value()].type;
+              mir::AssignStmt zero;
+              zero.place = std::move(source);
+              zero.rvalue = mir::ZeroRvalue{source_type};
+              emit(mir::Stmt{statement.span, std::move(zero)});
+              return;
+            }
+          }
           mir::AssignStmt assign;
           assign.place = mir::Place{MirLocalId{data.local.value()}, {}};
           assign.rvalue = std::move(init);
           emit(mir::Stmt{statement.span, std::move(assign)});
         } else if constexpr (std::is_same_v<T, hir::HirAssign>) {
           const hir::HirExpr& value_expr = hir_.expr(data.value);
+          const auto mark_assigned_initialized = [&]() {
+            // A whole-local assignment initializes it (compiler materialization temps are
+            // introduced by assignments, not declarations); subsequent scope drops may
+            // destroy it.
+            if (data.place.projections.empty() && data.place.local.valid()) {
+              initialized_locals_.insert(data.place.local.value());
+            }
+          };
           TypeId place_type = types_.error_type();
           mir::Place place = lower_place(data.place, &place_type, statement.span);
           if (const auto* move = std::get_if<hir::HirMove>(&value_expr.data);
@@ -355,16 +401,49 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
             clear.place = std::move(source);
             clear.type = source_type;
             emit(mir::Stmt{statement.span, std::move(clear)});
+            mark_assigned_initialized();
             return;
           }
           mir::Operand value = lower_expr(data.value);
           if (std::holds_alternative<mir::VoidValue>(value.value)) {
             internal("assignment of a void value");
           }
+          if (types_.is_struct(value_expr.type) &&
+              contains_user_destructor(value_expr.type) &&
+              data.place.projections.empty() && data.place.local.valid() &&
+              data.place.local.value() < function_->locals.size()) {
+            const InternedString destination_name =
+                function_->locals[data.place.local.value()].name;
+            const bool compiler_destination =
+                destination_name.valid() &&
+                interner_.view(destination_name).rfind("$", 0) == 0;
+            const auto* source_place = std::get_if<mir::Place>(&value.value);
+            if (compiler_destination && source_place != nullptr &&
+                source_place->projections.empty() &&
+                function_->locals[source_place->local.value()].is_temp) {
+              // A returned manual-lifecycle value transfers into a fresh compiler
+              // temporary (e.g. a materialized receiver); zero the source so its
+              // statement-end drop is a no-op.
+              mir::Place source = *source_place;
+              mir::AssignStmt moved;
+              moved.place = std::move(place);
+              moved.rvalue = mir::Operand{value.type, source};
+              moved.moves = true;
+              emit(mir::Stmt{statement.span, std::move(moved)});
+              const TypeId source_type = function_->locals[source.local.value()].type;
+              mir::AssignStmt zero;
+              zero.place = std::move(source);
+              zero.rvalue = mir::ZeroRvalue{source_type};
+              emit(mir::Stmt{statement.span, std::move(zero)});
+              mark_assigned_initialized();
+              return;
+            }
+          }
           mir::AssignStmt assign;
           assign.place = std::move(place);
           assign.rvalue = std::move(value);
           emit(mir::Stmt{statement.span, std::move(assign)});
+          mark_assigned_initialized();
         } else if constexpr (std::is_same_v<T, hir::HirWeakBind>) {
           mir::WeakUpgradeStmt upgrade;
           upgrade.destination = MirLocalId{data.local.value()};
@@ -582,6 +661,12 @@ void MirLowering::emit_temp_releases_from(std::size_t mark, Span span) {
     }
     if (constructing) continue;  // partially constructed: the destructor must not run
     const TypeId type = function_->locals[id.value()].type;
+    if (types_.is_struct(type) && contains_user_destructor(type)) {
+      // A struct temporary owns its fields through the destructor walk (the single
+      // release path), so the user destructor and the field drops both run here.
+      emit_struct_drop(id, span);
+      continue;
+    }
     if (!managed_value(type)) continue;
     mir::Place place{id, {}};
     emit(mir::Stmt{span, mir::ReleaseStmt{mir::Operand{type, place}}});

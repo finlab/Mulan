@@ -67,7 +67,7 @@ class MirLowering {
       FuncId callee, const std::vector<mir::Operand>& args) const;
   // Destroys a struct local (user destructor and nested destructor fields); returns true
   // when it handled the cleanup so the caller does not also release the whole value.
-  bool emit_struct_drop(LocalId local, Span span);
+  bool emit_struct_drop(MirLocalId local, Span span);
   // Releases expression temporaries created since `mark` and truncates the list.
   void emit_statement_temp_releases(std::size_t mark, Span span);
   // Releases (without truncating) expression temporaries created since `mark`; used on
