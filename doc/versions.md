@@ -5757,3 +5757,32 @@ Reject over-aligned dynamic array element types.
 ## Performance / size evidence
 
 - Checks only: no codegen change. Full CTest 323/323, unit tests 579/579.
+
+#### build 769 — 2026-12-09
+
+Fix copy/move semantics for derived aggregates.
+
+- `move x` of a struct/variant/union without lifecycle hooks was lowered as a copy: the
+  HIR move marker only selected hooks, so MIR stored a retained copy and the source
+  stayed live, double-owning raw resources. HIR now marks the transfer as `HirMove` for
+  local declarations, returns, and by-value arguments too; MIR transfers the storage and
+  zeroes the source (S07.4.R02.1).
+- Derived copyability now respects the field tree (S07.4.R01.1): a no-hook struct or
+  union whose fields own a user destructor is move-only; copying it is an error because a
+  byte copy would double-own the resource.
+- A by-value parameter of a managed struct (no destructor in its tree) is borrowed by
+  the callee; a moved argument is now materialized into an owned `$move_arg` temporary so
+  the transfer releases exactly once. By-value parameters of structs whose tree owns a
+  destructor are dropped by the callee at every return.
+- A for-in value binding copies the element (S05.2.R04.4); a move-only element now
+  requires `for ref` or `for move` instead of being bit-copied.
+- Tests: `move_only_field_transfer` (local/argument/return transfer frees exactly once),
+  `move_managed_arg` (borrowed managed parameter); negatives `copy_move_only_aggregate`,
+  `copy_dtor_field_aggregate`, `for_value_move_only`.
+
+## Performance / size evidence
+
+- No codegen cost change: the fix changes which lowering a derived-aggregate `move` or a
+  by-value parameter picks (transfer plus a zeroed source instead of a copy) and rejects
+  unsound copies. Programs that never move derived aggregates emit the same code.
+- Full CTest 323/323 (regression 747/747), unit tests 579/579.

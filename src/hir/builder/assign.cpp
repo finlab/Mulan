@@ -222,12 +222,15 @@ HirStmtId HirBuilder::build_assignment(const ast::AssignStmt& assign) {
       error(assign.span, DiagId::SemaUnsupported, "cannot move a value into itself");
       return {};
     }
-    if (types_.is_struct(target_type) && types_.info(target_type).is_nocopy &&
+    if (types_.is_struct(target_type) &&
         std::holds_alternative<hir::HirPlaceRead>(unit_.expr(value).data) &&
         !move_exprs_.contains(value.value())) {
-      error(assign.span, DiagId::SemaUnsupported,
-            "cannot copy a value of a nocopy type");
-      return {};
+      std::unordered_set<std::uint32_t> copy_seen;
+      if (!type_copyable(target_type, copy_seen)) {
+        error(assign.span, DiagId::SemaUnsupported,
+              "cannot copy a value of a move-only type");
+        return {};
+      }
     }
     const EscapeOrigins origins = expr_origins(value);
     if (place->projections.empty()) {

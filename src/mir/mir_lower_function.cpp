@@ -246,14 +246,14 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
       for (std::size_t i = local_count; i-- > 0;) {
         const mir::MirLocal& local = lowered.locals[i];
         if (local.is_transferred) continue;
-        if (!has_struct_dtor(local.type)) continue;
+        // A by-value parameter owns its value (S06.1.R02.2): the callee drops structs
+        // whose tree owns a destructor, whether declared on the type or on a field.
+        if (!has_struct_dtor(local.type) && !has_dtor_field(local.type)) continue;
         if (local.is_param && lifecycle_hook) continue;
         if (!local.is_param &&
             (i >= top_level_locals_.size() || !top_level[i])) {
           continue;
         }
-        const auto destructor = hir_.destructors.find(local.type.value());
-        if (destructor == hir_.destructors.end()) continue;
         // Same walk as a scope drop: the user destructor runs first, then the owned
         // fields are released and the storage is zeroed.
         const BlockId saved = current_block_;

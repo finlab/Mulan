@@ -329,8 +329,15 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
             ~MarkInitialized() { set.insert(id); }
           } mark_initialized{initialized_locals_, data.local.value()};
           const hir::HirExpr& init_expr = hir_.expr(data.init);
+          // A derived-lifecycle aggregate moves by storage transfer; manual-lifecycle
+          // structs move through their hook (materialized by HIR), so only their handles
+          // use the clear path below.
+          const bool aggregate_move =
+              (types_.is_struct(init_expr.type) &&
+               !hir_.destructors.contains(init_expr.type.value())) ||
+              types_.is_variant(init_expr.type) || types_.is_union(init_expr.type);
           if (const auto* move = std::get_if<hir::HirMove>(&init_expr.data);
-              move != nullptr && managed_value(init_expr.type)) {
+              move != nullptr && (managed_value(init_expr.type) || aggregate_move)) {
             TypeId source_type = types_.error_type();
             mir::Place source = lower_place(move->place, &source_type, statement.span);
             mir::AssignStmt assign;
@@ -338,10 +345,18 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
             assign.rvalue = mir::Operand{init_expr.type, source};
             assign.moves = true;
             emit(mir::Stmt{statement.span, std::move(assign)});
-            mir::ClearStmt clear;
-            clear.place = std::move(source);
-            clear.type = source_type;
-            emit(mir::Stmt{statement.span, std::move(clear)});
+            if (aggregate_move) {
+              mir::AssignStmt zero;
+              zero.place = std::move(source);
+              zero.rvalue = mir::ZeroRvalue{source_type};
+              zero.moves = types_.is_variant(init_expr.type);
+              emit(mir::Stmt{statement.span, std::move(zero)});
+            } else {
+              mir::ClearStmt clear;
+              clear.place = std::move(source);
+              clear.type = source_type;
+              emit(mir::Stmt{statement.span, std::move(clear)});
+            }
             return;
           }
           if (const auto* literal = std::get_if<hir::HirStructLiteral>(&init_expr.data)) {
@@ -443,10 +458,12 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
           TypeId place_type = types_.error_type();
           mir::Place place = lower_place(data.place, &place_type, statement.span);
           const auto* move = std::get_if<hir::HirMove>(&value_expr.data);
-          const bool manual_struct_source =
-              types_.is_struct(value_expr.type) &&
-              contains_user_destructor(value_expr.type);
-          if (move != nullptr && (managed_value(value_expr.type) || manual_struct_source)) {
+          // An aggregate move transfers storage: bit copy plus a zeroed source. Handle
+          // types clear the source instead (ClearStmt accepts handle-like locals).
+          const bool aggregate_source =
+              types_.is_struct(value_expr.type) || types_.is_variant(value_expr.type) ||
+              types_.is_union(value_expr.type);
+          if (move != nullptr && (managed_value(value_expr.type) || aggregate_source)) {
             TypeId source_type = types_.error_type();
             mir::Place source = lower_place(move->place, &source_type, statement.span);
             mir::AssignStmt assign;
@@ -454,11 +471,11 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
             assign.rvalue = mir::Operand{value_expr.type, source};
             assign.moves = true;
             emit(mir::Stmt{statement.span, std::move(assign)});
-            if (manual_struct_source) {
-              // ClearStmt accepts only handle-like locals; zero the struct bitwise.
+            if (aggregate_source) {
               mir::AssignStmt zero;
               zero.place = std::move(source);
               zero.rvalue = mir::ZeroRvalue{source_type};
+              zero.moves = types_.is_variant(value_expr.type);
               emit(mir::Stmt{statement.span, std::move(zero)});
             } else {
               mir::ClearStmt clear;

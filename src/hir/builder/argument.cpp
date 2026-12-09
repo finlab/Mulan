@@ -53,11 +53,48 @@ HirExprId HirBuilder::build_argument(const ast::Expr& argument,
       }
     }
     HirExprId value = build_expr(argument, parameter.type);
-    if (types_.is_struct(parameter.type) && types_.info(parameter.type).is_nocopy &&
+    if (types_.is_struct(parameter.type) &&
         std::holds_alternative<hir::HirPlaceRead>(unit_.expr(value).data) &&
         !move_exprs_.contains(value.value())) {
-      error(span, DiagId::SemaUnsupported,
-            "cannot copy a value of a nocopy type as an argument");
+      std::unordered_set<std::uint32_t> copy_seen;
+      if (!type_copyable(parameter.type, copy_seen)) {
+        error(span, DiagId::SemaUnsupported,
+              "cannot copy a value of a move-only type as an argument");
+      }
+    }
+    // A derived-lifecycle aggregate has no hook to hold the move; mark the transfer so
+    // MIR hands the storage to the callee and zeroes the source. A manual-lifecycle
+    // struct moves through its move constructor (materialized below).
+    const bool manual_struct =
+        types_.is_struct(parameter.type) &&
+        dtor_ids_.contains(parameter.type.value());
+    if (!manual_struct && value.valid() && move_exprs_.contains(value.value()) &&
+        (types_.is_struct(parameter.type) || types_.is_variant(parameter.type) ||
+         types_.is_union(parameter.type))) {
+      if (auto* read = std::get_if<hir::HirPlaceRead>(&unit_.expr(value).data)) {
+        const hir::HirPlace moved_place = read->place;
+        unit_.expr(value).data = hir::HirMove{moved_place};
+      }
+    }
+    // A by-value parameter of a managed struct without a destructor is borrowed by the
+    // callee (it neither retains nor drops it). Materialize a moved argument into an owned
+    // temporary so the transfer stays balanced: the temporary owns the moved value and is
+    // dropped with the enclosing scope, while the callee reads its borrowed copy.
+    if ((parameter.mode == hir::ParamMode::Value ||
+         parameter.mode == hir::ParamMode::Const) &&
+        types_.is_struct(parameter.type) &&
+        std::holds_alternative<hir::HirMove>(unit_.expr(value).data)) {
+      std::unordered_set<std::uint32_t> dtor_seen;
+      if (!type_has_user_destructor(parameter.type, dtor_seen) &&
+          types_.needs_lifecycle(parameter.type)) {
+        const TypeId type = unit_.expr(value).type;
+        const LocalId temp = add_local(interner_.intern("$move_arg"), type, false,
+                                       false, span, false);
+        pending_stmts_.push_back(
+            unit_.add_stmt(span, hir::HirLocalDecl{temp, value}));
+        return unit_.add_expr(type, span,
+                              hir::HirPlaceRead{hir::HirPlace{temp, {}}});
+      }
     }
     if (value.valid() && std::holds_alternative<hir::HirMove>(unit_.expr(value).data) &&
         (types_.is_class(unit_.expr(value).type) ||

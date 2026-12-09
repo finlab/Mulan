@@ -381,6 +381,16 @@ class HirBuilder {
                               const std::vector<TypeId>& arguments, Span span);
   [[nodiscard]] bool type_copyable(TypeId type,
                                    std::unordered_set<std::uint32_t>& seen) const;
+  // A field's copyability for struct/union/variant derivation: a static array field is
+  // copied element-wise, unlike a bare array value (S07.4.R01.1).
+  [[nodiscard]] bool field_copyable(TypeId type,
+                                    std::unordered_set<std::uint32_t>& seen) const;
+  // True when the type or any nested field/payload/array leaf declares a user destructor.
+  [[nodiscard]] bool type_has_user_destructor(
+      TypeId type, std::unordered_set<std::uint32_t>& seen) const;
+  // A for-in value binding copies the element (S05.2.R04.4); a move-only element needs
+  // `for ref` or `for move`. Reports the error and returns false.
+  bool check_for_in_copy(TypeId element, bool by_reference, bool by_move, Span span);
   [[nodiscard]] bool type_movable(TypeId type,
                                   std::unordered_set<std::uint32_t>& seen) const;
   [[nodiscard]] bool type_has_default(TypeId type,

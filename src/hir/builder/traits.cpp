@@ -48,24 +48,72 @@ bool HirBuilder::type_copyable(TypeId type,
         return copy_ctor_ids_.contains(type.value());
       }
       for (const StructField& field : types_.info(type).fields) {
-        if (!type_copyable(field.type, seen)) return false;
+        if (!field_copyable(field.type, seen)) return false;
       }
+      // A no-hook struct whose field tree owns a user destructor is not copyable by
+      // derivation: a byte copy would double-own the resource (S07.4.R01.1 "没有用户
+      // 析构/独占资源"). Such an aggregate must declare its own copy hook or be nocopy.
+      std::unordered_set<std::uint32_t> dtor_seen;
+      if (type_has_user_destructor(type, dtor_seen)) return false;
       return true;
     }
     case TypeKind::Union:
       for (const StructField& field : types_.info(type).fields) {
-        if (!type_copyable(field.type, seen)) return false;
+        if (!field_copyable(field.type, seen)) return false;
+      }
+      {
+        std::unordered_set<std::uint32_t> dtor_seen;
+        if (type_has_user_destructor(type, dtor_seen)) return false;
       }
       return true;
     case TypeKind::Variant:
       for (const VariantAlt& alt : types_.info(type).alternatives) {
         for (TypeId payload : alt.payload) {
-          if (!type_copyable(payload, seen)) return false;
+          if (!field_copyable(payload, seen)) return false;
         }
       }
       return true;
     case TypeKind::Array: return false;  // C semantics: a static array is never copyable
     default: return true;
+  }
+}
+
+bool HirBuilder::field_copyable(TypeId type,
+                                std::unordered_set<std::uint32_t>& seen) const {
+  if (!types_.valid(type) || types_.is_error(type)) return true;
+  if (types_.kind(type) == TypeKind::Array) {
+    return field_copyable(types_.info(type).element, seen);
+  }
+  return type_copyable(type, seen);
+}
+
+bool HirBuilder::type_has_user_destructor(
+    TypeId type, std::unordered_set<std::uint32_t>& seen) const {
+  if (!types_.valid(type) || types_.is_error(type)) return false;
+  if (!seen.insert(type.value()).second) return false;
+  switch (types_.kind(type)) {
+    case TypeKind::Struct: {
+      if (dtor_ids_.contains(type.value())) return true;
+      for (const StructField& field : types_.info(type).fields) {
+        if (type_has_user_destructor(field.type, seen)) return true;
+      }
+      return false;
+    }
+    case TypeKind::Union:
+      for (const StructField& field : types_.info(type).fields) {
+        if (type_has_user_destructor(field.type, seen)) return true;
+      }
+      return false;
+    case TypeKind::Variant:
+      for (const VariantAlt& alt : types_.info(type).alternatives) {
+        for (TypeId payload : alt.payload) {
+          if (type_has_user_destructor(payload, seen)) return true;
+        }
+      }
+      return false;
+    case TypeKind::Array:
+      return type_has_user_destructor(types_.info(type).element, seen);
+    default: return false;
   }
 }
 

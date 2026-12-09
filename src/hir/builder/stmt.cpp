@@ -178,9 +178,11 @@ HirStmtId HirBuilder::build_local_declaration(TypeId type, bool is_const,
           "a static array cannot be copied; initialize it with an initializer list, "
           "copy with 'std.mem.copy', or assign elements");
   }
-  if (types_.is_struct(type) && types_.info(type).is_nocopy && from_lvalue &&
-      !move_exprs_.contains(init.value())) {
-    error(span, DiagId::SemaUnsupported, "cannot copy a value of a nocopy type");
+  if (types_.is_struct(type) && from_lvalue && !move_exprs_.contains(init.value())) {
+    std::unordered_set<std::uint32_t> copy_seen;
+    if (!type_copyable(type, copy_seen)) {
+      error(span, DiagId::SemaUnsupported, "cannot copy a value of a move-only type");
+    }
   }
   if (types_.is_struct(type) && from_lvalue && unit_.expr(init).type == type) {
     if (const auto hook = hook_for(type, move_exprs_.contains(init.value()), false)) {
@@ -203,6 +205,16 @@ HirStmtId HirBuilder::build_local_declaration(TypeId type, bool is_const,
         }
       }
       return unit_.add_stmt(span, std::move(init_block));
+    }
+  }
+  // A derived-lifecycle aggregate has no hook to materialize the move, so carry the
+  // transfer explicitly: MIR stores the bytes, skips the retain, and zeroes the source
+  // (S07.4.R02.1). Manual-lifecycle types returned above through their move constructor.
+  if (init.valid() && move_exprs_.contains(init.value()) &&
+      (types_.is_struct(type) || types_.is_variant(type) || types_.is_union(type))) {
+    if (auto* read = std::get_if<hir::HirPlaceRead>(&unit_.expr(init).data)) {
+      const hir::HirPlace moved_place = read->place;
+      unit_.expr(init).data = hir::HirMove{moved_place};
     }
   }
   return unit_.add_stmt(span, hir::HirLocalDecl{local, init});
@@ -329,19 +341,34 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
             }
           }
           if (!implicit_move) raw = build_expr(*ret.value, expected);
-          if (types_.is_struct(expected) && types_.info(expected).is_nocopy &&
+          if (types_.is_struct(expected) &&
               std::holds_alternative<hir::HirPlaceRead>(unit_.expr(raw).data) &&
               !move_exprs_.contains(raw.value())) {
-            std::unordered_set<std::uint32_t> seen;
-            if (!type_movable(expected, seen)) {
-              error(ret.span, DiagId::SemaUnsupported,
-                    "cannot copy or move a value of a nocopy nomove type by return");
-            } else {
-              error(ret.span, DiagId::SemaUnsupported,
-                    "cannot copy a value of a nocopy type by return");
+            std::unordered_set<std::uint32_t> return_copy_seen;
+            if (!type_copyable(expected, return_copy_seen)) {
+              std::unordered_set<std::uint32_t> seen;
+              if (!type_movable(expected, seen)) {
+                error(ret.span, DiagId::SemaUnsupported,
+                      "cannot copy or move a value of a move-only type by return");
+              } else {
+                error(ret.span, DiagId::SemaUnsupported,
+                      "cannot copy a value of a move-only type by return");
+              }
             }
           }
           value = materialize_copy(raw, ret.span);
+          // A derived-lifecycle aggregate has no hook to hold the move; mark the transfer
+          // so MIR returns it without a retain and leaves the source as a zeroed shell.
+          if (value.valid() && move_exprs_.contains(value.value()) &&
+              (types_.is_struct(unit_.expr(value).type) ||
+               types_.is_variant(unit_.expr(value).type) ||
+               types_.is_union(unit_.expr(value).type))) {
+            if (auto* read =
+                    std::get_if<hir::HirPlaceRead>(&unit_.expr(value).data)) {
+              const hir::HirPlace moved_place = read->place;
+              unit_.expr(value).data = hir::HirMove{moved_place};
+            }
+          }
         }
       } else if (!types_.is_void(expected) && !types_.is_error(expected)) {
         error(ret.span, DiagId::SemaReturnType, "non-void function must return a value");

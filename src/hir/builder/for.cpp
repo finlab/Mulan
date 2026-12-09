@@ -48,6 +48,17 @@ HirStmtId HirBuilder::borrow_guard(TypeId owner, const hir::HirPlace& source,
   return unit_.add_stmt(span, hir::HirStmtGroup{{declare, acquire}});
 }
 
+bool HirBuilder::check_for_in_copy(TypeId element, bool by_reference, bool by_move,
+                                   Span span) {
+  if (by_reference || by_move) return true;
+  std::unordered_set<std::uint32_t> seen;
+  if (type_copyable(types_.unqualified(element), seen)) return true;
+  error(span, DiagId::SemaUnsupported,
+        "cannot copy a value of a move-only type in a for-in binding; use 'for ref' "
+        "or 'for move'");
+  return false;
+}
+
 HirStmtId HirBuilder::build_for_in_cursor(const ast::ForInStmt& for_in,
                                           const hir::HirPlace& iterable,
                                           TypeId owner) {
@@ -100,6 +111,10 @@ HirStmtId HirBuilder::build_for_in_cursor(const ast::ForInStmt& for_in,
   if (types_.is_void(element) || types_.is_error(element)) {
     error(for_in.iterable->span, DiagId::SemaTypeMismatch,
           "cursor current() has no element type");
+    return {};
+  }
+  if (!check_for_in_copy(element, for_in.by_reference, for_in.by_move,
+                         for_in.iterable->span)) {
     return {};
   }
   if (for_in.by_reference && !current_fn.returns_ref) {
@@ -261,6 +276,10 @@ HirStmtId HirBuilder::build_for_in_container(const ast::ForInStmt& for_in,
   if (types_.is_void(element) || types_.is_error(element)) {
     error(for_in.iterable->span, DiagId::SemaTypeMismatch,
           "container operator[] has no element type");
+    return {};
+  }
+  if (!check_for_in_copy(element, for_in.by_reference, for_in.by_move,
+                         for_in.iterable->span)) {
     return {};
   }
   const TypeId value_type =
@@ -700,6 +719,10 @@ HirStmtId HirBuilder::build_for_in(const ast::ForInStmt& for_in) {
           "an array element of type '" + std::string(types_.name(element_type)) +
               "' cannot be copied; iterate with 'for ref " +
               std::string(interner_.view(for_in.value_name)) + " in ...'");
+    return {};
+  }
+  if (!check_for_in_copy(element_type, for_in.by_reference, for_in.by_move,
+                         for_in.iterable->span)) {
     return {};
   }
   const TypeId isize = types_.isize_type();
