@@ -5958,3 +5958,20 @@ Default arguments and cross-unit declarations in overload resolution.
 - Compile-time-only: resolution work is proportional to the number of same-name candidates;
   generated calls are unchanged for programs without overloads.
 - Full CTest 323/323 (regression 768/768), unit tests 579/579.
+
+#### build 777 — 2026-12-10
+
+Generic methods in unqualified `this` calls.
+
+- An unqualified `method(...)` inside a method now resolves a same-name generic member
+  when no non-generic method on `this` can bind the arguments, and can call a generic
+  method that has no non-generic counterpart at all (S06.3.R01).
+- The receiver is the current `this` storage; const receivers keep the non-const check,
+  and explicit type arguments are honored.
+- Tests: `overload_generic_mix` extended with `self_value` / `self_generic` calls.
+
+## Performance / size evidence
+
+- Compile-time-only: a map lookup per unqualified method call; generated code is
+  unchanged when no generic method shares the name.
+- Full CTest 323/323 (regression 768/768), unit tests 579/579.

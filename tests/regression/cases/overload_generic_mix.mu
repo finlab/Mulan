@@ -19,6 +19,9 @@ struct Holder {
     T take<T>(T x) { return x; }
     static int make(int x) { return x + 1; }
     static T make<T>(T x) { return x; }
+
+    int self_value(int x) { return take(x); }
+    int* self_generic(int* p) { return take(p); }
 }
 
 int main() {
@@ -40,5 +43,9 @@ int main() {
     if (Holder.make(1) != 2) { return 7; }
     int* s = Holder.make(&x);
     if (s != &x) { return 8; }
+    // Unqualified `this` calls use the same fallback.
+    if (h.self_value(1) != 8) { return 9; }
+    int* t = h.self_generic(&x);
+    if (t != &x) { return 10; }
     return 0;
 }
