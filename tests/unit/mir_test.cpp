@@ -1160,3 +1160,71 @@ MU_TEST(mir, verifier_checks_ref_argument_alignment) {
     CHECK(error->find("ref argument is not aligned") != std::string::npos);
   }
 }
+
+MU_TEST(mir, classifies_unsafe_operations) {
+  LoweredMir lowered(
+      "/// # Safety\n"
+      "/// `p` must point at a live int.\n"
+      "unsafe int load(int* p) {\n"
+      "  // SAFETY: the caller guarantees p points at a live int.\n"
+      "  unsafe { return *p; }\n"
+      "}\n"
+      "int main() {\n"
+      "  int v = 1;\n"
+      "  int* p = &v;\n"
+      "  // SAFETY: the pointer points at the live local v for the whole block.\n"
+      "  unsafe {\n"
+      "    int x = *p;\n"
+      "    *p = x + 1;\n"
+      "    int y = load(p);\n"
+      "  }\n"
+      "  return v - 2;\n"
+      "}\n");
+  CHECK(!lowered.diag.has_errors());
+  CHECK(!lowered.verify().has_value());
+
+  const muc::mir::MirFunction* main_fn = nullptr;
+  const muc::mir::MirFunction* load_fn = nullptr;
+  for (const auto& function : lowered.unit.functions) {
+    const std::string_view name = lowered.interner.view(function.name);
+    if (name == "main") main_fn = &function;
+    if (name == "load") load_fn = &function;
+  }
+  CHECK(main_fn != nullptr);
+  CHECK(load_fn != nullptr);
+  if (main_fn == nullptr || load_fn == nullptr) return;
+
+  bool saw_access = false;
+  bool saw_store = false;
+  bool saw_call = false;
+  bool saw_note = false;
+  for (const auto& block : main_fn->blocks) {
+    for (const auto& statement : block.stmts) {
+      if (statement.unsafe_kind == muc::mir::UnsafeKind::PointerAccess) saw_access = true;
+      if (statement.unsafe_kind == muc::mir::UnsafeKind::PointerStore) saw_store = true;
+      if (statement.unsafe_kind == muc::mir::UnsafeKind::UnsafeCall) saw_call = true;
+      if (statement.has_safety_note) saw_note = true;
+      // Every unsafe statement of main sits in the SAFETY-commented block.
+      if (statement.unsafe) CHECK(statement.has_safety_note);
+    }
+  }
+  CHECK(saw_access);
+  CHECK(saw_store);
+  CHECK(saw_call);
+  CHECK(saw_note);
+
+  bool return_access = false;
+  for (const auto& block : load_fn->blocks) {
+    if (!block.terminator) continue;
+    if (const auto* ret = std::get_if<muc::mir::ReturnTerminator>(&*block.terminator)) {
+      if (ret->unsafe_kind == muc::mir::UnsafeKind::PointerAccess) return_access = true;
+    }
+  }
+  CHECK(return_access);
+
+  const std::string dump = lowered.dump();
+  CHECK(dump.find("unsafe=pointer-access") != std::string::npos);
+  CHECK(dump.find("unsafe=pointer-store") != std::string::npos);
+  CHECK(dump.find("unsafe=unsafe-call") != std::string::npos);
+  CHECK(dump.find("safety-note") != std::string::npos);
+}

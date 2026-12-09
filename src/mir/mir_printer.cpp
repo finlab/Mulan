@@ -9,15 +9,31 @@
 #include "mir/mir_printer.hpp"
 
 #include <cstdint>
-#include <sstream>
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <sstream>
 #include <variant>
+#include <vector>
 
 #include "base/string_interner.hpp"
 
 namespace muc {
+
+namespace mir {
+const char* unsafe_kind_name(UnsafeKind kind) {
+  switch (kind) {
+    case UnsafeKind::None: return "none";
+    case UnsafeKind::PointerAccess: return "pointer-access";
+    case UnsafeKind::PointerStore: return "pointer-store";
+    case UnsafeKind::MoveThroughPointer: return "move-through-pointer";
+    case UnsafeKind::UnsafeCall: return "unsafe-call";
+    case UnsafeKind::RawStorage: return "raw-storage";
+  }
+  return "none";
+}
+}  // namespace mir
+
 namespace {
 
 std::string_view unary_op_name(UnaryOp op) {
@@ -63,16 +79,42 @@ class Printer {
       : unit_(unit), types_(types), interner_(interner) {}
 
   std::string run() {
-    out_ << "mir\n";
+    lines_.push_back("mir");
     for (const mir::MirFunction& function : unit_.functions) {
       print_function(function);
     }
-    return out_.str();
+    std::string text;
+    for (const std::string& line : lines_) {
+      text += line;
+      text += '\n';
+    }
+    return text;
   }
 
  private:
   void line(int indent, std::string_view text) {
-    out_ << std::string(static_cast<std::size_t>(indent) * 2, ' ') << text << '\n';
+    lines_.push_back(std::string(static_cast<std::size_t>(indent) * 2, ' ') +
+                     std::string(text));
+  }
+
+  // Audit trail: an operation lowered in an unsafe context says why it is unsafe.
+  void append_unsafe_note(bool unsafe, mir::UnsafeKind kind, bool has_safety_note) {
+    std::string note;
+    if (kind != mir::UnsafeKind::None) {
+      note = std::string("  unsafe=") + mir::unsafe_kind_name(kind);
+    } else if (unsafe) {
+      note = "  unsafe";
+    }
+    if (has_safety_note) {
+      note += note.empty() ? "  safety-note" : ", safety-note";
+    }
+    if (note.empty()) return;
+    lines_.back() += note;
+  }
+
+  void annotate(const mir::Stmt& statement) {
+    append_unsafe_note(statement.unsafe, statement.unsafe_kind,
+                       statement.has_safety_note);
   }
 
   std::string type(TypeId id) const {
@@ -191,7 +233,10 @@ class Printer {
     }
     for (const mir::BasicBlock& block : function.blocks) {
       line(2, "bb" + std::to_string(block.id.value()) + ":");
-      for (const mir::Stmt& statement : block.stmts) print_stmt(function, statement);
+      for (const mir::Stmt& statement : block.stmts) {
+        print_stmt(function, statement);
+        annotate(statement);
+      }
       print_terminator(function, block);
     }
   }
@@ -369,12 +414,21 @@ class Printer {
           }
         },
         *block.terminator);
+    std::visit(
+        [&](const auto& term) {
+          using T = std::decay_t<decltype(term)>;
+          if constexpr (std::is_same_v<T, mir::BranchTerminator> ||
+                        std::is_same_v<T, mir::ReturnTerminator>) {
+            append_unsafe_note(term.unsafe, term.unsafe_kind, term.has_safety_note);
+          }
+        },
+        *block.terminator);
   }
 
   const mir::MirUnit& unit_;
   const TypeTable& types_;
   const StringInterner& interner_;
-  std::ostringstream out_;
+  std::vector<std::string> lines_;
 };
 
 }  // namespace

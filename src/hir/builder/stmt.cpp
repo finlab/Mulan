@@ -766,7 +766,9 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
       ++unsafe_depth_;
       if (unsafe_statement.body != nullptr) body = build_block(*unsafe_statement.body);
       --unsafe_depth_;
-      return unit_.add_stmt(statement.span, hir::HirUnsafeBlock{body});
+      return unit_.add_stmt(
+          statement.span,
+          hir::HirUnsafeBlock{body, unsafe_statement.has_safety_comment});
     }
     case ast::NodeKind::AssignStmt: {
       return build_assignment(static_cast<const ast::AssignStmt&>(statement));

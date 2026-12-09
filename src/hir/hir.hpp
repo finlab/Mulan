@@ -354,6 +354,8 @@ struct HirContinue {};
 
 struct HirUnsafeBlock {
   HirStmtId body;
+  // The block carried a `// SAFETY:` rationale (checked by the parser).
+  bool has_safety_comment = false;
 };
 
 // A path that cannot be reached (synthesized for exhaustive matches without `_`).

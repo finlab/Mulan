@@ -5570,3 +5570,19 @@ Describe function pointers and variants in DWARF.
   unit test covers the IR metadata. Dynamic arrays (runtime descriptor contract) and
   lexical blocks (MIR scope info) remain open.
 - Unit tests 576/576, full CTest 323/323, regression 730/730.
+
+#### build 761 — 2026-12-09
+
+Record unsafe-operation kinds and safety notes in MIR.
+
+- `Stmt` and the branch/return terminators carry `UnsafeKind` (pointer access, pointer
+  store, move through a pointer, unsafe call, raw storage) classified during lowering
+  from the statement shape, plus `has_safety_note` when the operation is covered by an
+  enclosing `unsafe { }` block with a `// SAFETY:` comment, or by an unsafe function's
+  `/// # Safety` documentation (`HirUnsafeBlock` now carries the comment flag).
+- `--dump-mir` annotates unsafe statements and terminators (`unsafe=pointer-access`,
+  `safety-note`): an audit trail over the existing `unsafe` flag, which still drives the
+  verifier's check exemptions unchanged.
+- Unit test `mir.classifies_unsafe_operations` covers pointer read/write/call/return
+  classification and the safety note. Unit tests 577/577, CTest 323/323, regression
+  731/731.

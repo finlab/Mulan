@@ -591,9 +591,12 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
           current_block_ = exit_block;
         } else if constexpr (std::is_same_v<T, hir::HirUnsafeBlock>) {
           // Statements lowered inside keep the unchecked marker; the verifier then exempts
-          // them from the runtime-check requirements.
+          // them from the runtime-check requirements. A block-level `// SAFETY:` comment
+          // covers every statement the block lowers.
           ++unsafe_depth_;
+          if (data.has_safety_comment) ++safety_note_depth_;
           lower_stmt(hir_.stmt(data.body));
+          if (data.has_safety_comment) --safety_note_depth_;
           --unsafe_depth_;
         } else if constexpr (std::is_same_v<T, hir::HirExternStore>) {
           mir::ExternStoreStmt store;

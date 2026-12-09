@@ -62,6 +62,7 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
 
   function_ = &lowered;
   unsafe_depth_ = 0;
+  safety_note_depth_ = 0;
   function_unsafe_ = function.is_unsafe;
   block_scopes_.clear();
   statement_temps_.clear();

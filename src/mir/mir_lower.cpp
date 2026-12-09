@@ -20,7 +20,15 @@ namespace muc {
 
 namespace {
 
-
+bool has_pointer_projection(const mir::Place& place) {
+  for (const mir::Projection& projection : place.projections) {
+    if (projection.kind == mir::Projection::Kind::Deref ||
+        projection.kind == mir::Projection::Kind::PtrIndex) {
+      return true;
+    }
+  }
+  return false;
+}
 
 }  // namespace
 
@@ -88,11 +96,62 @@ mir::Operand MirLowering::copy_of(MirLocalId local, TypeId type) const {
 
 void MirLowering::emit(mir::Stmt statement) {
   statement.unsafe = unsafe_depth_ > 0 || function_unsafe_;
+  if (statement.unsafe) {
+    statement.unsafe_kind = classify_unsafe(statement);
+    // An unsafe function carries its own `/// # Safety` documentation contract.
+    statement.has_safety_note = safety_note_depth_ > 0 || function_unsafe_;
+  }
   const bool is_call = std::holds_alternative<mir::CallStmt>(statement.data) ||
                        std::holds_alternative<mir::DynamicCallStmt>(statement.data) ||
                        std::holds_alternative<mir::IndirectCallStmt>(statement.data);
   block(current_block_).stmts.push_back(std::move(statement));
   if (is_call) emit_exception_check();
+}
+
+mir::UnsafeKind MirLowering::classify_unsafe(const mir::Stmt& statement) const {
+  using Kind = mir::UnsafeKind;
+  return std::visit(
+      [&](const auto& data) -> Kind {
+        using T = std::decay_t<decltype(data)>;
+        if constexpr (std::is_same_v<T, mir::AssignStmt>) {
+          const bool pointer_store = has_pointer_projection(data.place);
+          if (const auto* operand = std::get_if<mir::Operand>(&data.rvalue)) {
+            const auto* value_place = std::get_if<mir::Place>(&operand->value);
+            const bool pointer_load = value_place != nullptr &&
+                                      has_pointer_projection(*value_place);
+            if (data.moves && (pointer_store || pointer_load)) {
+              return Kind::MoveThroughPointer;
+            }
+            if (pointer_store) return Kind::PointerStore;
+            if (pointer_load) return Kind::PointerAccess;
+            return Kind::None;
+          }
+          if (const auto* address = std::get_if<mir::AddressRvalue>(&data.rvalue)) {
+            if (has_pointer_projection(address->place)) return Kind::PointerAccess;
+            return Kind::None;
+          }
+          return pointer_store ? Kind::PointerStore : Kind::None;
+        } else if constexpr (std::is_same_v<T, mir::ClearStmt>) {
+          return has_pointer_projection(data.place) ? Kind::PointerAccess : Kind::None;
+        } else if constexpr (std::is_same_v<T, mir::RetainStmt> ||
+                             std::is_same_v<T, mir::ReleaseStmt>) {
+          const auto* place = std::get_if<mir::Place>(&data.value.value);
+          return place != nullptr && has_pointer_projection(*place) ? Kind::PointerAccess
+                                                                    : Kind::None;
+        } else if constexpr (std::is_same_v<T, mir::CallStmt>) {
+          if (data.mem != mir::MemIntrinsic::None) return Kind::RawStorage;
+          if (data.callee.valid() && hir_.function(data.callee).is_unsafe) {
+            return Kind::UnsafeCall;
+          }
+          return Kind::None;
+        } else if constexpr (std::is_same_v<T, mir::DynamicCallStmt> ||
+                             std::is_same_v<T, mir::IndirectCallStmt>) {
+          return Kind::UnsafeCall;
+        } else {
+          return Kind::None;
+        }
+      },
+      statement.data);
 }
 
 void MirLowering::emit_exception_check(MirLocalId free_on_failure) {
@@ -253,6 +312,18 @@ void MirLowering::set_terminator(mir::Terminator terminator) {
         if constexpr (std::is_same_v<T, mir::BranchTerminator> ||
                       std::is_same_v<T, mir::ReturnTerminator>) {
           value.unsafe = unsafe;
+          if (!unsafe) return;
+          value.has_safety_note = safety_note_depth_ > 0 || function_unsafe_;
+          const mir::Operand* operand = nullptr;
+          if constexpr (std::is_same_v<T, mir::BranchTerminator>) {
+            operand = &value.condition;
+          } else {
+            operand = &value.value;
+          }
+          if (const auto* place = std::get_if<mir::Place>(&operand->value);
+              place != nullptr && has_pointer_projection(*place)) {
+            value.unsafe_kind = mir::UnsafeKind::PointerAccess;
+          }
         }
       },
       terminator);

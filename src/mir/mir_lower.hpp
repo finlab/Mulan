@@ -37,6 +37,9 @@ class MirLowering {
   // Lexical unsafe nesting (HIR `unsafe { }` blocks) in the current function. Statements
   // emitted while it is non-zero, or from an unsafe function, are marked unchecked.
   std::uint32_t unsafe_depth_ = 0;
+  // Enclosing unsafe blocks that carry a `// SAFETY:` rationale; statements emitted while it
+  // is non-zero are covered by a safety note.
+  std::uint32_t safety_note_depth_ = 0;
   bool function_unsafe_ = false;
   // Unsafe operations keep a debug-build precondition check when this is true.
   bool debug_assertions_ = true;
@@ -130,6 +133,8 @@ class MirLowering {
   [[nodiscard]] BlockId emit_raise(TypeId tag, Span span);
 
   [[noreturn]] static void internal(const char* message);
+  // Classifies why an unsafe statement is unsafe (audit metadata; see mir::UnsafeKind).
+  [[nodiscard]] mir::UnsafeKind classify_unsafe(const mir::Stmt& statement) const;
 
   struct LoopTargets {
     BlockId break_target;

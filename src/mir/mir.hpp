@@ -451,6 +451,21 @@ using StmtData = std::variant<AssignStmt, ClearStmt, CallStmt, CheckBoundsStmt, 
                               ThrowStmt, UncaughtCheckStmt, CatchMatchStmt, CatchBindStmt,
                               RaiseExceptionStmt>;
 
+// Why a statement is unsafe: raw pointer access, a call into an unsafe function, or a raw
+// storage intrinsic. `None` means either the statement is safe or the unsafe marking comes
+// from the enclosing unsafe function only (a plain arithmetic statement in an unsafe
+// function is unsafe by context, not by operation).
+enum class UnsafeKind : std::uint8_t {
+  None = 0,
+  PointerAccess,
+  PointerStore,
+  MoveThroughPointer,
+  UnsafeCall,
+  RawStorage,
+};
+
+const char* unsafe_kind_name(UnsafeKind kind);
+
 struct Stmt {
   Span span;
   StmtData data;
@@ -458,6 +473,12 @@ struct Stmt {
   // array operations are allowed, and the verifier skips the corresponding runtime-check
   // requirements. Compiler-generated statements default to false.
   bool unsafe = false;
+  // The classified unsafe operation (audit metadata; `None` when the safety comes from the
+  // enclosing unsafe function alone).
+  UnsafeKind unsafe_kind = UnsafeKind::None;
+  // The statement is covered by a safety rationale: an enclosing `unsafe { }` block with a
+  // `// SAFETY:` comment, or an unsafe function with its `/// # Safety` documentation.
+  bool has_safety_note = false;
 };
 
 struct GotoTerminator {
@@ -470,6 +491,8 @@ struct BranchTerminator {
   BlockId else_block;
   // Lowered in an unsafe lexical context (see Stmt::unsafe).
   bool unsafe = false;
+  UnsafeKind unsafe_kind = UnsafeKind::None;
+  bool has_safety_note = false;
 };
 
 struct ReturnTerminator {
@@ -477,6 +500,8 @@ struct ReturnTerminator {
   Operand value;
   // Lowered in an unsafe lexical context (see Stmt::unsafe).
   bool unsafe = false;
+  UnsafeKind unsafe_kind = UnsafeKind::None;
+  bool has_safety_note = false;
 };
 
 struct UnreachableTerminator {};
