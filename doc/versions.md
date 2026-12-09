@@ -5743,3 +5743,17 @@ Reject mutating uses of `para` captures.
 ## Performance / size evidence
 
 - Checks only: no codegen change. Full CTest 323/323, unit tests 579/579.
+
+#### build 768 — 2026-12-09
+
+Reject over-aligned dynamic array element types.
+
+- S13.3.R02.3: `T[]` elements live after the 24-byte array header, which is at most
+  8-byte aligned, so an over-aligned element would be misaligned on the heap. Array type
+  lowering now reports `E_SEMA_UNSUPPORTED` when `alignof(T) > 8`, covering both
+  `new T[n]` and aggregate initialization of `T[]`.
+- Tests: negative `align_heap` / `align_slice_init`.
+
+## Performance / size evidence
+
+- Checks only: no codegen change. Full CTest 323/323, unit tests 579/579.
