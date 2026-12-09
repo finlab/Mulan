@@ -6101,3 +6101,39 @@ Derived lifecycle operations for no-hook structs (07 S07.4.R07, decision A).
 - Synthesis only runs for aggregates whose members declare hooks, so programs without such
   types generate identical code. The synthesized members are invoked only in copy/move
   positions that previously did not compile or were byte copies.
+
+#### build 782 — 2026-12-10
+
+Derived variant copy and move operations.
+
+- A variant whose active payload declares lifecycle hooks now gets synthesized copy and move
+  constructors: the source tag is copied, then the active alternative's payload slots are
+  copied/moved, calling member hooks where declared. The synthesized constructors are
+  ordinary constructors and the type remains a derived-lifecycle type.
+- Variant copy/move initialization positions use the derived operation: local declarations,
+  by-value arguments and returns, aggregate literal members, ternaries, and the scrutinee
+  temporary of `match`/`is` (when the scrutinee is addressable).
+- Copyability/movability of a variant derive from its payloads again; a payload shape the
+  derived operation cannot handle still rejects whole-value copies.
+- Assignment into a variant with hook-bearing payloads is rejected: it must destroy the old
+  active payload before constructing the new one, which is not derived yet. A `match`/`is`
+  on a temporary variant with hook-bearing payloads is likewise rejected until the scrutinee
+  can be materialized through the derived operation.
+- A fresh temporary that receives a moved non-managed aggregate is not released before the
+  move (it has no previous value), fixing the return-snapshot path for variants.
+- Tests: `variant_copy_hooks`; negative `derived_variant_hook_assign`; the former negative
+  `derived_copy_variant_payload` is now a supported case.
+
+## Performance / size evidence
+
+- Baseline: build 781 (saved binary), same toolchain, `--release`, x86_64-w64-mingw32.
+- Workloads: `tests/regression/cases/sum_basic.mu` and a hello-world unit.
+- Correctness control: full CTest 323/323, regression 779/779.
+
+| Metric | Before | After | Delta | Evidence |
+|---|---|---|---|---|
+| Linked size, sum_basic | 126371 B | 126371 B | 0 | L1 (paired builds) |
+| Linked size, hello | 124158 B | 124158 B | 0 | L1 (paired builds) |
+
+- Synthesis runs only for variants whose active payloads declare hooks; programs without such
+  types generate identical code.

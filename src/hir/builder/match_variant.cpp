@@ -317,8 +317,36 @@ HirStmtId HirBuilder::build_is_pattern_if(const ast::IfStmt& statement) {
     const LocalId temp = add_local(
         interner_.intern("$tmp_is" + std::to_string(match_counter_++)), from, false, false,
         statement.condition->span, false);
-    pending_stmts_.push_back(unit_.add_stmt(statement.condition->span,
-                                            hir::HirLocalDecl{temp, value}));
+    bool hook_init = false;
+    if (member_hooks_needed(from, false, false)) {
+      // The temp is an owned copy: construct it through the derived copy operation.
+      if (std::holds_alternative<hir::HirPlaceRead>(unit_.expr(value).data)) {
+        if (const auto hook = hook_for(from, false, false)) {
+          pending_stmts_.push_back(unit_.add_stmt(
+              statement.condition->span,
+              hir::HirLocalDecl{temp, zero_expr(from, statement.condition->span)}));
+          const HirExprId slot = unit_.add_expr(
+              types_.pointer_to(from), statement.condition->span,
+              hir::HirAddressOf{hir::HirPlace{temp, {}}});
+          const HirExprId argument = ref_argument(value, *hook, statement.condition->span);
+          const HirExprId call = unit_.add_expr(
+              types_.void_type(), statement.condition->span,
+              hir::HirCall{*hook, {slot, argument}});
+          pending_stmts_.push_back(
+              unit_.add_stmt(statement.condition->span, hir::HirExprStmt{call}));
+          hook_init = true;
+        }
+      }
+      if (!hook_init) {
+        error(statement.condition->span, DiagId::SemaUnsupported,
+              "'is' on a temporary variant with hook-bearing payloads is not supported; "
+              "store it in a local first");
+      }
+    }
+    if (!hook_init) {
+      pending_stmts_.push_back(unit_.add_stmt(statement.condition->span,
+                                              hir::HirLocalDecl{temp, value}));
+    }
     const auto tag_place = hir::HirPlace{
         temp, {hir::HirProjection{hir::HirProjection::Kind::VariantTag, HirExprId{}, 0}}};
     const HirExprId tag = unit_.add_expr(types_.int_type(), statement.condition->span,

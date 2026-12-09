@@ -185,7 +185,8 @@ HirStmtId HirBuilder::build_local_declaration(TypeId type, bool is_const,
       error(span, DiagId::SemaUnsupported, "cannot copy a value of a move-only type");
     }
   }
-  if (types_.is_struct(type) && from_lvalue && unit_.expr(init).type == type) {
+  if ((types_.is_struct(type) || types_.is_variant(type)) && from_lvalue &&
+      unit_.expr(init).type == type) {
     if (const auto hook = hook_for(type, move_exprs_.contains(init.value()), false)) {
       const hir::HirPlace destination{local, {}};
       const HirExprId slot = unit_.add_expr(types_.pointer_to(type), span,

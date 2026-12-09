@@ -710,7 +710,7 @@ void HirBuilder::validate_generic_manual_lifecycle() {
 HirExprId HirBuilder::materialize_copy(HirExprId value, Span span) {
   if (!value.valid()) return value;
   const TypeId type = unit_.expr(value).type;
-  if (!types_.is_struct(type) ||
+  if ((!types_.is_struct(type) && !types_.is_variant(type)) ||
       !std::holds_alternative<hir::HirPlaceRead>(unit_.expr(value).data)) {
     return value;
   }

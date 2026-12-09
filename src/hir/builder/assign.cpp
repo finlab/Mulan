@@ -233,6 +233,31 @@ HirStmtId HirBuilder::build_assignment(const ast::AssignStmt& assign) {
         return {};
       }
     }
+    // Variant assignment must destroy the previous active payload before copying the new
+    // one; only hook-free alternatives support that today (S07.4.R07).
+    if (types_.is_variant(target_type) &&
+        member_hooks_needed(target_type, false, false)) {
+      bool hook_free_alternative = false;
+      if (const auto* construct =
+              std::get_if<hir::HirVariantConstruct>(&unit_.expr(value).data)) {
+        const auto& alternatives = types_.info(target_type).alternatives;
+        if (construct->alternative < alternatives.size()) {
+          hook_free_alternative = true;
+          for (TypeId payload : alternatives[construct->alternative].payload) {
+            if (member_hooks_needed(payload, false, false)) {
+              hook_free_alternative = false;
+              break;
+            }
+          }
+        }
+      }
+      if (!hook_free_alternative) {
+        error(assign.span, DiagId::SemaUnsupported,
+              "assigning a variant with hook-bearing payloads is not supported yet; "
+              "construct it at its declaration or assign a hook-free alternative");
+        return {};
+      }
+    }
     const EscapeOrigins origins = expr_origins(value);
     if (place->projections.empty()) {
       merge_origins(place->local, origins);

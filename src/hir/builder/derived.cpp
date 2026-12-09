@@ -58,37 +58,47 @@ bool HirBuilder::member_hooks_needed(TypeId type, bool is_move, bool assignment)
 
 bool HirBuilder::derived_hook_supported(TypeId type, bool is_move,
                                         bool assignment) const {
-  if (!types_.valid(type) || !types_.is_struct(type)) return false;
+  if (!types_.valid(type)) return false;
+  const TypeKind kind = types_.kind(type);
+  if (kind != TypeKind::Struct && kind != TypeKind::Variant) return false;
+  // Variant assignment needs to destroy the old active payload before copying the new
+  // one; that path is not derived yet.
+  if (kind == TypeKind::Variant && assignment) return false;
   if (type_has_declared_hooks(type)) return false;
   // A plain aggregate keeps the byte-copy fast path; synthesis is only needed when a
   // member declares the corresponding hook.
   if (!member_hooks_needed(type, is_move, assignment)) return false;
-  if (is_move) {
-    if (types_.info(type).is_nomove) return false;
-  } else if (types_.info(type).is_nocopy) {
-    return false;
-  }
+  if (types_.info(type).is_nomove && is_move) return false;
+  if (types_.info(type).is_nocopy && !is_move) return false;
+
   std::unordered_set<std::uint32_t> seen;
-  const std::function<bool(TypeId)> check = [&](TypeId current) -> bool {
+  const std::function<bool(TypeId)> supports = [&](TypeId current) -> bool {
     if (!types_.valid(current) || types_.is_error(current)) return true;
     if (!seen.insert(current.value()).second) return true;
-    for (const StructField& field : types_.info(current).fields) {
-      const TypeId field_type = field.type;
-      if (!member_hooks_needed(field_type, is_move, assignment)) continue;
-      if (types_.is_struct(field_type)) {
-        if (type_has_declared_hooks(field_type)) {
-          // The member's own hook is called directly; the trait checks guarantee it exists.
-          if (declared_hook_for(field_type, is_move, assignment).has_value()) continue;
-          return false;
-        }
-        if (check(field_type)) continue;
+    const TypeKind current_kind = types_.kind(current);
+    if (current_kind == TypeKind::Struct) {
+      if (type_has_declared_hooks(current)) {
+        return declared_hook_for(current, is_move, assignment).has_value();
       }
-      // Hook-bearing array/union/variant members need their own derived operation.
-      return false;
+      for (const StructField& field : types_.info(current).fields) {
+        if (!member_hooks_needed(field.type, is_move, assignment)) continue;
+        if (!supports(field.type)) return false;
+      }
+      return true;
     }
-    return true;
+    if (current_kind == TypeKind::Variant) {
+      for (const VariantAlt& alternative : types_.info(current).alternatives) {
+        for (TypeId payload : alternative.payload) {
+          if (!member_hooks_needed(payload, is_move, assignment)) continue;
+          if (!supports(payload)) return false;
+        }
+      }
+      return true;
+    }
+    // Hook-bearing array/union members need their own derived operation.
+    return false;
   };
-  return check(type);
+  return supports(type);
 }
 
 FuncId HirBuilder::synthesize_derived_hook(TypeId type, bool is_move, bool assignment) {
@@ -175,45 +185,93 @@ FuncId HirBuilder::synthesize_derived_hook(TypeId type, bool is_move, bool assig
     return hir::HirPlace{
         local, {hir::HirProjection{hir::HirProjection::Kind::Deref, HirExprId{}, 0}}};
   };
+  const auto field_place = [](hir::HirPlace base, std::uint32_t index) {
+    base.projections.push_back(hir::HirProjection{
+        hir::HirProjection::Kind::Field, HirExprId{}, index});
+    return base;
+  };
+  const auto payload_place = [](hir::HirPlace base, std::uint32_t alternative,
+                                std::uint32_t slot) {
+    base.projections.push_back(hir::HirProjection{
+        hir::HirProjection::Kind::VariantPayload, HirExprId{}, alternative, slot});
+    return base;
+  };
+  const auto tag_place = [](hir::HirPlace base) {
+    base.projections.push_back(hir::HirProjection{
+        hir::HirProjection::Kind::VariantTag, HirExprId{}, 0});
+    return base;
+  };
+  // Emits one member copy/move through its hook when it declares one; returns false when
+  // the member has no hook and the caller must copy the storage.
+  const auto hook_copy_member = [&](const hir::HirPlace& destination,
+                                    const hir::HirPlace& source, TypeId member_type,
+                                    std::vector<HirStmtId>& out) -> bool {
+    if (!member_hooks_needed(member_type, is_move, assignment)) return false;
+    const std::optional<FuncId> member_hook = hook_for(member_type, is_move, assignment);
+    if (!member_hook.has_value()) return true;  // rejected by the trait checks
+    const HirExprId read = unit_.add_expr(member_type, span, hir::HirPlaceRead{source});
+    const HirExprId slot = unit_.add_expr(types_.pointer_to(member_type), span,
+                                          hir::HirAddressOf{destination});
+    const HirExprId argument = ref_argument(read, *member_hook, span);
+    const HirExprId call = unit_.add_expr(types_.void_type(), span,
+                                          hir::HirCall{*member_hook, {slot, argument}});
+    out.push_back(unit_.add_stmt(span, hir::HirExprStmt{call}));
+    return true;
+  };
+  const auto copy_member = [&](const hir::HirPlace& destination,
+                               const hir::HirPlace& source, TypeId member_type,
+                               std::vector<HirStmtId>& out) {
+    if (hook_copy_member(destination, source, member_type, out)) return;
+    if (is_move) {
+      const HirExprId moved = unit_.add_expr(member_type, span, hir::HirMove{source});
+      out.push_back(unit_.add_stmt(span, hir::HirAssign{destination, moved}));
+    } else {
+      const HirExprId read = unit_.add_expr(member_type, span, hir::HirPlaceRead{source});
+      out.push_back(unit_.add_stmt(span, hir::HirAssign{destination, read}));
+    }
+  };
+
   std::vector<HirStmtId> statements;
   const TypeInfo& info = types_.info(type);
-  for (std::size_t i = 0; i < info.fields.size(); ++i) {
-    const TypeId field_type = info.fields[i].type;
-    hir::HirPlace destination = address_place(this_local);
-    destination.projections.push_back(hir::HirProjection{
-        hir::HirProjection::Kind::Field, HirExprId{}, static_cast<std::uint32_t>(i)});
-    hir::HirPlace source = address_place(source_local);
-    source.projections.push_back(hir::HirProjection{
-        hir::HirProjection::Kind::Field, HirExprId{}, static_cast<std::uint32_t>(i)});
-    const auto read_source = [&]() {
-      return unit_.add_expr(field_type, span, hir::HirPlaceRead{source});
+  const hir::HirPlace destination_base = address_place(this_local);
+  const hir::HirPlace source_base = address_place(source_local);
+  if (types_.is_struct(type)) {
+    for (std::size_t i = 0; i < info.fields.size(); ++i) {
+      copy_member(field_place(destination_base, static_cast<std::uint32_t>(i)),
+                  field_place(source_base, static_cast<std::uint32_t>(i)),
+                  info.fields[i].type, statements);
+    }
+  } else {
+    // Variant: copy the source tag, then copy the payload of the active alternative.
+    const HirExprId source_tag = unit_.add_expr(
+        types_.int_type(), span, hir::HirPlaceRead{tag_place(source_base)});
+    statements.push_back(unit_.add_stmt(
+        span, hir::HirAssign{tag_place(destination_base), source_tag}));
+    const auto condition_for = [&](std::uint32_t alternative) {
+      const HirExprId tag = unit_.add_expr(
+          types_.int_type(), span, hir::HirPlaceRead{tag_place(source_base)});
+      const HirExprId constant =
+          unit_.add_expr(types_.int_type(), span, hir::HirIntLiteral{alternative});
+      return unit_.add_expr(types_.bool_type(), span,
+                            hir::HirBinary{BinaryOp::Equal, tag, constant});
     };
-    if (member_hooks_needed(field_type, is_move, assignment)) {
-      const std::optional<FuncId> field_hook =
-          hook_for(field_type, is_move, assignment);
-      if (!field_hook.has_value()) continue;  // rejected by the trait checks
-      const HirExprId slot = unit_.add_expr(types_.pointer_to(field_type), span,
-                                            hir::HirAddressOf{destination});
-      const HirExprId argument = ref_argument(read_source(), *field_hook, span);
-      const HirExprId call = unit_.add_expr(types_.void_type(), span,
-                                            hir::HirCall{*field_hook, {slot, argument}});
-      const HirStmtId statement =
-          unit_.add_stmt(span, hir::HirExprStmt{call});
-      if (!assignment) {
-        // A throwing member hook unwinds: the constructor cleanup drops only fields whose
-        // copy completed (S07.2.R04.3).
-        unit_.constructed_field_marks[unit_.stmt(statement).id.value()] =
-            static_cast<std::uint32_t>(i);
+    HirStmtId chain = unit_.add_stmt(span, hir::HirBlock{});
+    for (std::size_t alt = info.alternatives.size(); alt-- > 0;) {
+      std::vector<HirStmtId> copies;
+      for (std::size_t slot = 0; slot < info.alternatives[alt].payload.size(); ++slot) {
+        copy_member(payload_place(destination_base, static_cast<std::uint32_t>(alt),
+                                  static_cast<std::uint32_t>(slot)),
+                    payload_place(source_base, static_cast<std::uint32_t>(alt),
+                                  static_cast<std::uint32_t>(slot)),
+                    info.alternatives[alt].payload[slot], copies);
       }
-      statements.push_back(statement);
-      continue;
+      hir::HirBlock body_block;
+      body_block.stmts = std::move(copies);
+      const HirStmtId body = unit_.add_stmt(span, std::move(body_block));
+      chain = unit_.add_stmt(
+          span, hir::HirIf{condition_for(static_cast<std::uint32_t>(alt)), body, chain});
     }
-    if (is_move) {
-      const HirExprId moved = unit_.add_expr(field_type, span, hir::HirMove{source});
-      statements.push_back(unit_.add_stmt(span, hir::HirAssign{destination, moved}));
-    } else {
-      statements.push_back(unit_.add_stmt(span, hir::HirAssign{destination, read_source()}));
-    }
+    statements.push_back(chain);
   }
   hir::HirBlock body;
   body.stmts = std::move(statements);

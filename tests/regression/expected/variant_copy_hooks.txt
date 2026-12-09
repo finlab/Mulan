@@ -1,0 +1,1 @@
+variant copy hooks ok

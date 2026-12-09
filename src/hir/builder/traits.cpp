@@ -74,9 +74,12 @@ bool HirBuilder::type_copyable(TypeId type,
           if (!field_copyable(payload, seen)) return false;
         }
       }
-      // Variant payload hooks are not derived yet; a byte copy would double-own a manual
-      // payload's resource.
-      if (member_hooks_needed(type, false, false)) return false;
+      // A hook-bearing payload copies through the derived tag-dispatch copy operation
+      // (S07.4.R07.2); reject a payload shape that is not derived yet.
+      if (member_hooks_needed(type, false, false) &&
+          !derived_hook_supported(type, false, false)) {
+        return false;
+      }
       return true;
     case TypeKind::Array: return false;  // C semantics: a static array is never copyable
     default: return true;
@@ -157,6 +160,10 @@ bool HirBuilder::type_movable(TypeId type,
         for (TypeId payload : alt.payload) {
           if (!type_movable(payload, seen)) return false;
         }
+      }
+      if (member_hooks_needed(type, true, false) &&
+          !derived_hook_supported(type, true, false)) {
+        return false;
       }
       return true;
     case TypeKind::Array: return type_movable(types_.info(type).element, seen);

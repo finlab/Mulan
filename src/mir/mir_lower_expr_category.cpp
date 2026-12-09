@@ -58,7 +58,7 @@ bool MirLowering::prepare_owned_aggregate_argument(
 bool MirLowering::emit_hook_construct(const mir::Place& destination,
                                       const mir::Operand& source, TypeId type,
                                       bool is_move, Span span) {
-  if (!types_.is_struct(type)) return false;
+  if (!types_.is_struct(type) && !types_.is_variant(type)) return false;
   const auto& hooks = is_move ? hir_.move_constructors : hir_.copy_constructors;
   const auto hook = hooks.find(type.value());
   if (hook == hooks.end()) return false;
@@ -683,7 +683,8 @@ mir::Operand MirLowering::lower_expr_conditional(const hir::HirExpr& expr,
   // materialized through the copy hook; a fresh temporary transfers its bits.
   const auto copy_hook = hir_.copy_constructors.find(expr.type.value());
   const bool hook_copy =
-      types_.is_struct(expr.type) && copy_hook != hir_.copy_constructors.end();
+      (types_.is_struct(expr.type) || types_.is_variant(expr.type)) &&
+      copy_hook != hir_.copy_constructors.end();
   const auto store_branch = [&](mir::Operand value, Span span) {
     const auto* source = std::get_if<mir::Place>(&value.value);
     const bool source_temp =

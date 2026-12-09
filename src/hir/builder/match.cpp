@@ -981,7 +981,30 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
                            hir::HirIf{equal, bodies[i], chain});
   }
 
-  const HirStmtId init = unit_.add_stmt(
+  HirStmtId init;
+  bool hook_init = false;
+  if (variant_match && member_hooks_needed(type, false, false)) {
+    // The scrutinee temporary is an owned copy: a hook-bearing variant is constructed
+    // through its derived copy operation instead of a byte copy.
+    if (const auto* read = std::get_if<hir::HirPlaceRead>(&unit_.expr(scrutinee).data)) {
+      (void)read;
+      if (const auto hook = hook_for(type, false, false)) {
+        const HirExprId slot = unit_.add_expr(types_.pointer_to(type), span,
+                                              hir::HirAddressOf{hir::HirPlace{temp, {}}});
+        const HirExprId argument = ref_argument(scrutinee, *hook, span);
+        const HirExprId call = unit_.add_expr(types_.void_type(), span,
+                                              hir::HirCall{*hook, {slot, argument}});
+        init = unit_.add_stmt(span, hir::HirExprStmt{call});
+        hook_init = true;
+      }
+    }
+    if (!hook_init) {
+      error(span, DiagId::SemaUnsupported,
+            "match on a temporary variant with hook-bearing payloads is not supported; "
+            "store it in a local first");
+    }
+  }
+  if (!hook_init) init = unit_.add_stmt(
       span, hir::HirAssign{hir::HirPlace{temp, {}}, scrutinee});
   hir::HirBlock block;
   // Declaring the scrutinee temporary in the match block lets every exit path

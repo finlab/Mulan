@@ -141,9 +141,18 @@ void MirLowering::insert_class_rc(mir::MirUnit& unit) {
           // A whole-array assignment stores element-wise into a slot that is not itself a
           // managed value; the array's scope drop owns the leaves once, so releasing the
           // destination here would destroy elements that were never constructed.
+          // A move into a fresh temporary initializes it: the destination has no previous
+          // value to release (a non-managed aggregate temp is not zero-initialized).
+          const bool fresh_move_target =
+              assign->moves && assign->place.projections.empty() &&
+              assign->place.local.valid() &&
+              assign->place.local.value() < function.locals.size() &&
+              function.locals[assign->place.local.value()].is_temp &&
+              !managed_value(destination);
           const bool release_destination =
               managed_value(destination) ||
-              (release_needed(destination) && types_.kind(destination) != TypeKind::Array);
+              (release_needed(destination) && types_.kind(destination) != TypeKind::Array &&
+               !fresh_move_target);
           if ((release_destination) && !zero_initialization) {
             if (const auto* operand = std::get_if<mir::Operand>(&assign->rvalue)) {
               const bool null_source =
