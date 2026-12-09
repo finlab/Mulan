@@ -5975,3 +5975,29 @@ Generic methods in unqualified `this` calls.
 - Compile-time-only: a map lookup per unqualified method call; generated code is
   unchanged when no generic method shares the name.
 - Full CTest 323/323 (regression 768/768), unit tests 579/579.
+
+#### build 778 — 2026-12-10
+
+Generic function overloading.
+
+- Same-name generic functions may overload by parameter shape, including in one unit;
+  type-parameter names are not part of the signature (`f<T>(T)` and `f<U>(U)` are the same
+  declaration). Same-kind declarations are still rejected as duplicates.
+- A call with several generic candidates is filtered silently before instantiation: each
+  candidate binds type parameters structurally from the argument types and explicit type
+  arguments, rejects bindings that cannot satisfy the value categories, and drops
+  candidates whose fully-bound type arguments violate a constraint. Exactly one survivor
+  is instantiated; none or several report no-match/ambiguity.
+- Constraint evaluation moved into `evaluate_constraint`, shared by filtering and the
+  existing `check_type_constraints` diagnostic path.
+- Instantiated generic symbols include a per-declaration ordinal so overloads that bind
+  the same type arguments stay distinct.
+- Tests: `generic_overload_same`, `generic_overload_xunit`; negative
+  `generic_overload_same_duplicate`.
+
+## Performance / size evidence
+
+- Compile-time-only: single-candidate calls take the existing path; only multi-candidate
+  calls run the silent filter (one shape match per candidate), and generated code is
+  unchanged.
+- Full CTest 323/323 (regression 771/771), unit tests 579/579.

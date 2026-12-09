@@ -304,14 +304,9 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
         }
         const std::string generic_name(interner_.view(callee_name));
         const auto candidates = find_generic_functions(generic_name);
-        bool ambiguous = false;
-        const auto* generic = pick_generic_function(candidates, call, &ambiguous);
-        if (ambiguous) {
-          error(expr.span, DiagId::SemaDuplicateName,
-                "generic function `" + generic_name +
-                    "` is ambiguous; qualify it with a unit name");
-          return make_error(expr.span);
-        }
+        const auto* generic =
+            choose_generic_function(candidates, call, expr.span, generic_name);
+        if (generic == nullptr && !candidates.empty()) return make_error(expr.span);
         if (generic != nullptr) {
           std::vector<HirExprId> explicit_args;
           if (auto instance = resolve_generic_call(*generic, callee_name, call,
@@ -398,14 +393,9 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
       }
       if (!callee) {
         const auto& candidates = load_generics();
-        bool ambiguous = false;
-        const auto* generic = pick_generic_function(candidates, call, &ambiguous);
-        if (ambiguous) {
-          error(expr.span, DiagId::SemaDuplicateName,
-                "generic function `" + std::string(interner_.view(callee_name)) +
-                    "` is ambiguous; qualify it with a unit name");
-          return make_error(expr.span);
-        }
+        const auto* generic = choose_generic_function(
+            candidates, call, expr.span, interner_.view(callee_name));
+        if (generic == nullptr && !candidates.empty()) return make_error(expr.span);
         if (generic != nullptr) {
           if (auto instance = resolve_generic_call(*generic, callee_name, call,
                                                    expr.span, generic_args, nullptr,

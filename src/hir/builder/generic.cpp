@@ -129,6 +129,320 @@ const HirBuilder::GenericFuncDecl* HirBuilder::pick_generic_function(
   return candidates.front();
 }
 
+HirBuilder::ConstraintOutcome HirBuilder::evaluate_constraint(
+    TypeId argument, const ast::ConstraintExpr& constraint,
+    InternedString* unknown_predicate) {
+  switch (constraint.kind) {
+    case ast::ConstraintExpr::Kind::And: {
+      const ConstraintOutcome left =
+          constraint.lhs != nullptr ? evaluate_constraint(argument, *constraint.lhs,
+                                                          unknown_predicate)
+                                    : ConstraintOutcome::Satisfied;
+      const ConstraintOutcome right =
+          constraint.rhs != nullptr ? evaluate_constraint(argument, *constraint.rhs,
+                                                          unknown_predicate)
+                                    : ConstraintOutcome::Satisfied;
+      if (left == ConstraintOutcome::Unsatisfied ||
+          right == ConstraintOutcome::Unsatisfied) {
+        return ConstraintOutcome::Unsatisfied;
+      }
+      if (left == ConstraintOutcome::UnknownPredicate ||
+          right == ConstraintOutcome::UnknownPredicate) {
+        return ConstraintOutcome::UnknownPredicate;
+      }
+      return ConstraintOutcome::Satisfied;
+    }
+    case ast::ConstraintExpr::Kind::Or: {
+      const ConstraintOutcome left =
+          constraint.lhs != nullptr ? evaluate_constraint(argument, *constraint.lhs,
+                                                          unknown_predicate)
+                                    : ConstraintOutcome::Unsatisfied;
+      const ConstraintOutcome right =
+          constraint.rhs != nullptr ? evaluate_constraint(argument, *constraint.rhs,
+                                                          unknown_predicate)
+                                    : ConstraintOutcome::Unsatisfied;
+      if (left == ConstraintOutcome::Satisfied ||
+          right == ConstraintOutcome::Satisfied) {
+        return ConstraintOutcome::Satisfied;
+      }
+      if (left == ConstraintOutcome::UnknownPredicate ||
+          right == ConstraintOutcome::UnknownPredicate) {
+        return ConstraintOutcome::UnknownPredicate;
+      }
+      return ConstraintOutcome::Unsatisfied;
+    }
+    case ast::ConstraintExpr::Kind::Atom: break;
+  }
+  if (constraint.predicate.valid()) {
+    const TypeId raw = constraint.predicate_arg != nullptr
+                           ? lower_type(*constraint.predicate_arg)
+                           : argument;
+    const TypeId subject = types_.is_error(raw) ? argument : raw;
+    const std::string_view name = interner_.view(constraint.predicate);
+    std::unordered_set<std::uint32_t> seen;
+    if (name == "is_class") return types_.is_class(subject) ? ConstraintOutcome::Satisfied
+                                                            : ConstraintOutcome::Unsatisfied;
+    if (name == "is_value") {
+      const bool ok = !types_.is_class(subject) && !types_.is_interface_value(subject) &&
+                      !types_.is_dynamic_array(subject) && !types_.is_void(subject);
+      return ok ? ConstraintOutcome::Satisfied : ConstraintOutcome::Unsatisfied;
+    }
+    if (name == "is_reference") {
+      const bool ok = types_.is_class(subject) || types_.is_interface_value(subject) ||
+                      types_.is_dynamic_array(subject);
+      return ok ? ConstraintOutcome::Satisfied : ConstraintOutcome::Unsatisfied;
+    }
+    const auto predicate = [&](bool value) {
+      return value ? ConstraintOutcome::Satisfied : ConstraintOutcome::Unsatisfied;
+    };
+    if (name == "is_pod") return predicate(type_is_pod(subject, seen));
+    if (name == "copyable") return predicate(type_copyable(subject, seen));
+    if (name == "movable") return predicate(type_movable(subject, seen));
+    if (name == "has_default") return predicate(type_has_default(subject, seen));
+    if (name == "nothrow_moveable") return predicate(type_nothrow_moveable(subject, seen));
+    if (name == "nothrow_default") return predicate(type_nothrow_default(subject, seen));
+    if (name == "nothrow_assignable") return predicate(type_nothrow_assignable(subject, seen));
+    if (name == "sendable") return predicate(type_sendable(subject, seen));
+    if (name == "shareable") return predicate(type_shareable(subject, seen));
+    if (unknown_predicate != nullptr) *unknown_predicate = constraint.predicate;
+    return ConstraintOutcome::UnknownPredicate;
+  }
+  if (constraint.atom == nullptr) return ConstraintOutcome::Satisfied;
+  const TypeId target = lower_type(*constraint.atom);
+  if (types_.is_error(target) || types_.is_error(argument)) {
+    return ConstraintOutcome::Satisfied;
+  }
+  if (types_.is_interface(target)) {
+    if (argument == target) return ConstraintOutcome::Satisfied;
+    if (!types_.is_class(argument) && !types_.is_struct(argument)) {
+      return ConstraintOutcome::Unsatisfied;
+    }
+    return class_conforms(argument, target) ? ConstraintOutcome::Satisfied
+                                            : ConstraintOutcome::Unsatisfied;
+  }
+  return argument == target ? ConstraintOutcome::Satisfied : ConstraintOutcome::Unsatisfied;
+}
+
+std::optional<std::vector<std::pair<int, int>>> HirBuilder::generic_candidate_quality(
+    const GenericFuncDecl& generic,
+    const std::vector<CallArgumentInfo>& arguments,
+    const std::vector<TypeId>* explicit_types) {
+  const ast::FuncDecl* declaration = generic.declaration;
+  if (declaration == nullptr) return std::nullopt;
+  if (arguments.size() != declaration->params.size()) return std::nullopt;
+  std::vector<std::pair<int, int>> quality;
+  quality.reserve(arguments.size());
+  for (std::size_t i = 0; i < arguments.size(); ++i) {
+    const std::optional<int> rank = argument_mode_rank(
+        arguments[i].category, param_mode(declaration->params[i].mode));
+    if (!rank.has_value()) return std::nullopt;
+    // A structurally matching generic candidate binds the argument's type exactly;
+    // ranking between survivors is by value-category mode.
+    quality.emplace_back(1, *rank);
+  }
+  std::unordered_map<InternedString, TypeId> bindings;
+  const auto is_type_param =
+      [&](const ast::TypeExpr* type) -> std::optional<InternedString> {
+    if (type == nullptr || type->kind != ast::NodeKind::NamedType) return std::nullopt;
+    const auto& named = static_cast<const ast::NamedType&>(*type);
+    for (InternedString parameter : declaration->type_params) {
+      if (parameter == named.name) return named.name;
+    }
+    return std::nullopt;
+  };
+  if (explicit_types != nullptr) {
+    if (explicit_types->size() > declaration->type_params.size()) return std::nullopt;
+    std::size_t type_index = 0;
+    for (std::size_t i = 0; i < declaration->type_params.size(); ++i) {
+      const bool is_value = i < declaration->value_params.size() &&
+                            declaration->value_params[i];
+      if (is_value) continue;
+      if (type_index >= explicit_types->size()) break;
+      bindings[declaration->type_params[i]] = (*explicit_types)[type_index++];
+    }
+  }
+  // Structural match against the argument types. Unknown argument types (unbuilt
+  // expressions) keep the candidate; a definite shape mismatch rejects it.
+  const auto match = [&](const auto& self, const ast::TypeExpr* pattern,
+                         TypeId actual) -> bool {
+    if (pattern == nullptr || types_.is_error(actual) || types_.is_void(actual) ||
+        types_.is_null(actual)) {
+      return true;
+    }
+    if (types_.is_const(actual)) actual = types_.unqualified(actual);
+    if (const auto parameter = is_type_param(pattern); parameter.has_value()) {
+      const auto bound = bindings.find(*parameter);
+      if (bound == bindings.end()) {
+        bindings.emplace(*parameter, actual);
+        return true;
+      }
+      return types_.unqualified(bound->second) == types_.unqualified(actual);
+    }
+    switch (pattern->kind) {
+      case ast::NodeKind::PointerType:
+        if (types_.is_pointer(actual) || types_.kind(actual) == TypeKind::Array) {
+          return self(self, static_cast<const ast::PointerType&>(*pattern).element,
+                      types_.info(actual).element);
+        }
+        return false;
+      case ast::NodeKind::ArrayType:
+        if (types_.kind(actual) == TypeKind::Array || types_.is_dynamic_array(actual)) {
+          return self(self, static_cast<const ast::ArrayType&>(*pattern).element,
+                      types_.info(actual).element);
+        }
+        return false;
+      case ast::NodeKind::FunctionType: {
+        if (!types_.is_function_pointer(actual) && !types_.is_delegate(actual)) {
+          return false;
+        }
+        const auto& function = static_cast<const ast::FunctionType&>(*pattern);
+        const TypeInfo& info = types_.info(actual);
+        for (std::size_t i = 0; i < function.params.size() && i < info.fields.size(); ++i) {
+          if (!self(self, function.params[i], info.fields[i].type)) return false;
+        }
+        return self(self, function.return_type, info.element);
+      }
+      case ast::NodeKind::GenericType: {
+        const auto& generic_type = static_cast<const ast::GenericType&>(*pattern);
+        std::string_view name = interner_.view(generic_type.name);
+        if (const std::size_t dot = name.rfind('.'); dot != std::string_view::npos) {
+          name = name.substr(dot + 1);
+        }
+        if (const auto found = generic_instance_args_.find(actual.value());
+            found != generic_instance_args_.end() && found->second.name == name) {
+          std::size_t type_index = 0;
+          for (const ast::TypeExpr* argument : generic_type.args) {
+            if (argument == nullptr) continue;
+            if (type_index >= found->second.type_arguments.size()) break;
+            if (!self(self, argument, found->second.type_arguments[type_index++])) {
+              return false;
+            }
+          }
+          return true;
+        }
+        if (!types_.is_variant(actual)) return false;
+        const TypeInfo& info = types_.info(actual);
+        const auto payload_of = [&](std::string_view alternative_name,
+                                    std::size_t index) -> std::optional<TypeId> {
+          for (const VariantAlt& alternative : info.alternatives) {
+            if (alternative.name == alternative_name && index < alternative.payload.size()) {
+              return alternative.payload[index];
+            }
+          }
+          return std::nullopt;
+        };
+        if (name == "Option" && generic_type.args.size() == 1) {
+          if (const auto some = payload_of("Some", 0); some.has_value()) {
+            return self(self, generic_type.args[0], *some);
+          }
+        } else if (name == "Result" && generic_type.args.size() == 2) {
+          bool matched = true;
+          bool any = false;
+          if (const auto ok = payload_of("Ok", 0); ok.has_value()) {
+            any = true;
+            matched = self(self, generic_type.args[0], *ok) && matched;
+          }
+          if (const auto err = payload_of("Err", 0); err.has_value()) {
+            any = true;
+            matched = self(self, generic_type.args[1], *err) && matched;
+          }
+          if (any) return matched;
+        }
+        return false;
+      }
+      default: {
+        // Concrete pattern: resolve it where the template is declared and compare types.
+        const std::uint32_t saved_unit = current_unit_;
+        current_unit_ = generic.unit;
+        const TypeId lowered = lower_type(*pattern);
+        current_unit_ = saved_unit;
+        if (types_.is_error(lowered)) return true;  // undecidable
+        return types_.unqualified(lowered) == types_.unqualified(actual);
+      }
+    }
+  };
+  for (std::size_t i = 0; i < declaration->params.size(); ++i) {
+    if (!arguments[i].has_type) continue;
+    if (!match(match, declaration->params[i].type, arguments[i].type)) {
+      return std::nullopt;
+    }
+  }
+  const std::uint32_t saved_unit = current_unit_;
+  current_unit_ = generic.unit;
+  bool viable = true;
+  for (std::size_t i = 0; i < declaration->type_params.size() && viable; ++i) {
+    const bool is_value =
+        i < declaration->value_params.size() && declaration->value_params[i];
+    if (is_value || i >= declaration->type_constraints.size()) continue;
+    const ast::ConstraintExpr* constraint = declaration->type_constraints[i];
+    if (constraint == nullptr) continue;
+    const auto bound = bindings.find(declaration->type_params[i]);
+    if (bound == bindings.end()) continue;
+    if (evaluate_constraint(bound->second, *constraint) ==
+        ConstraintOutcome::Unsatisfied) {
+      viable = false;
+    }
+  }
+  current_unit_ = saved_unit;
+  if (!viable) return std::nullopt;
+  return quality;
+}
+
+const HirBuilder::GenericFuncDecl* HirBuilder::choose_generic_function(
+    const std::vector<const GenericFuncDecl*>& candidates, const ast::CallExpr& call,
+    Span span, std::string_view what) {
+  if (candidates.empty()) return nullptr;
+  if (candidates.size() == 1) return candidates.front();
+  const std::vector<CallArgumentInfo> arguments = classify_call_arguments(call.args);
+  std::vector<TypeId> explicit_types;
+  for (const ast::TypeExpr* argument : call.type_args) {
+    explicit_types.push_back(argument != nullptr ? lower_type(*argument)
+                                                 : types_.error_type());
+  }
+  const std::vector<TypeId>* explicit_list =
+      call.type_args.empty() ? nullptr : &explicit_types;
+  std::vector<std::pair<const GenericFuncDecl*, std::vector<std::pair<int, int>>>> viable;
+  for (const GenericFuncDecl* candidate : candidates) {
+    if (auto quality = generic_candidate_quality(*candidate, arguments, explicit_list);
+        quality.has_value()) {
+      viable.emplace_back(candidate, std::move(*quality));
+    }
+  }
+  if (viable.size() == 1) return viable.front().first;
+  if (viable.empty()) {
+    error(span, DiagId::SemaArgumentCount,
+          "no matching overload for generic function '" + std::string(what) + "'");
+    return nullptr;
+  }
+  const auto dominates = [](const auto& left, const auto& right) {
+    bool strictly_better = false;
+    const std::size_t common = std::min(left.size(), right.size());
+    for (std::size_t i = 0; i < common; ++i) {
+      if (left[i].first < right[i].first ||
+          (left[i].first == right[i].first && left[i].second < right[i].second)) {
+        return false;
+      }
+      if (left[i] != right[i]) strictly_better = true;
+    }
+    return strictly_better;
+  };
+  for (const auto& [candidate, quality] : viable) {
+    bool best = true;
+    for (const auto& [other, other_quality] : viable) {
+      if (other == candidate) continue;
+      if (!dominates(quality, other_quality)) {
+        best = false;
+        break;
+      }
+    }
+    if (best) return candidate;
+  }
+  error(span, DiagId::SemaDuplicateName,
+        "ambiguous call to overloaded generic function '" + std::string(what) +
+            "'; qualify it with a unit name");
+  return nullptr;
+}
+
 std::optional<FuncId> HirBuilder::find_function(InternedString name) {
   const auto found = function_symbols_.find(name);
   if (found == function_symbols_.end()) return std::nullopt;

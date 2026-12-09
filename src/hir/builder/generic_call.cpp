@@ -603,7 +603,8 @@ std::optional<FuncId> HirBuilder::resolve_generic_call(
       declaration->return_type != nullptr ? lower_type(*declaration->return_type)
                                           : types_.void_type();
   std::string instance_key = "g" + std::to_string(generic.unit) + "$" +
-                             std::string(interner_.view(name)) + "$";
+                             std::string(interner_.view(name)) + "$" +
+                             std::to_string(generic.ordinal) + "$";
   std::vector<std::pair<InternedString, TypeId>> bindings;
   std::vector<std::pair<InternedString, std::int64_t>> body_values;
   std::vector<InternedString> check_params;
@@ -715,89 +716,22 @@ std::optional<FuncId> HirBuilder::resolve_generic_call(
 void HirBuilder::check_type_constraints(const std::vector<InternedString>& params,
                                          const std::vector<ast::ConstraintExpr*>& constraints,
                                          const std::vector<TypeId>& arguments, Span span) {
-  const auto satisfies = [&](const auto& self, TypeId argument,
-                             const ast::ConstraintExpr& constraint) -> bool {
-    switch (constraint.kind) {
-      case ast::ConstraintExpr::Kind::And:
-        return constraint.lhs != nullptr && constraint.rhs != nullptr &&
-               self(self, argument, *constraint.lhs) &&
-               self(self, argument, *constraint.rhs);
-      case ast::ConstraintExpr::Kind::Or:
-        return (constraint.lhs != nullptr && self(self, argument, *constraint.lhs)) ||
-               (constraint.rhs != nullptr && self(self, argument, *constraint.rhs));
-      case ast::ConstraintExpr::Kind::Atom: break;
-    }
-    if (constraint.predicate.valid()) {
-      const TypeId raw =
-          constraint.predicate_arg != nullptr ? lower_type(*constraint.predicate_arg)
-                                              : argument;
-      const TypeId subject = types_.is_error(raw) ? argument : raw;
-      const std::string_view name = interner_.view(constraint.predicate);
-      if (name == "is_class") return types_.is_class(subject);
-      if (name == "is_value") {
-        return !types_.is_class(subject) && !types_.is_interface_value(subject) &&
-               !types_.is_dynamic_array(subject) && !types_.is_void(subject);
-      }
-      if (name == "is_reference") {
-        return types_.is_class(subject) || types_.is_interface_value(subject) ||
-               types_.is_dynamic_array(subject);
-      }
-      if (name == "is_pod") {
-        std::unordered_set<std::uint32_t> seen;
-        return type_is_pod(subject, seen);
-      }
-      if (name == "copyable") {
-        std::unordered_set<std::uint32_t> seen;
-        return type_copyable(subject, seen);
-      }
-      if (name == "movable") {
-        std::unordered_set<std::uint32_t> seen;
-        return type_movable(subject, seen);
-      }
-      if (name == "has_default") {
-        std::unordered_set<std::uint32_t> seen;
-        return type_has_default(subject, seen);
-      }
-      if (name == "nothrow_moveable") {
-        std::unordered_set<std::uint32_t> seen;
-        return type_nothrow_moveable(subject, seen);
-      }
-      if (name == "nothrow_default") {
-        std::unordered_set<std::uint32_t> seen;
-        return type_nothrow_default(subject, seen);
-      }
-      if (name == "nothrow_assignable") {
-        std::unordered_set<std::uint32_t> seen;
-        return type_nothrow_assignable(subject, seen);
-      }
-      if (name == "sendable") {
-        std::unordered_set<std::uint32_t> seen;
-        return type_sendable(subject, seen);
-      }
-      if (name == "shareable") {
-        std::unordered_set<std::uint32_t> seen;
-        return type_shareable(subject, seen);
-      }
-      error(span, DiagId::SemaUnsupported,
-            "unknown compile-time predicate '" + std::string(name) + "'");
-      return false;
-    }
-    if (constraint.atom == nullptr) return true;
-    const TypeId target = lower_type(*constraint.atom);
-    if (types_.is_error(target) || types_.is_error(argument)) return true;
-    if (types_.is_interface(target)) {
-      if (argument == target) return true;
-      if (!types_.is_class(argument) && !types_.is_struct(argument)) return false;
-      return class_conforms(argument, target);
-    }
-    return argument == target;
-  };
   for (std::size_t i = 0; i < params.size() && i < arguments.size(); ++i) {
     if (i >= constraints.size() || constraints[i] == nullptr) continue;
-    if (!satisfies(satisfies, arguments[i], *constraints[i])) {
-      error(span, DiagId::SemaTypeMismatch,
-            "type argument '" + type_name(arguments[i]) + "' for '" +
-                std::string(interner_.view(params[i])) + "' does not satisfy its constraint");
+    InternedString unknown;
+    switch (evaluate_constraint(arguments[i], *constraints[i], &unknown)) {
+      case ConstraintOutcome::Satisfied: break;
+      case ConstraintOutcome::Unsatisfied:
+        error(span, DiagId::SemaTypeMismatch,
+              "type argument '" + type_name(arguments[i]) + "' for '" +
+                  std::string(interner_.view(params[i])) +
+                  "' does not satisfy its constraint");
+        break;
+      case ConstraintOutcome::UnknownPredicate:
+        error(span, DiagId::SemaUnsupported,
+              "unknown compile-time predicate '" +
+                  std::string(interner_.view(unknown)) + "'");
+        break;
     }
   }
 }

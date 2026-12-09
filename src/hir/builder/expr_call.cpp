@@ -192,8 +192,10 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
               }
             }
             if (!callee.has_value() && !qualified_generics.empty()) {
-              if (const auto* generic =
-                      pick_generic_function(qualified_generics, call)) {
+              const auto* generic = choose_generic_function(
+                  qualified_generics, call, expr.span, interner_.view(callee_name));
+              if (generic == nullptr) return make_error(expr.span);
+              {
                 std::vector<TypeId> explicit_types;
                 if (!call.type_args.empty()) {
                   for (const ast::TypeExpr* argument : call.type_args) {

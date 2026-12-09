@@ -393,6 +393,9 @@ class HirBuilder {
     hir::ParamMode mode = hir::ParamMode::Value;
     bool is_ref = false;
   };
+  // Value-category compatibility and rank for one argument under a parameter mode.
+  [[nodiscard]] static std::optional<int> argument_mode_rank(
+      CallArgumentCategory category, hir::ParamMode mode);
   [[nodiscard]] std::vector<CallArgumentInfo> classify_call_arguments(
       const std::vector<ast::Expr*>& args);
   // Ranks one candidate against the arguments: (exact type match, mode rank) per argument.
@@ -946,6 +949,9 @@ class HirBuilder {
     const ast::FuncDecl* declaration = nullptr;
     std::uint32_t unit = 0;
     ast::Visibility visibility = ast::Visibility::Internal;
+    // Position among same-name generic declarations in the unit; keeps instantiated
+    // symbols distinct when overloads bind the same type arguments.
+    std::uint32_t ordinal = 0;
   };
   // Same-name generic functions in different units coexist; resolution prefers the current
   // unit and otherwise the first visible declaration (mirrors `function_symbols_`).
@@ -953,10 +959,28 @@ class HirBuilder {
   [[nodiscard]] std::vector<const GenericFuncDecl*> find_generic_functions(
       const std::string& name) const;
   // Picks the candidate whose variant-shaped parameter matches the call's first
-  // argument (`Option<T>` vs `Result<T, E>` same-name helpers across units).
+  // argument (`Option<T>` vs `Result<T, E>` same-name helpers across units). Used where no
+  // diagnostics may be emitted (type guessing).
   [[nodiscard]] const GenericFuncDecl* pick_generic_function(
       const std::vector<const GenericFuncDecl*>& candidates,
       const ast::CallExpr& call, bool* ambiguous = nullptr);
+  enum class ConstraintOutcome { Satisfied, Unsatisfied, UnknownPredicate };
+  [[nodiscard]] ConstraintOutcome evaluate_constraint(
+      TypeId argument, const ast::ConstraintExpr& constraint,
+      InternedString* unknown_predicate = nullptr);
+  // Silent quality filter for same-name generic candidates: binds type parameters from
+  // argument types and explicit type arguments, rejecting candidates that cannot bind the
+  // value categories or violate a fully-bound constraint. Unbound parameters or unknown
+  // argument types keep the candidate. Returns (exact-type, mode-rank) per argument.
+  [[nodiscard]] std::optional<std::vector<std::pair<int, int>>> generic_candidate_quality(
+      const GenericFuncDecl& candidate,
+      const std::vector<CallArgumentInfo>& arguments,
+      const std::vector<TypeId>* explicit_types);
+  // Selects the unique viable generic candidate; reports no-match/ambiguity and returns
+  // nullptr (callers distinguish "no candidates" from "reported" via the input size).
+  [[nodiscard]] const GenericFuncDecl* choose_generic_function(
+      const std::vector<const GenericFuncDecl*>& candidates, const ast::CallExpr& call,
+      Span span, std::string_view what);
   std::unordered_map<std::string, FuncId> generic_func_instances_;
   struct GenericMethodDecl {
     const ast::FuncDecl* declaration = nullptr;

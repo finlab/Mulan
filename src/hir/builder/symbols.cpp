@@ -310,32 +310,33 @@ std::vector<HirBuilder::CallArgumentInfo> HirBuilder::classify_call_arguments(
   return arguments;
 }
 
+std::optional<int> HirBuilder::argument_mode_rank(CallArgumentCategory category,
+                                                  hir::ParamMode mode) {
+  switch (category) {
+    case CallArgumentCategory::MutableLvalue:
+      if (mode == hir::ParamMode::Ref) return 3;
+      if (mode == hir::ParamMode::ConstRef || mode == hir::ParamMode::Value ||
+          mode == hir::ParamMode::Const) {
+        return 2;
+      }
+      return std::nullopt;
+    case CallArgumentCategory::ConstLvalue:
+      if (mode == hir::ParamMode::ConstRef) return 3;
+      if (mode == hir::ParamMode::Value || mode == hir::ParamMode::Const) return 1;
+      return std::nullopt;
+    case CallArgumentCategory::Prvalue:
+    case CallArgumentCategory::MoveArg:
+      if (mode == hir::ParamMode::Move) return 2;
+      if (mode == hir::ParamMode::Value || mode == hir::ParamMode::Const) return 1;
+      return std::nullopt;
+  }
+  return std::nullopt;
+}
+
 std::optional<std::vector<std::pair<int, int>>> HirBuilder::rank_call_arguments(
     const std::vector<CallArgumentInfo>& arguments,
     const std::vector<OverloadParameter>& parameters) const {
   if (parameters.size() != arguments.size()) return std::nullopt;
-  const auto argument_mode_rank = [](CallArgumentCategory category,
-                                     hir::ParamMode mode) -> std::optional<int> {
-    switch (category) {
-      case CallArgumentCategory::MutableLvalue:
-        if (mode == hir::ParamMode::Ref) return 3;
-        if (mode == hir::ParamMode::ConstRef || mode == hir::ParamMode::Value ||
-            mode == hir::ParamMode::Const) {
-          return 2;
-        }
-        return std::nullopt;
-      case CallArgumentCategory::ConstLvalue:
-        if (mode == hir::ParamMode::ConstRef) return 3;
-        if (mode == hir::ParamMode::Value || mode == hir::ParamMode::Const) return 1;
-        return std::nullopt;
-      case CallArgumentCategory::Prvalue:
-      case CallArgumentCategory::MoveArg:
-        if (mode == hir::ParamMode::Move) return 2;
-        if (mode == hir::ParamMode::Value || mode == hir::ParamMode::Const) return 1;
-        return std::nullopt;
-    }
-    return std::nullopt;
-  };
   std::vector<std::pair<int, int>> quality;
   quality.reserve(arguments.size());
   for (std::size_t i = 0; i < arguments.size(); ++i) {
