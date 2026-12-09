@@ -70,7 +70,25 @@ HirExprId HirBuilder::build_identifier_expression(const ast::Expr& expr, TypeId 
               }
               return finish(add(external->type, hir::HirExternRead{external->symbol}));
             }
-            if (const auto function = find_function(identifier.name, expr.span);
+            if (const auto found = function_symbols_.find(identifier.name);
+                found != function_symbols_.end()) {
+              std::size_t visible_functions = 0;
+              for (const FunctionSymbol& symbol : found->second) {
+                if (!can_see(symbol.unit, symbol.visibility)) continue;
+                if (!symbol.id.valid() || symbol.id.value() >= unit_.functions.size()) {
+                  continue;
+                }
+                if (!unit_.function(symbol.id).is_extern) ++visible_functions;
+              }
+              if (visible_functions > 1) {
+                error(expr.span, DiagId::SemaUnsupported,
+                      "overloaded function '" +
+                          std::string(interner_.view(identifier.name)) +
+                          "' cannot be used as a value");
+                return make_error(expr.span);
+              }
+            }
+            if (const auto function = find_function(identifier.name);
                 function.has_value()) {
               const hir::HirFunction& lowered = unit_.function(*function);
               std::vector<TypeId> params;

@@ -442,6 +442,8 @@ struct DefinedGlobal {
 struct HirFunction {
   HirId id;
   InternedString name;
+  // Unique internal symbol for overloads; invalid means `name` is already unique.
+  InternedString codegen_name;
   TypeId return_type;
   bool returns_ref = false;
   bool returns_const_ref = false;

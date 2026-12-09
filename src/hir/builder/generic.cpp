@@ -127,19 +127,20 @@ const HirBuilder::GenericFuncDecl* HirBuilder::pick_generic_function(
   return candidates.front();
 }
 
-std::optional<FuncId> HirBuilder::find_function(InternedString name, Span span) {
+std::optional<FuncId> HirBuilder::find_function(InternedString name) {
   const auto found = function_symbols_.find(name);
   if (found == function_symbols_.end()) return std::nullopt;
   std::optional<FuncId> result;
   for (const FunctionSymbol& symbol : found->second) {
     if (!can_see(symbol.unit, symbol.visibility)) continue;
     if (result.has_value()) {
-      if (same_extern_signature(unit_.function(*result),
-                                unit_.function(symbol.id))) {
+      const hir::HirFunction& left = unit_.function(*result);
+      const hir::HirFunction& right = unit_.function(symbol.id);
+      if (left.is_extern && right.is_extern && same_extern_signature(left, right)) {
         continue;
       }
-      error(span, DiagId::SemaDuplicateName,
-            "ambiguous function name '" + std::string(interner_.view(name)) + "'");
+      // An overload set: call sites resolve it from the argument list; a bare function
+      // name has no unique value.
       return std::nullopt;
     }
     result = symbol.id;

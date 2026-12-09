@@ -529,6 +529,8 @@ struct MirDefinedGlobal {
 struct MirFunction {
   FuncId id;  // index in MirUnit::functions; calls use the same index
   InternedString name;
+  // Distinct linkage name for overloads; invalid when `name` is already unique.
+  InternedString codegen_name;
   TypeId return_type;
   bool returns_ref = false;
   bool is_noexcept = false;

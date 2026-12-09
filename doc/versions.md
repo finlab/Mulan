@@ -5842,3 +5842,25 @@ Remove the `move ref` parameter mode; consuming call sites use `move T` + `move 
   form; only the parser diagnostic and the removed mode branches change. Representative
   programs emit identical code.
 - Full CTest 323/323 (regression 750/750), unit tests 579/579.
+
+#### build 772 — 2026-12-09
+
+Free-function overloading.
+
+- Declarations in one unit may share a name when their parameter signatures differ
+  (types + modes; top-level `const` normalized); an identical signature is still a
+  duplicate. `extern`/`export` and `main` never overload.
+- Call sites resolve the overload set by argument type and value category: `move x` and
+  prvalues prefer `move T` over by-value; mutable lvalues prefer `ref T` over
+  `const ref T`; const lvalues prefer `const ref T`; an lvalue matching both by-value and
+  `const ref` is ambiguous. Exact types beat built-in conversions.
+- Overloaded declarations get distinct internal symbols (`name#N`); `main`, C symbols and
+  debug names are unchanged. An overloaded name cannot be used as a function value.
+- Tests: `overload_free`; negatives `overload_ambiguous`, `overload_duplicate`,
+  `overload_value`.
+
+## Performance / size evidence
+
+- Compile-time-only change: programs without overloaded declarations keep their symbol
+  names and emit identical code; resolution adds no runtime work.
+- Full CTest 323/323 (regression 754/754), unit tests 579/579.

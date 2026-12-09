@@ -126,6 +126,10 @@ class HirBuilder {
                                               const hir::HirFunction& existing);
   [[nodiscard]] bool same_extern_signature(const hir::HirFunction& left,
                                            const hir::HirFunction& right) const;
+  // Overload identity: same arity, parameter modes (top-level const normalized) and
+  // referent/value types; return type and `noexcept` do not participate (S06.3.R01.1).
+  [[nodiscard]] bool same_mulan_signature(const hir::HirFunction& left,
+                                          const hir::HirFunction& right) const;
   // Completes the prelude `String` layout before variants: variant payloads need its size,
   // and the library declaration only uses scalar/dynamic-array fields.
   void complete_prelude_string_body();
@@ -361,7 +365,17 @@ class HirBuilder {
   LocalId add_local(InternedString name, TypeId type, bool is_param, bool is_const, Span span,
                     bool is_ref = false);
   [[nodiscard]] std::optional<LocalId> find_local(InternedString name) const;
-  [[nodiscard]] std::optional<FuncId> find_function(InternedString name, Span span);
+  [[nodiscard]] std::optional<FuncId> find_function(InternedString name);
+  // Resolves an overloaded free-function call from the argument list. `handled` is false
+  // for names without an overload set; when handled, an invalid id means an error was
+  // already reported (no viable candidate or an ambiguous call).
+  struct OverloadResolution {
+    FuncId id;
+    bool handled = false;
+  };
+  [[nodiscard]] OverloadResolution resolve_function_call(InternedString name,
+                                                          const ast::CallExpr& call,
+                                                          Span span);
   struct GenericFuncDecl;
   struct GenericMethodDecl;
   struct GenericDecl;

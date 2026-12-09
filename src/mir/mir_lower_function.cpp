@@ -28,6 +28,7 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
   mir::MirFunction lowered;
   lowered.id = FuncId{static_cast<std::uint32_t>(index)};
   lowered.name = function.name;
+  lowered.codegen_name = function.codegen_name;
   lowered.return_type = function.return_type;
   lowered.returns_ref = function.returns_ref;
   lowered.is_extern = function.is_extern;

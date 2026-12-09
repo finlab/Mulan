@@ -74,6 +74,27 @@ bool HirBuilder::same_extern_signature(const hir::HirFunction& left,
   return true;
 }
 
+bool HirBuilder::same_mulan_signature(const hir::HirFunction& left,
+                                      const hir::HirFunction& right) const {
+  if (left.is_extern != right.is_extern || left.params.size() != right.params.size()) {
+    return false;
+  }
+  for (std::size_t i = 0; i < left.params.size(); ++i) {
+    const hir::HirLocal& lp = left.locals[left.params[i].value()];
+    const hir::HirLocal& rp = right.locals[right.params[i].value()];
+    // Top-level `const` on a by-value parameter is not part of the signature.
+    const hir::ParamMode lm =
+        lp.mode == hir::ParamMode::Const ? hir::ParamMode::Value : lp.mode;
+    const hir::ParamMode rm =
+        rp.mode == hir::ParamMode::Const ? hir::ParamMode::Value : rp.mode;
+    if (lm != rm) return false;
+    const TypeId lt = lp.is_ref ? types_.info(lp.type).element : lp.type;
+    const TypeId rt = rp.is_ref ? types_.info(rp.type).element : rp.type;
+    if (types_.unqualified(lt) != types_.unqualified(rt)) return false;
+  }
+  return true;
+}
+
 void HirBuilder::declare_functions() {
   for (std::size_t unit = 0; unit < programs_.size(); ++unit) {
     current_unit_ = static_cast<std::uint32_t>(unit);
@@ -109,9 +130,21 @@ void HirBuilder::declare_functions() {
         const bool visible = symbol.visibility != ast::Visibility::Private &&
                              visibility != ast::Visibility::Private;
         if (!same_unit && !visible) continue;
-        if (same_unit) {
+        if (name == "main") {
           duplicate = true;
           break;
+        }
+        if (same_unit) {
+          const bool existing_extern =
+              symbol.id.valid() && symbol.id.value() < unit_.functions.size() &&
+              unit_.function(symbol.id).is_extern;
+          if (function->is_extern || existing_extern) {
+            duplicate = true;
+            break;
+          }
+          // Non-extern same-unit declarations may overload; the signature check below
+          // rejects an exact duplicate after the parameter types are lowered.
+          continue;
         }
         // C headers are commonly bound by several units; identical `extern`
         // declarations of the same symbol are one declaration, not a conflict.
@@ -205,6 +238,21 @@ void HirBuilder::declare_functions() {
                                 param_is_const(param.mode), param.span, by_ref,
                                 stored_mode});
       lowered.params.push_back(local);
+    }
+
+    // Overloads are distinguished by parameter types and modes; an identical signature is
+    // still a duplicate declaration (S06.3.R01.1).
+    if (!lowered.is_extern) {
+      for (const FunctionSymbol& symbol : function_symbols_[function->name]) {
+        if (symbol.unit != current_unit_) continue;
+        if (symbol.id.value() >= unit_.functions.size()) continue;
+        const hir::HirFunction& existing = unit_.function(symbol.id);
+        if (!existing.is_extern && same_mulan_signature(lowered, existing)) {
+          error(function->span, DiagId::SemaDuplicateName,
+                "duplicate function '" + name + "'");
+          break;
+        }
+      }
     }
 
     if (name == "main" && !function->is_extern && !function->is_export) {

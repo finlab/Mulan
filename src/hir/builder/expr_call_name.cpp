@@ -367,7 +367,15 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
         return make_error(expr.span);
       }
 
-      auto callee = find_function(callee_name, expr.span);
+      std::optional<FuncId> callee;
+      const OverloadResolution overload =
+          resolve_function_call(callee_name, call, expr.span);
+      if (overload.handled) {
+        if (!overload.id.valid()) return make_error(expr.span);
+        callee = overload.id;
+      } else {
+        callee = find_function(callee_name);
+      }
       std::vector<HirExprId> generic_args;
       bool generic_resolved = false;
       if (!callee) {

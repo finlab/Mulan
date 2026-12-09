@@ -257,6 +257,170 @@ std::optional<FuncId> HirBuilder::find_method(TypeId owner, InternedString name)
   return std::nullopt;
 }
 
+namespace {
+
+enum class CallArgumentCategory { MutableLvalue, ConstLvalue, Prvalue, MoveArg };
+
+struct CallArgumentInfo {
+  CallArgumentCategory category = CallArgumentCategory::Prvalue;
+  TypeId type = TypeId{};
+  bool has_type = false;
+};
+
+}  // namespace
+
+HirBuilder::OverloadResolution HirBuilder::resolve_function_call(
+    InternedString name, const ast::CallExpr& call, Span span) {
+  OverloadResolution result;
+  const auto found = function_symbols_.find(name);
+  if (found == function_symbols_.end()) return result;
+  std::vector<FuncId> candidates;
+  for (const FunctionSymbol& symbol : found->second) {
+    if (!can_see(symbol.unit, symbol.visibility)) continue;
+    if (!symbol.id.valid() || symbol.id.value() >= unit_.functions.size()) continue;
+    const hir::HirFunction& function = unit_.function(symbol.id);
+    if (function.is_extern || function.is_export) continue;
+    if (function.params.size() != call.args.size()) continue;
+    candidates.push_back(symbol.id);
+  }
+  if (candidates.size() < 2) return result;
+  result.handled = true;
+
+  std::vector<CallArgumentInfo> arguments;
+  arguments.reserve(call.args.size());
+  for (const ast::Expr* argument : call.args) {
+    CallArgumentInfo info;
+    if (const ast::Expr* move = unwrap_move_expr(argument); move != nullptr) {
+      info.category = CallArgumentCategory::MoveArg;
+      const ast::Expr* operand = static_cast<const ast::UnaryExpr*>(move)->operand;
+      if (operand != nullptr) {
+        if (const auto type = guess_expr_type(*operand); type.has_value()) {
+          info.type = *type;
+          info.has_type = true;
+        }
+      }
+    } else if (place_capable_expr(*argument)) {
+      bool is_const = false;
+      if (const auto place = resolve_place(*argument);
+          place.has_value() && place->local.valid() && current_ != nullptr &&
+          place->local.value() < current_->locals.size()) {
+        is_const = types_.is_const(place_type(*place)) ||
+                   current_->locals[place->local.value()].is_const;
+      }
+      info.category = is_const ? CallArgumentCategory::ConstLvalue
+                               : CallArgumentCategory::MutableLvalue;
+      if (const auto type = guess_expr_type(*argument); type.has_value()) {
+        info.type = *type;
+        info.has_type = true;
+      }
+    } else if (const auto type = guess_expr_type(*argument); type.has_value()) {
+      info.type = *type;
+      info.has_type = true;
+    }
+    arguments.push_back(info);
+  }
+
+  const auto evaluate = [&](const hir::HirFunction& function)
+      -> std::optional<std::vector<std::pair<int, int>>> {
+    std::vector<std::pair<int, int>> quality;
+    quality.reserve(function.params.size());
+    for (std::size_t i = 0; i < function.params.size(); ++i) {
+      const hir::HirLocal& parameter = function.locals[function.params[i].value()];
+      const TypeId referent =
+          parameter.is_ref ? types_.info(parameter.type).element : parameter.type;
+      const bool exact = arguments[i].has_type &&
+                         types_.unqualified(arguments[i].type) ==
+                             types_.unqualified(referent);
+      const bool pointer_binding =
+          parameter.is_ref && arguments[i].category != CallArgumentCategory::Prvalue;
+      if (arguments[i].has_type && !exact) {
+        if (pointer_binding ||
+            !types_.implicitly_convertible(arguments[i].type, referent)) {
+          return std::nullopt;
+        }
+      }
+      int mode_rank = 0;
+      switch (arguments[i].category) {
+        case CallArgumentCategory::MutableLvalue:
+          if (parameter.mode == hir::ParamMode::Ref) {
+            mode_rank = 3;
+          } else if (parameter.mode == hir::ParamMode::ConstRef ||
+                     parameter.mode == hir::ParamMode::Value ||
+                     parameter.mode == hir::ParamMode::Const) {
+            mode_rank = 2;
+          } else {
+            return std::nullopt;
+          }
+          break;
+        case CallArgumentCategory::ConstLvalue:
+          if (parameter.mode == hir::ParamMode::ConstRef) {
+            mode_rank = 3;
+          } else if (parameter.mode == hir::ParamMode::Value ||
+                     parameter.mode == hir::ParamMode::Const) {
+            mode_rank = 1;
+          } else {
+            return std::nullopt;
+          }
+          break;
+        case CallArgumentCategory::Prvalue:
+        case CallArgumentCategory::MoveArg:
+          if (parameter.mode == hir::ParamMode::Move) {
+            mode_rank = 2;
+          } else if (parameter.mode == hir::ParamMode::Value ||
+                     parameter.mode == hir::ParamMode::Const) {
+            mode_rank = 1;
+          } else {
+            return std::nullopt;
+          }
+          break;
+      }
+      quality.emplace_back(exact ? 1 : 0, mode_rank);
+    }
+    return quality;
+  };
+
+  std::vector<std::pair<FuncId, std::vector<std::pair<int, int>>>> viable;
+  for (FuncId candidate : candidates) {
+    if (auto quality = evaluate(unit_.function(candidate)); quality.has_value()) {
+      viable.emplace_back(candidate, std::move(*quality));
+    }
+  }
+  if (viable.empty()) {
+    error(span, DiagId::SemaArgumentCount,
+          "no matching overload for '" + std::string(interner_.view(name)) + "'");
+    return result;
+  }
+  const auto dominates = [](const auto& left, const auto& right) {
+    bool strictly_better = false;
+    for (std::size_t i = 0; i < left.size(); ++i) {
+      if (left[i].first < right[i].first ||
+          (left[i].first == right[i].first && left[i].second < right[i].second)) {
+        return false;
+      }
+      if (left[i] != right[i]) strictly_better = true;
+    }
+    return strictly_better;
+  };
+  for (const auto& [id, quality] : viable) {
+    bool best = true;
+    for (const auto& [other_id, other_quality] : viable) {
+      if (other_id.value() == id.value()) continue;
+      if (!dominates(quality, other_quality)) {
+        best = false;
+        break;
+      }
+    }
+    if (best) {
+      result.id = id;
+      return result;
+    }
+  }
+  error(span, DiagId::SemaDuplicateName,
+        "ambiguous call to overloaded function '" +
+            std::string(interner_.view(name)) + "'");
+  return result;
+}
+
 void HirBuilder::activate_extension_method(FuncId id) {
   if (!id.valid()) return;
   const auto found = lazy_extension_bodies_.find(id.value());

@@ -102,6 +102,24 @@ hir::HirUnit HirBuilder::build() {
   for (const auto& [key, functions] : operator_ids_) {
     unit_.operators.emplace(key, functions);
   }
+  // Overloaded declarations share a source name; give each a distinct internal symbol.
+  // C symbols and `main` keep their names. User-visible diagnostics and debug info keep
+  // using `name`.
+  std::unordered_map<InternedString, std::vector<std::uint32_t>> by_name;
+  for (std::size_t i = 0; i < unit_.functions.size(); ++i) {
+    const hir::HirFunction& function = unit_.functions[i];
+    if (function.is_extern || function.is_export) continue;
+    if (interner_.view(function.name) == "main") continue;
+    by_name[function.name].push_back(static_cast<std::uint32_t>(i));
+  }
+  for (const auto& [name, group] : by_name) {
+    if (group.size() < 2) continue;
+    for (std::size_t k = 0; k < group.size(); ++k) {
+      const std::string symbol =
+          std::string(interner_.view(name)) + "#" + std::to_string(k);
+      unit_.functions[group[k]].codegen_name = interner_.intern(symbol);
+    }
+  }
   return std::move(unit_);
 }
 

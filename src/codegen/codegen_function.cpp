@@ -82,13 +82,16 @@ namespace codegen_detail {
     // Reuse an existing declaration with the same signature (the runtime pre-declares
     // malloc/free/printf); a direct Create would uniquify the symbol (`malloc.8`) and break
     // linking of the C ABI.
+    const std::string_view symbol_name = function.codegen_name.valid()
+                                             ? interner_.view(function.codegen_name)
+                                             : interner_.view(function.name);
     llvm::Function* llvm_function = nullptr;
-    if (llvm::Function* existing = module_->getFunction(interner_.view(function.name));
+    if (llvm::Function* existing = module_->getFunction(symbol_name);
         existing != nullptr && existing->getFunctionType() == function_type) {
       llvm_function = existing;
     } else {
       llvm_function = llvm::Function::Create(
-          function_type, llvm::GlobalValue::ExternalLinkage, interner_.view(function.name),
+          function_type, llvm::GlobalValue::ExternalLinkage, symbol_name,
           *module_);
     }
     // Keep unwind tables and frame pointers available for debuggers and future EH work.
