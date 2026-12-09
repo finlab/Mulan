@@ -223,6 +223,34 @@ public struct String {
         return result;
     }
 
+    // The first occurrence of `needle` in `count` bytes at `bytes`, at or after `from`,
+    // as an absolute index, or -1. The split loops scan in place with this instead of
+    // materializing a temporary view (`substr`) for every candidate position.
+    /// # Safety
+    /// `bytes` must point at `count` readable bytes for the whole call.
+    private static unsafe isize find_in(const char* bytes, isize count, isize from,
+                                        String needle) {
+        if needle.length() == 0 { return from; }
+        isize start = from;
+        if start < 0 { start = 0; }
+        if start > count { start = count; }
+        const isize last = count - needle.length();
+        while start <= last {
+            bool matched = true;
+            isize j = 0;
+            while j < needle.length() {
+                // SAFETY: the loop bounds keep `start + j` inside the readable bytes.
+                unsafe {
+                    if bytes[start + j] as byte != needle[j] { matched = false; break; }
+                }
+                j = j + 1;
+            }
+            if matched { return start; }
+            start = start + 1;
+        }
+        return -1 as isize;
+    }
+
     // Splits on every occurrence of `separator`. An empty separator returns the whole
     // string as a single element.
     public String[] split(String separator) const {
@@ -235,20 +263,24 @@ public struct String {
         isize parts = 1;
         isize at = 0;
         while at <= len {
-            const isize found = index_of(substr(at, len - at), separator);
+            isize found = -1 as isize;
+            // SAFETY: the receiver's buffer holds `len` readable bytes for this call.
+            unsafe { found = String.find_in(data, len, at, separator); }
             if found < 0 { break; }
             if parts == 0x7FFFFFFFFFFFFFFF as isize { throw OutOfMemoryError(); }
             parts += 1 as isize;
-            at = at + found + separator.length();
+            at = found + separator.length();
         }
         String[] result = new String[parts];
         isize index = 0;
         at = 0;
         while index < parts - 1 {
-            const isize found = index_of(substr(at, len - at), separator);
-            result[index] = substr(at, found);
+            isize found = -1 as isize;
+            // SAFETY: the receiver's buffer holds `len` readable bytes for this call.
+            unsafe { found = String.find_in(data, len, at, separator); }
+            result[index] = substr(at, found - at);
             index += 1 as isize;
-            at = at + found + separator.length();
+            at = found + separator.length();
         }
         result[index] = substr(at, len - at);
         return result;

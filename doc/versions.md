@@ -5615,3 +5615,32 @@ Transfer whole-local managed values out of returning functions.
   the workload function); release IR `muc_rt_retain`/`muc_rt_release` references drop
   from 36 to 18.
 - Tradeoff / no-gain note: none; the local is zeroed only on the returning path.
+
+#### build 763 — 2026-12-09
+
+Scan in place in `String.split`.
+
+- `split` called `index_of(substr(at, len - at), separator)` for every candidate position:
+  each iteration built a temporary view (owner retain/release) and rescanned through it.
+- A private `String.find_in(bytes, count, from, needle)` scans the receiver buffer in place
+  with explicit bounds and the same checked needle access; `split` calls it for both the
+  counting and the emitting loop.
+
+## Performance / size evidence
+
+- Baseline: build 762 / host Windows x86_64 / `--release` / MSYS2 mingw64 g++ + LLVM 23.
+- Workload: `bench/split_hot.mu` (200,000 splits of a 1 KiB, 65-field line; checksum
+  13000000 in both builds).
+- Correctness control: full CTest 323/323, regression 731/731 (both builds).
+
+| Metric | Before | After | Delta | Evidence |
+|---|---|---|---|---|
+| Linked size (release, workload) | 129,748 B | 129,763 B | +15 B | L1 paired builds |
+| Workload time (median, 15 interleaved runs) | 676.5 ms | 563.7 ms | −16.7% | L1 native; ranges 670.2–698.6 vs 535.6–569.0 ms |
+| Compile time / peak RSS | not separately paired | 184 ms | — | the change adds one small library function |
+
+- What shortened: one temporary `String` view (retain/release) per scan call plus the
+  `substr` call overhead; needle comparison still uses the checked subscript.
+- Tradeoff / no-gain note: one private unsafe helper with an explicit readable-bytes
+  contract. The `const ref` idea from the TODO was unnecessary: by-value `String`
+  parameters are already borrowed by the callee.
