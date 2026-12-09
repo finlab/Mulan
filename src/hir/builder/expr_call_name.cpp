@@ -378,9 +378,26 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
       }
       std::vector<HirExprId> generic_args;
       bool generic_resolved = false;
+      std::vector<const GenericFuncDecl*> generic_candidates;
+      bool generics_loaded = false;
+      const auto load_generics = [&]() -> const std::vector<const GenericFuncDecl*>& {
+        if (!generics_loaded) {
+          generic_candidates =
+              find_generic_functions(std::string(interner_.view(callee_name)));
+          generics_loaded = true;
+        }
+        return generic_candidates;
+      };
+      // A non-generic candidate wins whenever it can bind the arguments; otherwise a
+      // same-name generic candidate takes the call (S06.3.R01).
+      std::optional<FuncId> rejected_callee;
+      if (callee && !load_generics().empty() &&
+          !function_accepts_arguments(*callee, call.args)) {
+        rejected_callee = callee;
+        callee.reset();
+      }
       if (!callee) {
-        const auto candidates =
-            find_generic_functions(std::string(interner_.view(callee_name)));
+        const auto& candidates = load_generics();
         bool ambiguous = false;
         const auto* generic = pick_generic_function(candidates, call, &ambiguous);
         if (ambiguous) {
@@ -395,6 +412,9 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
                                                    expected)) {
             callee = instance;
             generic_resolved = true;
+          } else if (rejected_callee.has_value()) {
+            // Generic inference already reported why no candidate fits.
+            return make_error(expr.span);
           }
         }
       }

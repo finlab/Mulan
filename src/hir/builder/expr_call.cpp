@@ -428,6 +428,15 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
             }
             const std::uint64_t key = method_key(*owner, member.field);
             auto static_id = find_static_method(*owner, member.field);
+            // A non-generic static member wins when it can bind the arguments; otherwise a
+            // same-name generic static member takes the call (S06.3.R01).
+            bool generic_static_available = false;
+            if (const auto generic = generic_methods_.find(key);
+                generic != generic_methods_.end() &&
+                generic->second.declaration != nullptr &&
+                generic->second.declaration->is_static_method) {
+              generic_static_available = true;
+            }
             if (static_id.has_value()) {
               std::vector<FuncId> candidates{*static_id};
               if (const auto extras = static_method_overloads_.find(key);
@@ -435,7 +444,17 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
                 candidates.insert(candidates.end(), extras->second.begin(),
                                   extras->second.end());
               }
-              if (candidates.size() > 1) {
+              if (generic_static_available) {
+                bool any_viable = false;
+                for (FuncId candidate : candidates) {
+                  if (function_accepts_arguments(candidate, call.args, 0)) {
+                    any_viable = true;
+                    break;
+                  }
+                }
+                if (!any_viable) static_id.reset();
+              }
+              if (static_id.has_value() && candidates.size() > 1) {
                 const auto chosen = choose_overload(candidates, call.args, 0, expr.span,
                                                     interner_.view(member.field));
                 if (!chosen.has_value()) return make_error(expr.span);
@@ -859,6 +878,32 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
                     std::string(types_.name(receiver_type)) + "'");
           return make_error(expr.span);
         }
+        // A non-generic member wins whenever it can bind the arguments; otherwise a
+        // same-name generic member candidate takes the call (S06.3.R01).
+        std::optional<GenericMethodResolution> generic_probe;
+        if (call.type_args.empty() && (resolved.found || !resolved.overloads.empty())) {
+          GenericMethodResolution probe =
+              resolve_generic_method_decl(receiver_type, member.field);
+          if (probe.declaration.has_value()) generic_probe = std::move(probe);
+        }
+        if (generic_probe.has_value()) {
+          if (!resolved.overloads.empty()) {
+            bool any_viable = false;
+            for (FuncId candidate : resolved.overloads) {
+              if (function_accepts_arguments(candidate, call.args, 1)) {
+                any_viable = true;
+                break;
+              }
+            }
+            if (!any_viable) {
+              resolved.overloads.clear();
+              resolved.found = false;
+            }
+          } else if (resolved.found &&
+                     !function_accepts_arguments(resolved.id, call.args, 1)) {
+            resolved.found = false;
+          }
+        }
         if (!resolved.overloads.empty()) {
           const auto chosen = choose_overload(resolved.overloads, call.args, 1, expr.span,
                                               interner_.view(member.field));
@@ -868,7 +913,9 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
         }
         if (!resolved.found) {
           const GenericMethodResolution generic =
-              resolve_generic_method_decl(receiver_type, member.field);
+              generic_probe.has_value()
+                  ? *generic_probe
+                  : resolve_generic_method_decl(receiver_type, member.field);
           if (generic.ambiguous) {
             error(expr.span, DiagId::SemaDuplicateName,
                   "ambiguous extension method '" +

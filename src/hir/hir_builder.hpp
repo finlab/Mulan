@@ -400,6 +400,12 @@ class HirBuilder {
   [[nodiscard]] std::optional<std::vector<std::pair<int, int>>> rank_call_arguments(
       const std::vector<CallArgumentInfo>& arguments,
       const std::vector<OverloadParameter>& parameters) const;
+  // Whether `function` accepts `args` (arity, default padding, type/mode ranking) without
+  // emitting diagnostics. `first_param` skips an implicit receiver. Used to let generic
+  // candidates take over when no non-generic candidate can bind the call (S06.3.R01).
+  [[nodiscard]] bool function_accepts_arguments(FuncId function,
+                                                const std::vector<ast::Expr*>& args,
+                                                std::size_t first_param = 0);
   // Shared overload ranking over `call_args` (methods skip the receiver via `first_param`).
   // Returns the unique best candidate; reports no-match/ambiguity and returns nullopt.
   [[nodiscard]] std::optional<FuncId> choose_overload(

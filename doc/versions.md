@@ -5914,3 +5914,25 @@ Interface instance-method overloading.
   calls; each overload adds one vtable slot like an ordinary method, with no new runtime
   machinery.
 - Full CTest 323/323 (regression 763/763), unit tests 579/579.
+
+#### build 775 — 2026-12-10
+
+Mixed non-generic and generic call candidates.
+
+- A name may carry both ordinary declarations and a generic function/method. Non-generic
+  candidates win whenever one can bind the arguments; only when none can does the call
+  fall through to generic inference and constraint checking (S06.3.R01).
+- The fallback applies to free functions, instance methods, and static methods; it uses
+  the shared argument ranking, including default-argument padding, without diagnostics.
+  For methods the receiver stays implicit (ranking starts after it).
+- A generic resolution failure reports its own diagnostic instead of the non-generic
+  argument error, so the message names the actual blocker.
+- Unqualified `this.method(...)` calls and generic-generic overloading remain unsupported
+  for now.
+- Tests: `overload_generic_mix` (free, instance, static, and single-candidate fallbacks).
+
+## Performance / size evidence
+
+- Compile-time-only: calls whose names have no generic declaration skip the extra
+  viability check, and resolved calls emit identical code.
+- Full CTest 323/323 (regression 764/764), unit tests 579/579.

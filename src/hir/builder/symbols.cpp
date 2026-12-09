@@ -360,11 +360,42 @@ std::optional<std::vector<std::pair<int, int>>> HirBuilder::rank_call_arguments(
   return quality;
 }
 
+bool HirBuilder::function_accepts_arguments(FuncId id,
+                                            const std::vector<ast::Expr*>& args,
+                                            std::size_t first_param) {
+  if (!id.valid()) return false;
+  const hir::HirFunction& function = unit_.function(id);
+  if (function.params.size() < first_param || args.size() > function.params.size() - first_param) {
+    return false;
+  }
+  if (args.size() + first_param < function.params.size()) {
+    const auto defaults = parameter_defaults_.find(id.value());
+    if (defaults == parameter_defaults_.end() ||
+        defaults->second.size() != function.params.size()) {
+      return false;
+    }
+    for (std::size_t i = first_param + args.size(); i < function.params.size(); ++i) {
+      if (defaults->second[i] == nullptr) return false;
+    }
+  }
+  const std::vector<CallArgumentInfo> arguments = classify_call_arguments(args);
+  std::vector<OverloadParameter> parameters;
+  parameters.reserve(args.size());
+  for (std::size_t i = 0; i < args.size(); ++i) {
+    const hir::HirLocal& parameter =
+        function.locals[function.params[first_param + i].value()];
+    const TypeId referent = parameter.is_ref && types_.is_pointer(parameter.type)
+                                ? types_.info(parameter.type).element
+                                : parameter.type;
+    parameters.push_back({referent, parameter.mode, parameter.is_ref});
+  }
+  return rank_call_arguments(arguments, parameters).has_value();
+}
+
 std::optional<FuncId> HirBuilder::choose_overload(
     const std::vector<FuncId>& candidates, const std::vector<ast::Expr*>& call_args,
     std::size_t first_param, Span span, std::string_view what) {
   const std::vector<CallArgumentInfo> arguments = classify_call_arguments(call_args);
-
   const auto evaluate = [&](const hir::HirFunction& function)
       -> std::optional<std::vector<std::pair<int, int>>> {
     if (function.params.size() != first_param + arguments.size()) return std::nullopt;
@@ -493,6 +524,20 @@ HirBuilder::OverloadResolution HirBuilder::resolve_function_call(
     candidates.push_back(symbol.id);
   }
   if (candidates.size() < 2) return result;
+  // A same-name generic function participates only when no non-generic candidate can bind
+  // the arguments; a viable non-generic candidate always wins (S06.3.R01). Leave the call
+  // to the generic path instead of reporting "no matching overload" here.
+  bool any_viable = false;
+  for (FuncId candidate : candidates) {
+    if (function_accepts_arguments(candidate, call.args)) {
+      any_viable = true;
+      break;
+    }
+  }
+  if (!any_viable &&
+      !find_generic_functions(std::string(interner_.view(name))).empty()) {
+    return result;
+  }
   result.handled = true;
   if (const auto chosen = choose_overload(candidates, call.args, 0, span,
                                           interner_.view(name));
