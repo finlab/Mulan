@@ -53,7 +53,11 @@ set(REQUIRED
   "DW_TAG_member"
   "DW_AT_name\t(\"x\")"
   "DW_TAG_base_type"
-  "DW_ATE_signed")
+  "DW_ATE_signed"
+  "DW_AT_name\t(\"Pick\")"
+  "DW_AT_name\t(\"Pick.Some\")"
+  "DW_TAG_union_type"
+  "DW_TAG_subroutine_type")
 foreach(pattern IN LISTS REQUIRED)
   string(FIND "${output}" "${pattern}" found)
   if(found EQUAL -1)

@@ -97,10 +97,25 @@ llvm::DIType* DebugInfoBuilder::di_type(TypeId id) {
                                           static_cast<std::uint32_t>(info.align * 8));
       break;
     }
-    case TypeKind::DynamicArray:
-    case TypeKind::FunctionPointer: {
+    case TypeKind::DynamicArray: {
+      // The runtime descriptor of a dynamic array is not a language-level layout yet.
       llvm::DIType* opaque = builder_.createUnspecifiedType(name);
       result = builder_.createPointerType(opaque, info.bits,
+                                          static_cast<std::uint32_t>(info.align * 8));
+      break;
+    }
+    case TypeKind::FunctionPointer: {
+      // The value is one code pointer; describe the pointee signature so a debugger
+      // shows the parameters and the return type.
+      std::vector<llvm::Metadata*> signature;
+      signature.reserve(info.fields.size() + 1);
+      signature.push_back(di_type(info.element));
+      for (const StructField& parameter : info.fields) {
+        signature.push_back(di_type(parameter.type));
+      }
+      llvm::DISubroutineType* subroutine =
+          builder_.createSubroutineType(builder_.getOrCreateTypeArray(signature));
+      result = builder_.createPointerType(subroutine, info.bits,
                                           static_cast<std::uint32_t>(info.align * 8));
       break;
     }
@@ -135,7 +150,7 @@ llvm::DIType* DebugInfoBuilder::di_type(TypeId id) {
           builder_.getOrCreateArray(elements), di_type(types_.int_type()), 0, name);
       break;
     }
-    case TypeKind::Variant:
+    case TypeKind::Variant: result = di_variant(id, name, info); break;
     case TypeKind::Interface:
       result = builder_.createUnspecifiedType(name);
       break;
@@ -252,6 +267,77 @@ llvm::DISubroutineType* DebugInfoBuilder::signature(const mir::MirFunction& func
   }
   if (function.is_variadic) elements.push_back(builder_.createUnspecifiedParameter());
   return builder_.createSubroutineType(builder_.getOrCreateTypeArray(elements));
+}
+
+llvm::DIType* DebugInfoBuilder::di_variant(TypeId id, llvm::StringRef name,
+                                           const TypeInfo& info) {
+  if (file_ == nullptr || scope_ == nullptr) return builder_.createUnspecifiedType(name);
+  if (building_.contains(id.value())) return builder_.createUnspecifiedType(name);
+  building_.insert(id.value());
+  const std::uint32_t align =
+      static_cast<std::uint32_t>((info.align == 0 ? 1 : info.align) * 8);
+  // The payload area holds one alternative at a time: model it as a union whose
+  // members are the alternatives' payload structs, all starting at payload offset 0.
+  std::vector<llvm::Metadata*> union_members;
+  std::uint64_t payload_bits = 0;
+  for (const VariantAlt& alternative : info.alternatives) {
+    if (alternative.payload.empty()) continue;
+    std::vector<llvm::Metadata*> members;
+    std::uint64_t alternative_bits = 0;
+    std::uint32_t alternative_align = 1;
+    for (std::size_t index = 0; index < alternative.payload.size(); ++index) {
+      llvm::DIType* payload_type = di_type(alternative.payload[index]);
+      if (payload_type == nullptr) continue;
+      const TypeInfo& payload_info = types_.info(alternative.payload[index]);
+      const std::uint32_t payload_align = payload_info.align == 0 ? 1 : payload_info.align;
+      const std::uint64_t offset_bits =
+          static_cast<std::uint64_t>(
+              index < alternative.payload_offsets.size()
+                  ? alternative.payload_offsets[index]
+                  : 0) *
+          8;
+      members.push_back(builder_.createMemberType(
+          scope_, llvm::StringRef{}, file_, 0, payload_info.bits,
+          static_cast<std::uint32_t>(payload_align * 8), offset_bits,
+          llvm::DINode::FlagZero, payload_type));
+      alternative_bits = std::max(alternative_bits, offset_bits + payload_info.bits);
+      alternative_align = std::max(alternative_align, payload_align);
+    }
+    if (members.empty()) continue;
+    strings_.push_back(name.str() + "." + alternative.name);
+    llvm::StringRef alternative_name(strings_.back());
+    llvm::DIType* payload = builder_.createStructType(
+        scope_, alternative_name, file_, 0, alternative_bits,
+        static_cast<std::uint32_t>(alternative_align * 8), llvm::DINode::FlagZero, nullptr,
+        builder_.getOrCreateArray(members), 0, nullptr, alternative_name);
+    union_members.push_back(builder_.createMemberType(
+        scope_, llvm::StringRef{}, file_, 0, alternative_bits,
+        static_cast<std::uint32_t>(alternative_align * 8), 0, llvm::DINode::FlagZero,
+        payload));
+    payload_bits = std::max(payload_bits, alternative_bits);
+  }
+  std::vector<llvm::Metadata*> outer;
+  outer.push_back(builder_.createMemberType(
+      scope_, "tag", file_, 0, 32, 32, 0, llvm::DINode::FlagZero,
+      di_type(types_.uint_type())));
+  if (!union_members.empty()) {
+    const std::uint64_t payload_offset_bits =
+        static_cast<std::uint64_t>(info.payload_offset) * 8;
+    const std::uint64_t union_bits =
+        info.bits > payload_offset_bits ? info.bits - payload_offset_bits : payload_bits;
+    llvm::DIType* payload_union = builder_.createUnionType(
+        scope_, llvm::StringRef{}, file_, 0, union_bits, align, llvm::DINode::FlagZero,
+        builder_.getOrCreateArray(union_members), 0, llvm::StringRef{});
+    outer.push_back(builder_.createMemberType(
+        scope_, "payload", file_, 0, union_bits, align, payload_offset_bits,
+        llvm::DINode::FlagZero, payload_union));
+  }
+  llvm::DIType* result = builder_.createStructType(
+      scope_, name, file_, 0, info.bits, align, llvm::DINode::FlagZero, nullptr,
+      builder_.getOrCreateArray(outer), 0, nullptr, name);
+  building_.erase(id.value());
+  cache_[id.value()] = result;
+  return result;
 }
 
 void DebugInfoBuilder::emit_variables(const mir::MirFunction& function,

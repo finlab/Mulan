@@ -172,6 +172,25 @@ MU_TEST(codegen, emits_debug_handle_structs) {
   CHECK(ir.find("!DIDerivedType(tag: DW_TAG_member, name: \"tag\"") != std::string::npos);
 }
 
+MU_TEST(codegen, emits_debug_variant_and_function_pointer_types) {
+  Emitted emitted(
+      "variant Pick { Some int; None; }\n"
+      "int take((int) => int f, int x) { return f(x); }\n"
+      "int main() { Pick p = Pick.Some(3); return 0; }\n",
+      muc::host_target(), {}, muc::OptLevel::O0, /*debug_info=*/true);
+  CHECK(!emitted.diag.has_errors());
+  CHECK(emitted.result.ok);
+  if (!emitted.result.ok) return;
+  const std::string& ir = emitted.result.ir;
+  CHECK(ir.find("!DICompositeType(tag: DW_TAG_structure_type, name: \"Pick\"") !=
+        std::string::npos);
+  CHECK(ir.find("!DICompositeType(tag: DW_TAG_union_type") != std::string::npos);
+  CHECK(ir.find("name: \"Pick.Some\"") != std::string::npos);
+  CHECK(ir.find("tag: DW_TAG_member, name: \"payload\"") != std::string::npos);
+  // The function pointer describes its pointee signature instead of an opaque type.
+  CHECK(ir.find("DW_TAG_unspecified_type, name: \"fn pointer\"") == std::string::npos);
+}
+
 MU_TEST(codegen, omits_debug_info_when_disabled) {
   Emitted emitted("int main() { int value = 3; return value; }\n", muc::host_target(), {},
                   muc::OptLevel::O0, /*debug_info=*/false);

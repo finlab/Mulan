@@ -9,7 +9,9 @@
 #pragma once
 
 #include <cstdint>
+#include <deque>
 #include <initializer_list>
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -70,6 +72,8 @@ class DebugInfoBuilder {
   [[nodiscard]] llvm::DIType* di_handle_struct(TypeId id, llvm::StringRef name,
                                                const TypeInfo& info,
                                                std::initializer_list<llvm::StringRef> members);
+  [[nodiscard]] llvm::DIType* di_variant(TypeId id, llvm::StringRef name,
+                                         const TypeInfo& info);
   [[nodiscard]] llvm::DIType* forward_decl(TypeId id, llvm::StringRef name, bool is_union);
 
   const TypeTable& types_;
@@ -79,6 +83,8 @@ class DebugInfoBuilder {
   llvm::DIFile* file_ = nullptr;
   const SourceManager& sources_;
   std::unordered_map<std::uint32_t, llvm::DIType*> cache_;
+  // DIBuilder resolves StringRefs at finalize; synthesized DIE names must outlive it.
+  std::deque<std::string> strings_;
   std::unordered_set<std::uint32_t> building_;
   std::unordered_map<std::uint32_t, llvm::DIType*> forwards_;
   std::unordered_map<std::uint32_t, llvm::DIType*> objects_;

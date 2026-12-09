@@ -5554,3 +5554,19 @@ Drop constructor fields assigned through helper calls.
 - Regression `ctor_ref_field_cleanup` covers the managed struct field and the field
   with a user destructor, both assigned through a `ref` helper before a constructor
   throw (fails on the previous build). Full CTest 323/323, regression 730/730.
+
+#### build 760 — 2026-12-09
+
+Describe function pointers and variants in DWARF.
+
+- A function pointer type is a pointer to a `DW_TAG_subroutine_type` carrying the
+  parameter and return types, instead of an opaque pointee.
+- A variant is a struct with a `tag` member (32-bit) and a `payload` union holding
+  one struct per payload-carrying alternative; each alternative's payload struct
+  places its types at the variant's `payload_offsets`. Synthesized DIE names are kept
+  alive for DIBuilder finalization.
+- The `debug_info` fixture gains a variant and a function-pointer parameter; the
+  dwarfdump check asserts the Pick/Pick.Some/union/subroutine DIEs, and a codegen
+  unit test covers the IR metadata. Dynamic arrays (runtime descriptor contract) and
+  lexical blocks (MIR scope info) remain open.
+- Unit tests 576/576, full CTest 323/323, regression 730/730.
