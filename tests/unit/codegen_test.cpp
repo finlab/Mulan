@@ -37,7 +37,8 @@ struct Emitted {
 
   explicit Emitted(std::string text, muc::TargetInfo requested_target = muc::host_target(),
                    std::filesystem::path output_path = {},
-                   muc::OptLevel opt = muc::OptLevel::O0, bool debug_info = false)
+                   muc::OptLevel opt = muc::OptLevel::O0, bool debug_info = false,
+                   bool single_thread = false)
       : target(std::move(requested_target)), types(target) {
     if (muctest::needs_string_prelude(text)) {
       text = std::string(muctest::kStringPrelude) + text;
@@ -50,7 +51,7 @@ struct Emitted {
     muc::hir::HirUnit hir = hir_builder.build();
     muc::mir::MirUnit mir = muc::MirLowering(hir, types, interner).lower();
     result = muc::codegen_llvm(mir, types, target, interner, sources, output_path, opt,
-                               debug_info);
+                               debug_info, false, single_thread);
   }
 };
 
@@ -634,4 +635,17 @@ MU_TEST(codegen, reference_count_release_hooks_guard_underflow) {
   CHECK(emitted.result.ir.find("define void @muc_rt_release") != std::string::npos);
   CHECK(emitted.result.ir.find("define void @muc_rt_weak_release") != std::string::npos);
   CHECK(emitted.result.ir.find("underflow") != std::string::npos);
+}
+
+MU_TEST(codegen, array_reference_counts_are_atomic_unless_single_thread) {
+  Emitted emitted("int main() { return 0; }\n");
+  CHECK(emitted.result.ok);
+  if (!emitted.result.ok) return;
+  CHECK(emitted.result.ir.find("atomicrmw add ptr") != std::string::npos);
+
+  Emitted plain("int main() { return 0; }\n", muc::host_target(), {}, muc::OptLevel::O0,
+                false, true);
+  CHECK(plain.result.ok);
+  if (!plain.result.ok) return;
+  CHECK(plain.result.ir.find("atomic") == std::string::npos);
 }

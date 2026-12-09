@@ -322,6 +322,12 @@ namespace codegen_detail {
                          {builder.CreateExtractValue(value, {1})});
       return;
     }
+    // A dynamic array's reference count lives at header offset 0 (see NewArrayStmt);
+    // it is bumped through the array hook, matching the array release hooks.
+    if (types_.is_dynamic_array(type_id)) {
+      builder.CreateCall(array_retain_hook_, {value});
+      return;
+    }
     if (types_.is_interface_value(type_id)) {
       value = builder.CreateExtractValue(value, {0});
     }

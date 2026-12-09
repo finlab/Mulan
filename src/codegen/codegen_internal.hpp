@@ -42,7 +42,7 @@ class Generator {
  public:
   Generator(const mir::MirUnit& unit, const TypeTable& types, const TargetInfo& target,
             const StringInterner& interner, const SourceManager& sources, OptLevel opt,
-            bool debug_info, bool mingw_windows);
+            bool debug_info, bool mingw_windows, bool single_thread);
   llvm::DIFile* debug_file(Span span);
   void create_debug_info();
   void attach_debug_subprogram(const mir::MirFunction& function,
@@ -167,10 +167,17 @@ class Generator {
   llvm::Value* promote_vararg(llvm::IRBuilder<>& builder, llvm::Value* value, TypeId type_id);
   std::pair<llvm::Value*, llvm::Value*> load_rc_counts(llvm::IRBuilder<>& builder,
                                                        llvm::Value* pointer);
+  // Atomic fetch-add of the 64-bit count at `address` (a dynamic array header, offset 0)
+  // when the build may run on multiple threads; a plain load/add/store under
+  // --single-thread. Returns the previous count.
+  llvm::Value* rc_fetch_add(llvm::IRBuilder<>& builder, llvm::Value* address,
+                            llvm::Value* delta);
   // Low 32 bits are the strong count; high 32 bits are the weak count.
   llvm::Value* pack_rc_counts(llvm::IRBuilder<>& builder, llvm::Value* strong,
                               llvm::Value* weak);
   llvm::BasicBlock* block_at(BlockId id);
+  // Dynamic-array reference-count updates are atomic unless the build is single-threaded.
+  bool atomic_counts_ = true;
   std::unique_ptr<llvm::DIBuilder> di_builder_;
   std::unique_ptr<DebugInfoBuilder> debug_info_builder_;
   llvm::DICompileUnit* di_compile_unit_ = nullptr;

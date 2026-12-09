@@ -5644,3 +5644,42 @@ Scan in place in `String.split`.
 - Tradeoff / no-gain note: one private unsafe helper with an explicit readable-bytes
   contract. The `const ref` idea from the TODO was unnecessary: by-value `String`
   parameters are already borrowed by the callee.
+
+#### build 764 — 2026-12-09
+
+Atomic reference counts for dynamic arrays (minimal atomic ARC).
+
+- Parallel builds update a dynamic array's 8-byte header count with
+  `atomicrmw add i64`; `--single-thread` builds keep plain load/add/store.
+- `emit_retain_at` routes dynamic-array retains through `muc_rt_array_retain` instead of
+  the class strong/weak hook `muc_rt_retain`, so array retain and release both operate on
+  the same i64 counter. Class, weak, and interface counts stay non-atomic (S08.3.R03).
+- The array header count backs `String`'s `char[]` owner, so a parallel-build String owner
+  is now an atomic ARC (S13.4.R02.5).
+- `codegen_llvm` takes a `single_thread` flag; `muc --single-thread` threads it through.
+- Unit test asserts `atomicrmw add ptr` is emitted by default and absent under
+  `--single-thread`.
+
+## Performance / size evidence
+
+- Baseline: build 763 / host Windows x86_64 / `--release` / MSYS2 mingw64 g++ + LLVM 23.
+- Workloads: `bench/return_elision.mu` (30,000,000 iterations, checksum 165000000) and
+  `bench/split_hot.mu` (200,000 splits, checksum 13000000); both values are unchanged and
+  identical between the two builds.
+- Correctness control: full CTest 323/323 (includes the regression suite) with the new
+  build; the same compiler built with `--single-thread` isolates the atomic cost.
+
+| Metric | Before | After | Delta | Evidence |
+|---|---|---|---|---|
+| Linked size (release, hello world) | 123,985 B | 123,985 B | 0 | L1 paired builds |
+| Linked size (release, return_elision) | 125,961 B | 125,449 B | −512 B | L1 paired builds |
+| Linked size (release, split_hot) | 129,763 B | 129,722 B | −41 B | L1 paired builds |
+| return_elision (median, 21 interleaved runs) | 17.3 ms | 17.2 ms | within noise | L1 native; ranges 16.5–18.5 vs 16.3–19.3 ms |
+| split_hot (median, 21 interleaved runs) | 413.4 ms | 414.5 ms | within noise | L1 native; ranges 393.6–492.0 vs 358.0–511.5 ms |
+| split_hot atomic vs plain (same build, 21 interleaved) | 414.5 ms | 406.1 ms | +2%, within noise | L1 control (`--single-thread`) |
+
+- What shrank: the old retain hook loaded the `[strong|weak]` word, truncated, added, and
+  re-packed it; a direct i64 `lock xadd` needs less IR.
+- Cost note: uncontended atomics are not measurably slower here. Parallel builds pay the
+  atomic for every dynamic array, not only for Strings; splitting the String owner onto a
+  dedicated atomic representation would let plain `T[]` return to non-atomic counting.

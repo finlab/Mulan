@@ -33,6 +33,7 @@
 #include <llvm/IR/DerivedTypes.h>
 #include <llvm/IR/Function.h>
 #include <llvm/IR/IRBuilder.h>
+#include <llvm/IR/Instructions.h>
 #include <llvm/IR/Intrinsics.h>
 #include <llvm/IR/LegacyPassManager.h>
 #include <llvm/IR/LLVMContext.h>
@@ -367,6 +368,21 @@ namespace codegen_detail {
     llvm::Value* weak = builder.CreateTrunc(
         builder.CreateLShr(word, llvm::ConstantInt::get(i64, 32)), i32);
     return {strong, weak};
+  }
+
+
+  llvm::Value* Generator::rc_fetch_add(llvm::IRBuilder<>& builder, llvm::Value* address,
+                                       llvm::Value* delta) {
+    llvm::Type* i64 = builder.getInt64Ty();
+    if (atomic_counts_) {
+      return builder.CreateAtomicRMW(llvm::AtomicRMWInst::Add, address, delta,
+                                     llvm::MaybeAlign(8),
+                                     llvm::AtomicOrdering::SequentiallyConsistent);
+    }
+    llvm::Value* previous = builder.CreateAlignedLoad(i64, address, llvm::MaybeAlign(8));
+    builder.CreateAlignedStore(builder.CreateAdd(previous, delta), address,
+                               llvm::MaybeAlign(8));
+    return previous;
   }
 
 

@@ -16,10 +16,10 @@ CodegenResult codegen_llvm(const mir::MirUnit& unit, const TypeTable& types,
                            const TargetInfo& target, const StringInterner& interner,
                            const SourceManager& sources,
                            const std::filesystem::path& object_path, OptLevel opt,
-                           bool debug_info, bool mingw_windows) {
+                           bool debug_info, bool mingw_windows, bool single_thread) {
   CodegenResult result;
   codegen_detail::Generator generator(unit, types, target, interner, sources, opt, debug_info,
-                                      mingw_windows);
+                                      mingw_windows, single_thread);
   if (!generator.build()) {
     result.error = generator.error();
     result.llvm_data_layout = generator.llvm_layout();

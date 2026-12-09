@@ -355,10 +355,8 @@ namespace codegen_detail {
               llvm::ConstantPointerNull::get(llvm::PointerType::getUnqual(context_))),
           done, increment);
       builder.SetInsertPoint(increment);
-      llvm::Value* rc = builder.CreateLoad(i64, array_retain_hook_->getArg(0));
-      builder.CreateStore(
-          builder.CreateAdd(rc, llvm::ConstantInt::get(i64, 1)),
-          array_retain_hook_->getArg(0));
+      rc_fetch_add(builder, array_retain_hook_->getArg(0),
+                   llvm::ConstantInt::get(i64, 1));
       builder.CreateBr(done);
       builder.SetInsertPoint(done);
       builder.CreateRetVoid();
@@ -395,9 +393,9 @@ namespace codegen_detail {
               llvm::ConstantPointerNull::get(llvm::PointerType::getUnqual(context_))),
           done, decrement);
       builder.SetInsertPoint(decrement);
-      llvm::Value* rc = builder.CreateLoad(i64, array_release_hook_->getArg(0));
-      llvm::Value* next = builder.CreateSub(rc, llvm::ConstantInt::get(i64, 1));
-      builder.CreateStore(next, array_release_hook_->getArg(0));
+      llvm::Value* previous = rc_fetch_add(builder, array_release_hook_->getArg(0),
+                                           llvm::ConstantInt::getSigned(i64, -1));
+      llvm::Value* next = builder.CreateSub(previous, llvm::ConstantInt::get(i64, 1));
       builder.CreateCondBr(
           builder.CreateICmpEQ(next, llvm::ConstantInt::get(i64, 0)), drop_check,
           done);
@@ -477,9 +475,10 @@ namespace codegen_detail {
               llvm::ConstantPointerNull::get(llvm::PointerType::getUnqual(context_))),
           done, decrement);
       builder.SetInsertPoint(decrement);
-      llvm::Value* rc = builder.CreateLoad(i64, array_release_interface_hook_->getArg(0));
-      llvm::Value* next = builder.CreateSub(rc, llvm::ConstantInt::get(i64, 1));
-      builder.CreateStore(next, array_release_interface_hook_->getArg(0));
+      llvm::Value* previous = rc_fetch_add(
+          builder, array_release_interface_hook_->getArg(0),
+          llvm::ConstantInt::getSigned(i64, -1));
+      llvm::Value* next = builder.CreateSub(previous, llvm::ConstantInt::get(i64, 1));
       builder.CreateCondBr(
           builder.CreateICmpEQ(next, llvm::ConstantInt::get(i64, 0)), loop_entry, done);
       builder.SetInsertPoint(loop_entry);
@@ -555,10 +554,10 @@ namespace codegen_detail {
               llvm::ConstantPointerNull::get(llvm::PointerType::getUnqual(context_))),
           done, decrement);
       builder.SetInsertPoint(decrement);
-      llvm::Value* rc =
-          builder.CreateLoad(i64, array_release_struct_hook_->getArg(0));
-      llvm::Value* next = builder.CreateSub(rc, llvm::ConstantInt::get(i64, 1));
-      builder.CreateStore(next, array_release_struct_hook_->getArg(0));
+      llvm::Value* previous = rc_fetch_add(
+          builder, array_release_struct_hook_->getArg(0),
+          llvm::ConstantInt::getSigned(i64, -1));
+      llvm::Value* next = builder.CreateSub(previous, llvm::ConstantInt::get(i64, 1));
       builder.CreateCondBr(
           builder.CreateICmpEQ(next, llvm::ConstantInt::get(i64, 0)), loop_entry,
           done);
