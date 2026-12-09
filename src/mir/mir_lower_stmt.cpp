@@ -134,6 +134,14 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
           check.alternative = data.alternative;
           check.fail = emit_raise(types_.borrow_conflict_error_type(), statement.span);
           emit(mir::Stmt{statement.span, std::move(check)});
+        } else if constexpr (std::is_same_v<T, hir::HirRelease>) {
+          TypeId place_type = types_.error_type();
+          mir::Place place = lower_place(data.place, &place_type, statement.span);
+          // Destroy the value (manual hooks and managed leaves), then leave a zeroed shell
+          // for the construction that follows.
+          emit(mir::Stmt{statement.span,
+                         mir::ReleaseStmt{mir::Operand{place_type, place}}});
+          emit(mir::Stmt{statement.span, mir::ClearStmt{std::move(place), place_type}});
         } else if constexpr (std::is_same_v<T, hir::HirBorrowAcquire>) {
           function_->locals[data.destination.value()].is_borrow_guard = true;
           TypeId source_type = types_.error_type();
@@ -414,7 +422,10 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
           if (std::holds_alternative<mir::VoidValue>(init.value)) {
             internal("local variable initialized with a void value");
           }
-          const bool managed = managed_value(init_expr.type);
+          // A constructed variant temporary transfers its storage into the declaration;
+          // a whole-value copy would release the zeroed destination shell and call the
+          // first alternative's destructor on zeros.
+          const bool managed = managed_value(init_expr.type) || types_.is_variant(init_expr.type);
           if (managed) {
             if (const auto* place = std::get_if<mir::Place>(&init.value);
                 place != nullptr && place->projections.empty() &&
@@ -429,7 +440,18 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
               // conversion only changed the operand view.
               const TypeId source_type =
                   function_->locals[source.local.value()].type;
-              emit(mir::Stmt{statement.span, mir::ClearStmt{source, source_type}});
+              if (types_.is_variant(source_type)) {
+                // A moved-out variant temp leaves a zeroed shell; marking it transferred
+                // keeps every cleanup path from destroying the newly owned payload twice.
+                mir::AssignStmt zero;
+                zero.place = source;
+                zero.rvalue = mir::ZeroRvalue{source_type};
+                zero.moves = true;
+                emit(mir::Stmt{statement.span, std::move(zero)});
+                function_->locals[source.local.value()].is_transferred = true;
+              } else {
+                emit(mir::Stmt{statement.span, mir::ClearStmt{source, source_type}});
+              }
               return;
             }
           }
@@ -757,6 +779,7 @@ void MirLowering::emit_temp_releases_from(std::size_t mark, Span span) {
       }
     }
     if (constructing) continue;  // partially constructed: the destructor must not run
+    if (function_->locals[id.value()].is_transferred) continue;
     const TypeId type = function_->locals[id.value()].type;
     if (types_.is_struct(type) && contains_user_destructor(type)) {
       // A struct temporary owns its fields through the destructor walk (the single

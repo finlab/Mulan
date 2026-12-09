@@ -142,6 +142,10 @@ class Printer {
       for (HirStmtId child : group->stmts) print_stmt(function, child, indent);
       return;
     }
+    if (const auto* release = std::get_if<hir::HirRelease>(&statement.data)) {
+      line(indent, "release " + place(function, release->place));
+      return;
+    }
     if (const auto* check = std::get_if<hir::HirTagCheck>(&statement.data)) {
       line(indent, "tag-check " + place(function, check->variant) + " == " +
                        std::to_string(check->alternative));

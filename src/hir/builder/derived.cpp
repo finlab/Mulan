@@ -289,4 +289,153 @@ FuncId HirBuilder::synthesize_derived_hook(TypeId type, bool is_move, bool assig
   synthesizing_derived_hooks_.erase(key);
   return id;
 }
+
+HirStmtId HirBuilder::build_variant_assignment(const hir::HirPlace& destination,
+                                               HirExprId value, bool moving, Span span) {
+  const TypeId type = place_type(destination);
+  const TypeInfo& info = types_.info(type);
+  if (moving) {
+    std::unordered_set<std::uint32_t> move_seen;
+    if (!type_movable(type, move_seen)) {
+      error(span, DiagId::SemaUnsupported,
+            "cannot move-assign a variant whose payload is not movable");
+      return {};
+    }
+  }
+  hir::HirPlace source;
+  bool source_is_move = moving;
+  bool reuse_value_expr = false;
+  if (const auto* move = std::get_if<hir::HirMove>(&unit_.expr(value).data)) {
+    source = move->place;
+    source_is_move = true;
+    reuse_value_expr = true;
+  } else if (const auto* read = std::get_if<hir::HirPlaceRead>(&unit_.expr(value).data)) {
+    source = read->place;
+    reuse_value_expr = true;
+  } else {
+    // A prvalue construct becomes a statement-scoped temporary first: the assignment reads
+    // the source tag and payloads more than once.
+    const LocalId temp = add_local(interner_.intern("$tmp_variant_assign"), type, false,
+                                   false, span);
+    pending_stmts_.push_back(
+        unit_.add_stmt(span, hir::HirLocalDecl{temp, value}));
+    source = hir::HirPlace{temp, {}};
+  }
+  if (source_is_move && place_key(destination) == place_key(source)) {
+    error(span, DiagId::SemaUnsupported, "cannot move a value into itself");
+    return {};
+  }
+  const auto with_tag = [](hir::HirPlace place) {
+    place.projections.push_back(hir::HirProjection{
+        hir::HirProjection::Kind::VariantTag, HirExprId{}, 0});
+    return place;
+  };
+  const auto with_payload = [](hir::HirPlace place, std::uint32_t alternative,
+                               std::uint32_t slot) {
+    place.projections.push_back(hir::HirProjection{
+        hir::HirProjection::Kind::VariantPayload, HirExprId{}, alternative, slot});
+    return place;
+  };
+  const auto tag_read = [&](const hir::HirPlace& place) {
+    return unit_.add_expr(types_.int_type(), span,
+                          hir::HirPlaceRead{with_tag(place)});
+  };
+  const auto read = [&](const hir::HirPlace& place, TypeId read_type) {
+    return unit_.add_expr(read_type, span, hir::HirPlaceRead{place});
+  };
+  const auto condition_for = [&](std::uint32_t alternative) {
+    const HirExprId tag = tag_read(source);
+    const HirExprId constant =
+        unit_.add_expr(types_.int_type(), span, hir::HirIntLiteral{alternative});
+    return unit_.add_expr(types_.bool_type(), span,
+                          hir::HirBinary{BinaryOp::Equal, tag, constant});
+  };
+
+  // Same alternative: assign the payload slots in place (S07.4.R07.5).
+  HirStmtId same_alternatives = unit_.add_stmt(span, hir::HirBlock{});
+  for (std::size_t alt = info.alternatives.size(); alt-- > 0;) {
+    std::vector<HirStmtId> assigns;
+    for (std::size_t slot = 0; slot < info.alternatives[alt].payload.size(); ++slot) {
+      const TypeId payload_type = info.alternatives[alt].payload[slot];
+      const hir::HirPlace payload_destination =
+          with_payload(destination, static_cast<std::uint32_t>(alt),
+                       static_cast<std::uint32_t>(slot));
+      const hir::HirPlace payload_source =
+          with_payload(source, static_cast<std::uint32_t>(alt),
+                       static_cast<std::uint32_t>(slot));
+      if (member_hooks_needed(payload_type, source_is_move, true)) {
+        const std::optional<FuncId> hook =
+            hook_for(payload_type, source_is_move, true);
+        if (!hook.has_value()) {
+          error(span, DiagId::SemaUnsupported,
+                "this variant payload type has no derived assignment yet");
+          continue;
+        }
+        const HirExprId slot_pointer =
+            unit_.add_expr(types_.pointer_to(payload_type), span,
+                           hir::HirAddressOf{payload_destination});
+        const HirExprId argument =
+            ref_argument(read(payload_source, payload_type), *hook, span);
+        const HirExprId call = unit_.add_expr(types_.void_type(), span,
+                                              hir::HirCall{*hook, {slot_pointer, argument}});
+        assigns.push_back(unit_.add_stmt(span, hir::HirExprStmt{call}));
+      } else if (source_is_move) {
+        const HirExprId moved =
+            unit_.add_expr(payload_type, span, hir::HirMove{payload_source});
+        assigns.push_back(unit_.add_stmt(
+            span, hir::HirAssign{payload_destination, moved}));
+      } else {
+        assigns.push_back(unit_.add_stmt(
+            span, hir::HirAssign{payload_destination,
+                                 read(payload_source, payload_type)}));
+      }
+    }
+    hir::HirBlock body;
+    body.stmts = std::move(assigns);
+    const HirStmtId body_id = unit_.add_stmt(span, std::move(body));
+    same_alternatives = unit_.add_stmt(
+        span, hir::HirIf{condition_for(static_cast<std::uint32_t>(alt)), body_id,
+                         same_alternatives});
+  }
+  hir::HirBlock same_block;
+  same_block.stmts.push_back(same_alternatives);
+
+  // Different alternative: release the old active payload, then the derived copy/move
+  // constructor builds the new payload in place.
+  std::vector<HirStmtId> different;
+  different.push_back(unit_.add_stmt(span, hir::HirRelease{destination}));
+  if (const auto hook = hook_for(type, source_is_move, false)) {
+    const HirExprId slot_pointer = unit_.add_expr(types_.pointer_to(type), span,
+                                                  hir::HirAddressOf{destination});
+    const HirExprId argument = ref_argument(read(source, type), *hook, span);
+    const HirExprId call = unit_.add_expr(types_.void_type(), span,
+                                          hir::HirCall{*hook, {slot_pointer, argument}});
+    different.push_back(unit_.add_stmt(span, hir::HirExprStmt{call}));
+  } else {
+    error(span, DiagId::SemaUnsupported,
+          "this variant has no derived copy or move constructor");
+  }
+  hir::HirBlock different_block;
+  different_block.stmts = std::move(different);
+
+  // Tags are read before the different-alternative branch destroys the old payload. The
+  // caller's source expression is reused for the source tag so it is not orphaned.
+  const HirExprId destination_tag = tag_read(destination);
+  HirExprId source_tag;
+  if (reuse_value_expr) {
+    unit_.expr(value).type = types_.int_type();
+    unit_.expr(value).span = span;
+    unit_.expr(value).data = hir::HirPlaceRead{with_tag(source)};
+    source_tag = value;
+  } else {
+    source_tag = tag_read(source);
+  }
+  const HirExprId same_condition = unit_.add_expr(
+      types_.bool_type(), span,
+      hir::HirBinary{BinaryOp::Equal, destination_tag, source_tag});
+  const HirStmtId same_id = unit_.add_stmt(span, std::move(same_block));
+  const HirStmtId different_id = unit_.add_stmt(span, std::move(different_block));
+  return unit_.add_stmt(span, hir::HirIf{same_condition, same_id, different_id});
+}
+
 }  // namespace muc

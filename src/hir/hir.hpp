@@ -402,12 +402,18 @@ struct HirTagCheck {
   std::uint32_t alternative = 0;
 };
 
+// Compiler-generated: destroy the value in `place`, then leave it zeroed. Derived variant
+// assignment uses it to release the previous active payload before constructing the new one.
+struct HirRelease {
+  HirPlace place;
+};
+
 using HirStmtData =
     std::variant<HirBlock, HirReturn, HirExprStmt, HirLocalDecl, HirAssign, HirWeakBind,
                  HirIf, HirWhile,
                  HirFor, HirBreak, HirContinue, HirUnsafeBlock, HirUnreachable, HirThrow,
                  HirTry, HirExternStore, HirPara, HirStmtGroup, HirBorrowAcquire,
-                 HirTagCheck>;
+                 HirTagCheck, HirRelease>;
 
 struct HirStmt {
   HirId id;

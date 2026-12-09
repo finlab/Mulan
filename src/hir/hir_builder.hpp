@@ -340,6 +340,11 @@ class HirBuilder {
                                std::size_t offset);
   void fill_default_arguments(FuncId function, std::vector<HirExprId>& args, Span span);
   [[nodiscard]] HirExprId materialize_copy(HirExprId value, Span span);
+  // Assignment into a variant whose payload declares hooks: same-alternative assignment
+  // calls member assignment hooks; a different alternative destroys the old payload and
+  // copy/move-constructs the new one (07 S07.4.R07.5).
+  [[nodiscard]] HirStmtId build_variant_assignment(const hir::HirPlace& destination,
+                                                   HirExprId value, bool moving, Span span);
   // Wraps `value` in an implicit conversion when allowed; false means the types do not unify.
   bool convert_to(HirExprId& value, TypeId expected);
   [[nodiscard]] HirExprId make_error(Span span);

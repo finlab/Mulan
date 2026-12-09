@@ -6137,3 +6137,36 @@ Derived variant copy and move operations.
 
 - Synthesis runs only for variants whose active payloads declare hooks; programs without such
   types generate identical code.
+
+#### build 783 — 2026-12-10
+
+Derived variant assignment.
+
+- Assignment into a variant with hook-bearing payloads now dispatches on the runtime tags.
+  The same alternative assigns each payload slot in place, calling the member assignment
+  hooks where declared; a different alternative releases the old active payload and
+  copy/move-constructs the new one through the derived constructor (S07.4.R07.5).
+- A whole-value move into a compiler-generated variant temporary (and the declaration
+  transfer of a constructed variant) no longer releases the zero-initialized destination:
+  releasing a zeroed variant would call the first alternative's destructor on zeros.
+  Transferred variant shells are zeroed and marked transferred so no cleanup path destroys
+  the payload twice.
+- `HirRelease` is a compiler-generated statement: it releases a place's value and clears it.
+  MIR lowers it to `ReleaseStmt` + `ClearStmt`.
+- Moving a variant into itself is rejected.
+- Tests: `variant_assign_hooks`; the former negative `derived_variant_hook_assign` is now a
+  supported case.
+
+## Performance / size evidence
+
+- Baseline: build 782 (saved binary), same toolchain, `--release`, x86_64-w64-mingw32.
+- Workloads: `tests/regression/cases/sum_basic.mu` and a hello-world unit.
+- Correctness control: full CTest 323/323, regression 779/779.
+
+| Metric | Before | After | Delta | Evidence |
+|---|---|---|---|---|
+| Linked size, sum_basic | 126371 B | 126371 B | 0 | L1 (paired builds) |
+| Linked size, hello | 124158 B | 124158 B | 0 | L1 (paired builds) |
+
+- Variant assignment lowering only changes functions that assign hook-bearing variants;
+  other programs generate identical code.

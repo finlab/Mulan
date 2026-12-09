@@ -182,6 +182,8 @@ class Collector {
             scan_place(data.source);
           } else if constexpr (std::is_same_v<T, hir::HirTagCheck>) {
             scan_place(data.variant);
+          } else if constexpr (std::is_same_v<T, hir::HirRelease>) {
+            scan_place(data.place);
           } else {
             static_assert(sizeof(T) == 0, "unhandled HIR statement in reference collection");
           }
