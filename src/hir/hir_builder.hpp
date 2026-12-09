@@ -400,6 +400,11 @@ class HirBuilder {
   [[nodiscard]] std::optional<std::vector<std::pair<int, int>>> rank_call_arguments(
       const std::vector<CallArgumentInfo>& arguments,
       const std::vector<OverloadParameter>& parameters) const;
+  // Ranks one concrete candidate against the arguments, honoring trailing default
+  // arguments (missing trailing arguments must all have defaults). Nullopt = not viable.
+  [[nodiscard]] std::optional<std::vector<std::pair<int, int>>> rank_candidate(
+      FuncId function, std::size_t first_param,
+      const std::vector<CallArgumentInfo>& arguments) const;
   // Whether `function` accepts `args` (arity, default padding, type/mode ranking) without
   // emitting diagnostics. `first_param` skips an implicit receiver. Used to let generic
   // candidates take over when no non-generic candidate can bind the call (S06.3.R01).
@@ -656,11 +661,12 @@ class HirBuilder {
   [[nodiscard]] bool c_abi_compatible(TypeId type) const;
   // Full unit names (`a.b`) to their program index, for qualified names.
   std::unordered_map<std::string, std::uint32_t> unit_by_name_;
-  // Resolves `a.b.f` / `a.b.T` to a symbol in the target unit (S15.3.R03): public symbols
+  // Resolves `a.b.f` / `a.b.T` to symbols in the target unit (S15.3.R03): public symbols
   // are visible everywhere, internal ones only within the same library; private units and
-  // private symbols are never reachable.
-  std::optional<FuncId> find_qualified_function(const std::string& unit_name,
-                                                InternedString name);
+  // private symbols are never reachable. Same-name declarations in the unit form an
+  // overload set.
+  [[nodiscard]] std::vector<FuncId> find_qualified_functions(
+      const std::string& unit_name, InternedString name);
   std::unordered_map<InternedString, std::vector<TypeSymbol>> type_symbols_;
   const SourceManager& sources_;
   StringInterner& interner_;

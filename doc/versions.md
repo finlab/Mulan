@@ -5936,3 +5936,25 @@ Mixed non-generic and generic call candidates.
 - Compile-time-only: calls whose names have no generic declaration skip the extra
   viability check, and resolved calls emit identical code.
 - Full CTest 323/323 (regression 764/764), unit tests 579/579.
+
+#### build 776 — 2026-12-10
+
+Default arguments and cross-unit declarations in overload resolution.
+
+- Default arguments participate in candidate filtering: a candidate stays viable for a
+  shorter call when every omitted trailing parameter has a default (S06.3.R01.5). Ranking
+  covers the provided arguments only; two candidates equally viable after padding are
+  ambiguous.
+- Visible declarations from different units form one overload set; an identical signature
+  across units is still a duplicate declaration. Qualified calls (`a.b.f(...)`) resolve
+  overloads inside the named unit and fall back to a qualified generic declaration when no
+  non-generic candidate binds.
+- Variadic functions rank their fixed parameters only and accept any additional arguments.
+- Tests: `overload_default_args`, `overload_xunit`, negative `overload_default_ambiguous`
+  and `overload_xunit_duplicate`.
+
+## Performance / size evidence
+
+- Compile-time-only: resolution work is proportional to the number of same-name candidates;
+  generated calls are unchanged for programs without overloads.
+- Full CTest 323/323 (regression 768/768), unit tests 579/579.

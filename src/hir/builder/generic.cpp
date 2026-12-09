@@ -33,14 +33,15 @@ namespace muc {
 
 using namespace hir_detail;
 
-std::optional<FuncId> HirBuilder::find_qualified_function(const std::string& unit_name,
-                                                         InternedString name) {
+std::vector<FuncId> HirBuilder::find_qualified_functions(const std::string& unit_name,
+                                                        InternedString name) {
+  std::vector<FuncId> result;
   const auto unit = unit_by_name_.find(unit_name);
-  if (unit == unit_by_name_.end()) return std::nullopt;
+  if (unit == unit_by_name_.end()) return result;
   const ast::Program* target = programs_[unit->second];
-  if (target->unit_visibility == ast::Visibility::Private) return std::nullopt;
+  if (target->unit_visibility == ast::Visibility::Private) return result;
   const auto found = function_symbols_.find(name);
-  if (found == function_symbols_.end()) return std::nullopt;
+  if (found == function_symbols_.end()) return result;
   const std::string current_library = unit_library(programs_[current_unit_]->unit_name);
   const std::string target_library = unit_library(unit_name);
   for (const FunctionSymbol& symbol : found->second) {
@@ -50,9 +51,10 @@ std::optional<FuncId> HirBuilder::find_qualified_function(const std::string& uni
         current_library != target_library) {
       continue;
     }
-    return symbol.id;
+    if (!symbol.id.valid() || symbol.id.value() >= unit_.functions.size()) continue;
+    result.push_back(symbol.id);
   }
-  return std::nullopt;
+  return result;
 }
 
 std::vector<const HirBuilder::GenericFuncDecl*> HirBuilder::find_generic_functions(

@@ -155,46 +155,67 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
               return make_error(expr.span);
             }
             const InternedString callee_name = interner_.intern(segments.back());
-            const auto callee = find_qualified_function(prefix, callee_name);
-            if (!callee.has_value()) {
-              std::vector<const GenericFuncDecl*> qualified_generics;
-              for (const GenericFuncDecl* candidate :
-                   find_generic_functions(std::string(interner_.view(callee_name)))) {
-                if (candidate->unit != unit_index->second) continue;
-                if (candidate->visibility == ast::Visibility::Private) continue;
-                if (candidate->visibility == ast::Visibility::Internal &&
-                    unit_library(prefix) !=
-                        unit_library(programs_[current_unit_]->unit_name)) {
-                  continue;
-                }
-                qualified_generics.push_back(candidate);
+            const std::vector<FuncId> qualified =
+                find_qualified_functions(prefix, callee_name);
+            std::vector<const GenericFuncDecl*> qualified_generics;
+            for (const GenericFuncDecl* candidate :
+                 find_generic_functions(std::string(interner_.view(callee_name)))) {
+              if (candidate->unit != unit_index->second) continue;
+              if (candidate->visibility == ast::Visibility::Private) continue;
+              if (candidate->visibility == ast::Visibility::Internal &&
+                  unit_library(prefix) !=
+                      unit_library(programs_[current_unit_]->unit_name)) {
+                continue;
               }
-              if (!qualified_generics.empty()) {
-                if (const auto* generic =
-                        pick_generic_function(qualified_generics, call)) {
-                  std::vector<TypeId> explicit_types;
-                  if (!call.type_args.empty()) {
-                    for (const ast::TypeExpr* argument : call.type_args) {
-                      explicit_types.push_back(argument != nullptr
-                                                   ? lower_type(*argument)
-                                                   : types_.error_type());
-                    }
-                  }
-                  std::vector<HirExprId> args;
-                  if (auto instance = resolve_generic_call(
-                          *generic, callee_name, call, expr.span, args,
-                          call.type_args.empty() ? nullptr : &explicit_types, expected)) {
-                    const TypeId result = unit_.function(*instance).return_type;
-                    note_call_arguments(*instance, 0, args, expr.span);
-                    HirExprId call_expr =
-                        add(result, hir::HirCall{*instance, std::move(args)});
-                    if (unit_.function(*instance).returns_ref) {
-                      call_expr = read_ref_result(call_expr, expr.span);
-                    }
-                    return finish(call_expr);
-                  }
-                  return make_error(expr.span);
+              qualified_generics.push_back(candidate);
+            }
+            std::optional<FuncId> callee;
+            if (!qualified.empty()) {
+              std::vector<FuncId> viable;
+              for (FuncId candidate : qualified) {
+                if (function_accepts_arguments(candidate, call.args)) {
+                  viable.push_back(candidate);
                 }
+              }
+              if (viable.size() == 1) {
+                callee = viable.front();
+              } else if (viable.size() > 1) {
+                callee = choose_overload(viable, call.args, 0, expr.span,
+                                         interner_.view(callee_name));
+                if (!callee.has_value()) return make_error(expr.span);
+              } else if (qualified_generics.empty()) {
+                // No candidate binds and there is no generic fallback: report the
+                // no-match diagnostic from the full candidate set.
+                callee = choose_overload(qualified, call.args, 0, expr.span,
+                                         interner_.view(callee_name));
+                if (!callee.has_value()) return make_error(expr.span);
+              }
+            }
+            if (!callee.has_value() && !qualified_generics.empty()) {
+              if (const auto* generic =
+                      pick_generic_function(qualified_generics, call)) {
+                std::vector<TypeId> explicit_types;
+                if (!call.type_args.empty()) {
+                  for (const ast::TypeExpr* argument : call.type_args) {
+                    explicit_types.push_back(argument != nullptr
+                                                 ? lower_type(*argument)
+                                                 : types_.error_type());
+                  }
+                }
+                std::vector<HirExprId> args;
+                if (auto instance = resolve_generic_call(
+                        *generic, callee_name, call, expr.span, args,
+                        call.type_args.empty() ? nullptr : &explicit_types, expected)) {
+                  const TypeId result = unit_.function(*instance).return_type;
+                  note_call_arguments(*instance, 0, args, expr.span);
+                  HirExprId call_expr =
+                      add(result, hir::HirCall{*instance, std::move(args)});
+                  if (unit_.function(*instance).returns_ref) {
+                    call_expr = read_ref_result(call_expr, expr.span);
+                  }
+                  return finish(call_expr);
+                }
+                return make_error(expr.span);
               }
             }
             if (!callee.has_value()) {

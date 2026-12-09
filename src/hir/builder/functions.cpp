@@ -174,13 +174,20 @@ void HirBuilder::declare_functions() {
         }
         // C headers are commonly bound by several units; identical `extern`
         // declarations of the same symbol are one declaration, not a conflict.
-        if (!function->is_extern || !symbol.id.valid() ||
-            symbol.id.value() >= unit_.functions.size() ||
-            !unit_.function(symbol.id).is_extern ||
-            !extern_signature_matches(*function, unit_.function(symbol.id))) {
-          duplicate = true;
-          break;
+        const bool existing_extern =
+            symbol.id.valid() && symbol.id.value() < unit_.functions.size() &&
+            unit_.function(symbol.id).is_extern;
+        if (function->is_extern || existing_extern) {
+          if (!function->is_extern || !existing_extern ||
+              !extern_signature_matches(*function, unit_.function(symbol.id))) {
+            duplicate = true;
+            break;
+          }
+          continue;
         }
+        // Visible non-extern declarations in different units may overload too; an exact
+        // duplicate signature is still rejected after lowering.
+        continue;
       }
     }
     if (duplicate) {
@@ -270,8 +277,12 @@ void HirBuilder::declare_functions() {
     // still a duplicate declaration (S06.3.R01.1).
     if (!lowered.is_extern) {
       for (const FunctionSymbol& symbol : function_symbols_[function->name]) {
-        if (symbol.unit != current_unit_) continue;
         if (symbol.id.value() >= unit_.functions.size()) continue;
+        if (symbol.unit != current_unit_ &&
+            (symbol.visibility == ast::Visibility::Private ||
+             visibility == ast::Visibility::Private)) {
+          continue;
+        }
         const hir::HirFunction& existing = unit_.function(symbol.id);
         if (!existing.is_extern && same_mulan_signature(lowered, existing)) {
           error(function->span, DiagId::SemaDuplicateName,

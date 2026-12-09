@@ -360,28 +360,30 @@ std::optional<std::vector<std::pair<int, int>>> HirBuilder::rank_call_arguments(
   return quality;
 }
 
-bool HirBuilder::function_accepts_arguments(FuncId id,
-                                            const std::vector<ast::Expr*>& args,
-                                            std::size_t first_param) {
-  if (!id.valid()) return false;
+std::optional<std::vector<std::pair<int, int>>> HirBuilder::rank_candidate(
+    FuncId id, std::size_t first_param,
+    const std::vector<CallArgumentInfo>& arguments) const {
+  if (!id.valid()) return std::nullopt;
   const hir::HirFunction& function = unit_.function(id);
-  if (function.params.size() < first_param || args.size() > function.params.size() - first_param) {
-    return false;
-  }
-  if (args.size() + first_param < function.params.size()) {
+  if (function.params.size() < first_param) return std::nullopt;
+  const std::size_t fixed = function.params.size() - first_param;
+  if (arguments.size() < fixed) {
     const auto defaults = parameter_defaults_.find(id.value());
     if (defaults == parameter_defaults_.end() ||
         defaults->second.size() != function.params.size()) {
-      return false;
+      return std::nullopt;
     }
-    for (std::size_t i = first_param + args.size(); i < function.params.size(); ++i) {
-      if (defaults->second[i] == nullptr) return false;
+    for (std::size_t i = first_param + arguments.size(); i < function.params.size(); ++i) {
+      if (defaults->second[i] == nullptr) return std::nullopt;
     }
+  } else if (arguments.size() > fixed && !function.is_variadic) {
+    return std::nullopt;
   }
-  const std::vector<CallArgumentInfo> arguments = classify_call_arguments(args);
+  // Only fixed parameters are ranked; a variadic tail accepts the remaining arguments.
+  const std::size_t ranked = std::min(arguments.size(), fixed);
   std::vector<OverloadParameter> parameters;
-  parameters.reserve(args.size());
-  for (std::size_t i = 0; i < args.size(); ++i) {
+  parameters.reserve(ranked);
+  for (std::size_t i = 0; i < ranked; ++i) {
     const hir::HirLocal& parameter =
         function.locals[function.params[first_param + i].value()];
     const TypeId referent = parameter.is_ref && types_.is_pointer(parameter.type)
@@ -389,33 +391,29 @@ bool HirBuilder::function_accepts_arguments(FuncId id,
                                 : parameter.type;
     parameters.push_back({referent, parameter.mode, parameter.is_ref});
   }
-  return rank_call_arguments(arguments, parameters).has_value();
+  const std::vector<CallArgumentInfo> ranked_arguments(arguments.begin(),
+                                                       arguments.begin() + ranked);
+  return rank_call_arguments(ranked_arguments, parameters);
+}
+
+bool HirBuilder::function_accepts_arguments(FuncId id,
+                                            const std::vector<ast::Expr*>& args,
+                                            std::size_t first_param) {
+  return rank_candidate(id, first_param, classify_call_arguments(args)).has_value();
 }
 
 std::optional<FuncId> HirBuilder::choose_overload(
     const std::vector<FuncId>& candidates, const std::vector<ast::Expr*>& call_args,
     std::size_t first_param, Span span, std::string_view what) {
   const std::vector<CallArgumentInfo> arguments = classify_call_arguments(call_args);
-  const auto evaluate = [&](const hir::HirFunction& function)
+  const auto evaluate = [&](FuncId candidate)
       -> std::optional<std::vector<std::pair<int, int>>> {
-    if (function.params.size() != first_param + arguments.size()) return std::nullopt;
-    std::vector<OverloadParameter> parameters;
-    parameters.reserve(arguments.size());
-    for (std::size_t i = 0; i < arguments.size(); ++i) {
-      const hir::HirLocal& parameter =
-          function.locals[function.params[first_param + i].value()];
-      const TypeId referent =
-          parameter.is_ref && types_.is_pointer(parameter.type)
-              ? types_.info(parameter.type).element
-              : parameter.type;
-      parameters.push_back({referent, parameter.mode, parameter.is_ref});
-    }
-    return rank_call_arguments(arguments, parameters);
+    return rank_candidate(candidate, first_param, arguments);
   };
 
   std::vector<std::pair<FuncId, std::vector<std::pair<int, int>>>> viable;
   for (FuncId candidate : candidates) {
-    if (auto quality = evaluate(unit_.function(candidate)); quality.has_value()) {
+    if (auto quality = evaluate(candidate); quality.has_value()) {
       viable.emplace_back(candidate, std::move(*quality));
     }
   }
@@ -426,7 +424,9 @@ std::optional<FuncId> HirBuilder::choose_overload(
   }
   const auto dominates = [](const auto& left, const auto& right) {
     bool strictly_better = false;
-    for (std::size_t i = 0; i < left.size(); ++i) {
+    // A variadic or defaulted tail has no ranking; compare the common prefix.
+    const std::size_t common = std::min(left.size(), right.size());
+    for (std::size_t i = 0; i < common; ++i) {
       if (left[i].first < right[i].first ||
           (left[i].first == right[i].first && left[i].second < right[i].second)) {
         return false;
@@ -484,7 +484,9 @@ std::optional<std::size_t> HirBuilder::choose_interface_signature(
   }
   const auto dominates = [](const auto& left, const auto& right) {
     bool strictly_better = false;
-    for (std::size_t i = 0; i < left.size(); ++i) {
+    // A variadic or defaulted tail has no ranking; compare the common prefix.
+    const std::size_t common = std::min(left.size(), right.size());
+    for (std::size_t i = 0; i < common; ++i) {
       if (left[i].first < right[i].first ||
           (left[i].first == right[i].first && left[i].second < right[i].second)) {
         return false;
@@ -520,7 +522,6 @@ HirBuilder::OverloadResolution HirBuilder::resolve_function_call(
     if (!symbol.id.valid() || symbol.id.value() >= unit_.functions.size()) continue;
     const hir::HirFunction& function = unit_.function(symbol.id);
     if (function.is_extern || function.is_export) continue;
-    if (function.params.size() != call.args.size()) continue;
     candidates.push_back(symbol.id);
   }
   if (candidates.size() < 2) return result;
