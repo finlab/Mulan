@@ -221,6 +221,11 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
               "`return` is not allowed in a destructor");
         return {};
       }
+      if (para_section_depth_ > 0) {
+        error(ret.span, DiagId::SemaParaControl,
+              "`return` cannot leave a 'para' section");
+        return {};
+      }
       flow_terminated_ = true;
       if (current_->returns_ref) {
         HirExprId address;
@@ -497,6 +502,10 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
       flow_terminated_ = true;
       if (loop_depth_ == 0) {
         error(statement.span, DiagId::SemaLoopControl, "'break' outside a loop");
+      } else if (!para_loop_floors_.empty() &&
+                 loop_depth_ == para_loop_floors_.back()) {
+        error(statement.span, DiagId::SemaParaControl,
+              "'break' cannot leave a 'para' section");
       }
       return unit_.add_stmt(statement.span, hir::HirBreak{});
     }
@@ -504,6 +513,10 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
       flow_terminated_ = true;
       if (loop_depth_ == 0) {
         error(statement.span, DiagId::SemaLoopControl, "'continue' outside a loop");
+      } else if (!para_loop_floors_.empty() &&
+                 loop_depth_ == para_loop_floors_.back()) {
+        error(statement.span, DiagId::SemaParaControl,
+              "'continue' cannot leave a 'para' section");
       }
       return unit_.add_stmt(statement.span, hir::HirContinue{});
     }
@@ -566,8 +579,12 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
         active_captures_ = &captures;
         capture_boundary_ = current_->locals.size();
         captured_this_ = false;
+        para_loop_floors_.push_back(loop_depth_);
+        ++para_section_depth_;
         lowered.sections.push_back(section != nullptr ? build_block(*section)
                                                       : HirStmtId{});
+        --para_section_depth_;
+        para_loop_floors_.pop_back();
         check_para_captures(statement.span);
       }
       return unit_.add_stmt(statement.span, std::move(lowered));

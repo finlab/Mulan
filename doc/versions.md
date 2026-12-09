@@ -5704,3 +5704,24 @@ Keep the copy path for `nomove` return values.
   COFF timestamp differs). The predicate is a compile-time type walk that selects the
   copy path only for nomove returns.
 - Correctness control: full CTest 323/323, unit tests 579/579.
+
+#### build 766 — 2026-12-09
+
+Enforce `para` section control-flow rules.
+
+- S16.2.R01.3: `return` inside a `para` section is rejected, and `break`/`continue`
+  whose loop depth equals the section's entry depth (i.e. would leave the section) are
+  rejected. Loops inside a section keep breaking/continuing normally.
+- New diagnostic `E_SEMA_PARA_CONTROL` (`SemaParaControl`); conformance table row added.
+- A lambda body inside a section resets loop/para state: its `return` stays its own and
+  `break`/`continue` cannot bind to an enclosing loop (also fixes the pre-existing
+  `loop_depth_` leak across lambda bodies).
+- Tests: negative `para_return`/`para_break`/`para_continue`; positive
+  `para_section_loop` (inner loops plus a lambda returning inside a section).
+- Not covered yet: `para for` is parsed into a sequential for-in loop, so S16.2.R02.2
+  cannot attach the same check until the task lowering lands.
+
+## Performance / size evidence
+
+- No runtime change: the checks run only during HIR building; generated code is
+  unaffected. Full CTest 323/323, unit tests 579/579.

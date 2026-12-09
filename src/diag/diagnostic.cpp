@@ -73,6 +73,8 @@ constexpr DiagInfo kDiagnostics[] = {
      "cannot assign to a const local"},
     {DiagId::SemaLoopControl, Severity::Error, "E_SEMA_LOOP_CONTROL",
      "loop control outside a loop"},
+    {DiagId::SemaParaControl, Severity::Error, "E_SEMA_PARA_CONTROL",
+     "control flow leaving a para section"},
     {DiagId::SemaUnsafeRequired, Severity::Error, "E_SEMA_UNSAFE_REQUIRED",
      "operation requires an unsafe block"},
     {DiagId::UnsafeSafetyCommentMissing, Severity::Error, "E_UNSAFE_SAFETY_COMMENT_MISSING",

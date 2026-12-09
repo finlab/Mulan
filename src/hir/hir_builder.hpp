@@ -639,6 +639,11 @@ class HirBuilder {
   // Constructors write into the object under construction, not into caller storage.
   std::unordered_set<std::uint32_t> constructor_functions_;
   int loop_depth_ = 0;
+  // `para` sections lower sequentially today, but S16.2.R01.3 still forbids control flow
+  // from leaving a section: `return` is rejected while a section is being built, and
+  // `break`/`continue` are rejected when their loop depth equals the section's entry depth.
+  int para_section_depth_ = 0;
+  std::vector<int> para_loop_floors_;
   int unsafe_depth_ = 0;
   int catch_depth_ = 0;
   struct CatchScope {

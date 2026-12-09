@@ -158,6 +158,11 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
   auto saved_depths = std::move(local_control_depth_);
   const std::uint32_t saved_control_depth = control_depth_;
   const int saved_move_barrier = move_barrier_depth_;
+  // A lambda body is a separate function: `break`/`continue`/`return` cannot target the
+  // enclosing function's loops or a `para` section.
+  const int saved_loop_depth = loop_depth_;
+  const int saved_para_depth = para_section_depth_;
+  auto saved_para_floors = std::move(para_loop_floors_);
   scope_.clear();
   pending_stmts_.clear();
   origins_.clear();
@@ -165,6 +170,9 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
   local_control_depth_.clear();
   control_depth_ = 0;
   move_barrier_depth_ = 0;
+  loop_depth_ = 0;
+  para_section_depth_ = 0;
+  para_loop_floors_.clear();
   current_func_id_ = id;
   current_ = &unit_.function(id);
   current_this_ = LocalId{};
@@ -291,6 +299,9 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
   flow_terminated_ = saved_flow;
   control_depth_ = saved_control_depth;
   move_barrier_depth_ = saved_move_barrier;
+  loop_depth_ = saved_loop_depth;
+  para_section_depth_ = saved_para_depth;
+  para_loop_floors_ = std::move(saved_para_floors);
   if (saved_func.valid()) current_ = &unit_.function(saved_func);
 
   std::vector<TypeId> params;
