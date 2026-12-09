@@ -93,8 +93,10 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
       // unwind drops only the fields whose constructor returned (S07.2.R04.3/R04.4).
       bool needs_cleanup = false;
       for (const StructField& field : types_.info(function.constructor_owner).fields) {
-        if (types_.is_struct(field.type) ? contains_user_destructor(field.type)
-                                         : managed_value(field.type)) {
+        // User destructors (directly, nested, or array leaves) need a "constructed"
+        // flag; a managed struct field without one is zeroed at entry and can be
+        // released unconditionally.
+        if (contains_user_destructor(field.type) || managed_value(field.type)) {
           needs_cleanup = true;
           break;
         }

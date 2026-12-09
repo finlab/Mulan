@@ -29,6 +29,47 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
 
   const std::size_t temp_mark = statement_temps_.size();
   statement_temp_marks_.push_back(temp_mark);
+  // A `this.field` address handed to a call may be assigned inside it (a helper taking
+  // `ref`); mark the field constructed before the call so the constructor unwind drops
+  // it. Fields are zeroed at entry, so marking one the callee does not touch is still
+  // safe to drop.
+  if (ctor_this_.valid() && current_block_.valid()) {
+    const auto mark_called_field = [&]() {
+      const auto* expr_stmt = std::get_if<hir::HirExprStmt>(&statement.data);
+      if (expr_stmt == nullptr) return;
+      const hir::HirExpr& called = hir_.expr(expr_stmt->expr);
+      const auto* call = std::get_if<hir::HirCall>(&called.data);
+      if (call == nullptr) return;
+      const hir::HirFunction& callee = hir_.function(call->callee);
+      // The receiver argument names the object, it does not construct or assign it.
+      const bool has_receiver =
+          !callee.params.empty() &&
+          interner_.view(callee.locals[callee.params.front().value()].name) == "this";
+      for (std::size_t index = 0; index < call->args.size(); ++index) {
+        if (has_receiver && index == 0) continue;
+        const hir::HirExpr& arg_expr = hir_.expr(call->args[index]);
+        const hir::HirPlace* place = nullptr;
+        if (const auto* address = std::get_if<hir::HirAddressOf>(&arg_expr.data)) {
+          place = &address->place;
+        } else if (const auto* read = std::get_if<hir::HirAddressOfRead>(&arg_expr.data)) {
+          place = &read->place;
+        }
+        if (place == nullptr || place->local != ctor_this_ ||
+            place->projections.size() != 2 ||
+            place->projections[0].kind != hir::HirProjection::Kind::Deref ||
+            place->projections[1].kind != hir::HirProjection::Kind::Field) {
+          continue;
+        }
+        const auto flag = field_flags_.find(place->projections[1].field);
+        if (flag == field_flags_.end()) continue;
+        mir::AssignStmt set;
+        set.place = mir::Place{flag->second, {}};
+        set.rvalue = mir::Operand{types_.bool_type(), mir::BoolConstant{true}};
+        emit(mir::Stmt{statement.span, std::move(set)});
+      }
+    };
+    mark_called_field();
+  }
   std::visit(
       [&](const auto& data) {
         using T = std::decay_t<decltype(data)>;

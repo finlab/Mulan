@@ -5539,3 +5539,18 @@ Run the destructor of manual-lifecycle expression temporaries.
 - Regression `manual_temp_lifetime` covers by-value temporary arguments, moved
   arguments, receiver leftovers (temporary and local receivers), and discarded
   temporaries. Full CTest 323/323, regression 729/729.
+
+#### build 759 — 2026-12-09
+
+Drop constructor fields assigned through helper calls.
+
+- The constructor cleanup is created when any field contains a user destructor or is a
+  managed struct: a managed struct field (no destructor of its own) is released
+  unconditionally by the cleanup block, matching the zeroed-at-entry field storage.
+- A `this.field` address handed to a call inside a constructor marks the field
+  constructed before the call, so a helper taking `ref` that assigns the field (and
+  then throws) still gets the field destructor run on the unwind path. The call's
+  receiver argument is excluded: it names the object, it does not construct a field.
+- Regression `ctor_ref_field_cleanup` covers the managed struct field and the field
+  with a user destructor, both assigned through a `ref` helper before a constructor
+  throw (fails on the previous build). Full CTest 323/323, regression 730/730.
