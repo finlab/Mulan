@@ -282,18 +282,7 @@ HirStmtId HirBuilder::build_assignment(const ast::AssignStmt& assign) {
         const HirExprId call = unit_.add_expr(types_.void_type(), assign.span,
                                               hir::HirCall{*hook, {slot, argument}});
         note_call_arguments(*hook, 0, {slot, argument}, assign.span);
-        const HirStmtId call_stmt = unit_.add_stmt(assign.span, hir::HirExprStmt{call});
-        if (moving) {
-          // The move assignment consumed the source; leave it as a zeroed shell.
-          if (const auto* read = std::get_if<hir::HirPlaceRead>(&unit_.expr(value).data)) {
-            const HirStmtId clear = unit_.add_stmt(
-                assign.span,
-                hir::HirAssign{read->place, zero_expr(target_type, assign.span)});
-            return unit_.add_stmt(assign.span,
-                                  hir::HirStmtGroup{{call_stmt, clear}});
-          }
-        }
-        return call_stmt;
+        return unit_.add_stmt(assign.span, hir::HirExprStmt{call});
       }
     }
     if (moving && value_from_place &&

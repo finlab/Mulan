@@ -1,7 +1,8 @@
 unit move_param_transfer;
 
-// `move T` parameters take ownership at the call site: the callee releases the
-// transferred reference on every exit, and the caller's source is moved-from.
+// `move T` parameters are references to the caller's value: the callee may move out of
+// the referenced storage, but it never destroys the parameter itself. The source stays
+// owned by its caller (moved-from) and is destroyed exactly once at its own scope exit.
 
 unsafe int drops;
 
@@ -90,7 +91,7 @@ int main() {
                 R r = fail(move s);
                 if r.v != 5 { return 9; }
             } catch (Boom e) {
-                // The callee owns and releases the transferred parameter.
+                // The call threw without moving out; the source is still owned here.
             }
         }
         if drops != 5 { return 10; }
@@ -100,7 +101,7 @@ int main() {
             try {
                 sink(move s, throwing());
             } catch (Boom e) {
-                // A later argument threw before the transfer; the caller still owns s.
+                // A later argument threw before the call; the caller still owns s.
             }
         }
         if drops != 6 { return 11; }
@@ -114,8 +115,7 @@ int main() {
         }
         if drops != 7 { return 12; }
 
-        // A transferred argument temporary is reused by the loop; its next iteration must
-        // not release the reference that the previous callee already owned.
+        // The parameter is only a reference; each source is released by its own scope.
         for i in 0..3 {
             R s = new R(100 + i);
             consume(move s);
@@ -125,9 +125,11 @@ int main() {
         {
             Agg x = { new R(8), 7 };
             consume_agg(move x);
-            // The callee owns and releases the moved aggregate immediately.
-            if drops != 11 { return 14; }
+            // The callee borrowed the reference; x is still alive here and owns its field.
+            if drops != 10 { return 14; }
         }
+        // x's scope drop releases the moved-from aggregate's field exactly once.
+        if drops != 11 { return 15; }
     }
     return 0;
 }

@@ -78,14 +78,14 @@ void MirLowering::insert_class_rc(mir::MirUnit& unit) {
     // delegate/weak) owns its copy: retain it on entry and release it on every exit. `ref`
     // parameters and the implicit class receiver are borrowed and stay untouched.
     const auto by_value_handle_param = [&](const mir::MirLocal& local) {
-      if (!local.is_param || local.is_receiver || local.is_move_param) return false;
+      if (!local.is_param || local.is_receiver || local.is_ref) return false;
       const TypeId type = local.type;
       return types_.is_class(type) || types_.is_interface_value(type) ||
              types_.is_dynamic_array(type) || types_.is_delegate(type) ||
              types_.is_weak(type);
     };
     const auto owned_param = [&](const mir::MirLocal& local) {
-      return local.is_move_param || by_value_handle_param(local);
+      return by_value_handle_param(local);
     };
     // Zero-initialize managed locals so releases are safe on every path.
     const auto managed_storage = [&](TypeId type) -> bool { return managed_value(type); };

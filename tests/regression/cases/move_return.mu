@@ -20,6 +20,8 @@ nocopy struct Buf {
 
     Buf(move Buf o) {
         p = o.p;
+        // The hook leaves the source destructible: it must not keep the buffer.
+        o.p = null;
         // SAFETY: the test driver owns this counter.
         unsafe { moves = moves + 1; }
     }
@@ -30,6 +32,7 @@ nocopy struct Buf {
             unsafe { free(p as void*); }
         }
         p = o.p;
+        o.p = null;
     }
 }
 

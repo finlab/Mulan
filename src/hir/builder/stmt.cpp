@@ -197,13 +197,6 @@ HirStmtId HirBuilder::build_local_declaration(TypeId type, bool is_const,
       init_block.stmts.push_back(unit_.add_stmt(
           span, hir::HirLocalDecl{local, zero_expr(type, span)}));
       init_block.stmts.push_back(unit_.add_stmt(span, hir::HirExprStmt{call}));
-      if (move_exprs_.contains(init.value())) {
-        // The move constructor consumed the source; leave it as a zeroed shell.
-        if (const auto* read = std::get_if<hir::HirPlaceRead>(&unit_.expr(init).data)) {
-          init_block.stmts.push_back(unit_.add_stmt(
-              span, hir::HirAssign{read->place, zero_expr(type, span)}));
-        }
-      }
       return unit_.add_stmt(span, std::move(init_block));
     }
   }

@@ -5786,3 +5786,35 @@ Fix copy/move semantics for derived aggregates.
   by-value parameter picks (transfer plus a zeroed source instead of a copy) and rejects
   unsound copies. Programs that never move derived aggregates emit the same code.
 - Full CTest 323/323 (regression 747/747), unit tests 579/579.
+
+#### build 770 — 2026-12-09
+
+Make `move T` parameters and move hooks references to the caller's value.
+
+- `move T` parameters are rvalue references (S06.1.R02.2): HIR stores the parameter as a
+  pointer, the call site passes `move x` (or a temporary), and the callee moves out of the
+  referenced storage. The caller-owned transfer temporary and the callee-side release are
+  gone; the source is owned and destroyed by its caller.
+- Move hooks (`S(move S other)`, `void operator=(move S other)`) take `other: S*`.
+  `materialize_copy`, assignment, local initialization, and for-in move bindings pass the
+  source address. The compiler no longer zeroes the source after the hook; the hook must
+  leave it in a destructible moved-from state (S07.4.R02.11).
+- `place_key` treats a ref parameter's leading dereference as transparent, so moving one
+  field of a referenced object does not mark the whole parameter moved.
+- Generic instantiations name lifecycle hooks `.__copy_ctor` / `.__move_ctor` /
+  `.__copy_assign` / `.__move_assign`; the previous shared `operator=` name collided once
+  both hook signatures became `(T*, T*)`.
+- The for-move binding over a static array takes the element address directly instead of
+  materializing an index snapshot before the loop index is initialized.
+- Tests: new `move_param_reference` (a move hook receives a reference, the source is not
+  zeroed and is destroyed exactly once, and a `move` parameter mutates the caller's
+  object); `move_ctor`, `move_return`, `move_cleanup_nested_scope`, and
+  `move_param_transfer` updated to the reference model.
+
+## Performance / size evidence
+
+- No codegen change. Only functions that declare a `move T` parameter or a manual move
+  hook change ABI: the parameter is a pointer instead of a by-value aggregate, so their
+  prologue no longer copies it. The linked standard library has no `move T` parameters
+  (`std.mem.take` uses `move ref`), so representative programs are unchanged.
+- Full CTest 323/323 (regression 748/748 including the new case), unit tests 579/579.

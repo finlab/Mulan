@@ -49,8 +49,6 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
     if ((class_receiver || implicit_receiver) && i == function.params.front().value()) {
       lowered.locals.back().is_receiver = true;
     }
-    lowered.locals.back().is_move_param =
-        local.is_param && !local.is_ref && local.mode == hir::ParamMode::Move;
     lowered.locals.back().is_ref = local.is_ref;
     // Compiler-generated locals use a `$` prefix; pointer bindings among them (`$env`,
     // `$this`, `$self`, `$ref`, ...) are managed and aligned by lowering.

@@ -52,7 +52,6 @@ mir::Operand MirLowering::lower_expr_construct(const hir::HirExpr& expr,
 
     constructing_temps_.push_back(destination);
     args.insert(args.begin(), copy_of(destination, expr.type));
-    transfer_move_arguments(data.ctor, 1, args, expr.span);
 
     mir::CallStmt call;
     call.callee = data.ctor;
@@ -99,7 +98,6 @@ mir::Operand MirLowering::lower_expr_construct(const hir::HirExpr& expr,
     }
   }
 
-  transfer_move_arguments(data.ctor, 1, args, expr.span);
   mir::CallStmt call;
   call.callee = data.ctor;
   call.args = std::move(args);
@@ -293,8 +291,7 @@ mir::Operand MirLowering::lower_expr_call(const hir::HirExpr& expr,
     if (index >= callee_function.params.size()) return;
     const hir::HirLocal& parameter =
         callee_function.locals[callee_function.params[index].value()];
-    const bool by_value = parameter.mode == hir::ParamMode::Value ||
-                          parameter.mode == hir::ParamMode::Move;
+    const bool by_value = parameter.mode == hir::ParamMode::Value;
     if (!by_value || operand.type != parameter.type) return;
     if (!types_.is_struct(operand.type) ||
         !hir_.destructors.contains(operand.type.value())) {
@@ -361,7 +358,6 @@ mir::Operand MirLowering::lower_expr_call(const hir::HirExpr& expr,
       emit(mir::Stmt{expr.span, std::move(clear)});
     }
   };
-  transfer_move_arguments(data.callee, 0, args, expr.span);
   if (null_checks_ && hir_.function(data.callee).is_class_method &&
       !args.empty() && types_.is_class(args.front().type)) {
     mir::CheckNullStmt null_check;

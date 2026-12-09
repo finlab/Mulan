@@ -17,7 +17,11 @@ nocopy struct R {
         }
     }
 
-    R(move R other) { p = other.p; }
+    R(move R other) {
+        p = other.p;
+        // The hook leaves the source destructible: it must not keep the buffer.
+        other.p = null;
+    }
 
     void operator=(move R o) {
         if p != null {
@@ -28,6 +32,7 @@ nocopy struct R {
             }
         }
         p = o.p;
+        o.p = null;
     }
 
     ~R() {

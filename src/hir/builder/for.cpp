@@ -801,9 +801,10 @@ HirStmtId HirBuilder::build_for_in(const ast::ForInStmt& for_in) {
     const HirExprId slot = unit_.add_expr(
         types_.pointer_to(element_type), span,
         hir::HirAddressOf{hir::HirPlace{value_local, {}}});
-    const HirExprId source = unit_.add_expr(
-        element_type, span, hir::HirPlaceRead{element_place});
-    const HirExprId argument = ref_argument(source, *hooked_move, span);
+    // The element place's index is the loop's own local, so its address can be taken
+    // directly; materializing a snapshot here would read the index before the loop init.
+    const HirExprId argument = unit_.add_expr(
+        types_.pointer_to(element_type), span, hir::HirAddressOf{element_place});
     const HirExprId call = unit_.add_expr(
         types_.void_type(), span, hir::HirCall{*hooked_move, {slot, argument}});
     note_call_arguments(*hooked_move, 0, {slot, argument}, span);

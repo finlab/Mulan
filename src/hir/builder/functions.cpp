@@ -197,7 +197,8 @@ void HirBuilder::declare_functions() {
       const LocalId local{static_cast<std::uint32_t>(lowered.locals.size())};
       const bool by_ref = param.mode == ast::ParamMode::Ref ||
                           param.mode == ast::ParamMode::ConstRef ||
-                          param.mode == ast::ParamMode::MoveRef;
+                          param.mode == ast::ParamMode::MoveRef ||
+                          param.mode == ast::ParamMode::Move;
       const TypeId local_type = by_ref ? types_.pointer_to(type) : type;
       const hir::ParamMode stored_mode =
           by_ref || param.mode == ast::ParamMode::Move ? param_mode(param.mode)
@@ -483,11 +484,11 @@ void HirBuilder::declare_functions() {
           continue;
         }
         const LocalId local{static_cast<std::uint32_t>(lowered.locals.size())};
-        const bool allow_ref = true;
-        const bool by_ref = allow_ref &&
-                            (param.mode == ast::ParamMode::Ref ||
-                             param.mode == ast::ParamMode::ConstRef ||
-                             param.mode == ast::ParamMode::MoveRef);
+        const bool by_ref =
+            param.mode == ast::ParamMode::Ref ||
+            param.mode == ast::ParamMode::ConstRef ||
+            param.mode == ast::ParamMode::MoveRef ||
+            param.mode == ast::ParamMode::Move;
         const TypeId local_type = by_ref ? types_.pointer_to(type) : type;
         const hir::ParamMode stored_mode =
             by_ref || lifecycle_hook || param.mode == ast::ParamMode::Move

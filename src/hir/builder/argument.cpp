@@ -37,20 +37,13 @@ HirExprId HirBuilder::build_argument(const ast::Expr& argument,
                                      const hir::HirLocal& parameter, Span span) {
   const bool by_ref = parameter.mode == hir::ParamMode::Ref ||
                       parameter.mode == hir::ParamMode::ConstRef ||
-                      parameter.mode == hir::ParamMode::MoveRef;
+                      parameter.mode == hir::ParamMode::MoveRef ||
+                      parameter.mode == hir::ParamMode::Move;
   if (!by_ref) {
     if (types_.kind(parameter.type) == TypeKind::Array) {
       error(span, DiagId::SemaUnsupported,
             "a static array cannot be passed by value; take a 'const ref' or a pointer");
       return make_error(span);
-    }
-    if (parameter.mode == hir::ParamMode::Move) {
-      const bool explicit_move = unwrap_move_expr(&argument) != nullptr;
-      const bool temporary = !place_capable_expr(argument);
-      if (!explicit_move && !temporary) {
-        error(span, DiagId::SemaUnsupported,
-              "a 'move' parameter requires a temporary or an explicit 'move' argument");
-      }
     }
     HirExprId value = build_expr(argument, parameter.type);
     if (types_.is_struct(parameter.type) &&
@@ -102,8 +95,6 @@ HirExprId HirBuilder::build_argument(const ast::Expr& argument,
          types_.is_delegate(unit_.expr(value).type) ||
          types_.is_dynamic_array(unit_.expr(value).type) ||
          types_.is_weak(unit_.expr(value).type))) {
-      // A `move` parameter takes the reference directly; MIR transfers it to the callee.
-      if (parameter.mode == hir::ParamMode::Move) return value;
       const TypeId type = unit_.expr(value).type;
       const LocalId temp = add_local(interner_.intern("$move_arg"), type, false,
                                      false, span, false);
@@ -113,28 +104,63 @@ HirExprId HirBuilder::build_argument(const ast::Expr& argument,
     }
     return value;
   }
+  // A `move` parameter is a reference to the caller's value: the call site writes
+  // `move x` (or passes a temporary) and the callee may move out of that storage. The
+  // source stays alive and is destroyed by its owner (S06.1.R02.2).
+  const ast::Expr* move_argument =
+      parameter.mode == hir::ParamMode::Move ? unwrap_move_expr(&argument) : nullptr;
+  const ast::Expr* bound_ptr = &argument;
+  if (move_argument != nullptr) {
+    bound_ptr = static_cast<const ast::UnaryExpr*>(move_argument)->operand;
+  }
+  const ast::Expr& bound = *bound_ptr;
   std::optional<hir::HirPlace> place;
-  if (place_capable_expr(argument)) {
-    place = resolve_place(argument);
-  } else if (argument.kind == ast::NodeKind::Call) {
+  if (place_capable_expr(bound)) {
+    place = resolve_place(bound);
+  } else if (bound.kind == ast::NodeKind::Call) {
     // A ref-returning call is a place; bind the parameter to the returned storage.
     bool handled = false;
-    place = resolve_ref_assignment_place(argument, span, &handled,
+    place = resolve_ref_assignment_place(bound, span, &handled,
                                          parameter.mode != hir::ParamMode::ConstRef);
     if (!handled) place.reset();
   }
   if (!place) {
-    error(span, DiagId::SemaTypeMismatch,
-          "a ref argument must be an addressable lvalue");
+    if (parameter.mode == hir::ParamMode::Move && move_argument == nullptr) {
+      // A temporary argument is materialized once; the callee binds to that storage and
+      // may move out of it, which the temporary's own destruction then observes.
+      const TypeId element = types_.info(parameter.type).element;
+      HirExprId value = build_expr(argument, element);
+      if (!value.valid()) return make_error(span);
+      const TypeId type = unit_.expr(value).type;
+      const LocalId temp = add_local(interner_.intern("$tmp_move_arg"), type, false,
+                                     false, span, false);
+      pending_stmts_.push_back(
+          unit_.add_stmt(span, hir::HirLocalDecl{temp, value}));
+      const hir::HirPlace temp_place{temp, {}};
+      return unit_.add_expr(parameter.type, span, hir::HirAddressOf{temp_place});
+    }
+    if (parameter.mode == hir::ParamMode::Move) {
+      error(span, DiagId::SemaUnsupported,
+            "a 'move' parameter requires a temporary or an explicit 'move' argument");
+    } else {
+      error(span, DiagId::SemaTypeMismatch,
+            "a ref argument must be an addressable lvalue");
+    }
+    return make_error(span);
+  }
+  if (parameter.mode == hir::ParamMode::Move && move_argument == nullptr) {
+    error(span, DiagId::SemaUnsupported,
+          "a 'move' parameter requires a temporary or an explicit 'move' argument");
     return make_error(span);
   }
   check_moved_place(*place, span);
-  if (parameter.mode == hir::ParamMode::Ref ||
-      parameter.mode == hir::ParamMode::MoveRef) {
-    check_para_place_use(*place, span, "borrow");
+  if (parameter.mode != hir::ParamMode::ConstRef) {
+    check_para_place_use(*place, span,
+                         parameter.mode == hir::ParamMode::Move ? "move from" : "borrow");
   }
   if ((parameter.mode == hir::ParamMode::Ref ||
-       parameter.mode == hir::ParamMode::MoveRef) &&
+       parameter.mode == hir::ParamMode::MoveRef ||
+       parameter.mode == hir::ParamMode::Move) &&
       place->projections.empty()) {
     // The callee may write through a mutable ref parameter.
     initialized_locals_.insert(place->local.value());
@@ -163,6 +189,16 @@ HirExprId HirBuilder::build_argument(const ast::Expr& argument,
     } else {
       mark_place_moved(place_key(*place));
     }
+  } else if (parameter.mode == hir::ParamMode::Move) {
+    // `move x` marks the source moved; the callee moves out only if the call happens, so
+    // the strict may-moved rule covers a skipped call (for example an earlier argument
+    // throwing). A dynamic index is not tracked and requires `unsafe`, as in `move x`.
+    const bool dynamic_place = place_has_dynamic_projection(*place);
+    if (dynamic_place && unsafe_depth_ == 0) {
+      error(span, DiagId::SemaUnsafeRequired,
+            "moving through a dynamic index requires an 'unsafe' block");
+    }
+    if (!dynamic_place) mark_place_moved(place_key(*place));
   }
   return unit_.add_expr(parameter.type, span, hir::HirAddressOf{*place});
 }
@@ -370,12 +406,18 @@ HirExprId HirBuilder::build_generic_ref_argument(
     const ast::Expr& argument, const ast::Param& parameter,
     std::optional<InternedString> type_parameter, Span span) {
   TypeId referent = types_.error_type();
+  const ast::Expr* value_expr = &argument;
+  if (parameter.mode == ast::ParamMode::Move) {
+    if (const ast::Expr* move = unwrap_move_expr(&argument)) {
+      value_expr = static_cast<const ast::UnaryExpr*>(move)->operand;
+    }
+  }
   if (type_parameter.has_value()) {
     if (const auto bound = type_bindings_.find(*type_parameter);
         bound != type_bindings_.end()) {
       referent = bound->second;
-    } else if (place_capable_expr(argument)) {
-      if (std::optional<hir::HirPlace> place = resolve_place(argument)) {
+    } else if (place_capable_expr(*value_expr)) {
+      if (std::optional<hir::HirPlace> place = resolve_place(*value_expr)) {
         referent = place_type(*place);
         if (!types_.is_error(referent)) type_bindings_[*type_parameter] = referent;
       }

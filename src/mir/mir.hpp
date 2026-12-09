@@ -39,12 +39,10 @@ struct MirLocal {
   bool is_borrow_guard = false;
   // The implicit class receiver (`this`); borrowed from the caller, never retained here.
   bool is_receiver = false;
-  // `move T` parameter: ownership arrives from the call site, so the entry retain is skipped.
-  bool is_move_param = false;
   // Compiler temporary whose ownership was transferred to a callee; never released here.
   bool is_transferred = false;
-  // A `ref`/`const ref`/`move ref` parameter: the local holds a pointer to a borrowed place.
-  // Dereferencing it is safe (alignment is guaranteed by the caller).
+  // A `ref`/`const ref`/`move ref`/`move` parameter: the local holds a pointer to the
+  // caller's place. Dereferencing it is safe (alignment is guaranteed by the caller).
   bool is_ref = false;
   // Compiler-managed pointer (closure environment, self binding): lowering guarantees a
   // valid, aligned address, so dereferencing it is trusted even in safe statements.

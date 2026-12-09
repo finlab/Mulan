@@ -1,0 +1,4 @@
+after move: live=2 moves=1 moved_from=0 b=7
+after scope: live=0 moved_from=1
+param: live=0 saw42=1
+ok

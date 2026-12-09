@@ -768,38 +768,4 @@ void MirLowering::emit_temp_releases_from(std::size_t mark, Span span) {
   }
 }
 
-void MirLowering::transfer_move_arguments(FuncId callee, std::size_t first_param,
-                                          std::vector<mir::Operand>& args, Span span) {
-  const hir::HirFunction& function = hir_.function(callee);
-  for (std::size_t i = 0; i < args.size(); ++i) {
-    const std::size_t parameter_index = first_param + i;
-    if (parameter_index >= function.params.size()) continue;
-    const hir::HirLocal& parameter =
-        function.locals[function.params[parameter_index].value()];
-    if (parameter.mode != hir::ParamMode::Move) continue;
-    const TypeId type = args[i].type;
-    const bool handle = types_.is_class(type) || types_.is_interface_value(type) ||
-                        types_.is_dynamic_array(type) || types_.is_delegate(type) ||
-                        types_.is_weak(type);
-    // Managed aggregates without user lifecycle hooks can be relocated bitwise. Manual
-    // lifecycle structs keep the existing move-hook path, which already clears the source.
-    const bool relocatable = handle || (managed_value(type) && !contains_user_destructor(type));
-    if (!relocatable) continue;
-    const auto* source = std::get_if<mir::Place>(&args[i].value);
-    if (source == nullptr) continue;  // null constant: nothing owns the value
-    const MirLocalId pass = new_temp(type);
-    // The callee owns this reference after the call; this function must not release it.
-    function_->locals[pass.value()].is_transferred = true;
-    mir::AssignStmt move;
-    move.place = mir::Place{pass, {}};
-    move.rvalue = mir::Operand{type, *source};
-    move.moves = true;
-    emit(mir::Stmt{span, std::move(move)});
-    mir::ClearStmt clear;
-    clear.place = *source;
-    clear.type = type;
-    emit(mir::Stmt{span, std::move(clear)});
-    args[i] = copy_of(pass, type);
-  }
-}
 }  // namespace muc

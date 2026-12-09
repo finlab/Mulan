@@ -330,7 +330,17 @@ bool HirBuilder::place_has_dynamic_projection(const hir::HirPlace& place) const 
 
 std::string HirBuilder::place_key(const hir::HirPlace& place) const {
   std::string key = std::to_string(place.local.value());
-  for (const hir::HirProjection& projection : place.projections) {
+  // A ref parameter's leading Deref is bound to the caller's object; the projections
+  // after it identify the referent's fields, so moving `o.a` must not mark all of `o`.
+  std::size_t begin = 0;
+  if (current_ != nullptr && place.local.valid() &&
+      place.local.value() < current_->locals.size() &&
+      current_->locals[place.local.value()].is_ref && !place.projections.empty() &&
+      place.projections.front().kind == hir::HirProjection::Kind::Deref) {
+    begin = 1;
+  }
+  for (std::size_t i = begin; i < place.projections.size(); ++i) {
+    const hir::HirProjection& projection = place.projections[i];
     if (projection.kind == hir::HirProjection::Kind::Field) {
       key += "." + std::to_string(projection.field);
       continue;

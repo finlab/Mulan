@@ -609,7 +609,8 @@ void HirBuilder::declare_builtin_extension_methods(std::string_view base_name,
       const LocalId local{static_cast<std::uint32_t>(lowered.locals.size())};
       const bool by_ref = param.mode == ast::ParamMode::Ref ||
                           param.mode == ast::ParamMode::ConstRef ||
-                          param.mode == ast::ParamMode::MoveRef;
+                          param.mode == ast::ParamMode::MoveRef ||
+                          param.mode == ast::ParamMode::Move;
       const TypeId local_type = by_ref ? types_.pointer_to(type) : type;
       const hir::ParamMode stored_mode =
           by_ref || param.mode == ast::ParamMode::Move ? param_mode(param.mode)
@@ -729,13 +730,8 @@ HirExprId HirBuilder::materialize_copy(HirExprId value, Span span) {
   pending_stmts_.push_back(
       unit_.add_stmt(span, hir::HirLocalDecl{temp, zero_expr(type, span)}));
   pending_stmts_.push_back(unit_.add_stmt(span, hir::HirExprStmt{call}));
-  if (is_move) {
-    // The hook consumed the source; leave it as a zeroed shell.
-    if (const auto* read = std::get_if<hir::HirPlaceRead>(&unit_.expr(value).data)) {
-      pending_stmts_.push_back(unit_.add_stmt(
-          span, hir::HirAssign{read->place, zero_expr(type, span)}));
-    }
-  }
+  // The move hook receives a reference to the source and leaves it in a destructible
+  // moved-from state; the source is destroyed normally by its owner (S07.4.R02.11).
   return unit_.add_expr(type, span, hir::HirPlaceRead{place});
 }
 }  // namespace muc

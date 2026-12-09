@@ -119,10 +119,6 @@ class MirLowering {
   [[nodiscard]] mir::Operand lower_expr_conditional(const hir::HirExpr& expr,
                                                     const hir::HirConditional& data);
   [[nodiscard]] mir::Place lower_place(const hir::HirPlace& place, TypeId* out_type, Span span);
-  // Transfers handle arguments for `move T` parameters immediately before a call. The raw
-  // destination is not owned by this function, so exception/return cleanup must skip it.
-  void transfer_move_arguments(FuncId callee, std::size_t first_param,
-                               std::vector<mir::Operand>& args, Span span);
 
   [[nodiscard]] BlockId new_block();
   [[nodiscard]] MirLocalId new_temp(TypeId type);
