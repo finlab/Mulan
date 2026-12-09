@@ -108,11 +108,26 @@ int main() {
         if live != 0 { return 8; }
     }
 
+    // A move receiver over a local moves it into a temporary; the unconsumed field
+    // drops with that temporary at the end of the statement.
+    {
+        Pair2 p = make_pair();
+        Inner got = (move p).take_a();
+        // SAFETY: the moved field is alive in got; the receiver's other field is gone.
+        unsafe {
+            if live != 1 { return 9; }
+        }
+    }
+    // SAFETY: the receiver temporary and the moved field were released exactly once.
+    unsafe {
+        if live != 0 { return 10; }
+    }
+
     // A discarded manual temporary still runs its destructor and field drops.
     make_pair();
     // SAFETY: the discarded temporary released both fields.
     unsafe {
-        if live != 0 { return 9; }
+        if live != 0 { return 11; }
         puts(c"manual temp lifetime ok");
     }
     return 0;

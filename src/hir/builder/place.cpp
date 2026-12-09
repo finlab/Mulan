@@ -108,6 +108,14 @@ std::optional<hir::HirPlace> HirBuilder::materialize_place(const ast::Expr& targ
   const LocalId temp =
       add_local(interner_.intern("$tmp"), type, false, false, target.span, false);
   merge_origins(temp, expr_origins(value));
+  if (move_exprs_.contains(value.value())) {
+    // The materialized place takes the value over; keep the move so the source is
+    // left as a zeroed shell instead of being copied and double-owned.
+    if (auto* read = std::get_if<hir::HirPlaceRead>(&unit_.expr(value).data)) {
+      const hir::HirPlace moved_place = read->place;
+      unit_.expr(value).data = hir::HirMove{moved_place};
+    }
+  }
   pending_stmts_.push_back(
       unit_.add_stmt(target.span, hir::HirAssign{hir::HirPlace{temp, {}}, value}));
   return hir::HirPlace{temp, {}};

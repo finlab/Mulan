@@ -388,8 +388,11 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
           };
           TypeId place_type = types_.error_type();
           mir::Place place = lower_place(data.place, &place_type, statement.span);
-          if (const auto* move = std::get_if<hir::HirMove>(&value_expr.data);
-              move != nullptr && managed_value(value_expr.type)) {
+          const auto* move = std::get_if<hir::HirMove>(&value_expr.data);
+          const bool manual_struct_source =
+              types_.is_struct(value_expr.type) &&
+              contains_user_destructor(value_expr.type);
+          if (move != nullptr && (managed_value(value_expr.type) || manual_struct_source)) {
             TypeId source_type = types_.error_type();
             mir::Place source = lower_place(move->place, &source_type, statement.span);
             mir::AssignStmt assign;
@@ -397,10 +400,18 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
             assign.rvalue = mir::Operand{value_expr.type, source};
             assign.moves = true;
             emit(mir::Stmt{statement.span, std::move(assign)});
-            mir::ClearStmt clear;
-            clear.place = std::move(source);
-            clear.type = source_type;
-            emit(mir::Stmt{statement.span, std::move(clear)});
+            if (manual_struct_source) {
+              // ClearStmt accepts only handle-like locals; zero the struct bitwise.
+              mir::AssignStmt zero;
+              zero.place = std::move(source);
+              zero.rvalue = mir::ZeroRvalue{source_type};
+              emit(mir::Stmt{statement.span, std::move(zero)});
+            } else {
+              mir::ClearStmt clear;
+              clear.place = std::move(source);
+              clear.type = source_type;
+              emit(mir::Stmt{statement.span, std::move(clear)});
+            }
             mark_assigned_initialized();
             return;
           }

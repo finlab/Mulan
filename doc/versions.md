@@ -5532,6 +5532,10 @@ Run the destructor of manual-lifecycle expression temporaries.
   drop: the user destructor first, then the owned fields, then the storage is zeroed.
 - `emit_struct_drop` is indexed by the MIR local (the HIR and MIR indices coincide for
   declared locals).
+- `materialize_place` keeps a `move` receiver's move marker: `(move p).method()` moves
+  `p` into the receiver temporary (the source is zeroed) instead of copying it and
+  double-owning the value; MIR lowers a move assignment of a manual-lifecycle struct
+  as a bit transfer plus a zeroed source.
 - Regression `manual_temp_lifetime` covers by-value temporary arguments, moved
-  arguments, receiver leftovers, and discarded temporaries. Full CTest 323/323,
-  regression 729/729.
+  arguments, receiver leftovers (temporary and local receivers), and discarded
+  temporaries. Full CTest 323/323, regression 729/729.
