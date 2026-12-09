@@ -115,6 +115,8 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
           }
           if (needs_cleanup) break;
         }
+      } else if (types_.kind(owner) == TypeKind::Array) {
+        if (needs_flag(owner_info.element)) needs_cleanup = true;
       } else {
         for (const StructField& field : owner_info.fields) {
           if (!needs_flag(field.type)) continue;
@@ -141,6 +143,12 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
               if (!needs_flag(alternative.payload[slot])) continue;
               add_flag(hir::payload_mark(static_cast<std::uint32_t>(alt),
                                          static_cast<std::uint32_t>(slot)));
+            }
+          }
+        } else if (types_.kind(owner) == TypeKind::Array) {
+          if (needs_flag(owner_info.element)) {
+            for (std::uint64_t i = 0; i < owner_info.length; ++i) {
+              add_flag(hir::array_element_mark(static_cast<std::uint32_t>(i)));
             }
           }
         } else {

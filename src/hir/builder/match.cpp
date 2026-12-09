@@ -1001,11 +1001,24 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
               "this variant has no derived copy operation");
         declaration_init = true;
       }
-    } else if (std::holds_alternative<hir::HirMove>(unit_.expr(scrutinee).data)) {
-      error(span, DiagId::SemaUnsupported,
-            "'match move' on a hook-bearing variant is not supported; store it in a local "
-            "and match the local");
-      declaration_init = true;
+    } else if (const auto* move = std::get_if<hir::HirMove>(&unit_.expr(scrutinee).data)) {
+      // `match move v`: move-construct the owned temporary from v (the move hook leaves v
+      // in its moved-from state), then match that temporary.
+      const hir::HirPlace move_place = move->place;
+      if (const auto hook = hook_for(type, true, false)) {
+        unit_.expr(scrutinee).data = hir::HirPlaceRead{move_place};
+        const HirExprId slot = unit_.add_expr(types_.pointer_to(type), span,
+                                              hir::HirAddressOf{hir::HirPlace{temp, {}}});
+        const HirExprId argument = ref_argument(scrutinee, *hook, span);
+        const HirExprId call = unit_.add_expr(types_.void_type(), span,
+                                              hir::HirCall{*hook, {slot, argument}});
+        init = unit_.add_stmt(span, hir::HirExprStmt{call});
+        hook_init = true;
+      } else {
+        error(span, DiagId::SemaUnsupported,
+              "this variant has no derived move operation");
+        declaration_init = true;
+      }
     } else {
       // A constructed or returned temporary transfers its storage into the match temp.
       declaration_init = true;

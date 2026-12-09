@@ -32,6 +32,11 @@ inline constexpr std::uint32_t kPayloadMark = 0x80000000u;
                                                    std::uint32_t slot) {
   return kPayloadMark | (alternative << 16) | (slot & 0xFFFFu);
 }
+// A static-array constructor marks the element it just copied.
+inline constexpr std::uint32_t kArrayElementMark = 0x40000000u;
+[[nodiscard]] constexpr std::uint32_t array_element_mark(std::uint32_t index) {
+  return kArrayElementMark | index;
+}
 
 struct HirError {};
 

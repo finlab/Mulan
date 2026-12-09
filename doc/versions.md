@@ -6206,3 +6206,29 @@ Derived operation follow-ups: temporary scrutinees, unwind cleanup, array member
 
 - The changes only affect functions that run derived variant/array operations or that throw
   from a variant constructor; other programs generate identical code.
+
+#### build 785 — 2026-12-10
+
+Moved variant scrutinees and array element unwind cleanup.
+
+- `match move v` / `move v is Alt(...)` on a hook-bearing variant now move-constructs the
+  scrutinee temporary through the derived move constructor; `v` is marked moved.
+- A throwing element hook during a static-array member copy unwinds through per-element
+  "constructed" marks: the array constructor cleanup drops exactly the elements whose copy
+  completed (S07.2.R04.3 applies to array elements).
+- `HirUnit` marks now distinguish struct fields, variant payload slots, and array elements.
+- Tests: `variant_move_match`, `array_unwind`.
+
+## Performance / size evidence
+
+- Baseline: build 784 (saved binary), same toolchain, `--release`, x86_64-w64-mingw32.
+- Workloads: `tests/regression/cases/sum_basic.mu` and a hello-world unit.
+- Correctness control: full CTest 323/323, regression 783/783.
+
+| Metric | Before | After | Delta | Evidence |
+|---|---|---|---|---|
+| Linked size, sum_basic | 126371 B | 126371 B | 0 | L1 (paired builds) |
+| Linked size, hello | 124158 B | 124158 B | 0 | L1 (paired builds) |
+
+- Only functions that run moved-variant matching or throwing array element hooks change;
+  other programs generate identical code.

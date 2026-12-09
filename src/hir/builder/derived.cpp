@@ -268,8 +268,7 @@ FuncId HirBuilder::synthesize_derived_hook(TypeId type, bool is_move, bool assig
     }
   } else if (types_.kind(type) == TypeKind::Array) {
     // A static array member copies element by element (the length is a compile-time
-    // constant). A member hook that throws mid-way leaks the copied elements; multi-element
-    // unwind cleanup for arrays is not implemented.
+    // constant); a throwing element hook unwinds through per-element constructed marks.
     const TypeId element = info.element;
     for (std::uint64_t i = 0; i < info.length; ++i) {
       const HirExprId destination_index =
@@ -283,6 +282,10 @@ FuncId HirBuilder::synthesize_derived_hook(TypeId type, bool is_move, bool assig
       source.projections.push_back(
           hir::HirProjection{hir::HirProjection::Kind::Index, source_index});
       copy_member(destination, source, element, statements);
+      if (!assignment && !statements.empty()) {
+        unit_.constructed_field_marks[unit_.stmt(statements.back()).id.value()] =
+            hir::array_element_mark(static_cast<std::uint32_t>(i));
+      }
     }
   } else {
     // Variant: copy the source tag, then copy the payload of the active alternative.

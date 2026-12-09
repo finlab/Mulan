@@ -234,6 +234,35 @@ void MirLowering::fill_ctor_cleanup(const hir::HirFunction& function) {
     set_terminator(mir::GotoTerminator{function_unwind_});
     return;
   }
+  if (types_.kind(owner) == TypeKind::Array) {
+    const TypeId element = info.element;
+    for (std::uint64_t i = info.length; i-- > 0;) {
+      const auto found = field_flags_.find(
+          hir::array_element_mark(static_cast<std::uint32_t>(i)));
+      if (found == field_flags_.end()) continue;
+      const MirLocalId index = new_temp(types_.isize_type());
+      mir::AssignStmt store_index;
+      store_index.place = mir::Place{index, {}};
+      store_index.rvalue =
+          mir::Operand{types_.isize_type(), mir::IntConstant{i}};
+      block(current_block_).stmts.push_back(
+          mir::Stmt{drop_span, std::move(store_index)});
+      mir::Place element_place{
+          self, {mir::Projection{mir::Projection::Kind::Deref, MirLocalId{}, 0},
+                 mir::Projection{mir::Projection::Kind::Index, index}}};
+      const BlockId drop_block = new_block();
+      const BlockId cont_block = new_block();
+      set_terminator(mir::BranchTerminator{
+          mir::Operand{types_.bool_type(), mir::Place{found->second, {}}}, drop_block,
+          cont_block});
+      current_block_ = drop_block;
+      emit_raw_drop(element_place, element, drop_span);
+      set_terminator(mir::GotoTerminator{cont_block});
+      current_block_ = cont_block;
+    }
+    set_terminator(mir::GotoTerminator{function_unwind_});
+    return;
+  }
   for (std::size_t i = info.fields.size(); i-- > 0;) {
     const TypeId field_type = info.fields[i].type;
     mir::Place field_place{

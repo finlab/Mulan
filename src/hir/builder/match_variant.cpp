@@ -341,10 +341,28 @@ HirStmtId HirBuilder::build_is_pattern_if(const ast::IfStmt& statement) {
           error(statement.condition->span, DiagId::SemaUnsupported,
                 "this variant has no derived copy operation");
         }
-      } else if (std::holds_alternative<hir::HirMove>(unit_.expr(value).data)) {
-        error(statement.condition->span, DiagId::SemaUnsupported,
-              "'is' on a moved hook-bearing variant is not supported; store it in a local "
-              "first");
+      } else if (const auto* move = std::get_if<hir::HirMove>(&unit_.expr(value).data)) {
+        // `move v is Alt(...)`: move-construct the owned temporary from v.
+        const hir::HirPlace move_place = move->place;
+        if (const auto hook = hook_for(from, true, false)) {
+          unit_.expr(value).data = hir::HirPlaceRead{move_place};
+          pending_stmts_.push_back(unit_.add_stmt(
+              statement.condition->span,
+              hir::HirLocalDecl{temp, zero_expr(from, statement.condition->span)}));
+          const HirExprId slot = unit_.add_expr(
+              types_.pointer_to(from), statement.condition->span,
+              hir::HirAddressOf{hir::HirPlace{temp, {}}});
+          const HirExprId argument = ref_argument(value, *hook, statement.condition->span);
+          const HirExprId call = unit_.add_expr(
+              types_.void_type(), statement.condition->span,
+              hir::HirCall{*hook, {slot, argument}});
+          pending_stmts_.push_back(
+              unit_.add_stmt(statement.condition->span, hir::HirExprStmt{call}));
+          hook_init = true;
+        } else {
+          error(statement.condition->span, DiagId::SemaUnsupported,
+                "this variant has no derived move operation");
+        }
       }
     }
     if (!hook_init) {
