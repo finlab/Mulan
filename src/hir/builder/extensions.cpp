@@ -600,7 +600,6 @@ void HirBuilder::declare_builtin_extension_methods(std::string_view base_name,
         continue;
       }
       if (param.mode != ast::ParamMode::Ref && param.mode != ast::ParamMode::ConstRef &&
-          param.mode != ast::ParamMode::MoveRef &&
           types_.kind(type) == TypeKind::Array) {
         error(param.span, DiagId::SemaUnsupported,
               "a static array cannot be passed by value; declare the parameter "
@@ -609,7 +608,6 @@ void HirBuilder::declare_builtin_extension_methods(std::string_view base_name,
       const LocalId local{static_cast<std::uint32_t>(lowered.locals.size())};
       const bool by_ref = param.mode == ast::ParamMode::Ref ||
                           param.mode == ast::ParamMode::ConstRef ||
-                          param.mode == ast::ParamMode::MoveRef ||
                           param.mode == ast::ParamMode::Move;
       const TypeId local_type = by_ref ? types_.pointer_to(type) : type;
       const hir::ParamMode stored_mode =

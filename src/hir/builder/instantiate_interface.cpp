@@ -289,8 +289,7 @@ std::optional<FuncId> HirBuilder::synthesize_static_interface_default(
                                     ? signature.param_modes[i]
                                     : hir::ParamMode::Value;
     const bool by_ref = mode == hir::ParamMode::Ref ||
-                        mode == hir::ParamMode::ConstRef ||
-                        mode == hir::ParamMode::MoveRef;
+                        mode == hir::ParamMode::ConstRef;
     const LocalId local{static_cast<std::uint32_t>(lowered.locals.size())};
     lowered.locals.push_back(
         {param_name, by_ref ? types_.pointer_to(signature.params[i])
@@ -388,8 +387,7 @@ void HirBuilder::synthesize_static_interface_defaults(
                                         ? signature.param_modes[i]
                                         : hir::ParamMode::Value;
         const bool by_ref = mode == hir::ParamMode::Ref ||
-                            mode == hir::ParamMode::ConstRef ||
-                            mode == hir::ParamMode::MoveRef;
+                            mode == hir::ParamMode::ConstRef;
         const LocalId local{static_cast<std::uint32_t>(synthesized.locals.size())};
         synthesized.locals.push_back(
             {param_name, by_ref ? types_.pointer_to(required_type(signature.params[i]))
@@ -448,8 +446,7 @@ void HirBuilder::synthesize_interface_defaults(
                                           ? signature.param_modes[i]
                                           : hir::ParamMode::Value;
           const bool by_ref = mode == hir::ParamMode::Ref ||
-                              mode == hir::ParamMode::ConstRef ||
-                              mode == hir::ParamMode::MoveRef;
+                              mode == hir::ParamMode::ConstRef;
           const LocalId local{static_cast<std::uint32_t>(function.locals.size())};
           function.locals.push_back(
               {param_name, by_ref ? types_.pointer_to(param_type) : param_type, true,

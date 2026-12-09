@@ -304,7 +304,13 @@ std::vector<ast::Param> Parser::parse_params(bool* variadic) {
     if (match(TokenKind::KwRef)) {
       param.mode = ast::ParamMode::Ref;
     } else if (match(TokenKind::KwMove)) {
-      param.mode = match(TokenKind::KwRef) ? ast::ParamMode::MoveRef : ast::ParamMode::Move;
+      if (at(TokenKind::KwRef)) {
+        error(peek(), DiagId::SemaUnsupported,
+              "'move ref' is not a parameter mode; declare 'move T' and pass "
+              "'move x' at the call site");
+        advance();
+      }
+      param.mode = ast::ParamMode::Move;
     } else if (at(TokenKind::KwConst) && peek(1).kind == TokenKind::KwRef) {
       advance();
       advance();

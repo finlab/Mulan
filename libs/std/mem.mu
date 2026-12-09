@@ -64,9 +64,10 @@ public isize align_up(isize value, isize alignment) {
     return (value + alignment - 1) & ~(alignment - 1);
 }
 
-// Moves the value out of a slot; the caller's place becomes moved-from on every exit path,
-// including exceptional ones (S13.3.R04.4). `nothrow_moveable(T)` keeps the safe signature.
-public T take<T: nothrow_moveable(T)>(move ref T slot) {
+// Moves the value out of a slot; the call site writes `take(move slot)`, so the place is
+// moved-from on every exit path, including exceptional ones (S13.3.R04.4).
+// `nothrow_moveable(T)` keeps the safe signature.
+public T take<T: nothrow_moveable(T)>(move T slot) {
     return move slot;
 }
 

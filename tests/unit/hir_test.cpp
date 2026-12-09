@@ -1916,17 +1916,17 @@ MU_TEST(hir, tracks_moved_from_values) {
       "int main() { S a = S(1); f(a); return a.v; }\n");
   CHECK(!ref_move_reinit.diag.has_errors());
 
-  Lowered move_ref_call_moved(
+  Lowered move_param_call_moved(
       "struct S { int v; }\n"
-      "void f(move ref S b) { S x = move b; x.v = x.v; }\n"
-      "int main() { S a = S(1); f(a); return a.v; }\n");
-  CHECK(move_ref_call_moved.diag.has_errors());
+      "void f(move S b) { S x = move b; x.v = x.v; }\n"
+      "int main() { S a = S(1); f(move a); return a.v; }\n");
+  CHECK(move_param_call_moved.diag.has_errors());
 
-  Lowered move_ref_call_reinit(
+  Lowered move_param_call_reinit(
       "struct S { int v; }\n"
-      "void f(move ref S b) { S x = move b; x.v = x.v; }\n"
-      "int main() { S a = S(1); f(a); a = S(2); return a.v; }\n");
-  CHECK(!move_ref_call_reinit.diag.has_errors());
+      "void f(move S b) { S x = move b; x.v = x.v; }\n"
+      "int main() { S a = S(1); f(move a); a = S(2); return a.v; }\n");
+  CHECK(!move_param_call_reinit.diag.has_errors());
 
   Lowered conditional_arms(
       "struct S { int v; }\n"

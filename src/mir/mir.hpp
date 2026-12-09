@@ -41,7 +41,7 @@ struct MirLocal {
   bool is_receiver = false;
   // Compiler temporary whose ownership was transferred to a callee; never released here.
   bool is_transferred = false;
-  // A `ref`/`const ref`/`move ref`/`move` parameter: the local holds a pointer to the
+  // A `ref`/`const ref`/`move` parameter: the local holds a pointer to the
   // caller's place. Dereferencing it is safe (alignment is guaranteed by the caller).
   bool is_ref = false;
   // Compiler-managed pointer (closure environment, self binding): lowering guarantees a

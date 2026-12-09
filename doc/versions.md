@@ -5815,6 +5815,30 @@ Make `move T` parameters and move hooks references to the caller's value.
 
 - No codegen change. Only functions that declare a `move T` parameter or a manual move
   hook change ABI: the parameter is a pointer instead of a by-value aggregate, so their
-  prologue no longer copies it. The linked standard library has no `move T` parameters
-  (`std.mem.take` uses `move ref`), so representative programs are unchanged.
+  prologue no longer copies it. The standard library declared no `move T` parameters at
+  the time (`std.mem.take` used `move ref`), so representative programs were unchanged.
 - Full CTest 323/323 (regression 748/748 including the new case), unit tests 579/579.
+
+#### build 771 — 2026-12-09
+
+Remove the `move ref` parameter mode; consuming call sites use `move T` + `move x`.
+
+- `move ref T` was a second spelling for "a reference the callee may move out of"; it
+  differed from `move T` only by accepting a plain lvalue without a call-site `move`.
+  Since `move T` is itself a reference (build 770), the capability is unchanged, and the
+  remaining difference contradicts the explicit-move rule: a reader of `f(x)` could not
+  tell that `x` becomes moved-from.
+- The parser rejects `move ref` with a diagnostic pointing at `move T` and `move x`;
+  `ParamMode::MoveRef` is removed from the AST/HIR enums and all lowering paths.
+- `std.mem.take` becomes `take<T>(move T slot)`; call sites write `take(move slot)`.
+  `take_or_default` and `replace` keep `ref` because they reinitialize the slot on every
+  path.
+- Tests: `mem_take` call updated; new `mem_take_move` and negative `move_ref_removed`;
+  unit fixtures renamed to `move_param_moved` / `move_param_reinit`.
+
+## Performance / size evidence
+
+- No codegen change: `move ref` and `move` parameters already lowered to the same pointer
+  form; only the parser diagnostic and the removed mode branches change. Representative
+  programs emit identical code.
+- Full CTest 323/323 (regression 750/750), unit tests 579/579.

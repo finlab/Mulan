@@ -440,7 +440,6 @@ std::optional<FuncId> HirBuilder::resolve_generic_call(
     const std::optional<InternedString> parameter = is_type_param(param.type);
     if (param.mode == ast::ParamMode::Ref ||
         param.mode == ast::ParamMode::ConstRef ||
-        param.mode == ast::ParamMode::MoveRef ||
         param.mode == ast::ParamMode::Move) {
       // A structured ref parameter (`ref T[N]`) binds its type/value parameters from the
       // argument's place type before the signature is lowered. The guess is side-effect
@@ -656,7 +655,6 @@ std::optional<FuncId> HirBuilder::resolve_generic_call(
     const LocalId local{static_cast<std::uint32_t>(lowered.locals.size())};
     const bool by_ref = param.mode == ast::ParamMode::Ref ||
                         param.mode == ast::ParamMode::ConstRef ||
-                        param.mode == ast::ParamMode::MoveRef ||
                         param.mode == ast::ParamMode::Move;
     const TypeId local_type = by_ref ? types_.pointer_to(type) : type;
     const hir::ParamMode stored_mode =

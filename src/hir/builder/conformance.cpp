@@ -141,7 +141,6 @@ const std::vector<HirBuilder::InterfaceSig>* HirBuilder::interface_signatures(
         }
         for (const ast::Param& param : method.params) {
           if (param.mode == ast::ParamMode::Ref ||
-              param.mode == ast::ParamMode::MoveRef ||
               param.mode == ast::ParamMode::Move) {
             error(param.span, DiagId::SemaUnsupported,
                   "operator parameters must be by value or const ref");
@@ -652,8 +651,7 @@ void HirBuilder::check_conformance() {
                       i < required.param_modes.size() ? required.param_modes[i]
                                                       : hir::ParamMode::Value;
                   const bool by_ref = mode == hir::ParamMode::Ref ||
-                                      mode == hir::ParamMode::ConstRef ||
-                                      mode == hir::ParamMode::MoveRef;
+                                      mode == hir::ParamMode::ConstRef;
                   synthesized.locals.push_back(
                       {param_name, by_ref ? types_.pointer_to(param_type) : param_type,
                        true, mode == hir::ParamMode::ConstRef,

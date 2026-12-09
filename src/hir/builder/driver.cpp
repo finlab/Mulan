@@ -129,7 +129,6 @@ hir::ParamMode HirBuilder::param_mode(ast::ParamMode mode) const {
     case ast::ParamMode::Const: return hir::ParamMode::Const;
     case ast::ParamMode::Ref: return hir::ParamMode::Ref;
     case ast::ParamMode::ConstRef: return hir::ParamMode::ConstRef;
-    case ast::ParamMode::MoveRef: return hir::ParamMode::MoveRef;
     case ast::ParamMode::Move: return hir::ParamMode::Move;
     case ast::ParamMode::Value: break;
   }

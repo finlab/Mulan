@@ -37,7 +37,6 @@ HirExprId HirBuilder::build_argument(const ast::Expr& argument,
                                      const hir::HirLocal& parameter, Span span) {
   const bool by_ref = parameter.mode == hir::ParamMode::Ref ||
                       parameter.mode == hir::ParamMode::ConstRef ||
-                      parameter.mode == hir::ParamMode::MoveRef ||
                       parameter.mode == hir::ParamMode::Move;
   if (!by_ref) {
     if (types_.kind(parameter.type) == TypeKind::Array) {
@@ -159,7 +158,6 @@ HirExprId HirBuilder::build_argument(const ast::Expr& argument,
                          parameter.mode == hir::ParamMode::Move ? "move from" : "borrow");
   }
   if ((parameter.mode == hir::ParamMode::Ref ||
-       parameter.mode == hir::ParamMode::MoveRef ||
        parameter.mode == hir::ParamMode::Move) &&
       place->projections.empty()) {
     // The callee may write through a mutable ref parameter.
@@ -176,20 +174,7 @@ HirExprId HirBuilder::build_argument(const ast::Expr& argument,
   // without an `unsafe` block, so the referent must be naturally aligned. Packed fields and
   // other unaligned subobjects require an explicit `unsafe` binding.
   require_aligned_place(*place, place_type(*place), span, "ref argument");
-  if (parameter.mode == hir::ParamMode::MoveRef) {    // `move ref` transfers ownership at the call site, including exceptional exits
-    // (S07.4.R02.7).
-    const LocalId base = place->local;
-    const auto depth = local_control_depth_.find(base.value());
-    const std::uint32_t declared_depth = depth == local_control_depth_.end()
-                                             ? 0
-                                             : depth->second;
-    if (move_barrier_depth_ > 0 && control_depth_ > declared_depth) {
-      error(span, DiagId::SemaUnsupported,
-            "cannot move a variable declared outside a branch or loop");
-    } else {
-      mark_place_moved(place_key(*place));
-    }
-  } else if (parameter.mode == hir::ParamMode::Move) {
+  if (parameter.mode == hir::ParamMode::Move) {
     // `move x` marks the source moved; the callee moves out only if the call happens, so
     // the strict may-moved rule covers a skipped call (for example an earlier argument
     // throwing). A dynamic index is not tracked and requires `unsafe`, as in `move x`.

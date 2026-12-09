@@ -111,7 +111,7 @@ struct Node {
 
 enum class Visibility : std::uint8_t { None, Public, Private, Internal };
 
-enum class ParamMode : std::uint8_t { Value, Ref, ConstRef, MoveRef, Move, Const };
+enum class ParamMode : std::uint8_t { Value, Ref, ConstRef, Move, Const };
 
 enum class AssignOp : std::uint8_t {
   Assign,

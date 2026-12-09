@@ -515,8 +515,7 @@ void HirBuilder::lower_static_operator(
     if (types_.is_void(type)) {
       error(param.span, DiagId::SemaVoidValue, "parameter cannot have type 'void'");
     }
-    if (param.mode == ast::ParamMode::Ref || param.mode == ast::ParamMode::MoveRef ||
-        param.mode == ast::ParamMode::Move) {
+    if (param.mode == ast::ParamMode::Ref || param.mode == ast::ParamMode::Move) {
       error(param.span, DiagId::SemaUnsupported,
             "operator parameters must be by value or const ref");
     }

@@ -415,7 +415,7 @@ struct HirStmt {
   HirStmtData data;
 };
 
-enum class ParamMode : std::uint8_t { Value, Const, Ref, ConstRef, MoveRef, Move };
+enum class ParamMode : std::uint8_t { Value, Const, Ref, ConstRef, Move };
 
 struct HirLocal {
   InternedString name;

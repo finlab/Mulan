@@ -765,8 +765,7 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
                 i < signature->param_modes.size() ? signature->param_modes[i]
                                                   : hir::ParamMode::Value;
             const bool by_ref = mode == hir::ParamMode::Ref ||
-                                mode == hir::ParamMode::ConstRef ||
-                                mode == hir::ParamMode::MoveRef;
+                                mode == hir::ParamMode::ConstRef;
             if (by_ref) {
               const hir::HirLocal parameter{InternedString{},
                                             types_.pointer_to(expected_arg), true,

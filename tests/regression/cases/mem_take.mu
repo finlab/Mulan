@@ -62,7 +62,7 @@ int main() {
             Buf old = replace<Buf>(a, Buf(2));
             printf(c"%d %d\n", old.p[0], a.p[0]);
 
-            Buf out = take<Buf>(a);
+            Buf out = take<Buf>(move a);
             printf(c"%d\n", out.p[0]);
             a = Buf(3);
             printf(c"%d\n", a.p[0]);
