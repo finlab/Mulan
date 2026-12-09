@@ -6001,3 +6001,26 @@ Generic function overloading.
   calls run the silent filter (one shape match per candidate), and generated code is
   unchanged.
 - Full CTest 323/323 (regression 771/771), unit tests 579/579.
+
+#### build 779 — 2026-12-10
+
+Generic method overloading.
+
+- Same-name generic methods of a type may overload by parameter shape and mode; a
+  static and an instance generic method still cannot share a name, and a same-signature
+  declaration (modulo type-parameter names) is a duplicate.
+- Generic-method lookup returns the visible candidates (member overloads plus visible
+  extension generics); field, static, and unqualified `this` calls choose between them
+  with the same silent filter used for generic functions, then instantiate the survivor.
+- Generic-type static generic methods overload the same way when the type is instantiated.
+- Instantiated generic-method symbols include a per-declaration ordinal so overloads that
+  bind the same type arguments stay distinct.
+- `same_generic_signature` moved to the shared builder helpers for free functions,
+  methods, and instantiations.
+- Tests: `generic_method_overload`; negative `generic_method_overload_duplicate`.
+
+## Performance / size evidence
+
+- Compile-time-only: single-candidate lookups keep the previous path; only overload sets
+  run the silent filter, and generated code is unchanged.
+- Full CTest 323/323 (regression 773/773), unit tests 579/579.

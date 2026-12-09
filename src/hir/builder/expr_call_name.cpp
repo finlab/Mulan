@@ -439,41 +439,44 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
         // otherwise a same-name generic method takes the call (S06.3.R01).
         const GenericMethodResolution generic_this =
             resolve_generic_method_decl(current_method_owner_, callee_name);
-        const bool generic_this_available =
-            generic_this.declaration.has_value() &&
-            generic_this.declaration->declaration != nullptr &&
-            !generic_this.declaration->declaration->is_static_method;
+        const bool generic_this_available = !generic_this.candidates.empty();
         if (this_method_id.valid() && generic_this_available &&
             !function_accepts_arguments(this_method_id, call.args, 1)) {
           this_method_id = FuncId{};
         }
         if (!this_method_id.valid() && generic_this_available) {
-          ast::ThisExpr this_expr(expr.span);
-          ast::FieldExpr member(expr.span, &this_expr, callee_name, false);
-          std::vector<TypeId> explicit_types;
-          explicit_types.reserve(call.type_args.size());
-          for (const ast::TypeExpr* argument : call.type_args) {
-            explicit_types.push_back(argument != nullptr ? lower_type(*argument)
-                                                         : types_.error_type());
+          const GenericMethodChoice chosen = choose_generic_method(
+              generic_this.candidates, call, expr.span, interner_.view(callee_name),
+              false);
+          if (chosen.reported) return make_error(expr.span);
+          if (chosen.declaration != nullptr) {
+            ast::ThisExpr this_expr(expr.span);
+            ast::FieldExpr member(expr.span, &this_expr, callee_name, false);
+            std::vector<TypeId> explicit_types;
+            explicit_types.reserve(call.type_args.size());
+            for (const ast::TypeExpr* argument : call.type_args) {
+              explicit_types.push_back(argument != nullptr ? lower_type(*argument)
+                                                           : types_.error_type());
+            }
+            std::vector<HirExprId> generic_args;
+            const auto instance = resolve_generic_method(
+                current_method_owner_, *chosen.declaration, member,
+                hir::HirPlace{current_this_, {}}, true, call, expr.span, generic_args,
+                call.type_args.empty() ? nullptr : &explicit_types);
+            if (!instance.has_value()) return make_error(expr.span);
+            const hir::HirFunction& function = unit_.function(*instance);
+            if (current_method_is_const_ && !function.is_const_method) {
+              error(expr.span, DiagId::SemaConstMethod,
+                    "const method cannot call a non-const method on 'this'");
+            }
+            note_call_arguments(*instance, 0, generic_args, expr.span);
+            HirExprId call_expr = add(function.return_type,
+                                      hir::HirCall{*instance, std::move(generic_args)});
+            if (function.returns_ref && !want_ref_pointer) {
+              call_expr = read_ref_result(call_expr, expr.span);
+            }
+            return finish(call_expr);
           }
-          std::vector<HirExprId> generic_args;
-          const auto instance = resolve_generic_method(
-              current_method_owner_, *generic_this.declaration, member,
-              hir::HirPlace{current_this_, {}}, true, call, expr.span, generic_args,
-              call.type_args.empty() ? nullptr : &explicit_types);
-          if (!instance.has_value()) return make_error(expr.span);
-          const hir::HirFunction& function = unit_.function(*instance);
-          if (current_method_is_const_ && !function.is_const_method) {
-            error(expr.span, DiagId::SemaConstMethod,
-                  "const method cannot call a non-const method on 'this'");
-          }
-          note_call_arguments(*instance, 0, generic_args, expr.span);
-          HirExprId call_expr = add(function.return_type,
-                                    hir::HirCall{*instance, std::move(generic_args)});
-          if (function.returns_ref && !want_ref_pointer) {
-            call_expr = read_ref_result(call_expr, expr.span);
-          }
-          return finish(call_expr);
         }
         if (this_method_id.valid()) {
           const FuncId method = this_method_id;

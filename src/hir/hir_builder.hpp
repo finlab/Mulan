@@ -972,8 +972,10 @@ class HirBuilder {
   // argument types and explicit type arguments, rejecting candidates that cannot bind the
   // value categories or violate a fully-bound constraint. Unbound parameters or unknown
   // argument types keep the candidate. Returns (exact-type, mode-rank) per argument.
+  // `owner_bindings` pre-binds the enclosing generic type's parameters (methods only).
   [[nodiscard]] std::optional<std::vector<std::pair<int, int>>> generic_candidate_quality(
-      const GenericFuncDecl& candidate,
+      const ast::FuncDecl& declaration, std::uint32_t unit,
+      const std::vector<std::pair<InternedString, TypeId>>& owner_bindings,
       const std::vector<CallArgumentInfo>& arguments,
       const std::vector<TypeId>* explicit_types);
   // Selects the unique viable generic candidate; reports no-match/ambiguity and returns
@@ -989,18 +991,29 @@ class HirBuilder {
     bool is_extension = false;
     // Target-type bindings for generic builtin extensions (`extend Option<T>` → T=int).
     std::vector<std::pair<InternedString, TypeId>> owner_bindings;
+    // Position among same-name generic methods of the owner; keeps instantiated symbols
+    // distinct when overloads bind the same type arguments.
+    std::uint32_t ordinal = 0;
   };
   std::unordered_map<std::uint64_t, GenericMethodDecl> generic_methods_;
+  // Additional same-name generic method declarations of the owner (overloads).
+  std::unordered_map<std::uint64_t, std::vector<GenericMethodDecl>> extra_generic_methods_;
   std::unordered_map<std::uint64_t, std::vector<GenericMethodDecl>>
       extra_generic_extension_methods_;
   struct GenericMethodResolution {
-    std::optional<GenericMethodDecl> declaration;
-    bool ambiguous = false;
+    std::vector<GenericMethodDecl> candidates;
     bool has_invisible = false;
     std::uint32_t invisible_unit = 0;
   };
   [[nodiscard]] GenericMethodResolution resolve_generic_method_decl(
       TypeId owner, InternedString name);
+  struct GenericMethodChoice {
+    const GenericMethodDecl* declaration = nullptr;
+    bool reported = false;
+  };
+  [[nodiscard]] GenericMethodChoice choose_generic_method(
+      const std::vector<GenericMethodDecl>& candidates, const ast::CallExpr& call,
+      Span span, std::string_view what, bool is_static);
   std::unordered_map<std::string, FuncId> generic_method_instances_;
   std::deque<ast::FuncDecl> synthetic_func_decls_;
   std::unordered_map<const ast::InterfaceMethodDecl*, const ast::FuncDecl*>

@@ -453,13 +453,22 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
             auto static_id = find_static_method(*owner, member.field);
             // A non-generic static member wins when it can bind the arguments; otherwise a
             // same-name generic static member takes the call (S06.3.R01).
-            bool generic_static_available = false;
-            if (const auto generic = generic_methods_.find(key);
-                generic != generic_methods_.end() &&
-                generic->second.declaration != nullptr &&
-                generic->second.declaration->is_static_method) {
-              generic_static_available = true;
+            std::vector<GenericMethodDecl> generic_static_candidates;
+            if (const auto generics = generic_methods_.find(key);
+                generics != generic_methods_.end()) {
+              const auto add = [&](const GenericMethodDecl& candidate) {
+                if (candidate.declaration != nullptr &&
+                    candidate.declaration->is_static_method) {
+                  generic_static_candidates.push_back(candidate);
+                }
+              };
+              add(generics->second);
+              if (const auto extras = extra_generic_methods_.find(key);
+                  extras != extra_generic_methods_.end()) {
+                for (const GenericMethodDecl& extra : extras->second) add(extra);
+              }
             }
+            const bool generic_static_available = !generic_static_candidates.empty();
             if (static_id.has_value()) {
               std::vector<FuncId> candidates{*static_id};
               if (const auto extras = static_method_overloads_.find(key);
@@ -484,9 +493,13 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
                 static_id = chosen;
               }
             }
-            if (!static_id.has_value()) {
-              if (const auto generic = generic_methods_.find(key);
-                  generic != generic_methods_.end()) {
+            if (!static_id.has_value() && generic_static_available) {
+              const GenericMethodChoice chosen = choose_generic_method(
+                  generic_static_candidates, call, expr.span,
+                  interner_.view(member.field), true);
+              if (chosen.reported) return make_error(expr.span);
+              if (chosen.declaration != nullptr) {
+                const GenericMethodDecl* generic_decl = chosen.declaration;
                 std::vector<TypeId> explicit_types;
                 explicit_types.reserve(call.type_args.size());
                 for (const ast::TypeExpr* argument : call.type_args) {
@@ -495,7 +508,7 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
                 }
                 std::vector<HirExprId> args;
                 const auto instance = resolve_generic_method(
-                    *owner, generic->second, member, hir::HirPlace{}, false, call,
+                    *owner, *generic_decl, member, hir::HirPlace{}, false, call,
                     expr.span, args,
                     call.type_args.empty() ? nullptr : &explicit_types, true);
                 if (!instance.has_value()) return make_error(expr.span);
@@ -514,6 +527,8 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
                 }
                 return finish(call_expr);
               }
+            }
+            if (!static_id.has_value()) {
               const InterfaceSig* generic_default = nullptr;
               TypeId generic_default_interface;
               if (const auto conformed = class_interfaces_.find(owner->value());
@@ -907,7 +922,7 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
         if (call.type_args.empty() && (resolved.found || !resolved.overloads.empty())) {
           GenericMethodResolution probe =
               resolve_generic_method_decl(receiver_type, member.field);
-          if (probe.declaration.has_value()) generic_probe = std::move(probe);
+          if (!probe.candidates.empty()) generic_probe = std::move(probe);
         }
         if (generic_probe.has_value()) {
           if (!resolved.overloads.empty()) {
@@ -939,14 +954,11 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
               generic_probe.has_value()
                   ? *generic_probe
                   : resolve_generic_method_decl(receiver_type, member.field);
-          if (generic.ambiguous) {
-            error(expr.span, DiagId::SemaDuplicateName,
-                  "ambiguous extension method '" +
-                      std::string(interner_.view(member.field)) + "' for '" +
-                      std::string(types_.name(receiver_type)) + "'");
-            return make_error(expr.span);
-          }
-          if (generic.declaration.has_value()) {
+          const GenericMethodChoice chosen = choose_generic_method(
+              generic.candidates, call, expr.span, interner_.view(member.field), false);
+          if (chosen.reported) return make_error(expr.span);
+          if (chosen.declaration != nullptr) {
+            const GenericMethodDecl* generic_decl = chosen.declaration;
             std::vector<TypeId> explicit_types;
             explicit_types.reserve(call.type_args.size());
             for (const ast::TypeExpr* argument : call.type_args) {
@@ -956,9 +968,8 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
             std::vector<HirExprId> generic_args;
             hir::HirPlace receiver_place = *receiver;
             bool receiver_via_pointer = via_pointer;
-            if (generic.declaration.has_value() &&
-                generic.declaration->declaration != nullptr &&
-                generic.declaration->declaration->is_move_method) {
+            if (generic_decl->declaration != nullptr &&
+                generic_decl->declaration->is_move_method) {
               const auto prepared = prepare_move_receiver(
                   *member.base, receiver_type, expr.span, via_pointer, receiver);
               if (!prepared.has_value()) return make_error(expr.span);
@@ -967,7 +978,7 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
               receiver_via_pointer = false;
             }
             if (auto instance = resolve_generic_method(
-                    receiver_type, *generic.declaration, member, receiver_place,
+                    receiver_type, *generic_decl, member, receiver_place,
                     receiver_via_pointer, call, expr.span, generic_args,
                     call.type_args.empty() ? nullptr : &explicit_types)) {
               const TypeId result = unit_.function(*instance).return_type;

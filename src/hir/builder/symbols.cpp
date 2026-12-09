@@ -613,6 +613,17 @@ HirBuilder::GenericMethodResolution HirBuilder::resolve_generic_method_decl(
     TypeId owner, InternedString name) {
   const std::uint64_t key = method_key(types_.unqualified(owner), name);
   GenericMethodResolution resolution;
+  const auto primary = generic_methods_.find(key);
+  if (primary == generic_methods_.end()) return resolution;
+  if (!primary->second.is_extension) {
+    resolution.candidates.push_back(primary->second);
+    if (const auto extras = extra_generic_methods_.find(key);
+        extras != extra_generic_methods_.end()) {
+      resolution.candidates.insert(resolution.candidates.end(), extras->second.begin(),
+                                   extras->second.end());
+    }
+    return resolution;
+  }
   std::vector<const GenericMethodDecl*> visible;
   const auto consider = [&](const GenericMethodDecl& candidate) {
     if (can_see(candidate.unit, ast::Visibility::Internal)) {
@@ -622,22 +633,13 @@ HirBuilder::GenericMethodResolution HirBuilder::resolve_generic_method_decl(
       resolution.invisible_unit = candidate.unit;
     }
   };
-  if (const auto primary = generic_methods_.find(key);
-      primary != generic_methods_.end()) {
-    if (!primary->second.is_extension) {
-      resolution.declaration = primary->second;
-      return resolution;
-    }
-    consider(primary->second);
-  }
+  consider(primary->second);
   if (const auto extras = extra_generic_extension_methods_.find(key);
       extras != extra_generic_extension_methods_.end()) {
     for (const GenericMethodDecl& candidate : extras->second) consider(candidate);
   }
-  if (visible.size() == 1) {
-    resolution.declaration = *visible.front();
-  } else if (visible.size() > 1) {
-    resolution.ambiguous = true;
+  for (const GenericMethodDecl* candidate : visible) {
+    resolution.candidates.push_back(*candidate);
   }
   return resolution;
 }

@@ -172,14 +172,22 @@ TypeId HirBuilder::instantiate_generic_class(
     if (!method->type_params.empty()) {
       if (is_static) {
         const std::uint64_t key = method_key(instance, method->name);
-        if (generic_methods_.contains(key)) {
-          error(method->span, DiagId::SemaDuplicateName,
-                "duplicate generic static method '" +
-                    std::string(interner_.view(method->name)) + "'");
+        if (const auto existing = generic_methods_.find(key);
+            existing != generic_methods_.end()) {
+          if (same_generic_signature(*existing->second.declaration, *method)) {
+            error(method->span, DiagId::SemaDuplicateName,
+                  "duplicate generic static method '" +
+                      std::string(interner_.view(method->name)) + "'");
+            continue;
+          }
+          std::uint32_t ordinal = 1;
+          for (const GenericMethodDecl& extra : extra_generic_methods_[key]) ++ordinal;
+          extra_generic_methods_[key].push_back(
+              GenericMethodDecl{method, generic.unit, instance, false, bindings, ordinal});
           continue;
         }
         generic_methods_.emplace(
-            key, GenericMethodDecl{method, generic.unit, instance, false, bindings});
+            key, GenericMethodDecl{method, generic.unit, instance, false, bindings, 0});
         continue;
       }
       error(method->span, DiagId::SemaUnsupported,

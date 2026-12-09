@@ -168,6 +168,96 @@ std::string operator_tag(std::string_view symbol) {
   return "op";
 }
 
+bool same_generic_signature(const ast::FuncDecl& left, const ast::FuncDecl& right) {
+  if (left.params.size() != right.params.size() ||
+      left.type_params.size() != right.type_params.size() ||
+      left.is_static_method != right.is_static_method) {
+    return false;
+  }
+  const auto value_flag = [](const std::vector<bool>& flags, std::size_t i) {
+    return i < flags.size() && flags[i];
+  };
+  for (std::size_t i = 0; i < left.type_params.size(); ++i) {
+    if (value_flag(left.value_params, i) != value_flag(right.value_params, i)) {
+      return false;
+    }
+  }
+  const auto type_param_index =
+      [](const ast::FuncDecl& declaration,
+         const ast::TypeExpr* type) -> std::optional<std::size_t> {
+    if (type == nullptr || type->kind != ast::NodeKind::NamedType) return std::nullopt;
+    const auto& named = static_cast<const ast::NamedType&>(*type);
+    for (std::size_t i = 0; i < declaration.type_params.size(); ++i) {
+      if (declaration.type_params[i] == named.name) return i;
+    }
+    return std::nullopt;
+  };
+  const auto same_shape = [&](const auto& self, const ast::TypeExpr* left_type,
+                              const ast::TypeExpr* right_type) -> bool {
+    if (left_type == nullptr || right_type == nullptr) {
+      return left_type == right_type;
+    }
+    const auto left_param = type_param_index(left, left_type);
+    const auto right_param = type_param_index(right, right_type);
+    if (left_param.has_value() || right_param.has_value()) {
+      return left_param.has_value() && right_param.has_value() &&
+             *left_param == *right_param;
+    }
+    if (left_type->kind != right_type->kind) return false;
+    switch (left_type->kind) {
+      case ast::NodeKind::NamedType:
+        return static_cast<const ast::NamedType&>(*left_type).name ==
+               static_cast<const ast::NamedType&>(*right_type).name;
+      case ast::NodeKind::GenericType: {
+        const auto& left_generic = static_cast<const ast::GenericType&>(*left_type);
+        const auto& right_generic = static_cast<const ast::GenericType&>(*right_type);
+        if (left_generic.name != right_generic.name ||
+            left_generic.args.size() != right_generic.args.size()) {
+          return false;
+        }
+        for (std::size_t i = 0; i < left_generic.args.size(); ++i) {
+          if (!self(self, left_generic.args[i], right_generic.args[i])) return false;
+        }
+        return true;
+      }
+      case ast::NodeKind::PointerType:
+        return self(self, static_cast<const ast::PointerType&>(*left_type).element,
+                    static_cast<const ast::PointerType&>(*right_type).element);
+      case ast::NodeKind::ArrayType: {
+        const auto& left_array = static_cast<const ast::ArrayType&>(*left_type);
+        const auto& right_array = static_cast<const ast::ArrayType&>(*right_type);
+        return left_array.rank == right_array.rank &&
+               self(self, left_array.element, right_array.element);
+      }
+      case ast::NodeKind::FunctionType: {
+        const auto& left_function = static_cast<const ast::FunctionType&>(*left_type);
+        const auto& right_function = static_cast<const ast::FunctionType&>(*right_type);
+        if (left_function.params.size() != right_function.params.size()) return false;
+        for (std::size_t i = 0; i < left_function.params.size(); ++i) {
+          if (!self(self, left_function.params[i], right_function.params[i])) {
+            return false;
+          }
+        }
+        return self(self, left_function.return_type, right_function.return_type);
+      }
+      default: return true;  // same-kind opaque type expression
+    }
+  };
+  for (std::size_t i = 0; i < left.params.size(); ++i) {
+    const ast::ParamMode left_mode = left.params[i].mode == ast::ParamMode::Const
+                                         ? ast::ParamMode::Value
+                                         : left.params[i].mode;
+    const ast::ParamMode right_mode = right.params[i].mode == ast::ParamMode::Const
+                                          ? ast::ParamMode::Value
+                                          : right.params[i].mode;
+    if (left_mode != right_mode) return false;
+    if (!same_shape(same_shape, left.params[i].type, right.params[i].type)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 
 std::optional<ConstValue> eval_const_expression(
     const ast::Expr& expr,

@@ -224,41 +224,45 @@ HirBuilder::ConstraintOutcome HirBuilder::evaluate_constraint(
 }
 
 std::optional<std::vector<std::pair<int, int>>> HirBuilder::generic_candidate_quality(
-    const GenericFuncDecl& generic,
+    const ast::FuncDecl& declaration, std::uint32_t unit,
+    const std::vector<std::pair<InternedString, TypeId>>& owner_bindings,
     const std::vector<CallArgumentInfo>& arguments,
     const std::vector<TypeId>* explicit_types) {
-  const ast::FuncDecl* declaration = generic.declaration;
-  if (declaration == nullptr) return std::nullopt;
-  if (arguments.size() != declaration->params.size()) return std::nullopt;
+  if (arguments.size() != declaration.params.size()) return std::nullopt;
   std::vector<std::pair<int, int>> quality;
   quality.reserve(arguments.size());
   for (std::size_t i = 0; i < arguments.size(); ++i) {
     const std::optional<int> rank = argument_mode_rank(
-        arguments[i].category, param_mode(declaration->params[i].mode));
+        arguments[i].category, param_mode(declaration.params[i].mode));
     if (!rank.has_value()) return std::nullopt;
     // A structurally matching generic candidate binds the argument's type exactly;
     // ranking between survivors is by value-category mode.
     quality.emplace_back(1, *rank);
   }
-  std::unordered_map<InternedString, TypeId> bindings;
+  std::unordered_map<InternedString, TypeId> bindings(owner_bindings.begin(),
+                                                      owner_bindings.end());
   const auto is_type_param =
       [&](const ast::TypeExpr* type) -> std::optional<InternedString> {
     if (type == nullptr || type->kind != ast::NodeKind::NamedType) return std::nullopt;
     const auto& named = static_cast<const ast::NamedType&>(*type);
-    for (InternedString parameter : declaration->type_params) {
+    for (const auto& [parameter, bound] : owner_bindings) {
+      (void)bound;
+      if (parameter == named.name) return named.name;
+    }
+    for (InternedString parameter : declaration.type_params) {
       if (parameter == named.name) return named.name;
     }
     return std::nullopt;
   };
   if (explicit_types != nullptr) {
-    if (explicit_types->size() > declaration->type_params.size()) return std::nullopt;
+    if (explicit_types->size() > declaration.type_params.size()) return std::nullopt;
     std::size_t type_index = 0;
-    for (std::size_t i = 0; i < declaration->type_params.size(); ++i) {
-      const bool is_value = i < declaration->value_params.size() &&
-                            declaration->value_params[i];
+    for (std::size_t i = 0; i < declaration.type_params.size(); ++i) {
+      const bool is_value =
+          i < declaration.value_params.size() && declaration.value_params[i];
       if (is_value) continue;
       if (type_index >= explicit_types->size()) break;
-      bindings[declaration->type_params[i]] = (*explicit_types)[type_index++];
+      bindings[declaration.type_params[i]] = (*explicit_types)[type_index++];
     }
   }
   // Structural match against the argument types. Unknown argument types (unbuilt
@@ -353,7 +357,7 @@ std::optional<std::vector<std::pair<int, int>>> HirBuilder::generic_candidate_qu
       default: {
         // Concrete pattern: resolve it where the template is declared and compare types.
         const std::uint32_t saved_unit = current_unit_;
-        current_unit_ = generic.unit;
+        current_unit_ = unit;
         const TypeId lowered = lower_type(*pattern);
         current_unit_ = saved_unit;
         if (types_.is_error(lowered)) return true;  // undecidable
@@ -361,22 +365,22 @@ std::optional<std::vector<std::pair<int, int>>> HirBuilder::generic_candidate_qu
       }
     }
   };
-  for (std::size_t i = 0; i < declaration->params.size(); ++i) {
+  for (std::size_t i = 0; i < declaration.params.size(); ++i) {
     if (!arguments[i].has_type) continue;
-    if (!match(match, declaration->params[i].type, arguments[i].type)) {
+    if (!match(match, declaration.params[i].type, arguments[i].type)) {
       return std::nullopt;
     }
   }
   const std::uint32_t saved_unit = current_unit_;
-  current_unit_ = generic.unit;
+  current_unit_ = unit;
   bool viable = true;
-  for (std::size_t i = 0; i < declaration->type_params.size() && viable; ++i) {
+  for (std::size_t i = 0; i < declaration.type_params.size() && viable; ++i) {
     const bool is_value =
-        i < declaration->value_params.size() && declaration->value_params[i];
-    if (is_value || i >= declaration->type_constraints.size()) continue;
-    const ast::ConstraintExpr* constraint = declaration->type_constraints[i];
+        i < declaration.value_params.size() && declaration.value_params[i];
+    if (is_value || i >= declaration.type_constraints.size()) continue;
+    const ast::ConstraintExpr* constraint = declaration.type_constraints[i];
     if (constraint == nullptr) continue;
-    const auto bound = bindings.find(declaration->type_params[i]);
+    const auto bound = bindings.find(declaration.type_params[i]);
     if (bound == bindings.end()) continue;
     if (evaluate_constraint(bound->second, *constraint) ==
         ConstraintOutcome::Unsatisfied) {
@@ -403,7 +407,8 @@ const HirBuilder::GenericFuncDecl* HirBuilder::choose_generic_function(
       call.type_args.empty() ? nullptr : &explicit_types;
   std::vector<std::pair<const GenericFuncDecl*, std::vector<std::pair<int, int>>>> viable;
   for (const GenericFuncDecl* candidate : candidates) {
-    if (auto quality = generic_candidate_quality(*candidate, arguments, explicit_list);
+    if (auto quality = generic_candidate_quality(*candidate->declaration, candidate->unit,
+                                                 {}, arguments, explicit_list);
         quality.has_value()) {
       viable.emplace_back(candidate, std::move(*quality));
     }
@@ -441,6 +446,80 @@ const HirBuilder::GenericFuncDecl* HirBuilder::choose_generic_function(
         "ambiguous call to overloaded generic function '" + std::string(what) +
             "'; qualify it with a unit name");
   return nullptr;
+}
+
+HirBuilder::GenericMethodChoice HirBuilder::choose_generic_method(
+    const std::vector<GenericMethodDecl>& candidates, const ast::CallExpr& call,
+    Span span, std::string_view what, bool is_static) {
+  GenericMethodChoice choice;
+  std::vector<const GenericMethodDecl*> same_kind;
+  for (const GenericMethodDecl& candidate : candidates) {
+    if (candidate.declaration == nullptr) continue;
+    if (candidate.declaration->is_static_method != is_static) continue;
+    same_kind.push_back(&candidate);
+  }
+  if (same_kind.empty()) return choice;
+  if (same_kind.size() == 1) {
+    choice.declaration = same_kind.front();
+    return choice;
+  }
+  const std::vector<CallArgumentInfo> arguments = classify_call_arguments(call.args);
+  std::vector<TypeId> explicit_types;
+  for (const ast::TypeExpr* argument : call.type_args) {
+    explicit_types.push_back(argument != nullptr ? lower_type(*argument)
+                                                 : types_.error_type());
+  }
+  const std::vector<TypeId>* explicit_list =
+      call.type_args.empty() ? nullptr : &explicit_types;
+  std::vector<std::pair<const GenericMethodDecl*, std::vector<std::pair<int, int>>>> viable;
+  for (const GenericMethodDecl* candidate : same_kind) {
+    if (auto quality = generic_candidate_quality(
+            *candidate->declaration, candidate->unit, candidate->owner_bindings,
+            arguments, explicit_list);
+        quality.has_value()) {
+      viable.emplace_back(candidate, std::move(*quality));
+    }
+  }
+  if (viable.size() == 1) {
+    choice.declaration = viable.front().first;
+    return choice;
+  }
+  if (viable.empty()) {
+    error(span, DiagId::SemaArgumentCount,
+          "no matching overload for generic method '" + std::string(what) + "'");
+    choice.reported = true;
+    return choice;
+  }
+  const auto dominates = [](const auto& left, const auto& right) {
+    bool strictly_better = false;
+    const std::size_t common = std::min(left.size(), right.size());
+    for (std::size_t i = 0; i < common; ++i) {
+      if (left[i].first < right[i].first ||
+          (left[i].first == right[i].first && left[i].second < right[i].second)) {
+        return false;
+      }
+      if (left[i] != right[i]) strictly_better = true;
+    }
+    return strictly_better;
+  };
+  for (const auto& [candidate, quality] : viable) {
+    bool best = true;
+    for (const auto& [other, other_quality] : viable) {
+      if (other == candidate) continue;
+      if (!dominates(quality, other_quality)) {
+        best = false;
+        break;
+      }
+    }
+    if (best) {
+      choice.declaration = candidate;
+      return choice;
+    }
+  }
+  error(span, DiagId::SemaDuplicateName,
+        "ambiguous call to overloaded generic method '" + std::string(what) + "'");
+  choice.reported = true;
+  return choice;
 }
 
 std::optional<FuncId> HirBuilder::find_function(InternedString name) {
@@ -772,7 +851,8 @@ std::optional<FuncId> HirBuilder::resolve_generic_method(
   const TypeId return_type =
       declaration->return_type != nullptr ? lower_type(*declaration->return_type)
                                           : types_.void_type();
-  std::string instance_key = std::string(interner_.view(member.field)) + "$";
+  std::string instance_key = std::string(interner_.view(member.field)) + "$" +
+                             std::to_string(generic.ordinal) + "$";
   std::vector<std::pair<InternedString, TypeId>> bindings = generic.owner_bindings;
   std::vector<std::pair<InternedString, std::int64_t>> body_values;
   std::vector<InternedString> check_params;

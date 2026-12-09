@@ -45,6 +45,9 @@ std::optional<BinaryOp> assign_binary(ast::AssignOp op);
 bool place_capable_expr(const ast::Expr& expr);
 bool same_place(const hir::HirPlace& left, const hir::HirPlace& right);
 std::string operator_tag(std::string_view symbol);
+// Compares generic declaration parameter lists modulo type-parameter names: `f<T>(T)` and
+// `f<U>(U)` are the same signature; staticness and parameter modes participate.
+bool same_generic_signature(const ast::FuncDecl& left, const ast::FuncDecl& right);
 
 struct ConstValue {
   enum class Kind { Integer, Float, Bool, Null } kind = Kind::Integer;
