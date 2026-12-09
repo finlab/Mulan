@@ -416,8 +416,17 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
                     std::string(programs_[this_method.invisible_unit]->unit_name) + ";'");
           return make_error(expr.span);
         }
-        if (this_method.found) {
-          const FuncId method = this_method.id;
+        FuncId this_method_id;
+        if (!this_method.overloads.empty()) {
+          const auto chosen = choose_overload(this_method.overloads, call.args, 1,
+                                              expr.span, interner_.view(callee_name));
+          if (!chosen.has_value()) return make_error(expr.span);
+          this_method_id = *chosen;
+        } else if (this_method.found) {
+          this_method_id = this_method.id;
+        }
+        if (this_method_id.valid()) {
+          const FuncId method = this_method_id;
           const hir::HirFunction& function = unit_.function(method);
           if (current_method_is_const_ && !function.is_const_method) {
             error(expr.span, DiagId::SemaConstMethod,

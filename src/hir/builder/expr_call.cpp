@@ -427,7 +427,21 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
               return finish(call_expr);
             }
             const std::uint64_t key = method_key(*owner, member.field);
-            const auto static_id = find_static_method(*owner, member.field);
+            auto static_id = find_static_method(*owner, member.field);
+            if (static_id.has_value()) {
+              std::vector<FuncId> candidates{*static_id};
+              if (const auto extras = static_method_overloads_.find(key);
+                  extras != static_method_overloads_.end()) {
+                candidates.insert(candidates.end(), extras->second.begin(),
+                                  extras->second.end());
+              }
+              if (candidates.size() > 1) {
+                const auto chosen = choose_overload(candidates, call.args, 0, expr.span,
+                                                    interner_.view(member.field));
+                if (!chosen.has_value()) return make_error(expr.span);
+                static_id = chosen;
+              }
+            }
             if (!static_id.has_value()) {
               if (const auto generic = generic_methods_.find(key);
                   generic != generic_methods_.end()) {
@@ -821,7 +835,7 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
                 "method call on a value that is not a struct, class, or variant");
           return make_error(expr.span);
         }
-        const MethodResolution resolved = resolve_method(receiver_type, member.field);
+        MethodResolution resolved = resolve_method(receiver_type, member.field);
         if (resolved.const_violation) {
           error(expr.span, DiagId::SemaConstMethod,
                 "cannot call non-const method '" +
@@ -835,6 +849,13 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
                     std::string(interner_.view(member.field)) + "' for '" +
                     std::string(types_.name(receiver_type)) + "'");
           return make_error(expr.span);
+        }
+        if (!resolved.overloads.empty()) {
+          const auto chosen = choose_overload(resolved.overloads, call.args, 1, expr.span,
+                                              interner_.view(member.field));
+          if (!chosen.has_value()) return make_error(expr.span);
+          resolved.id = *chosen;
+          resolved.found = true;
         }
         if (!resolved.found) {
           const GenericMethodResolution generic =

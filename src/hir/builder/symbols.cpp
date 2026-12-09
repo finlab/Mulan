@@ -206,11 +206,26 @@ HirBuilder::MethodResolution HirBuilder::resolve_method(TypeId owner, InternedSt
   MethodResolution resolution;
   const auto primary = method_ids_.find(key);
   if (primary != method_ids_.end() && !is_extension_method(key)) {
-    // Declared member methods are unique and always visible with their type.
-    resolution.id = primary->second;
-    resolution.found = true;
-    if (types_.is_const(owner) && !callable_on_const(resolution.id)) {
-      resolution.found = false;
+    // Declared member methods may overload; a const view filters out candidates that
+    // would consume it (non-const methods on a move-only receiver).
+    std::vector<FuncId> viable;
+    const auto consider = [&](FuncId id) {
+      if (types_.is_const(owner) && !callable_on_const(id)) return;
+      viable.push_back(id);
+    };
+    consider(primary->second);
+    if (const auto extras = extra_extension_methods_.find(key);
+        extras != extra_extension_methods_.end()) {
+      for (const ExtensionMethodInstance& candidate : extras->second) {
+        consider(candidate.id);
+      }
+    }
+    if (viable.size() == 1) {
+      resolution.id = viable.front();
+      resolution.found = true;
+    } else if (viable.size() > 1) {
+      resolution.overloads = std::move(viable);
+    } else {
       resolution.const_violation = true;
     }
     return resolution;
@@ -269,26 +284,12 @@ struct CallArgumentInfo {
 
 }  // namespace
 
-HirBuilder::OverloadResolution HirBuilder::resolve_function_call(
-    InternedString name, const ast::CallExpr& call, Span span) {
-  OverloadResolution result;
-  const auto found = function_symbols_.find(name);
-  if (found == function_symbols_.end()) return result;
-  std::vector<FuncId> candidates;
-  for (const FunctionSymbol& symbol : found->second) {
-    if (!can_see(symbol.unit, symbol.visibility)) continue;
-    if (!symbol.id.valid() || symbol.id.value() >= unit_.functions.size()) continue;
-    const hir::HirFunction& function = unit_.function(symbol.id);
-    if (function.is_extern || function.is_export) continue;
-    if (function.params.size() != call.args.size()) continue;
-    candidates.push_back(symbol.id);
-  }
-  if (candidates.size() < 2) return result;
-  result.handled = true;
-
+std::optional<FuncId> HirBuilder::choose_overload(
+    const std::vector<FuncId>& candidates, const std::vector<ast::Expr*>& call_args,
+    std::size_t first_param, Span span, std::string_view what) {
   std::vector<CallArgumentInfo> arguments;
-  arguments.reserve(call.args.size());
-  for (const ast::Expr* argument : call.args) {
+  arguments.reserve(call_args.size());
+  for (const ast::Expr* argument : call_args) {
     CallArgumentInfo info;
     if (const ast::Expr* move = unwrap_move_expr(argument); move != nullptr) {
       info.category = CallArgumentCategory::MoveArg;
@@ -322,10 +323,12 @@ HirBuilder::OverloadResolution HirBuilder::resolve_function_call(
 
   const auto evaluate = [&](const hir::HirFunction& function)
       -> std::optional<std::vector<std::pair<int, int>>> {
+    if (function.params.size() != first_param + arguments.size()) return std::nullopt;
     std::vector<std::pair<int, int>> quality;
-    quality.reserve(function.params.size());
-    for (std::size_t i = 0; i < function.params.size(); ++i) {
-      const hir::HirLocal& parameter = function.locals[function.params[i].value()];
+    quality.reserve(arguments.size());
+    for (std::size_t i = 0; i < arguments.size(); ++i) {
+      const hir::HirLocal& parameter =
+          function.locals[function.params[first_param + i].value()];
       const TypeId referent =
           parameter.is_ref ? types_.info(parameter.type).element : parameter.type;
       const bool exact = arguments[i].has_type &&
@@ -387,8 +390,8 @@ HirBuilder::OverloadResolution HirBuilder::resolve_function_call(
   }
   if (viable.empty()) {
     error(span, DiagId::SemaArgumentCount,
-          "no matching overload for '" + std::string(interner_.view(name)) + "'");
-    return result;
+          "no matching overload for '" + std::string(what) + "'");
+    return std::nullopt;
   }
   const auto dominates = [](const auto& left, const auto& right) {
     bool strictly_better = false;
@@ -410,14 +413,34 @@ HirBuilder::OverloadResolution HirBuilder::resolve_function_call(
         break;
       }
     }
-    if (best) {
-      result.id = id;
-      return result;
-    }
+    if (best) return id;
   }
   error(span, DiagId::SemaDuplicateName,
-        "ambiguous call to overloaded function '" +
-            std::string(interner_.view(name)) + "'");
+        "ambiguous call to overloaded function '" + std::string(what) + "'");
+  return std::nullopt;
+}
+
+HirBuilder::OverloadResolution HirBuilder::resolve_function_call(
+    InternedString name, const ast::CallExpr& call, Span span) {
+  OverloadResolution result;
+  const auto found = function_symbols_.find(name);
+  if (found == function_symbols_.end()) return result;
+  std::vector<FuncId> candidates;
+  for (const FunctionSymbol& symbol : found->second) {
+    if (!can_see(symbol.unit, symbol.visibility)) continue;
+    if (!symbol.id.valid() || symbol.id.value() >= unit_.functions.size()) continue;
+    const hir::HirFunction& function = unit_.function(symbol.id);
+    if (function.is_extern || function.is_export) continue;
+    if (function.params.size() != call.args.size()) continue;
+    candidates.push_back(symbol.id);
+  }
+  if (candidates.size() < 2) return result;
+  result.handled = true;
+  if (const auto chosen = choose_overload(candidates, call.args, 0, span,
+                                          interner_.view(name));
+      chosen.has_value()) {
+    result.id = *chosen;
+  }
   return result;
 }
 

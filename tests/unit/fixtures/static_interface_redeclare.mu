@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Zhang Guolong
 
-// A child interface cannot redeclare/replace an inherited static member.
+// A child interface may add a static overload; the implementation provides both
+// signatures (overloading replaces the old "no redeclaration" restriction).
 
 interface Base {
     static Self create();

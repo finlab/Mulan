@@ -95,6 +95,32 @@ bool HirBuilder::same_mulan_signature(const hir::HirFunction& left,
   return true;
 }
 
+bool HirBuilder::same_method_signature(const ast::FuncDecl& method,
+                                       const hir::HirFunction& existing,
+                                       bool is_static) {
+  const std::size_t offset = is_static ? 0 : 1;
+  if (method.params.size() + offset != existing.params.size()) return false;
+  for (std::size_t i = 0; i < method.params.size(); ++i) {
+    const ast::Param& param = method.params[i];
+    TypeId type = param.type != nullptr ? lower_type(*param.type) : types_.error_type();
+    const bool by_ref = param.mode == ast::ParamMode::Ref ||
+                        param.mode == ast::ParamMode::ConstRef ||
+                        param.mode == ast::ParamMode::Move;
+    const hir::HirLocal& actual = existing.locals[existing.params[offset + i].value()];
+    if (actual.is_ref != by_ref) return false;
+    const hir::ParamMode want =
+        param_mode(param.mode) == hir::ParamMode::Const ? hir::ParamMode::Value
+                                                        : param_mode(param.mode);
+    const hir::ParamMode got =
+        actual.mode == hir::ParamMode::Const ? hir::ParamMode::Value : actual.mode;
+    if (want != got) return false;
+    const TypeId referent =
+        actual.is_ref ? types_.info(actual.type).element : actual.type;
+    if (types_.unqualified(type) != types_.unqualified(referent)) return false;
+  }
+  return true;
+}
+
 void HirBuilder::declare_functions() {
   for (std::size_t unit = 0; unit < programs_.size(); ++unit) {
     current_unit_ = static_cast<std::uint32_t>(unit);
@@ -486,16 +512,41 @@ void HirBuilder::declare_functions() {
         lowered.operator_symbol = method->operator_symbol;
       } else {
         if (is_static) {
-          if (method_ids_.contains(key) || static_method_ids_.contains(key)) {
+          if (method_ids_.contains(key)) {
             error(method->span, DiagId::SemaDuplicateName,
                   "duplicate method '" + display + "'");
             continue;
           }
-        } else if ((method_ids_.contains(key) || static_method_ids_.contains(key)) &&
-                   (!entry.is_extension || !is_extension_method(key) ||
-                    extension_method_units_.at(key) == entry.unit)) {
-          error(method->span, DiagId::SemaDuplicateName, "duplicate method '" + display + "'");
+          if (static_method_ids_.contains(key) &&
+              same_method_signature(*method, unit_.function(static_method_ids_.at(key)),
+                                    true)) {
+            error(method->span, DiagId::SemaDuplicateName,
+                  "duplicate method '" + display + "'");
+            continue;
+          }
+        } else if (static_method_ids_.contains(key)) {
+          error(method->span, DiagId::SemaDuplicateName,
+                "duplicate method '" + display + "'");
           continue;
+        } else if (method_ids_.contains(key)) {
+          if (!entry.is_extension || !is_extension_method(key)) {
+            if (same_method_signature(*method, unit_.function(method_ids_.at(key)),
+                                      false)) {
+              error(method->span, DiagId::SemaDuplicateName,
+                    "duplicate method '" + display + "'");
+              continue;
+            }
+            // A member name can overload only with another member, not with an extension.
+            if (entry.is_extension || is_extension_method(key)) {
+              error(method->span, DiagId::SemaDuplicateName,
+                    "duplicate method '" + display + "'");
+              continue;
+            }
+          } else if (extension_method_units_.at(key) == entry.unit) {
+            error(method->span, DiagId::SemaDuplicateName,
+                  "duplicate method '" + display + "'");
+            continue;
+          }
         }
         lowered.return_type =
             method->return_type ? lower_type(*method->return_type) : types_.error_type();
@@ -766,8 +817,12 @@ void HirBuilder::declare_functions() {
         ctor_private_.emplace(owner_type.value(), method->is_private);
       } else {
         if (is_static) {
-          static_method_ids_.emplace(key, id);
-          static_method_private_.emplace(key, method->is_private);
+          if (!static_method_ids_.contains(key)) {
+            static_method_ids_.emplace(key, id);
+            static_method_private_.emplace(key, method->is_private);
+          } else {
+            static_method_overloads_[key].push_back(id);
+          }
         } else if (method_ids_.contains(key)) {
           extra_extension_methods_[key].push_back({id, entry.unit});
         } else {

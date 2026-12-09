@@ -130,6 +130,10 @@ class HirBuilder {
   // referent/value types; return type and `noexcept` do not participate (S06.3.R01.1).
   [[nodiscard]] bool same_mulan_signature(const hir::HirFunction& left,
                                           const hir::HirFunction& right) const;
+  // Method overload identity: same parameter types/modes after the implicit receiver.
+  [[nodiscard]] bool same_method_signature(const ast::FuncDecl& method,
+                                           const hir::HirFunction& existing,
+                                           bool is_static);
   // Completes the prelude `String` layout before variants: variant payloads need its size,
   // and the library declaration only uses scalar/dynamic-array fields.
   void complete_prelude_string_body();
@@ -376,6 +380,11 @@ class HirBuilder {
   [[nodiscard]] OverloadResolution resolve_function_call(InternedString name,
                                                           const ast::CallExpr& call,
                                                           Span span);
+  // Shared overload ranking over `call_args` (methods skip the receiver via `first_param`).
+  // Returns the unique best candidate; reports no-match/ambiguity and returns nullopt.
+  [[nodiscard]] std::optional<FuncId> choose_overload(
+      const std::vector<FuncId>& candidates, const std::vector<ast::Expr*>& call_args,
+      std::size_t first_param, Span span, std::string_view what);
   struct GenericFuncDecl;
   struct GenericMethodDecl;
   struct GenericDecl;
@@ -685,6 +694,8 @@ class HirBuilder {
   std::uint32_t match_counter_ = 0;
   std::unordered_map<std::uint64_t, FuncId> method_ids_;
   std::unordered_map<std::uint64_t, FuncId> static_method_ids_;
+  // Additional overloads for a static method name on a type.
+  std::unordered_map<std::uint64_t, std::vector<FuncId>> static_method_overloads_;
   // Synthesized static interface defaults, keyed by method_key(concrete, name). Two
   // different defaults for the same concrete type/signature are an explicit ambiguity.
   std::unordered_map<std::uint64_t, std::pair<TypeId, const ast::InterfaceMethodDecl*>>
@@ -849,6 +860,9 @@ class HirBuilder {
     bool has_invisible = false;
     std::uint32_t invisible_unit = 0;
     bool const_violation = false;
+    // More than one viable member overload: the call site resolves them from the
+    // argument list (extension-method ambiguity stays in `ambiguous`).
+    std::vector<FuncId> overloads;
   };
   [[nodiscard]] MethodResolution resolve_method(TypeId owner, InternedString name);
   [[nodiscard]] std::optional<FuncId> find_method(TypeId owner,

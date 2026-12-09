@@ -5864,3 +5864,25 @@ Free-function overloading.
 - Compile-time-only change: programs without overloaded declarations keep their symbol
   names and emit identical code; resolution adds no runtime work.
 - Full CTest 323/323 (regression 754/754), unit tests 579/579.
+
+#### build 773 — 2026-12-10
+
+Method and static-method overloading.
+
+- Member methods on one type may share a name when their parameter signatures differ
+  after the implicit receiver; an identical signature is still a duplicate, and a member
+  name cannot be shared with an extension method. Static methods overload the same way;
+  static and instance methods still cannot share a name.
+- Instance calls, static calls, and unqualified `this` calls resolve member overloads
+  with the same type/mode ranking as free functions (receiver skipped). A const view
+  filters out candidates that would consume a move-only receiver.
+- Overloaded methods reuse the `name#N` internal-symbol pass.
+- A child interface may add a static overload of an inherited static member; the old
+  "no redeclaration" fixture becomes a positive check.
+- Tests: `overload_method`; negatives `overload_method_duplicate`,
+  `overload_method_ambiguous`.
+
+## Performance / size evidence
+
+- Compile-time-only: non-overloaded methods keep their symbols and emit identical code.
+- Full CTest 323/323 (regression 757/757), unit tests 579/579.
