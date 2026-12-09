@@ -1228,3 +1228,24 @@ MU_TEST(mir, classifies_unsafe_operations) {
   CHECK(dump.find("unsafe=unsafe-call") != std::string::npos);
   CHECK(dump.find("safety-note") != std::string::npos);
 }
+
+MU_TEST(mir, nomove_return_keeps_the_copy_path) {
+  // Decision A (2026-12-09): a nomove value never takes a storage-level transfer, even
+  // when it is a managed struct with no user hooks. The same shape without `nomove`
+  // still transfers.
+  LoweredMir lowered(
+      "class P { int v; }\n"
+      "struct Movable { P p; }\n"
+      "nomove struct Fixture { P p; }\n"
+      "Fixture keep_f(Fixture h) { Fixture fixture_src = h; return fixture_src; }\n"
+      "Movable keep_m(Movable h) { Movable movable_src = h; return movable_src; }\n"
+      "int main() { return 0; }\n");
+  CHECK(!lowered.diag.has_errors());
+  if (lowered.diag.has_errors()) return;
+  CHECK(!lowered.verify().has_value());
+
+  const std::string dump = lowered.dump();
+  CHECK(dump.find("retain fixture_src") != std::string::npos);
+  CHECK(dump.find("clear fixture_src") == std::string::npos);
+  CHECK(dump.find("clear movable_src") != std::string::npos);
+}

@@ -5683,3 +5683,24 @@ Atomic reference counts for dynamic arrays (minimal atomic ARC).
 - Cost note: uncontended atomics are not measurably slower here. Parallel builds pay the
   atomic for every dynamic array, not only for Strings; splitting the String owner onto a
   dedicated atomic representation would let plain `T[]` return to non-atomic counting.
+
+#### build 765 — 2026-12-09
+
+Keep the copy path for `nomove` return values.
+
+- The `return local;` whole-local transfer added in build 762 did not check `nomove`;
+  a managed struct with derived lifecycle could be storage-transferred (bit move plus a
+  zeroed source), skipping the copy path that `nomove` guarantees.
+- `MirLowering::contains_nomove` walks struct/union fields, static arrays, and variant
+  payloads; the transfer branch now requires `!contains_nomove(value.type)`.
+- Regression: `tests/regression/cases/nomove_return_copy.mu` covers the manual-lifecycle
+  return copy; `mir.nomove_return_keeps_the_copy_path` asserts the MIR keeps
+  `retain fixture_src` for a nomove struct and still transfers a movable one.
+
+## Performance / size evidence
+
+- No codegen change: release binaries for hello world and
+  `bench/return_elision.mu` keep their build-764 sizes (123,985 / 125,449 B; only the
+  COFF timestamp differs). The predicate is a compile-time type walk that selects the
+  copy path only for nomove returns.
+- Correctness control: full CTest 323/323, unit tests 579/579.

@@ -251,9 +251,9 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
                      // A whole local the callee owns is dead after this return: transfer
                      // the value instead of copying and then dropping the shell. A
                      // by-value managed struct parameter is borrowed from the caller and
-                     // keeps the copy path.
+                     // keeps the copy path; a nomove value never transfers (decision A).
                      (whole_local_value && !function_->locals[place->local.value()].is_param &&
-                      managed_value(value.type))) &&
+                      managed_value(value.type) && !contains_nomove(value.type))) &&
                     (types_.is_variant(value.type) ||
                      managed_value(value.type) ||
                      (types_.is_struct(value.type) &&

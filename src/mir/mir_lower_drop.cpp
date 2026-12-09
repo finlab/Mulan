@@ -47,6 +47,30 @@ bool MirLowering::contains_user_destructor(TypeId type) const {
   }
 }
 
+bool MirLowering::contains_nomove(TypeId type) const {
+  if (!types_.valid(type)) return false;
+  if (types_.info(type).is_nomove) return true;
+  switch (types_.kind(type)) {
+    case TypeKind::Struct:
+    case TypeKind::Union: {
+      for (const StructField& field : types_.info(type).fields) {
+        if (contains_nomove(field.type)) return true;
+      }
+      return false;
+    }
+    case TypeKind::Array: return contains_nomove(types_.info(type).element);
+    case TypeKind::Variant: {
+      for (const VariantAlt& alternative : types_.info(type).alternatives) {
+        for (TypeId payload : alternative.payload) {
+          if (contains_nomove(payload)) return true;
+        }
+      }
+      return false;
+    }
+    default: return false;
+  }
+}
+
 bool MirLowering::release_needed(TypeId type) const {
   if (managed_value(type)) return true;
   // A static array has no handle to release, but its leaves may still own destructors.

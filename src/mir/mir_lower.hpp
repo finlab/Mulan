@@ -51,6 +51,9 @@ class MirLowering {
   // True when the type (at any depth, including static arrays and variant payloads) contains
   // a struct with a user destructor.
   [[nodiscard]] bool contains_user_destructor(TypeId type) const;
+  // True when the type or any nested field/payload is declared `nomove`: storage-level
+  // transfers (return elision) must keep the copy path for it.
+  [[nodiscard]] bool contains_nomove(TypeId type) const;
   // Whole values that must be destroyed at scope exit: managed handles plus aggregates whose
   // leaves declare a destructor.
   [[nodiscard]] bool release_needed(TypeId type) const;
