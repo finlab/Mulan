@@ -272,24 +272,11 @@ std::optional<FuncId> HirBuilder::find_method(TypeId owner, InternedString name)
   return std::nullopt;
 }
 
-namespace {
-
-enum class CallArgumentCategory { MutableLvalue, ConstLvalue, Prvalue, MoveArg };
-
-struct CallArgumentInfo {
-  CallArgumentCategory category = CallArgumentCategory::Prvalue;
-  TypeId type = TypeId{};
-  bool has_type = false;
-};
-
-}  // namespace
-
-std::optional<FuncId> HirBuilder::choose_overload(
-    const std::vector<FuncId>& candidates, const std::vector<ast::Expr*>& call_args,
-    std::size_t first_param, Span span, std::string_view what) {
+std::vector<HirBuilder::CallArgumentInfo> HirBuilder::classify_call_arguments(
+    const std::vector<ast::Expr*>& args) {
   std::vector<CallArgumentInfo> arguments;
-  arguments.reserve(call_args.size());
-  for (const ast::Expr* argument : call_args) {
+  arguments.reserve(args.size());
+  for (const ast::Expr* argument : args) {
     CallArgumentInfo info;
     if (const ast::Expr* move = unwrap_move_expr(argument); move != nullptr) {
       info.category = CallArgumentCategory::MoveArg;
@@ -320,66 +307,79 @@ std::optional<FuncId> HirBuilder::choose_overload(
     }
     arguments.push_back(info);
   }
+  return arguments;
+}
+
+std::optional<std::vector<std::pair<int, int>>> HirBuilder::rank_call_arguments(
+    const std::vector<CallArgumentInfo>& arguments,
+    const std::vector<OverloadParameter>& parameters) const {
+  if (parameters.size() != arguments.size()) return std::nullopt;
+  const auto argument_mode_rank = [](CallArgumentCategory category,
+                                     hir::ParamMode mode) -> std::optional<int> {
+    switch (category) {
+      case CallArgumentCategory::MutableLvalue:
+        if (mode == hir::ParamMode::Ref) return 3;
+        if (mode == hir::ParamMode::ConstRef || mode == hir::ParamMode::Value ||
+            mode == hir::ParamMode::Const) {
+          return 2;
+        }
+        return std::nullopt;
+      case CallArgumentCategory::ConstLvalue:
+        if (mode == hir::ParamMode::ConstRef) return 3;
+        if (mode == hir::ParamMode::Value || mode == hir::ParamMode::Const) return 1;
+        return std::nullopt;
+      case CallArgumentCategory::Prvalue:
+      case CallArgumentCategory::MoveArg:
+        if (mode == hir::ParamMode::Move) return 2;
+        if (mode == hir::ParamMode::Value || mode == hir::ParamMode::Const) return 1;
+        return std::nullopt;
+    }
+    return std::nullopt;
+  };
+  std::vector<std::pair<int, int>> quality;
+  quality.reserve(arguments.size());
+  for (std::size_t i = 0; i < arguments.size(); ++i) {
+    const TypeId referent = parameters[i].type;
+    const bool exact = arguments[i].has_type &&
+                       types_.unqualified(arguments[i].type) ==
+                           types_.unqualified(referent);
+    const bool pointer_binding =
+        parameters[i].is_ref &&
+        arguments[i].category != CallArgumentCategory::Prvalue;
+    if (arguments[i].has_type && !exact) {
+      if (pointer_binding ||
+          !types_.implicitly_convertible(arguments[i].type, referent)) {
+        return std::nullopt;
+      }
+    }
+    const std::optional<int> mode_rank =
+        argument_mode_rank(arguments[i].category, parameters[i].mode);
+    if (!mode_rank.has_value()) return std::nullopt;
+    quality.emplace_back(exact ? 1 : 0, *mode_rank);
+  }
+  return quality;
+}
+
+std::optional<FuncId> HirBuilder::choose_overload(
+    const std::vector<FuncId>& candidates, const std::vector<ast::Expr*>& call_args,
+    std::size_t first_param, Span span, std::string_view what) {
+  const std::vector<CallArgumentInfo> arguments = classify_call_arguments(call_args);
 
   const auto evaluate = [&](const hir::HirFunction& function)
       -> std::optional<std::vector<std::pair<int, int>>> {
     if (function.params.size() != first_param + arguments.size()) return std::nullopt;
-    std::vector<std::pair<int, int>> quality;
-    quality.reserve(arguments.size());
+    std::vector<OverloadParameter> parameters;
+    parameters.reserve(arguments.size());
     for (std::size_t i = 0; i < arguments.size(); ++i) {
       const hir::HirLocal& parameter =
           function.locals[function.params[first_param + i].value()];
       const TypeId referent =
-          parameter.is_ref ? types_.info(parameter.type).element : parameter.type;
-      const bool exact = arguments[i].has_type &&
-                         types_.unqualified(arguments[i].type) ==
-                             types_.unqualified(referent);
-      const bool pointer_binding =
-          parameter.is_ref && arguments[i].category != CallArgumentCategory::Prvalue;
-      if (arguments[i].has_type && !exact) {
-        if (pointer_binding ||
-            !types_.implicitly_convertible(arguments[i].type, referent)) {
-          return std::nullopt;
-        }
-      }
-      int mode_rank = 0;
-      switch (arguments[i].category) {
-        case CallArgumentCategory::MutableLvalue:
-          if (parameter.mode == hir::ParamMode::Ref) {
-            mode_rank = 3;
-          } else if (parameter.mode == hir::ParamMode::ConstRef ||
-                     parameter.mode == hir::ParamMode::Value ||
-                     parameter.mode == hir::ParamMode::Const) {
-            mode_rank = 2;
-          } else {
-            return std::nullopt;
-          }
-          break;
-        case CallArgumentCategory::ConstLvalue:
-          if (parameter.mode == hir::ParamMode::ConstRef) {
-            mode_rank = 3;
-          } else if (parameter.mode == hir::ParamMode::Value ||
-                     parameter.mode == hir::ParamMode::Const) {
-            mode_rank = 1;
-          } else {
-            return std::nullopt;
-          }
-          break;
-        case CallArgumentCategory::Prvalue:
-        case CallArgumentCategory::MoveArg:
-          if (parameter.mode == hir::ParamMode::Move) {
-            mode_rank = 2;
-          } else if (parameter.mode == hir::ParamMode::Value ||
-                     parameter.mode == hir::ParamMode::Const) {
-            mode_rank = 1;
-          } else {
-            return std::nullopt;
-          }
-          break;
-      }
-      quality.emplace_back(exact ? 1 : 0, mode_rank);
+          parameter.is_ref && types_.is_pointer(parameter.type)
+              ? types_.info(parameter.type).element
+              : parameter.type;
+      parameters.push_back({referent, parameter.mode, parameter.is_ref});
     }
-    return quality;
+    return rank_call_arguments(arguments, parameters);
   };
 
   std::vector<std::pair<FuncId, std::vector<std::pair<int, int>>>> viable;
@@ -417,6 +417,64 @@ std::optional<FuncId> HirBuilder::choose_overload(
   }
   error(span, DiagId::SemaDuplicateName,
         "ambiguous call to overloaded function '" + std::string(what) + "'");
+  return std::nullopt;
+}
+
+std::optional<std::size_t> HirBuilder::choose_interface_signature(
+    const std::vector<InterfaceSig>& signatures,
+    const std::vector<std::size_t>& candidates,
+    const std::vector<ast::Expr*>& call_args, Span span) {
+  if (candidates.empty()) return std::nullopt;
+  if (candidates.size() == 1) return candidates.front();
+  const std::vector<CallArgumentInfo> arguments = classify_call_arguments(call_args);
+  std::vector<std::pair<std::size_t, std::vector<std::pair<int, int>>>> viable;
+  for (std::size_t index : candidates) {
+    const InterfaceSig& signature = signatures[index];
+    std::vector<OverloadParameter> parameters;
+    parameters.reserve(signature.params.size());
+    for (std::size_t i = 0; i < signature.params.size(); ++i) {
+      const hir::ParamMode mode =
+          i < signature.param_modes.size() ? signature.param_modes[i]
+                                           : hir::ParamMode::Value;
+      const bool by_ref = mode == hir::ParamMode::Ref ||
+                          mode == hir::ParamMode::ConstRef;
+      parameters.push_back({signature.params[i], mode, by_ref});
+    }
+    if (auto quality = rank_call_arguments(arguments, parameters);
+        quality.has_value()) {
+      viable.emplace_back(index, std::move(*quality));
+    }
+  }
+  const std::string_view what = interner_.view(signatures[candidates.front()].name);
+  if (viable.empty()) {
+    error(span, DiagId::SemaArgumentCount,
+          "no matching overload for interface method '" + std::string(what) + "'");
+    return std::nullopt;
+  }
+  const auto dominates = [](const auto& left, const auto& right) {
+    bool strictly_better = false;
+    for (std::size_t i = 0; i < left.size(); ++i) {
+      if (left[i].first < right[i].first ||
+          (left[i].first == right[i].first && left[i].second < right[i].second)) {
+        return false;
+      }
+      if (left[i] != right[i]) strictly_better = true;
+    }
+    return strictly_better;
+  };
+  for (const auto& [index, quality] : viable) {
+    bool best = true;
+    for (const auto& [other_index, other_quality] : viable) {
+      if (other_index == index) continue;
+      if (!dominates(quality, other_quality)) {
+        best = false;
+        break;
+      }
+    }
+    if (best) return index;
+  }
+  error(span, DiagId::SemaDuplicateName,
+        "ambiguous call to overloaded interface method '" + std::string(what) + "'");
   return std::nullopt;
 }
 

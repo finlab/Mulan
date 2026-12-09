@@ -5886,3 +5886,31 @@ Method and static-method overloading.
 
 - Compile-time-only: non-overloaded methods keep their symbols and emit identical code.
 - Full CTest 323/323 (regression 757/757), unit tests 579/579.
+
+#### build 774 — 2026-12-10
+
+Interface instance-method overloading.
+
+- Interface instance and default methods may share a name when their parameter types and
+  modes differ (S09.3.R02.11); each signature is an independent member with its own itable
+  slot. Declarations differing only in return type, ref qualifier, or `const` are duplicate
+  declarations. Static interface members do not overload in 0.1 and static defaults keep
+  resolving by name, reversing the build 773 allowance for child static overloads.
+- Conformance is checked per signature: a type must supply a matching member for every
+  overload, including overloaded default methods synthesized for the type. Extension
+  methods still never satisfy an interface.
+- `dynamic I` calls select the signature from argument types and value categories with the
+  shared overload ranking; `ref` / `const ref` member overloads get distinct slots.
+- `override` / `final override` and inherited-method lookup match by signature, so a child
+  interface can override one overload and keep the others.
+- Tests: `interface_overload`, `interface_override_overload`; negatives
+  `interface_overload_ambiguous`, `interface_overload_missing`,
+  `interface_overload_return_only`, `interface_overload_const_only`.
+  `cli_check_static_interface_overload` is a negative check again.
+
+## Performance / size evidence
+
+- Compile-time-only: interfaces without overloaded members keep identical tables and
+  calls; each overload adds one vtable slot like an ordinary method, with no new runtime
+  machinery.
+- Full CTest 323/323 (regression 763/763), unit tests 579/579.

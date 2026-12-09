@@ -472,13 +472,16 @@ void HirBuilder::validate_interface_hierarchy() {
   for (const auto& [interface_type, declaration] : all_interfaces_) {
     std::vector<TypeId> supers;
     collect_supers(interface_type, supers);
-    std::unordered_set<InternedString> seen;
-    for (const ast::InterfaceMethodDecl& method : declaration->methods) {
-      if (!method.is_operator && !seen.insert(method.name).second) {
-        error(method.span, DiagId::SemaDuplicateName,
-              "duplicate interface method '" +
-                  std::string(interner_.view(method.name)) + "'");
+    const std::vector<InterfaceSig>* own_signatures = interface_signatures(interface_type);
+    const auto signature_of =
+        [&](const ast::InterfaceMethodDecl& method) -> const InterfaceSig* {
+      if (own_signatures == nullptr) return nullptr;
+      for (const InterfaceSig& signature : *own_signatures) {
+        if (signature.declaration == &method) return &signature;
       }
+      return nullptr;
+    };
+    for (const ast::InterfaceMethodDecl& method : declaration->methods) {
       if (method.is_static) {
         if (method.is_virtual || method.is_override || method.is_final) {
           error(method.span, DiagId::SemaUnsupported,
@@ -512,12 +515,16 @@ void HirBuilder::validate_interface_hierarchy() {
         error(method.span, DiagId::SemaUnsupported,
               "'final override' requires a default method body");
       }
+      const InterfaceSig* own_signature = signature_of(method);
       const InterfaceSig* inherited = nullptr;
       for (TypeId super : supers) {
         const std::vector<InterfaceSig>* signatures = interface_signatures(super);
         if (signatures == nullptr) continue;
         for (const InterfaceSig& signature : *signatures) {
-          if (signature.name == method.name) {
+          const bool same = own_signature != nullptr
+                                ? same_interface_signature(*own_signature, signature)
+                                : signature.name == method.name;
+          if (same) {
             inherited = &signature;
             break;
           }

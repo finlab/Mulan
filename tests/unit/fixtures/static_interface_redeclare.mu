@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Zhang Guolong
 
-// A child interface may add a static overload; the implementation provides both
-// signatures (overloading replaces the old "no redeclaration" restriction).
+// A child interface may not add a static overload: 0.1 overloads only instance interface
+// members, and static defaults resolve by name (S09.3.R02.11).
 
 interface Base {
     static Self create();

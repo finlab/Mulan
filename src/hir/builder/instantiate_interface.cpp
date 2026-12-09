@@ -561,15 +561,17 @@ void HirBuilder::synthesize_interface_defaults(
       }
 
       const std::uint64_t key = method_key(instance, signature.name);
-      if (method_ids_.contains(key) && !is_extension_method(key)) continue;
+      if (find_interface_implementation(instance, signature).has_value()) continue;
       if (!has_default) {
         missing("method");
         continue;
       }
       current_unit_ = interface_unit;
       hir::HirFunction synthesized;
+      const std::uint32_t ordinal = method_default_counts_[key]++;
       synthesized.name = interner_.intern(
-          type_name(instance) + "." + std::string(interner_.view(signature.name)));
+          type_name(instance) + "." + std::string(interner_.view(signature.name)) +
+          ".__default_" + std::to_string(ordinal));
       synthesized.return_type = required_type(signature.return_type);
       synthesized.is_const_method = signature.is_const;
       synthesized.returns_ref = signature.returns_ref;
@@ -584,8 +586,12 @@ void HirBuilder::synthesize_interface_defaults(
       synthesized.params.push_back(this_local);
       build_parameters(synthesized);
       const FuncId id = unit_.add_function(std::move(apply_returns_ref(synthesized)));
-      method_ids_.emplace(key, id);
-      method_private_.emplace(key, false);
+      if (method_ids_.contains(key)) {
+        extra_extension_methods_[key].push_back({id, interface_unit});
+      } else {
+        method_ids_.emplace(key, id);
+        method_private_.emplace(key, false);
+      }
       bodies_.push_back({id, nullptr, signature.declaration->body, instance,
                          this_local, signature.is_const, interface_unit,
                          bindings, {}, false, {}});

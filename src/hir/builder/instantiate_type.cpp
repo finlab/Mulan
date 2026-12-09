@@ -296,8 +296,12 @@ TypeId HirBuilder::instantiate_generic_class(
         operator_ids_[operator_key].push_back(id);
         operator_types_.insert(instance.value());
       } else {
-        method_ids_.emplace(key, id);
-        method_private_.emplace(key, method->is_private);
+        if (method_ids_.contains(key)) {
+          extra_extension_methods_[key].push_back({id, generic.unit});
+        } else {
+          method_ids_.emplace(key, id);
+          method_private_.emplace(key, method->is_private);
+        }
       }
     }
     bodies_.push_back({id, method, nullptr, instance, this_local,

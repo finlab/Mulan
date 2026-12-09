@@ -135,42 +135,9 @@ bool HirBuilder::convert_to(HirExprId& value, TypeId expected) {
     const Span span = unit_.expr(value).span;
     std::vector<FuncId> methods;
     for (const InterfaceSig& signature : *signatures) {
-      if (signature.is_operator) {
-        const auto operators =
-            operator_ids_.find(method_key(actual, signature.operator_symbol));
-        if (operators == operator_ids_.end()) return false;
-        bool found_match = false;
-        for (FuncId candidate : operators->second) {
-          const hir::HirFunction& function = unit_.function(candidate);
-          if (function.params.size() != signature.params.size() + 1) continue;
-          bool matches = function.is_const_method == signature.is_const &&
-                         function.returns_ref == signature.returns_ref;
-          for (std::size_t i = 0; matches && i < signature.params.size(); ++i) {
-            const TypeId required = signature.params[i] == types_.self_type()
-                                        ? actual
-                                        : signature.params[i];
-            const hir::HirLocal& parameter =
-                function.locals[function.params[i + 1].value()];
-            const TypeId value_type =
-                parameter.is_ref && types_.is_pointer(parameter.type)
-                    ? types_.info(parameter.type).element
-                    : parameter.type;
-            matches = value_type == required;
-          }
-          if (matches) {
-            methods.push_back(candidate);
-            found_match = true;
-            break;
-          }
-        }
-        if (!found_match) return false;
-        continue;
-      }
-      const std::uint64_t method_key_value = method_key(actual, signature.name);
-      if (is_extension_method(method_key_value)) return false;
-      const auto method = method_ids_.find(method_key_value);
-      if (method == method_ids_.end()) return false;
-      methods.push_back(method->second);
+      const auto method = find_interface_implementation(actual, signature);
+      if (!method.has_value()) return false;
+      methods.push_back(*method);
     }
     value = unit_.add_expr(expected, span,
                            hir::HirMakeDynamic{value, std::move(methods)});

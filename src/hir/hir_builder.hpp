@@ -380,6 +380,26 @@ class HirBuilder {
   [[nodiscard]] OverloadResolution resolve_function_call(InternedString name,
                                                           const ast::CallExpr& call,
                                                           Span span);
+  enum class CallArgumentCategory { MutableLvalue, ConstLvalue, Prvalue, MoveArg };
+  struct CallArgumentInfo {
+    CallArgumentCategory category = CallArgumentCategory::Prvalue;
+    TypeId type = {};
+    bool has_type = false;
+  };
+  // Parameter shape an overload candidate presents for one argument. `type` is the
+  // referent for `ref`/`const ref`/`move` parameters, never the lowered pointer.
+  struct OverloadParameter {
+    TypeId type = {};
+    hir::ParamMode mode = hir::ParamMode::Value;
+    bool is_ref = false;
+  };
+  [[nodiscard]] std::vector<CallArgumentInfo> classify_call_arguments(
+      const std::vector<ast::Expr*>& args);
+  // Ranks one candidate against the arguments: (exact type match, mode rank) per argument.
+  // A nullopt means the candidate is not viable.
+  [[nodiscard]] std::optional<std::vector<std::pair<int, int>>> rank_call_arguments(
+      const std::vector<CallArgumentInfo>& arguments,
+      const std::vector<OverloadParameter>& parameters) const;
   // Shared overload ranking over `call_args` (methods skip the receiver via `first_param`).
   // Returns the unique best candidate; reports no-match/ambiguity and returns nullopt.
   [[nodiscard]] std::optional<FuncId> choose_overload(
@@ -566,6 +586,19 @@ class HirBuilder {
       TypeId interface_type, const InterfaceSig& signature);
   [[nodiscard]] const std::vector<InterfaceSig>* dispatchable_signatures(
       TypeId interface_type);
+  // Two interface members are the same declaration when name, staticness, parameter
+  // types/modes, return type, and ref/const qualifiers all match (S09.3.R02.11).
+  [[nodiscard]] bool same_interface_signature(const InterfaceSig& left,
+                                              const InterfaceSig& right) const;
+  // Concrete member satisfying one interface signature, matched by full signature among the
+  // same-name overloads of `concrete`. Extension methods never satisfy an interface.
+  [[nodiscard]] std::optional<FuncId> find_interface_implementation(
+      TypeId concrete, const InterfaceSig& signature);
+  // Selects the interface signature for a dynamic call from the same-name candidates.
+  [[nodiscard]] std::optional<std::size_t> choose_interface_signature(
+      const std::vector<InterfaceSig>& signatures,
+      const std::vector<std::size_t>& candidates,
+      const std::vector<ast::Expr*>& call_args, Span span);
   void collect_supers(TypeId interface_type, std::vector<TypeId>& out) const;
   void validate_interface_hierarchy();
   [[nodiscard]] bool requires_unsafe_read(TypeId type) const;
@@ -706,6 +739,9 @@ class HirBuilder {
   std::unordered_map<std::uint64_t, std::vector<FuncId>> operator_ids_;
   std::unordered_set<std::uint32_t> operator_types_;
   std::unordered_map<std::uint64_t, std::uint32_t> operator_counts_;
+  // Ordinal for each synthesized interface default method, so overloaded defaults get
+  // distinct internal names.
+  std::unordered_map<std::uint64_t, std::uint32_t> method_default_counts_;
   std::unordered_map<std::uint64_t, bool> method_private_;
   std::unordered_map<std::uint64_t, bool> static_method_private_;
   std::unordered_map<std::uint32_t, FuncId> ctor_ids_;

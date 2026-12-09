@@ -48,12 +48,8 @@ const std::vector<HirBuilder::InterfaceSig>* HirBuilder::interface_signatures(
   const std::uint32_t saved_unit = current_unit_;
   current_unit_ = found->second.second;
   std::vector<InterfaceSig> signatures;
-  const auto same_signature = [](const InterfaceSig& left, const InterfaceSig& right) {
-    if (left.name != right.name) return false;
-    if (left.is_static != right.is_static) return false;
-    if (!left.is_operator) return true;
-    return left.params == right.params && left.return_type == right.return_type &&
-           left.is_const == right.is_const;
+  const auto same_signature = [&](const InterfaceSig& left, const InterfaceSig& right) {
+    return same_interface_signature(left, right);
   };
   std::vector<TypeId> supers;
   collect_supers(interface_type, supers);
@@ -168,6 +164,15 @@ const std::vector<HirBuilder::InterfaceSig>* HirBuilder::interface_signatures(
                   "' cannot be both static and instance");
         break;
       }
+      // Static members resolve defaults by name (S09.3.R02.10); only instance members
+      // overload in 0.1 (S09.3.R02.11).
+      if (existing.name == signature.name && signature.is_static &&
+          !same_signature(existing, signature)) {
+        error(method.span, DiagId::SemaUnsupported,
+              "static interface member '" + std::string(interner_.view(signature.name)) +
+                  "' cannot be overloaded");
+        break;
+      }
     }
     const auto existing = std::find_if(
         signatures.begin(), signatures.end(),
@@ -175,8 +180,39 @@ const std::vector<HirBuilder::InterfaceSig>* HirBuilder::interface_signatures(
           return same_signature(candidate, signature);
         });
     if (existing != signatures.end()) {
-      *existing = std::move(signature);
+      const bool declared_here =
+          existing->declaration != nullptr &&
+          std::any_of(found->second.first->methods.begin(),
+                      found->second.first->methods.end(),
+                      [&](const ast::InterfaceMethodDecl& own) {
+                        return &own == existing->declaration;
+                      });
+      if (declared_here) {
+        error(method.span, DiagId::SemaDuplicateName,
+              "duplicate interface method '" +
+                  std::string(interner_.view(method.name)) + "'");
+      } else {
+        // Same-signature redeclaration of an inherited member (`override` or a child static
+        // default) replaces the inherited entry.
+        *existing = std::move(signature);
+      }
     } else {
+      // Return type, ref qualifiers, and `const` are not part of the overload signature;
+      // declarations that differ only there are duplicate declarations (S06.3.R01).
+      for (const InterfaceSig& other : signatures) {
+        if (other.name != signature.name ||
+            other.is_static != signature.is_static ||
+            other.is_operator != signature.is_operator) {
+          continue;
+        }
+        if (other.params == signature.params &&
+            other.param_modes == signature.param_modes) {
+          error(method.span, DiagId::SemaDuplicateName,
+                "interface method '" + std::string(interner_.view(method.name)) +
+                    "' cannot be overloaded by return type, ref, or const");
+          break;
+        }
+      }
       signatures.push_back(std::move(signature));
     }
     type_bindings_ = saved_method_bindings;
@@ -240,6 +276,94 @@ const std::vector<HirBuilder::InterfaceSig>* HirBuilder::dispatchable_signatures
   auto& entry = dispatchable_sigs_[interface_type.value()];
   entry = std::move(filtered);
   return &entry;
+}
+
+bool HirBuilder::same_interface_signature(const InterfaceSig& left,
+                                          const InterfaceSig& right) const {
+  if (left.name != right.name || left.is_static != right.is_static ||
+      left.is_operator != right.is_operator) {
+    return false;
+  }
+  if (left.is_operator) {
+    return left.params == right.params && left.return_type == right.return_type &&
+           left.is_const == right.is_const;
+  }
+  return left.params == right.params && left.param_modes == right.param_modes &&
+         left.return_type == right.return_type && left.is_const == right.is_const &&
+         left.returns_ref == right.returns_ref &&
+         left.returns_const_ref == right.returns_const_ref;
+}
+
+std::optional<FuncId> HirBuilder::find_interface_implementation(
+    TypeId concrete, const InterfaceSig& signature) {
+  if (signature.is_static) return std::nullopt;
+  const TypeId base_concrete = types_.unqualified(concrete);
+  const auto required_type = [&](TypeId type) {
+    return type == types_.self_type() ? base_concrete : type;
+  };
+  // A member `operator[]` has an implicit receiver; the contract may spell it as an
+  // explicit leading `Self` parameter (S09.5).
+  const bool implicit_receiver =
+      signature.is_operator && interner_.view(signature.operator_symbol) == "[]" &&
+      !signature.params.empty() &&
+      signature.params[0] == types_.self_type();
+  const std::size_t receiver_offset = implicit_receiver ? 1 : 0;
+  if (signature.params.size() < receiver_offset) return std::nullopt;
+  const std::size_t argument_count = signature.params.size() - receiver_offset;
+  const auto matches = [&](FuncId id) {
+    const hir::HirFunction& function = unit_.function(id);
+    if (function.params.size() != argument_count + 1) return false;
+    if (function.is_const_method != signature.is_const) return false;
+    if (function.returns_ref != signature.returns_ref ||
+        function.returns_const_ref != signature.returns_const_ref) {
+      return false;
+    }
+    TypeId expected_return = required_type(signature.return_type);
+    if (signature.returns_ref) expected_return = types_.pointer_to(expected_return);
+    if (types_.unqualified(function.return_type) !=
+        types_.unqualified(expected_return)) {
+      return false;
+    }
+    for (std::size_t i = 0; i < argument_count; ++i) {
+      const hir::HirLocal& parameter = function.locals[function.params[i + 1].value()];
+      const TypeId referent = parameter.is_ref && types_.is_pointer(parameter.type)
+                                  ? types_.info(parameter.type).element
+                                  : parameter.type;
+      if (types_.unqualified(referent) !=
+          types_.unqualified(required_type(signature.params[i + receiver_offset]))) {
+        return false;
+      }
+      if (!signature.is_operator &&
+          parameter.mode != signature.param_modes[i + receiver_offset]) {
+        return false;
+      }
+    }
+    return true;
+  };
+  if (signature.is_operator) {
+    const auto found = operator_ids_.find(
+        method_key(base_concrete, signature.operator_symbol));
+    if (found != operator_ids_.end()) {
+      for (FuncId candidate : found->second) {
+        if (matches(candidate)) return candidate;
+      }
+    }
+    return std::nullopt;
+  }
+  // Extension methods are not members and cannot satisfy an interface (S12.4.R04).
+  const std::uint64_t key = method_key(base_concrete, signature.name);
+  if (is_extension_method(key)) return std::nullopt;
+  if (const auto primary = method_ids_.find(key);
+      primary != method_ids_.end() && matches(primary->second)) {
+    return primary->second;
+  }
+  if (const auto extras = extra_extension_methods_.find(key);
+      extras != extra_extension_methods_.end()) {
+    for (const ExtensionMethodInstance& candidate : extras->second) {
+      if (matches(candidate.id)) return candidate.id;
+    }
+  }
+  return std::nullopt;
 }
 
 void HirBuilder::check_conformance() {
@@ -532,6 +656,9 @@ void HirBuilder::check_conformance() {
             continue;
           }
           const ast::FuncDecl* implementation = nullptr;
+          // Same-name member with a different signature; used for a better diagnostic when
+          // no overload matches the interface signature.
+          const ast::FuncDecl* named_candidate = nullptr;
           for (const ast::FuncDecl* method : declaration->methods) {
             if (method->is_constructor || method->is_destructor ||
                 method->is_move_method || method->is_unsafe ||
@@ -539,8 +666,28 @@ void HirBuilder::check_conformance() {
               continue;
             }
             if (!required.is_operator) {
-              implementation = method;
-              break;
+              if (named_candidate == nullptr) named_candidate = method;
+              const TypeId actual_return =
+                  method->return_type != nullptr ? lower_type(*method->return_type)
+                                                 : types_.void_type();
+              bool same = matches_type(required.return_type, actual_return) &&
+                          method->is_const_method == required.is_const &&
+                          method->returns_ref == required.returns_ref &&
+                          method->returns_const_ref == required.returns_const_ref &&
+                          method->params.size() == required.params.size();
+              for (std::size_t i = 0; same && i < required.params.size(); ++i) {
+                const TypeId actual =
+                    method->params[i].type != nullptr
+                        ? lower_type(*method->params[i].type)
+                        : types_.error_type();
+                same = matches_type(required.params[i], actual) &&
+                       param_mode(method->params[i].mode) == required.param_modes[i];
+              }
+              if (same) {
+                implementation = method;
+                break;
+              }
+              continue;
             }
             const TypeId actual_return =
                 method->return_type != nullptr ? lower_type(*method->return_type)
@@ -595,7 +742,7 @@ void HirBuilder::check_conformance() {
               }
             } else {
               already_synthesized =
-                  method_ids_.contains(key) && !is_extension_method(key);
+                  find_interface_implementation(owner_type, required).has_value();
             }
             if (has_default) {
               if (types_.is_error(owner_type)) continue;
@@ -612,9 +759,11 @@ void HirBuilder::check_conformance() {
                       operator_tag(interner_.view(required.operator_symbol)) + "_" +
                       std::to_string(ordinal));
                 } else {
+                  const std::uint32_t ordinal = method_default_counts_[key]++;
                   synthesized.name = interner_.intern(
                       std::string(interner_.view(declaration->name)) + "." +
-                      std::string(interner_.view(required.name)));
+                      std::string(interner_.view(required.name)) + ".__default_" +
+                      std::to_string(ordinal));
                 }
                 synthesized.return_type =
                     required.return_type == types_.self_type() ? owner_type
@@ -663,6 +812,8 @@ void HirBuilder::check_conformance() {
                 if (required.is_operator) {
                   operator_ids_[key].push_back(id);
                   operator_types_.insert(owner_type.value());
+                } else if (method_ids_.contains(key)) {
+                  extra_extension_methods_[key].push_back({id, current_unit_});
                 } else {
                   method_ids_.emplace(key, id);
                   method_private_.emplace(key, false);
@@ -670,6 +821,13 @@ void HirBuilder::check_conformance() {
                 bodies_.push_back({id, nullptr, required.declaration->body, owner_type,
                                    this_local, required.is_const, current_unit_, {}, {}, false, {}});
               }
+              continue;
+            }
+            if (!required.is_operator && named_candidate != nullptr) {
+              error(named_candidate->span, DiagId::SemaTypeMismatch,
+                    "implementation of interface method '" +
+                        std::string(interner_.view(required.name)) +
+                        "' has a mismatched signature");
               continue;
             }
             error(declaration->span, DiagId::SemaTypeMismatch,
@@ -805,13 +963,9 @@ void HirBuilder::append_conformance(TypeId concrete, TypeId interface_type) {
           }
         }
       } else {
-        // Extension methods are not members and cannot satisfy an interface (S12.4.R04).
-        const std::uint64_t concrete_key = method_key(concrete, signature.name);
-        if (!is_extension_method(concrete_key)) {
-          if (const auto method = method_ids_.find(concrete_key);
-              method != method_ids_.end()) {
-            conformance.methods.push_back(method->second);
-          }
+        if (const auto method = find_interface_implementation(concrete, signature);
+            method.has_value()) {
+          conformance.methods.push_back(*method);
         }
       }
     }

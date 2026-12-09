@@ -736,16 +736,25 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
               dispatchable_signatures(interface_type);
           std::optional<std::uint32_t> slot;
           const InterfaceSig* signature = nullptr;
+          bool reported = false;
           if (signatures != nullptr) {
+            std::vector<std::size_t> candidates;
             for (std::size_t i = 0; i < signatures->size(); ++i) {
-              if ((*signatures)[i].name == member.field) {
-                slot = static_cast<std::uint32_t>(i);
-                signature = &(*signatures)[i];
-                break;
+              if ((*signatures)[i].name == member.field) candidates.push_back(i);
+            }
+            if (!candidates.empty()) {
+              if (const auto chosen = choose_interface_signature(
+                      *signatures, candidates, call.args, expr.span);
+                  chosen.has_value()) {
+                slot = static_cast<std::uint32_t>(*chosen);
+                signature = &(*signatures)[*chosen];
+              } else {
+                reported = true;
               }
             }
           }
           if (!slot.has_value() || signature == nullptr) {
+            if (reported) return make_error(expr.span);
             bool known = false;
             if (const std::vector<InterfaceSig>* all =
                     interface_signatures(interface_type);

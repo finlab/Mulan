@@ -1199,6 +1199,7 @@ if(MUC_BUILD_TESTS)
   add_test(NAME cli_check_static_interface_overload
     COMMAND muc --check
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/fixtures/static_interface_redeclare.mu")
+  set_tests_properties(cli_check_static_interface_overload PROPERTIES WILL_FAIL TRUE)
 
   add_test(NAME cli_check_static_interface_operator_overloads_missing
     COMMAND muc --check
