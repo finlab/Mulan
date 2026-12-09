@@ -7,8 +7,12 @@ use cstd.stdio;
 type Fn = delegate () => int;
 
 int main() {
+    int base = 4;
     para {
         {
+            // Reading an enclosing local by value is a normal capture.
+            int scaled = base * 2;
+            if scaled != 8 { }
             int i = 0;
             while i < 10 {
                 i += 1;

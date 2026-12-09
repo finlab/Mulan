@@ -572,6 +572,10 @@ class HirBuilder {
   // Validates the captures collected while building the current `para` section and resets
   // the tracking state (sendable + copyable, `this` rejected).
   void check_para_captures(Span span);
+  // Rejects a mutating or borrowing use of a local declared outside the current `para`
+  // section: captures are by value, so there is no implicit borrow capture (S16.1.R06.2).
+  // `action` completes "cannot <action> an enclosing local".
+  void check_para_place_use(const hir::HirPlace& place, Span span, const char* action);
   // `if v is Some(x) { ... }` / `if o is C c { ... }` (S05.2): tests the tag or dynamic
   // type and binds the payload / narrowed view inside the then-branch only.
   HirStmtId build_is_pattern_if(const ast::IfStmt& statement);

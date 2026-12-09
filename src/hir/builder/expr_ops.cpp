@@ -82,6 +82,7 @@ HirExprId HirBuilder::build_unary_expression(const ast::Expr& expr, TypeId expec
           }
           std::optional<hir::HirPlace> place = resolve_place(*unary.operand);
           if (!place) return make_error(expr.span);
+          check_para_place_use(*place, expr.span, "take the address of");
           const TypeId place_type_ = place_type(*place);
           if (types_.is_error(place_type_)) return make_error(expr.span);
           return finish(add(types_.pointer_to(place_type_), hir::HirAddressOf{*place}));
@@ -108,6 +109,7 @@ HirExprId HirBuilder::build_unary_expression(const ast::Expr& expr, TypeId expec
             return make_error(expr.span);
           }
           check_moved_place(*place, expr.span);
+          check_para_place_use(*place, expr.span, "move");
           const TypeId moved_type = place_type(*place);
           if (types_.is_error(moved_type)) return make_error(expr.span);
           if (types_.is_const(moved_type) ||

@@ -135,6 +135,7 @@ HirStmtId HirBuilder::build_assignment(const ast::AssignStmt& assign) {
     error(assign.span, DiagId::SemaConstAssignment, "the for-in index is read-only");
     return {};
   }
+  check_para_place_use(*place, assign.span, "assign to");
   if (assign.op != ast::AssignOp::Assign) check_moved_place(*place, assign.span);
   if (current_method_is_const_ && place->local == current_this_) {
     error(assign.span, DiagId::SemaConstMethod,

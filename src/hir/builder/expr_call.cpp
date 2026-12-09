@@ -959,6 +959,10 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
         } else {
           require_aligned_place(*receiver, receiver_type, member.base->span,
                                 "method receiver");
+          if (!function.is_const_method) {
+            check_para_place_use(*receiver, member.base->span,
+                                 "call a non-const method on");
+          }
           args.push_back(unit_.add_expr(types_.pointer_to(receiver_type), member.base->span,
                                         hir::HirAddressOf{*receiver}));
         }

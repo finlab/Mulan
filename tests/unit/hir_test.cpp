@@ -2785,9 +2785,10 @@ MU_TEST(hir, instantiates_user_generic_methods) {
 }
 
 MU_TEST(hir, lowers_para_sections) {
+  // Sections capture by value: reading an enclosing local is fine, writing it is not.
   Lowered lowered(
-      "int main() { int a = 0; int b = 0; "
-      "para { { a = 1; } { b = 2; } } return a + b - 3; }\n");
+      "int main() { int a = 1; para { { int x = a + 1; } { int y = a + 2; } } "
+      "return a - 1; }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
   CHECK(lowered.dump().find("para") != std::string::npos);

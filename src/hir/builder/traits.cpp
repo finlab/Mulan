@@ -347,6 +347,14 @@ bool HirBuilder::type_nothrow_assignable(
   }
 }
 
+void HirBuilder::check_para_place_use(const hir::HirPlace& place, Span span,
+                                      const char* action) {
+  if (active_captures_ == nullptr) return;
+  if (!place.local.valid() || place.local.value() >= capture_boundary_) return;
+  error(span, DiagId::SemaParaControl,
+        std::string("'para' section cannot ") + action + " an enclosing local");
+}
+
 void HirBuilder::check_para_captures(Span span) {
   if (active_captures_ != nullptr) {
     for (std::uint32_t value : *active_captures_) {

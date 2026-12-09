@@ -5725,3 +5725,21 @@ Enforce `para` section control-flow rules.
 
 - No runtime change: the checks run only during HIR building; generated code is
   unaffected. Full CTest 323/323, unit tests 579/579.
+
+#### build 767 — 2026-12-09
+
+Reject mutating uses of `para` captures.
+
+- S16.1.R06.2 (captures are by value, no implicit borrow capture): a section cannot
+  assign to, take the address of, move, pass by mutable `ref`, or call a non-const method
+  on a local declared outside the section. Reads, including const method calls, stay
+  legal. Reuses `E_SEMA_PARA_CONTROL`.
+- Tests: negatives `para_write_outer` / `para_ref_outer` / `para_addr_outer` /
+  `para_captured_method_write`; `para_section_loop` also reads an enclosing local.
+- Fixture updates: `tests/unit/fixtures/para.mu` and `hir.lowers_para_sections` wrote
+  enclosing locals, which the rule forbids; they now use the expression form and
+  section-local values.
+
+## Performance / size evidence
+
+- Checks only: no codegen change. Full CTest 323/323, unit tests 579/579.

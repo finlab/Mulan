@@ -1,9 +1,8 @@
 int main() {
-    int a = 0;
-    int b = 0;
-    para {
-        { a = 1; }
-        { b = 2; }
-    }
-    return a + b - 3;
+    int base = 1;
+    int[2] results = para {
+        { base + 1 }
+        { base + 2 }
+    };
+    return results[0] + results[1] - 5;
 }
