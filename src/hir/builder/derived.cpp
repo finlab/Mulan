@@ -110,6 +110,9 @@ bool HirBuilder::derived_hook_supported(TypeId type, bool is_move,
 
 bool HirBuilder::union_reference_only(TypeId type) const {
   if (!types_.is_union(type)) return false;
+  // Managed handle members (class/weak/dynamic array/delegate/interface) cannot be
+  // retained or released correctly without a tag naming the active member.
+  if (types_.needs_lifecycle(type)) return true;
   return member_hooks_needed(type, false, false) ||
          member_hooks_needed(type, true, false) ||
          member_hooks_needed(type, false, true) ||

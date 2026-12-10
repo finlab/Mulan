@@ -60,12 +60,10 @@ bool HirBuilder::type_copyable(TypeId type,
       return true;
     }
     case TypeKind::Union:
+      // A union with hook-bearing or managed members is reference-only (decision A).
+      if (union_reference_only(type)) return false;
       for (const StructField& field : types_.info(type).fields) {
         if (!field_copyable(field.type, seen)) return false;
-      }
-      {
-        std::unordered_set<std::uint32_t> dtor_seen;
-        if (type_has_user_destructor(type, dtor_seen)) return false;
       }
       return true;
     case TypeKind::Variant:
