@@ -608,8 +608,11 @@ namespace codegen_detail {
                 llvm::ConstantInt::get(i64, data_offset),
                 builder.CreateMul(length,
                                   llvm::ConstantInt::get(i64, element_bytes)));
-            llvm::Value* block = builder.CreateCall(
-                calloc_, {llvm::ConstantInt::get(i64, 1), bytes});
+            // The element data starts 24 bytes in; over-align so the elements meet their
+            // natural alignment regardless of the payload's own base alignment.
+            llvm::Value* block = emit_alloc(
+                builder, bytes,
+                std::max<std::uint64_t>(16, types_.info(data.element).align));
             if (data.oom_fail.valid()) {
               llvm::Value* failed = builder.CreateICmpEQ(
                   block, llvm::ConstantPointerNull::get(
@@ -638,11 +641,11 @@ namespace codegen_detail {
             llvm::Type* i64 = llvm::Type::getInt64Ty(context_);
             const TypeId delegate =
                 current_function_->locals[data.destination.value()].type;
-            llvm::Value* env = builder.CreateCall(
-                calloc_,
-                {llvm::ConstantInt::get(i64, 1),
-                 llvm::ConstantInt::get(
-                     i64, (types_.info(data.env_type).bits + 7) / 8)});
+            llvm::Value* env = emit_alloc(
+                builder,
+                llvm::ConstantInt::get(
+                    i64, (types_.info(data.env_type).bits + 7) / 8),
+                std::max<std::uint64_t>(8, types_.info(data.env_type).align));
             builder.CreateStore(llvm::ConstantInt::get(i64, 1), env);
             builder.CreateStore(
                 env_drop(data.env_type),
@@ -768,17 +771,20 @@ namespace codegen_detail {
           } else if constexpr (std::is_same_v<T, mir::ReleaseStmt>) {
             emit_release_at(builder, data.value.type, operand_address(builder, data.value));
           } else if constexpr (std::is_same_v<T, mir::AllocateStmt>) {
-            llvm::Value* raw = builder.CreateCall(
-                calloc_, {llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_), 1),
-                          llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_),
-                                                 data.bytes)});
+            const TypeId object_type =
+                current_function_->locals[data.destination.value()].type;
+            llvm::Value* raw = emit_alloc(
+                builder,
+                llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_),
+                                       data.bytes),
+                std::max<std::uint64_t>(8, types_.info(object_type).object_align));
             // The object header stores the packed [strong:u32|weak:u32] reference counts.
             builder.CreateStore(llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_), 1),
                                 raw);
             builder.CreateStore(raw, slot(data.destination));
           } else if constexpr (std::is_same_v<T, mir::FreeObjectStmt>) {
             // A constructor that threw leaves no constructed object: only the storage goes.
-            builder.CreateCall(free_, {operand(builder, data.value)});
+            emit_free(builder, operand(builder, data.value));
           } else {
             const mir::MirFunction& callee = unit_.functions.at(data.callee.value());
             const bool c_abi = callee.is_extern || callee.is_export;

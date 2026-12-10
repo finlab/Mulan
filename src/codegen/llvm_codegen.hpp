@@ -40,6 +40,7 @@ struct CodegenResult {
                                          OptLevel opt = OptLevel::O0,
                                          bool debug_info = false,
                                          bool mingw_windows = false,
-                                         bool single_thread = false);
+                                         bool single_thread = false,
+                                         bool debug_allocator = false);
 
 }  // namespace muc

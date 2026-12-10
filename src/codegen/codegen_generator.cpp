@@ -55,7 +55,7 @@ namespace codegen_detail {
 
   Generator::Generator(const mir::MirUnit& unit, const TypeTable& types, const TargetInfo& target,
             const StringInterner& interner, const SourceManager& sources, OptLevel opt,
-            bool debug_info, bool mingw_windows, bool single_thread)
+            bool debug_info, bool mingw_windows, bool single_thread, bool debug_allocator)
       : unit_(unit),
         types_(types),
         target_(target),
@@ -65,7 +65,8 @@ namespace codegen_detail {
         module_(std::make_unique<llvm::Module>("mulan", context_)),
         opt_(opt),
         debug_info_(debug_info),
-        mingw_windows_(mingw_windows) {
+        mingw_windows_(mingw_windows),
+        debug_allocator_(debug_allocator) {
     atomic_counts_ = !single_thread;
   }
 

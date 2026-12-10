@@ -161,7 +161,7 @@ namespace codegen_detail {
                                        llvm::Type::getInt32Ty(context_), 0)),
         free_block, done);
     builder.SetInsertPoint(free_block);
-    builder.CreateCall(free_, {object});
+    emit_free(builder, object);
     builder.CreateBr(done);
 
     builder.SetInsertPoint(done);

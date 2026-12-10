@@ -6259,3 +6259,41 @@ Union value-semantics decision (A): hook-bearing unions are reference-only.
 
 - Semantic checks only; programs without by-value hook-bearing unions generate identical
   code.
+
+#### build 787 — 2026-12-10
+
+Unified runtime allocator with a debug mode.
+
+- Plan B allocation ABI (runtime-abi.md §4): `muc_rt_alloc(size, align)` returns a zeroed,
+  aligned payload and keeps a private header holding the raw `malloc` base;
+  `muc_rt_free(ptr)` needs no size or alignment. The compiler no longer calls
+  `calloc`/`free` directly for class objects, dynamic arrays, or capturing-delegate
+  environments.
+- Debug allocator (compiled in when `debug_assertions` is on, i.e. not `--release`): the
+  header stores size, alignment, and a magic word; 16-byte `0xFD` redzones surround the
+  payload. `muc_rt_free` validates the magic and both redzones, poisons the payload with
+  `0xDD`, clears the magic, and aborts with `muc: debug allocator: heap corruption
+  detected` on any mismatch. Allocation-size overflow returns null.
+- Tests: unit `codegen.debug_allocator_adds_redzones` (debug emits the redzone global,
+  release does not; both call `muc_rt_alloc`); regression `debug_allocator_redzone`
+  (`@exit abort` on a deliberate out-of-bounds write). Full unit 580/580, regression
+  786/786.
+
+## Performance / size evidence
+
+- Baseline: build 786 (saved binary), same toolchain, `--release`, x86_64-w64-mingw32.
+- Workloads: `tests/regression/cases/sum_basic.mu` and a 3,000,000-iteration
+  allocate/free loop (24-byte dynamic array per iteration, element address published to a
+  global so the allocation cannot be optimized away).
+- Correctness control: full CTest and regression runs below.
+
+| Metric | Before | After | Delta | Evidence |
+|---|---|---|---|---|
+| Linked size, sum_basic (release) | 126371 B | 127119 B | +748 B (+0.6%) | L1 (paired builds) |
+| Linked size, alloc loop (release) | 124878 B | 125114 B | +236 B (+0.2%) | L1 (paired builds) |
+| 3M allocate/free loop (release) | 0.092 s | 0.092 s | ~0 | L1 (5 runs, median) |
+| 3M allocate/free loop (debug allocator) | — | 0.132 s | +43% in debug builds | L1 (5 runs, median) |
+
+- The release allocator adds one header store per allocation and one load per free; the
+  zeroing `memset` replaces `calloc`'s zeroing, so the measured loop is unchanged. Debug
+  builds pay for redzone fills and checks on every allocation/free.

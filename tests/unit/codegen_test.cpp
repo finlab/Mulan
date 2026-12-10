@@ -38,7 +38,7 @@ struct Emitted {
   explicit Emitted(std::string text, muc::TargetInfo requested_target = muc::host_target(),
                    std::filesystem::path output_path = {},
                    muc::OptLevel opt = muc::OptLevel::O0, bool debug_info = false,
-                   bool single_thread = false)
+                   bool single_thread = false, bool debug_allocator = false)
       : target(std::move(requested_target)), types(target) {
     if (muctest::needs_string_prelude(text)) {
       text = std::string(muctest::kStringPrelude) + text;
@@ -51,7 +51,7 @@ struct Emitted {
     muc::hir::HirUnit hir = hir_builder.build();
     muc::mir::MirUnit mir = muc::MirLowering(hir, types, interner).lower();
     result = muc::codegen_llvm(mir, types, target, interner, sources, output_path, opt,
-                               debug_info, false, single_thread);
+                               debug_info, false, single_thread, debug_allocator);
   }
 };
 
@@ -440,8 +440,9 @@ MU_TEST(codegen, lowers_classes) {
       "int f() { C c = new C(5); return c.get(); }\n");
   CHECK(emitted.result.ok);
   if (!emitted.result.ok) return;
-  CHECK(emitted.result.ir.find("call ptr @calloc") != std::string::npos);
-  CHECK(emitted.result.ir.find("call ptr @calloc(i64 1, i64 24)") != std::string::npos);
+  CHECK(emitted.result.ir.find("call ptr @muc_rt_alloc") != std::string::npos);
+  CHECK(emitted.result.ir.find("call ptr @muc_rt_alloc(i64 24, i64 8)") !=
+        std::string::npos);
 }
 
 MU_TEST(codegen, emits_class_reference_counting_hooks) {
@@ -452,8 +453,26 @@ MU_TEST(codegen, emits_class_reference_counting_hooks) {
   if (!emitted.result.ok) return;
   CHECK(emitted.result.ir.find("@muc_rt_retain") != std::string::npos);
   CHECK(emitted.result.ir.find("muc_rt_drop_") != std::string::npos);
-  CHECK(emitted.result.ir.find("call ptr @calloc") != std::string::npos);
-  CHECK(emitted.result.ir.find("call void @free") != std::string::npos);
+  CHECK(emitted.result.ir.find("call ptr @muc_rt_alloc") != std::string::npos);
+  CHECK(emitted.result.ir.find("call void @muc_rt_free") != std::string::npos);
+}
+
+MU_TEST(codegen, debug_allocator_adds_redzones) {
+  const char* source =
+      "class C { int x; C(int v) { x = v; } }\n"
+      "int f() { C c = new C(1); return 0; }\n";
+  Emitted debug(source, muc::host_target(), {}, muc::OptLevel::O0, false, false, true);
+  CHECK(debug.result.ok);
+  if (!debug.result.ok) return;
+  CHECK(debug.result.ir.find("@muc_rt_redzone") != std::string::npos);
+  CHECK(debug.result.ir.find("define ptr @muc_rt_alloc(ptr") == std::string::npos);
+  CHECK(debug.result.ir.find("@muc_rt_alloc") != std::string::npos);
+  CHECK(debug.result.ir.find("define void @muc_rt_free(ptr") != std::string::npos);
+  Emitted release(source, muc::host_target(), {}, muc::OptLevel::O0, false, false, false);
+  CHECK(release.result.ok);
+  if (!release.result.ok) return;
+  CHECK(release.result.ir.find("@muc_rt_redzone") == std::string::npos);
+  CHECK(release.result.ir.find("@muc_rt_alloc") != std::string::npos);
 }
 
 MU_TEST(codegen, emits_weak_reference_hooks) {

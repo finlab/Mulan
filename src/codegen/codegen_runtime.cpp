@@ -9,6 +9,7 @@
 #include "codegen/codegen_internal.hpp"
 
 #include <algorithm>
+#include <cassert>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -65,14 +66,204 @@ namespace codegen_detail {
     malloc_ = module_->getOrInsertFunction(
         "malloc", llvm::FunctionType::get(llvm::PointerType::getUnqual(context_),
                                           {llvm::Type::getInt64Ty(context_)}, false));
-    calloc_ = module_->getOrInsertFunction(
-        "calloc", llvm::FunctionType::get(llvm::PointerType::getUnqual(context_),
-                                          {llvm::Type::getInt64Ty(context_),
-                                           llvm::Type::getInt64Ty(context_)},
-                                          false));
     free_ = module_->getOrInsertFunction(
         "free", llvm::FunctionType::get(llvm::Type::getVoidTy(context_),
                                         {llvm::PointerType::getUnqual(context_)}, false));
+    memset_ = module_->getOrInsertFunction(
+        "memset", llvm::FunctionType::get(llvm::PointerType::getUnqual(context_),
+                                          {llvm::PointerType::getUnqual(context_),
+                                           llvm::Type::getInt32Ty(context_),
+                                           llvm::Type::getInt64Ty(context_)},
+                                          false));
+    memcmp_ = module_->getOrInsertFunction(
+        "memcmp", llvm::FunctionType::get(llvm::Type::getInt32Ty(context_),
+                                          {llvm::PointerType::getUnqual(context_),
+                                           llvm::PointerType::getUnqual(context_),
+                                           llvm::Type::getInt64Ty(context_)},
+                                          false));
+
+    // Allocation layout (runtime-abi.md §4): the payload is what callers see; the allocator
+    // keeps a header in front of it so `muc_rt_free` needs no size. Debug builds add a magic
+    // word and 16-byte 0xFD redzones that are validated on free.
+    constexpr std::uint64_t kReleaseHeader = 8;
+    constexpr std::uint64_t kDebugHeader = 32;
+    constexpr std::uint64_t kDebugLead = 16;   // redzone between header and payload
+    constexpr std::uint64_t kDebugTrail = 16;  // redzone after the payload
+    constexpr std::uint64_t kDebugMagic = 0x4D554C414E524331ULL;
+    const std::uint64_t header_bytes =
+        debug_allocator_ ? kDebugHeader + kDebugLead : kReleaseHeader;
+    const std::uint64_t trailer_bytes = debug_allocator_ ? kDebugTrail : 0;
+    const std::uint64_t min_align = debug_allocator_ ? 16 : 8;
+    // Poison/redzone fills: 0xFD marks uninitialized redzone byte, 0xDD marks freed payload.
+    constexpr std::uint32_t kRedzoneByte = 0xFD;
+    constexpr std::uint32_t kPoisonByte = 0xDD;
+    if (debug_allocator_) {
+      llvm::ArrayType* redzone_type = llvm::ArrayType::get(llvm::Type::getInt8Ty(context_), 16);
+      std::vector<llvm::Constant*> bytes(
+          16, llvm::ConstantInt::get(llvm::Type::getInt8Ty(context_), kRedzoneByte));
+      redzone_ = new llvm::GlobalVariable(
+          *module_, redzone_type, true, llvm::GlobalValue::PrivateLinkage,
+          llvm::ConstantArray::get(redzone_type, bytes), "muc_rt_redzone");
+    }
+
+    auto* alloc_type = llvm::FunctionType::get(
+        llvm::PointerType::getUnqual(context_),
+        {llvm::Type::getInt64Ty(context_), llvm::Type::getInt64Ty(context_)}, false);
+    alloc_hook_ = llvm::Function::Create(alloc_type, llvm::Function::ExternalLinkage,
+                                         "muc_rt_alloc", *module_);
+    {
+      llvm::Type* i64 = llvm::Type::getInt64Ty(context_);
+      llvm::Type* i8 = llvm::Type::getInt8Ty(context_);
+      const auto c64 = [&](std::uint64_t value) {
+        return llvm::ConstantInt::get(i64, value);
+      };
+      llvm::BasicBlock* entry = llvm::BasicBlock::Create(context_, "entry", alloc_hook_);
+      llvm::BasicBlock* overflow =
+          llvm::BasicBlock::Create(context_, "overflow", alloc_hook_);
+      llvm::BasicBlock* alloc_block =
+          llvm::BasicBlock::Create(context_, "alloc", alloc_hook_);
+      llvm::BasicBlock* build = llvm::BasicBlock::Create(context_, "build", alloc_hook_);
+      llvm::BasicBlock* done = llvm::BasicBlock::Create(context_, "done", alloc_hook_);
+      llvm::IRBuilder<> builder(entry);
+      llvm::Value* size = alloc_hook_->getArg(0);
+      llvm::Value* align = alloc_hook_->getArg(1);
+      align = builder.CreateSelect(builder.CreateICmpULT(align, c64(min_align)),
+                                   c64(min_align), align);
+      llvm::Value* extra = builder.CreateAdd(
+          align, c64(header_bytes + trailer_bytes));
+      llvm::Value* total = builder.CreateAdd(size, extra);
+      builder.CreateCondBr(builder.CreateICmpULT(total, extra), overflow, alloc_block);
+      builder.SetInsertPoint(overflow);
+      builder.CreateBr(done);
+      builder.SetInsertPoint(alloc_block);
+      llvm::Value* raw = builder.CreateCall(malloc_, {total});
+      llvm::Value* raw_null = builder.CreateICmpEQ(
+          raw, llvm::ConstantPointerNull::get(
+                   llvm::cast<llvm::PointerType>(llvm::PointerType::getUnqual(context_))));
+      builder.CreateCondBr(raw_null, done, build);
+      builder.SetInsertPoint(build);
+      llvm::Value* mask = builder.CreateSub(align, c64(1));
+      llvm::Value* aligned = builder.CreateAnd(
+          builder.CreateAdd(builder.CreatePtrToInt(raw, i64),
+                            builder.CreateAdd(c64(header_bytes), mask)),
+          builder.CreateNot(mask));
+      llvm::Value* payload = builder.CreateIntToPtr(aligned,
+                                                    llvm::PointerType::getUnqual(context_));
+      llvm::Value* header = builder.CreateGEP(
+          i8, payload, c64(0 - static_cast<std::uint64_t>(header_bytes)));
+      builder.CreateStore(raw, header);
+      if (debug_allocator_) {
+        builder.CreateStore(size, builder.CreateGEP(i8, header, c64(8)));
+        builder.CreateStore(align, builder.CreateGEP(i8, header, c64(16)));
+        builder.CreateStore(llvm::ConstantInt::get(i64, kDebugMagic),
+                            builder.CreateGEP(i8, header, c64(24)));
+        builder.CreateCall(memset_, {builder.CreateGEP(i8, payload, c64(-16)),
+                                     llvm::ConstantInt::get(
+                                         llvm::Type::getInt32Ty(context_), kRedzoneByte),
+                                     c64(kDebugLead)});
+        builder.CreateCall(memset_, {builder.CreateGEP(i8, payload, size),
+                                     llvm::ConstantInt::get(
+                                         llvm::Type::getInt32Ty(context_), kRedzoneByte),
+                                     c64(kDebugTrail)});
+      }
+      // calloc semantics: every managed allocation starts zeroed.
+      builder.CreateCall(memset_, {payload, llvm::ConstantInt::get(
+                                              llvm::Type::getInt32Ty(context_), 0), size});
+      builder.CreateBr(done);
+      builder.SetInsertPoint(done);
+      llvm::PHINode* result = builder.CreatePHI(
+          llvm::PointerType::getUnqual(context_), 3);
+      llvm::Value* null_pointer = llvm::ConstantPointerNull::get(
+          llvm::cast<llvm::PointerType>(llvm::PointerType::getUnqual(context_)));
+      result->addIncoming(null_pointer, overflow);
+      result->addIncoming(null_pointer, alloc_block);
+      result->addIncoming(payload, build);
+      builder.CreateRet(result);
+    }
+
+    free_hook_ = llvm::Function::Create(
+        llvm::FunctionType::get(llvm::Type::getVoidTy(context_),
+                                {llvm::PointerType::getUnqual(context_)}, false),
+        llvm::Function::ExternalLinkage, "muc_rt_free", *module_);
+    {
+      llvm::Type* i64 = llvm::Type::getInt64Ty(context_);
+      llvm::Type* i8 = llvm::Type::getInt8Ty(context_);
+      const auto c64 = [&](std::uint64_t value) {
+        return llvm::ConstantInt::get(i64, value);
+      };
+      llvm::BasicBlock* entry = llvm::BasicBlock::Create(context_, "entry", free_hook_);
+      llvm::BasicBlock* body = llvm::BasicBlock::Create(context_, "body", free_hook_);
+      llvm::BasicBlock* done = llvm::BasicBlock::Create(context_, "done", free_hook_);
+      llvm::IRBuilder<> builder(entry);
+      llvm::Value* pointer = free_hook_->getArg(0);
+      builder.CreateCondBr(
+          builder.CreateICmpEQ(pointer,
+                               llvm::ConstantPointerNull::get(
+                                   llvm::cast<llvm::PointerType>(
+                                       llvm::PointerType::getUnqual(context_)))),
+          done, body);
+      builder.SetInsertPoint(body);
+      llvm::Value* header = builder.CreateGEP(
+          i8, pointer, c64(0 - static_cast<std::uint64_t>(header_bytes)));
+      if (debug_allocator_) {
+        llvm::BasicBlock* check_lead =
+            llvm::BasicBlock::Create(context_, "check.lead", free_hook_);
+        llvm::BasicBlock* check_trail =
+            llvm::BasicBlock::Create(context_, "check.trail", free_hook_);
+        llvm::BasicBlock* release =
+            llvm::BasicBlock::Create(context_, "release", free_hook_);
+        llvm::BasicBlock* corrupt =
+            llvm::BasicBlock::Create(context_, "corrupt", free_hook_);
+        llvm::Value* magic =
+            builder.CreateLoad(i64, builder.CreateGEP(i8, header, c64(24)), "magic");
+        builder.CreateCondBr(builder.CreateICmpNE(
+                                 magic, llvm::ConstantInt::get(i64, kDebugMagic)),
+                             corrupt, check_lead);
+        builder.SetInsertPoint(check_lead);
+        llvm::Value* lead = builder.CreateCall(
+            memcmp_, {builder.CreateGEP(i8, pointer, c64(-16)),
+                      llvm::ConstantExpr::getBitCast(redzone_,
+                                                     llvm::PointerType::getUnqual(context_)),
+                      c64(kDebugLead)});
+        builder.CreateCondBr(builder.CreateICmpNE(lead, llvm::ConstantInt::get(
+                                                             llvm::Type::getInt32Ty(context_),
+                                                             0)),
+                             corrupt, check_trail);
+        builder.SetInsertPoint(check_trail);
+        llvm::Value* size = builder.CreateLoad(i64, builder.CreateGEP(i8, header, c64(8)));
+        llvm::Value* trail = builder.CreateCall(
+            memcmp_, {builder.CreateGEP(i8, pointer, size),
+                      llvm::ConstantExpr::getBitCast(redzone_,
+                                                     llvm::PointerType::getUnqual(context_)),
+                      c64(kDebugTrail)});
+        builder.CreateCondBr(builder.CreateICmpNE(trail, llvm::ConstantInt::get(
+                                                               llvm::Type::getInt32Ty(context_),
+                                                               0)),
+                             corrupt, release);
+        builder.SetInsertPoint(release);
+        builder.CreateCall(memset_, {pointer, llvm::ConstantInt::get(
+                                                  llvm::Type::getInt32Ty(context_),
+                                                  kPoisonByte),
+                                     size});
+        // Cleared so a second free sees a bad magic instead of a valid header.
+        builder.CreateStore(llvm::ConstantInt::get(i64, 0),
+                            builder.CreateGEP(i8, header, c64(24)));
+        builder.CreateCall(free_, {builder.CreateLoad(
+                                       llvm::PointerType::getUnqual(context_), header)});
+        builder.CreateBr(done);
+        builder.SetInsertPoint(corrupt);
+        builder.CreateCall(printf_,
+                           {string_literal("muc: debug allocator: heap corruption detected\n")});
+        builder.CreateCall(abort_);
+        builder.CreateUnreachable();
+      } else {
+        builder.CreateCall(free_, {builder.CreateLoad(
+                                       llvm::PointerType::getUnqual(context_), header)});
+        builder.CreateBr(done);
+      }
+      builder.SetInsertPoint(done);
+      builder.CreateRetVoid();
+    }
 
     retain_hook_ = llvm::Function::Create(
         llvm::FunctionType::get(void_type, {ptr}, false),
@@ -151,7 +342,7 @@ namespace codegen_detail {
       builder.CreateCall(abort_);
       builder.CreateUnreachable();
       builder.SetInsertPoint(free_block);
-      builder.CreateCall(free_, {pointer});
+      builder.CreateCall(free_hook_, {pointer});
       builder.CreateBr(done);
       builder.SetInsertPoint(done);
       builder.CreateRetVoid();
@@ -237,7 +428,7 @@ namespace codegen_detail {
       builder.CreateCall(abort_);
       builder.CreateUnreachable();
       builder.SetInsertPoint(free_block);
-      builder.CreateCall(free_, {pointer});
+      builder.CreateCall(free_hook_, {pointer});
       builder.CreateBr(done);
       builder.SetInsertPoint(done);
       builder.CreateRetVoid();
@@ -439,7 +630,7 @@ namespace codegen_detail {
       index->addIncoming(index_next, loop_next);
       builder.CreateBr(loop_cond);
       builder.SetInsertPoint(release);
-      builder.CreateCall(free_, {array_release_hook_->getArg(0)});
+      builder.CreateCall(free_hook_, {array_release_hook_->getArg(0)});
       builder.CreateBr(done);
       builder.SetInsertPoint(done);
       builder.CreateRetVoid();
@@ -522,7 +713,7 @@ namespace codegen_detail {
       index->addIncoming(index_next, loop_next);
       builder.CreateBr(loop_cond);
       builder.SetInsertPoint(release);
-      builder.CreateCall(free_, {array_release_interface_hook_->getArg(0)});
+      builder.CreateCall(free_hook_, {array_release_interface_hook_->getArg(0)});
       builder.CreateBr(done);
       builder.SetInsertPoint(done);
       builder.CreateRetVoid();
@@ -585,7 +776,7 @@ namespace codegen_detail {
       index->addIncoming(index_next, loop_body);
       builder.CreateBr(loop_cond);
       builder.SetInsertPoint(release);
-      builder.CreateCall(free_, {array_release_struct_hook_->getArg(0)});
+      builder.CreateCall(free_hook_, {array_release_struct_hook_->getArg(0)});
       builder.CreateBr(done);
       builder.SetInsertPoint(done);
       builder.CreateRetVoid();
@@ -623,7 +814,7 @@ namespace codegen_detail {
       builder.CreateCall(
           llvm::FunctionType::get(llvm::Type::getVoidTy(context_), {ptr}, false),
           drop_fn, {env_release_hook_->getArg(0)});
-      builder.CreateCall(free_, {env_release_hook_->getArg(0)});
+      builder.CreateCall(free_hook_, {env_release_hook_->getArg(0)});
       builder.CreateBr(done);
       builder.SetInsertPoint(done);
       builder.CreateRetVoid();
@@ -654,6 +845,20 @@ namespace codegen_detail {
       builder.CreateCall(abort_);
       builder.CreateUnreachable();
     }
+  }
+
+
+  llvm::Value* Generator::emit_alloc(llvm::IRBuilder<>& builder, llvm::Value* bytes,
+                                     std::uint64_t align) {
+    assert(align != 0 && (align & (align - 1)) == 0 && "alignment must be a power of two");
+    return builder.CreateCall(
+        alloc_hook_,
+        {bytes, llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_), align)});
+  }
+
+
+  void Generator::emit_free(llvm::IRBuilder<>& builder, llvm::Value* pointer) {
+    builder.CreateCall(free_hook_, {pointer});
   }
 
 

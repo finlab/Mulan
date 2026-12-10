@@ -42,7 +42,8 @@ class Generator {
  public:
   Generator(const mir::MirUnit& unit, const TypeTable& types, const TargetInfo& target,
             const StringInterner& interner, const SourceManager& sources, OptLevel opt,
-            bool debug_info, bool mingw_windows, bool single_thread);
+            bool debug_info, bool mingw_windows, bool single_thread,
+            bool debug_allocator = false);
   llvm::DIFile* debug_file(Span span);
   void create_debug_info();
   void attach_debug_subprogram(const mir::MirFunction& function,
@@ -104,6 +105,11 @@ class Generator {
   // Toolchain runtime hooks: they report the failure and terminate. Replacing terminate with
   // Mulan Error handling waits on the exception model.
   void create_runtime();
+  // All heap storage goes through the runtime allocator: it owns the header and zeroes the
+  // payload, so `free` needs no size (runtime-abi.md §4). `align` must be a power of two.
+  llvm::Value* emit_alloc(llvm::IRBuilder<>& builder, llvm::Value* bytes,
+                          std::uint64_t align);
+  void emit_free(llvm::IRBuilder<>& builder, llvm::Value* pointer);
   void branch_on_failure(llvm::IRBuilder<>& builder, llvm::Value* condition,
                          BlockId fail_block);
   void emit_guard(llvm::IRBuilder<>& builder, llvm::Value* condition, llvm::Function* hook,
@@ -202,8 +208,14 @@ class Generator {
   llvm::FunctionCallee printf_;
   llvm::FunctionCallee abort_;
   llvm::FunctionCallee malloc_;
-  llvm::FunctionCallee calloc_;
   llvm::FunctionCallee free_;
+  llvm::FunctionCallee memset_;
+  llvm::FunctionCallee memcmp_;
+  // Every heap allocation/free goes through these runtime entry points (runtime-abi.md §4).
+  llvm::Function* alloc_hook_ = nullptr;
+  llvm::Function* free_hook_ = nullptr;
+  llvm::GlobalVariable* redzone_ = nullptr;
+  bool debug_allocator_ = false;
   llvm::GlobalVariable* exc_value_ = nullptr;
   llvm::GlobalVariable* exc_tag_ = nullptr;
   llvm::GlobalVariable* exc_pending_ = nullptr;
