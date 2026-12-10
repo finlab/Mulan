@@ -87,6 +87,7 @@ constexpr char kUsage[] =
     "  --bounds=on|off        enable/disable bounds checks (off is an unsafe/UB opt-out)\n"
     "  --null=on|off          enable/disable null checks (off is an unsafe/UB opt-out)\n"
     "  --overflow=on|off      enable/disable signed overflow/shift checks\n"
+    "  --eh=pending|unwind|none  select the exception lowering (default pending)\n"
     "  -g                     request debug info without changing is_debug_build\n"
     "  --single-thread        set is_single_threaded for the whole program\n"
     "  build FILE [-o OUT] [--run] [--cc C]\n"
@@ -177,6 +178,7 @@ muc::BuildConfig selected_build_config() {
   if (g_bounds_override.has_value()) build.checks.bounds = *g_bounds_override;
   if (g_null_override.has_value()) build.checks.null = *g_null_override;
   if (g_overflow_override.has_value()) build.checks.overflow = *g_overflow_override;
+  if (g_exception_mode_override.has_value()) build.exception_mode = *g_exception_mode_override;
   if (g_opt_override.has_value()) build.opt = *g_opt_override;
   return build;
 }
@@ -517,6 +519,15 @@ bool reserved_define_name(std::string_view name) {
   return false;
 }
 
+const char* exception_mode_name(muc::ExceptionMode mode) {
+  switch (mode) {
+    case muc::ExceptionMode::Pending: return "pending";
+    case muc::ExceptionMode::Unwind: return "unwind";
+    case muc::ExceptionMode::None: return "none";
+  }
+  return "pending";
+}
+
 int dump_config(const std::map<std::string, std::string>& defines) {
   const TargetInfo target = g_target.has_value() ? *g_target : muc::host_target();
   const muc::BuildConfig build = selected_build_config();
@@ -531,7 +542,8 @@ int dump_config(const std::map<std::string, std::string>& defines) {
             << "is_single_threaded = " << (build.single_thread ? "true" : "false") << '\n'
             << "checks.bounds = " << (build.checks.bounds ? "on" : "off") << '\n'
             << "checks.null = " << (build.checks.null ? "on" : "off") << '\n'
-            << "checks.overflow = " << (build.checks.overflow ? "on" : "off") << '\n';
+            << "checks.overflow = " << (build.checks.overflow ? "on" : "off") << '\n'
+            << "exception_mode = " << exception_mode_name(build.exception_mode) << '\n';
   for (const auto& [name, value] : defines) {
     std::cout << "define." << name << " = \"" << escape_for_dump(value) << "\"\n";
   }
@@ -634,6 +646,20 @@ int run(int argc, char** argv) {
     check_override = parse_check_override(argument, "--overflow", g_overflow_override);
     if (check_override < 0) return kExitUsage;
     if (check_override > 0) continue;
+    if (argument.rfind("--eh=", 0) == 0) {
+      const std::string_view value = argument.substr(5);
+      if (value == "pending") {
+        g_exception_mode_override = muc::ExceptionMode::Pending;
+      } else if (value == "unwind") {
+        g_exception_mode_override = muc::ExceptionMode::Unwind;
+      } else if (value == "none") {
+        g_exception_mode_override = muc::ExceptionMode::None;
+      } else {
+        std::cerr << "muc: --eh requires 'pending', 'unwind', or 'none'\n";
+        return kExitUsage;
+      }
+      continue;
+    }
     if (argument == "--debug") {
       g_build_config = muc::BuildConfig::debug();
       continue;
@@ -696,6 +722,14 @@ int run(int argc, char** argv) {
   }
 
   const std::string_view command = args[1];
+  if (g_exception_mode_override == muc::ExceptionMode::Unwind) {
+    const TargetInfo target = g_target.has_value() ? *g_target : muc::host_target();
+    if (!target.supports_exceptions()) {
+      std::cerr << "muc: --eh=unwind is not available for target '" << target.triple
+                << "' (no exception ABI)\n";
+      return kExitFailure;
+    }
+  }
   if (command == "--version") {
     std::cout << "muc " << muc::kVersion << " (build " << muc::kBuild << ")\n";
     return kExitOk;

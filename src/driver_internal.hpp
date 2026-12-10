@@ -35,6 +35,7 @@ extern bool g_single_thread;
 extern std::optional<bool> g_bounds_override;
 extern std::optional<bool> g_null_override;
 extern std::optional<bool> g_overflow_override;
+extern std::optional<muc::ExceptionMode> g_exception_mode_override;
 extern std::optional<muc::OptLevel> g_opt_override;
 extern std::uint32_t g_max_nesting;
 

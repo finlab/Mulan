@@ -194,6 +194,12 @@ int run_tests(const std::vector<std::string>& args,
   if (g_overflow_override.has_value()) {
     flags += std::string(" --overflow=") + (*g_overflow_override ? "on" : "off");
   }
+  if (g_exception_mode_override.has_value()) {
+    const char* name = "pending";
+    if (*g_exception_mode_override == muc::ExceptionMode::Unwind) name = "unwind";
+    if (*g_exception_mode_override == muc::ExceptionMode::None) name = "none";
+    flags += std::string(" --eh=") + name;
+  }
   if (g_max_nesting != 256) flags += " --max-nesting=" + std::to_string(g_max_nesting);
   for (const auto& [name, value] : defines) {
     flags += " --define " + shell_quote(name + "=" + value);

@@ -283,6 +283,9 @@ if(MUC_BUILD_TESTS)
     COMMAND muc --dump-config --bounds=off --null=off --overflow=on)
   set_tests_properties(cli_dump_config_checks PROPERTIES
     PASS_REGULAR_EXPRESSION "checks.bounds = off")
+  add_test(NAME cli_dump_config_eh COMMAND muc --dump-config --eh=unwind)
+  set_tests_properties(cli_dump_config_eh PROPERTIES
+    PASS_REGULAR_EXPRESSION "exception_mode = unwind")
   add_test(NAME cli_target_dump_config_linux COMMAND muc --target linux --dump-config)
   set_tests_properties(cli_target_dump_config_linux PROPERTIES
     PASS_REGULAR_EXPRESSION "target_os = TargetOS.Linux")
