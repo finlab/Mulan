@@ -76,8 +76,40 @@ def program_stdout(raw: str) -> str:
     return out
 
 
+def run_capture(cmd: list[str], timeout: int) -> tuple[int, bytes, bytes]:
+    """Run ``cmd``; on timeout kill the whole tree so an inherited stdio pipe cannot hang us.
+
+    ``muc --run`` spawns the built program as a grandchild. Killing only the direct child
+    leaves that program holding the pipe open, so ``communicate`` would wait forever.
+    """
+    if os.name == "nt":
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
+    else:
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                start_new_session=True)
+    try:
+        out, err = proc.communicate(timeout=timeout)
+        return proc.returncode, out, err
+    except subprocess.TimeoutExpired:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                           capture_output=True)
+        else:
+            try:
+                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        try:
+            proc.communicate(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()
+        raise
+
+
 def run_case(muc: Path, libs: Path, name: str, entry: Path, include_dir: Path | None,
-             expected: Path, verbose: bool) -> bool:
+             expected: Path, verbose: bool, eh: str | None = None) -> bool:
     want, want_exit, extra = parse_expected(expected)
     BUILD.mkdir(parents=True, exist_ok=True)
     exe = BUILD / (name + (".exe" if os.name == "nt" else ""))
@@ -86,21 +118,23 @@ def run_case(muc: Path, libs: Path, name: str, entry: Path, include_dir: Path | 
         # Directory cases may `use` sibling units (``pkg/sub.mu`` maps to ``use pkg.sub``).
         cmd += ["-I", str(include_dir)]
     cmd += ["build", str(entry), "-o", str(exe), "--run", *extra]
+    if eh is not None:
+        cmd.append(f"--eh={eh}")
     try:
-        proc = subprocess.run(cmd, capture_output=True, timeout=RUN_TIMEOUT)
+        returncode, stdout_bytes, stderr_bytes = run_capture(cmd, RUN_TIMEOUT)
     except subprocess.TimeoutExpired:
         print(f"FAIL {name}: timed out after {RUN_TIMEOUT}s")
         return False
 
-    stdout = proc.stdout.decode("utf-8", errors="replace")
-    stderr = proc.stderr.decode("utf-8", errors="replace")
+    stdout = stdout_bytes.decode("utf-8", errors="replace")
+    stderr = stderr_bytes.decode("utf-8", errors="replace")
     got = program_stdout(stdout)
-    ok = got == want and proc.returncode == want_exit
+    ok = got == want and returncode == want_exit
     if ok:
         print(f"PASS {name}")
         return True
 
-    print(f"FAIL {name} (exit {proc.returncode}, want {want_exit})")
+    print(f"FAIL {name} (exit {returncode}, want {want_exit})")
     if verbose or got != want:
         print("--- expected ---")
         print(want, end="")
@@ -133,17 +167,17 @@ def run_error_case(muc: Path, libs: Path, name: str, entry: Path, include_dir: P
         cmd += ["-I", str(include_dir)]
     cmd += ["--check", str(entry)]
     try:
-        proc = subprocess.run(cmd, capture_output=True, timeout=RUN_TIMEOUT)
+        returncode, stdout_bytes, stderr_bytes = run_capture(cmd, RUN_TIMEOUT)
     except subprocess.TimeoutExpired:
         print(f"FAIL {name}: timed out after {RUN_TIMEOUT}s")
         return False
-    output = (proc.stdout + proc.stderr).decode("utf-8", errors="replace")
+    output = (stdout_bytes + stderr_bytes).decode("utf-8", errors="replace")
     missing = [token for token in want if token not in output]
-    ok = proc.returncode != 0 and not missing
+    ok = returncode != 0 and not missing
     if ok:
         print(f"PASS {name}")
         return True
-    print(f"FAIL {name} (exit {proc.returncode}, missing {missing})")
+    print(f"FAIL {name} (exit {returncode}, missing {missing})")
     if verbose or missing:
         print("--- diagnostics ---")
         print(output, end="")
@@ -191,6 +225,8 @@ def main() -> int:
     parser.add_argument("--filter", default="", help="only run cases whose stem contains this")
     parser.add_argument("--muc", type=Path, default=default_muc())
     parser.add_argument("--libs", type=Path, default=ROOT / "libs")
+    parser.add_argument("--eh", choices=["pending", "unwind", "none"], default=None,
+                        help="exception lowering mode passed to muc build")
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args()
 
@@ -212,7 +248,8 @@ def main() -> int:
         if not expected.is_file():
             print(f"FAIL {name}: missing {expected}")
             continue
-        if run_case(args.muc, args.libs, name, entry, include_dir, expected, args.verbose):
+        if run_case(args.muc, args.libs, name, entry, include_dir, expected, args.verbose,
+                    args.eh):
             passed += 1
     for name, entry, include_dir in errors:
         expected = ERRORS_EXPECTED / (name + ".txt")

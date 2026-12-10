@@ -204,7 +204,11 @@ void MirLowering::emit_unwind_edge(MirLocalId free_on_failure) {
 
   // A call emitted inside a destructor or cleanup pad must not start a second unwind.
   const bool terminate = emitting_drop_ || emitting_unwind_cleanup_;
-  const bool dispatch = !terminate && !exception_targets_.empty();
+  // noexcept functions and C ABI boundaries act as handler frames so the unwinder stops
+  // there and the frame's resume pad terminates after running its cleanups.
+  const bool boundary = function_->is_noexcept || function_->is_export;
+  const bool dispatch =
+      !terminate && (!exception_targets_.empty() || boundary);
   const BlockId saved = current_block_;
   current_block_ = pad;
   const TypeId exception_type = types_.pointer_to(types_.byte_type());
@@ -219,7 +223,9 @@ void MirLowering::emit_unwind_edge(MirLocalId free_on_failure) {
     return;
   }
   mir::AssignStmt save;
-  save.place = mir::Place{inflight_exception_, {}};
+  save.place = mir::Place{exception_targets_.empty() ? inflight_exception_
+                                                     : exception_targets_.back().slot,
+                          {}};
   save.rvalue = mir::Operand{exception_type, mir::Place{exception, {}}};
   block(current_block_).stmts.push_back(mir::Stmt{function_->span, std::move(save)});
   if (free_on_failure.valid()) {
@@ -239,13 +245,15 @@ void MirLowering::emit_unwind_edge(MirLocalId free_on_failure) {
     emit_temp_releases_from(from, function_->span);
   }
   if (try_scope_depths_.empty()) {
-    emit_scope_drops(0, function_->span, true);
+    // Top-level locals and owned parameters stay live for the function's resume pad,
+    // which drops them once before continuing the unwind.
+    emit_scope_drops(0, function_->span);
   } else {
     emit_scope_drops(try_scope_depths_.back(), function_->span);
   }
   emitting_unwind_cleanup_ = saved_cleanup;
   const BlockId target =
-      exception_targets_.empty() ? ensure_unwind() : exception_targets_.back();
+      exception_targets_.empty() ? ensure_unwind() : exception_targets_.back().block;
   set_terminator(mir::GotoTerminator{target});
   current_block_ = saved;
 }
@@ -261,7 +269,7 @@ void MirLowering::emit_exception_check(MirLocalId free_on_failure) {
   block(current_block_).stmts.push_back(mir::Stmt{function_->span, std::move(pending)});
 
   const BlockId target =
-      exception_targets_.empty() ? ensure_unwind() : exception_targets_.back();
+      exception_targets_.empty() ? ensure_unwind() : exception_targets_.back().block;
   const BlockId failure = new_block();
   const BlockId cont = new_block();
   mir::BranchTerminator branch;
@@ -321,7 +329,7 @@ BlockId MirLowering::emit_raise(TypeId tag, Span span) {
     emit_scope_drops(try_scope_depths_.back(), span);
   }
   const BlockId target =
-      exception_targets_.empty() ? ensure_unwind() : exception_targets_.back();
+      exception_targets_.empty() ? ensure_unwind() : exception_targets_.back().block;
   set_terminator(mir::GotoTerminator{target});
   current_block_ = saved;
   return fail;
@@ -330,8 +338,13 @@ BlockId MirLowering::emit_raise(TypeId tag, Span span) {
 void MirLowering::lower_try(const hir::HirTry& try_stmt, Span span) {
   const BlockId catch_entry = new_block();
   const BlockId end_block = new_block();
+  // One slot per try: a nested handler's exception must not overwrite an outer one.
+  const MirLocalId catch_slot =
+      unwind_exceptions_
+          ? new_temp(types_.pointer_to(types_.byte_type()))
+          : MirLocalId{};
 
-  exception_targets_.push_back(catch_entry);
+  exception_targets_.push_back(ExceptionTarget{catch_entry, catch_slot});
   try_scope_depths_.push_back(block_scopes_.size());
   lower_stmt(hir_.stmt(try_stmt.body));
   try_scope_depths_.pop_back();
@@ -339,9 +352,27 @@ void MirLowering::lower_try(const hir::HirTry& try_stmt, Span span) {
   if (current_block_.valid()) set_terminator(mir::GotoTerminator{end_block});
 
   // An exception that no catch in this try matches continues unwinding to the enclosing try
-  // (or to the function's uncaught handler).
+  // (or to the function's uncaught handler). Each try has its own exception slot, so hand
+  // the value to the outer target before leaving this dispatch.
   const BlockId unmatched_target =
-      exception_targets_.empty() ? ensure_unwind() : exception_targets_.back();
+      exception_targets_.empty() ? ensure_unwind() : exception_targets_.back().block;
+  BlockId unmatched_entry = unmatched_target;
+  if (unwind_exceptions_) {
+    const BlockId saved = current_block_;
+    unmatched_entry = new_block();
+    current_block_ = unmatched_entry;
+    const MirLocalId outer_slot = exception_targets_.empty()
+                                      ? inflight_exception_
+                                      : exception_targets_.back().slot;
+    mir::AssignStmt pass;
+    pass.place = mir::Place{outer_slot, {}};
+    pass.rvalue = mir::Operand{function_->locals[catch_slot.value()].type,
+                               mir::Place{catch_slot, {}}};
+    block(current_block_).stmts.push_back(
+        mir::Stmt{span, std::move(pass)});
+    set_terminator(mir::GotoTerminator{unmatched_target});
+    current_block_ = saved;
+  }
 
   std::vector<BlockId> tests;
   std::vector<BlockId> handlers;
@@ -353,7 +384,7 @@ void MirLowering::lower_try(const hir::HirTry& try_stmt, Span span) {
   }
 
   current_block_ = catch_entry;
-  set_terminator(mir::GotoTerminator{tests.empty() ? unmatched_target : tests[0]});
+  set_terminator(mir::GotoTerminator{tests.empty() ? unmatched_entry : tests[0]});
 
   for (std::size_t i = 0; i < try_stmt.catches.size(); ++i) {
     const hir::HirCatch& clause = try_stmt.catches[i];
@@ -364,12 +395,12 @@ void MirLowering::lower_try(const hir::HirTry& try_stmt, Span span) {
     match.type = clause.type;
     if (unwind_exceptions_) {
       match.from_unwind = true;
-      match.exception = inflight_exception_;
+      match.exception = catch_slot;
     }
     emit(mir::Stmt{span, std::move(match)});
     set_terminator(mir::BranchTerminator{
         mir::Operand{types_.bool_type(), mir::Place{flag, {}}}, handlers[i],
-        i + 1 < tests.size() ? tests[i + 1] : unmatched_target});
+        i + 1 < tests.size() ? tests[i + 1] : unmatched_entry});
 
     current_block_ = handlers[i];
     if (!unwind_exceptions_) {
@@ -382,7 +413,7 @@ void MirLowering::lower_try(const hir::HirTry& try_stmt, Span span) {
     bind.dynamic_binding = clause.dynamic_binding;
     if (unwind_exceptions_) {
       bind.from_unwind = true;
-      bind.exception = inflight_exception_;
+      bind.exception = catch_slot;
       // The raw capture keeps the runtime exception object for `throw;`.
       if (clause.value_binding.valid()) {
         bind.value_destination = MirLocalId{clause.value_binding.value()};
@@ -396,12 +427,24 @@ void MirLowering::lower_try(const hir::HirTry& try_stmt, Span span) {
       }
     }
     emit(mir::Stmt{span, std::move(bind)});
+    const bool block_body =
+        std::holds_alternative<hir::HirBlock>(hir_.stmt(clause.body).data);
+    // The handler body block owns one scope; every exit out of it emits `end_catch`.
+    const std::size_t catch_depth =
+        block_scopes_.size() + (block_body ? 1 : 0);
+    if (unwind_exceptions_) {
+      catch_scopes_.push_back(CatchScope{
+          catch_depth, catch_slot,
+          clause.binding.valid() ? MirLocalId{clause.binding.value()} : MirLocalId{}});
+    }
     lower_stmt(hir_.stmt(clause.body));
-    if (current_block_.valid()) {
-      if (unwind_exceptions_) {
-        block(current_block_).stmts.push_back(
-            mir::Stmt{span, mir::EndCatchStmt{inflight_exception_}});
+    if (unwind_exceptions_) {
+      if (!block_body && current_block_.valid()) {
+        emit_catch_end(catch_depth, span);
       }
+      forget_catch_end(catch_depth, catch_slot);
+    }
+    if (current_block_.valid()) {
       // The handler owns the caught reference; release it on normal completion so the
       // object is not kept alive until function teardown.
       if (clause.binding.valid()) {

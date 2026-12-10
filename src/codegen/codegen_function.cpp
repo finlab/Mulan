@@ -53,6 +53,28 @@
 namespace muc {
 namespace codegen_detail {
 
+namespace {
+
+// The unwind successor of a statement that can raise (null when it has none).
+const mir::UnwindEdge* statement_unwind_edge(const mir::Stmt& statement) {
+  return std::visit(
+      [](const auto& data) -> const mir::UnwindEdge* {
+        using T = std::decay_t<decltype(data)>;
+        if constexpr (std::is_same_v<T, mir::CallStmt> ||
+                      std::is_same_v<T, mir::DynamicCallStmt> ||
+                      std::is_same_v<T, mir::IndirectCallStmt> ||
+                      std::is_same_v<T, mir::ThrowStmt> ||
+                      std::is_same_v<T, mir::RaiseExceptionStmt>) {
+          return &data.unwind;
+        } else {
+          return nullptr;
+        }
+      },
+      statement.data);
+}
+
+}  // namespace
+
   void Generator::build_function_declaration(const mir::MirFunction& function) {
     const bool c_abi = function.is_extern || function.is_export;
     const CAggregate return_coercion =
@@ -133,6 +155,9 @@ namespace codegen_detail {
 
     llvm::IRBuilder<> builder(context_);
     builder.SetInsertPoint(blocks.at(function.entry.value()));
+    if (unit_.unwind_exceptions && personality_ != nullptr) {
+      llvm_function->setPersonalityFn(personality_);
+    }
 
     std::vector<llvm::AllocaInst*> slots(function.locals.size(), nullptr);
     for (std::size_t i = 0; i < function.locals.size(); ++i) {
@@ -188,7 +213,22 @@ namespace codegen_detail {
     for (std::size_t b = 0; b < function.blocks.size(); ++b) {
       builder.SetInsertPoint(blocks.at(b));
       const mir::BasicBlock& block = function.blocks[b];
-      for (const mir::Stmt& statement : block.stmts) lower_stmt(builder, statement);
+      for (const mir::Stmt& statement : block.stmts) {
+        if (const mir::UnwindEdge* edge = statement_unwind_edge(statement);
+            edge != nullptr && edge->present) {
+          // The statement is lowered as an invoke: its normal path continues in a fresh
+          // block, its exceptional path resumes at the landing pad.
+          invoke_normal_ = llvm::BasicBlock::Create(context_, "invoke.cont",
+                                                    current_llvm_function_);
+          invoke_unwind_ = blocks.at(edge->target.value());
+        }
+        lower_stmt(builder, statement);
+        if (invoke_normal_ != nullptr) {
+          builder.SetInsertPoint(invoke_normal_);
+          invoke_normal_ = nullptr;
+          invoke_unwind_ = nullptr;
+        }
+      }
       lower_terminator(builder, *block.terminator);
     }
     current_function_ = nullptr;

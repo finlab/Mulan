@@ -313,7 +313,7 @@ namespace codegen_detail {
   }
 
 
-  void Generator::add_c_abi_call_attrs(llvm::CallInst* call, TypeId return_type,
+  void Generator::add_c_abi_call_attrs(llvm::CallBase* call, TypeId return_type,
                             const std::vector<TypeId>& arg_types,
                             unsigned first_index) {
     unsigned index = first_index;

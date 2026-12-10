@@ -70,6 +70,7 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
   current_block_ = BlockId{};
   function_unwind_ = BlockId{};
   inflight_exception_ = MirLocalId{};
+  catch_scopes_.clear();
   exception_targets_.clear();
   ctor_cleanup_ = BlockId{};
   field_flags_.clear();
@@ -249,12 +250,64 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
         set_terminator(mir::UnreachableTerminator{});
       }
     }
+    const auto is_lifecycle_hook = [&](const auto& hooks) {
+      for (const auto& [type, id] : hooks) {
+        if (id == lowered.id) return true;
+      }
+      return false;
+    };
+    const bool lifecycle_hook =
+        is_lifecycle_hook(hir_.copy_constructors) ||
+        is_lifecycle_hook(hir_.move_constructors) ||
+        is_lifecycle_hook(hir_.copy_assignments) ||
+        is_lifecycle_hook(hir_.move_assignments);
     if (function_unwind_.valid()) {
       current_block_ = function_unwind_;
       if (unwind_exceptions_) {
-        // No cleanup in this frame matched: continue unwinding in the caller.
-        block(current_block_).stmts.push_back(
-            mir::Stmt{lowered.span, mir::ResumeStmt{inflight_exception_}});
+        // Landing pads drop the block scopes they cross. Owned parameters and top-level
+        // locals are not in a block scope, and no Return terminator exists on this path,
+        // so the resume pad releases them here (mirroring insert_class_rc's return and
+        // the return-path destructor walk).
+        for (std::size_t i = lowered.locals.size(); i-- > 0;) {
+          const mir::MirLocal& local = lowered.locals[i];
+          if (local.is_transferred || local.block_scoped) continue;
+          if (local.is_param) {
+            const TypeId type = local.type;
+            const bool owned_handle =
+                types_.is_class(type) || types_.is_interface_value(type) ||
+                types_.is_dynamic_array(type) || types_.is_delegate(type) ||
+                types_.is_weak(type);
+            const bool owned_aggregate =
+                (types_.is_struct(type) || types_.is_union(type) ||
+                 types_.is_variant(type)) &&
+                managed_value(type) && !contains_user_destructor(type);
+            if (local.is_receiver || local.is_ref ||
+                (!owned_handle && !owned_aggregate)) {
+              continue;
+            }
+          } else if (i >= top_level_locals_.size() || !top_level_locals_[i]) {
+            continue;
+          }
+          mir::Place place{MirLocalId{static_cast<std::uint32_t>(i)}, {}};
+          if (managed_value(local.type)) {
+            block(current_block_).stmts.push_back(mir::Stmt{
+                lowered.span, mir::ReleaseStmt{mir::Operand{local.type, place}}});
+          } else if (dtor_value(local.type) &&
+                     !(local.is_param && lifecycle_hook)) {
+            emit_raw_drop(place, local.type, lowered.span);
+          }
+        }
+        // A noexcept function and a C ABI boundary must not let an exception escape:
+        // terminate after the frame's own cleanups ran.
+        const bool boundary = lowered.is_noexcept || function.is_export;
+        if (boundary) {
+          block(current_block_).stmts.push_back(
+              mir::Stmt{lowered.span, mir::TerminateStmt{}});
+        } else {
+          // No handler in this frame matched: continue unwinding in the caller.
+          block(current_block_).stmts.push_back(
+              mir::Stmt{lowered.span, mir::ResumeStmt{inflight_exception_}});
+        }
         set_terminator(mir::UnreachableTerminator{});
       } else {
         // Only the entry point reports an uncaught exception; other functions return a default
@@ -280,17 +333,6 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
     }
 
     // Run struct destructors in reverse declaration order before each return.
-    const auto is_lifecycle_hook = [&](const auto& hooks) {
-      for (const auto& [type, id] : hooks) {
-        if (id == lowered.id) return true;
-      }
-      return false;
-    };
-    const bool lifecycle_hook =
-        is_lifecycle_hook(hir_.copy_constructors) ||
-        is_lifecycle_hook(hir_.move_constructors) ||
-        is_lifecycle_hook(hir_.copy_assignments) ||
-        is_lifecycle_hook(hir_.move_assignments);
     const std::size_t local_count = lowered.locals.size();
     for (mir::BasicBlock& bb : lowered.blocks) {
       if (!bb.terminator) continue;

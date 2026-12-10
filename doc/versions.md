@@ -6472,3 +6472,54 @@ Table-driven unwind MIR (`--eh=unwind`, MIR-only until codegen lands).
   changes. The MIR additions only affect `--dump-mir`/`--verify-mir` with
   `--eh=unwind`.
 
+#### build 793 — 2026-12-11
+
+Table-driven exception codegen: `--eh=unwind` now builds and runs.
+
+- Codegen emits `invoke` for statements with an unwind successor and a fresh
+  continuation block for the normal path; landing pads emit `landingpad` with a
+  catch-all clause for dispatch pads (non-zero LSDA action) or `cleanup` for
+  resume/terminate pads. Functions in unwind units carry the runtime personality
+  and the MinGW target requests the SEH exception model.
+- Runtime entry points are declared per module (`muc_rt_throw`/`rethrow`/
+  `resume`/`uncaught`/`begin_catch`/`end_catch`/`exception_matches`/
+  `exception_type`). Type descriptors are emitted once per class/interface with
+  the transitive conformance closure and a module-local type tag (used to build
+  a dynamic interface value when a catch binds an interface). The runtime ABI
+  version is 2 (descriptor gained `tag`).
+- `throw`/`throw;` lower to invokes of the runtime; `catch` tests and binds
+  through the runtime (class catch is pointer equality, interface catch walks
+  the closure, interface bind rebuilds the itable). Safety raises allocate a
+  zeroed object of the built-in error class and throw it, so `catch (Error)`
+  receives a real handle.
+- Each `try` owns an exception slot, so nested handlers and an unmatched inner
+  catch cannot clobber the outer exception. Every handler exit (normal, return,
+  break, throw, rethrow) ends the catch and releases the binding. The function
+  resume pad releases owned parameters and top-level locals, then resumes; a
+  `noexcept`/`export` boundary terminates after cleanups, and a throw escaping a
+  destructor that runs during cleanup terminates through its terminate pad.
+  Boundary termination reports `uncaught exception`, matching the pending mode.
+- Fixed while wiring this up: codegen errors during statement lowering were
+  silently ignored (`build()` now fails), a `const` aggregate `as` cast reached
+  codegen as an unsupported conversion, and the regression runner could hang
+  forever when a timed-out built program kept the inherited stdio pipe open
+  (timeout now kills the process tree; `run.py --eh` runs the corpus in either
+  mode).
+- Verified: `python tests/regression/run.py --eh unwind` passes 788/788; the
+  default CTest suite passes 326/326. All exception fixtures run in both modes.
+
+## Performance / size evidence
+
+- Linked size (L1, paired builds, MinGW x86_64, `--release`): minimal program
+  130670 B pending vs 141080 B unwind (+10410 B: runtime objects, descriptors,
+  unwind tables). `--eh=unwind` is opt-in; the default builds the same objects
+  as before.
+- Non-throwing per-call cost: unwind mode replaces `call` with `invoke`, which
+  has no executed instruction on the normal path; the cost is unwind-table
+  entries and code size (see the linked-size row). A 20M-call loop benchmark was
+  folded away at O2, so it provides no timing signal; the release-size delta for
+  the call loop is 124924 B vs 136047 B (+11123 B).
+- Locally verified on Windows x86_64 only; Linux/macOS CI remains to confirm the
+  Itanium path.
+
+

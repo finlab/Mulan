@@ -24,6 +24,7 @@
 
 #include <llvm/IR/DIBuilder.h>
 #include <llvm/IR/IRBuilder.h>
+#include <llvm/IR/InstrTypes.h>
 #include <llvm/IR/Module.h>
 #include <llvm/Target/TargetMachine.h>
 
@@ -128,6 +129,15 @@ class Generator {
                           TypeId to);
   void lower_stmt(llvm::IRBuilder<>& builder, const mir::Stmt& statement);
   void lower_terminator(llvm::IRBuilder<>& builder, const mir::Terminator& terminator);
+  // Table-driven exception support: runtime entry points, the personality declaration, type
+  // descriptors, and the landing-pad clause typeinfo.
+  void create_eh_runtime();
+  // The runtime descriptor constant for a class or interface type (one global per TypeId).
+  llvm::Constant* type_descriptor(TypeId id);
+  // Allocates a zeroed class object with its refcount set; used for safety-error payloads.
+  llvm::Value* emit_exception_object(llvm::IRBuilder<>& builder, TypeId class_type);
+  // True when `concrete` conforms (transitively) to `interface_type` in this unit.
+  [[nodiscard]] bool conforms_to(TypeId concrete, TypeId interface_type) const;
   // Win64 C ABI coercion for by-value aggregates (S17.1.R03/S17.2.R01): clang performs this
   // in its frontend because LLVM's backend lowers raw aggregate IR element-wise (an 8-byte
   // struct would go into two i32 registers instead of one). Sizes up to 8 bytes pass as an
@@ -166,7 +176,7 @@ class Generator {
   // ABI-lowering attributes must be present on the call as well as the declaration:
   // sret selects the hidden-return register (x8 on AAPCS64), and byval copies a
   // memory-class aggregate onto the callee's stack slot.
-  void add_c_abi_call_attrs(llvm::CallInst* call, TypeId return_type,
+  void add_c_abi_call_attrs(llvm::CallBase* call, TypeId return_type,
                             const std::vector<TypeId>& arg_types,
                             unsigned first_index);
   llvm::AllocaInst* entry_alloca(llvm::IRBuilder<>& builder, llvm::Type* ty);
@@ -249,6 +259,23 @@ class Generator {
   const std::vector<llvm::AllocaInst*>* current_slots_ = nullptr;
   llvm::Value* current_sret_ = nullptr;
   const std::vector<llvm::BasicBlock*>* current_blocks_ = nullptr;
+  // Exception codegen state. The invoke destinations are set by the block loop when the
+  // statement being lowered carries an unwind edge.
+  llvm::BasicBlock* invoke_normal_ = nullptr;
+  llvm::BasicBlock* invoke_unwind_ = nullptr;
+  llvm::Function* personality_ = nullptr;
+  llvm::GlobalVariable* catch_all_typeinfo_ = nullptr;
+  llvm::Function* eh_throw_ = nullptr;
+  llvm::Function* eh_rethrow_ = nullptr;
+  llvm::Function* eh_resume_ = nullptr;
+  llvm::Function* eh_terminate_ = nullptr;
+  llvm::Function* eh_uncaught_ = nullptr;
+  llvm::Function* eh_begin_catch_ = nullptr;
+  llvm::Function* eh_end_catch_ = nullptr;
+  llvm::Function* eh_matches_ = nullptr;
+  llvm::Function* eh_exception_type_ = nullptr;
+  llvm::StructType* eh_descriptor_type_ = nullptr;
+  std::unordered_map<std::uint32_t, llvm::Constant*> type_descriptors_;
 };
 
 }  // namespace codegen_detail

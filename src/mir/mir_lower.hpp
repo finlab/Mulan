@@ -10,6 +10,7 @@
 
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include "base/string_interner.hpp"
@@ -121,6 +122,11 @@ class MirLowering {
   std::vector<std::size_t> loop_scope_depths_;
   std::vector<std::size_t> try_scope_depths_;
   bool emitting_drop_ = false;
+  // Emits `end_catch` for the handlers that own `depth` and leaves the entries in place:
+  // every exit path out of the scope needs its own end-catch. `forget_catch_end` drops the
+  // entries once the lexical scope is finished.
+  void emit_catch_end(std::size_t depth, Span span);
+  void forget_catch_end(std::size_t depth, MirLocalId exception);
   void emit_scope_drops(std::size_t stop_depth, Span span, bool include_top_level = false);
   [[nodiscard]] mir::Operand lower_expr(HirExprId id);
   // Large expression categories are lowered out of line; `lower_expr` dispatches to them.
@@ -176,7 +182,23 @@ class MirLowering {
   // Unwind mode: set while the landing-pad cleanup statements are emitted, so a call there
   // gets a terminate pad instead of a nested dispatch edge.
   bool emitting_unwind_cleanup_ = false;
-  std::vector<BlockId> exception_targets_;
+  // Unwind mode: active catch handlers keyed by the scope depth that owns the binding.
+  // Leaving that scope (return, break, throw, normal fall-through) ends the catch and
+  // releases the binding, so the runtime reference is released on every exit path. The
+  // binding clear makes a second release on a path that also drops it a no-op.
+  struct CatchScope {
+    std::size_t depth = 0;
+    MirLocalId exception;
+    MirLocalId binding;
+  };
+  std::vector<CatchScope> catch_scopes_;
+  // Each try owns an exception slot so nested handlers keep their in-flight exception
+  // apart; pads targeting the function resume pad use `inflight_exception_`.
+  struct ExceptionTarget {
+    BlockId block;
+    MirLocalId slot;
+  };
+  std::vector<ExceptionTarget> exception_targets_;
   std::vector<LoopTargets> loop_stack_;
 };
 

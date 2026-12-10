@@ -146,6 +146,7 @@ add_library(muc_core STATIC
   src/codegen/codegen_generator.cpp
   src/codegen/codegen_function.cpp
   src/codegen/codegen_runtime.cpp
+  src/codegen/codegen_eh.cpp
   src/codegen/codegen_expr.cpp
   src/codegen/codegen_stmt.cpp
   src/codegen/codegen_aggregate.cpp

@@ -125,6 +125,7 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
             lower_stmt(hir_.stmt(child));
           }
           emit_scope_drops(block_scopes_.size() - 1, statement.span);
+          forget_catch_end(block_scopes_.size(), /*exception=*/MirLocalId{});
           block_scopes_.pop_back();
         } else if constexpr (std::is_same_v<T, hir::HirTagCheck>) {
           TypeId variant_type = types_.error_type();
@@ -196,6 +197,7 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
             lower_stmt(hir_.stmt(child));
           }
           emit_scope_drops(block_scopes_.size() - 1, statement.span);
+          forget_catch_end(block_scopes_.size(), /*exception=*/MirLocalId{});
           block_scopes_.pop_back();
           for (std::uint32_t local : grouped) group_pending_locals_.erase(local);
         } else if constexpr (std::is_same_v<T, hir::HirReturn>) {
@@ -722,7 +724,7 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
               emit_temp_releases_from(statement_temp_marks_.back(), statement.span);
             }
             const BlockId target =
-                exception_targets_.empty() ? ensure_unwind() : exception_targets_.back();
+                exception_targets_.empty() ? ensure_unwind() : exception_targets_.back().block;
             set_terminator(mir::GotoTerminator{target});
             current_block_ = BlockId{};
           }

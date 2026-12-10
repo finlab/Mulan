@@ -8,6 +8,7 @@
 
 #include "mir/mir_lower.hpp"
 
+#include <algorithm>
 #include <cassert>
 #include <functional>
 #include <stdexcept>
@@ -339,6 +340,43 @@ void MirLowering::emit_scope_drops(std::size_t stop_depth, Span span,
         }
       }
     }
+    // A catch handler whose binding lives in this scope releases the runtime exception here.
+    emit_catch_end(depth, span);
   }
+}
+
+void MirLowering::emit_catch_end(std::size_t depth, Span span) {
+  if (!current_block_.valid()) return;
+  for (const CatchScope& scope : catch_scopes_) {
+    if (scope.depth != depth) continue;
+    block(current_block_).stmts.push_back(
+        mir::Stmt{span, mir::EndCatchStmt{scope.exception}});
+    if (!scope.binding.valid()) continue;
+    const TypeId binding_type = function_->locals[scope.binding.value()].type;
+    if (!managed_value(binding_type)) continue;
+    mir::Place place{scope.binding, {}};
+    block(current_block_).stmts.push_back(
+        mir::Stmt{span, mir::ReleaseStmt{mir::Operand{binding_type, place}}});
+    if (types_.is_variant(binding_type) || types_.kind(binding_type) == TypeKind::Array) {
+      mir::AssignStmt zero;
+      zero.place = place;
+      zero.rvalue = mir::ZeroRvalue{binding_type};
+      zero.moves = true;
+      block(current_block_).stmts.push_back(mir::Stmt{span, std::move(zero)});
+    } else {
+      block(current_block_).stmts.push_back(
+          mir::Stmt{span, mir::ClearStmt{place, binding_type}});
+    }
+  }
+}
+
+void MirLowering::forget_catch_end(std::size_t depth, MirLocalId exception) {
+  catch_scopes_.erase(
+      std::remove_if(catch_scopes_.begin(), catch_scopes_.end(),
+                     [&](const CatchScope& entry) {
+                       return entry.depth == depth &&
+                              (!exception.valid() || entry.exception == exception);
+                     }),
+      catch_scopes_.end());
 }
 }  // namespace muc

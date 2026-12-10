@@ -19,7 +19,7 @@ extern "C" {
 
 // Bumped when the descriptor/exception ABI changes; the compiler embeds the runtime source
 // together with this version so a stale cached runtime object is never linked.
-#define MUC_RUNTIME_VERSION 1u
+#define MUC_RUNTIME_VERSION 2u
 #define MUC_TYPE_DESCRIPTOR_MAGIC 0x4d554c414e544431ull  // "MULANTD1"
 #define MUC_EXCEPTION_CLASS 0x4d554c414e000001ull        // "MULAN\1"
 
@@ -34,12 +34,15 @@ enum {
 
 // One descriptor per class/interface name. `interfaces` is the transitive conformance
 // closure, so an interface catch is a pointer walk; a class catch is pointer equality.
+// `tag` is the compiler's module-local type tag, used to build a dynamic interface value
+// when an interface catch binds its exception (cross-module descriptors are a later phase).
 typedef struct muc_type_descriptor {
   uint64_t magic;
   const char* name;
   uint32_t flags;
   uint32_t interface_count;
   const struct muc_type_descriptor* const* interfaces;
+  uint64_t tag;
 } muc_type_descriptor;
 
 typedef struct muc_lsda_action {
@@ -51,10 +54,17 @@ typedef struct muc_lsda_action {
 // The runtime releases it from muc_rt_end_catch or the unwinder cleanup.
 void muc_rt_throw(const muc_type_descriptor* type, void* payload);
 MUC_NORETURN void muc_rt_rethrow(void* exception);
+// Continue unwinding in the caller after this frame's cleanups ran.
+MUC_NORETURN void muc_rt_resume(void* exception);
+// The descriptor of the thrown object (null when `exception` is not a Mulan exception).
+const muc_type_descriptor* muc_rt_exception_type(void* exception);
 void* muc_rt_begin_catch(void* exception);
 void muc_rt_end_catch(void* exception);
 int muc_rt_exception_matches(void* exception, const muc_type_descriptor* type);
 MUC_NORETURN void muc_rt_terminate(void);
+// An exception reached a boundary that must not propagate (noexcept/export/destructor):
+// report it like an uncaught exception, then abort.
+MUC_NORETURN void muc_rt_uncaught(void);
 uint32_t muc_rt_version(void);
 
 // Internal helpers shared with the personality and unit tests.

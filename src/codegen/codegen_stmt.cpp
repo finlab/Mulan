@@ -252,8 +252,14 @@ namespace codegen_detail {
             builder.CreateStore(upgraded, slot(data.destination));
           } else if constexpr (std::is_same_v<T, mir::RaiseExceptionStmt>) {
             if (data.unwind.present) {
-              fail("unwind exception codegen is not implemented");
-              builder.CreateUnreachable();
+              if (invoke_unwind_ == nullptr) {
+                fail("raise has an unwind edge but no invoke destination");
+                builder.CreateUnreachable();
+                return;
+              }
+              llvm::Value* payload = emit_exception_object(builder, data.tag);
+              builder.CreateInvoke(eh_throw_, invoke_normal_, invoke_unwind_,
+                                   {type_descriptor(data.tag), payload});
               return;
             }
             builder.CreateStore(
@@ -397,11 +403,6 @@ namespace codegen_detail {
               builder.CreateStore(data_value, slot(data.destination));
             }
           } else if constexpr (std::is_same_v<T, mir::DynamicCallStmt>) {
-            if (data.unwind.present) {
-              fail("unwind exception codegen is not implemented");
-              builder.CreateUnreachable();
-              return;
-            }
             const TypeId dynamic_type =
                 current_function_->locals[data.receiver.value()].type;
             llvm::Value* address = slot(data.receiver);
@@ -428,8 +429,17 @@ namespace codegen_detail {
                 data.has_destination
                     ? type(current_function_->locals[data.destination.value()].type)
                     : llvm::Type::getVoidTy(context_);
-            llvm::Value* result = builder.CreateCall(
-                llvm::FunctionType::get(return_type, params, false), entry, args);
+            llvm::FunctionType* signature_type =
+                llvm::FunctionType::get(return_type, params, false);
+            llvm::CallBase* result;
+            if (invoke_unwind_ != nullptr) {
+              result = builder.CreateInvoke(signature_type, entry, invoke_normal_,
+                                            invoke_unwind_, args);
+              // The invoke ended the current block; its result is used on the normal path.
+              builder.SetInsertPoint(invoke_normal_);
+            } else {
+              result = builder.CreateCall(signature_type, entry, args);
+            }
             if (data.has_destination) builder.CreateStore(result, slot(data.destination));
           } else if constexpr (std::is_same_v<T, mir::ExceptionPendingStmt>) {
             llvm::Value* pending =
@@ -485,8 +495,34 @@ namespace codegen_detail {
             builder.SetInsertPoint(done);
           } else if constexpr (std::is_same_v<T, mir::ThrowStmt>) {
             if (data.unwind.present) {
-              fail("unwind exception codegen is not implemented");
-              builder.CreateUnreachable();
+              llvm::Type* ptr = llvm::PointerType::getUnqual(context_);
+              if (invoke_unwind_ == nullptr) {
+                fail("throw has an unwind edge but no invoke destination");
+                builder.CreateUnreachable();
+                return;
+              }
+              if (!data.rethrow) {
+                const TypeId thrown_type = types_.unqualified(data.value.type);
+                if (!types_.is_class(thrown_type)) {
+                  fail("throwing a dynamic interface value is not implemented");
+                  builder.CreateUnreachable();
+                  return;
+                }
+                llvm::Value* payload = operand(builder, data.value);
+                // The runtime takes one reference for the exception object.
+                builder.CreateCall(retain_hook_, {payload});
+                builder.CreateInvoke(eh_throw_, invoke_normal_, invoke_unwind_,
+                                     {type_descriptor(thrown_type), payload});
+              } else {
+                if (!data.raw_value.valid()) {
+                  fail("rethrow without a captured exception object");
+                  builder.CreateUnreachable();
+                  return;
+                }
+                llvm::Value* exception = builder.CreateLoad(ptr, slot(data.raw_value));
+                builder.CreateInvoke(eh_rethrow_, invoke_normal_, invoke_unwind_,
+                                     {exception});
+              }
               return;
             }
             llvm::Type* i64 = llvm::Type::getInt64Ty(context_);
@@ -519,6 +555,18 @@ namespace codegen_detail {
                 llvm::ConstantInt::get(llvm::Type::getInt8Ty(context_), 1),
                 exc_pending_);
           } else if constexpr (std::is_same_v<T, mir::CatchMatchStmt>) {
+            if (data.from_unwind) {
+              llvm::Type* ptr = llvm::PointerType::getUnqual(context_);
+              llvm::Value* exception = builder.CreateLoad(ptr, slot(data.exception));
+              llvm::Value* match = builder.CreateCall(
+                  eh_matches_, {exception, type_descriptor(data.type)});
+              builder.CreateStore(
+                  builder.CreateICmpNE(
+                      match, llvm::ConstantInt::get(
+                                 llvm::Type::getInt32Ty(context_), 0)),
+                  slot(data.destination));
+              return;
+            }
             llvm::Value* tag = builder.CreateLoad(llvm::Type::getInt64Ty(context_),
                                                    exc_tag_);
             llvm::Value* match = nullptr;
@@ -544,6 +592,41 @@ namespace codegen_detail {
                                                    llvm::Type::getInt8Ty(context_)),
                                 slot(data.destination));
           } else if constexpr (std::is_same_v<T, mir::CatchBindStmt>) {
+            if (data.from_unwind) {
+              llvm::Type* ptr = llvm::PointerType::getUnqual(context_);
+              llvm::Value* exception = builder.CreateLoad(ptr, slot(data.exception));
+              llvm::Value* payload = builder.CreateCall(eh_begin_catch_, {exception});
+              if (data.dynamic_binding) {
+                // The value is {data, itable, tag}: recover the concrete tag from the
+                // runtime descriptor, then look up the interface table for it.
+                llvm::Value* descriptor =
+                    builder.CreateCall(eh_exception_type_, {exception});
+                llvm::Value* tag = builder.CreateLoad(
+                    llvm::Type::getInt64Ty(context_),
+                    builder.CreateStructGEP(eh_descriptor_type_, descriptor, 5));
+                llvm::Value* table =
+                    builder.CreateCall(iface_table(data.type), {tag});
+                const TypeId dynamic_type =
+                    current_function_->locals[data.destination.value()].type;
+                llvm::Value* address = slot(data.destination);
+                builder.CreateStore(
+                    payload,
+                    builder.CreateStructGEP(type(dynamic_type), address, 0));
+                builder.CreateStore(
+                    table,
+                    builder.CreateStructGEP(type(dynamic_type), address, 1));
+                builder.CreateStore(
+                    tag,
+                    builder.CreateStructGEP(type(dynamic_type), address, 2));
+              } else {
+                builder.CreateStore(payload, slot(data.destination));
+              }
+              if (data.value_destination.valid()) {
+                // `throw;` rethrows this exact runtime exception object.
+                builder.CreateStore(exception, slot(data.value_destination));
+              }
+              return;
+            }
             llvm::Value* value = builder.CreateLoad(
                 llvm::PointerType::getUnqual(context_), exc_value_);
             if (data.dynamic_binding) {
@@ -701,11 +784,6 @@ namespace codegen_detail {
                                     llvm::cast<llvm::PointerType>(ptr)),
                                 builder.CreateStructGEP(type(delegate), slot_value, 1));
           } else if constexpr (std::is_same_v<T, mir::IndirectCallStmt>) {
-            if (data.unwind.present) {
-              fail("unwind exception codegen is not implemented");
-              builder.CreateUnreachable();
-              return;
-            }
             llvm::Value* callee = operand(builder, data.callee);
             const TypeInfo& signature = types_.info(data.callee.type);
             const bool is_delegate = types_.is_delegate(data.callee.type);
@@ -762,8 +840,16 @@ namespace codegen_detail {
                     : (return_coercion == CAggregate::ByRef
                            ? llvm::Type::getVoidTy(context_)
                            : type(signature.element));
-            llvm::CallInst* result = builder.CreateCall(
-                llvm::FunctionType::get(return_type, params, false), callee, args);
+            llvm::FunctionType* callee_type =
+                llvm::FunctionType::get(return_type, params, false);
+            llvm::CallBase* result;
+            if (invoke_unwind_ != nullptr) {
+              result = builder.CreateInvoke(callee_type, callee, invoke_normal_,
+                                            invoke_unwind_, args);
+              builder.SetInsertPoint(invoke_normal_);
+            } else {
+              result = builder.CreateCall(callee_type, callee, args);
+            }
             if (c_abi) {
               add_c_abi_call_attrs(result, signature.element, arg_types,
                                    is_delegate ? 1u : 0u);
@@ -790,13 +876,29 @@ namespace codegen_detail {
             emit_retain_at(builder, data.value.type, operand_address(builder, data.value));
           } else if constexpr (std::is_same_v<T, mir::ReleaseStmt>) {
             emit_release_at(builder, data.value.type, operand_address(builder, data.value));
-          } else if constexpr (std::is_same_v<T, mir::LandingPadStmt> ||
-                               std::is_same_v<T, mir::ResumeStmt> ||
-                               std::is_same_v<T, mir::EndCatchStmt> ||
-                               std::is_same_v<T, mir::TerminateStmt>) {
-            fail("unwind exception codegen is not implemented");
-            builder.CreateUnreachable();
-            return;
+          } else if constexpr (std::is_same_v<T, mir::LandingPadStmt>) {
+            llvm::Type* ptr = llvm::PointerType::getUnqual(context_);
+            llvm::StructType* pad_type =
+                llvm::StructType::get(context_, {ptr, llvm::Type::getInt32Ty(context_)});
+            llvm::LandingPadInst* pad = builder.CreateLandingPad(pad_type, 0);
+            if (data.dispatch) {
+              // The custom personality only needs a non-zero LSDA action.
+              pad->addClause(catch_all_typeinfo_);
+            } else {
+              pad->setCleanup(true);
+            }
+            builder.CreateStore(builder.CreateExtractValue(pad, 0),
+                                slot(data.destination));
+          } else if constexpr (std::is_same_v<T, mir::ResumeStmt>) {
+            llvm::Value* exception = builder.CreateLoad(
+                llvm::PointerType::getUnqual(context_), slot(data.exception));
+            builder.CreateCall(eh_resume_, {exception});
+          } else if constexpr (std::is_same_v<T, mir::EndCatchStmt>) {
+            llvm::Value* exception = builder.CreateLoad(
+                llvm::PointerType::getUnqual(context_), slot(data.exception));
+            builder.CreateCall(eh_end_catch_, {exception});
+          } else if constexpr (std::is_same_v<T, mir::TerminateStmt>) {
+            builder.CreateCall(eh_uncaught_);
           } else if constexpr (std::is_same_v<T, mir::AllocateStmt>) {
             const TypeId object_type =
                 current_function_->locals[data.destination.value()].type;
@@ -813,11 +915,6 @@ namespace codegen_detail {
             // A constructor that threw leaves no constructed object: only the storage goes.
             emit_free(builder, operand(builder, data.value));
           } else {
-            if (data.unwind.present) {
-              fail("unwind exception codegen is not implemented");
-              builder.CreateUnreachable();
-              return;
-            }
             const mir::MirFunction& callee = unit_.functions.at(data.callee.value());
             const bool c_abi = callee.is_extern || callee.is_export;
             const CAggregate return_coercion =
@@ -857,8 +954,14 @@ namespace codegen_detail {
               }
               args.push_back(value);
             }
-            llvm::CallInst* call =
-                builder.CreateCall(llvm_functions_.at(data.callee.value()), args);
+            llvm::CallBase* call;
+            if (invoke_unwind_ != nullptr) {
+              call = builder.CreateInvoke(llvm_functions_.at(data.callee.value()),
+                                          invoke_normal_, invoke_unwind_, args);
+              builder.SetInsertPoint(invoke_normal_);
+            } else {
+              call = builder.CreateCall(llvm_functions_.at(data.callee.value()), args);
+            }
             if (c_abi) {
               add_c_abi_call_attrs(call, callee.return_type, arg_types, 0);
             }

@@ -279,6 +279,9 @@ namespace codegen_detail {
     // signature the programmer promises to call through.
     if (types_.is_function_pointer(from) && types_.is_function_pointer(to)) return value;
     if (types_.is_null(from)) return value;  // the null constant is already a pointer
+    // Same LLVM representation: this covers const removal on aggregates and other casts
+    // that only change qualifiers.
+    if (type(from) == type(to)) return value;
     if (types_.is_weak(to) && types_.is_class(from)) return value;  // same pointer
     if (types_.is_weak(from) && types_.is_class(to)) return value;
     const TypeInfo& source = types_.info(from);

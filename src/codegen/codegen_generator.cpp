@@ -160,6 +160,10 @@ namespace codegen_detail {
       return fail("no LLVM target for '" + target_.triple + "': " + lookup_error);
     }
     llvm::TargetOptions options;
+    // GNU-on-Windows uses SEH unwind tables; the runtime's shim personality consumes them.
+    if (unit_.unwind_exceptions && target_.os == Os::Windows) {
+      options.ExceptionModel = llvm::ExceptionHandling::WinEH;
+    }
     // Linux host compilers commonly link executables as PIE by default.
     std::optional<llvm::Reloc::Model> relocation;
     if (target_.os == Os::Linux) relocation = llvm::Reloc::PIC_;
@@ -182,6 +186,7 @@ namespace codegen_detail {
     module_->setTargetTriple(triple);
     module_->setDataLayout(llvm_layout_);
     create_runtime();
+    create_eh_runtime();
     for (const mir::MirDefinedGlobal& global : unit_.defined_globals) {
       extern_global(global.name, global.type);
     }
@@ -198,6 +203,9 @@ namespace codegen_detail {
       optimize_module();
       if (!verify_module()) return false;
     }
+    // Statement lowering records unsupported constructs without aborting the walk; surface
+    // them before the module is accepted.
+    if (!error_.empty()) return false;
     return true;
   }
 
