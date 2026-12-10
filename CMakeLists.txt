@@ -293,10 +293,12 @@ if(MUC_BUILD_TESTS)
       COMMAND Python3::Interpreter
               "${CMAKE_CURRENT_SOURCE_DIR}/tests/regression/run.py"
               --muc "$<TARGET_FILE:muc>")
-    add_test(NAME regression_unwind
+    # The default is table-driven unwinding; keep the transitional pending lowering covered
+    # until it is removed.
+    add_test(NAME regression_pending
       COMMAND Python3::Interpreter
               "${CMAKE_CURRENT_SOURCE_DIR}/tests/regression/run.py"
-              --muc "$<TARGET_FILE:muc>" --eh unwind)
+              --muc "$<TARGET_FILE:muc>" --eh pending)
   endif()
   add_test(NAME cli_version COMMAND muc --version)
   add_test(NAME cli_list_targets COMMAND muc --list-targets)

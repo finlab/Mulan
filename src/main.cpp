@@ -76,6 +76,7 @@ constexpr char kUsage[] =
     "  --dump-mir FILE        print the MIR of FILE\n"
     "  --verify-mir FILE      lower FILE to MIR and verify it\n"
     "  --dump-llvm FILE       print the LLVM IR of FILE\n"
+    "  --eh-runtime-objects  print the exception runtime object paths for external links\n"
     "  --list-tests FILE      list public test_* functions of FILE\n"
     "  --dump-config          print target/build constants and user defines\n"
     "  --define NAME[=VALUE]  set a user define (repeatable)\n"
@@ -205,6 +206,12 @@ struct FrontEnd {
 
   bool run(const char* path) {
     max_nesting = g_max_nesting;
+    // A target without an exception ABI falls back to rejecting exception constructs rather
+    // than emitting tables the platform cannot unwind.
+    if (build.exception_mode == muc::ExceptionMode::Unwind &&
+        !target.supports_exceptions()) {
+      build.exception_mode = muc::ExceptionMode::None;
+    }
     std::vector<std::filesystem::path> roots = g_include_roots;
     roots.emplace_back("libs");
 #ifdef MUC_SOURCE_LIBS
@@ -742,6 +749,24 @@ int run(int argc, char** argv) {
                 << "' (no exception ABI)\n";
       return kExitFailure;
     }
+  }
+  if (command == "--eh-runtime-objects") {
+    std::string cc;
+    for (std::size_t i = 2; i < args.size(); ++i) {
+      if (args[i] == "--cc" && i + 1 < args.size()) cc = args[++i];
+    }
+    if (cc.empty()) cc = host_linker();
+    const TargetInfo target = g_target.has_value() ? *g_target : muc::host_target();
+    std::vector<std::filesystem::path> objects;
+    std::string error;
+    if (!ensure_eh_runtime(target, cc, objects, error)) {
+      std::cerr << "muc: " << error << '\n';
+      return kExitFailure;
+    }
+    for (const std::filesystem::path& object : objects) {
+      std::cout << object.string() << '\n';
+    }
+    return kExitOk;
   }
   if (command == "--version") {
     std::cout << "muc " << muc::kVersion << " (build " << muc::kBuild << ")\n";

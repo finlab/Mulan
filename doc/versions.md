@@ -6556,3 +6556,27 @@ Spec-alignment for throw semantics (S14.1/S14.5).
 
 
 
+
+#### build 795 — 2026-12-11
+
+Table-driven exceptions become the default lowering.
+
+- `BuildConfig::exception_mode` defaults to `Unwind`; `--eh=pending` remains
+  available for comparison and will be removed once it has no users. A target
+  without an exception ABI falls back to `none`, so `throw`/`try` are rejected
+  with `E_EH_DISABLED` rather than emitting tables the platform cannot unwind.
+- New driver command `muc --eh-runtime-objects --cc CC` prints the cached
+  runtime object paths, so a Mulan object linked into an external C program can
+  pull in `muc_rt_*` and the personality. The C ABI test harness uses it.
+- CTest now runs the corpus twice: the default (unwind) as `regression` and the
+  transitional lowering as `regression_pending`.
+- Verified: Windows CTest 329/329 (both corpora plus the C ABI probes); Linux
+  x86_64 (WSL, LLVM 21) 792/792 with the default unwind lowering and 792/792
+  with `--eh=pending`; release-mode exception semantics subset passes.
+
+## Performance / size evidence
+
+- The default binary now includes the exception runtime: linked size for the
+  minimal program grows from 130670 B to 141080 B (+10410 B) on MinGW x86_64.
+  The normal path of a potentially-throwing call is still a plain branchless
+  call instruction (invoke); the cost is unwind-table metadata.

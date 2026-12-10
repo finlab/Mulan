@@ -14,9 +14,9 @@ namespace muc {
 
 enum class BuildMode { Debug, Release };
 enum class OptLevel { O0, O1, O2, O3 };
-// How `throw`/`try` lower: `pending` is the hand-written flag protocol, `unwind` is the
-// table-driven platform C++ ABI, and `none` rejects exception constructs on targets
-// without an unwinder.
+// How `throw`/`try` lower: `unwind` is the default table-driven platform C++ ABI,
+// `pending` is the transitional hand-written flag protocol kept for comparison, and
+// `none` rejects exception constructs on targets without an unwinder.
 enum class ExceptionMode { Pending, Unwind, None };
 enum class Sanitizer : std::uint8_t { Address = 0, Thread = 1, Undefined = 2 };
 
@@ -37,7 +37,7 @@ struct BuildConfig {
   bool debug_assertions = true;
   CheckPolicy checks;
   bool single_thread = false;
-  ExceptionMode exception_mode = ExceptionMode::Pending;
+  ExceptionMode exception_mode = ExceptionMode::Unwind;
   // Bit `1 << static_cast<int>(Sanitizer)` for each enabled sanitizer.
   std::uint8_t sanitizers = 0;
 
