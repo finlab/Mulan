@@ -215,6 +215,10 @@ class Generator {
   llvm::Function* alloc_hook_ = nullptr;
   llvm::Function* free_hook_ = nullptr;
   llvm::GlobalVariable* redzone_ = nullptr;
+  // Debug allocator quarantine: freed payloads stay checked-in here for a while so a second
+  // free reliably sees the cleared magic instead of memory the C allocator has reused.
+  llvm::GlobalVariable* quarantine_ring_ = nullptr;
+  llvm::GlobalVariable* quarantine_index_ = nullptr;
   bool debug_allocator_ = false;
   llvm::GlobalVariable* exc_value_ = nullptr;
   llvm::GlobalVariable* exc_tag_ = nullptr;

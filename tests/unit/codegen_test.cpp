@@ -465,6 +465,9 @@ MU_TEST(codegen, debug_allocator_adds_redzones) {
   CHECK(debug.result.ok);
   if (!debug.result.ok) return;
   CHECK(debug.result.ir.find("@muc_rt_redzone") != std::string::npos);
+  CHECK(debug.result.ir.find("@muc_rt_quarantine") != std::string::npos);
+  CHECK(debug.result.ir.find("@muc_rt_quarantine_index") != std::string::npos);
+  CHECK(debug.result.ir.find("double.free") != std::string::npos);
   CHECK(debug.result.ir.find("define ptr @muc_rt_alloc(ptr") == std::string::npos);
   CHECK(debug.result.ir.find("@muc_rt_alloc") != std::string::npos);
   CHECK(debug.result.ir.find("define void @muc_rt_free(ptr") != std::string::npos);
@@ -472,6 +475,7 @@ MU_TEST(codegen, debug_allocator_adds_redzones) {
   CHECK(release.result.ok);
   if (!release.result.ok) return;
   CHECK(release.result.ir.find("@muc_rt_redzone") == std::string::npos);
+  CHECK(release.result.ir.find("@muc_rt_quarantine") == std::string::npos);
   CHECK(release.result.ir.find("@muc_rt_alloc") != std::string::npos);
 }
 

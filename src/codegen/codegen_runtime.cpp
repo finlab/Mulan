@@ -97,6 +97,13 @@ namespace codegen_detail {
     // Poison/redzone fills: 0xFD marks uninitialized redzone byte, 0xDD marks freed payload.
     constexpr std::uint32_t kRedzoneByte = 0xFD;
     constexpr std::uint32_t kPoisonByte = 0xDD;
+    // Freed debug payloads are quarantined instead of returned to the C allocator: the last
+    // kQuarantineSlots frees keep their header (with the cleared magic) intact, which turns a
+    // second free into a deterministic report. Oversized payloads skip the quarantine so the
+    // retained memory stays bounded (256 * 4 KiB = 1 MiB).
+    constexpr std::uint64_t kQuarantineSlots = 256;
+    constexpr std::uint64_t kQuarantineMask = kQuarantineSlots - 1;
+    constexpr std::uint64_t kQuarantineMaxPayload = 4096;
     if (debug_allocator_) {
       llvm::ArrayType* redzone_type = llvm::ArrayType::get(llvm::Type::getInt8Ty(context_), 16);
       std::vector<llvm::Constant*> bytes(
@@ -104,6 +111,15 @@ namespace codegen_detail {
       redzone_ = new llvm::GlobalVariable(
           *module_, redzone_type, true, llvm::GlobalValue::PrivateLinkage,
           llvm::ConstantArray::get(redzone_type, bytes), "muc_rt_redzone");
+      llvm::ArrayType* ring_type = llvm::ArrayType::get(ptr, kQuarantineSlots);
+      quarantine_ring_ = new llvm::GlobalVariable(
+          *module_, ring_type, false, llvm::GlobalValue::InternalLinkage,
+          llvm::ConstantAggregateZero::get(ring_type), "muc_rt_quarantine");
+      quarantine_index_ = new llvm::GlobalVariable(
+          *module_, llvm::Type::getInt64Ty(context_), false,
+          llvm::GlobalValue::InternalLinkage,
+          llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_), 0),
+          "muc_rt_quarantine_index");
     }
 
     auto* alloc_type = llvm::FunctionType::get(
@@ -206,16 +222,30 @@ namespace codegen_detail {
       llvm::Value* header = builder.CreateGEP(
           i8, pointer, c64(0 - static_cast<std::uint64_t>(header_bytes)));
       if (debug_allocator_) {
+        llvm::BasicBlock* check_magic =
+            llvm::BasicBlock::Create(context_, "check.magic", free_hook_);
         llvm::BasicBlock* check_lead =
             llvm::BasicBlock::Create(context_, "check.lead", free_hook_);
         llvm::BasicBlock* check_trail =
             llvm::BasicBlock::Create(context_, "check.trail", free_hook_);
         llvm::BasicBlock* release =
             llvm::BasicBlock::Create(context_, "release", free_hook_);
+        llvm::BasicBlock* free_now =
+            llvm::BasicBlock::Create(context_, "free.now", free_hook_);
+        llvm::BasicBlock* quarantine =
+            llvm::BasicBlock::Create(context_, "quarantine", free_hook_);
+        llvm::BasicBlock* evict =
+            llvm::BasicBlock::Create(context_, "evict", free_hook_);
         llvm::BasicBlock* corrupt =
             llvm::BasicBlock::Create(context_, "corrupt", free_hook_);
+        llvm::BasicBlock* double_free =
+            llvm::BasicBlock::Create(context_, "double.free", free_hook_);
         llvm::Value* magic =
             builder.CreateLoad(i64, builder.CreateGEP(i8, header, c64(24)), "magic");
+        // Freeing clears the magic, so a zeroed magic means this payload was already freed
+        // (the quarantine keeps the header intact long enough to tell).
+        builder.CreateCondBr(builder.CreateICmpEQ(magic, c64(0)), double_free, check_magic);
+        builder.SetInsertPoint(check_magic);
         builder.CreateCondBr(builder.CreateICmpNE(
                                  magic, llvm::ConstantInt::get(i64, kDebugMagic)),
                              corrupt, check_lead);
@@ -245,15 +275,44 @@ namespace codegen_detail {
                                                   llvm::Type::getInt32Ty(context_),
                                                   kPoisonByte),
                                      size});
-        // Cleared so a second free sees a bad magic instead of a valid header.
-        builder.CreateStore(llvm::ConstantInt::get(i64, 0),
-                            builder.CreateGEP(i8, header, c64(24)));
+        builder.CreateStore(c64(0), builder.CreateGEP(i8, header, c64(24)));
+        builder.CreateCondBr(
+            builder.CreateICmpUGT(size, c64(kQuarantineMaxPayload)), free_now, quarantine);
+        builder.SetInsertPoint(free_now);
         builder.CreateCall(free_, {builder.CreateLoad(
                                        llvm::PointerType::getUnqual(context_), header)});
+        builder.CreateBr(done);
+        builder.SetInsertPoint(quarantine);
+        // Ring insertion is atomic so debug programs that allocate on several threads do not
+        // race: the index picks a slot and the exchange claims whatever header was there.
+        llvm::Value* index = builder.CreateAtomicRMW(
+            llvm::AtomicRMWInst::Add, quarantine_index_, c64(1),
+            llvm::MaybeAlign(8), llvm::AtomicOrdering::Monotonic);
+        llvm::Value* slot = builder.CreateGEP(
+            llvm::ArrayType::get(llvm::PointerType::getUnqual(context_),
+                                 kQuarantineSlots),
+            quarantine_ring_, {c64(0), builder.CreateAnd(index, c64(kQuarantineMask))});
+        llvm::Value* evicted = builder.CreateAtomicRMW(
+            llvm::AtomicRMWInst::Xchg, slot, header, llvm::MaybeAlign(8),
+            llvm::AtomicOrdering::Monotonic);
+        builder.CreateCondBr(
+            builder.CreateICmpEQ(evicted,
+                                 llvm::ConstantPointerNull::get(
+                                     llvm::cast<llvm::PointerType>(
+                                         llvm::PointerType::getUnqual(context_)))),
+            done, evict);
+        builder.SetInsertPoint(evict);
+        builder.CreateCall(free_, {builder.CreateLoad(
+                                       llvm::PointerType::getUnqual(context_), evicted)});
         builder.CreateBr(done);
         builder.SetInsertPoint(corrupt);
         builder.CreateCall(printf_,
                            {string_literal("muc: debug allocator: heap corruption detected\n")});
+        builder.CreateCall(abort_);
+        builder.CreateUnreachable();
+        builder.SetInsertPoint(double_free);
+        builder.CreateCall(printf_,
+                           {string_literal("muc: debug allocator: double free detected\n")});
         builder.CreateCall(abort_);
         builder.CreateUnreachable();
       } else {

@@ -6297,3 +6297,40 @@ Unified runtime allocator with a debug mode.
 - The release allocator adds one header store per allocation and one load per free; the
   zeroing `memset` replaces `calloc`'s zeroing, so the measured loop is unchanged. Debug
   builds pay for redzone fills and checks on every allocation/free.
+
+#### build 788 — 2026-12-10
+
+Debug allocator quarantine and deterministic double-free detection.
+
+- Freed debug payloads no longer return to the C allocator immediately. A 256-slot ring
+  retention (atomic index add + atomic exchange per slot) keeps up to the last 256 freed
+  headers intact, so a second free finds the cleared magic and reports
+  `muc: debug allocator: double free detected` before aborting, instead of reading memory
+  the C allocator may already have reused.
+- Payloads larger than 4 KiB skip the quarantine and are freed immediately, bounding the
+  retained memory at roughly 1 MiB; double-free detection for those is best effort.
+- Ring insertion uses atomic RMW so debug programs that allocate on several threads do not
+  introduce a data race in the allocator.
+- Release builds are unchanged: no quarantine state and identical generated code.
+
+Tests: regression `debug_allocator_double_free` (`@exit abort`, calls the runtime
+allocator twice through declared externs); `codegen.debug_allocator_adds_redzones` also
+checks the quarantine globals and the `double.free` block. Full unit 580/580, regression
+787/787.
+
+## Performance / size evidence
+
+- Baseline: build 787 (saved binary), same toolchain, `--release`, x86_64-w64-mingw32.
+- Workloads: `tests/regression/cases/sum_basic.mu` and the 3,000,000-iteration
+  allocate/free loop from build 787.
+- Correctness control: full CTest and regression runs below.
+
+| Metric | Before | After | Delta | Evidence |
+|---|---|---|---|---|
+| Linked size, sum_basic (release) | 127119 B | 127119 B | 0 | L1 (paired builds) |
+| Linked size, alloc loop (release) | 125114 B | 125114 B | 0 | L1 (paired builds) |
+| 3M allocate/free loop (release) | 0.092 s | 0.086 s | noise | L1 (5 runs, median) |
+| 3M allocate/free loop (debug allocator) | 0.132 s | 0.142 s | +8% in debug builds | L1 (5 runs, median) |
+
+- Quarantine state exists only in debug builds; release programs generate byte-identical
+  code to build 787. Debug builds pay one atomic add and one atomic exchange per free.

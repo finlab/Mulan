@@ -1,0 +1,2 @@
+muc: debug allocator: double free detected
+@exit abort
