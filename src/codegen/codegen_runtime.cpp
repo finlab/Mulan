@@ -104,6 +104,13 @@ namespace codegen_detail {
     constexpr std::uint64_t kQuarantineSlots = 256;
     constexpr std::uint64_t kQuarantineMask = kQuarantineSlots - 1;
     constexpr std::uint64_t kQuarantineMaxPayload = 4096;
+    // Leak accounting: live payload count and bytes are adjusted atomically on every
+    // alloc/free; the process reports whatever is still live from an atexit handler.
+    llvm::GlobalVariable* live_count = nullptr;
+    llvm::GlobalVariable* live_bytes = nullptr;
+    llvm::GlobalVariable* atexit_registered = nullptr;
+    llvm::Function* leak_report = nullptr;
+    llvm::FunctionCallee atexit_fn;
     if (debug_allocator_) {
       llvm::ArrayType* redzone_type = llvm::ArrayType::get(llvm::Type::getInt8Ty(context_), 16);
       std::vector<llvm::Constant*> bytes(
@@ -120,6 +127,44 @@ namespace codegen_detail {
           llvm::GlobalValue::InternalLinkage,
           llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_), 0),
           "muc_rt_quarantine_index");
+      llvm::Type* i64 = llvm::Type::getInt64Ty(context_);
+      llvm::Type* i8 = llvm::Type::getInt8Ty(context_);
+      live_count = new llvm::GlobalVariable(
+          *module_, i64, false, llvm::GlobalValue::InternalLinkage,
+          llvm::ConstantInt::get(i64, 0), "muc_rt_live_allocations");
+      live_bytes = new llvm::GlobalVariable(
+          *module_, i64, false, llvm::GlobalValue::InternalLinkage,
+          llvm::ConstantInt::get(i64, 0), "muc_rt_live_bytes");
+      atexit_registered = new llvm::GlobalVariable(
+          *module_, i8, false, llvm::GlobalValue::InternalLinkage,
+          llvm::ConstantInt::get(i8, 0), "muc_rt_atexit_registered");
+      leak_report = llvm::Function::Create(
+          llvm::FunctionType::get(llvm::Type::getVoidTy(context_), false),
+          llvm::Function::ExternalLinkage, "muc_rt_leak_report", *module_);
+      {
+        llvm::BasicBlock* entry =
+            llvm::BasicBlock::Create(context_, "entry", leak_report);
+        llvm::BasicBlock* report =
+            llvm::BasicBlock::Create(context_, "report", leak_report);
+        llvm::BasicBlock* done = llvm::BasicBlock::Create(context_, "done", leak_report);
+        llvm::IRBuilder<> builder(entry);
+        llvm::Value* pending = builder.CreateLoad(i64, live_count);
+        builder.CreateCondBr(builder.CreateICmpNE(pending, llvm::ConstantInt::get(i64, 0)),
+                             report, done);
+        builder.SetInsertPoint(report);
+        llvm::Value* bytes = builder.CreateLoad(i64, live_bytes);
+        builder.CreateCall(
+            printf_, {string_literal("muc: debug allocator: %lld bytes leaked in %lld "
+                                     "allocation(s)\n"),
+                      bytes, pending});
+        builder.CreateBr(done);
+        builder.SetInsertPoint(done);
+        builder.CreateRetVoid();
+      }
+      atexit_fn = module_->getOrInsertFunction(
+          "atexit", llvm::FunctionType::get(llvm::Type::getInt32Ty(context_),
+                                            {llvm::PointerType::getUnqual(context_)},
+                                            false));
     }
 
     auto* alloc_type = llvm::FunctionType::get(
@@ -185,6 +230,31 @@ namespace codegen_detail {
       // calloc semantics: every managed allocation starts zeroed.
       builder.CreateCall(memset_, {payload, llvm::ConstantInt::get(
                                               llvm::Type::getInt32Ty(context_), 0), size});
+      llvm::BasicBlock* finish = done;
+      llvm::BasicBlock* returning = build;
+      if (debug_allocator_) {
+        builder.CreateAtomicRMW(llvm::AtomicRMWInst::Add, live_bytes, size,
+                                llvm::MaybeAlign(8), llvm::AtomicOrdering::Monotonic);
+        builder.CreateAtomicRMW(llvm::AtomicRMWInst::Add, live_count, c64(1),
+                                llvm::MaybeAlign(8), llvm::AtomicOrdering::Monotonic);
+        llvm::Value* was_registered = builder.CreateAtomicRMW(
+            llvm::AtomicRMWInst::Xchg, atexit_registered,
+            llvm::ConstantInt::get(llvm::Type::getInt8Ty(context_), 1),
+            llvm::MaybeAlign(1), llvm::AtomicOrdering::Monotonic);
+        llvm::BasicBlock* register_block =
+            llvm::BasicBlock::Create(context_, "register", alloc_hook_);
+        finish = llvm::BasicBlock::Create(context_, "finish", alloc_hook_);
+        returning = finish;
+        builder.CreateCondBr(
+            builder.CreateICmpEQ(was_registered,
+                                 llvm::ConstantInt::get(
+                                     llvm::Type::getInt8Ty(context_), 0)),
+            register_block, finish);
+        builder.SetInsertPoint(register_block);
+        builder.CreateCall(atexit_fn, {leak_report});
+        builder.CreateBr(finish);
+        builder.SetInsertPoint(finish);
+      }
       builder.CreateBr(done);
       builder.SetInsertPoint(done);
       llvm::PHINode* result = builder.CreatePHI(
@@ -193,7 +263,7 @@ namespace codegen_detail {
           llvm::cast<llvm::PointerType>(llvm::PointerType::getUnqual(context_)));
       result->addIncoming(null_pointer, overflow);
       result->addIncoming(null_pointer, alloc_block);
-      result->addIncoming(payload, build);
+      result->addIncoming(payload, returning);
       builder.CreateRet(result);
     }
 
@@ -275,6 +345,10 @@ namespace codegen_detail {
                                                   llvm::Type::getInt32Ty(context_),
                                                   kPoisonByte),
                                      size});
+        builder.CreateAtomicRMW(llvm::AtomicRMWInst::Sub, live_bytes, size,
+                                llvm::MaybeAlign(8), llvm::AtomicOrdering::Monotonic);
+        builder.CreateAtomicRMW(llvm::AtomicRMWInst::Sub, live_count, c64(1),
+                                llvm::MaybeAlign(8), llvm::AtomicOrdering::Monotonic);
         builder.CreateStore(c64(0), builder.CreateGEP(i8, header, c64(24)));
         builder.CreateCondBr(
             builder.CreateICmpUGT(size, c64(kQuarantineMaxPayload)), free_now, quarantine);

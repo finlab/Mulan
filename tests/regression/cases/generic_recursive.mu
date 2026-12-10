@@ -37,6 +37,9 @@ int main() {
         n.next = n;
         n.v = 1;
         if n.next.v != 1 { puts(c"class"); return 1; }
+        // Break the self-reference: the cycle is a leak by design and this test only
+        // exercises recursive layouts.
+        n.next = null;
 
         A<int> a = {};
         B<int> b = {};

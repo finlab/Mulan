@@ -229,6 +229,11 @@ mir::Operand MirLowering::lower_expr_new_array(const hir::HirExpr& expr,
   allocate.oom_fail = emit_raise(types_.out_of_memory_error_type(), expr.span);
   const mir::Operand element_count = allocate.length;
   emit(mir::Stmt{expr.span, std::move(allocate)});
+  // The fresh array handle is a temporary, like a constructed class temporary: consumers
+  // that retain it into a field or slot leave this reference to the statement end, and a
+  // declaration that transfers it clears the slot first.
+  function_->locals[destination.value()].block_scoped = true;
+  statement_temps_.push_back(destination);
   if (data.leaf_ctor.valid() && element_count.type.valid()) {
     // Construct every leaf (`outer length × static element count`) in place.
     const MirLocalId total = new_temp(types_.isize_type());

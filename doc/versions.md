@@ -6334,3 +6334,44 @@ checks the quarantine globals and the `double.free` block. Full unit 580/580, re
 
 - Quarantine state exists only in debug builds; release programs generate byte-identical
   code to build 787. Debug builds pay one atomic add and one atomic exchange per free.
+
+#### build 789 — 2026-12-10
+
+Debug allocator leak accounting, plus the leak it found.
+
+- Debug builds now track live payload bytes and allocation count with atomic RMWs on every
+  alloc/free. The first successful allocation registers an `atexit` reporter that prints
+  `muc: debug allocator: <bytes> bytes leaked in <n> allocation(s)` when anything is still
+  live at process exit. Quarantined blocks are already counted as freed, so the quarantine
+  never shows up as a leak.
+- The reporter immediately found a real compiler bug: a fresh `new T[n]` used as an element
+  of a struct/array literal kept its extra reference forever, because only constructed
+  class temporaries were registered for statement-end release. New-array results are now
+  statement temporaries too (S07.4 ownership), fixing the leak in e.g.
+  `Box b = {new int[4], new C()}`; a declaration that transfers the array clears the slot
+  first, so the extra release is a no-op.
+- Regression adjustments: the leak accounting exposed two cases. `ref_param_rc_generic`
+  now runs leak-free (the bug is fixed), and `generic_recursive` breaks its deliberate
+  self-cycle before exit (a cycle is a leak by design, not what the test exercises).
+
+Tests: regression `debug_allocator_leak` (one leaked 40-byte allocation, exit 0);
+`codegen.debug_allocator_adds_redzones` also checks the live counters and the atexit
+report function. Full unit 580/580, regression 788/788.
+
+## Performance / size evidence
+
+- Baseline: build 788 (saved binary), same toolchain, `--release`, x86_64-w64-mingw32.
+- Workloads: `tests/regression/cases/sum_basic.mu` and the 3,000,000-iteration
+  allocate/free loop.
+
+| Metric | Before | After | Delta | Evidence |
+|---|---|---|---|---|
+| Linked size, sum_basic (release) | 127119 B | 127119 B | 0 | L1 (paired builds) |
+| Linked size, alloc loop (release) | 125114 B | 125114 B | 0 | L1 (paired builds) |
+| 3M allocate/free loop (release) | 0.086 s | 0.090 s | noise | L1 (5 runs, median) |
+| 3M allocate/free loop (debug allocator) | 0.142 s | 0.227 s | +60% in debug builds | L1 (5 runs, median) |
+| Debug binary size, alloc loop | 130720 B | 131902 B | +1182 B | L1 (paired builds) |
+
+- The release fix is folded away at O2 (the extra release targets an already-cleared slot),
+  so release output is unchanged. Debug builds pay four atomic operations per
+  alloc/free pair to keep the counters race-free; that dominates the debug-mode delta.
