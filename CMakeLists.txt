@@ -206,10 +206,32 @@ function(muc_copy_runtime_dlls target)
   endforeach()
 endfunction()
 
+# The exception runtime is embedded in the driver: `muc build --eh=unwind` writes the
+# sources to a cache and compiles them with the target C compiler, so the compiler stays a
+# single binary. Regenerate whenever a runtime source changes.
+set(MUC_EH_DIR "${CMAKE_CURRENT_SOURCE_DIR}/runtime/eh")
+file(READ "${MUC_EH_DIR}/muc_eh.h" MUC_EH_HEADER_TEXT)
+file(READ "${MUC_EH_DIR}/muc_eh.c" MUC_EH_SOURCE_TEXT)
+file(READ "${MUC_EH_DIR}/muc_eh_seh.c" MUC_EH_SEH_TEXT)
+file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/generated")
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/generated/runtime_sources.hpp"
+"// generated from runtime/eh by CMake; do not edit
+#pragma once
+namespace muc::runtime_src {
+inline constexpr const char* kHeader = R\"MUC_EH_HDR(${MUC_EH_HEADER_TEXT})MUC_EH_HDR\";
+inline constexpr const char* kSource = R\"MUC_EH_SRC(${MUC_EH_SOURCE_TEXT})MUC_EH_SRC\";
+inline constexpr const char* kSeh = R\"MUC_EH_SEH(${MUC_EH_SEH_TEXT})MUC_EH_SEH\";
+}
+")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+  "${MUC_EH_DIR}/muc_eh.h" "${MUC_EH_DIR}/muc_eh.c" "${MUC_EH_DIR}/muc_eh_seh.c")
+
 add_executable(muc
   src/main.cpp
   src/driver_tools.cpp
-  src/driver_test_runner.cpp)
+  src/driver_test_runner.cpp
+  src/driver_eh_runtime.cpp)
+target_include_directories(muc PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 # Development-tree standard library root, used when the driver runs outside the source
 # tree (CTest runs from the build directory). `-I` and the relative `libs` root win first.
 target_compile_definitions(muc PRIVATE
@@ -242,13 +264,20 @@ if(MUC_BUILD_TESTS)
     tests/unit/hir_test.cpp
     tests/unit/mir_test.cpp
     tests/unit/codegen_test.cpp
+    tests/unit/eh_runtime_test.cpp
+    runtime/eh/muc_eh.c
   )
+  if(WIN32)
+    target_sources(muc_unit_tests PRIVATE runtime/eh/muc_eh_seh.c)
+  endif()
   target_link_libraries(muc_unit_tests PRIVATE muc_core ${MUC_LLVM_LIBS})
   muc_copy_runtime_dlls(muc_unit_tests)
   if(LLVM_TARGETS_TO_BUILD STREQUAL "all" OR "AArch64" IN_LIST LLVM_TARGETS_TO_BUILD)
     target_compile_definitions(muc_unit_tests PRIVATE MUC_TEST_AARCH64_TARGET=1)
   endif()
-  target_include_directories(muc_unit_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit")
+  target_include_directories(muc_unit_tests PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit"
+    "${CMAKE_CURRENT_SOURCE_DIR}/runtime/eh")
   if(MINGW)
     target_link_options(muc_unit_tests PRIVATE -Wl,--stack,33554432)
   elseif(MSVC)
@@ -418,6 +447,12 @@ if(MUC_BUILD_TESTS)
   set(MUC_TEST_EXE "${CMAKE_CURRENT_BINARY_DIR}/tests/minimal${CMAKE_EXECUTABLE_SUFFIX}")
   add_test(NAME cli_build_run
     COMMAND muc build "${MUC_MINIMAL}" -o "${MUC_TEST_EXE}" --run --cc "${CMAKE_C_COMPILER}")
+
+  # Links the embedded exception runtime even before codegen emits unwind IR.
+  set(MUC_EH_EXE "${CMAKE_CURRENT_BINARY_DIR}/tests/minimal_eh${CMAKE_EXECUTABLE_SUFFIX}")
+  add_test(NAME cli_build_run_eh_unwind
+    COMMAND muc build "${MUC_MINIMAL}" -o "${MUC_EH_EXE}" --eh=unwind --run
+            --cc "${CMAKE_C_COMPILER}")
 
   set(MUC_PARA "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/fixtures/para_expr.mu")
   set(MUC_PARA_ST_EXE "${CMAKE_CURRENT_BINARY_DIR}/tests/para_single${CMAKE_EXECUTABLE_SUFFIX}")

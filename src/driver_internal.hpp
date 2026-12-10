@@ -47,6 +47,11 @@ std::string default_output();
 std::string resolve_program(std::string_view argv0);
 int child_exit_code(int status);
 
+// Prepares the embedded exception runtime for a link: writes the sources to a cache keyed by
+// target/toolchain/content, compiles them with `cc`, and appends the objects in link order.
+bool ensure_eh_runtime(const muc::TargetInfo& target, const std::string& cc,
+                       std::vector<std::filesystem::path>& objects, std::string& error);
+
 // Runs `muc test`; returns the process exit code.
 int run_tests(const std::vector<std::string>& args,
               const std::map<std::string, std::string>& defines);

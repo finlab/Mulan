@@ -397,8 +397,20 @@ int build_file(const char* path, const std::string& output, const std::string& c
     return kExitFailure;
   }
 
+  std::vector<std::filesystem::path> runtime_objects;
+  if (front_end.build.exception_mode == muc::ExceptionMode::Unwind) {
+    std::string runtime_error;
+    if (!ensure_eh_runtime(front_end.target, cc, runtime_objects, runtime_error)) {
+      std::cerr << "muc: " << runtime_error << '\n';
+      return kExitFailure;
+    }
+  }
+
   std::string link_command =
       shell_quote(cc) + " " + shell_quote(object_path) + " -o " + shell_quote(output);
+  for (const std::filesystem::path& runtime_object : runtime_objects) {
+    link_command += " " + shell_quote(runtime_object.string());
+  }
   // Mach-O linkers keep DWARF only when the driver is asked for debug info; the
   // flag is harmless for ELF/COFF and cl rejects it, so skip cl.
   if (front_end.build.debug_info && !uses_msvc_linker(cc)) link_command += " -g";

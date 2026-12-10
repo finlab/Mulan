@@ -6408,3 +6408,35 @@ Per-architecture cstd arms (plan A for the Linux arm64 ABI gap).
 - No compiler or codegen change: the selected source text for the host target is
   unchanged, and CTest 323/323, regression 788/788, unit 580/580 pass. Linked
   sizes of the representative release workloads are byte-identical to build 789.
+
+#### build 791 — 2026-12-10
+
+Table-driven exception runtime foundation (`--eh=unwind`).
+
+- New `runtime/eh/`: the `_Unwind_*`-based runtime and the custom
+  `muc_personality` (Itanium ABI), with a two-action LSDA (0 = cleanup,
+  non-zero = catch-all), the exception object (`_Unwind_Exception` + type
+  descriptor + payload), throw/catch/rethrow entry points, and the type
+  descriptor ABI (class catch = pointer equality, interface catch walks the
+  conformance closure).
+- Windows/MinGW: `muc_personality_seh0` adapts the same personality to SEH
+  (`STATUS_GCC_THROW` / `STATUS_GCC_UNWIND`), following the GCC
+  `_GCC_specific_handler` protocol.
+- The sources are embedded in the compiler and compiled on demand: `muc build
+  --eh=unwind` writes them to a content/target/toolchain-keyed cache and links
+  the resulting objects. `--eh=pending` remains the default and links nothing.
+- Memory management of the payload stays with the module's RC hooks
+  (`muc_rt_retain` / `muc_rt_release`), so the runtime does not own class
+  layout.
+- Verified: hand-written landing-pad IR runs cleanup and catch paths on Linux
+  x86_64 and Windows x86_64 through the production runtime; the new unit tests
+  cover descriptor matching and LSDA call-site selection. CTest 325/325,
+  regression 788/788, unit 584/584.
+
+## Performance / size evidence
+
+- Codegen and lowering are unchanged; `--eh=pending` (the default) links the
+  same objects as build 790, so linked size and workload results are identical.
+  The unwind runtime is only compiled into binaries that explicitly request
+  `--eh=unwind`.
+
