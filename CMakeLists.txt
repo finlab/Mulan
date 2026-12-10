@@ -293,6 +293,10 @@ if(MUC_BUILD_TESTS)
       COMMAND Python3::Interpreter
               "${CMAKE_CURRENT_SOURCE_DIR}/tests/regression/run.py"
               --muc "$<TARGET_FILE:muc>")
+    add_test(NAME regression_unwind
+      COMMAND Python3::Interpreter
+              "${CMAKE_CURRENT_SOURCE_DIR}/tests/regression/run.py"
+              --muc "$<TARGET_FILE:muc>" --eh unwind)
   endif()
   add_test(NAME cli_version COMMAND muc --version)
   add_test(NAME cli_list_targets COMMAND muc --list-targets)
@@ -460,6 +464,11 @@ if(MUC_BUILD_TESTS)
   set(MUC_EH_TRY "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/fixtures/try_catch.mu")
   add_test(NAME cli_verify_mir_eh_unwind
     COMMAND muc --verify-mir "${MUC_EH_TRY}" --eh=unwind)
+  set(MUC_EH_RELEASE_EXE
+      "${CMAKE_CURRENT_BINARY_DIR}/tests/try_catch_eh_release${CMAKE_EXECUTABLE_SUFFIX}")
+  add_test(NAME cli_build_run_eh_unwind_release
+    COMMAND muc build "${MUC_EH_TRY}" -o "${MUC_EH_RELEASE_EXE}" --release
+            --eh=unwind --run --cc "${CMAKE_C_COMPILER}")
 
   set(MUC_PARA "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/fixtures/para_expr.mu")
   set(MUC_PARA_ST_EXE "${CMAKE_CURRENT_BINARY_DIR}/tests/para_single${CMAKE_EXECUTABLE_SUFFIX}")
