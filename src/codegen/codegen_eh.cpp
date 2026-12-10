@@ -94,6 +94,76 @@ bool Generator::conforms_to(TypeId concrete, TypeId interface_type) const {
   return false;
 }
 
+std::vector<TypeId> Generator::throwable_classes() const {
+  std::vector<TypeId> classes;
+  for (const mir::MirUnit::Conformance& conformance : unit_.conformances) {
+    const TypeId concrete = conformance.concrete;
+    if (!types_.is_class(concrete)) continue;
+    if (!conforms_to(concrete, types_.error_interface_type()) &&
+        !conforms_to(concrete, types_.exception_interface_type())) {
+      continue;
+    }
+    if (std::find(classes.begin(), classes.end(), concrete) == classes.end()) {
+      classes.push_back(concrete);
+    }
+  }
+  return classes;
+}
+
+llvm::Function* Generator::tag_descriptor_function() {
+  if (tag_descriptor_fn_ != nullptr) return tag_descriptor_fn_;
+  llvm::Type* i64 = llvm::Type::getInt64Ty(context_);
+  llvm::Type* ptr = llvm::PointerType::getUnqual(context_);
+  tag_descriptor_fn_ = llvm::Function::Create(
+      llvm::FunctionType::get(ptr, {i64}, false), llvm::GlobalValue::InternalLinkage,
+      "__muc_descriptor_for_tag", module_.get());
+  llvm::IRBuilder<> builder(
+      llvm::BasicBlock::Create(context_, "entry", tag_descriptor_fn_));
+  llvm::Value* tag = tag_descriptor_fn_->getArg(0);
+  llvm::BasicBlock* miss = llvm::BasicBlock::Create(
+      context_, "descriptor.miss", tag_descriptor_fn_);
+  llvm::BasicBlock* current = builder.GetInsertBlock();
+  for (TypeId concrete : throwable_classes()) {
+    llvm::BasicBlock* hit = llvm::BasicBlock::Create(
+        context_, "descriptor.hit", tag_descriptor_fn_);
+    llvm::BasicBlock* next = llvm::BasicBlock::Create(
+        context_, "descriptor.next", tag_descriptor_fn_);
+    builder.SetInsertPoint(current);
+    llvm::Value* equal = builder.CreateICmpEQ(
+        tag, llvm::ConstantInt::get(i64, static_cast<std::uint64_t>(concrete.value())));
+    builder.CreateCondBr(equal, hit, next);
+    builder.SetInsertPoint(hit);
+    builder.CreateRet(type_descriptor(concrete));
+    current = next;
+  }
+  builder.SetInsertPoint(current);
+  builder.CreateBr(miss);
+  builder.SetInsertPoint(miss);
+  builder.CreateRet(llvm::ConstantPointerNull::get(
+      llvm::cast<llvm::PointerType>(ptr)));
+  return tag_descriptor_fn_;
+}
+
+llvm::Function* Generator::throwable_tag_predicate() {
+  if (throwable_tag_fn_ != nullptr) return throwable_tag_fn_;
+  llvm::Type* i64 = llvm::Type::getInt64Ty(context_);
+  llvm::Type* i1 = llvm::Type::getInt1Ty(context_);
+  throwable_tag_fn_ = llvm::Function::Create(
+      llvm::FunctionType::get(i1, {i64}, false), llvm::GlobalValue::InternalLinkage,
+      "__muc_is_throwable_tag", module_.get());
+  llvm::IRBuilder<> builder(
+      llvm::BasicBlock::Create(context_, "entry", throwable_tag_fn_));
+  llvm::Value* tag = throwable_tag_fn_->getArg(0);
+  llvm::Value* result = llvm::ConstantInt::getFalse(context_);
+  for (TypeId concrete : throwable_classes()) {
+    llvm::Value* equal = builder.CreateICmpEQ(
+        tag, llvm::ConstantInt::get(i64, static_cast<std::uint64_t>(concrete.value())));
+    result = builder.CreateOr(result, equal);
+  }
+  builder.CreateRet(result);
+  return throwable_tag_fn_;
+}
+
 llvm::Constant* Generator::type_descriptor(TypeId id) {
   const TypeId base = types_.unqualified(id);
   if (const auto found = type_descriptors_.find(base.value());

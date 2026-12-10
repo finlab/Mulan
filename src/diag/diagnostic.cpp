@@ -61,6 +61,8 @@ constexpr DiagInfo kDiagnostics[] = {
     {DiagId::SemaArgumentCount, Severity::Error, "E_SEMA_ARGUMENT_COUNT",
      "wrong number of arguments"},
     {DiagId::SemaUnsupported, Severity::Error, "E_SEMA_UNSUPPORTED", "not supported yet"},
+    {DiagId::SemaThrowNull, Severity::Error, "E_THROW_NULL",
+     "'throw null' is not allowed; throw a concrete error object"},
     {DiagId::SemaReturnType, Severity::Error, "E_SEMA_RETURN_TYPE", "return type mismatch"},
     {DiagId::SemaMissingInitializer, Severity::Error, "E_SEMA_MISSING_INITIALIZER",
      "missing initializer"},

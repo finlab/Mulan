@@ -503,16 +503,44 @@ namespace codegen_detail {
               }
               if (!data.rethrow) {
                 const TypeId thrown_type = types_.unqualified(data.value.type);
-                if (!types_.is_class(thrown_type)) {
-                  fail("throwing a dynamic interface value is not implemented");
+                if (types_.is_dynamic_interface(thrown_type)) {
+                  // S14.1.R04.1: the dynamic type is unknown at compile time; resolve its
+                  // descriptor from the tag and raise TypeCastError when it is not throwable.
+                  llvm::Value* aggregate = operand(builder, data.value);
+                  llvm::Value* payload = builder.CreateExtractValue(aggregate, {0});
+                  llvm::Value* tag = builder.CreateExtractValue(aggregate, {2});
+                  llvm::Value* descriptor =
+                      builder.CreateCall(tag_descriptor_function(), {tag});
+                  llvm::Value* missing = builder.CreateICmpEQ(
+                      descriptor, llvm::ConstantPointerNull::get(
+                                      llvm::cast<llvm::PointerType>(ptr)));
+                  llvm::BasicBlock* real = llvm::BasicBlock::Create(
+                      context_, "throw.value", current_llvm_function_);
+                  llvm::BasicBlock* type_cast = llvm::BasicBlock::Create(
+                      context_, "throw.typecast", current_llvm_function_);
+                  builder.CreateCondBr(missing, type_cast, real);
+                  builder.SetInsertPoint(real);
+                  builder.CreateCall(retain_hook_, {payload});
+                  builder.CreateInvoke(eh_throw_, invoke_normal_, invoke_unwind_,
+                                       {descriptor, payload});
+                  builder.SetInsertPoint(type_cast);
+                  llvm::Value* object = emit_exception_object(
+                      builder, types_.type_cast_error_type());
+                  builder.CreateInvoke(
+                      eh_throw_, invoke_normal_, invoke_unwind_,
+                      {type_descriptor(types_.type_cast_error_type()), object});
+                  builder.SetInsertPoint(invoke_normal_);
+                } else if (types_.is_class(thrown_type)) {
+                  llvm::Value* payload = operand(builder, data.value);
+                  // The runtime takes one reference for the exception object.
+                  builder.CreateCall(retain_hook_, {payload});
+                  builder.CreateInvoke(eh_throw_, invoke_normal_, invoke_unwind_,
+                                       {type_descriptor(thrown_type), payload});
+                } else {
+                  fail("throw: value is not a class handle or dynamic interface");
                   builder.CreateUnreachable();
                   return;
                 }
-                llvm::Value* payload = operand(builder, data.value);
-                // The runtime takes one reference for the exception object.
-                builder.CreateCall(retain_hook_, {payload});
-                builder.CreateInvoke(eh_throw_, invoke_normal_, invoke_unwind_,
-                                     {type_descriptor(thrown_type), payload});
               } else {
                 if (!data.raw_value.valid()) {
                   fail("rethrow without a captured exception object");
@@ -527,13 +555,48 @@ namespace codegen_detail {
             }
             llvm::Type* i64 = llvm::Type::getInt64Ty(context_);
             if (!data.rethrow) {
-              llvm::Value* value = operand(builder, data.value);
-              builder.CreateCall(retain_hook_, {value});
-              builder.CreateStore(value, exc_value_);
-              builder.CreateStore(
-                  llvm::ConstantInt::get(i64,
-                                         static_cast<std::uint64_t>(data.tag.value())),
-                  exc_tag_);
+              const TypeId thrown_type = types_.unqualified(data.value.type);
+              if (types_.is_dynamic_interface(thrown_type)) {
+                // Check the runtime tag before storing anything, so a non-throwable object
+                // never enters the exception state (S14.1.R04.1).
+                llvm::Value* aggregate = operand(builder, data.value);
+                llvm::Value* payload = builder.CreateExtractValue(aggregate, {0});
+                llvm::Value* tag = builder.CreateExtractValue(aggregate, {2});
+                llvm::Value* throwable =
+                    builder.CreateCall(throwable_tag_predicate(), {tag});
+                llvm::BasicBlock* real = llvm::BasicBlock::Create(
+                    context_, "throw.value", current_llvm_function_);
+                llvm::BasicBlock* type_cast = llvm::BasicBlock::Create(
+                    context_, "throw.typecast", current_llvm_function_);
+                llvm::BasicBlock* done = llvm::BasicBlock::Create(
+                    context_, "throw.done", current_llvm_function_);
+                builder.CreateCondBr(throwable, real, type_cast);
+                builder.SetInsertPoint(real);
+                builder.CreateCall(retain_hook_, {payload});
+                builder.CreateStore(payload, exc_value_);
+                builder.CreateStore(tag, exc_tag_);
+                builder.CreateBr(done);
+                builder.SetInsertPoint(type_cast);
+                builder.CreateStore(
+                    llvm::ConstantPointerNull::get(
+                        llvm::PointerType::getUnqual(context_)),
+                    exc_value_);
+                builder.CreateStore(
+                    llvm::ConstantInt::get(
+                        i64, static_cast<std::uint64_t>(
+                                 types_.type_cast_error_type().value())),
+                    exc_tag_);
+                builder.CreateBr(done);
+                builder.SetInsertPoint(done);
+              } else {
+                llvm::Value* value = operand(builder, data.value);
+                builder.CreateCall(retain_hook_, {value});
+                builder.CreateStore(value, exc_value_);
+                builder.CreateStore(
+                    llvm::ConstantInt::get(i64,
+                                           static_cast<std::uint64_t>(data.tag.value())),
+                    exc_tag_);
+              }
             } else {
               // The runtime takes a fresh reference for the propagated exception; the catch
               // binding releases its own reference when the handler unwinds.

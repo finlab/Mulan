@@ -569,9 +569,10 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
     case ast::NodeKind::ThrowStmt: {
       const auto& thrown = static_cast<const ast::ThrowStmt&>(statement);
       flow_terminated_ = true;
-      if (current_->is_noexcept) {
-        error(thrown.span, DiagId::SemaUnsupported,
-              "cannot throw from a noexcept function");
+      if (comptime_build_ != nullptr &&
+          comptime_build_->exception_mode == ExceptionMode::None) {
+        error(thrown.span, DiagId::EhDisabled,
+              "'throw' is used but exceptions are disabled");
       }
       if (thrown.rethrow) {
         if (catch_depth_ == 0) {
@@ -589,14 +590,23 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
         }
         return unit_.add_stmt(thrown.span, result);
       }
+      const bool null_literal =
+          thrown.value != nullptr && thrown.value->kind == ast::NodeKind::NullLiteral;
+      if (null_literal) {
+        error(thrown.span, DiagId::SemaThrowNull,
+              "'throw null' is not allowed; throw a concrete error object");
+      }
       const HirExprId value = build_expr(*thrown.value, TypeId{});
       const TypeId type = unit_.expr(value).type;
-      if (!types_.is_class(type) && !types_.is_error(type)) {
-        error(thrown.span, DiagId::SemaTypeMismatch,
-              "thrown values must be class handles");
-      } else if (types_.is_class(type) && !is_throwable(type)) {
-        error(thrown.span, DiagId::SemaTypeMismatch,
-              "thrown class must implement Error or Exception");
+      if (!null_literal) {
+        if (!types_.is_class(type) && !types_.is_error(type) &&
+            !types_.is_dynamic_interface(type)) {
+          error(thrown.span, DiagId::SemaTypeMismatch,
+                "thrown values must be class handles or dynamic interface values");
+        } else if (types_.is_class(type) && !is_throwable(type)) {
+          error(thrown.span, DiagId::SemaTypeMismatch,
+                "thrown class must implement Error or Exception");
+        }
       }
       return unit_.add_stmt(thrown.span, hir::HirThrow{value, false, LocalId{}, LocalId{}});
     }
@@ -629,6 +639,11 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
       const bool initial_term = flow_terminated_;
 
       const auto& try_stmt = static_cast<const ast::TryStmt&>(statement);
+      if (comptime_build_ != nullptr &&
+          comptime_build_->exception_mode == ExceptionMode::None) {
+        error(statement.span, DiagId::EhDisabled,
+              "'try' is used but exceptions are disabled");
+      }
 
       hir::HirTry lowered;
 

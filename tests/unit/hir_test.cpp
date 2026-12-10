@@ -1027,10 +1027,13 @@ MU_TEST(hir, enforces_noexcept_functions) {
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
 
-  CHECK(Lowered("class E : Error { int x; E() { x = 0; } }\n"
-                "int f() noexcept { throw new E(); }\n"
-                "int main() { return 0; }\n")
-            .reports(muc::DiagId::SemaUnsupported));
+  // S14.5: `throw` is allowed inside noexcept as long as the exception does not escape;
+  // an escaping one terminates at the boundary (enforced by lowering/codegen).
+  Lowered thrown("class E : Error { int x; E() { x = 0; } }\n"
+                 "int f() noexcept { throw new E(); }\n"
+                 "int main() { return 0; }\n");
+  CHECK(!thrown.diag.has_errors());
+  CHECK(!thrown.verify().has_value());
 }
 
 MU_TEST(hir, lowers_float_fstring_interpolation) {

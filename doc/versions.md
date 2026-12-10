@@ -6522,4 +6522,37 @@ Table-driven exception codegen: `--eh=unwind` now builds and runs.
 - Locally verified on Windows x86_64 only; Linux/macOS CI remains to confirm the
   Itanium path.
 
+#### build 794 — 2026-12-11
+
+Spec-alignment for throw semantics (S14.1/S14.5).
+
+- `throw null;` is rejected with the dedicated `E_THROW_NULL` diagnostic; a
+  nullable handle that evaluates to null at the throw point raises
+  `NullReferenceError` through the normal machinery instead of terminating
+  (both lowering modes).
+- Throwing a `dynamic I` value now checks the runtime type tag at the throw
+  point: unwind mode resolves the tag to its descriptor and raises a real
+  `TypeCastError` object when the concrete class is not throwable; pending mode
+  uses a generated throwable-tag predicate and stores a `TypeCastError` tag
+  without admitting the non-throwable object. Both modes carry the dynamic
+  tag into catch matching and interface binding.
+- `noexcept` functions may use `throw`/`catch` (S14.5); only an exception that
+  escapes the boundary terminates, which the earlier boundary pads already
+  implement. The old sema rejection is removed and its unit test updated.
+- `--eh=none` rejects `throw`/`try` with `E_EH_DISABLED` instead of silently
+  lowering with the pending model.
+- New regression cases: null-valued throw, noexcept escape termination, dynamic
+  interface throw, non-throwable dynamic throw; `throw_null` now expects
+  `E_THROW_NULL`. CTest also asserts that `--eh=none` rejects the fixture.
+- Verified: CTest 329/329, which now includes the full regression corpus in
+  both `--eh=pending` and `--eh=unwind` plus the release throw/catch smoke test.
+
+## Performance / size evidence
+
+- Ordinary programs are unchanged: the tag predicate and descriptor lookup are
+  emitted only when a dynamic interface value is thrown or caught. The default
+  pending path keeps its previous code and linked size for representative
+  workloads; the cases that change previously miscompiled or were rejected.
+
+
 

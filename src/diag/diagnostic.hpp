@@ -55,6 +55,7 @@ enum class DiagId : std::uint16_t {
   SemaInvalidOperand,
   SemaArgumentCount,
   SemaUnsupported,
+  SemaThrowNull,
   SemaReturnType,
   SemaMissingInitializer,
   SemaLiteralRange,

@@ -701,6 +701,16 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
           if (!data.rethrow) {
             thrown.value = lower_expr(data.value);
             thrown.tag = thrown.value.type;
+            // S14.1.R04.2: a null handle at the throw point raises NullReferenceError,
+            // rather than entering the unwinder with nothing to catch.
+            if (types_.is_class(thrown.value.type) ||
+                types_.is_dynamic_interface(thrown.value.type)) {
+              mir::CheckNullStmt null_check;
+              null_check.pointer = thrown.value;
+              null_check.fail =
+                  emit_raise(types_.null_reference_error_type(), statement.span);
+              emit(mir::Stmt{statement.span, std::move(null_check)});
+            }
           } else if (data.value_binding.valid() && data.tag_binding.valid()) {
             // Concrete-class `throw;`: rethrow the captured handle with its captured tag.
             thrown.raw_value = MirLocalId{data.value_binding.value()};

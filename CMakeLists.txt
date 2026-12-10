@@ -469,6 +469,10 @@ if(MUC_BUILD_TESTS)
   add_test(NAME cli_build_run_eh_unwind_release
     COMMAND muc build "${MUC_EH_TRY}" -o "${MUC_EH_RELEASE_EXE}" --release
             --eh=unwind --run --cc "${CMAKE_C_COMPILER}")
+  # The fixture uses throw/try; --eh=none must reject it with E_EH_DISABLED.
+  add_test(NAME cli_eh_none_rejects_throw
+    COMMAND muc --check "${MUC_EH_TRY}" --eh=none)
+  set_tests_properties(cli_eh_none_rejects_throw PROPERTIES WILL_FAIL TRUE)
 
   set(MUC_PARA "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/fixtures/para_expr.mu")
   set(MUC_PARA_ST_EXE "${CMAKE_CURRENT_BINARY_DIR}/tests/para_single${CMAKE_EXECUTABLE_SUFFIX}")

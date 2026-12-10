@@ -138,6 +138,12 @@ class Generator {
   llvm::Value* emit_exception_object(llvm::IRBuilder<>& builder, TypeId class_type);
   // True when `concrete` conforms (transitively) to `interface_type` in this unit.
   [[nodiscard]] bool conforms_to(TypeId concrete, TypeId interface_type) const;
+  // Class tags that conform to Error or Exception (deduplicated).
+  [[nodiscard]] std::vector<TypeId> throwable_classes() const;
+  // i64 tag -> runtime descriptor (null when the tag is not throwable). Unwind mode.
+  llvm::Function* tag_descriptor_function();
+  // i64 tag -> whether it names a throwable class. Pending mode.
+  llvm::Function* throwable_tag_predicate();
   // Win64 C ABI coercion for by-value aggregates (S17.1.R03/S17.2.R01): clang performs this
   // in its frontend because LLVM's backend lowers raw aggregate IR element-wise (an 8-byte
   // struct would go into two i32 registers instead of one). Sizes up to 8 bytes pass as an
@@ -275,6 +281,8 @@ class Generator {
   llvm::Function* eh_matches_ = nullptr;
   llvm::Function* eh_exception_type_ = nullptr;
   llvm::StructType* eh_descriptor_type_ = nullptr;
+  llvm::Function* tag_descriptor_fn_ = nullptr;
+  llvm::Function* throwable_tag_fn_ = nullptr;
   std::unordered_map<std::uint32_t, llvm::Constant*> type_descriptors_;
 };
 
