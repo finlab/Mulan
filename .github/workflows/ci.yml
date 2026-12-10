@@ -76,13 +76,15 @@ jobs:
       - name: Build
         run: cmake --build build
       - name: Check cstd drift
-        # The committed Linux cstd arm encodes the x86_64 glibc ABI (wchar_t, fenv_t,
-        # jmp_buf, FE_* differ on aarch64). Per-arch arms are not expressed yet, so probing
-        # the arm64 host can never match; the x64 job keeps this check meaningful.
-        if: runner.arch == 'X64'
         run: |
           python3 tools/cstdgen/gen_linux.py --gcc gcc
           python3 tools/cstdgen/check_drift.py --platform linux
+      - name: Upload generated Linux arm
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cstd-linux-aarch64
+          path: tools/cstdgen/out/linux/
       - name: CTest
         run: ctest --test-dir build --output-on-failure
       - name: Regression

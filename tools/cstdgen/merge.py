@@ -1,26 +1,41 @@
 #!/usr/bin/env python3
-"""Merge per-platform staged units into one source tree with deduplicated #if arms.
+"""Merge per-target staged units into one source tree with deduplicated #if arms.
 
-Declarations that are identical on every platform are emitted once. Only the
-platform-specific declarations stay inside `#if` arms, so a unit's shared C99
-surface is not repeated three times. Each element (a declaration or a
+A target is a (OS, architecture) pair: the platform probe records the real ABI
+of the compiler it runs on, and a few units (defs, fenv) genuinely differ
+between x86_64 and AArch64 glibc. Declarations that are identical on every
+target are emitted once; only target-specific declarations stay inside `#if`
+arms. OS-level arms are grouped, and an OS whose architectures disagree grows a
+nested `#if target_arch == TargetArch.X` arm. Each element (a declaration or a
 multi-line construct such as a struct) is kept whole: a struct whose fields
 differ stays in the arms instead of being split.
 
-The merge is verified by re-evaluating each platform arm from the merged file
-and comparing it with the original input arm; `--rewrite-libs` refuses to
-write a unit that does not round-trip.
+The merge is verified by re-evaluating each target arm from the merged file and
+comparing it with the original input arm; `--rewrite-libs` refuses to write a
+unit that does not round-trip.
 """
 
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from collections import Counter
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-PLATFORMS = ("Windows", "Linux", "MacOS")
+VARIANTS = (
+    ("Windows", "X86_64"),
+    ("Linux", "X86_64"),
+    ("Linux", "AArch64"),
+    ("MacOS", "AArch64"),
+)
+# Committed arms are generated on a specific machine; anything else is a missing
+# arm rather than a silently wrong ABI.
+OS_RE = re.compile(
+    r"#(?:if|elif) target_os == TargetOS\.(\w+)"
+    r"(?: and target_arch == TargetArch\.(\w+))? \{$")
+ARCH_RE = re.compile(r"#(?:if|elif) target_arch == TargetArch\.(\w+) \{$")
 
 
 def split_arm(path: Path, os_name: str) -> tuple[list[str], list[str]]:
@@ -135,53 +150,92 @@ def _reindent(element: list[str], target: int) -> list[str]:
     return out
 
 
-def merge_arms(header: list[str], order: list[str], bodies: dict[str, list[str]],
-               os_error: str | None) -> list[str]:
-    """Emit elements shared by every platform once; keep the rest in #if arms.
-
-    Declarations are order-independent in Mulan, so shared elements are emitted
-    first (in the base arm's order) and each platform's unique elements follow
-    inside one #if group. The round-trip check compares multisets, which is the
-    invariant that matters for a declaration list.
-    """
-    sequences = {name: split_elements(bodies[name]) for name in order}
-    normalized = {name: [_normalized(e) for e in seq] for name, seq in sequences.items()}
+def _deduplicate(sequences: dict[tuple[str, str], list[list[str]]],
+                 order: list[tuple[str, str]]
+                 ) -> tuple[list[list[str]], dict[tuple[str, str], list[list[str]]]]:
+    """Split elements shared by every variant from each variant's remainder."""
+    normalized = {name: [_normalized(e) for e in sequences[name]] for name in order}
     counts = [Counter(normalized[name]) for name in order]
-    common_count: Counter[str] = Counter()
+    common: Counter[str] = Counter()
     for key in counts[0]:
         count = min(counter[key] for counter in counts)
         if count:
-            common_count[key] = count
+            common[key] = count
 
-    out = list(header)
+    shared: list[list[str]] = []
     used: Counter[str] = Counter()
     for element, key in zip(sequences[order[0]], normalized[order[0]]):
-        if used[key] < common_count[key]:
-            out.extend(_reindent(element, 0))
+        if used[key] < common[key]:
+            shared.append(element)
             used[key] += 1
 
-    remaining: dict[str, list[list[str]]] = {}
+    remaining: dict[tuple[str, str], list[list[str]]] = {}
     for name in order:
         seen: Counter[str] = Counter()
         kept: list[list[str]] = []
         for element, key in zip(sequences[name], normalized[name]):
-            if seen[key] < common_count[key]:
+            if seen[key] < common[key]:
                 seen[key] += 1
             else:
                 kept.append(element)
         remaining[name] = kept
+    return shared, remaining
+
+
+def merge_arms(header: list[str], variants: list[tuple[str, str]],
+               bodies: dict[tuple[str, str], list[str]],
+               os_error: str | None) -> list[str]:
+    """Emit elements shared by every target once; keep the rest in #if arms.
+
+    Declarations are order-independent in Mulan, so shared elements are emitted
+    first (in the base target's order) and each OS keeps its unique elements in
+    one `#if` group. An OS whose architectures disagree emits a nested
+    `#if target_arch` chain; identical architecture bodies collapse to a plain
+    OS arm. The round-trip check compares multisets, which is the invariant that
+    matters for a declaration list.
+    """
+    sequences = {name: split_elements(bodies[name]) for name in variants}
+    shared, remaining = _deduplicate(sequences, list(variants))
+
+    out = list(header)
+    for element in shared:
+        out.extend(_reindent(element, 0))
+
+    groups: dict[str, list[tuple[str, str]]] = {}
+    for variant in variants:
+        groups.setdefault(variant[0], []).append(variant)
 
     if any(remaining.values()):
         if out and out[-1].strip():
             out.append("")
-        out.append("#if target_os == TargetOS.%s {" % order[0])
-        for element in remaining[order[0]]:
-            out.extend(_reindent(element, 4))
-        out.append("}")
-        for name in order[1:]:
-            out.append("#elif target_os == TargetOS.%s {" % name)
-            for element in remaining[name]:
-                out.extend(_reindent(element, 4))
+        first = True
+        for os_name, os_variants in groups.items():
+            cond = "target_os == TargetOS.%s" % os_name
+            if len(os_variants) == 1 and os_variants[0][1]:
+                cond += " and target_arch == TargetArch.%s" % os_variants[0][1]
+            out.append("#%s %s {" % ("if" if first else "elif", cond))
+            first = False
+            if len(os_variants) == 1:
+                for element in remaining[os_variants[0]]:
+                    out.extend(_reindent(element, 4))
+            else:
+                arch_sequences = {v: remaining[v] for v in os_variants}
+                os_shared, os_remaining = _deduplicate(arch_sequences, os_variants)
+                for element in os_shared:
+                    out.extend(_reindent(element, 4))
+                if any(os_remaining.values()):
+                    arch_first = True
+                    for variant in os_variants:
+                        out.append("    #%s target_arch == TargetArch.%s {" % (
+                            "if" if arch_first else "elif", variant[1]))
+                        arch_first = False
+                        for element in os_remaining[variant]:
+                            out.extend(_reindent(element, 8))
+                        out.append("    }")
+                    if os_error:
+                        out.append("    #else {")
+                        out.append('        #error "%s"' % os_error)
+                        out.append("    }")
             out.append("}")
         if os_error:
             out.append("#else {")
@@ -191,48 +245,112 @@ def merge_arms(header: list[str], order: list[str], bodies: dict[str, list[str]]
     return out
 
 
-def evaluate_arm(lines: list[str], os_name: str, header_len: int) -> list[str]:
-    """Select one platform's text from a merged (possibly deduplicated) unit."""
+def _evaluate_arch_chain(body: list[str], arch_name: str,
+                         os_error: str | None) -> list[str]:
+    """Select one architecture from a nested `#if target_arch` chain."""
     out: list[str] = []
+    index = 0
+    while index < len(body):
+        line = body[index]
+        match = ARCH_RE.match(line.strip())
+        if match is None:
+            out.append(line)
+            index += 1
+            continue
+        branches: list[tuple[str | None, list[str]]] = []
+        condition: str | None = match.group(1)
+        current: list[str] = []
+        depth = 0
+        index += 1
+        while index < len(body):
+            nested = body[index]
+            stripped = nested.strip()
+            nested_match = ARCH_RE.match(stripped)
+            if depth == 0 and nested_match is not None:
+                branches.append((condition, current))
+                condition = nested_match.group(1)
+                current = []
+                index += 1
+                continue
+            if depth == 0 and stripped == "#else {":
+                branches.append((condition, current))
+                condition = None
+                current = []
+                index += 1
+                continue
+            if depth == 0 and stripped == "}":
+                branches.append((condition, current))
+                index += 1
+                # Another branch of the same chain follows the closing brace.
+                look = index
+                while look < len(body) and not body[look].strip():
+                    look += 1
+                if look < len(body) and (ARCH_RE.match(body[look].strip()) or
+                                         body[look].strip() == "#else {"):
+                    continue
+                break
+            current.append(nested)
+            depth += nested.count("{") - nested.count("}")
+            index += 1
+        else:
+            raise SystemExit("unterminated target_arch arm")
+        chosen = next((lines for cond, lines in branches if cond == arch_name), None)
+        if chosen is None:
+            raise SystemExit(os_error or "no arm for this target")
+        out.extend(chosen)
+    return out
+
+
+def evaluate_unit(lines: list[str], header_len: int, os_name: str,
+                  arch_name: str, os_error: str | None = None) -> list[str]:
+    """Select one target's text from a merged (possibly deduplicated) unit."""
+    out: list[str] = []
+    selected_body: list[str] | None = None
     in_arm = False
     selected = False
     depth = 0
     for line in lines[header_len:]:
-        if line.startswith("#if target_os == TargetOS.") and line.endswith(" {"):
+        stripped = line.strip()
+        match = OS_RE.match(stripped)
+        if match is not None and not in_arm:
             in_arm = True
-            selected = line.startswith("#if target_os == TargetOS.%s {" % os_name)
+            selected = (match.group(1) == os_name and
+                        (match.group(2) is None or match.group(2) == arch_name))
             depth = 0
+            selected_body = []
             continue
-        if line.startswith("#elif target_os == TargetOS.") and line.endswith(" {"):
-            in_arm = True
-            selected = line.startswith("#elif target_os == TargetOS.%s {" % os_name)
-            depth = 0
-            continue
-        if line.startswith("#else {"):
+        if stripped == "#else {" and not in_arm:
             in_arm = True
             selected = False
             depth = 0
+            selected_body = []
             continue
-        if not in_arm:
-            out.append(line)
+        if in_arm:
+            if stripped == "}" and depth == 0:
+                in_arm = False
+                if selected and selected_body is not None:
+                    out.extend(_evaluate_arch_chain(selected_body, arch_name, os_error))
+                selected_body = None
+                continue
+            if selected:
+                selected_body.append(line)
+            depth += line.count("{") - line.count("}")
             continue
-        if line == "}" and depth == 0:
-            in_arm = False
-            continue
-        depth += line.count("{") - line.count("}")
-        if selected:
-            out.append(line)
+        out.append(line)
     return out
 
 
-def verify_round_trip(merged: list[str], header_len: int, order: list[str],
-                      bodies: dict[str, list[str]]) -> None:
-    for name in order:
-        expected = Counter(_normalized(e) for e in split_elements(bodies[name]))
+def verify_round_trip(merged: list[str], header_len: int,
+                      variants: list[tuple[str, str]],
+                      bodies: dict[tuple[str, str], list[str]],
+                      os_error: str | None = None) -> None:
+    for variant in variants:
+        expected = Counter(_normalized(e) for e in split_elements(bodies[variant]))
         got = Counter(_normalized(e) for e in
-                      split_elements(evaluate_arm(merged, name, header_len)))
+                      split_elements(evaluate_unit(merged, header_len, variant[0],
+                                                   variant[1], os_error)))
         if expected != got:
-            raise SystemExit("merge round-trip failed for %s" % name)
+            raise SystemExit("merge round-trip failed for %s/%s" % variant)
 
 
 def rewrite_libs(libs: Path, os_error: str) -> int:
@@ -240,10 +358,12 @@ def rewrite_libs(libs: Path, os_error: str) -> int:
     for path in sorted(libs.glob("*.mu")):
         lines = path.read_text(encoding="utf-8").splitlines()
         header, header_len = split_header(lines)
-        bodies = {name: evaluate_arm(lines, name, header_len) for name in PLATFORMS}
-        merged = merge_arms(header, list(PLATFORMS), bodies,
+        bodies = {variant: evaluate_unit(lines, header_len, variant[0], variant[1],
+                                         os_error)
+                  for variant in VARIANTS}
+        merged = merge_arms(header, list(VARIANTS), bodies,
                             "cstd.%s: %s" % (path.stem, os_error))
-        verify_round_trip(merged, len(header), list(PLATFORMS), bodies)
+        verify_round_trip(merged, len(header), list(VARIANTS), bodies, os_error)
         path.write_text("\n".join(merged) + "\n", encoding="utf-8", newline="\n")
         count += 1
     return count
@@ -252,7 +372,10 @@ def rewrite_libs(libs: Path, os_error: str) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--windows", default=str(HERE / "out" / "windows" / "cstd"))
-    parser.add_argument("--linux", default=str(HERE / "out" / "linux" / "cstd"))
+    parser.add_argument("--linux", default=str(HERE / "out" / "linux" / "cstd"),
+                        help="Linux x86_64 staged units")
+    parser.add_argument("--linux-aarch64", default=str(HERE / "out" / "linux-aarch64" / "cstd"),
+                        help="Linux AArch64 staged units")
     parser.add_argument("--macos", default=str(HERE / "out" / "macos" / "cstd"))
     parser.add_argument("--out", default=str(HERE / "out" / "merged" / "cstd"))
     parser.add_argument("--os-error", default="no arm for this target")
@@ -265,39 +388,33 @@ def main() -> int:
         print("rewrote %d units in %s" % (count, args.rewrite_libs))
         return 0
 
-    windows = Path(args.windows)
-    linux = Path(args.linux)
-    macos = Path(args.macos)
-    has_macos = (macos / "defs.mu").exists()
+    sources = {
+        ("Windows", "X86_64"): Path(args.windows),
+        ("Linux", "X86_64"): Path(args.linux),
+        ("Linux", "AArch64"): Path(args.linux_aarch64),
+        ("MacOS", "AArch64"): Path(args.macos),
+    }
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-
-    order = ["Windows", "Linux"] + (["MacOS"] if has_macos else [])
-    for path in sorted(windows.glob("*.mu")):
-        linux_path = linux / path.name
-        if not linux_path.exists():
-            raise SystemExit("missing Linux unit: " + str(linux_path))
-        macos_path = macos / path.name
-        if has_macos and not macos_path.exists():
-            raise SystemExit("missing macOS unit: " + str(macos_path))
+    order = list(VARIANTS)
+    count = 0
+    for path in sorted(sources[order[0]].glob("*.mu")):
         if path.name == "defs.mu":
-            header, win_body = split_full(path)
-            linux_body = split_full(linux_path)[1]
-            macos_body = split_full(macos_path)[1] if has_macos else []
+            header = split_full(path)[0]
+            bodies = {variant: split_full(sources[variant] / path.name)[1]
+                      for variant in order}
         else:
-            header, win_body = split_arm(path, "Windows")
-            linux_body = split_arm(linux_path, "Linux")[1]
-            macos_body = split_arm(macos_path, "MacOS")[1] if has_macos else []
-        bodies = {"Windows": win_body, "Linux": linux_body}
-        if has_macos:
-            bodies["MacOS"] = macos_body
+            header = split_arm(path, "Windows")[0]
+            bodies = {variant: split_arm(sources[variant] / path.name, variant[0])[1]
+                      for variant in order}
         merged = merge_arms(header, order, bodies,
                             "cstd.%s: %s" % (path.stem, args.os_error))
-        verify_round_trip(merged, len(header), order, bodies)
+        verify_round_trip(merged, len(header), order, bodies, args.os_error)
         (out / path.name).write_text("\n".join(merged) + "\n", encoding="utf-8",
                                      newline="\n")
+        count += 1
 
-    print("merged %d units into %s" % (len(list(out.glob('*.mu'))), out))
+    print("merged %d units into %s" % (count, out))
     return 0
 
 
