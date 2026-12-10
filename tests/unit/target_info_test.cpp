@@ -38,6 +38,7 @@ MU_TEST(target, parses_cli_target_option) {
   CHECK(windows.value().arch == muc::host_target().arch);
   CHECK(windows.value().abi == muc::Abi::Ucrt);
   CHECK(windows.value().crt == muc::CrtKind::Ucrt);
+  CHECK(windows.value().eh_abi == muc::EhAbi::ItaniumSeh);
 
   auto linux_arm = muc::parse_target_option("linux-aarch64");
   CHECK(linux_arm.has_value());

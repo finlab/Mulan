@@ -21,7 +21,7 @@ enum class Os { Windows, Linux, MacOS, Freestanding };
 enum class Arch { X86_64, AArch64 };
 enum class Abi { Msvc, Ucrt, Gnu, Musl, Darwin, None };
 enum class Endianness { Little, Big };
-enum class EhAbi { Itanium, MsvcSeh, None };
+enum class EhAbi { Itanium, ItaniumSeh, MsvcSeh, None };
 enum class CrtKind { Msvcrt, Ucrt, Glibc, Musl, DarwinLibc, None };
 
 // Comptime member spellings (S18.5.R07): TargetOS.Windows, TargetArch.X86_64, ...

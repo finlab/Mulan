@@ -135,7 +135,9 @@ Result<TargetInfo, TargetErrorInfo> make_target(Os os, Arch arch, Abi abi) {
       target.long_align = 4;
       target.long_double_bits = 64;  // long double == double
       target.long_double_align = 8;
-      target.eh_abi = EhAbi::MsvcSeh;
+      // The supported Windows toolchain links with MinGW gcc: the C++ EH ABI is
+      // Itanium over the SEH unwinder. A future MSVC-ABI toolchain uses MsvcSeh.
+      target.eh_abi = abi == Abi::Msvc ? EhAbi::MsvcSeh : EhAbi::ItaniumSeh;
       // msvcrt is not a supported runtime; both Windows ABI spellings mean UCRT.
       target.crt = CrtKind::Ucrt;
       target.has_threads = true;
@@ -258,6 +260,7 @@ std::string_view abi_name(Abi abi) noexcept {
 std::string_view eh_abi_name(EhAbi abi) noexcept {
   switch (abi) {
     case EhAbi::Itanium: return "itanium";
+    case EhAbi::ItaniumSeh: return "itanium-seh";
     case EhAbi::MsvcSeh: return "msvc-seh";
     case EhAbi::None: return "none";
   }
