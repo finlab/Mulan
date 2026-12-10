@@ -109,7 +109,8 @@ def run_capture(cmd: list[str], timeout: int) -> tuple[int, bytes, bytes]:
 
 
 def run_case(muc: Path, libs: Path, name: str, entry: Path, include_dir: Path | None,
-             expected: Path, verbose: bool, eh: str | None = None) -> bool:
+             expected: Path, verbose: bool, eh: str | None = None,
+             release: bool = False) -> bool:
     want, want_exit, extra = parse_expected(expected)
     BUILD.mkdir(parents=True, exist_ok=True)
     exe = BUILD / (name + (".exe" if os.name == "nt" else ""))
@@ -120,6 +121,8 @@ def run_case(muc: Path, libs: Path, name: str, entry: Path, include_dir: Path | 
     cmd += ["build", str(entry), "-o", str(exe), "--run", *extra]
     if eh is not None:
         cmd.append(f"--eh={eh}")
+    if release:
+        cmd.append("--release")
     try:
         returncode, stdout_bytes, stderr_bytes = run_capture(cmd, RUN_TIMEOUT)
     except subprocess.TimeoutExpired:
@@ -227,6 +230,8 @@ def main() -> int:
     parser.add_argument("--libs", type=Path, default=ROOT / "libs")
     parser.add_argument("--eh", choices=["pending", "unwind", "none"], default=None,
                         help="exception lowering mode passed to muc build")
+    parser.add_argument("--release", action="store_true",
+                        help="build cases with --release (also disables checked builds)")
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args()
 
@@ -249,7 +254,7 @@ def main() -> int:
             print(f"FAIL {name}: missing {expected}")
             continue
         if run_case(args.muc, args.libs, name, entry, include_dir, expected, args.verbose,
-                    args.eh):
+                    args.eh, args.release):
             passed += 1
     for name, entry, include_dir in errors:
         expected = ERRORS_EXPECTED / (name + ".txt")
