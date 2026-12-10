@@ -6353,6 +6353,9 @@ Debug allocator leak accounting, plus the leak it found.
 - Regression adjustments: the leak accounting exposed two cases. `ref_param_rc_generic`
   now runs leak-free (the bug is fixed), and `generic_recursive` breaks its deliberate
   self-cycle before exit (a cycle is a leak by design, not what the test exercises).
+- Reporting hooks (`muc_rt_free` corruption/double-free, bounds, null) now call `fflush`
+  before `abort`. `abort` does not flush stdio and `printf` is block-buffered whenever
+  stdout is a pipe, so CI lost the abort messages that the regression expectations check.
 
 Tests: regression `debug_allocator_leak` (one leaked 40-byte allocation, exit 0);
 `codegen.debug_allocator_adds_redzones` also checks the live counters and the atexit

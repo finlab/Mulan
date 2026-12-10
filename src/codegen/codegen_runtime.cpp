@@ -61,6 +61,11 @@ namespace codegen_detail {
         llvm::FunctionType::get(llvm::Type::getInt32Ty(context_),
                                 {llvm::PointerType::getUnqual(context_)}, true);
     printf_ = module_->getOrInsertFunction("printf", printf_type);
+    // abort() does not flush stdio, so the reporting hooks flush before terminating;
+    // printf is block-buffered whenever stdout is a pipe (CI captures it that way).
+    fflush_ = module_->getOrInsertFunction(
+        "fflush", llvm::FunctionType::get(llvm::Type::getInt32Ty(context_),
+                                          {llvm::PointerType::getUnqual(context_)}, false));
     abort_ = module_->getOrInsertFunction(
         "abort", llvm::FunctionType::get(llvm::Type::getVoidTy(context_), false));
     malloc_ = module_->getOrInsertFunction(
@@ -382,11 +387,17 @@ namespace codegen_detail {
         builder.SetInsertPoint(corrupt);
         builder.CreateCall(printf_,
                            {string_literal("muc: debug allocator: heap corruption detected\n")});
+        builder.CreateCall(fflush_,
+                           {llvm::ConstantPointerNull::get(
+                               llvm::PointerType::getUnqual(context_))});
         builder.CreateCall(abort_);
         builder.CreateUnreachable();
         builder.SetInsertPoint(double_free);
         builder.CreateCall(printf_,
                            {string_literal("muc: debug allocator: double free detected\n")});
+        builder.CreateCall(fflush_,
+                           {llvm::ConstantPointerNull::get(
+                               llvm::PointerType::getUnqual(context_))});
         builder.CreateCall(abort_);
         builder.CreateUnreachable();
       } else {
@@ -963,6 +974,9 @@ namespace codegen_detail {
       std::vector<llvm::Value*> args{format, bounds_hook_->getArg(2), bounds_hook_->getArg(3),
                                      bounds_hook_->getArg(0), bounds_hook_->getArg(1)};
       builder.CreateCall(printf_, args);
+      builder.CreateCall(fflush_,
+                         {llvm::ConstantPointerNull::get(
+                             llvm::PointerType::getUnqual(context_))});
       builder.CreateCall(abort_);
       builder.CreateUnreachable();
     }
@@ -975,6 +989,9 @@ namespace codegen_detail {
       llvm::Value* format = string_literal("%s:%d: null pointer dereference\n");
       std::vector<llvm::Value*> args{format, null_hook_->getArg(0), null_hook_->getArg(1)};
       builder.CreateCall(printf_, args);
+      builder.CreateCall(fflush_,
+                         {llvm::ConstantPointerNull::get(
+                             llvm::PointerType::getUnqual(context_))});
       builder.CreateCall(abort_);
       builder.CreateUnreachable();
     }

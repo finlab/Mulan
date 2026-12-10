@@ -206,6 +206,7 @@ class Generator {
   std::vector<llvm::Function*> llvm_functions_;
   const mir::MirFunction* current_function_ = nullptr;
   llvm::FunctionCallee printf_;
+  llvm::FunctionCallee fflush_;
   llvm::FunctionCallee abort_;
   llvm::FunctionCallee malloc_;
   llvm::FunctionCallee free_;
