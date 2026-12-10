@@ -71,7 +71,7 @@ public const int SIG_ATOMIC_MIN = (-2147483647 - 1);
 public const int SIG_ATOMIC_MAX = 2147483647;
 public const size_t SIZE_MAX = 18446744073709551615;
 
-#if target_os == TargetOS.Windows {
+#if target_os == TargetOS.Windows and target_arch == TargetArch.X86_64 {
     public type int_fast16_t = short;
     public type int_fast32_t = int;
     public type uint_fast16_t = ushort;
@@ -98,12 +98,21 @@ public const size_t SIZE_MAX = 18446744073709551615;
     public const long INT_FAST32_MIN = (-9223372036854775807 - 1);
     public const long INT_FAST32_MAX = 9223372036854775807;
     public const ulong UINT_FAST32_MAX = 18446744073709551615;
-    public const wchar_t WCHAR_MIN = (-2147483647 - 1);
-    public const wchar_t WCHAR_MAX = 2147483647;
     public const wint_t WINT_MIN = 0;
     public const wint_t WINT_MAX = 4294967295;
+    #if target_arch == TargetArch.X86_64 {
+        public const wchar_t WCHAR_MIN = (-2147483647 - 1);
+        public const wchar_t WCHAR_MAX = 2147483647;
+    }
+    #elif target_arch == TargetArch.AArch64 {
+        public const wchar_t WCHAR_MIN = 0;
+        public const wchar_t WCHAR_MAX = 4294967295;
+    }
+    #else {
+        #error "cstd.stdint: no arm for this target"
+    }
 }
-#elif target_os == TargetOS.MacOS {
+#elif target_os == TargetOS.MacOS and target_arch == TargetArch.AArch64 {
     public type int_fast16_t = short;
     public type int_fast32_t = int;
     public type uint_fast16_t = ushort;

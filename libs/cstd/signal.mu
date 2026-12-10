@@ -12,7 +12,7 @@ public const int SIGTERM = 15;
 extern int raise(int p0);
 extern signal_handler signal(int p0, signal_handler p1);
 
-#if target_os == TargetOS.Windows {
+#if target_os == TargetOS.Windows and target_arch == TargetArch.X86_64 {
     // generated constants from <signal.h>
     public const int SIGABRT = 22;
 }
@@ -20,7 +20,7 @@ extern signal_handler signal(int p0, signal_handler p1);
     // generated constants from <signal.h>
     public const int SIGABRT = 6;
 }
-#elif target_os == TargetOS.MacOS {
+#elif target_os == TargetOS.MacOS and target_arch == TargetArch.AArch64 {
     // generated constants from <signal.h>
     public const int SIGABRT = 6;
 }

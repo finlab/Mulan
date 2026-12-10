@@ -38,7 +38,7 @@ extern int system(char* p0);
 extern size_t wcstombs(char* p0, wchar_t* p1, size_t p2);
 extern int wctomb(char* p0, wchar_t p1);
 
-#if target_os == TargetOS.Windows {
+#if target_os == TargetOS.Windows and target_arch == TargetArch.X86_64 {
     public const int RAND_MAX = 32767;
     extern int atol(char* p0);
     extern int labs(int p0);
@@ -54,7 +54,7 @@ extern int wctomb(char* p0, wchar_t p1);
     extern long strtol(char* p0, char** p1, int p2);
     extern ulong strtoul(char* p0, char** p1, int p2);
 }
-#elif target_os == TargetOS.MacOS {
+#elif target_os == TargetOS.MacOS and target_arch == TargetArch.AArch64 {
     public const int RAND_MAX = 2147483647;
     extern long atol(char* p0);
     extern long labs(long p0);

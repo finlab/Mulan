@@ -22,13 +22,13 @@ extern wint_t towupper(wint_t p0);
 extern wctrans_t wctrans(char* p0);
 extern wctype_t wctype(char* p0);
 
-#if target_os == TargetOS.Windows {
+#if target_os == TargetOS.Windows and target_arch == TargetArch.X86_64 {
     extern int iswalnum(wint_t p0);
 }
 #elif target_os == TargetOS.Linux {
     extern int iswalnum(wint_t p0);
 }
-#elif target_os == TargetOS.MacOS {
+#elif target_os == TargetOS.MacOS and target_arch == TargetArch.AArch64 {
     // Darwin declares the isw* and tow* families as macros over __istype, so the
         // clang AST has no FunctionDecl.  The C99 functions are still exported by
     // libSystem; declare the missing ones explicitly.

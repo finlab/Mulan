@@ -47,7 +47,7 @@ extern wchar_t* wmemset(wchar_t* p0, wchar_t p1, size_t p2);
 extern int wprintf(wchar_t* p0, ...);
 extern int wscanf(wchar_t* p0, ...);
 
-#if target_os == TargetOS.Windows {
+#if target_os == TargetOS.Windows and target_arch == TargetArch.X86_64 {
     // generated constants from <wchar.h>
     public const wint_t WEOF = 65535;
     extern wchar_t* wcschr(wchar_t* p0, wchar_t p1);
@@ -75,7 +75,7 @@ extern int wscanf(wchar_t* p0, ...);
     extern wchar_t* wmemcpy(wchar_t* p0, wchar_t* p1, size_t p2);
     extern wchar_t* wmemmove(wchar_t* p0, wchar_t* p1, size_t p2);
 }
-#elif target_os == TargetOS.MacOS {
+#elif target_os == TargetOS.MacOS and target_arch == TargetArch.AArch64 {
     // generated constants from <wchar.h>
     public const wint_t WEOF = -1;
     extern int* wcschr(int* p0, int p1);

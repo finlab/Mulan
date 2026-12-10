@@ -48,7 +48,7 @@ extern FILE* tmpfile();
 extern char* tmpnam(char* p0);
 extern int ungetc(int p0, FILE* p1);
 
-#if target_os == TargetOS.Windows {
+#if target_os == TargetOS.Windows and target_arch == TargetArch.X86_64 {
     public const int BUFSIZ = 512;
     public const int FILENAME_MAX = 260;
     public const int FOPEN_MAX = 20;
@@ -95,7 +95,7 @@ extern int ungetc(int p0, FILE* p1);
     extern FILE* stdout;
     extern FILE* stderr;
 }
-#elif target_os == TargetOS.MacOS {
+#elif target_os == TargetOS.MacOS and target_arch == TargetArch.AArch64 {
     public const int BUFSIZ = 1024;
     public const int FILENAME_MAX = 1024;
     public const int FOPEN_MAX = 20;

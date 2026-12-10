@@ -17,7 +17,7 @@ extern int fesetround(int p0);
 extern int fetestexcept(int p0);
 extern int feupdateenv(fenv_t* p0);
 
-#if target_os == TargetOS.Windows {
+#if target_os == TargetOS.Windows and target_arch == TargetArch.X86_64 {
     // generated constants from <fenv.h>
     public const int FE_DIVBYZERO = 8;
     public const int FE_INEXACT = 1;
@@ -30,18 +30,34 @@ extern int feupdateenv(fenv_t* p0);
     public const int FE_UPWARD = 512;
 }
 #elif target_os == TargetOS.Linux {
-    // generated constants from <fenv.h>
-    public const int FE_DIVBYZERO = 4;
-    public const int FE_INEXACT = 32;
     public const int FE_INVALID = 1;
-    public const int FE_OVERFLOW = 8;
-    public const int FE_UNDERFLOW = 16;
-    public const int FE_ALL_EXCEPT = 61;
-    public const int FE_DOWNWARD = 1024;
-    public const int FE_TOWARDZERO = 3072;
-    public const int FE_UPWARD = 2048;
+    #if target_arch == TargetArch.X86_64 {
+        // generated constants from <fenv.h>
+        public const int FE_DIVBYZERO = 4;
+        public const int FE_INEXACT = 32;
+        public const int FE_OVERFLOW = 8;
+        public const int FE_UNDERFLOW = 16;
+        public const int FE_ALL_EXCEPT = 61;
+        public const int FE_DOWNWARD = 1024;
+        public const int FE_TOWARDZERO = 3072;
+        public const int FE_UPWARD = 2048;
+    }
+    #elif target_arch == TargetArch.AArch64 {
+        // generated constants from <fenv.h>
+        public const int FE_DIVBYZERO = 2;
+        public const int FE_INEXACT = 16;
+        public const int FE_OVERFLOW = 4;
+        public const int FE_UNDERFLOW = 8;
+        public const int FE_ALL_EXCEPT = 31;
+        public const int FE_DOWNWARD = 8388608;
+        public const int FE_TOWARDZERO = 12582912;
+        public const int FE_UPWARD = 4194304;
+    }
+    #else {
+        #error "cstd.fenv: no arm for this target"
+    }
 }
-#elif target_os == TargetOS.MacOS {
+#elif target_os == TargetOS.MacOS and target_arch == TargetArch.AArch64 {
     // generated constants from <fenv.h>
     public const int FE_DIVBYZERO = 2;
     public const int FE_INEXACT = 16;

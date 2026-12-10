@@ -9,8 +9,6 @@ public const int CHAR_BIT = 8;
 public const int SCHAR_MIN = -128;
 public const int SCHAR_MAX = 127;
 public const int UCHAR_MAX = 255;
-public const int CHAR_MIN = -128;
-public const int CHAR_MAX = 127;
 public const int SHRT_MIN = -32768;
 public const int SHRT_MAX = 32767;
 public const int USHRT_MAX = 65535;
@@ -21,7 +19,9 @@ public const long LLONG_MIN = (-9223372036854775807 - 1);
 public const long LLONG_MAX = 9223372036854775807;
 public const ulong ULLONG_MAX = 18446744073709551615;
 
-#if target_os == TargetOS.Windows {
+#if target_os == TargetOS.Windows and target_arch == TargetArch.X86_64 {
+    public const int CHAR_MIN = -128;
+    public const int CHAR_MAX = 127;
     public const int LONG_MIN = (-2147483647 - 1);
     public const int LONG_MAX = 2147483647;
     public const uint ULONG_MAX = 4294967295;
@@ -32,8 +32,21 @@ public const ulong ULLONG_MAX = 18446744073709551615;
     public const long LONG_MAX = 9223372036854775807;
     public const ulong ULONG_MAX = 18446744073709551615;
     public const int MB_LEN_MAX = 16;
+    #if target_arch == TargetArch.X86_64 {
+        public const int CHAR_MIN = -128;
+        public const int CHAR_MAX = 127;
+    }
+    #elif target_arch == TargetArch.AArch64 {
+        public const int CHAR_MIN = 0;
+        public const int CHAR_MAX = 255;
+    }
+    #else {
+        #error "cstd.limits: no arm for this target"
+    }
 }
-#elif target_os == TargetOS.MacOS {
+#elif target_os == TargetOS.MacOS and target_arch == TargetArch.AArch64 {
+    public const int CHAR_MIN = -128;
+    public const int CHAR_MAX = 127;
     public const long LONG_MIN = (-9223372036854775807 - 1);
     public const long LONG_MAX = 9223372036854775807;
     public const ulong ULONG_MAX = 18446744073709551615;

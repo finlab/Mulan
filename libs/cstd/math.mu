@@ -111,7 +111,7 @@ extern float tgammaf(float p0);
 extern double trunc(double p0);
 extern float truncf(float p0);
 
-#if target_os == TargetOS.Windows {
+#if target_os == TargetOS.Windows and target_arch == TargetArch.X86_64 {
     extern int lrint(double p0);
     extern int lrintf(float p0);
     extern int lround(double p0);
@@ -127,7 +127,7 @@ extern float truncf(float p0);
     extern double scalbln(double p0, long p1);
     extern float scalblnf(float p0, long p1);
 }
-#elif target_os == TargetOS.MacOS {
+#elif target_os == TargetOS.MacOS and target_arch == TargetArch.AArch64 {
     extern long lrint(double p0);
     extern long lrintf(float p0);
     extern long lround(double p0);

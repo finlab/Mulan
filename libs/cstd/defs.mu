@@ -22,7 +22,7 @@ public struct imaxdiv_t {
 }
 public type signal_handler = (int) => void;
 
-#if target_os == TargetOS.Windows {
+#if target_os == TargetOS.Windows and target_arch == TargetArch.X86_64 {
     public type wchar_t = ushort;
     public type wint_t = ushort;
     public type clock_t = int;
@@ -71,16 +71,12 @@ public type signal_handler = (int) => void;
     }
 }
 #elif target_os == TargetOS.Linux {
-    public type wchar_t = int;
     public type wint_t = uint;
     public type clock_t = long;
     public type wctype_t = ulong;
     public type wctrans_t = ulong;
     align(8) struct fpos_t { public byte[16] data; }
     align(4) struct mbstate_t { public byte[8] data; }
-    align(4) struct fenv_t { public byte[32] data; }
-    align(2) struct fexcept_t { public byte[2] data; }
-    align(8) struct jmp_buf { public byte[200] data; }
     align(8) struct tm {
         public int tm_sec;
         public int tm_min;
@@ -118,8 +114,23 @@ public type signal_handler = (int) => void;
         public long quot;
         public long rem;
     }
+    #if target_arch == TargetArch.X86_64 {
+        public type wchar_t = int;
+        align(4) struct fenv_t { public byte[32] data; }
+        align(2) struct fexcept_t { public byte[2] data; }
+        align(8) struct jmp_buf { public byte[200] data; }
+    }
+    #elif target_arch == TargetArch.AArch64 {
+        public type wchar_t = uint;
+        align(4) struct fenv_t { public byte[8] data; }
+        align(4) struct fexcept_t { public byte[4] data; }
+        align(8) struct jmp_buf { public byte[312] data; }
+    }
+    #else {
+        #error "cstd.defs: no arm for this target"
+    }
 }
-#elif target_os == TargetOS.MacOS {
+#elif target_os == TargetOS.MacOS and target_arch == TargetArch.AArch64 {
     public type wchar_t = int;
     public type wint_t = int;
     public type clock_t = ulong;

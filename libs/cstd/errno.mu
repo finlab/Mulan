@@ -8,7 +8,7 @@ use cstd.defs;
 public const int EDOM = 33;
 public const int ERANGE = 34;
 
-#if target_os == TargetOS.Windows {
+#if target_os == TargetOS.Windows and target_arch == TargetArch.X86_64 {
     public const int EILSEQ = 42;
     // UCRT exposes errno through the accessor _errno(), not as a data symbol.
     extern int* _errno();
@@ -30,7 +30,7 @@ public const int ERANGE = 34;
         unsafe { return __errno_location(); }
     }
 }
-#elif target_os == TargetOS.MacOS {
+#elif target_os == TargetOS.MacOS and target_arch == TargetArch.AArch64 {
     public const int EILSEQ = 92;
     // Darwin exposes errno through __error(), not as a data symbol.
     extern int* __error();

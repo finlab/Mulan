@@ -14,7 +14,7 @@ extern time_t mktime(tm* p0);
 extern size_t strftime(char* p0, size_t p1, char* p2, tm* p3);
 extern time_t time(time_t* p0);
 
-#if target_os == TargetOS.Windows {
+#if target_os == TargetOS.Windows and target_arch == TargetArch.X86_64 {
     // generated constants from <time.h>
     public const int CLOCKS_PER_SEC = 1000;
 }
@@ -22,7 +22,7 @@ extern time_t time(time_t* p0);
     // generated constants from <time.h>
     public const long CLOCKS_PER_SEC = 1000000;
 }
-#elif target_os == TargetOS.MacOS {
+#elif target_os == TargetOS.MacOS and target_arch == TargetArch.AArch64 {
     // generated constants from <time.h>
     public const long CLOCKS_PER_SEC = 1000000;
 }

@@ -7,7 +7,7 @@ use cstd.defs;
 extern lconv* localeconv();
 extern char* setlocale(int p0, char* p1);
 
-#if target_os == TargetOS.Windows {
+#if target_os == TargetOS.Windows and target_arch == TargetArch.X86_64 {
     // generated constants from <locale.h>
     public const int LC_ALL = 0;
     public const int LC_COLLATE = 1;
@@ -25,7 +25,7 @@ extern char* setlocale(int p0, char* p1);
     public const int LC_NUMERIC = 1;
     public const int LC_TIME = 2;
 }
-#elif target_os == TargetOS.MacOS {
+#elif target_os == TargetOS.MacOS and target_arch == TargetArch.AArch64 {
     // generated constants from <locale.h>
     public const int LC_ALL = 0;
     public const int LC_COLLATE = 1;
