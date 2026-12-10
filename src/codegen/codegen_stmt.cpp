@@ -251,6 +251,11 @@ namespace codegen_detail {
             }
             builder.CreateStore(upgraded, slot(data.destination));
           } else if constexpr (std::is_same_v<T, mir::RaiseExceptionStmt>) {
+            if (data.unwind.present) {
+              fail("unwind exception codegen is not implemented");
+              builder.CreateUnreachable();
+              return;
+            }
             builder.CreateStore(
                 llvm::ConstantPointerNull::get(
                     llvm::PointerType::getUnqual(context_)),
@@ -392,6 +397,11 @@ namespace codegen_detail {
               builder.CreateStore(data_value, slot(data.destination));
             }
           } else if constexpr (std::is_same_v<T, mir::DynamicCallStmt>) {
+            if (data.unwind.present) {
+              fail("unwind exception codegen is not implemented");
+              builder.CreateUnreachable();
+              return;
+            }
             const TypeId dynamic_type =
                 current_function_->locals[data.receiver.value()].type;
             llvm::Value* address = slot(data.receiver);
@@ -474,6 +484,11 @@ namespace codegen_detail {
             builder.CreateUnreachable();
             builder.SetInsertPoint(done);
           } else if constexpr (std::is_same_v<T, mir::ThrowStmt>) {
+            if (data.unwind.present) {
+              fail("unwind exception codegen is not implemented");
+              builder.CreateUnreachable();
+              return;
+            }
             llvm::Type* i64 = llvm::Type::getInt64Ty(context_);
             if (!data.rethrow) {
               llvm::Value* value = operand(builder, data.value);
@@ -686,6 +701,11 @@ namespace codegen_detail {
                                     llvm::cast<llvm::PointerType>(ptr)),
                                 builder.CreateStructGEP(type(delegate), slot_value, 1));
           } else if constexpr (std::is_same_v<T, mir::IndirectCallStmt>) {
+            if (data.unwind.present) {
+              fail("unwind exception codegen is not implemented");
+              builder.CreateUnreachable();
+              return;
+            }
             llvm::Value* callee = operand(builder, data.callee);
             const TypeInfo& signature = types_.info(data.callee.type);
             const bool is_delegate = types_.is_delegate(data.callee.type);
@@ -770,6 +790,13 @@ namespace codegen_detail {
             emit_retain_at(builder, data.value.type, operand_address(builder, data.value));
           } else if constexpr (std::is_same_v<T, mir::ReleaseStmt>) {
             emit_release_at(builder, data.value.type, operand_address(builder, data.value));
+          } else if constexpr (std::is_same_v<T, mir::LandingPadStmt> ||
+                               std::is_same_v<T, mir::ResumeStmt> ||
+                               std::is_same_v<T, mir::EndCatchStmt> ||
+                               std::is_same_v<T, mir::TerminateStmt>) {
+            fail("unwind exception codegen is not implemented");
+            builder.CreateUnreachable();
+            return;
           } else if constexpr (std::is_same_v<T, mir::AllocateStmt>) {
             const TypeId object_type =
                 current_function_->locals[data.destination.value()].type;
@@ -786,6 +813,11 @@ namespace codegen_detail {
             // A constructor that threw leaves no constructed object: only the storage goes.
             emit_free(builder, operand(builder, data.value));
           } else {
+            if (data.unwind.present) {
+              fail("unwind exception codegen is not implemented");
+              builder.CreateUnreachable();
+              return;
+            }
             const mir::MirFunction& callee = unit_.functions.at(data.callee.value());
             const bool c_abi = callee.is_extern || callee.is_export;
             const CAggregate return_coercion =

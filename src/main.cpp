@@ -260,7 +260,9 @@ struct FrontEnd {
 
     mir_unit = muc::MirLowering(hir_unit, types, interner, build.checks.overflow,
                                 build.checks.bounds, build.checks.null,
-                                build.debug_assertions)
+                                build.debug_assertions,
+                                build.exception_mode == muc::ExceptionMode::Unwind &&
+                                    g_mir_only)
                    .lower();
     std::unordered_set<std::uint32_t> dtor_types;
     dtor_types.reserve(hir_unit.destructors.size());
@@ -807,6 +809,7 @@ int run(int argc, char** argv) {
     } else if (command == "--list-tests") {
       mode = OutputMode::ListTests;
     }
+    g_mir_only = mode == OutputMode::DumpMir || mode == OutputMode::VerifyMir;
     return run_front_end(args[2].c_str(), mode, defines);
   }
 

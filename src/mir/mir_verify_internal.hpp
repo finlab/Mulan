@@ -48,6 +48,9 @@ class Verifier {
                                                  const mir::Place& place, const char* where);
   bool check_operand(const mir::MirFunction& function, const mir::Operand& operand,
                      const char* where, bool allow_void = false);
+  // An unwind edge must be absent in pending mode and name a landing-pad block otherwise.
+  bool check_unwind_edge(const mir::MirFunction& function, const mir::UnwindEdge& edge,
+                         const char* where);
   bool rvalue_type(const mir::MirFunction& function, const mir::Rvalue& rvalue, TypeId* out,
                    const char* where);
   void verify_function(const mir::MirFunction& function, std::size_t index);

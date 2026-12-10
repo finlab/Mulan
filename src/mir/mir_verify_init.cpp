@@ -176,7 +176,8 @@ namespace mir_verify_detail {
                                      std::is_same_v<T, mir::MakeDynamicStmt> ||
                                      std::is_same_v<T, mir::ExceptionPendingStmt> ||
                                      std::is_same_v<T, mir::CatchMatchStmt> ||
-                                     std::is_same_v<T, mir::CatchBindStmt>) {
+                                     std::is_same_v<T, mir::CatchBindStmt> ||
+                                     std::is_same_v<T, mir::LandingPadStmt>) {
                   if (data.destination.valid()) {
                     out[data.destination.value()] = true;
                   }
@@ -286,7 +287,8 @@ namespace mir_verify_detail {
               } else if constexpr (std::is_same_v<T, mir::ExceptionPendingStmt>) {
                 if (data.destination.valid()) initialized[data.destination.value()] = true;
               } else if constexpr (std::is_same_v<T, mir::SetExceptionPendingStmt> ||
-                                   std::is_same_v<T, mir::UncaughtCheckStmt>) {
+                                   std::is_same_v<T, mir::UncaughtCheckStmt> ||
+                                   std::is_same_v<T, mir::TerminateStmt>) {
                 // No local effects.
               } else if constexpr (std::is_same_v<T, mir::RestoreExceptionPendingStmt>) {
                 // Reads the saved bool; no local effects.
@@ -311,7 +313,8 @@ namespace mir_verify_detail {
                   }
                 }
               } else if constexpr (std::is_same_v<T, mir::CatchMatchStmt> ||
-                                   std::is_same_v<T, mir::CatchBindStmt>) {
+                                   std::is_same_v<T, mir::CatchBindStmt> ||
+                                   std::is_same_v<T, mir::LandingPadStmt>) {
                 if (data.destination.valid()) {
                   initialized[data.destination.value()] = true;
                 }
@@ -322,6 +325,12 @@ namespace mir_verify_detail {
                   if (data.tag_destination.valid()) {
                     initialized[data.tag_destination.value()] = true;
                   }
+                }
+              } else if constexpr (std::is_same_v<T, mir::ResumeStmt> ||
+                                   std::is_same_v<T, mir::EndCatchStmt>) {
+                if (data.exception.valid() && data.exception.value() < initialized.size() &&
+                    !initialized[data.exception.value()]) {
+                  fail("exception control: exception slot is uninitialized");
                 }
               } else if constexpr (std::is_same_v<T, mir::DelegateEqualsStmt>) {
                 check_operand_initialized(function, function_index, b, data.left,

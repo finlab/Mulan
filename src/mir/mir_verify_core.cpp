@@ -63,6 +63,24 @@ namespace mir_verify_detail {
   }
 
 
+  bool Verifier::check_unwind_edge(const mir::MirFunction& function,
+                                   const mir::UnwindEdge& edge, const char* where) {
+    if (!edge.present) return true;
+    if (!unit_.unwind_exceptions) {
+      return fail(std::string(where) + ": unwind edge in pending mode");
+    }
+    if (!edge.target.valid() || edge.target.value() >= function.blocks.size()) {
+      return fail(std::string(where) + ": unwind target out of range");
+    }
+    const mir::BasicBlock& pad = function.blocks[edge.target.value()];
+    if (pad.stmts.empty() ||
+        !std::holds_alternative<mir::LandingPadStmt>(pad.stmts.front().data)) {
+      return fail(std::string(where) + ": unwind target is not a landing pad");
+    }
+    return true;
+  }
+
+
   void Verifier::verify_function(const mir::MirFunction& function, std::size_t index) {
     if (function.id != FuncId{static_cast<std::uint32_t>(index)}) {
       fail("function " + std::to_string(index) + ": id does not match its index");
@@ -136,6 +154,34 @@ namespace mir_verify_detail {
       verify_block(function, index, block);
       if (!error_.empty()) return;
     }
+    if (unit_.unwind_exceptions) {
+      std::vector<bool> landing(function.blocks.size(), false);
+      for (std::size_t b = 0; b < function.blocks.size(); ++b) {
+        const mir::BasicBlock& block = function.blocks[b];
+        landing[b] = !block.stmts.empty() &&
+                     std::holds_alternative<mir::LandingPadStmt>(
+                         block.stmts.front().data);
+      }
+      for (const mir::BasicBlock& block : function.blocks) {
+        if (!block.terminator) continue;
+        std::visit(
+            [&](const auto& terminator) {
+              using T = std::decay_t<decltype(terminator)>;
+              if constexpr (std::is_same_v<T, mir::GotoTerminator>) {
+                if (landing[terminator.target.value()]) {
+                  fail("landing pad is a normal control-flow target");
+                }
+              } else if constexpr (std::is_same_v<T, mir::BranchTerminator>) {
+                if (landing[terminator.then_block.value()] ||
+                    landing[terminator.else_block.value()]) {
+                  fail("landing pad is a normal control-flow target");
+                }
+              }
+            },
+            *block.terminator);
+        if (!error_.empty()) return;
+      }
+    }
     verify_initialization(function, index, is_param);
     if (!error_.empty()) return;
 
@@ -147,9 +193,26 @@ namespace mir_verify_detail {
 
   void Verifier::verify_block(const mir::MirFunction& function, std::size_t function_index,
                     const mir::BasicBlock& block) {
-    for (const mir::Stmt& statement : block.stmts) {
+    for (std::size_t s = 0; s < block.stmts.size(); ++s) {
+      const mir::Stmt& statement = block.stmts[s];
       if (!statement.span.valid()) {
         fail("function " + std::to_string(function_index) + ": statement has no source span");
+        return;
+      }
+      if (std::holds_alternative<mir::LandingPadStmt>(statement.data) && s != 0) {
+        fail("function " + std::to_string(function_index) +
+             ": landing pad is not the first statement of its block");
+        return;
+      }
+      if (unit_.unwind_exceptions &&
+          (std::holds_alternative<mir::ExceptionPendingStmt>(statement.data) ||
+           std::holds_alternative<mir::SetExceptionPendingStmt>(statement.data) ||
+           std::holds_alternative<mir::RestoreExceptionPendingStmt>(statement.data) ||
+           std::holds_alternative<mir::ExceptionStateStmt>(statement.data) ||
+           std::holds_alternative<mir::RestoreExceptionStateStmt>(statement.data) ||
+           std::holds_alternative<mir::UncaughtCheckStmt>(statement.data))) {
+        fail("function " + std::to_string(function_index) +
+             ": pending-flag statement in unwind mode");
         return;
       }
       std::visit(
@@ -237,6 +300,7 @@ namespace mir_verify_detail {
                   fail("call: destination type is not the return type");
                 }
               }
+              if (!check_unwind_edge(function, data.unwind, "call")) return;
             } else if constexpr (std::is_same_v<T, mir::CheckBoundsStmt>) {
               if (!check_operand(function, data.index, "bounds check")) return;
               if (data.has_dynamic_length) {
@@ -441,6 +505,7 @@ namespace mir_verify_detail {
               if (!types_.is_class(data.tag)) {
                 fail("raise: tag is not a class");
               }
+              if (!check_unwind_edge(function, data.unwind, "raise")) return;
             } else if constexpr (std::is_same_v<T, mir::FreeObjectStmt>) {
               if (!check_operand(function, data.value, "free object")) return;
               if (!types_.is_class(data.value.type)) {
@@ -561,6 +626,7 @@ namespace mir_verify_detail {
               for (const mir::Operand& arg : data.args) {
                 if (!check_operand(function, arg, "dynamic call argument")) return;
               }
+              if (!check_unwind_edge(function, data.unwind, "dynamic call")) return;
             } else if constexpr (std::is_same_v<T, mir::ExceptionPendingStmt>) {
               if (!data.destination.valid() ||
                   data.destination.value() >= function.locals.size()) {
@@ -596,6 +662,14 @@ namespace mir_verify_detail {
                     !types_.is_dynamic_interface(data.value.type)) {
                   fail("throw: value is not a class handle");
                 }
+              } else if (unit_.unwind_exceptions) {
+                // The raw slot holds the runtime exception object captured by the catch.
+                if (!data.raw_value.valid() ||
+                    data.raw_value.value() >= function.locals.size() ||
+                    !types_.is_pointer(
+                        function.locals[data.raw_value.value()].type)) {
+                  fail("rethrow: raw slot is not an exception pointer");
+                }
               } else if (data.raw_value.valid()) {
                 if (data.raw_value.value() >= function.locals.size() ||
                     !types_.is_pointer(
@@ -608,6 +682,7 @@ namespace mir_verify_detail {
                   fail("rethrow: tag slot is not ulong");
                 }
               }
+              if (!check_unwind_edge(function, data.unwind, "throw")) return;
             } else if constexpr (std::is_same_v<T, mir::CatchMatchStmt>) {
               if (!data.destination.valid() ||
                   data.destination.value() >= function.locals.size()) {
@@ -619,6 +694,20 @@ namespace mir_verify_detail {
               }
               if (!types_.is_class(data.type) && !types_.is_interface(data.type)) {
                 fail("catch: type is not a class or interface");
+              }
+              if (data.from_unwind) {
+                if (!unit_.unwind_exceptions) {
+                  fail("catch: unwind match in pending mode");
+                  return;
+                }
+                if (!data.exception.valid() ||
+                    data.exception.value() >= function.locals.size() ||
+                    !types_.is_pointer(
+                        function.locals[data.exception.value()].type)) {
+                  fail("catch: exception slot is not a pointer");
+                }
+              } else if (unit_.unwind_exceptions) {
+                fail("catch: pending match in unwind mode");
               }
             } else if constexpr (std::is_same_v<T, mir::CatchBindStmt>) {
               if (!data.destination.valid() ||
@@ -648,6 +737,20 @@ namespace mir_verify_detail {
                         types_.ulong_type()) {
                   fail("catch bind: tag slot is not ulong");
                 }
+              }
+              if (data.from_unwind) {
+                if (!unit_.unwind_exceptions) {
+                  fail("catch bind: unwind binding in pending mode");
+                  return;
+                }
+                if (!data.exception.valid() ||
+                    data.exception.value() >= function.locals.size() ||
+                    !types_.is_pointer(
+                        function.locals[data.exception.value()].type)) {
+                  fail("catch bind: exception slot is not a pointer");
+                }
+              } else if (unit_.unwind_exceptions) {
+                fail("catch bind: pending binding in unwind mode");
               }
             } else if constexpr (std::is_same_v<T, mir::DelegateEqualsStmt>) {
               if (!check_operand(function, data.left, "delegate equals")) return;
@@ -809,6 +912,7 @@ namespace mir_verify_detail {
                   fail("indirect call: destination type mismatch");
                 }
               }
+              if (!check_unwind_edge(function, data.unwind, "indirect call")) return;
             } else if constexpr (std::is_same_v<T, mir::ExternStoreStmt>) {
               if (!check_operand(function, data.value, "extern store")) return;
               if (!types_.implicitly_convertible(data.value.type, data.type)) {
@@ -819,6 +923,36 @@ namespace mir_verify_detail {
               if (!check_operand(function, data.value, "reference count")) return;
               if (!release_needed(data.value.type)) {
                 fail("reference count: operand is not a managed value");
+              }
+            } else if constexpr (std::is_same_v<T, mir::LandingPadStmt>) {
+              if (!unit_.unwind_exceptions) {
+                fail("landing pad in pending mode");
+                return;
+              }
+              if (!data.destination.valid() ||
+                  data.destination.value() >= function.locals.size()) {
+                fail("landing pad: destination out of range");
+                return;
+              }
+              if (!types_.is_pointer(
+                      function.locals[data.destination.value()].type)) {
+                fail("landing pad: destination is not a pointer");
+              }
+            } else if constexpr (std::is_same_v<T, mir::TerminateStmt>) {
+              if (!unit_.unwind_exceptions) {
+                fail("terminate in pending mode");
+              }
+            } else if constexpr (std::is_same_v<T, mir::ResumeStmt> ||
+                                 std::is_same_v<T, mir::EndCatchStmt>) {
+              if (!unit_.unwind_exceptions) {
+                fail("exception control statement in pending mode");
+                return;
+              }
+              if (!data.exception.valid() ||
+                  data.exception.value() >= function.locals.size() ||
+                  !types_.is_pointer(
+                      function.locals[data.exception.value()].type)) {
+                fail("exception control statement: exception slot is not a pointer");
               }
             }
           },

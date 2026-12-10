@@ -30,15 +30,33 @@ bool has_pointer_projection(const mir::Place& place) {
   return false;
 }
 
+void set_unwind_edge(mir::StmtData& data, BlockId target) {
+  std::visit(
+      [&](auto& value) {
+        using T = std::decay_t<decltype(value)>;
+        if constexpr (std::is_same_v<T, mir::CallStmt> ||
+                      std::is_same_v<T, mir::DynamicCallStmt> ||
+                      std::is_same_v<T, mir::IndirectCallStmt> ||
+                      std::is_same_v<T, mir::ThrowStmt> ||
+                      std::is_same_v<T, mir::RaiseExceptionStmt>) {
+          value.unwind.target = target;
+          value.unwind.present = true;
+        }
+      },
+      data);
+}
+
 }  // namespace
 
 MirLowering::MirLowering(const hir::HirUnit& hir, const TypeTable& types,
                          const StringInterner& interner, bool overflow_checks,
-                         bool bounds_checks, bool null_checks, bool debug_assertions)
+                         bool bounds_checks, bool null_checks, bool debug_assertions,
+                         bool unwind_exceptions)
     : overflow_checks_(overflow_checks),
       bounds_checks_(bounds_checks),
       null_checks_(null_checks),
       debug_assertions_(debug_assertions),
+      unwind_exceptions_(unwind_exceptions),
       hir_(hir),
       types_(types),
       interner_(interner) {}
@@ -47,12 +65,13 @@ void MirLowering::internal(const char* message) { throw std::logic_error(message
 
 mir::MirUnit MirLowering::lower() {
   mir::MirUnit unit;
+  unit.unwind_exceptions = unwind_exceptions_;
   for (std::size_t i = 0; i < hir_.function_count(); ++i) {
     unit.functions.push_back(lower_function(hir_.function(FuncId{static_cast<std::uint32_t>(i)}), i));
   }
   mark_ref_return_values(unit);
   insert_class_rc(unit);
-  protect_destructors(unit);
+  if (!unwind_exceptions_) protect_destructors(unit);
   unit.destructors = hir_.destructors;
   for (const hir::DefinedGlobal& global : hir_.defined_globals) {
     mir::MirDefinedGlobal lowered_global;
@@ -105,7 +124,12 @@ void MirLowering::emit(mir::Stmt statement) {
                        std::holds_alternative<mir::DynamicCallStmt>(statement.data) ||
                        std::holds_alternative<mir::IndirectCallStmt>(statement.data);
   block(current_block_).stmts.push_back(std::move(statement));
-  if (is_call) emit_exception_check();
+  if (!is_call) return;
+  if (unwind_exceptions_) {
+    if (call_may_throw(block(current_block_).stmts.back())) emit_unwind_edge();
+  } else {
+    emit_exception_check();
+  }
 }
 
 mir::UnsafeKind MirLowering::classify_unsafe(const mir::Stmt& statement) const {
@@ -154,7 +178,83 @@ mir::UnsafeKind MirLowering::classify_unsafe(const mir::Stmt& statement) const {
       statement.data);
 }
 
+bool MirLowering::call_may_throw(const mir::Stmt& statement) const {
+  return std::visit(
+      [&](const auto& data) -> bool {
+        using T = std::decay_t<decltype(data)>;
+        if constexpr (std::is_same_v<T, mir::CallStmt>) {
+          if (data.mem != mir::MemIntrinsic::None || !data.callee.valid()) return false;
+          const hir::HirFunction& callee = hir_.function(data.callee);
+          return !callee.is_extern && !callee.is_noexcept;
+        } else if constexpr (std::is_same_v<T, mir::IndirectCallStmt>) {
+          return !types_.info(data.callee.type).is_noexcept;
+        } else if constexpr (std::is_same_v<T, mir::DynamicCallStmt>) {
+          // An interface slot does not record noexcept, so keep the edge.
+          return true;
+        } else {
+          return false;
+        }
+      },
+      statement.data);
+}
+
+void MirLowering::emit_unwind_edge(MirLocalId free_on_failure) {
+  const BlockId pad = new_block();
+  set_unwind_edge(block(current_block_).stmts.back().data, pad);
+
+  // A call emitted inside a destructor or cleanup pad must not start a second unwind.
+  const bool terminate = emitting_drop_ || emitting_unwind_cleanup_;
+  const bool dispatch = !terminate && !exception_targets_.empty();
+  const BlockId saved = current_block_;
+  current_block_ = pad;
+  const TypeId exception_type = types_.pointer_to(types_.byte_type());
+  const MirLocalId exception = new_temp(exception_type);
+  block(current_block_).stmts.push_back(
+      mir::Stmt{function_->span, mir::LandingPadStmt{exception, dispatch}});
+  if (terminate) {
+    block(current_block_).stmts.push_back(
+        mir::Stmt{function_->span, mir::TerminateStmt{}});
+    set_terminator(mir::UnreachableTerminator{});
+    current_block_ = saved;
+    return;
+  }
+  mir::AssignStmt save;
+  save.place = mir::Place{inflight_exception_, {}};
+  save.rvalue = mir::Operand{exception_type, mir::Place{exception, {}}};
+  block(current_block_).stmts.push_back(mir::Stmt{function_->span, std::move(save)});
+  if (free_on_failure.valid()) {
+    // The constructor of an allocated object threw: free the storage, no destructor.
+    mir::FreeObjectStmt release;
+    release.value =
+        mir::Operand{function_->locals[free_on_failure.value()].type,
+                     mir::Place{free_on_failure, {}}};
+    block(current_block_).stmts.push_back(mir::Stmt{function_->span, std::move(release)});
+  }
+  const bool saved_cleanup = emitting_unwind_cleanup_;
+  emitting_unwind_cleanup_ = true;
+  if (!statement_temp_marks_.empty()) {
+    const std::size_t from = exception_targets_.empty()
+                                 ? 0
+                                 : statement_temp_marks_.back();
+    emit_temp_releases_from(from, function_->span);
+  }
+  if (try_scope_depths_.empty()) {
+    emit_scope_drops(0, function_->span, true);
+  } else {
+    emit_scope_drops(try_scope_depths_.back(), function_->span);
+  }
+  emitting_unwind_cleanup_ = saved_cleanup;
+  const BlockId target =
+      exception_targets_.empty() ? ensure_unwind() : exception_targets_.back();
+  set_terminator(mir::GotoTerminator{target});
+  current_block_ = saved;
+}
+
 void MirLowering::emit_exception_check(MirLocalId free_on_failure) {
+  if (unwind_exceptions_) {
+    emit_unwind_edge(free_on_failure);
+    return;
+  }
   const MirLocalId flag = new_temp(types_.bool_type());
   mir::ExceptionPendingStmt pending;
   pending.destination = flag;
@@ -208,6 +308,13 @@ BlockId MirLowering::emit_raise(TypeId tag, Span span) {
   const BlockId saved = current_block_;
   current_block_ = fail;
   emit(mir::Stmt{span, mir::RaiseExceptionStmt{tag}});
+  if (unwind_exceptions_) {
+    // The raise unwinds like a throwing call; its landing pad runs the scope cleanups.
+    emit_exception_check();
+    set_terminator(mir::UnreachableTerminator{});
+    current_block_ = saved;
+    return fail;
+  }
   if (try_scope_depths_.empty()) {
     emit_scope_drops(0, span, true);
   } else {
@@ -255,27 +362,46 @@ void MirLowering::lower_try(const hir::HirTry& try_stmt, Span span) {
     mir::CatchMatchStmt match;
     match.destination = flag;
     match.type = clause.type;
+    if (unwind_exceptions_) {
+      match.from_unwind = true;
+      match.exception = inflight_exception_;
+    }
     emit(mir::Stmt{span, std::move(match)});
     set_terminator(mir::BranchTerminator{
         mir::Operand{types_.bool_type(), mir::Place{flag, {}}}, handlers[i],
         i + 1 < tests.size() ? tests[i + 1] : unmatched_target});
 
     current_block_ = handlers[i];
-    block(current_block_).stmts.push_back(
-        mir::Stmt{span, mir::SetExceptionPendingStmt{false}});
+    if (!unwind_exceptions_) {
+      block(current_block_).stmts.push_back(
+          mir::Stmt{span, mir::SetExceptionPendingStmt{false}});
+    }
     mir::CatchBindStmt bind;
     bind.destination = MirLocalId{clause.binding.value()};
     bind.type = clause.type;
     bind.dynamic_binding = clause.dynamic_binding;
-    if (clause.value_binding.valid()) {
-      bind.value_destination = MirLocalId{clause.value_binding.value()};
-    }
-    if (clause.tag_binding.valid()) {
-      bind.tag_destination = MirLocalId{clause.tag_binding.value()};
+    if (unwind_exceptions_) {
+      bind.from_unwind = true;
+      bind.exception = inflight_exception_;
+      // The raw capture keeps the runtime exception object for `throw;`.
+      if (clause.value_binding.valid()) {
+        bind.value_destination = MirLocalId{clause.value_binding.value()};
+      }
+    } else {
+      if (clause.value_binding.valid()) {
+        bind.value_destination = MirLocalId{clause.value_binding.value()};
+      }
+      if (clause.tag_binding.valid()) {
+        bind.tag_destination = MirLocalId{clause.tag_binding.value()};
+      }
     }
     emit(mir::Stmt{span, std::move(bind)});
     lower_stmt(hir_.stmt(clause.body));
     if (current_block_.valid()) {
+      if (unwind_exceptions_) {
+        block(current_block_).stmts.push_back(
+            mir::Stmt{span, mir::EndCatchStmt{inflight_exception_}});
+      }
       // The handler owns the caught reference; release it on normal completion so the
       // object is not kept alive until function teardown.
       if (clause.binding.valid()) {

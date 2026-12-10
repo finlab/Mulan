@@ -23,10 +23,12 @@ class MirLowering {
  public:
   // Expects a HIR unit that passed verification: lowering trusts types and ids and treats
   // inconsistencies as internal errors. TypeTable is only read for void-ness and types.
+  // `unwind_exceptions` selects table-driven unwinding: throwing calls get landing-pad
+  // successors instead of the pending-flag check statements.
   MirLowering(const hir::HirUnit& hir, const TypeTable& types,
               const StringInterner& interner, bool overflow_checks = true,
               bool bounds_checks = true, bool null_checks = true,
-              bool debug_assertions = true);
+              bool debug_assertions = true, bool unwind_exceptions = false);
 
   mir::MirUnit lower();
 
@@ -43,6 +45,9 @@ class MirLowering {
   bool function_unsafe_ = false;
   // Unsafe operations keep a debug-build precondition check when this is true.
   bool debug_assertions_ = true;
+  // Table-driven unwinding: calls that can raise carry `UnwindEdge`s to landing pads instead
+  // of the pending-flag check statements.
+  bool unwind_exceptions_ = false;
   [[nodiscard]] mir::MirFunction lower_function(const hir::HirFunction& function,
                                                 std::size_t index);
   void insert_class_rc(mir::MirUnit& unit);
@@ -142,6 +147,10 @@ class MirLowering {
   void emit(mir::Stmt statement);
   void set_terminator(mir::Terminator terminator);
   void emit_exception_check(MirLocalId free_on_failure = {});
+  // Unwind mode: whether a call statement can raise and therefore needs an unwind edge.
+  [[nodiscard]] bool call_may_throw(const mir::Stmt& statement) const;
+  // Unwind mode: attaches the landing-pad successor to the statement just emitted.
+  void emit_unwind_edge(MirLocalId free_on_failure = {});
   [[nodiscard]] BlockId ensure_unwind();
   void lower_try(const hir::HirTry& try_stmt, Span span);
   [[nodiscard]] BlockId emit_raise(TypeId tag, Span span);
@@ -161,6 +170,12 @@ class MirLowering {
   mir::MirFunction* function_ = nullptr;
   BlockId current_block_;
   BlockId function_unwind_;
+  // Unwind mode: the in-flight exception object, shared by the per-call landing pads and the
+  // catch dispatch; allocated once per function.
+  MirLocalId inflight_exception_;
+  // Unwind mode: set while the landing-pad cleanup statements are emitted, so a call there
+  // gets a terminate pad instead of a nested dispatch edge.
+  bool emitting_unwind_cleanup_ = false;
   std::vector<BlockId> exception_targets_;
   std::vector<LoopTargets> loop_stack_;
 };

@@ -188,11 +188,20 @@ struct MakeDelegateStmt {
   MirLocalId destination;
   FuncId source;
 };
+// Exceptional successor of a statement that can raise. When the statement unwinds, control
+// resumes at `target`, a landing-pad block (`LandingPadStmt` first). The normal path continues
+// with the next statement, or is unreachable for throw/raise statements.
+struct UnwindEdge {
+  BlockId target;
+  bool present = false;
+};
+
 struct IndirectCallStmt {
   Operand callee;
   std::vector<Operand> args;
   bool has_destination = false;
   MirLocalId destination;
+  UnwindEdge unwind;
 };
 struct ExternStoreStmt {
   InternedString name;
@@ -225,6 +234,7 @@ struct CallStmt {
   bool has_destination = false;
   Place destination;
   MemIntrinsic mem = MemIntrinsic::None;
+  UnwindEdge unwind;
 };
 
 // Runtime-check policy carried by check statements (mir-contracts §4.4). 0.1 lowering emits
@@ -238,8 +248,7 @@ enum class CheckPolicy : std::uint8_t {
 };
 
 // `0 <= index < length`, checked before a place with an index projection is used.
-struct CheckBoundsStmt {
-  Operand index;
+struct CheckBoundsStmt {  Operand index;
   std::uint64_t length = 0;
   bool has_dynamic_length = false;
   Operand length_operand;
@@ -288,6 +297,7 @@ struct WeakUpgradeStmt {
 // Raises a language-provided error (used by the safety checks above).
 struct RaiseExceptionStmt {
   TypeId tag;
+  UnwindEdge unwind;
 };
 
 // Acquire a borrow guard: retain the owner handle, increment its active-borrow word, and
@@ -368,6 +378,7 @@ struct DynamicCallStmt {
   std::vector<Operand> args;  // excludes the data pointer
   bool has_destination = false;
   MirLocalId destination;
+  UnwindEdge unwind;
 };
 
 // Exceptions propagate through a pending flag: throws set it and return; every call site
@@ -401,12 +412,36 @@ struct ThrowStmt {
   MirLocalId raw_value;
   bool tag_from_local = false;
   MirLocalId tag_local;
+  UnwindEdge unwind;
+};
+// First statement of a landing-pad block: the unwinder has installed this frame at the block
+// and the in-flight exception object is stored in `destination` (a raw byte pointer).
+struct LandingPadStmt {
+  MirLocalId destination;
+  // true: the pad dispatches to the enclosing catch clauses; false: the pad only runs
+  // cleanups and then resumes unwinding. Mirrors the LSDA action (non-zero vs cleanup).
+  bool dispatch = false;
+};
+// No handler in this function matched: continue unwinding in the caller.
+struct ResumeStmt {
+  MirLocalId exception;
+};
+// The exception must not propagate (a destructor running during cleanup, or an ABI
+// boundary): call the runtime terminate path.
+struct TerminateStmt {};
+// The handler finished: release the catch binding and the exception object.
+struct EndCatchStmt {
+  MirLocalId exception;
 };
 // Terminates with an uncaught-exception report when the pending flag is set.
 struct UncaughtCheckStmt {};
 struct CatchMatchStmt {
   MirLocalId destination;  // bool
   TypeId type;
+  // Unwind mode: test this exception object (`LandingPadStmt` destination) instead of the
+  // pending tag globals.
+  MirLocalId exception;
+  bool from_unwind = false;
 };
 struct CatchBindStmt {
   MirLocalId destination;  // class handle, or a dynamic interface value
@@ -415,6 +450,10 @@ struct CatchBindStmt {
   // Raw exception handle and concrete tag captured for `throw;` (optional).
   MirLocalId value_destination;
   MirLocalId tag_destination;
+  // Unwind mode: bind from this exception object (`LandingPadStmt` destination). The raw
+  // capture then holds the exception object itself, for `muc_rt_rethrow`.
+  MirLocalId exception;
+  bool from_unwind = false;
 };
 
 // Class reference counting; operands are handles (null is a no-op).
@@ -447,6 +486,7 @@ using StmtData = std::variant<AssignStmt, ClearStmt, CallStmt, CheckBoundsStmt, 
                               RestoreExceptionPendingStmt, ExceptionStateStmt,
                               RestoreExceptionStateStmt,
                               ThrowStmt, UncaughtCheckStmt, CatchMatchStmt, CatchBindStmt,
+                              LandingPadStmt, ResumeStmt, EndCatchStmt, TerminateStmt,
                               RaiseExceptionStmt>;
 
 // Why a statement is unsafe: raw pointer access, a call into an unsafe function, or a raw
@@ -557,6 +597,9 @@ struct MirUnit {
   std::vector<Conformance> conformances;
   std::unordered_map<std::uint32_t, FuncId> destructors;
   std::vector<MirDefinedGlobal> defined_globals;
+  // The unit was lowered with table-driven unwinding: calls/throws carry `UnwindEdge`s and
+  // landing-pad blocks replace the pending-flag statements. Codegen must match the mode.
+  bool unwind_exceptions = false;
 };
 
 }  // namespace muc::mir

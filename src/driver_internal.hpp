@@ -36,6 +36,9 @@ extern std::optional<bool> g_bounds_override;
 extern std::optional<bool> g_null_override;
 extern std::optional<bool> g_overflow_override;
 extern std::optional<muc::ExceptionMode> g_exception_mode_override;
+// The current command stops at MIR (`--dump-mir` / `--verify-mir`). Until codegen grows
+// invoke/landingpad, only these commands lower `--eh=unwind` with the table-driven model.
+extern bool g_mir_only;
 extern std::optional<muc::OptLevel> g_opt_override;
 extern std::uint32_t g_max_nesting;
 

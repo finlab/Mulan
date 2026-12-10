@@ -454,6 +454,12 @@ if(MUC_BUILD_TESTS)
     COMMAND muc build "${MUC_MINIMAL}" -o "${MUC_EH_EXE}" --eh=unwind --run
             --cc "${CMAKE_C_COMPILER}")
 
+  # Phase 2 acceptance: the table-driven MIR lowers and verifies even though codegen does
+  # not emit invoke/landingpad yet.
+  set(MUC_EH_TRY "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/fixtures/try_catch.mu")
+  add_test(NAME cli_verify_mir_eh_unwind
+    COMMAND muc --verify-mir "${MUC_EH_TRY}" --eh=unwind)
+
   set(MUC_PARA "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/fixtures/para_expr.mu")
   set(MUC_PARA_ST_EXE "${CMAKE_CURRENT_BINARY_DIR}/tests/para_single${CMAKE_EXECUTABLE_SUFFIX}")
   add_test(NAME cli_single_thread_rejects_para

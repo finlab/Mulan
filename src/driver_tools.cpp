@@ -37,6 +37,8 @@ std::optional<bool> g_null_override;
 std::optional<bool> g_overflow_override;
 // Explicit exception-lowering mode; independent of the profile.
 std::optional<muc::ExceptionMode> g_exception_mode_override;
+// `--dump-mir` / `--verify-mir`: the command stops before codegen.
+bool g_mir_only = false;
 // Explicit optimization-level override; applied after the profile so argument order is irrelevant.
 std::optional<muc::OptLevel> g_opt_override;
 // Parser/HIR recursion cap; the CLI option may lower or raise it (bounded by kMaxNestingLimit).

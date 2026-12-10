@@ -107,8 +107,11 @@ bool MirLowering::emit_struct_drop(MirLocalId local, Span span) {
         call.args.push_back(mir::Operand{pointer_type, mir::Place{pointer, {}}});
         emitting_drop_ = true;
         emit(mir::Stmt{span, std::move(call)});
-        // Destructors are implicitly noexcept: an escaping exception terminates.
-        emit(mir::Stmt{span, mir::UncaughtCheckStmt{}});
+        if (!unwind_exceptions_) {
+          // Destructors are implicitly noexcept: an escaping exception terminates.
+          emit(mir::Stmt{span, mir::UncaughtCheckStmt{}});
+        }
+        // Unwind mode: the destructor call gets a terminate landing pad (see emit()).
         emitting_drop_ = false;
       }
       for (std::size_t i = info.fields.size(); i-- > 0;) {

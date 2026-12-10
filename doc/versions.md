@@ -6440,3 +6440,35 @@ Table-driven exception runtime foundation (`--eh=unwind`).
   The unwind runtime is only compiled into binaries that explicitly request
   `--eh=unwind`.
 
+#### build 792 — 2026-12-11
+
+Table-driven unwind MIR (`--eh=unwind`, MIR-only until codegen lands).
+
+- MIR: calls, dynamic calls, indirect calls, `throw`, and safety raises carry an
+  `UnwindEdge` to a landing-pad block; new statements `LandingPadStmt`,
+  `ResumeStmt`, `EndCatchStmt`, `TerminateStmt`; catch match/bind carry the
+  in-flight exception object; `MirUnit::unwind_exceptions` records the mode.
+- Lowering: `MirLowering(..., unwind_exceptions)` emits a per-call landing pad
+  that runs the same temporary releases and scope drops as the pending model,
+  then goes to the enclosing catch dispatch (or the function resume pad).
+  Calls inside drop cleanup get a terminate pad. `throw` lowers to the throw
+  statement plus an unwind edge and an unreachable terminator; catch clauses
+  test/bind through the shared in-flight slot and end with `end_catch`.
+  `protect_destructors` and the pending-flag statements are pending-mode only.
+- Verifier: unwind targets must be landing pads, landing pads are not normal
+  control-flow targets and must open their block, mode gating rejects
+  pending statements in unwind units and unwind edges in pending units.
+- Codegen does not implement invoke/landingpad yet: units that actually contain
+  unwind edges report an explicit error, so only `--dump-mir`/`--verify-mir`
+  lower `--eh=unwind` with the table-driven model for now (`muc build
+  --eh=unwind` keeps the pending lowering and links the runtime).
+- Verified: all 256 unit fixtures and all 356 regression cases verify
+  identically in pending and unwind MIR modes; CTest 326/326.
+
+## Performance / size evidence
+
+- The default `--eh=pending` path is unchanged; the `--eh=unwind` build path
+  still lowers with the pending model, so no generated code or linked size
+  changes. The MIR additions only affect `--dump-mir`/`--verify-mir` with
+  `--eh=unwind`.
+

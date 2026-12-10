@@ -73,6 +73,11 @@ std::string_view binary_op_name(BinaryOp op) {
   return "?";
 }
 
+std::string unwind_suffix(const mir::UnwindEdge& edge) {
+  if (!edge.present) return {};
+  return " unwind bb" + std::to_string(edge.target.value());
+}
+
 class Printer {
  public:
   Printer(const mir::MirUnit& unit, const TypeTable& types, const StringInterner& interner)
@@ -282,7 +287,11 @@ class Printer {
                         operand(function, data.weak) + " else bb" +
                         std::to_string(data.fail.value()));
           } else if constexpr (std::is_same_v<T, mir::RaiseExceptionStmt>) {
-            line(3, "raise " + type(data.tag));
+            std::string text = "raise " + type(data.tag);
+            if (data.unwind.present) {
+              text += " unwind bb" + std::to_string(data.unwind.target.value());
+            }
+            line(3, text);
           } else if constexpr (std::is_same_v<T, mir::AllocateStmt>) {
             line(3, place(function, mir::Place{data.destination, {}}) + " = alloc " +
                         std::to_string(data.bytes));
@@ -312,7 +321,7 @@ class Printer {
               if (i != 0) text += ", ";
               text += operand(function, data.args[i]);
             }
-            line(3, text + ")");
+            line(3, text + ")" + unwind_suffix(data.unwind));
           } else if constexpr (std::is_same_v<T, mir::ExceptionPendingStmt>) {
             line(3, place(function, mir::Place{data.destination, {}}) + " = exc_pending");
           } else if constexpr (std::is_same_v<T, mir::SetExceptionPendingStmt>) {
@@ -328,13 +337,29 @@ class Printer {
           } else if constexpr (std::is_same_v<T, mir::UncaughtCheckStmt>) {
             line(3, "check_uncaught");
           } else if constexpr (std::is_same_v<T, mir::ThrowStmt>) {
-            line(3, data.rethrow ? "rethrow" : "throw " + operand(function, data.value));
+            line(3, (data.rethrow ? "rethrow" : "throw " + operand(function, data.value)) +
+                        unwind_suffix(data.unwind));
           } else if constexpr (std::is_same_v<T, mir::CatchMatchStmt>) {
             line(3, place(function, mir::Place{data.destination, {}}) + " = catch " +
-                        type(data.type));
+                        type(data.type) + (data.from_unwind ? " from " +
+                                                                 place(function,
+                                                                       mir::Place{data.exception, {}})
+                                                           : ""));
           } else if constexpr (std::is_same_v<T, mir::CatchBindStmt>) {
             line(3, place(function, mir::Place{data.destination, {}}) + " = exception " +
-                        type(data.type));
+                        type(data.type) + (data.from_unwind ? " from " +
+                                                                 place(function,
+                                                                       mir::Place{data.exception, {}})
+                                                           : ""));
+          } else if constexpr (std::is_same_v<T, mir::LandingPadStmt>) {
+            line(3, place(function, mir::Place{data.destination, {}}) + " = landingpad" +
+                        (data.dispatch ? " dispatch" : " cleanup"));
+          } else if constexpr (std::is_same_v<T, mir::ResumeStmt>) {
+            line(3, "resume " + place(function, mir::Place{data.exception, {}}));
+          } else if constexpr (std::is_same_v<T, mir::EndCatchStmt>) {
+            line(3, "end_catch " + place(function, mir::Place{data.exception, {}}));
+          } else if constexpr (std::is_same_v<T, mir::TerminateStmt>) {
+            line(3, "terminate");
           } else if constexpr (std::is_same_v<T, mir::DelegateEqualsStmt>) {
             line(3, place(function, mir::Place{data.destination, {}}) + " = delegateeq " +
                         operand(function, data.left) + " " +
@@ -369,7 +394,7 @@ class Printer {
               if (i != 0) text += ", ";
               text += operand(function, data.args[i]);
             }
-            line(3, text + ")");
+            line(3, text + ")" + unwind_suffix(data.unwind));
           } else if constexpr (std::is_same_v<T, mir::ExternStoreStmt>) {
             line(3, "extern " + std::string(interner_.view(data.name)) + " = " +
                         operand(function, data.value));
@@ -387,7 +412,7 @@ class Printer {
               text += operand(function, data.args[i]);
             }
             text += ")";
-            line(3, text);
+            line(3, text + unwind_suffix(data.unwind));
           }
         },
         statement.data);

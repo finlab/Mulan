@@ -705,19 +705,27 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
             thrown.tag_from_local = true;
             thrown.tag_local = MirLocalId{data.tag_binding.value()};
           }
-          emit_scope_drops(
-              try_scope_depths_.empty() ? 0 : try_scope_depths_.back(),
-              statement.span);
-          emit(mir::Stmt{statement.span, std::move(thrown)});
-          // The runtime retained the exception value; abandon the statement's temporaries
-          // (including the thrown value expression) on this path.
-          if (!statement_temp_marks_.empty()) {
-            emit_temp_releases_from(statement_temp_marks_.back(), statement.span);
+          if (unwind_exceptions_) {
+            // The throw raises immediately; the landing pad runs the scope cleanups.
+            emit(mir::Stmt{statement.span, std::move(thrown)});
+            emit_exception_check();
+            set_terminator(mir::UnreachableTerminator{});
+            current_block_ = BlockId{};
+          } else {
+            emit_scope_drops(
+                try_scope_depths_.empty() ? 0 : try_scope_depths_.back(),
+                statement.span);
+            emit(mir::Stmt{statement.span, std::move(thrown)});
+            // The runtime retained the exception value; abandon the statement's temporaries
+            // (including the thrown value expression) on this path.
+            if (!statement_temp_marks_.empty()) {
+              emit_temp_releases_from(statement_temp_marks_.back(), statement.span);
+            }
+            const BlockId target =
+                exception_targets_.empty() ? ensure_unwind() : exception_targets_.back();
+            set_terminator(mir::GotoTerminator{target});
+            current_block_ = BlockId{};
           }
-          const BlockId target =
-              exception_targets_.empty() ? ensure_unwind() : exception_targets_.back();
-          set_terminator(mir::GotoTerminator{target});
-          current_block_ = BlockId{};
         } else if constexpr (std::is_same_v<T, hir::HirPara>) {
           // Sequential bootstrap: sections capture the enclosing scope and run in order.
           for (HirStmtId section : data.sections) {

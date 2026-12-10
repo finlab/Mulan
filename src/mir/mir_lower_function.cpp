@@ -69,6 +69,7 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
   initialized_locals_.clear();
   current_block_ = BlockId{};
   function_unwind_ = BlockId{};
+  inflight_exception_ = MirLocalId{};
   exception_targets_.clear();
   ctor_cleanup_ = BlockId{};
   field_flags_.clear();
@@ -76,6 +77,10 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
   if (function.body.valid()) {
     lowered.entry = new_block();
     current_block_ = lowered.entry;
+    // Every landing pad and the catch dispatch share one in-flight slot per function.
+    if (unwind_exceptions_) {
+      inflight_exception_ = new_temp(types_.pointer_to(types_.byte_type()));
+    }
     const auto has_struct_dtor = [&](TypeId type) {
       return types_.is_struct(type) && hir_.destructors.contains(type.value());
     };
@@ -246,24 +251,31 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
     }
     if (function_unwind_.valid()) {
       current_block_ = function_unwind_;
-      // Only the entry point reports an uncaught exception; other functions return a default
-      // value with the pending flag set so callers can continue unwinding.
-      if (interner_.view(function.name) == "main" || lowered.is_noexcept) {
-        mir::Stmt uncaught{lowered.span, mir::UncaughtCheckStmt{}};
-        block(current_block_).stmts.push_back(std::move(uncaught));
-      }
-      if (types_.is_void(lowered.return_type)) {
-        set_terminator(mir::ReturnTerminator{});
+      if (unwind_exceptions_) {
+        // No cleanup in this frame matched: continue unwinding in the caller.
+        block(current_block_).stmts.push_back(
+            mir::Stmt{lowered.span, mir::ResumeStmt{inflight_exception_}});
+        set_terminator(mir::UnreachableTerminator{});
       } else {
-        const MirLocalId fallback = new_temp(lowered.return_type);
-        mir::AssignStmt zero;
-        zero.place = mir::Place{fallback, {}};
-        zero.rvalue = mir::ZeroRvalue{lowered.return_type};
-        emit(mir::Stmt{lowered.span, std::move(zero)});
-        mir::ReturnTerminator ret;
-        ret.has_value = true;
-        ret.value = mir::Operand{lowered.return_type, mir::Place{fallback, {}}};
-        set_terminator(std::move(ret));
+        // Only the entry point reports an uncaught exception; other functions return a default
+        // value with the pending flag set so callers can continue unwinding.
+        if (interner_.view(function.name) == "main" || lowered.is_noexcept) {
+          mir::Stmt uncaught{lowered.span, mir::UncaughtCheckStmt{}};
+          block(current_block_).stmts.push_back(std::move(uncaught));
+        }
+        if (types_.is_void(lowered.return_type)) {
+          set_terminator(mir::ReturnTerminator{});
+        } else {
+          const MirLocalId fallback = new_temp(lowered.return_type);
+          mir::AssignStmt zero;
+          zero.place = mir::Place{fallback, {}};
+          zero.rvalue = mir::ZeroRvalue{lowered.return_type};
+          emit(mir::Stmt{lowered.span, std::move(zero)});
+          mir::ReturnTerminator ret;
+          ret.has_value = true;
+          ret.value = mir::Operand{lowered.return_type, mir::Place{fallback, {}}};
+          set_terminator(std::move(ret));
+        }
       }
     }
 
