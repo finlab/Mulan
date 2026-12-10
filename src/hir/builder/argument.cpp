@@ -38,6 +38,16 @@ HirExprId HirBuilder::build_argument(const ast::Expr& argument,
   const bool by_ref = parameter.mode == hir::ParamMode::Ref ||
                       parameter.mode == hir::ParamMode::ConstRef ||
                       parameter.mode == hir::ParamMode::Move;
+  // A union with hook-bearing members is reference-only (decision A, 2026-12-10); even a
+  // `move` parameter would need derived move operations it does not have.
+  if (union_reference_only(parameter.type) &&
+      parameter.mode != hir::ParamMode::Ref &&
+      parameter.mode != hir::ParamMode::ConstRef) {
+    error(span, DiagId::SemaUnsupported,
+          "a union with hook-bearing members cannot be passed by value; take a "
+          "'const ref' or a pointer");
+    return make_error(span);
+  }
   if (!by_ref) {
     if (types_.kind(parameter.type) == TypeKind::Array) {
       error(span, DiagId::SemaUnsupported,
@@ -45,8 +55,7 @@ HirExprId HirBuilder::build_argument(const ast::Expr& argument,
       return make_error(span);
     }
     HirExprId value = build_expr(argument, parameter.type);
-    if ((types_.is_struct(parameter.type) || types_.is_variant(parameter.type) ||
-         types_.is_union(parameter.type)) &&
+    if ((types_.is_struct(parameter.type) || types_.is_variant(parameter.type)) &&
         std::holds_alternative<hir::HirPlaceRead>(unit_.expr(value).data) &&
         !move_exprs_.contains(value.value())) {
       std::unordered_set<std::uint32_t> copy_seen;

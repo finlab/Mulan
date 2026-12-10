@@ -151,6 +151,8 @@ bool HirBuilder::type_movable(TypeId type,
       return true;
     }
     case TypeKind::Union:
+      // A union with hook-bearing members is reference-only (decision A, 2026-12-10).
+      if (union_reference_only(type)) return false;
       for (const StructField& field : types_.info(type).fields) {
         if (!type_movable(field.type, seen)) return false;
       }

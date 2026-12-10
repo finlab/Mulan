@@ -6232,3 +6232,30 @@ Moved variant scrutinees and array element unwind cleanup.
 
 - Only functions that run moved-variant matching or throwing array element hooks change;
   other programs generate identical code.
+
+#### build 786 — 2026-12-10
+
+Union value-semantics decision (A): hook-bearing unions are reference-only.
+
+- Decision A for unions (2026-12-10): a union has no tag, so it does not derive member
+  hooks. A union whose member tree declares lifecycle hooks can only be used through
+  `ref`/`const ref`/a pointer; copy-initialization, assignment, by-value arguments,
+  `move` arguments, and by-value returns report `E_SEMA_UNSUPPORTED`.
+- `type_movable` rejects a hook-bearing union; POD unions keep C value semantics.
+- The new rule is documented as 07 S07.4.R07.7 (settled, not an implementation note).
+- Tests: positive `union_pod_value` (POD unions still copy/pass by value); negative
+  `union_hook_by_value`.
+
+## Performance / size evidence
+
+- Baseline: build 785 (saved binary), same toolchain, `--release`, x86_64-w64-mingw32.
+- Workloads: `tests/regression/cases/sum_basic.mu` and a hello-world unit.
+- Correctness control: full CTest 323/323, regression 785/785.
+
+| Metric | Before | After | Delta | Evidence |
+|---|---|---|---|---|
+| Linked size, sum_basic | 126371 B | 126371 B | 0 | L1 (paired builds) |
+| Linked size, hello | 124158 B | 124158 B | 0 | L1 (paired builds) |
+
+- Semantic checks only; programs without by-value hook-bearing unions generate identical
+  code.

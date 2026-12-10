@@ -209,6 +209,12 @@ HirStmtId HirBuilder::build_assignment(const ast::AssignStmt& assign) {
   }
 
   if (assign.op == ast::AssignOp::Assign) {
+    if (union_reference_only(target_type)) {
+      error(assign.span, DiagId::SemaUnsupported,
+            "assignment to a union with hook-bearing members is not supported; use a "
+            "pointer or construct a new value in place");
+      return {};
+    }
     if (types_.kind(target_type) == TypeKind::Array) {
       // C array semantics: no whole-array assignment; copy with `std.mem.copy` or per element.
       error(assign.span, DiagId::SemaUnsupported,

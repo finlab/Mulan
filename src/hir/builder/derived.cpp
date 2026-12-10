@@ -108,6 +108,14 @@ bool HirBuilder::derived_hook_supported(TypeId type, bool is_move,
   return supports(type);
 }
 
+bool HirBuilder::union_reference_only(TypeId type) const {
+  if (!types_.is_union(type)) return false;
+  return member_hooks_needed(type, false, false) ||
+         member_hooks_needed(type, true, false) ||
+         member_hooks_needed(type, false, true) ||
+         member_hooks_needed(type, true, true);
+}
+
 FuncId HirBuilder::synthesize_derived_hook(TypeId type, bool is_move, bool assignment) {
   auto& cache = assignment ? (is_move ? derived_move_assign_ids_ : derived_copy_assign_ids_)
                            : (is_move ? derived_move_ctor_ids_ : derived_copy_ctor_ids_);
