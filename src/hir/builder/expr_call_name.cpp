@@ -357,6 +357,17 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
           return finish(add(instance,
                             hir::HirConstruct{ctor->second, std::move(args)}));
         }
+        if (const auto generic = generic_union_decls_.find(generic_name);
+            generic != generic_union_decls_.end()) {
+          const TypeId instance =
+              instantiate_generic_union(generic->second, explicit_types, {}, expr.span);
+          if (types_.is_error(instance)) return make_error(expr.span);
+          // A union is a value type: `U<T>()` is its zero value.
+          if (call.args.empty()) return finish(zero_expr(instance, expr.span));
+          error(expr.span, DiagId::SemaUnsupported,
+                "a union has no constructors; initialize it with a brace list");
+          return make_error(expr.span);
+        }
         error(expr.span, DiagId::SemaUnsupported,
               "explicit type arguments apply only to generic functions and types");
         return make_error(expr.span);
@@ -628,6 +639,8 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
       if (!callee) {
         if (const auto type = peek_type(interner_.view(callee_name));
             type.has_value() && types_.is_union(*type)) {
+          // A union is a value type: `U()` is its zero value, like `U{}`.
+          if (call.args.empty()) return finish(zero_expr(*type, expr.span));
           error(expr.span, DiagId::SemaUnsupported,
                 "a union has no constructors; initialize it with a brace list");
           return make_error(expr.span);

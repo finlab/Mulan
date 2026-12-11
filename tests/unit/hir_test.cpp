@@ -871,6 +871,21 @@ MU_TEST(hir, supports_union_pointer_member_access) {
   CHECK(!ok.verify().has_value());
 }
 
+MU_TEST(hir, treats_unions_as_value_types) {
+  Lowered zero(
+      "union U { int i; float f; }\n"
+      "int f() { U a = U(); return a.i; }\n");
+  CHECK(!zero.diag.has_errors());
+  CHECK(!zero.verify().has_value());
+
+  Lowered generic(
+      "union Slot<T> { T value; }\n"
+      "void take<T: is_value(T) & has_default(T)>(T v) {}\n"
+      "int f() { Slot<int> s = Slot<int>(); take(s); return s.value; }\n");
+  CHECK(!generic.diag.has_errors());
+  CHECK(!generic.verify().has_value());
+}
+
 MU_TEST(hir, promoted_members_conflict_with_methods) {
   CHECK(Lowered(
             "struct S { union { int x; }; int x() const { return 1; } }\n"

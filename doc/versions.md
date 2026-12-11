@@ -6751,3 +6751,25 @@ Union member read safety, union pointer access, and promoted members.
 - Not affected. The new checks run only while building HIR. Union `->` emits the
   same accesses as the existing `(*p).m` form, and function-value calls reuse the
   struct field-call lowering. Linked size and runtime code are unchanged.
+
+#### build 802 — 2026-12-11
+
+Treat unions as value types for zero-value construction.
+
+- `U()` is the union zero value (all storage bytes zero), equivalent to `{}`,
+  and `U<T>()` works for generic union instances (`Slot<int>()`). `U()` is a
+  zero-value construction, not a constructor call: unions still declare no
+  constructors/methods/destructors.
+- This makes the direct spelling consistent with `is_value(U)` /
+  `has_default(U)` and with generic `T()` instantiated at a union; `U(value)`
+  still reports the brace-list diagnostic.
+- Spec: 03 S03.4.R02.3, 04 S04.1.R01.5/R02.1/R02.5, 10 S10.6, and decision 96
+  record the value-type treatment.
+- Tests: `union_zero_value`; extended HIR unit test for `U()` and generic
+  union zero values. Verified: full regression 840/840, `muc_unit_tests`
+  595/595.
+
+## Performance / size evidence
+
+- Not affected. `U()` lowers to the same zero-value assignment as `{}`; no
+  new generated code shapes and no runtime change.
