@@ -31,7 +31,7 @@ ast::VariantDecl* Parser::parse_variant_decl(ast::Visibility visibility,
                                              ast::LayoutSpec layout) {
   const Span start = peek().span;
   advance();  // 'variant'
-  if (layout.packed || layout.align != 0) {
+  if (layout.packed || layout.align_expr != nullptr) {
     error(peek(), DiagId::SemaUnsupported,
           "layout modifiers are not allowed on variants");
   }
@@ -110,6 +110,12 @@ ast::UnionDecl* Parser::parse_union_decl(ast::Visibility visibility,
   const Span start = peek().span;
   advance();  // 'union'
 
+  if (at(TokenKind::LBrace)) {
+    error(peek(), DiagId::SemaUnsupported,
+          "an anonymous union is only allowed as a struct or union member; declare a named union");
+    skip_top_item();
+    return nullptr;
+  }
   if (!at(TokenKind::Identifier)) {
     error(peek(), DiagId::ParseExpectedToken, "expected a union name");
     skip_top_item();
@@ -163,45 +169,7 @@ ast::UnionDecl* Parser::parse_union_decl(ast::Visibility visibility,
   }
 
   std::vector<ast::FieldDecl> fields;
-  while (!at(TokenKind::RBrace) && !at_end()) {
-    if ((at(TokenKind::KwPublic) || at(TokenKind::KwPrivate)) &&
-        peek(1).kind == TokenKind::Colon) {
-      // A union has no methods, so a type-private member would be unreachable. Keep every
-      // member public (03 S03.4.R02.5); continue parsing as public so one diagnostic is enough.
-      error(peek(), DiagId::SemaUnsupported,
-            "union members are always public; visibility sections are not allowed in a union");
-      advance();
-      advance();
-      continue;
-    }
-    const Token member_start = peek();
-    ast::TypeExpr* type = parse_type();
-    if (type == nullptr) {
-      skip_statement();
-      continue;
-    }
-    if (!at(TokenKind::Identifier)) {
-      error(peek(), DiagId::ParseExpectedToken, "expected a union member name");
-      skip_statement();
-      continue;
-    }
-    if (peek(1).kind == TokenKind::LParen) {
-      error(member_start, DiagId::SemaUnsupported, "unions cannot declare methods");
-      skip_statement();
-      continue;
-    }
-    do {
-      const Token& field_name = advance();
-      ast::FieldDecl field;
-      field.span = field_name.span;
-      field.type = type;
-      field.name = intern(field_name);
-      field.is_private = false;
-      fields.push_back(field);
-    } while (match(TokenKind::Comma));
-    if (!expect(TokenKind::Semicolon, "';'")) skip_statement();
-  }
-  if (!expect(TokenKind::RBrace, "'}'")) {
+  if (!parse_union_member_list(fields, false)) {
     skip_top_item();
     return nullptr;
   }
@@ -219,6 +187,99 @@ ast::UnionDecl* Parser::parse_union_decl(ast::Visibility visibility,
   program_.unions.push_back(declaration);
   declared_types_.insert(std::string(interner_.view(name)));
   return declaration;
+}
+
+bool Parser::parse_union_member_list(std::vector<ast::FieldDecl>& fields, bool is_private) {
+  while (!at(TokenKind::RBrace) && !at_end()) {
+    if (at(TokenKind::KwUnion)) {
+      if (peek(1).kind != TokenKind::LBrace) {
+        error(peek(), DiagId::SemaUnsupported,
+              "a member cannot declare a nested named union type; declare it at unit scope");
+        skip_statement();
+        continue;
+      }
+      ast::FieldDecl anonymous;
+      anonymous.span = peek().span;
+      anonymous.is_anonymous_union = true;
+      anonymous.is_private = is_private;
+      advance();  // 'union'
+      advance();  // '{'
+      if (!parse_union_member_list(anonymous.anonymous_members, is_private)) return false;
+      if (anonymous.anonymous_members.empty()) {
+        error(previous_token(), DiagId::SemaTypeMismatch,
+              "an anonymous union must have at least one member");
+      }
+      fields.push_back(std::move(anonymous));
+      if (!expect(TokenKind::Semicolon, "';'")) skip_statement();
+      continue;
+    }
+    if ((at(TokenKind::KwPublic) || at(TokenKind::KwPrivate)) &&
+        peek(1).kind == TokenKind::Colon) {
+      // A union has no methods, so a type-private member would be unreachable. Keep every
+      // member public (03 S03.4.R02.5); continue parsing as public so one diagnostic is enough.
+      error(peek(), DiagId::SemaUnsupported,
+            "union members are always public; visibility sections are not allowed in a union");
+      advance();
+      advance();
+      continue;
+    }
+    if ((at(TokenKind::KwPublic) || at(TokenKind::KwPrivate)) &&
+        peek(1).kind != TokenKind::Colon) {
+      // Member-level visibility exists for struct/class members only; drop the modifier and
+      // keep parsing the member as public.
+      error(peek(), DiagId::SemaUnsupported,
+            "union members are always public; member-level visibility is not allowed");
+      advance();
+    }
+    if (at(TokenKind::Tilde)) {
+      error(peek(), DiagId::SemaUnsupported, "a union cannot declare a destructor");
+      skip_statement();
+      continue;
+    }
+    if (at(TokenKind::KwStatic) || at(TokenKind::KwUnsafe)) {
+      error(peek(), DiagId::SemaUnsupported, "a union cannot declare methods");
+      skip_statement();
+      continue;
+    }
+    const Token member_start = peek();
+    ast::TypeExpr* type = parse_type();
+    if (type == nullptr) {
+      skip_statement();
+      continue;
+    }
+    if (at(TokenKind::LParen)) {
+      error(member_start, DiagId::SemaUnsupported,
+            "a union cannot declare a constructor; use a brace initializer");
+      skip_statement();
+      continue;
+    }
+    if (at(TokenKind::Identifier) && token_text(peek()) == "operator") {
+      error(peek(), DiagId::SemaUnsupported, "a union cannot declare operators");
+      skip_statement();
+      continue;
+    }
+    if (!at(TokenKind::Identifier)) {
+      error(peek(), DiagId::ParseExpectedToken, "expected a union member name");
+      skip_statement();
+      continue;
+    }
+    if (peek(1).kind == TokenKind::LParen) {
+      error(member_start, DiagId::SemaUnsupported, "a union cannot declare methods");
+      skip_statement();
+      continue;
+    }
+    do {
+      const Token& field_name = advance();
+      ast::FieldDecl field;
+      field.span = field_name.span;
+      field.type = type;
+      field.name = intern(field_name);
+      field.is_private = is_private;
+      fields.push_back(field);
+    } while (match(TokenKind::Comma));
+    if (!expect(TokenKind::Semicolon, "';'")) skip_statement();
+  }
+  return expect(TokenKind::RBrace, "'}'");
 }
 
 ast::EnumDecl* Parser::parse_enum_decl(ast::Visibility visibility) {

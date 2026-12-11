@@ -562,17 +562,57 @@ class HirBuilder {
                                      std::string_view name) const;
   void collect_signature_closure();
   std::unordered_map<std::uint32_t, std::unordered_set<std::string>> signature_exports_;
+  // `align(N)` is evaluated in the current manifest scope: literal/constant expressions and,
+  // inside a generic instantiation, the instance's value parameters (02 S02.6.R01.7).
+  struct ResolvedLayout {
+    bool packed = false;
+    std::uint32_t align = 0;
+  };
+  [[nodiscard]] std::optional<ResolvedLayout> resolve_layout(const ast::LayoutSpec& layout,
+                                                             Span span);
   // True when some bit patterns of the type are not valid values (S03.4.R02).
-  bool validate_layout(const std::vector<StructFieldSpec>& fields, ast::LayoutSpec layout,
+  bool validate_layout(const std::vector<StructFieldSpec>& fields, ResolvedLayout layout,
                        Span span);
   // `packed_safe(T)` (S02.6.R03): scalars, enums, pointers, static arrays and POD aggregates
   // without lifecycle hooks or managed fields. Conservative: incomplete/unknown types are not
   // packed-safe.
   [[nodiscard]] bool packed_safe(TypeId type) const;
+  // A non-packed union may hold an over-aligned POD member (the union's own alignment absorbs
+  // it); `packed` unions still require packed_safe.
+  [[nodiscard]] bool union_member_safe(TypeId type) const;
+  [[nodiscard]] bool packed_safe_impl(TypeId type, bool allow_explicit_align) const;
   // Rejects fields that cannot be packed: every field of a `packed` struct and every field of a
   // union (S02.6.R03.1, 03 S03.4).
   void validate_packed_fields(const std::vector<StructFieldSpec>& fields, bool packed,
                               bool is_union, Span span);
+  // A member of `union { ... };` promoted into the enclosing struct/union (03 S03.4.R05).
+  // `path` is the chain of field indices from the container to the member.
+  struct PromotedField {
+    std::string name;
+    std::vector<std::uint32_t> path;
+    TypeId type = TypeId{};
+    bool is_private = false;
+  };
+  std::unordered_map<std::uint32_t, std::vector<PromotedField>> promoted_fields_;
+  // Builds the hidden union type for one anonymous union; `promoted` receives entries whose
+  // paths start at the union's own members.
+  [[nodiscard]] TypeId build_anonymous_union_type(const ast::FieldDecl& declaration,
+                                                  std::string_view display,
+                                                  std::vector<PromotedField>& promoted);
+  // Records the container's promoted names and diagnoses collisions with its own fields.
+  void register_promoted_fields(TypeId container,
+                                const std::vector<StructFieldSpec>& fields,
+                                std::vector<PromotedField> promoted, std::string_view name,
+                                Span span);
+  std::uint64_t anonymous_union_counter_ = 0;
+  [[nodiscard]] std::optional<PromotedField> find_promoted_field(
+      TypeId type, std::string_view name) const;
+  [[nodiscard]] std::optional<std::uint64_t> promoted_field_offset(
+      TypeId container, const PromotedField& promoted) const;
+  // Appends the field projections that reach a promoted member; enforces the member's
+  // privacy against the current method owner.
+  void append_promoted_field(hir::HirPlace& place, TypeId container,
+                             const PromotedField& promoted, Span span);
   // `packed_safe` consults hook IDs that only exist after `declare_functions()`, so packed
   // structs and unions are validated in this deferred pass instead of at body completion.
   void validate_pending_packed_fields();

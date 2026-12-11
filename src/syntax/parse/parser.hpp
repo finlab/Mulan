@@ -77,6 +77,9 @@ class Parser {
                                      bool is_class = false);
   ast::EnumDecl* parse_enum_decl(ast::Visibility visibility);
   ast::UnionDecl* parse_union_decl(ast::Visibility visibility, ast::LayoutSpec layout);
+  // Parses a union member list after its `{`, through the closing `}`. Shared by named union
+  // declarations and anonymous unions; `is_private` is the enclosing section's visibility.
+  bool parse_union_member_list(std::vector<ast::FieldDecl>& fields, bool is_private);
   ast::VariantDecl* parse_variant_decl(ast::Visibility visibility, ast::LayoutSpec layout);
   ast::InterfaceDecl* parse_interface_decl(ast::Visibility visibility,
                                            bool is_sealed = false);

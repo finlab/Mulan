@@ -300,8 +300,14 @@ HirExprId HirBuilder::build_array_literal_expression(const ast::Expr& expr, Type
             // `{}` zero-initializes the value and names no field, so private fields are fine.
             if (!zero_literal && info.fields[i].is_private &&
                 current_method_owner_ != expected) {
-              error(expr.span, DiagId::SemaPrivateAccess,
-                    "field '" + info.fields[i].name + "' of '" + info.name + "' is private");
+              if (info.fields[i].name.rfind("$anon$", 0) == 0) {
+                error(expr.span, DiagId::SemaPrivateAccess,
+                      "an anonymous union member of '" + info.name + "' is private");
+              } else {
+                error(expr.span, DiagId::SemaPrivateAccess,
+                      "field '" + info.fields[i].name + "' of '" + info.name +
+                          "' is private");
+              }
             }
             const TypeId field_type = info.fields[i].type;
             if (i < literal.elements.size()) {

@@ -461,6 +461,12 @@ std::optional<hir::HirPlace> HirBuilder::resolve_ref_assignment_place(
           hir::HirProjection::Kind::Field, HirExprId{}, static_cast<std::uint32_t>(i)});
       return base;
     }
+    if (const auto promoted =
+            find_promoted_field(base_type, interner_.view(field_expr.field));
+        promoted.has_value()) {
+      append_promoted_field(*base, base_type, *promoted, span);
+      return base;
+    }
     error(span, DiagId::SemaUnknownName,
           "struct '" + std::string(info.name) + "' has no field '" +
               std::string(interner_.view(field_expr.field)) + "'");

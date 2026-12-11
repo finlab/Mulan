@@ -89,8 +89,37 @@ bool HirBuilder::storage_type_complete(TypeId type) const {
   }
 }
 
+std::optional<HirBuilder::ResolvedLayout> HirBuilder::resolve_layout(
+    const ast::LayoutSpec& layout, Span span) {
+  ResolvedLayout resolved;
+  resolved.packed = layout.packed;
+  resolved.align = layout.align;
+  if (layout.align_expr == nullptr) return resolved;
+  // The parser folds literal/constant modifiers up front; only deferred forms (value params,
+  // `sizeof`, generic instances) reach this point.
+  if (resolved.align != 0) return resolved;
+  manifest_error_reported_ = false;
+  const auto constant = eval_manifest(*layout.align_expr);
+  if (!constant.has_value() || constant->kind != ManifestConstant::Kind::Integer ||
+      constant->integer <= 0) {
+    if (!manifest_error_reported_) {
+      error(span, DiagId::SemaTypeMismatch,
+            "'align(N)' requires a positive integer constant expression");
+    }
+    manifest_error_reported_ = false;
+    return std::nullopt;
+  }
+  if (static_cast<std::uint64_t>(constant->integer) > 0xFFFFFFFFull) {
+    error(span, DiagId::SemaTypeMismatch, "'align(N)' requires a power of two up to 65536");
+    return std::nullopt;
+  }
+  resolved.align = static_cast<std::uint32_t>(constant->integer);
+  return resolved;
+}
+
 bool HirBuilder::validate_layout(const std::vector<StructFieldSpec>& fields,
-                                 ast::LayoutSpec layout, Span span) {  if (layout.align == 0) return true;
+                                 ResolvedLayout layout, Span span) {
+  if (layout.align == 0) return true;
   const std::uint32_t value = layout.align;
   if (value == 0 || (value & (value - 1)) != 0 || value > 65536) {
     error(span, DiagId::SemaTypeMismatch, "'align(N)' requires a power of two up to 65536");
@@ -111,6 +140,14 @@ bool HirBuilder::validate_layout(const std::vector<StructFieldSpec>& fields,
 }
 
 bool HirBuilder::packed_safe(TypeId type) const {
+  return packed_safe_impl(type, /*allow_explicit_align=*/false);
+}
+
+bool HirBuilder::union_member_safe(TypeId type) const {
+  return packed_safe_impl(type, /*allow_explicit_align=*/true);
+}
+
+bool HirBuilder::packed_safe_impl(TypeId type, bool allow_explicit_align) const {
   if (!types_.valid(type)) return false;
   type = types_.unqualified(type);
   switch (types_.kind(type)) {
@@ -133,12 +170,15 @@ bool HirBuilder::packed_safe(TypeId type) const {
     case TypeKind::Enum:
     case TypeKind::Pointer:
     case TypeKind::FunctionPointer: return true;
-    case TypeKind::Array: return packed_safe(types_.info(type).element);
+    case TypeKind::Array:
+      return packed_safe_impl(types_.info(type).element, allow_explicit_align);
     case TypeKind::Struct:
     case TypeKind::Union: {
       if (!types_.is_complete(type)) return false;
       const TypeInfo& info = types_.info(type);
-      if (info.explicit_align && info.align > 1) return false;
+      // Over-aligned POD is fine for a non-packed union: the union adopts the alignment
+      // instead of packing the field.
+      if (!allow_explicit_align && info.explicit_align && info.align > 1) return false;
       // Managed fields (RC/class/interface/delegate/weak) or user lifecycle hooks make the
       // aggregate unsafe to pack.
       if (types_.needs_lifecycle(type)) return false;
@@ -149,7 +189,7 @@ bool HirBuilder::packed_safe(TypeId type) const {
         return false;
       }
       for (const StructField& field : types_.info(type).fields) {
-        if (!packed_safe(field.type)) return false;
+        if (!packed_safe_impl(field.type, allow_explicit_align)) return false;
       }
       return true;
     }
@@ -160,12 +200,15 @@ bool HirBuilder::packed_safe(TypeId type) const {
 void HirBuilder::validate_packed_fields(const std::vector<StructFieldSpec>& fields,
                                         bool packed, bool is_union, Span span) {
   if (!packed && !is_union) return;
+  const bool union_pod_only = is_union && !packed;
   for (const StructFieldSpec& field : fields) {
-    if (packed_safe(field.type)) continue;
+    const bool safe = union_pod_only ? union_member_safe(field.type) : packed_safe(field.type);
+    if (safe) continue;
     const std::string type_name(types_.name(types_.unqualified(field.type)));
     if (is_union) {
       error(span, DiagId::SemaTypeMismatch,
-            "union member '" + field.name + "' has a non-packed-safe type '" + type_name +
+            "union member '" + field.name + "' has a " +
+                (union_pod_only ? "non-POD" : "non-packed-safe") + " type '" + type_name +
                 "'");
     } else {
       error(span, DiagId::SemaTypeMismatch,
@@ -306,8 +349,21 @@ void HirBuilder::complete_union_body(const PendingUnion& entry) {
   current_unit_ = entry.unit;
   const std::string name(interner_.view(declaration->name));
   std::vector<StructFieldSpec> fields;
+  std::vector<PromotedField> promoted;
   std::unordered_map<std::string, bool> seen;
   for (const ast::FieldDecl& field : declaration->fields) {
+    if (field.is_anonymous_union) {
+      const auto index = static_cast<std::uint32_t>(fields.size());
+      std::vector<PromotedField> nested;
+      const TypeId anon = build_anonymous_union_type(field, name + ".$anon", nested);
+      fields.push_back({"$anon$" + std::to_string(index), anon, field.is_private, false,
+                        false});
+      for (PromotedField& entry : nested) {
+        entry.path.insert(entry.path.begin(), index);
+        promoted.push_back(std::move(entry));
+      }
+      continue;
+    }
     if (!field.name.valid()) continue;
     const std::string field_name(interner_.view(field.name));
     if (!seen.emplace(field_name, true).second) {
@@ -335,11 +391,16 @@ void HirBuilder::complete_union_body(const PendingUnion& entry) {
     }
     fields.push_back({field_name, type, field.is_private, false, field.is_const});
   }
-  validate_layout(fields, declaration->layout, declaration->span);
-  pending_packed_checks_.push_back(
-      {entry.type, declaration->span, declaration->layout.packed, true});
-  types_.complete_union(entry.type, fields, declaration->layout.packed,
-                        declaration->layout.align);
+  ResolvedLayout layout;
+  layout.packed = declaration->layout.packed;
+  if (const auto resolved = resolve_layout(declaration->layout, declaration->span);
+      resolved.has_value()) {
+    layout = *resolved;
+  }
+  validate_layout(fields, layout, declaration->span);
+  register_promoted_fields(entry.type, fields, std::move(promoted), name, declaration->span);
+  pending_packed_checks_.push_back({entry.type, declaration->span, layout.packed, true});
+  types_.complete_union(entry.type, fields, layout.packed, layout.align);
   if (!types_.layout_valid(entry.type)) {
     error(declaration->span, DiagId::SemaTypeMismatch,
           "union layout exceeds the supported size representation");
@@ -663,8 +724,21 @@ void HirBuilder::complete_struct_body(const PendingAggregate& entry) {
   current_unit_ = entry.unit;
   const std::string name(interner_.view(declaration->name));
   std::vector<StructFieldSpec> fields;
+  std::vector<PromotedField> promoted;
   std::unordered_map<std::string, bool> seen;
   for (const ast::FieldDecl& field : declaration->fields) {
+    if (field.is_anonymous_union) {
+      const auto index = static_cast<std::uint32_t>(fields.size());
+      std::vector<PromotedField> nested;
+      const TypeId anon = build_anonymous_union_type(field, name + ".$anon", nested);
+      fields.push_back({"$anon$" + std::to_string(index), anon, field.is_private, false,
+                        false});
+      for (PromotedField& entry : nested) {
+        entry.path.insert(entry.path.begin(), index);
+        promoted.push_back(std::move(entry));
+      }
+      continue;
+    }
     if (!field.name.valid()) continue;
     const std::string field_name(interner_.view(field.name));
     if (!seen.emplace(field_name, true).second) {
@@ -689,16 +763,22 @@ void HirBuilder::complete_struct_body(const PendingAggregate& entry) {
     }
     fields.push_back({field_name, type, field.is_private, false, field.is_const});
   }
-  validate_layout(fields, declaration->layout, declaration->span);
-  if (!declaration->is_class && declaration->layout.packed) {
+  ResolvedLayout layout;
+  layout.packed = declaration->layout.packed;
+  if (const auto resolved = resolve_layout(declaration->layout, declaration->span);
+      resolved.has_value()) {
+    layout = *resolved;
+  }
+  validate_layout(fields, layout, declaration->span);
+  register_promoted_fields(entry.type, fields, std::move(promoted), name, declaration->span);
+  if (!declaration->is_class && layout.packed) {
     pending_packed_checks_.push_back({entry.type, declaration->span, true, false});
   }
   if (declaration->is_class) {
     types_.complete_class(entry.type, fields);
   } else {
-    types_.complete_struct(entry.type, fields, declaration->layout.packed,
-                           declaration->layout.align, declaration->is_nocopy,
-                           declaration->is_nomove);
+    types_.complete_struct(entry.type, fields, layout.packed, layout.align,
+                           declaration->is_nocopy, declaration->is_nomove);
   }
   if (!types_.layout_valid(entry.type)) {
     error(declaration->span, DiagId::SemaTypeMismatch,

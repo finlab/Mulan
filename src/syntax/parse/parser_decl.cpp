@@ -239,42 +239,25 @@ void Parser::parse_top_item() {
       }
       layout.packed = true;
     } else {
+      const Token align_token = peek();
       advance();  // 'align'
       advance();  // '('
-      const Token* value_token = nullptr;
-      std::optional<std::uint32_t> align_value;
-      if (at(TokenKind::IntegerLiteral)) {
-        value_token = &peek();
-        align_value = static_cast<std::uint32_t>(value_token->int_value);
-        advance();
-      } else if (at(TokenKind::Identifier)) {
-        value_token = &peek();
-        const auto found =
-            manifest_values_.find(std::string(token_text(*value_token)));
-        if (found != manifest_values_.end()) {
-          align_value = static_cast<std::uint32_t>(found->second);
-        }
-        advance();
-      } else {
-        error(peek(), DiagId::ParseExpectedToken,
-              "'align' requires a positive integer constant");
-        skip_top_item();
-        return;
-      }
-      if (!align_value.has_value()) {
-        error(*value_token, DiagId::ParseExpectedToken,
-              "'align' requires a positive integer constant");
-        skip_top_item();
-        return;
-      }
-      if (layout.align != 0) {
-        error(*value_token, DiagId::SemaDuplicateName,
+      if (layout.align_expr != nullptr) {
+        error(align_token, DiagId::SemaDuplicateName,
               "duplicate 'align(N)' layout modifier");
       }
-      layout.align = *align_value;
-      if (!expect(TokenKind::RParen, "')'")) {
+      ast::Expr* expr = parse_expression();
+      if (expr == nullptr || !expect(TokenKind::RParen, "')'")) {
+        error(align_token, DiagId::ParseExpectedToken,
+              "'align' requires a positive integer constant");
         skip_top_item();
         return;
+      }
+      layout.align_expr = expr;
+      // Fold what the parser can; HIR resolves value parameters and sizeof/alignof.
+      if (const auto folded = eval_int_constant(*expr);
+          folded.has_value() && *folded > 0 && *folded <= 0xFFFFFFFFll) {
+        layout.align = static_cast<std::uint32_t>(*folded);
       }
     }
   }
@@ -295,7 +278,7 @@ void Parser::parse_top_item() {
     return;
   }
   if (at(TokenKind::KwClass)) {
-    if (layout.packed || layout.align != 0) {
+    if (layout.packed || layout.align_expr != nullptr) {
       error(peek(), DiagId::SemaUnsupported,
             "layout modifiers are not allowed on classes");
     }
@@ -303,7 +286,7 @@ void Parser::parse_top_item() {
     return;
   }
   if (at(TokenKind::KwEnum)) {
-    if (layout.packed || layout.align != 0) {
+    if (layout.packed || layout.align_expr != nullptr) {
       error(peek(), DiagId::SemaUnsupported,
             "layout modifiers are not allowed on enums");
     }
@@ -319,14 +302,14 @@ void Parser::parse_top_item() {
     return;
   }
   if (at(TokenKind::KwInterface)) {
-    if (layout.packed || layout.align != 0) {
+    if (layout.packed || layout.align_expr != nullptr) {
       error(peek(), DiagId::SemaUnsupported,
             "layout modifiers are not allowed on interfaces");
     }
     parse_interface_decl(visibility);
     return;
   }
-  if (layout.packed || layout.align != 0) {
+  if (layout.packed || layout.align_expr != nullptr) {
     error(peek(), DiagId::SemaUnsupported,
           "layout modifiers apply only to struct or union declarations");
     skip_top_item();

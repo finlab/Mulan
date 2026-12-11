@@ -125,6 +125,48 @@ ast::StructDecl* Parser::parse_struct_decl(ast::Visibility visibility,
         continue;
       }
     }
+    if (at(TokenKind::KwUnion)) {
+      if (member_is_static) {
+        error(peek(), DiagId::SemaUnsupported, "an anonymous union cannot be static");
+        skip_statement();
+        continue;
+      }
+      if (is_class) {
+        // A class is a managed type and uses variants for sum types (03 S03.4.R05).
+        error(peek(), DiagId::SemaUnsupported,
+              "a class cannot contain an anonymous union; use a named field or a variant");
+        advance();  // 'union'
+        if (match(TokenKind::LBrace)) {
+          std::vector<ast::FieldDecl> ignored;
+          parse_union_member_list(ignored, false);
+        }
+        match(TokenKind::Semicolon);
+        continue;
+      }
+      if (peek(1).kind != TokenKind::LBrace) {
+        error(peek(), DiagId::SemaUnsupported,
+              "a struct member cannot declare a nested named union type; declare it at unit scope");
+        skip_statement();
+        continue;
+      }
+      ast::FieldDecl anonymous;
+      anonymous.span = peek().span;
+      anonymous.is_anonymous_union = true;
+      anonymous.is_private = member_private;
+      advance();  // 'union'
+      advance();  // '{'
+      if (!parse_union_member_list(anonymous.anonymous_members, member_private)) {
+        skip_top_item();
+        return nullptr;
+      }
+      if (anonymous.anonymous_members.empty()) {
+        error(previous_token(), DiagId::SemaTypeMismatch,
+              "an anonymous union must have at least one member");
+      }
+      fields.push_back(std::move(anonymous));
+      if (!expect(TokenKind::Semicolon, "';'")) skip_statement();
+      continue;
+    }
     if (at(TokenKind::KwStruct)) break;
     if (at(TokenKind::Tilde)) {
       const Span dtor_start = peek().span;

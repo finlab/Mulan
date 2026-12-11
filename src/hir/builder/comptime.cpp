@@ -522,6 +522,15 @@ std::optional<HirBuilder::ManifestConstant> HirBuilder::eval_manifest(
       constant.integer = field.offset;
       return constant;
     }
+    if (const auto promoted = find_promoted_field(type, interner_.view(offset.field));
+        promoted.has_value()) {
+      if (const auto value = promoted_field_offset(type, *promoted); value.has_value()) {
+        ManifestConstant constant;
+        constant.kind = ManifestConstant::Kind::Integer;
+        constant.integer = static_cast<std::int64_t>(*value);
+        return constant;
+      }
+    }
     return std::nullopt;
   }
   if (expr.kind == ast::NodeKind::Field) {

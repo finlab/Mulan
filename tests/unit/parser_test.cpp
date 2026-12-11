@@ -721,6 +721,31 @@ MU_TEST(parser, parses_union_declarations) {
   CHECK(inherit.reports(muc::DiagId::SemaUnsupported));
 }
 
+MU_TEST(parser, parses_anonymous_unions) {
+  Parsed parsed(
+      "struct S { union { int i; float f; }; int tag; }\n"
+      "int main() { return 0; }\n");
+  CHECK(!parsed.diag.has_errors());
+  CHECK_EQ(parsed.program.structs[0]->fields.size(), 2u);
+  const muc::ast::FieldDecl& anon = parsed.program.structs[0]->fields[0];
+  CHECK(anon.is_anonymous_union);
+  CHECK_EQ(anon.anonymous_members.size(), 2u);
+  CHECK(!parsed.program.structs[0]->fields[1].is_anonymous_union);
+
+  Parsed nested(
+      "union U { union { int i; }; long w; }\nint main() { return 0; }\n");
+  CHECK(!nested.diag.has_errors());
+  CHECK(nested.program.unions[0]->fields[0].is_anonymous_union);
+
+  Parsed in_class(
+      "class C { union { int i; float f; }; }\nint main() { return 0; }\n");
+  CHECK(in_class.reports(muc::DiagId::SemaUnsupported));
+
+  Parsed named_nested(
+      "struct S { union Inner { int i; }; }\nint main() { return 0; }\n");
+  CHECK(named_nested.reports(muc::DiagId::SemaUnsupported));
+}
+
 MU_TEST(parser, rejects_empty_structs) {
   Parsed empty("struct S { }\nint main() { return 0; }\n");
   CHECK(empty.reports(muc::DiagId::SemaTypeMismatch));

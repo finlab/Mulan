@@ -291,6 +291,11 @@ std::optional<hir::HirPlace> HirBuilder::build_global_place(
         }
       }
       if (!field_index.has_value()) {
+        if (const auto promoted = find_promoted_field(current, interner_.view(field.field));
+            promoted.has_value()) {
+          append_promoted_field(place, current, *promoted, node->span);
+          continue;
+        }
         error(node->span, DiagId::SemaUnknownName,
               "type '" + type_name(current) + "' has no field '" +
                   std::string(interner_.view(field.field)) + "'");
@@ -352,6 +357,15 @@ std::optional<hir::HirPlace> HirBuilder::resolve_place(const ast::Expr& target) 
                hir::HirProjection{hir::HirProjection::Kind::Field, HirExprId{},
                                   static_cast<std::uint32_t>(i)}}};
         }
+      }
+      if (const auto promoted =
+              find_promoted_field(current_method_owner_, interner_.view(identifier.name));
+          promoted.has_value()) {
+        hir::HirPlace place{
+            current_this_,
+            {hir::HirProjection{hir::HirProjection::Kind::Deref, HirExprId{}, 0}}};
+        append_promoted_field(place, current_method_owner_, *promoted, target.span);
+        return place;
       }
     }
     bool visible_constant = false;
@@ -580,6 +594,11 @@ std::optional<hir::HirPlace> HirBuilder::resolve_place(const ast::Expr& target) 
       }
     }
     if (!index) {
+      if (const auto promoted = find_promoted_field(struct_type, interner_.view(field.field));
+          promoted.has_value()) {
+        append_promoted_field(*base, struct_type, *promoted, target.span);
+        return base;
+      }
       error(target.span, DiagId::SemaUnknownName,
             "struct '" + std::string(types_.name(struct_type)) + "' has no field '" +
                 std::string(interner_.view(field.field)) + "'");

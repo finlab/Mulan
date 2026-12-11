@@ -6684,3 +6684,38 @@ Zero-size types out, union members strictly POD, Win64 odd-size aggregates.
 - Not affected: the changes are diagnostics plus a C ABI coercion correction
   for 3/5/6/7-byte aggregates. Layout of existing types, generated code for
   ordinary programs, linked size, and representative workloads are unchanged.
+
+#### build 800 — 2026-12-11
+
+Union completeness and anonymous unions.
+
+- Non-packed unions may hold over-aligned POD members: a new
+  `union_member_safe` predicate matches `packed_safe` but allows explicit
+  `align(N) > 1`, since the union adopts the member's alignment instead of
+  packing it. Packed unions still require `packed_safe`.
+- Union member forms that are banned by the spec now report targeted
+  `E_SEMA_UNSUPPORTED` diagnostics at parse/HIR time: destructor, static or
+  unsafe methods, operators, constructors, member-level visibility, and
+  `U(...)` construction calls.
+- `align(N)` is evaluated with HIR constant evaluation: `LayoutSpec` keeps the
+  source expression and `resolve_layout` folds value parameters, `sizeof`, and
+  `alignof` per generic instance; invalid values are reported at instantiation.
+  The directive layout probe leaves non-evaluable layouts incomplete instead of
+  silently using natural alignment.
+- Anonymous unions (`union { ... };` in a struct/union): the compiler
+  synthesizes a hidden union type and hidden field, records promoted member
+  paths, and resolves member access, `->`, implicit `this.x`, `offsetof`,
+  ref-return assignment, and expression typing through those paths. Nested and
+  generic cases work; classes, unit-scope anonymous unions, and named nested
+  union types are rejected.
+- Tests: `union_over_align`, `union_method_forms`, `anonymous_union`,
+  `anon_union_*`, `if_sizeof_anonymous_union`, extended `generic_layout`;
+  parser/HIR unit tests. Verified: full regression 829/829, `muc_unit_tests`
+  592/592, CTest 329/329.
+
+## Performance / size evidence
+
+- Not affected: the changes are diagnostics, deferred constant evaluation of
+  `align(N)`, and a representation-equivalent lowering for anonymous unions
+  (one nested union field with the same C layout). Generated code, linked size,
+  and representative workloads are unchanged.

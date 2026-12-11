@@ -506,6 +506,14 @@ HirExprId HirBuilder::build_offsetof_expression(const ast::Expr& expr, TypeId ex
             return finish(add(types_.isize_type(), hir::HirIntLiteral{field.offset}));
           }
         }
+        if (const auto promoted =
+                find_promoted_field(struct_type, interner_.view(offsetof_expr.field));
+            promoted.has_value()) {
+          if (const auto value = promoted_field_offset(struct_type, *promoted);
+              value.has_value()) {
+            return finish(add(types_.isize_type(), hir::HirIntLiteral{*value}));
+          }
+        }
         error(expr.span, DiagId::SemaUnknownName,
               "struct '" + std::string(types_.name(struct_type)) + "' has no field '" +
                   std::string(interner_.view(offsetof_expr.field)) + "'");

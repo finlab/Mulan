@@ -127,7 +127,21 @@ TypeId HirBuilder::instantiate_generic_class(
       std::string(interner_.view(declaration->name)), arguments};
   generic_instance_decls_[instance.value()] = declaration;
   std::vector<StructFieldSpec> fields;
+  std::vector<PromotedField> promoted;
   for (const ast::FieldDecl& field : declaration->fields) {
+    if (field.is_anonymous_union) {
+      const auto index = static_cast<std::uint32_t>(fields.size());
+      std::vector<PromotedField> nested;
+      const TypeId anon = build_anonymous_union_type(
+          field, std::string(types_.name(instance)) + ".$anon", nested);
+      fields.push_back(
+          {"$anon$" + std::to_string(index), anon, field.is_private, false, false});
+      for (PromotedField& entry : nested) {
+        entry.path.insert(entry.path.begin(), index);
+        promoted.push_back(std::move(entry));
+      }
+      continue;
+    }
     if (!field.name.valid()) continue;
     TypeId field_type = field.type != nullptr ? lower_type(*field.type)
                                               : types_.error_type();
@@ -145,16 +159,23 @@ TypeId HirBuilder::instantiate_generic_class(
     fields.push_back({std::string(interner_.view(field.name)), field_type,
                       field.is_private, false, field.is_const});
   }
+  ResolvedLayout layout;
+  layout.packed = declaration->layout.packed;
+  if (const auto resolved = resolve_layout(declaration->layout, declaration->span);
+      resolved.has_value()) {
+    layout = *resolved;
+  }
   if (declaration->is_class) {
     types_.complete_class(instance, fields);
   } else {
-    validate_layout(fields, declaration->layout, declaration->span);
-    if (declaration->layout.packed) {
+    validate_layout(fields, layout, declaration->span);
+    register_promoted_fields(instance, fields, std::move(promoted), types_.name(instance),
+                             declaration->span);
+    if (layout.packed) {
       pending_packed_checks_.push_back({instance, declaration->span, true, false});
     }
-    types_.complete_struct(instance, fields, declaration->layout.packed,
-                           declaration->layout.align, declaration->is_nocopy,
-                           declaration->is_nomove);
+    types_.complete_struct(instance, fields, layout.packed, layout.align,
+                           declaration->is_nocopy, declaration->is_nomove);
   }
   if (!types_.layout_valid(instance)) {
     error(declaration->span, DiagId::SemaTypeMismatch,
@@ -555,8 +576,21 @@ TypeId HirBuilder::instantiate_generic_union(
   generic_instance_args_[instance.value()] = {
       std::string(interner_.view(declaration->name)), arguments};
   std::vector<StructFieldSpec> fields;
+  std::vector<PromotedField> promoted;
   std::unordered_map<std::string, bool> seen;
   for (const ast::FieldDecl& field : declaration->fields) {
+    if (field.is_anonymous_union) {
+      const auto index = static_cast<std::uint32_t>(fields.size());
+      std::vector<PromotedField> nested;
+      const TypeId anon = build_anonymous_union_type(field, display + ".$anon", nested);
+      fields.push_back(
+          {"$anon$" + std::to_string(index), anon, field.is_private, false, false});
+      for (PromotedField& entry : nested) {
+        entry.path.insert(entry.path.begin(), index);
+        promoted.push_back(std::move(entry));
+      }
+      continue;
+    }
     if (!field.name.valid()) continue;
     const std::string field_name(interner_.view(field.name));
     if (!seen.emplace(field_name, true).second) {
@@ -583,11 +617,17 @@ TypeId HirBuilder::instantiate_generic_union(
     }
     fields.push_back({field_name, field_type, false, false, field.is_const});
   }
-  validate_layout(fields, declaration->layout, declaration->span);
-  pending_packed_checks_.push_back(
-      {instance, declaration->span, declaration->layout.packed, true});
-  types_.complete_union(instance, fields, declaration->layout.packed,
-                        declaration->layout.align);
+  ResolvedLayout layout;
+  layout.packed = declaration->layout.packed;
+  if (const auto resolved = resolve_layout(declaration->layout, declaration->span);
+      resolved.has_value()) {
+    layout = *resolved;
+  }
+  validate_layout(fields, layout, declaration->span);
+  register_promoted_fields(instance, fields, std::move(promoted), display,
+                           declaration->span);
+  pending_packed_checks_.push_back({instance, declaration->span, layout.packed, true});
+  types_.complete_union(instance, fields, layout.packed, layout.align);
   if (!types_.layout_valid(instance)) {
     error(declaration->span, DiagId::SemaTypeMismatch,
           "generic union layout exceeds the supported size representation");

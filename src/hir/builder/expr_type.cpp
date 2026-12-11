@@ -174,6 +174,10 @@ std::optional<TypeId> HirBuilder::guess_expr_type(const ast::Expr& expr) {
       for (const StructField& candidate : types_.info(*base).fields) {
         if (candidate.name == interner_.view(field.field)) return candidate.type;
       }
+      if (const auto promoted = find_promoted_field(*base, interner_.view(field.field));
+          promoted.has_value()) {
+        return promoted->type;
+      }
       return std::nullopt;
     }
     case ast::NodeKind::Cast: {

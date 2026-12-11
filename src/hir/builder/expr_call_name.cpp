@@ -626,6 +626,12 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
         }
       }
       if (!callee) {
+        if (const auto type = peek_type(interner_.view(callee_name));
+            type.has_value() && types_.is_union(*type)) {
+          error(expr.span, DiagId::SemaUnsupported,
+                "a union has no constructors; initialize it with a brace list");
+          return make_error(expr.span);
+        }
         if (find_local(callee_name)) {
           error(expr.span, DiagId::SemaTypeMismatch,
                 "called value is not a function or delegate");

@@ -91,6 +91,7 @@ add_library(muc_core STATIC
   src/hir/builder/operator.cpp
   src/hir/builder/comptime.cpp
   src/hir/builder/decl_type.cpp
+  src/hir/builder/anonymous_union.cpp
   src/hir/builder/conformance.cpp
   src/hir/builder/symbols.cpp
   src/hir/builder/extensions.cpp

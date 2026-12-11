@@ -824,6 +824,57 @@ MU_TEST(hir, rejects_invalid_alignments) {
             .reports(muc::DiagId::SemaDuplicateName));
 }
 
+MU_TEST(hir, evaluates_generic_align_expressions) {
+  Lowered value_param(
+      "align(N) struct S<N: isize> { int x; }\n"
+      "int f() { return (sizeof(S<16>) as int) - 16 + (alignof(S<8>) as int) - 8; }\n");
+  CHECK(!value_param.diag.has_errors());
+  CHECK(!value_param.verify().has_value());
+
+  Lowered sizeof_align(
+      "struct Anchor { int x; int y; }\n"
+      "align(sizeof(Anchor)) union U { int i; }\n"
+      "int f() { return (alignof(U) as int) - 8; }\n");
+  CHECK(!sizeof_align.diag.has_errors());
+  CHECK(!sizeof_align.verify().has_value());
+
+  CHECK(Lowered("align(N) struct S<N: isize> { int x; }\n"
+                "int f() { S<3> s = {}; return s.x; }\n")
+            .reports(muc::DiagId::SemaTypeMismatch));
+}
+
+MU_TEST(hir, lowers_anonymous_unions) {
+  Lowered lowered(
+      "struct S { union { int i; float f; }; int tag; }\n"
+      "int f() { S s = {{1}}; s.i = 2; s.f = 1.0; return s.i + s.tag; }\n");
+  CHECK(!lowered.diag.has_errors());
+  CHECK(!lowered.verify().has_value());
+
+  Lowered method(
+      "struct S { union { int x; float y; }; int get() const { return x; } }\n"
+      "int f() { S s = {}; s.x = 1; return s.get() + (offsetof(S, x) as int); }\n");
+  CHECK(!method.diag.has_errors());
+  CHECK(!method.verify().has_value());
+
+  CHECK(Lowered("struct S { int x; union { int x; }; }\n"
+                "int f() { S s = {}; return s.x; }\n")
+            .reports(muc::DiagId::SemaDuplicateName));
+}
+
+MU_TEST(hir, allows_over_aligned_union_members) {
+  Lowered lowered(
+      "align(16) struct A { int x; }\n"
+      "union U { A a; int i; }\n"
+      "int f() { return (sizeof(U) as int) - 16 + (alignof(U) as int) - 16; }\n");
+  CHECK(!lowered.diag.has_errors());
+  CHECK(!lowered.verify().has_value());
+
+  CHECK(Lowered("align(16) struct A { int x; }\n"
+                "packed union U { A a; byte b; }\n"
+                "int f() { return 0; }\n")
+            .reports(muc::DiagId::SemaTypeMismatch));
+}
+
 MU_TEST(hir, lowers_variant_construction) {
   Lowered lowered(
       "variant V { A; B int; Pair int, int; }\n"

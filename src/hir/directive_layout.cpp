@@ -294,9 +294,43 @@ class LayoutProbe {
     return visibility == ast::Visibility::None && unit_public_;
   }
 
+  [[nodiscard]] std::optional<TypeId> build_anonymous_union(
+      const ast::FieldDecl& declaration) {
+    const TypeId type = types_.declare_union(
+        key_prefix_ + "$anon$" + std::to_string(anonymous_counter_++), "$anon");
+    std::vector<StructFieldSpec> fields;
+    for (const ast::FieldDecl& member : declaration.anonymous_members) {
+      if (member.is_anonymous_union) {
+        const auto nested = build_anonymous_union(member);
+        if (!nested.has_value()) return std::nullopt;
+        fields.push_back({"$anon$" + std::to_string(fields.size()), *nested, false, false,
+                          false});
+        continue;
+      }
+      if (!member.name.valid() || member.type == nullptr) continue;
+      const auto member_type = lower(*member.type);
+      if (!member_type.has_value() || types_.is_void(*member_type) ||
+          !types_.has_layout(*member_type)) {
+        return std::nullopt;
+      }
+      fields.push_back({std::string(interner_.view(member.name)), *member_type,
+                        member.is_private, false, member.is_const});
+    }
+    types_.complete_union(type, fields, /*packed=*/false, /*explicit_align=*/0);
+    if (!types_.layout_valid(type) || !types_.has_layout(type)) return std::nullopt;
+    return type;
+  }
+
   bool build_fields(const std::vector<ast::FieldDecl>& declarations,
                     std::vector<StructFieldSpec>& fields) {
     for (const ast::FieldDecl& field : declarations) {
+      if (field.is_anonymous_union) {
+        const auto anon = build_anonymous_union(field);
+        if (!anon.has_value()) return false;
+        fields.push_back(
+            {"$anon$" + std::to_string(fields.size()), *anon, false, false, false});
+        continue;
+      }
       if (!field.name.valid() || field.type == nullptr) continue;
       const auto type = lower(*field.type);
       if (!type.has_value() || types_.is_void(*type) || !types_.has_layout(*type)) {
@@ -308,12 +342,20 @@ class LayoutProbe {
     return true;
   }
 
+  // A deferred `align(N)` (value parameter, `sizeof`, ...) only reaches this pass when the
+  // parser could not fold it; without HIR constant evaluation the layout is unknown, so the
+  // type stays incomplete instead of silently using the natural alignment.
+  [[nodiscard]] static bool layout_resolved(const ast::LayoutSpec& layout) {
+    return layout.align_expr == nullptr || layout.align != 0;
+  }
+
   void complete_struct(const ast::StructDecl& declaration) {
     const std::string name(interner_.view(declaration.name));
     const auto found = named_.find(name);
     if (found == named_.end()) return;
     std::vector<StructFieldSpec> fields;
     if (!build_fields(declaration.fields, fields)) return;
+    if (!layout_resolved(declaration.layout)) return;
     if (declaration.is_class) {
       types_.complete_class(found->second, fields);
     } else {
@@ -329,6 +371,7 @@ class LayoutProbe {
     if (found == named_.end()) return;
     std::vector<StructFieldSpec> fields;
     if (!build_fields(declaration.fields, fields)) return;
+    if (!layout_resolved(declaration.layout)) return;
     types_.complete_union(found->second, fields, declaration.layout.packed,
                           declaration.layout.align);
   }
@@ -478,7 +521,8 @@ class LayoutProbe {
     std::optional<TypeId> result;
     std::vector<StructFieldSpec> fields;
     if (reference.struct_decl != nullptr) {
-      if (build_fields(reference.struct_decl->fields, fields)) {
+      if (build_fields(reference.struct_decl->fields, fields) &&
+          layout_resolved(reference.struct_decl->layout)) {
         const ast::StructDecl& declaration = *reference.struct_decl;
         if (declaration.is_class) {
           types_.complete_class(instance, fields);
@@ -490,7 +534,8 @@ class LayoutProbe {
         if (types_.layout_valid(instance) && types_.has_layout(instance)) result = instance;
       }
     } else {
-      if (build_fields(reference.union_decl->fields, fields)) {
+      if (build_fields(reference.union_decl->fields, fields) &&
+          layout_resolved(reference.union_decl->layout)) {
         const ast::UnionDecl& declaration = *reference.union_decl;
         types_.complete_union(instance, fields, declaration.layout.packed,
                               declaration.layout.align);
@@ -515,6 +560,7 @@ class LayoutProbe {
   std::unordered_map<std::string, TypeId> instances_;
   std::unordered_map<std::string, TypeId> bindings_;
   std::size_t instance_depth_ = 0;
+  std::size_t anonymous_counter_ = 0;
   bool unit_public_ = false;
 };
 
