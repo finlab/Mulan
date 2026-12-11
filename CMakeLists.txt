@@ -34,9 +34,11 @@ endif()
 #   - the LLVM_DIR environment variable
 #   - the default MSYS2 install locations (probed automatically, for convenience only)
 if(NOT LLVM_DIR)
+  # UCRT64 first: it is the toolchain CI uses for Windows, so an unpinned local build
+  # matches it instead of silently picking whatever else is installed.
   foreach(_llvm_hint
-      "C:/msys64/mingw64/lib/cmake/llvm"
       "C:/msys64/ucrt64/lib/cmake/llvm"
+      "C:/msys64/mingw64/lib/cmake/llvm"
       "C:/msys64/clang64/lib/cmake/llvm")
     if(EXISTS "${_llvm_hint}/LLVMConfig.cmake")
       set(LLVM_DIR "${_llvm_hint}" CACHE PATH "LLVM cmake dir")
@@ -57,6 +59,19 @@ if(MSVC)
   add_compile_options(/W4 /permissive-)
 else()
   add_compile_options(-Wall -Wextra -Wpedantic)
+endif()
+
+# ---- Linker ----
+# Linking muc.exe and muc_unit_tests.exe is the bulk of an incremental rebuild (GNU ld takes
+# ~12 of ~14 s for a one-file change here; lld takes ~4 of ~9 s). Use lld when the toolchain
+# has it and fall back silently otherwise; -DMUC_USE_LLD=OFF keeps the platform default.
+option(MUC_USE_LLD "Link with lld when the toolchain provides it" ON)
+if(MUC_USE_LLD AND NOT MSVC)
+  find_program(MUC_LLD_EXE NAMES ld.lld lld)
+  if(MUC_LLD_EXE)
+    add_link_options(-fuse-ld=lld)
+    message(STATUS "muc: linking with lld (${MUC_LLD_EXE})")
+  endif()
 endif()
 
 # The pipeline is built bottom-up: base -> config -> source -> diag -> syntax -> ... A module
@@ -290,16 +305,29 @@ if(MUC_BUILD_TESTS)
 
   find_package(Python3 COMPONENTS Interpreter)
   if(Python3_Interpreter_FOUND)
+    # Cases inside a suite are independent, so the runner spreads them over a worker pool
+    # (one suite: ~70 s serial, ~8 s at 16 workers here). Capped so that `ctest -j` running
+    # several suites at once does not multiply the load by the core count.
+    include(ProcessorCount)
+    ProcessorCount(_muc_cpu_count)
+    if(_muc_cpu_count EQUAL 0)
+      set(_muc_cpu_count 4)
+    endif()
+    if(_muc_cpu_count GREATER 16)
+      set(_muc_cpu_count 16)
+    endif()
+    set(MUC_REGRESSION_JOBS ${_muc_cpu_count} CACHE STRING
+        "Worker count passed to the regression runner as --jobs")
     add_test(NAME regression
       COMMAND Python3::Interpreter
               "${CMAKE_CURRENT_SOURCE_DIR}/tests/regression/run.py"
-              --muc "$<TARGET_FILE:muc>")
+              --muc "$<TARGET_FILE:muc>" --jobs "${MUC_REGRESSION_JOBS}")
     # The default is table-driven unwinding; keep the transitional pending lowering covered
     # until it is removed.
     add_test(NAME regression_pending
       COMMAND Python3::Interpreter
               "${CMAKE_CURRENT_SOURCE_DIR}/tests/regression/run.py"
-              --muc "$<TARGET_FILE:muc>" --eh pending)
+              --muc "$<TARGET_FILE:muc>" --eh pending --jobs "${MUC_REGRESSION_JOBS}")
   endif()
   add_test(NAME cli_version COMMAND muc --version)
   add_test(NAME cli_list_targets COMMAND muc --list-targets)

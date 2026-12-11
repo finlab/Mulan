@@ -16,16 +16,19 @@ Negative cases live in ``tests/regression/errors`` and must fail ``muc --check``
 Their expected files contain one ``@error <DIAG_ID>`` line per required diagnostic.
 
 Usage:
-    python tests/regression/run.py [--filter SUBSTR] [--muc PATH] [-v]
+    python tests/regression/run.py [--filter SUBSTR] [--muc PATH] [--jobs N] [-v]
+                                   [--keep-builds]
 """
 
 from __future__ import annotations
 
 import argparse
 import os
+import shutil
 import signal
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -34,7 +37,7 @@ CASES = HERE / "cases"
 EXPECTED = HERE / "expected"
 ERRORS = HERE / "errors"
 ERRORS_EXPECTED = HERE / "errors_expected"
-BUILD = ROOT / "build" / "regression"
+BUILD_ROOT = ROOT / "build" / "regression"
 
 # The compiler writes progress/status lines to stdout; they are not program output.
 COMPILER_PREFIXES = ("+ ", "ok: ")
@@ -108,12 +111,29 @@ def run_capture(cmd: list[str], timeout: int) -> tuple[int, bytes, bytes]:
         raise
 
 
+def use_utf8_streams() -> None:
+    """Keep a legacy Windows code page from turning a failure report into a crash.
+
+    Diagnostics can carry bytes that do not decode as UTF-8; they are replaced with U+FFFD,
+    which a GBK console then refuses to encode, so printing the failing case raised
+    ``UnicodeEncodeError`` and hid the real failure.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
+
 def run_case(muc: Path, libs: Path, name: str, entry: Path, include_dir: Path | None,
-             expected: Path, verbose: bool, eh: str | None = None,
-             release: bool = False) -> bool:
+             expected: Path, verbose: bool, workdir: Path, eh: str | None = None,
+             release: bool = False) -> tuple[bool, list[str]]:
+    """Return (passed, report lines).
+
+    The report is buffered instead of printed so concurrent runs can emit it in case order.
+    """
     want, want_exit, extra = parse_expected(expected)
-    BUILD.mkdir(parents=True, exist_ok=True)
-    exe = BUILD / (name + (".exe" if os.name == "nt" else ""))
+    exe = workdir / (name + (".exe" if os.name == "nt" else ""))
     cmd = [str(muc), "-I", str(libs)]
     if include_dir is not None:
         # Directory cases may `use` sibling units (``pkg/sub.mu`` maps to ``use pkg.sub``).
@@ -126,27 +146,21 @@ def run_case(muc: Path, libs: Path, name: str, entry: Path, include_dir: Path | 
     try:
         returncode, stdout_bytes, stderr_bytes = run_capture(cmd, RUN_TIMEOUT)
     except subprocess.TimeoutExpired:
-        print(f"FAIL {name}: timed out after {RUN_TIMEOUT}s")
-        return False
+        return False, [f"FAIL {name}: timed out after {RUN_TIMEOUT}s"]
 
     stdout = stdout_bytes.decode("utf-8", errors="replace")
     stderr = stderr_bytes.decode("utf-8", errors="replace")
     got = program_stdout(stdout)
     ok = got == want and returncode == want_exit
     if ok:
-        print(f"PASS {name}")
-        return True
+        return True, [f"PASS {name}"]
 
-    print(f"FAIL {name} (exit {returncode}, want {want_exit})")
+    lines = [f"FAIL {name} (exit {returncode}, want {want_exit})"]
     if verbose or got != want:
-        print("--- expected ---")
-        print(want, end="")
-        print("--- actual ---")
-        print(got, end="")
+        lines += ["--- expected ---", want.rstrip("\n"), "--- actual ---", got.rstrip("\n")]
         if stderr.strip():
-            print("--- stderr ---")
-            print(stderr, end="")
-    return False
+            lines += ["--- stderr ---", stderr.rstrip("\n")]
+    return False, lines
 
 
 def parse_error_expected(path: Path) -> list[str]:
@@ -163,8 +177,7 @@ def run_error_case(muc: Path, libs: Path, name: str, entry: Path, include_dir: P
                    expected: Path, verbose: bool) -> bool:
     want = parse_error_expected(expected)
     if not want:
-        print(f"FAIL {name}: no @error marker in {expected}")
-        return False
+        return False, [f"FAIL {name}: no @error marker in {expected}"]
     cmd = [str(muc), "-I", str(libs)]
     if include_dir is not None:
         cmd += ["-I", str(include_dir)]
@@ -172,19 +185,16 @@ def run_error_case(muc: Path, libs: Path, name: str, entry: Path, include_dir: P
     try:
         returncode, stdout_bytes, stderr_bytes = run_capture(cmd, RUN_TIMEOUT)
     except subprocess.TimeoutExpired:
-        print(f"FAIL {name}: timed out after {RUN_TIMEOUT}s")
-        return False
+        return False, [f"FAIL {name}: timed out after {RUN_TIMEOUT}s"]
     output = (stdout_bytes + stderr_bytes).decode("utf-8", errors="replace")
     missing = [token for token in want if token not in output]
     ok = returncode != 0 and not missing
     if ok:
-        print(f"PASS {name}")
-        return True
-    print(f"FAIL {name} (exit {returncode}, missing {missing})")
+        return True, [f"PASS {name}"]
+    lines = [f"FAIL {name} (exit {returncode}, missing {missing})"]
     if verbose or missing:
-        print("--- diagnostics ---")
-        print(output, end="")
-    return False
+        lines += ["--- diagnostics ---", output.rstrip("\n")]
+    return False, lines
 
 
 def discover_cases() -> list[tuple[str, Path, Path | None]]:
@@ -233,7 +243,14 @@ def main() -> int:
     parser.add_argument("--release", action="store_true",
                         help="build cases with --release (also disables checked builds)")
     parser.add_argument("-v", "--verbose", action="store_true")
+    parser.add_argument("--jobs", type=int, default=1,
+                        help="run cases concurrently (default 1; 0 = one worker per CPU)")
+    parser.add_argument("--keep-builds", action="store_true",
+                        help="keep the per-run output directory for inspection")
     args = parser.parse_args()
+    use_utf8_streams()
+    if args.jobs == 0:
+        args.jobs = max(1, os.cpu_count() or 1)
 
     if not args.muc.is_file():
         print(f"compiler not found: {args.muc}", file=sys.stderr)
@@ -247,23 +264,51 @@ def main() -> int:
         print("no cases matched", file=sys.stderr)
         return 2
 
-    passed = 0
-    for name, entry, include_dir in cases:
+    # A run owns its output directory: `ctest -j` starts the default and the pending
+    # lowering suites at the same time, and both used to write the same executables into
+    # ``build/regression``, so each overwrote the other's files mid-run.
+    mode = args.eh or "default"
+    workdir = BUILD_ROOT / f"{mode}-{os.getpid()}"
+    shutil.rmtree(workdir, ignore_errors=True)
+    workdir.mkdir(parents=True, exist_ok=True)
+
+    # Cases are independent — each builds its own executable under ``workdir`` and reads
+    # only its own output — so they can run concurrently. Results are still reported in
+    # declaration order, which keeps a failure list stable between runs.
+    def execute(job: tuple[str, Path, Path | None, bool]) -> tuple[bool, list[str]]:
+        name, entry, include_dir, is_error = job
+        if is_error:
+            expected = ERRORS_EXPECTED / (name + ".txt")
+            if not expected.is_file():
+                return False, [f"FAIL {name}: missing {expected}"]
+            return run_error_case(args.muc, args.libs, name, entry, include_dir, expected,
+                                  args.verbose)
         expected = EXPECTED / (name + ".txt")
         if not expected.is_file():
-            print(f"FAIL {name}: missing {expected}")
-            continue
-        if run_case(args.muc, args.libs, name, entry, include_dir, expected, args.verbose,
-                    args.eh, args.release):
-            passed += 1
-    for name, entry, include_dir in errors:
-        expected = ERRORS_EXPECTED / (name + ".txt")
-        if not expected.is_file():
-            print(f"FAIL {name}: missing {expected}")
-            continue
-        if run_error_case(args.muc, args.libs, name, entry, include_dir, expected,
-                          args.verbose):
-            passed += 1
+            return False, [f"FAIL {name}: missing {expected}"]
+        return run_case(args.muc, args.libs, name, entry, include_dir, expected,
+                        args.verbose, workdir, args.eh, args.release)
+
+    jobs = [(n, e, i, False) for n, e, i in cases]
+    jobs += [(n, e, i, True) for n, e, i in errors]
+
+    passed = 0
+    try:
+        if args.jobs > 1:
+            with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+                futures = [pool.submit(execute, job) for job in jobs]
+                results = [future.result() for future in futures]
+        else:
+            results = [execute(job) for job in jobs]
+        for ok, lines in results:
+            for line in lines:
+                print(line)
+            passed += ok
+    finally:
+        if args.keep_builds:
+            print(f"\nbuilds kept in {workdir}", file=sys.stderr)
+        else:
+            shutil.rmtree(workdir, ignore_errors=True)
 
     total = len(cases) + len(errors)
     print(f"\n{passed}/{total} passed")

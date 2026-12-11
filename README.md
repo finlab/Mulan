@@ -78,7 +78,15 @@ ctest --test-dir build --output-on-failure
 ```
 
 `LLVM_DIR` can be omitted when LLVM lives under a known MSYS2 prefix (UCRT64, MinGW64, and
-Clang64 are probed). The compiler is written to `build/muc` (`build\muc.exe` on Windows).
+Clang64 are probed, in that order). The compiler is written to `build/muc` (`build\muc.exe`
+on Windows).
+
+On Windows the link step dominates an incremental rebuild, so the toolchain links with
+`lld` when it is available; pass `-DMUC_USE_LLD=OFF` to use the default linker instead.
+
+The regression suites run their cases on a worker pool (`--jobs`, defaulting to the core
+count), and every suite gets its own output directory, so `ctest -j` is safe and a full
+run stays in the same order it would print serially.
 
 ## Use
 
