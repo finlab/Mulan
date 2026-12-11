@@ -807,6 +807,24 @@ MU_TEST(parser, parses_sizeof_and_alignof_types) {
   CHECK(static_cast<const muc::ast::SizeofTypeExpr*>(add->rhs)->is_alignof);
 }
 
+MU_TEST(parser, parses_qualified_generic_sizeof_operand) {
+  // `sizeof(unit.Type<T>)` is a type operand; a dotted name followed by a comparison is
+  // still an expression operand.
+  Parsed parsed(
+      "isize f() { return sizeof(genx.slot.Box<int>) + sizeof(a.b < c > (d)); }\n");
+  CHECK(!parsed.diag.has_errors());
+  const auto* ret = static_cast<const muc::ast::ReturnStmt*>(
+      parsed.program.functions[0]->body->stmts[0]);
+  const auto* add = static_cast<const muc::ast::BinaryExpr*>(ret->value);
+  CHECK(add->lhs->kind == muc::ast::NodeKind::SizeofType);
+  const auto* type = static_cast<const muc::ast::SizeofTypeExpr*>(add->lhs);
+  CHECK(type->type->kind == muc::ast::NodeKind::GenericType);
+  const auto* generic = static_cast<const muc::ast::GenericType*>(type->type);
+  CHECK(parsed.name(generic->name) == "genx.slot.Box");
+  CHECK(generic->args.size() == 1);
+  CHECK(add->rhs->kind == muc::ast::NodeKind::SizeofExpr);
+}
+
 MU_TEST(parser, parses_compound_assignment) {
   Parsed parsed("int f() { int x = 0; x += 2; x <<= 1; return x; }\n");
   CHECK(!parsed.diag.has_errors());

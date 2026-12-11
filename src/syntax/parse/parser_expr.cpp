@@ -466,25 +466,38 @@ ast::Expr* Parser::parse_primary() {
               peek(1).kind == TokenKind::LParen) {
             type_operand = true;
           }
-          // `sizeof(Buf<3>)`: a generic type operand closes with `>` right before `)`.
-          if (!type_operand && peek().kind == TokenKind::Identifier &&
-              peek(1).kind == TokenKind::Less) {
-            int angle_depth = 0;
-            for (std::size_t i = pos_ + 1; i < tokens_.tokens.size(); ++i) {
-              const TokenKind kind = tokens_.tokens[i].kind;
-              if (kind == TokenKind::Less) {
-                ++angle_depth;
-              } else if (kind == TokenKind::Greater) {
-                --angle_depth;
-              } else if (kind == TokenKind::ShiftRight) {
-                angle_depth -= 2;
+          // `sizeof(Buf<3>)` / `sizeof(genx.slot.Buf<3>)`: a (unit-qualified) generic type
+          // operand closes with `>` right before `)`. A `<` after a dotted name path is
+          // otherwise an expression comparison, so the matching `>` must be scanned.
+          if (!type_operand) {
+            const auto& tokens = tokens_.tokens;
+            std::size_t name = pos_;
+            while (name + 2 < tokens.size() &&
+                   tokens[name].kind == TokenKind::Identifier &&
+                   tokens[name + 1].kind == TokenKind::Dot &&
+                   tokens[name + 2].kind == TokenKind::Identifier) {
+              name += 2;
+            }
+            if (name + 1 < tokens.size() &&
+                tokens[name].kind == TokenKind::Identifier &&
+                tokens[name + 1].kind == TokenKind::Less) {
+              int angle_depth = 0;
+              for (std::size_t i = name + 1; i < tokens.size(); ++i) {
+                const TokenKind kind = tokens[i].kind;
+                if (kind == TokenKind::Less) {
+                  ++angle_depth;
+                } else if (kind == TokenKind::Greater) {
+                  --angle_depth;
+                } else if (kind == TokenKind::ShiftRight) {
+                  angle_depth -= 2;
+                }
+                if (angle_depth <= 0) {
+                  type_operand = i + 1 < tokens.size() &&
+                                 tokens[i + 1].kind == TokenKind::RParen;
+                  break;
+                }
+                if (kind == TokenKind::RParen || kind == TokenKind::Semicolon) break;
               }
-              if (angle_depth <= 0) {
-                type_operand = i + 1 < tokens_.tokens.size() &&
-                               tokens_.tokens[i + 1].kind == TokenKind::RParen;
-                break;
-              }
-              if (kind == TokenKind::RParen || kind == TokenKind::Semicolon) break;
             }
           }
           if (type_operand) {
