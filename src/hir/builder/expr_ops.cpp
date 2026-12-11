@@ -57,6 +57,24 @@ HirExprId HirBuilder::build_unary_expression(const ast::Expr& expr, TypeId expec
           }
         }
         if (unary.op == UnaryOp::AddressOf) {
+          if (unary.operand->kind == ast::NodeKind::Identifier) {
+            const auto& identifier =
+                static_cast<const ast::IdentifierExpr&>(*unary.operand);
+            if (!find_local(identifier.name)) {
+              if (const auto functions = function_symbols_.find(identifier.name);
+                  functions != function_symbols_.end() &&
+                  std::any_of(functions->second.begin(), functions->second.end(),
+                              [&](const FunctionSymbol& symbol) {
+                                return can_see(symbol.unit, symbol.visibility);
+                              })) {
+                // A function name already denotes a function value (06): `&f` is not a
+                // pointer-to-function spelling.
+                error(expr.span, DiagId::SemaUnsupported,
+                      "a function name is already a function value; use it without '&'");
+                return make_error(expr.span);
+              }
+            }
+          }
           if (!place_capable_expr(*unary.operand) &&
               unary.operand->kind != ast::NodeKind::Paren &&
               unary.operand->kind != ast::NodeKind::Call) {
