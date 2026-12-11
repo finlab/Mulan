@@ -113,6 +113,13 @@ HirStmtId HirBuilder::build_for_in_cursor(const ast::ForInStmt& for_in,
           "cursor current() has no element type");
     return {};
   }
+  if ((for_in.by_reference || for_in.by_move) && !for_in.is_const_ref &&
+      (current_fn.returns_const_ref || types_.is_const(element))) {
+    // A `const ref` element is a readonly view; a mutable binding needs `for const ref`
+    // (05 S05.2.R04.4).
+    error(for_in.iterable->span, DiagId::SemaConstAssignment,
+          "a mutable for-in binding cannot bind a const element; use 'for const ref'");
+  }
   if (!check_for_in_copy(element, for_in.by_reference, for_in.by_move,
                          for_in.iterable->span)) {
     return {};
@@ -277,6 +284,13 @@ HirStmtId HirBuilder::build_for_in_container(const ast::ForInStmt& for_in,
     error(for_in.iterable->span, DiagId::SemaTypeMismatch,
           "container operator[] has no element type");
     return {};
+  }
+  if ((for_in.by_reference || for_in.by_move) && !for_in.is_const_ref &&
+      (index_fn.returns_const_ref || types_.is_const(element))) {
+    // A `const ref` element is a readonly view; a mutable binding needs `for const ref`
+    // (05 S05.2.R04.4).
+    error(for_in.iterable->span, DiagId::SemaConstAssignment,
+          "a mutable for-in binding cannot bind a const element; use 'for const ref'");
   }
   if (!check_for_in_copy(element, for_in.by_reference, for_in.by_move,
                          for_in.iterable->span)) {
