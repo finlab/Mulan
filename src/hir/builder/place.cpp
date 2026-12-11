@@ -524,6 +524,23 @@ std::optional<hir::HirPlace> HirBuilder::resolve_place(const ast::Expr& target) 
   }
   if (target.kind == ast::NodeKind::Field) {
     const auto& field = static_cast<const ast::FieldExpr&>(target);
+    // `Color.Red` as a place: an enum member is a constant, not storage. Resolve the
+    // qualifier as a type before the generic "unknown name" path reports the base.
+    if (!field.arrow && field.base != nullptr &&
+        field.base->kind == ast::NodeKind::Identifier) {
+      const auto& base_name = static_cast<const ast::IdentifierExpr&>(*field.base).name;
+      if (const auto type = peek_type(interner_.view(base_name));
+          type.has_value() && types_.is_enum(*type)) {
+        for (const EnumVariant& variant : types_.info(*type).variants) {
+          if (variant.name == interner_.view(field.field)) {
+            error(target.span, DiagId::SemaConstAssignment,
+                  "enum member '" + std::string(interner_.view(field.field)) +
+                      "' is a constant; it cannot be assigned or addressed");
+            return std::nullopt;
+          }
+        }
+      }
+    }
     std::optional<hir::HirPlace> base;
     TypeId struct_type = types_.error_type();
     if (field.arrow) {
