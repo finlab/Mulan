@@ -796,10 +796,14 @@ class Verifier {
               fail("union literal: union has no members");
               return;
             }
+            if (data.member >= info.fields.size()) {
+              fail("union literal: member index out of range");
+              return;
+            }
             verify_expr(function, data.value);
             if (!error_.empty()) return;
             if (!types_.implicitly_convertible(unit_.expr(data.value).type,
-                                               info.fields[0].type)) {
+                                               info.fields[data.member].type)) {
               fail("union literal: member type mismatch");
             }
           } else if constexpr (std::is_same_v<T, hir::HirZero>) {

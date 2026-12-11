@@ -6580,3 +6580,33 @@ Table-driven exceptions become the default lowering.
   minimal program grows from 130670 B to 141080 B (+10410 B) on MinGW x86_64.
   The normal path of a potentially-throwing call is still a plain branchless
   call instruction (invoke); the cost is unwind-table metadata.
+
+#### build 796 — 2026-12-11
+
+Union defined as a C representation type.
+
+- Spec: 03 S03.4 states the positioning and three rules: a union needs at
+  least one member; braces support positional `{ expr }` (first declared
+  member) and named `{ name = expr }` (the named member), never mixed and at
+  most one, with `{}` as the zero value; union members are always public and
+  the type cannot carry `nocopy`/`nomove`. 04 S04.1.R02.3 and 00 decision 89
+  are updated.
+- Compiler: empty unions are rejected at declaration; `public:`/`private:`
+  sections in a union body are rejected ("members are always public");
+  `nocopy`/`nomove` on any non-struct declaration is rejected (previously
+  silently ignored on unions, variants, enums, interfaces, functions, and
+  globals).
+- Fix: `HirUnionLiteral` now carries the selected member index. Named
+  initialization of a non-first member previously hit
+  `muc: internal error: HIR verifier: union literal: member type mismatch`;
+  the verifier and MIR lowering now use the recorded index.
+- Tests: positive `union_init` covers positional, named first/non-first, and
+  `{}`; negative `union_empty`, `union_private_section`, `union_nocopy`, and
+  `union_init_multi`. Verified: CTest 329/329.
+
+## Performance / size evidence
+
+- Not affected: the change only records an existing member selection; positional
+  and `{}` initializers still lower to field 0, and no runtime, layout, or
+  generated-code shape changed. Linked size and representative workloads are
+  unchanged.

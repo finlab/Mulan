@@ -246,27 +246,31 @@ HirExprId HirBuilder::build_array_literal_expression(const ast::Expr& expr, Type
             named = static_cast<const ast::NamedInitExpr*>(literal.elements[0]);
           }
           if (named != nullptr) {
-            const StructField* field = nullptr;
-            for (const StructField& candidate : info.fields) {
-              if (candidate.name == interner_.view(named->name)) {
-                field = &candidate;
+            std::uint32_t member = 0;
+            bool found = false;
+            for (std::size_t i = 0; i < info.fields.size(); ++i) {
+              if (info.fields[i].name == interner_.view(named->name)) {
+                member = static_cast<std::uint32_t>(i);
+                found = true;
                 break;
               }
             }
-            if (field == nullptr) {
+            if (!found) {
               error(named->span, DiagId::SemaUnknownName,
                     "union '" + info.name + "' has no member '" +
                         std::string(interner_.view(named->name)) + "'");
               return make_error(expr.span);
             }
             return add(expected,
-                       hir::HirUnionLiteral{build_expr(*named->value, field->type)});
+                       hir::HirUnionLiteral{member,
+                                            build_expr(*named->value,
+                                                       info.fields[member].type)});
           }
           const HirExprId value =
               literal.elements.empty()
                   ? zero_expr(info.fields[0].type, expr.span)
                   : build_expr(*literal.elements[0], info.fields[0].type);
-          return add(expected, hir::HirUnionLiteral{value});
+          return add(expected, hir::HirUnionLiteral{0, value});
         }
         if (types_.valid(expected) && types_.kind(expected) == TypeKind::Struct) {
           const TypeInfo& info = types_.info(expected);

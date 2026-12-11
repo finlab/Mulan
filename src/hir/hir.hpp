@@ -228,8 +228,9 @@ struct HirVariantConstruct {
   std::vector<HirExprId> args;
 };
 
-// `U { value }`: a union initializer that sets the first member; remaining bytes are zero.
+// `U { [member:] value }`: a union initializer; the remaining bytes are zero.
 struct HirUnionLiteral {
+  std::uint32_t member = 0;  // index into the union's declared fields
   HirExprId value;
 };
 

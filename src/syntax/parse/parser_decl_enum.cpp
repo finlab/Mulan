@@ -122,11 +122,13 @@ ast::UnionDecl* Parser::parse_union_decl(ast::Visibility visibility,
   }
 
   std::vector<ast::FieldDecl> fields;
-  bool section_private = false;
   while (!at(TokenKind::RBrace) && !at_end()) {
     if ((at(TokenKind::KwPublic) || at(TokenKind::KwPrivate)) &&
         peek(1).kind == TokenKind::Colon) {
-      section_private = at(TokenKind::KwPrivate);
+      // A union has no methods, so a type-private member would be unreachable. Keep every
+      // member public (03 S03.4.R02.5); continue parsing as public so one diagnostic is enough.
+      error(peek(), DiagId::SemaUnsupported,
+            "union members are always public; visibility sections are not allowed in a union");
       advance();
       advance();
       continue;
@@ -153,7 +155,7 @@ ast::UnionDecl* Parser::parse_union_decl(ast::Visibility visibility,
       field.span = field_name.span;
       field.type = type;
       field.name = intern(field_name);
-      field.is_private = section_private;
+      field.is_private = false;
       fields.push_back(field);
     } while (match(TokenKind::Comma));
     if (!expect(TokenKind::Semicolon, "';'")) skip_statement();
@@ -161,6 +163,10 @@ ast::UnionDecl* Parser::parse_union_decl(ast::Visibility visibility,
   if (!expect(TokenKind::RBrace, "'}'")) {
     skip_top_item();
     return nullptr;
+  }
+  if (fields.empty()) {
+    error(previous_token(), DiagId::SemaTypeMismatch,
+          "union '" + std::string(interner_.view(name)) + "' must have at least one member");
   }
   match(TokenKind::Semicolon);
 

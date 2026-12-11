@@ -279,6 +279,13 @@ void Parser::parse_top_item() {
     }
   }
 
+  // Capability modifiers are a struct-only mechanism (00 decision 11): a POD union/variant,
+  // an enum/interface, or a function/global cannot declare nocopy/nomove.
+  if ((is_nocopy || is_nomove) && !at(TokenKind::KwStruct)) {
+    error(peek(), DiagId::SemaUnsupported,
+          "nocopy/nomove are only allowed on struct declarations");
+  }
+
   if (at(TokenKind::KwStruct)) {
     auto* declaration = parse_struct_decl(visibility, layout);
     if (declaration != nullptr) {
@@ -291,10 +298,6 @@ void Parser::parse_top_item() {
     if (layout.packed || layout.align != 0) {
       error(peek(), DiagId::SemaUnsupported,
             "layout modifiers are not allowed on classes");
-    }
-    if (is_nocopy || is_nomove) {
-      error(peek(), DiagId::SemaUnsupported,
-            "nocopy/nomove modifiers are not allowed on classes");
     }
     parse_struct_decl(visibility, ast::LayoutSpec{}, true);
     return;

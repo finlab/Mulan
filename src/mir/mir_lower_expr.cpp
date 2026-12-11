@@ -118,7 +118,8 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
           emit(mir::Stmt{expr.span, std::move(zero)});
 
           mir::Place place{destination,
-                           {mir::Projection{mir::Projection::Kind::Field, MirLocalId{}, 0}}};
+                           {mir::Projection{mir::Projection::Kind::Field, MirLocalId{},
+                                            data.member}}};
           mir::AssignStmt store;
           store.place = std::move(place);
           store.rvalue = lower_expr(data.value);
