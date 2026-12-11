@@ -121,6 +121,13 @@ void Parser::error(const Token& token, DiagId id, std::string message) {
 }
 
 void Parser::error_expected(std::string_view what) {
+  if (peek().kind == TokenKind::PlusPlus || peek().kind == TokenKind::MinusMinus) {
+    // Postfix `++`/`--` is only a statement; reaching an expectation here means it was
+    // used where a value is required (04).
+    error(peek(), DiagId::ParseUnexpectedToken,
+          "'++'/'--' has no value and cannot appear in an expression");
+    return;
+  }
   error(peek(), DiagId::ParseExpectedToken,
         "expected " + std::string(what) + ", found " + std::string(token_kind_name(peek().kind)));
 }

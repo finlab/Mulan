@@ -561,6 +561,13 @@ ast::Expr* Parser::parse_primary() {
       if (!expect(TokenKind::RBrace, "'}'")) return nullptr;
       return program_.make<ast::ArrayLiteralExpr>(finish(start), std::move(elements));
     }
+    case TokenKind::PlusPlus:
+    case TokenKind::MinusMinus:
+      // `++`/`--` is a statement form; it has no value in an expression (04).
+      error(token, DiagId::ParseUnexpectedToken,
+            "'++'/'--' has no value and cannot appear in an expression");
+      advance();
+      return nullptr;
     default:
       error(token, DiagId::ParseUnexpectedToken,
             "expected an expression, found " + std::string(token_kind_name(token.kind)));
