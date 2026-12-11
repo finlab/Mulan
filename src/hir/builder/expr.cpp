@@ -150,6 +150,14 @@ HirExprId HirBuilder::build_binary_expression(const ast::BinaryExpr& binary, Typ
   }
   const TypeId raw_lhs = unit_.expr(lhs).type;
   const TypeId raw_rhs = unit_.expr(rhs).type;
+  // `void*` carries no element stride, so arithmetic on it is not defined (02 S02.2.R06.2).
+  const auto rejects_void_pointer_arithmetic = [&](TypeId pointer) {
+    if (!types_.is_pointer(pointer)) return false;
+    if (!types_.is_void(types_.info(pointer).element)) return false;
+    error(binary.span, DiagId::SemaInvalidOperand,
+          "pointer arithmetic is not allowed on 'void*'");
+    return true;
+  };
   const bool lhs_is_string = is_string_type(raw_lhs);
   const bool rhs_is_string = is_string_type(raw_rhs);
   if (is_comparison(binary.op) &&
@@ -223,6 +231,7 @@ HirExprId HirBuilder::build_binary_expression(const ast::BinaryExpr& binary, Typ
   }
   if (binary.op == BinaryOp::Subtract && types_.is_pointer(raw_lhs) &&
       types_.is_pointer(raw_rhs)) {
+    if (rejects_void_pointer_arithmetic(raw_lhs)) return make_error(binary.span);
     if (unsafe_depth_ == 0) {
       error(binary.span, DiagId::SemaUnsafeRequired,
             "pointer arithmetic requires an 'unsafe' block");
@@ -235,6 +244,7 @@ HirExprId HirBuilder::build_binary_expression(const ast::BinaryExpr& binary, Typ
   }
   if ((binary.op == BinaryOp::Add || binary.op == BinaryOp::Subtract) &&
       types_.is_pointer(raw_lhs) && types_.is_integer(raw_rhs)) {
+    if (rejects_void_pointer_arithmetic(raw_lhs)) return make_error(binary.span);
     if (unsafe_depth_ == 0) {
       error(binary.span, DiagId::SemaUnsafeRequired,
             "pointer arithmetic requires an 'unsafe' block");
@@ -243,6 +253,7 @@ HirExprId HirBuilder::build_binary_expression(const ast::BinaryExpr& binary, Typ
   }
   if (binary.op == BinaryOp::Add && types_.is_integer(raw_lhs) &&
       types_.is_pointer(raw_rhs)) {
+    if (rejects_void_pointer_arithmetic(raw_rhs)) return make_error(binary.span);
     if (unsafe_depth_ == 0) {
       error(binary.span, DiagId::SemaUnsafeRequired,
             "pointer arithmetic requires an 'unsafe' block");

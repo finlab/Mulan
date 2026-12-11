@@ -340,6 +340,10 @@ HirStmtId HirBuilder::build_assignment(const ast::AssignStmt& assign) {
       error(assign.span, DiagId::SemaInvalidOperand,
             "pointer arithmetic requires an integer operand");
     }
+    if (types_.is_void(types_.info(lhs_type).element)) {
+      error(assign.span, DiagId::SemaInvalidOperand,
+            "pointer arithmetic is not allowed on 'void*'");
+    }
   } else if (lhs_type != rhs_type) {
     if (convert_to(rhs, lhs_type)) {
       // rhs now has the local's type
