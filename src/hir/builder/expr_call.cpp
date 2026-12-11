@@ -1063,6 +1063,16 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
           error(expr.span, DiagId::SemaConstMethod,
                 "const method cannot call a non-const method on 'this'");
         }
+        if (!function.is_const_method && !function.is_move_method &&
+            (types_.is_const(place_type(*receiver)) ||
+             (receiver->local.valid() &&
+              current_->locals[receiver->local.value()].is_const))) {
+          // A `const` local, `const ref` parameter, or const view is readonly
+          // (11 S11.2.R01.4): non-const methods need a mutable view. `move` methods keep
+          // their own const handling (copyable receivers copy through a const view).
+          error(expr.span, DiagId::SemaConstMethod,
+                "cannot call a non-const method on a const receiver");
+        }
         if (function.is_move_method) {
           const auto prepared = prepare_move_receiver(
               *member.base, receiver_type, expr.span, via_pointer, receiver);
