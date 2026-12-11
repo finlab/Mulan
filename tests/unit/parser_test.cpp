@@ -491,7 +491,7 @@ MU_TEST(parser, parses_generic_struct_declarations) {
 MU_TEST(parser, parses_noexcept_functions) {
   Parsed parsed(
       "int f() noexcept { return 0; }\n"
-      "struct S { int g() noexcept { return 1; } };\n"
+      "struct S { byte _; int g() noexcept { return 1; } };\n"
       "int main() { return f(); }\n");
   CHECK(!parsed.diag.has_errors());
   CHECK(parsed.program.functions[0]->is_noexcept);
@@ -575,7 +575,7 @@ MU_TEST(parser, parses_generic_constraints) {
 
 MU_TEST(parser, parses_generic_methods) {
   Parsed parsed(
-      "struct Adder { int add_one<T>(T v) const { return (v as int) + 1; } }\n"
+      "struct Adder { byte _; int add_one<T>(T v) const { return (v as int) + 1; } }\n"
       "int main() { Adder a = {}; return a.add_one(4); }\n");
   CHECK(!parsed.diag.has_errors());
   CHECK_EQ(parsed.program.structs[0]->methods[0]->type_params.size(), 1u);
@@ -719,6 +719,15 @@ MU_TEST(parser, parses_union_declarations) {
 
   Parsed inherit("union U : I { int i; }\nint main() { return 0; }\n");
   CHECK(inherit.reports(muc::DiagId::SemaUnsupported));
+}
+
+MU_TEST(parser, rejects_empty_structs) {
+  Parsed empty("struct S { }\nint main() { return 0; }\n");
+  CHECK(empty.reports(muc::DiagId::SemaTypeMismatch));
+
+  // An empty class is a handle value and stays allowed.
+  Parsed cls("class C { }\nint main() { return 0; }\n");
+  CHECK(!cls.diag.has_errors());
 }
 
 MU_TEST(parser, parses_enum_declarations) {
@@ -882,7 +891,7 @@ MU_TEST(parser, accepts_prefix_increment_in_for_step) {
 }
 
 MU_TEST(parser, static_calls_can_stand_alone_without_binding_a_result) {
-  Parsed parsed("struct Counter { static int reset() { return 0; } } "
+  Parsed parsed("struct Counter { byte _; static int reset() { return 0; } } "
                 "int f() { Counter.reset(); return 0; }");
   CHECK(!parsed.diag.has_errors());
   CHECK(statement_at(parsed.program.functions[0]->body, 0)->kind ==

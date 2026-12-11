@@ -68,7 +68,7 @@ interface I63 : I64 {}
 interface I64 : I65 {}
 interface I65 { int required(); }
 
-struct Bad {}
+struct Bad { byte _; }
 
 void require<T: I0>(T value) {}
 

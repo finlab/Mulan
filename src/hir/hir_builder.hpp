@@ -573,6 +573,9 @@ class HirBuilder {
   // union (S02.6.R03.1, 03 S03.4).
   void validate_packed_fields(const std::vector<StructFieldSpec>& fields, bool packed,
                               bool is_union, Span span);
+  // `packed_safe` consults hook IDs that only exist after `declare_functions()`, so packed
+  // structs and unions are validated in this deferred pass instead of at body completion.
+  void validate_pending_packed_fields();
   // True when a field of this type can be laid out by value (indirection does not need the
   // pointee's layout).
   [[nodiscard]] bool storage_type_complete(TypeId type) const;
@@ -590,6 +593,15 @@ class HirBuilder {
     std::uint32_t unit = 0;
     TypeId type = {};
   };
+  // Deferred `packed_safe` checks (see validate_pending_packed_fields).
+  struct PendingPackedCheck {
+    TypeId type = {};
+    Span span;
+    bool packed = false;
+    bool is_union = false;
+  };
+  std::vector<PendingPackedCheck> pending_packed_checks_;
+  std::size_t validated_packed_checks_ = 0;
   void complete_union_body(const PendingUnion& entry);
   void complete_struct_body(const PendingAggregate& entry);
   struct PendingVariant {

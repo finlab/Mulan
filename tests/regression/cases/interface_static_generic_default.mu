@@ -4,9 +4,10 @@ interface DefaultFactory {
     static T make<T>(T value) { return value; }
 }
 
-struct Plain : DefaultFactory { }
+struct Plain : DefaultFactory { byte _; }
 
 struct Override : DefaultFactory {
+    byte _;
     static T make<T>(T value) { return value; }
 }
 
@@ -14,7 +15,7 @@ interface GenericFactory<T> {
     static U make<U>(T first, U second) { return second; }
 }
 
-struct GenericImpl : GenericFactory<int> { }
+struct GenericImpl : GenericFactory<int> { byte _; }
 
 int main() {
     int a = Plain.make(3);

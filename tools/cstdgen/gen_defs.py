@@ -144,7 +144,7 @@ def emit_defs(data: dict) -> str:
         size, align = data["aggregates"][name]
         lines.append("align(%d) struct %s { public byte[%d] data; }" % (align, name, size))
 
-    lines.append("public struct FILE {}")
+    lines.append("public struct FILE { public byte opaque; }")
     lines.append("")
 
     tm_size, tm_align = data["sizes"]["tm"]

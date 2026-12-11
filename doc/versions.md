@@ -6659,3 +6659,28 @@ Union const members, inheritance clause, and two safety fixes.
 - Not affected: the change adds diagnostics and corrects alloca alignment
   metadata only; no runtime or layout change. Linked size and representative
   workloads are unchanged.
+
+#### build 799 — 2026-12-11
+
+Zero-size types out, union members strictly POD, Win64 odd-size aggregates.
+
+- Reject empty structs (non-class) at declaration; classes may stay empty. The
+  cstd `FILE` binding and its generator now use a one-byte opaque placeholder.
+  The ban removes the zero-size type class (`i0`, zero-stride arrays, and the
+  GCC C size 0 vs MSVC size 1 ABI mismatch).
+- Union members are strictly `packed_safe`/POD: manual-lifecycle hook types are
+  rejected at declaration (the reference-only exception is removed).
+  `packed_safe` checks for packed structs and all unions are deferred until
+  after `declare_functions()`, so hook IDs are registered when the check runs.
+- Fix Win64 C ABI coercion: only 1/2/4/8-byte aggregates go in registers;
+  3/5/6/7-byte aggregates use a pointer (GCC/MSVC agree). The C ABI probe now
+  covers 3- and 5-byte unions in both directions.
+- Tests: `empty_struct`, `union_hook_member`, `packed_hook_struct`,
+  `packed_hook_union`; updated hook-union cases; extended
+  `tests/unit/abi/abi_probe.mu` and `helper.c`. Verified: CTest 329/329.
+
+## Performance / size evidence
+
+- Not affected: the changes are diagnostics plus a C ABI coercion correction
+  for 3/5/6/7-byte aggregates. Layout of existing types, generated code for
+  ordinary programs, linked size, and representative workloads are unchanged.

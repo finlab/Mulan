@@ -8,6 +8,6 @@ interface I2 {
     static int make() { return 6; }
 }
 
-struct S : I1, I2 { }
+struct S : I1, I2 { byte _; }
 
 int main() { return S.make(); }

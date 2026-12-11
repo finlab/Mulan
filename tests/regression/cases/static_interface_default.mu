@@ -4,9 +4,10 @@ interface I {
     static int make() { return 5; }
 }
 
-struct Plain : I { }
+struct Plain : I { byte _; }
 
 struct Override : I {
+    byte _;
     static int make() { return 6; }
 }
 
@@ -23,7 +24,7 @@ interface Child : Base {
     static int code() { return 2; }
 }
 
-struct Derived : Child { }
+struct Derived : Child { byte _; }
 
 int main() {
     return (Plain.make() - 5) + (Override.make() - 6) +

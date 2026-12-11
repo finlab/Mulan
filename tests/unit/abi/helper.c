@@ -4,10 +4,16 @@
 typedef struct { int x; int y; } P;
 typedef enum { Red = 1, Green = 2, Blue = 3 } Color;
 typedef union { int i; float f; } U;
+typedef union { unsigned char raw[3]; } U3;
+typedef union { unsigned char raw[5]; } U5;
 typedef struct { int a; int b; int c; int d; } Big;
 
 extern int mulan_add(int, int);
 extern int mulan_counter;
+extern U3 mulan_make_u3(int);
+extern int mulan_read_u3(U3);
+extern U5 mulan_make_u5(int);
+extern int mulan_read_u5(U5);
 
 int c_add(int a, int b) { return a + b; }
 long long c_labs(long long v) { return v < 0 ? -v : v; }
@@ -18,6 +24,20 @@ unsigned long long c_len(char* s) { unsigned long long n = 0; while (s[n]) n++; 
 int c_p_sum(P p) { printf("c_p_sum got x=%d y=%d size=%d\n", p.x, p.y, (int)sizeof(P)); return p.x + p.y; }
 Color c_next(Color c) { return c == Red ? Green : Blue; }
 U c_make_u(int i) { U u; u.i = i; return u; }
+U3 c_make_u3(int i) { U3 u; u.raw[0] = (unsigned char)i; u.raw[1] = 1; u.raw[2] = 2; return u; }
+int c_read_u3(U3 u) { return u.raw[0] + u.raw[1] + u.raw[2]; }
+U5 c_make_u5(int i) {
+    U5 u; u.raw[0] = (unsigned char)i; u.raw[1] = 1; u.raw[2] = 2; u.raw[3] = 3; u.raw[4] = 4;
+    return u;
+}
+int c_read_u5(U5 u) {
+    return u.raw[0] + u.raw[1] + u.raw[2] + u.raw[3] + u.raw[4];
+}
+int c_call_mulan_odd(void) {
+    U3 a = mulan_make_u3(11);
+    U5 b = mulan_make_u5(12);
+    return mulan_read_u3(a) + mulan_read_u5(b);
+}
 int c_read_export(void) { return mulan_counter; }
 
 void c_sort(int* data, unsigned long long n, int (*cmp)(void*, void*)) {

@@ -4,6 +4,6 @@ interface I {
     static int make();
 }
 
-struct S : I { }
+struct S : I { byte _; }
 
 int main() { return S.make(); }

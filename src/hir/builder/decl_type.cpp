@@ -175,6 +175,21 @@ void HirBuilder::validate_packed_fields(const std::vector<StructFieldSpec>& fiel
   }
 }
 
+void HirBuilder::validate_pending_packed_fields() {
+  for (; validated_packed_checks_ < pending_packed_checks_.size();
+       ++validated_packed_checks_) {
+    const PendingPackedCheck& check = pending_packed_checks_[validated_packed_checks_];
+    const TypeInfo& info = types_.info(check.type);
+    std::vector<StructFieldSpec> fields;
+    fields.reserve(info.fields.size());
+    for (const StructField& field : info.fields) {
+      fields.push_back({field.name, field.type, field.is_private, field.is_weak,
+                        field.is_const});
+    }
+    validate_packed_fields(fields, check.packed, check.is_union, check.span);
+  }
+}
+
 bool HirBuilder::class_conforms(TypeId concrete, TypeId interface_type) const {
   const auto found = class_interfaces_.find(concrete.value());
   return found != class_interfaces_.end() &&
@@ -320,8 +335,8 @@ void HirBuilder::complete_union_body(const PendingUnion& entry) {
     fields.push_back({field_name, type, field.is_private, false, field.is_const});
   }
   validate_layout(fields, declaration->layout, declaration->span);
-  validate_packed_fields(fields, declaration->layout.packed, /*is_union=*/true,
-                         declaration->span);
+  pending_packed_checks_.push_back(
+      {entry.type, declaration->span, declaration->layout.packed, true});
   types_.complete_union(entry.type, fields, declaration->layout.packed,
                         declaration->layout.align);
   if (!types_.layout_valid(entry.type)) {
@@ -674,9 +689,8 @@ void HirBuilder::complete_struct_body(const PendingAggregate& entry) {
     fields.push_back({field_name, type, field.is_private, false, field.is_const});
   }
   validate_layout(fields, declaration->layout, declaration->span);
-  if (!declaration->is_class) {
-    validate_packed_fields(fields, declaration->layout.packed, /*is_union=*/false,
-                           declaration->span);
+  if (!declaration->is_class && declaration->layout.packed) {
+    pending_packed_checks_.push_back({entry.type, declaration->span, true, false});
   }
   if (declaration->is_class) {
     types_.complete_class(entry.type, fields);

@@ -1,4 +1,5 @@
 struct Adder {
+    byte _;
     int add_one<T>(T v) const {
         return (v as int) + 1;
     }

@@ -7,6 +7,7 @@ class E : Exception {
 }
 
 struct S {
+    byte _;
     int f() {
         // SAFETY: deliberate throw.
         unsafe { throw new E(); }

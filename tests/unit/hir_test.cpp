@@ -2801,12 +2801,12 @@ MU_TEST(hir, folds_static_array_length) {
 
 MU_TEST(hir, instantiates_user_generic_methods) {
   Lowered lowered(
-      "struct Adder { int add_one<T>(T v) const { return (v as int) + 1; } }\n"
+      "struct Adder { byte _; int add_one<T>(T v) const { return (v as int) + 1; } }\n"
       "int main() { Adder a = {}; return a.add_one(4) - 5 + a.add_one(9L) - 10; }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
 
-  CHECK(Lowered("struct Adder { int pick<T>(T v) const { return v as int; } }\n"
+  CHECK(Lowered("struct Adder { byte _; int pick<T>(T v) const { return v as int; } }\n"
                 "int main() { Adder a = {}; return a.pick(); }\n")
             .reports(muc::DiagId::SemaArgumentCount));
 }

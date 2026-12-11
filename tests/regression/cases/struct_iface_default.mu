@@ -29,6 +29,7 @@ struct Cat : Animal, Sized {
 }
 
 struct Robot : Animal {
+    byte _;
     // SAFETY: the test driver only writes to stdout through C stdio.
     void greet() { unsafe { puts(c"custom greet"); } }
     // SAFETY: the test driver only writes to stdout through C stdio.

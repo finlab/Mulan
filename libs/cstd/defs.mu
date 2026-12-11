@@ -7,7 +7,7 @@ public type ptrdiff_t = isize;
 public type ssize_t = isize;
 public type time_t = long;
 public type sig_atomic_t = int;
-public struct FILE {}
+public struct FILE { public byte opaque; }
 public struct div_t {
     public int quot;
     public int rem;

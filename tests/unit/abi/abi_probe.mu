@@ -17,6 +17,14 @@ union U {
     float f;
 }
 
+union U3 {
+    byte[3] raw;
+}
+
+union U5 {
+    byte[5] raw;
+}
+
 extern int c_add(int a, int b);
 extern long c_labs(long v);
 extern double c_half(double v);
@@ -24,6 +32,11 @@ extern usize c_len(char* s);
 extern int c_p_sum(P p);
 extern Color c_next(Color c);
 extern U c_make_u(int i);
+extern U3 c_make_u3(int i);
+extern int c_read_u3(U3 u);
+extern U5 c_make_u5(int i);
+extern int c_read_u5(U5 u);
+extern int c_call_mulan_odd();
 extern int printf(char* fmt, ...);
 extern void c_sort(int* data, usize n, (void*, void*) => int cmp);
 extern int c_read_export();
@@ -37,6 +50,33 @@ extern int c_vararg_struct_sum(int n, ...);
 export int mulan_add(int a, int b) noexcept { return a + b; }
 
 export int mulan_counter = 7;
+
+export U3 mulan_make_u3(int i) noexcept {
+    U3 u = {};
+    u.raw[0] = i as byte;
+    u.raw[1] = 1;
+    u.raw[2] = 2;
+    return u;
+}
+
+export int mulan_read_u3(U3 u) noexcept {
+    return u.raw[0] as int + u.raw[1] as int + u.raw[2] as int;
+}
+
+export U5 mulan_make_u5(int i) noexcept {
+    U5 u = {};
+    u.raw[0] = i as byte;
+    u.raw[1] = 1;
+    u.raw[2] = 2;
+    u.raw[3] = 3;
+    u.raw[4] = 4;
+    return u;
+}
+
+export int mulan_read_u5(U5 u) noexcept {
+    return u.raw[0] as int + u.raw[1] as int + u.raw[2] as int + u.raw[3] as int
+        + u.raw[4] as int;
+}
 
 int cmp(void* a, void* b) {
     // SAFETY: the C caller passes pointers to int elements (sort contract).
@@ -78,6 +118,19 @@ int main() {
         if made2.a != 20 or made2.d != 23 { return 17; }
         P q = P(5, 6);
         if c_vararg_struct_sum(2, p, q) != 18 { return 18; }
+        U3 u3 = c_make_u3(5);
+        if u3.raw[0] as int != 5 or u3.raw[1] as int != 1 or u3.raw[2] as int != 2 {
+            return 19;
+        }
+        if c_read_u3(u3) != 8 { return 20; }
+        U5 u5 = c_make_u5(6);
+        if u5.raw[0] as int != 6 or u5.raw[4] as int != 4 { return 21; }
+        if c_read_u5(u5) != 16 { return 22; }
+        if c_read_u3(mulan_make_u3(7)) != 10 { return 23; }
+        if c_read_u5(mulan_make_u5(8)) != 18 { return 24; }
+        if mulan_read_u3(c_make_u3(9)) != 12 { return 25; }
+        if mulan_read_u5(c_make_u5(10)) != 20 { return 26; }
+        if c_call_mulan_odd() != 36 { return 27; }
     }
     return 0;
 }

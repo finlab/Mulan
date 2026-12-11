@@ -149,8 +149,9 @@ TypeId HirBuilder::instantiate_generic_class(
     types_.complete_class(instance, fields);
   } else {
     validate_layout(fields, declaration->layout, declaration->span);
-    validate_packed_fields(fields, declaration->layout.packed, /*is_union=*/false,
-                           declaration->span);
+    if (declaration->layout.packed) {
+      pending_packed_checks_.push_back({instance, declaration->span, true, false});
+    }
     types_.complete_struct(instance, fields, declaration->layout.packed,
                            declaration->layout.align, declaration->is_nocopy,
                            declaration->is_nomove);
@@ -583,8 +584,8 @@ TypeId HirBuilder::instantiate_generic_union(
     fields.push_back({field_name, field_type, false, false, field.is_const});
   }
   validate_layout(fields, declaration->layout, declaration->span);
-  validate_packed_fields(fields, declaration->layout.packed, /*is_union=*/true,
-                         declaration->span);
+  pending_packed_checks_.push_back(
+      {instance, declaration->span, declaration->layout.packed, true});
   types_.complete_union(instance, fields, declaration->layout.packed,
                         declaration->layout.align);
   if (!types_.layout_valid(instance)) {

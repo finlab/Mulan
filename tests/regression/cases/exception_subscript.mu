@@ -7,6 +7,7 @@ class Boom : Exception {
 }
 
 struct S {
+    byte _;
     int operator[](isize i) {
         // SAFETY: the test deliberately throws from a subscript.
         unsafe { throw new Boom(); }

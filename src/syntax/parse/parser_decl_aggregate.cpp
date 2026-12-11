@@ -472,6 +472,12 @@ ast::StructDecl* Parser::parse_struct_decl(ast::Visibility visibility,
     skip_top_item();
     return nullptr;
   }
+  if (!is_class && fields.empty()) {
+    // Zero-size value types are not part of the language (03 S03.2.R01); opaque C
+    // handles use a one-byte placeholder. Classes stay allowed: their value is a handle.
+    error(previous_token(), DiagId::SemaTypeMismatch,
+          "struct '" + std::string(interner_.view(name)) + "' must have at least one field");
+  }
   match(TokenKind::Semicolon);  // tolerate an optional trailing semicolon
 
   auto* declaration = program_.make<ast::StructDecl>(

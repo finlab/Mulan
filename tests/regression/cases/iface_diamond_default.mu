@@ -7,7 +7,7 @@ interface I0 { int f() { return 1; } }
 interface A : I0 { }
 interface B : I0 { }
 
-struct S : A, B { }
+struct S : A, B { byte _; }
 
 int main() {
     // SAFETY: the test driver only writes to stdout through C stdio.

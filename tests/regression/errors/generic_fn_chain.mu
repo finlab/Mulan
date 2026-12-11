@@ -1,7 +1,7 @@
 // 257 nested generic-function instantiations: `f0<T>` calls `f1<Box<T>>` (#107, #91).
 unit generic_fn_chain;
 
-struct Box<T> { }
+struct Box<T> { byte _; }
 void f0<T>() { f1<Box<T>>(); }
 void f1<T>() { f2<Box<T>>(); }
 void f2<T>() { f3<Box<T>>(); }

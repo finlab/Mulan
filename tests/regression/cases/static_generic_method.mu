@@ -1,6 +1,7 @@
 unit static_generic_method;
 
 struct Box {
+    byte _;
     static T make<T>(T value) { return value; }
     static T zero<T: has_default(T)>() { return T(); }
 }

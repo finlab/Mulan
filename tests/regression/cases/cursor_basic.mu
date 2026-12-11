@@ -12,6 +12,7 @@ struct Counter {
 }
 
 struct Source {
+    byte _;
     Counter iterator() {
         Counter c = { 0 };
         return c;

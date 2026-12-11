@@ -83,12 +83,15 @@ hir::HirUnit HirBuilder::build() {
   declare_global_vars();
   declare_global_consts();
   declare_functions();
+  validate_pending_packed_fields();
   synthesize_default_constructors();
   validate_manual_lifecycle();
   check_conformance();
   build_bodies();
+  validate_pending_packed_fields();
   validate_generic_manual_lifecycle();
   resolve_param_escapes();
+  validate_pending_packed_fields();
   for (const auto& [type, dtor] : dtor_ids_) {
     unit_.destructors.emplace(type, dtor);
   }
