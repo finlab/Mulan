@@ -44,6 +44,12 @@ const std::vector<HirBuilder::InterfaceSig>* HirBuilder::interface_signatures(
   }
   const auto found = interface_decls_.find(std::string(types_.name(interface_type)));
   if (found == interface_decls_.end()) return nullptr;
+  if (!interface_sigs_in_progress_.insert(interface_type.value()).second) {
+    // Cyclic inheritance is diagnosed by validate_interface_hierarchy; return an empty set
+    // here so the recursive collection terminates instead of overflowing the stack.
+    static const std::vector<InterfaceSig> cycle_placeholder;
+    return &cycle_placeholder;
+  }
 
   const std::uint32_t saved_unit = current_unit_;
   current_unit_ = found->second.second;
@@ -220,6 +226,7 @@ const std::vector<HirBuilder::InterfaceSig>* HirBuilder::interface_signatures(
   }
   allow_self_in_types_ = saved_allow_self;
   current_unit_ = saved_unit;
+  interface_sigs_in_progress_.erase(interface_type.value());
   auto& entry = interface_sigs_[interface_type.value()];
   entry = std::move(signatures);
   return &entry;

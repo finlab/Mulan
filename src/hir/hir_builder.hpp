@@ -957,6 +957,8 @@ class HirBuilder {
                                std::uint32_t unit, const std::vector<TypeId>& arguments,
                                Span span);
   std::unordered_map<std::uint32_t, std::vector<InterfaceSig>> interface_sigs_;
+  // Guards the recursive interface-signature collection against cyclic inheritance.
+  std::unordered_set<std::uint32_t> interface_sigs_in_progress_;
   std::unordered_map<std::uint32_t, std::vector<InterfaceSig>> dispatchable_sigs_;
   std::unordered_map<std::uint32_t, std::vector<TypeId>> interface_supers_;
   std::vector<std::pair<TypeId, const ast::InterfaceDecl*>> all_interfaces_;

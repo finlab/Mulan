@@ -578,6 +578,12 @@ void HirBuilder::validate_interface_hierarchy() {
   for (const auto& [interface_type, declaration] : all_interfaces_) {
     std::vector<TypeId> supers;
     collect_supers(interface_type, supers);
+    if (std::find(supers.begin(), supers.end(), interface_type) != supers.end()) {
+      error(declaration->span, DiagId::SemaUnsupported,
+            "interface '" + std::string(interner_.view(declaration->name)) +
+                "' has a circular inheritance chain");
+      continue;
+    }
     const std::vector<InterfaceSig>* own_signatures = interface_signatures(interface_type);
     const auto signature_of =
         [&](const ast::InterfaceMethodDecl& method) -> const InterfaceSig* {
