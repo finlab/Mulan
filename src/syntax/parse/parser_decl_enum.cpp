@@ -191,6 +191,20 @@ ast::UnionDecl* Parser::parse_union_decl(ast::Visibility visibility,
 
 bool Parser::parse_union_member_list(std::vector<ast::FieldDecl>& fields, bool is_private) {
   while (!at(TokenKind::RBrace) && !at_end()) {
+    ast::LayoutSpec member_layout;
+    if (at(TokenKind::KwPacked) ||
+        (at(TokenKind::Identifier) && token_text(peek()) == "align" &&
+         peek(1).kind == TokenKind::LParen)) {
+      if (!parse_layout_modifiers(member_layout)) {
+        skip_statement();
+        continue;
+      }
+      if (!at(TokenKind::KwUnion)) {
+        error(peek(), DiagId::SemaUnsupported,
+              "layout modifiers on a member apply only to an anonymous union");
+        continue;
+      }
+    }
     if (at(TokenKind::KwUnion)) {
       if (peek(1).kind != TokenKind::LBrace) {
         error(peek(), DiagId::SemaUnsupported,
@@ -202,6 +216,7 @@ bool Parser::parse_union_member_list(std::vector<ast::FieldDecl>& fields, bool i
       anonymous.span = peek().span;
       anonymous.is_anonymous_union = true;
       anonymous.is_private = is_private;
+      anonymous.layout = member_layout;
       advance();  // 'union'
       advance();  // '{'
       if (!parse_union_member_list(anonymous.anonymous_members, is_private)) return false;
@@ -277,6 +292,15 @@ bool Parser::parse_union_member_list(std::vector<ast::FieldDecl>& fields, bool i
       field.is_private = is_private;
       fields.push_back(field);
     } while (match(TokenKind::Comma));
+    if (at(TokenKind::Equal)) {
+      // A union has no constructors, so a default member initializer has no place to run
+      // (03 S03.4.R02.4, 11 S11.2.R04). Initialize at the use site instead.
+      error(peek(), DiagId::SemaUnsupported,
+            "a union member cannot have a default member initializer; initialize the "
+            "member at the use site");
+      skip_statement();
+      continue;
+    }
     if (!expect(TokenKind::Semicolon, "';'")) skip_statement();
   }
   return expect(TokenKind::RBrace, "'}'");

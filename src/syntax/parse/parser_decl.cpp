@@ -27,6 +27,40 @@ namespace muc {
 
 using namespace parser_detail;
 
+bool Parser::parse_layout_modifiers(ast::LayoutSpec& layout) {
+  while (at(TokenKind::KwPacked) ||
+         (at(TokenKind::Identifier) && token_text(peek()) == "align" &&
+          peek(1).kind == TokenKind::LParen)) {
+    if (match(TokenKind::KwPacked)) {
+      if (layout.packed) {
+        error(peek(), DiagId::SemaDuplicateName, "duplicate 'packed' layout modifier");
+      }
+      layout.packed = true;
+    } else {
+      const Token align_token = peek();
+      advance();  // 'align'
+      advance();  // '('
+      if (layout.align_expr != nullptr) {
+        error(align_token, DiagId::SemaDuplicateName,
+              "duplicate 'align(N)' layout modifier");
+      }
+      ast::Expr* expr = parse_expression();
+      if (expr == nullptr || !expect(TokenKind::RParen, "')'")) {
+        error(align_token, DiagId::ParseExpectedToken,
+              "'align' requires a positive integer constant");
+        return false;
+      }
+      layout.align_expr = expr;
+      // Fold what the parser can; HIR resolves value parameters and sizeof/alignof.
+      if (const auto folded = eval_int_constant(*expr);
+          folded.has_value() && *folded > 0 && *folded <= 0xFFFFFFFFll) {
+        layout.align = static_cast<std::uint32_t>(*folded);
+      }
+    }
+  }
+  return true;
+}
+
 void Parser::parse_top_item() {
   ast::Visibility visibility = ast::Visibility::None;
   switch (peek().kind) {
@@ -230,36 +264,9 @@ void Parser::parse_top_item() {
   }
 
   ast::LayoutSpec layout;
-  while (at(TokenKind::KwPacked) ||
-         (at(TokenKind::Identifier) && token_text(peek()) == "align" &&
-          peek(1).kind == TokenKind::LParen)) {
-    if (match(TokenKind::KwPacked)) {
-      if (layout.packed) {
-        error(peek(), DiagId::SemaDuplicateName, "duplicate 'packed' layout modifier");
-      }
-      layout.packed = true;
-    } else {
-      const Token align_token = peek();
-      advance();  // 'align'
-      advance();  // '('
-      if (layout.align_expr != nullptr) {
-        error(align_token, DiagId::SemaDuplicateName,
-              "duplicate 'align(N)' layout modifier");
-      }
-      ast::Expr* expr = parse_expression();
-      if (expr == nullptr || !expect(TokenKind::RParen, "')'")) {
-        error(align_token, DiagId::ParseExpectedToken,
-              "'align' requires a positive integer constant");
-        skip_top_item();
-        return;
-      }
-      layout.align_expr = expr;
-      // Fold what the parser can; HIR resolves value parameters and sizeof/alignof.
-      if (const auto folded = eval_int_constant(*expr);
-          folded.has_value() && *folded > 0 && *folded <= 0xFFFFFFFFll) {
-        layout.align = static_cast<std::uint32_t>(*folded);
-      }
-    }
+  if (!parse_layout_modifiers(layout)) {
+    skip_top_item();
+    return;
   }
 
   // Capability modifiers are a struct-only mechanism (00 decision 11): a POD union/variant,

@@ -125,6 +125,20 @@ ast::StructDecl* Parser::parse_struct_decl(ast::Visibility visibility,
         continue;
       }
     }
+    ast::LayoutSpec member_layout;
+    if (at(TokenKind::KwPacked) ||
+        (at(TokenKind::Identifier) && token_text(peek()) == "align" &&
+         peek(1).kind == TokenKind::LParen)) {
+      if (!parse_layout_modifiers(member_layout)) {
+        skip_statement();
+        continue;
+      }
+      if (!at(TokenKind::KwUnion)) {
+        error(peek(), DiagId::SemaUnsupported,
+              "layout modifiers on a member apply only to an anonymous union");
+        continue;
+      }
+    }
     if (at(TokenKind::KwUnion)) {
       if (member_is_static) {
         error(peek(), DiagId::SemaUnsupported, "an anonymous union cannot be static");
@@ -153,6 +167,7 @@ ast::StructDecl* Parser::parse_struct_decl(ast::Visibility visibility,
       anonymous.span = peek().span;
       anonymous.is_anonymous_union = true;
       anonymous.is_private = member_private;
+      anonymous.layout = member_layout;
       advance();  // 'union'
       advance();  // '{'
       if (!parse_union_member_list(anonymous.anonymous_members, member_private)) {

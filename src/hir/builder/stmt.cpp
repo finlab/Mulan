@@ -171,7 +171,7 @@ HirStmtId HirBuilder::build_local_declaration(TypeId type, bool is_const,
   merge_origins(local, expr_origins(init));
   const bool from_lvalue = init.valid() &&
                            std::holds_alternative<hir::HirPlaceRead>(unit_.expr(init).data);
-  if (types_.is_union(type) && from_lvalue && union_reference_only(type)) {
+  if (types_.is_union(type) && from_lvalue && union_has_lifecycle_members(type)) {
     error(span, DiagId::SemaUnsupported,
           "a union with hook-bearing members cannot be initialized from another value; "
           "use a pointer or construct it in place");
@@ -184,7 +184,7 @@ HirStmtId HirBuilder::build_local_declaration(TypeId type, bool is_const,
           "copy with 'std.mem.copy', or assign elements");
   }
   if ((types_.is_struct(type) || types_.is_variant(type) ||
-       (types_.is_union(type) && !union_reference_only(type))) &&
+       (types_.is_union(type) && !union_has_lifecycle_members(type))) &&
       from_lvalue && !move_exprs_.contains(init.value())) {
     std::unordered_set<std::uint32_t> copy_seen;
     if (!type_copyable(type, copy_seen)) {
@@ -374,7 +374,7 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
       } else if (!types_.is_void(expected) && !types_.is_error(expected)) {
         error(ret.span, DiagId::SemaReturnType, "non-void function must return a value");
       }
-      if (types_.is_union(expected) && union_reference_only(expected)) {
+      if (types_.is_union(expected) && union_has_lifecycle_members(expected)) {
         error(ret.span, DiagId::SemaUnsupported,
               "a union with hook-bearing members cannot be returned by value; return a "
               "pointer or a reference");

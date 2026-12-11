@@ -239,6 +239,7 @@ HirExprId HirBuilder::build_array_literal_expression(const ast::Expr& expr, Type
           if (literal.elements.size() > 1) {
             error(expr.span, DiagId::SemaTypeMismatch,
                   "a union initializer may set at most one member");
+            return make_error(expr.span);
           }
           const ast::NamedInitExpr* named = nullptr;
           if (literal.elements.size() == 1 &&

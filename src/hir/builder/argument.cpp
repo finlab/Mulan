@@ -38,9 +38,10 @@ HirExprId HirBuilder::build_argument(const ast::Expr& argument,
   const bool by_ref = parameter.mode == hir::ParamMode::Ref ||
                       parameter.mode == hir::ParamMode::ConstRef ||
                       parameter.mode == hir::ParamMode::Move;
-  // A union with hook-bearing members is reference-only (decision A, 2026-12-10); even a
-  // `move` parameter would need derived move operations it does not have.
-  if (union_reference_only(parameter.type) &&
+  // Decision 91 rejects hook-bearing and managed union members at declaration; this is a
+  // defensive guard for erroneous unions kept alive during error recovery. Even a `move`
+  // parameter would need derived operations the union cannot provide.
+  if (union_has_lifecycle_members(parameter.type) &&
       parameter.mode != hir::ParamMode::Ref &&
       parameter.mode != hir::ParamMode::ConstRef) {
     error(span, DiagId::SemaUnsupported,

@@ -70,6 +70,9 @@ class Parser {
 
   // declarations
   void parse_top_item();
+  // Parses zero or more `packed` / `align(N)` modifiers. Returns false after reporting a
+  // malformed `align(...)`; the caller performs its own statement/item recovery.
+  bool parse_layout_modifiers(ast::LayoutSpec& layout);
   void parse_function(ast::Visibility visibility, bool is_unsafe,
                       bool is_extern = false, bool is_export = false,
                       bool is_builtin = false);

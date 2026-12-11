@@ -60,8 +60,9 @@ bool HirBuilder::type_copyable(TypeId type,
       return true;
     }
     case TypeKind::Union:
-      // A union with hook-bearing or managed members is reference-only (decision A).
-      if (union_reference_only(type)) return false;
+      // Defensive: decision 91 rejects such members at declaration; keep derived
+      // operations off an erroneous union during error recovery.
+      if (union_has_lifecycle_members(type)) return false;
       for (const StructField& field : types_.info(type).fields) {
         if (!field_copyable(field.type, seen)) return false;
       }
@@ -149,8 +150,8 @@ bool HirBuilder::type_movable(TypeId type,
       return true;
     }
     case TypeKind::Union:
-      // A union with hook-bearing members is reference-only (decision A, 2026-12-10).
-      if (union_reference_only(type)) return false;
+      // Defensive guard for erroneous unions (decision 91 rejects such members).
+      if (union_has_lifecycle_members(type)) return false;
       for (const StructField& field : types_.info(type).fields) {
         if (!type_movable(field.type, seen)) return false;
       }

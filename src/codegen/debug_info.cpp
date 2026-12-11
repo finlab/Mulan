@@ -21,6 +21,21 @@
 
 namespace muc {
 
+namespace {
+
+// Anonymous unions are synthesized with `$anon$N` fields and `T.$anon` type names. DWARF
+// models them the C way: an unnamed union-type member whose own type is unnamed, so
+// debuggers promote its members into the enclosing aggregate.
+[[nodiscard]] bool anonymous_union_type_name(llvm::StringRef name) {
+  return name.starts_with("$anon$") || name.contains(".$anon");
+}
+
+[[nodiscard]] bool anonymous_union_field_name(const std::string& name) {
+  return name.rfind("$anon$", 0) == 0;
+}
+
+}  // namespace
+
 llvm::DIType* DebugInfoBuilder::di_type(TypeId id) {
   if (!types_.valid(id)) return nullptr;
   if (const auto found = cache_.find(id.value()); found != cache_.end()) {
@@ -164,9 +179,12 @@ llvm::DIType* DebugInfoBuilder::forward_decl(TypeId id, llvm::StringRef name,
   if (const auto found = forwards_.find(id.value()); found != forwards_.end()) {
     return found->second;
   }
+  const bool anonymous = anonymous_union_type_name(name);
+  const llvm::StringRef display = anonymous ? llvm::StringRef{} : name;
+  const llvm::StringRef identifier = anonymous ? llvm::StringRef{} : name;
   llvm::DIType* result = builder_.createForwardDecl(
-      is_union ? llvm::dwarf::DW_TAG_union_type : llvm::dwarf::DW_TAG_structure_type, name,
-      scope_, file_, 0, 0, 0, 0, name);
+      is_union ? llvm::dwarf::DW_TAG_union_type : llvm::dwarf::DW_TAG_structure_type, display,
+      scope_, file_, 0, 0, 0, 0, identifier);
   forwards_[id.value()] = result;
   return result;
 }
@@ -176,14 +194,19 @@ llvm::DIType* DebugInfoBuilder::di_aggregate(TypeId id, llvm::StringRef name,
   if (file_ == nullptr || scope_ == nullptr) return builder_.createUnspecifiedType(name);
   if (building_.contains(id.value())) return forward_decl(id, name, is_union);
   building_.insert(id.value());
+  const bool anonymous = anonymous_union_type_name(name);
+  const llvm::StringRef display = anonymous ? llvm::StringRef{} : name;
+  const llvm::StringRef identifier = anonymous ? llvm::StringRef{} : name;
   std::vector<llvm::Metadata*> elements;
   elements.reserve(info.fields.size());
   for (const StructField& field : info.fields) {
     llvm::DIType* field_type = di_type(field.type);
     if (field_type == nullptr) continue;
     const TypeInfo& field_info = types_.info(field.type);
+    const llvm::StringRef member_name =
+        anonymous_union_field_name(field.name) ? llvm::StringRef{} : llvm::StringRef(field.name);
     elements.push_back(builder_.createMemberType(
-        scope_, field.name, file_, 0, field_info.bits,
+        scope_, member_name, file_, 0, field_info.bits,
         static_cast<std::uint32_t>(field_info.align * 8),
         static_cast<std::uint64_t>(field.offset) * 8, llvm::DINode::FlagZero, field_type));
   }
@@ -191,11 +214,11 @@ llvm::DIType* DebugInfoBuilder::di_aggregate(TypeId id, llvm::StringRef name,
   const std::uint32_t align =
       static_cast<std::uint32_t>((info.align == 0 ? 1 : info.align) * 8);
   llvm::DIType* result =
-      is_union ? builder_.createUnionType(scope_, name, file_, 0, info.bits, align,
-                                          llvm::DINode::FlagZero, members, 0, name)
+      is_union ? builder_.createUnionType(scope_, display, file_, 0, info.bits, align,
+                                          llvm::DINode::FlagZero, members, 0, identifier)
                : builder_.createStructType(
-                     scope_, name, file_, 0, info.bits, align, llvm::DINode::FlagZero,
-                     nullptr, members, 0, nullptr, name);
+                     scope_, display, file_, 0, info.bits, align, llvm::DINode::FlagZero,
+                     nullptr, members, 0, nullptr, identifier);
   building_.erase(id.value());
   cache_[id.value()] = result;
   return result;

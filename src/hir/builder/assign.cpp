@@ -212,7 +212,7 @@ HirStmtId HirBuilder::build_assignment(const ast::AssignStmt& assign) {
   }
 
   if (assign.op == ast::AssignOp::Assign) {
-    if (union_reference_only(target_type)) {
+    if (union_has_lifecycle_members(target_type)) {
       error(assign.span, DiagId::SemaUnsupported,
             "assignment to a union with hook-bearing members is not supported; use a "
             "pointer or construct a new value in place");

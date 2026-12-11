@@ -655,6 +655,15 @@ struct LambdaExpr final : Expr {
   BlockStmt* body_block = nullptr;
 };
 
+// `packed` / `align(N)` on a struct/union declaration (S02.6).
+struct LayoutSpec {
+  bool packed = false;
+  std::uint32_t align = 0;  // 0 = unspecified or not eagerly evaluable
+  // The source expression; HIR evaluates it with generic value/type bindings when `align`
+  // could not be folded in the parser (value parameters, sizeof/alignof, ...).
+  Expr* align_expr = nullptr;
+};
+
 struct FieldDecl {
   Span span;
   TypeExpr* type = nullptr;
@@ -665,6 +674,9 @@ struct FieldDecl {
   // `union { ... };` inside a struct or union (03 S03.4.R05): the members are promoted to
   // the enclosing aggregate and share one storage. `name` and `type` are unused here.
   bool is_anonymous_union = false;
+  // Layout modifiers on the anonymous union declaration (`packed union { ... };`,
+  // `align(N) union { ... };`); unused for ordinary fields.
+  LayoutSpec layout;
   std::vector<FieldDecl> anonymous_members;
 };
 
@@ -676,15 +688,6 @@ struct MemberInit {
 };
 
 struct FuncDecl;  // defined below; struct methods reference it
-
-// `packed` / `align(N)` on a struct/union declaration (S02.6).
-struct LayoutSpec {
-  bool packed = false;
-  std::uint32_t align = 0;  // 0 = unspecified or not eagerly evaluable
-  // The source expression; HIR evaluates it with generic value/type bindings when `align`
-  // could not be folded in the parser (value parameters, sizeof/alignof, ...).
-  Expr* align_expr = nullptr;
-};
 
 
 struct StructDecl final : Node {

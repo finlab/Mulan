@@ -152,6 +152,23 @@ MU_TEST(codegen, emits_debug_composite_types) {
   CHECK(ir.find("!DIDerivedType(tag: DW_TAG_const_type") != std::string::npos);
 }
 
+MU_TEST(codegen, emits_anonymous_union_debug_as_unnamed) {
+  Emitted emitted(
+      "struct S { union { int i; float f; }; int tag; }\n"
+      "int main() { S s = {}; s.i = 3; return s.i; }\n",
+      muc::host_target(), {}, muc::OptLevel::O0, /*debug_info=*/true);
+  CHECK(!emitted.diag.has_errors());
+  CHECK(emitted.result.ok);
+  if (!emitted.result.ok) return;
+  const std::string& ir = emitted.result.ir;
+  // C-compatible DWARF: an unnamed member of an unnamed union type, so debuggers
+  // promote the members; no synthetic `$anon$` names leak into the DI metadata.
+  CHECK(ir.find("$anon$") == std::string::npos);
+  CHECK(ir.find("!DICompositeType(tag: DW_TAG_union_type, file:") != std::string::npos);
+  CHECK(ir.find("!DIDerivedType(tag: DW_TAG_member, file:") != std::string::npos);
+  CHECK(ir.find("name: \"i\"") != std::string::npos);
+}
+
 MU_TEST(codegen, emits_debug_handle_structs) {
   Emitted emitted(
       "interface I { int f(); }\n"

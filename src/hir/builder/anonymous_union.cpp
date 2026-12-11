@@ -72,8 +72,15 @@ TypeId HirBuilder::build_anonymous_union_type(const ast::FieldDecl& declaration,
     fields.push_back({member_name, member_type, member.is_private, false, member.is_const});
     promoted.push_back({member_name, {index}, member_type, member.is_private});
   }
-  validate_packed_fields(fields, /*packed=*/false, /*is_union=*/true, declaration.span);
-  types_.complete_union(type, fields, /*packed=*/false, /*explicit_align=*/0);
+  ResolvedLayout layout;
+  layout.packed = declaration.layout.packed;
+  if (const auto resolved = resolve_layout(declaration.layout, declaration.span);
+      resolved.has_value()) {
+    layout = *resolved;
+  }
+  validate_layout(fields, layout, declaration.span);
+  validate_packed_fields(fields, layout.packed, /*is_union=*/true, declaration.span);
+  types_.complete_union(type, fields, layout.packed, layout.align);
   if (!types_.layout_valid(type)) {
     error(declaration.span, DiagId::SemaTypeMismatch,
           "union layout exceeds the supported size representation");

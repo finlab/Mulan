@@ -925,6 +925,37 @@ MU_TEST(hir, lowers_generic_struct_construction_expressions) {
             .reports(muc::DiagId::SemaArgumentCount));
 }
 
+MU_TEST(hir, lowers_anonymous_union_layout_modifiers) {
+  Lowered lowered(
+      "struct P { packed union { byte b; int i; }; byte tail; }\n"
+      "struct A { align(8) union { int i; }; byte tail; }\n"
+      "struct G<N: isize> { align(N) union { byte[N] raw; int i; }; byte tail; }\n"
+      "int f() { return (sizeof(P) as int) - 5 + (offsetof(P, tail) as int) - 4"
+      " + (sizeof(A) as int) - 16 + (alignof(A) as int) - 8"
+      " + (sizeof(G<16>) as int) - 32; }\n");
+  CHECK(!lowered.diag.has_errors());
+  CHECK(!lowered.verify().has_value());
+
+  Lowered rejected(
+      "align(16) struct A { int x; }\n"
+      "struct S { packed union { A a; int i; }; }\n"
+      "int f() { return 0; }\n");
+  CHECK(rejected.reports(muc::DiagId::SemaTypeMismatch));
+}
+
+MU_TEST(hir, rejects_union_default_member_initializers) {
+  CHECK(Lowered("union U { int i = 5; }\nint f() { return 0; }\n")
+            .reports(muc::DiagId::SemaUnsupported));
+}
+
+MU_TEST(hir, union_multi_member_initializers_do_not_emit_internal_errors) {
+  Lowered lowered(
+      "union U { int i; float f; }\n"
+      "int f() { U u = { i = 1, f = 2 }; return u.i; }\n");
+  CHECK(lowered.reports(muc::DiagId::SemaTypeMismatch));
+  CHECK(!lowered.reports(muc::DiagId::InternalError));
+}
+
 MU_TEST(hir, promoted_members_conflict_with_methods) {
   CHECK(Lowered(
             "struct S { union { int x; }; int x() const { return 1; } }\n"

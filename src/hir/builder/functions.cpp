@@ -261,13 +261,7 @@ void HirBuilder::declare_functions() {
               "'const ref' or as a pointer");
       }
       if (param.mode != ast::ParamMode::Ref && param.mode != ast::ParamMode::ConstRef &&
-          union_reference_only(type)) {
-        error(param.span, DiagId::SemaUnsupported,
-              "a union with hook-bearing members cannot be passed by value; declare the "
-              "parameter 'const ref' or as a pointer");
-      }
-      if (param.mode != ast::ParamMode::Ref && param.mode != ast::ParamMode::ConstRef &&
-          union_reference_only(type)) {
+          union_has_lifecycle_members(type)) {
         error(param.span, DiagId::SemaUnsupported,
               "a union with hook-bearing members cannot be passed by value; declare the "
               "parameter 'const ref' or as a pointer");

@@ -102,20 +102,21 @@ bool HirBuilder::derived_hook_supported(TypeId type, bool is_move,
       const TypeId element = types_.info(current).element;
       return !member_hooks_needed(element, is_move, assignment) || supports(element);
     }
-    // Hook-bearing union members need their own derived operation.
+    // Unions never derive member hooks; decision 91 rejects hook-bearing members at
+    // declaration, so this only affects erroneous unions during recovery.
     return false;
   };
   return supports(type);
 }
 
-bool HirBuilder::union_reference_only(TypeId type) const {
+bool HirBuilder::union_has_lifecycle_members(TypeId type) const {
   if (!types_.is_union(type)) return false;
-  // Managed handle members (class/weak/dynamic array/delegate/interface) cannot be
-  // retained or released correctly without a tag naming the active member.
+  // Decision 91 rejects hook-bearing and managed union members at declaration
+  // (03 S03.4.R02.1), so a well-formed union never reaches this predicate as true.
+  // It remains a defensive guard for erroneous unions kept alive during error recovery:
+  // lowering must not copy/destroy them by value, because the union cannot know which
+  // member is active.
   if (types_.needs_lifecycle(type)) return true;
-  // Any user destructor in the field tree makes the union reference-only, even when the
-  // member exempts copy/move hooks (`nocopy nomove` + only `~T`): the union cannot tell
-  // which member is active, so it cannot run that destructor.
   std::unordered_set<std::uint32_t> seen;
   if (type_has_user_destructor(type, seen)) return true;
   return member_hooks_needed(type, false, false) ||

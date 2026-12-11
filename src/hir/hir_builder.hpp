@@ -881,9 +881,9 @@ class HirBuilder {
   // hook-bearing union/variant/array members need their own derived operations first.
   [[nodiscard]] bool derived_hook_supported(TypeId type, bool is_move,
                                             bool assignment) const;
-  // Decision A (2026-12-10): a union has no tag, so it does not derive member hooks. A
-  // union whose member tree declares hooks can only be used through a reference/pointer.
-  [[nodiscard]] bool union_reference_only(TypeId type) const;
+  // Defensive guard for erroneous unions: decision 91 rejects hook-bearing and managed
+  // members at declaration, so a well-formed union returns false here.
+  [[nodiscard]] bool union_has_lifecycle_members(TypeId type) const;
   [[nodiscard]] FuncId synthesize_derived_hook(TypeId type, bool is_move, bool assignment);
   [[nodiscard]] std::optional<FuncId> hook_for(TypeId type, bool is_move, bool assignment);
   [[nodiscard]] std::vector<FuncId> matching_operators(TypeId owner, InternedString symbol,

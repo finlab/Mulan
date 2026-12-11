@@ -6819,3 +6819,33 @@ Align generic struct value construction with ordinary structs.
 
 - Not affected. Generic struct construction reuses the existing
   `HirStructLiteral` / `HirConstruct` lowering; no new code shapes.
+
+#### build 805 — 2026-12-11
+
+Union diagnostics, anonymous-union layout modifiers, and DWARF.
+
+- A default member initializer on a union or anonymous-union member
+  (`int i = 5;`) now reports a targeted `E_SEMA_UNSUPPORTED` instead of a
+  generic parse error.
+- `{ i = 1, f = 2 }` no longer appends an `E_INTERNAL` after the "at most one
+  member" diagnostic; multi-element union initializers stop after the error.
+- Anonymous unions accept `packed` and `align(N)` at member position
+  (`packed union { ... };`, `align(N) union { ... };`). The modifiers apply to
+  the hidden union type and are evaluated per generic instance (value
+  parameters and `sizeof`/`alignof`). Layout parsing is shared with top-level
+  declarations via `Parser::parse_layout_modifiers`.
+- Anonymous unions emit C-compatible DWARF: the hidden field and its union type
+  have empty names, so debuggers promote the members instead of showing
+  synthetic `$anon$N` / `T.$anon` names.
+- `union_reference_only` is renamed to `union_has_lifecycle_members`; its
+  comments state that decision 91 rejects such members at declaration and the
+  predicate is only a defensive guard for erroneous unions.
+- Spec: 02 S02.6.R01.2, 03 S03.4.R02.4/R05.1, decision 93.
+- Tests: `anon_union_layout`; negative `anon_union_layout_packed`,
+  `union_member_dmi`, `union_init_multi_named`; extended HIR and codegen
+  unit tests. Verified: full regression 851/851, `muc_unit_tests` 601/601.
+
+## Performance / size evidence
+
+- Not affected. The changes are diagnostics, layout resolution on hidden types,
+  and debug metadata names; generated code and linked size are unchanged.
