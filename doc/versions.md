@@ -6849,3 +6849,30 @@ Union diagnostics, anonymous-union layout modifiers, and DWARF.
 
 - Not affected. The changes are diagnostics, layout resolution on hidden types,
   and debug metadata names; generated code and linked size are unchanged.
+
+#### build 806 — 2026-12-12
+
+Syntax-check dead directive arms (18 S18.4.R04.1).
+
+- `splice_directives_with_arms` records every `#if`/`#elif`/`#else` arm
+  (chain, ordinal, parent, active, content spans) while splicing;
+  `DirectiveForce` can force one arm of a chain to be selected.
+- The loader re-splices each dead arm with its ancestor chain forced and runs
+  a syntax-only parser into a scratch sink. The live parse is clean, so new
+  diagnostics come from content the real configuration dropped. Dead `use`
+  lines are not loaded, and `#error` / `#warning` / `#hint` / `#assert` do not
+  trigger (empty `on_use`, scratch splice sink). Per-unit deduplication uses
+  `(DiagId, file, begin, end, message)`.
+- Known limitation: malformed directives inside a dead arm are not merged;
+  the pass merges parser syntax diagnostics only.
+- Spec: 18 S18.4.R04.1 / R03 / R04.4.
+- Tests: directive unit tests `reports_arms_and_forces_a_dead_arm`,
+  `forcing_a_nested_dead_arm_keeps_ancestors`; regression `if_dead_syntax`,
+  `if_dead_nested`, `if_dead_valid`. Verified: full regression 887/887,
+  `muc_unit_tests` 604/604, CTest 329/329.
+
+## Performance / size evidence
+
+- Full corpus regression: 1m28.25s → 1m21.09s (noise; no regression).
+  `--check` on directive-heavy units is within the noise interval. Units
+  without dead arms pay no extra parse; linked size is unchanged.
