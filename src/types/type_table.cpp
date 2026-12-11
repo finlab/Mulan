@@ -213,8 +213,13 @@ bool TypeTable::implicitly_convertible(TypeId from, TypeId to) const {
   if (from == to) return true;
   // An error type silences follow-up diagnostics instead of producing cascades.
   if (is_error(from) || is_error(to)) return true;
-  // Top-level const is dropped on copy and may be added on conversion.
-  if (is_const(from) && unqualified(from) == to) return true;
+  // Top-level const is dropped on copy for value types. A class/interface handle's const is
+  // a view-level qualifier, not a const value: widening it to a mutable view implicitly
+  // would bypass the readonly rule (11 S11.1.R02.4).
+  if (is_const(from) && unqualified(from) == to &&
+      !is_class(to) && !is_interface_value(to)) {
+    return true;
+  }
   if (is_const(to) && unqualified(to) == from) return true;
   // Pointer/array views may add low-level const, never drop it implicitly.
   if (is_pointer(from) && is_pointer(to)) {
