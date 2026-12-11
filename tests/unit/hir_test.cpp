@@ -886,6 +886,28 @@ MU_TEST(hir, treats_unions_as_value_types) {
   CHECK(!generic.verify().has_value());
 }
 
+MU_TEST(hir, lowers_union_construction_expressions) {
+  Lowered ok(
+      "union U { int i; float f; }\n"
+      "int f() { U a = U(7); U b = U(f = 1.5); U c = U();"
+      " return a.i + (1 if b.f == 1.5 else 0) + c.i - 8; }\n");
+  CHECK(!ok.diag.has_errors());
+  CHECK(!ok.verify().has_value());
+
+  Lowered generic(
+      "union Slot<T> { T value; byte[8] raw; }\n"
+      "int f() { Slot<int> s = Slot<int>(value = 5); return s.value - 5; }\n");
+  CHECK(!generic.diag.has_errors());
+  CHECK(!generic.verify().has_value());
+
+  CHECK(Lowered("union U { int i; float f; }\n"
+                "int f() { U u = U(1, 2); return u.i; }\n")
+            .reports(muc::DiagId::SemaTypeMismatch));
+  CHECK(Lowered("union U { int i; float f; }\n"
+                "int f() { U u = U(nope = 1); return u.i; }\n")
+            .reports(muc::DiagId::SemaUnknownName));
+}
+
 MU_TEST(hir, promoted_members_conflict_with_methods) {
   CHECK(Lowered(
             "struct S { union { int x; }; int x() const { return 1; } }\n"

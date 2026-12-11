@@ -33,6 +33,43 @@ namespace muc {
 
 using namespace hir_detail;
 
+HirExprId HirBuilder::build_union_construction(TypeId type, const ast::CallExpr& call,
+                                               Span span) {
+  if (call.args.empty()) return zero_expr(type, span);
+  if (call.args.size() > 1) {
+    error(span, DiagId::SemaTypeMismatch,
+          "a union construction may set at most one member");
+    return make_error(span);
+  }
+  const TypeInfo& info = types_.info(type);
+  if (info.fields.empty()) {
+    error(span, DiagId::SemaTypeMismatch, "union has no members to initialize");
+    return make_error(span);
+  }
+  std::uint32_t member = 0;
+  const bool named = !call.arg_names.empty() && call.arg_names[0].valid();
+  if (named) {
+    const std::string_view name = interner_.view(call.arg_names[0]);
+    bool found = false;
+    for (std::size_t i = 0; i < info.fields.size(); ++i) {
+      if (info.fields[i].name == name) {
+        member = static_cast<std::uint32_t>(i);
+        found = true;
+        break;
+      }
+    }
+    if (!found) {
+      error(span, DiagId::SemaUnknownName,
+            "union '" + std::string(info.name) + "' has no member '" +
+                std::string(name) + "'");
+      return make_error(span);
+    }
+  }
+  const TypeId member_type = info.fields[member].type;
+  return unit_.add_expr(
+      type, span, hir::HirUnionLiteral{member, build_expr(*call.args[0], member_type)});
+}
+
 HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call, const ast::Expr& expr, TypeId expected, bool want_ref_pointer) {
   const auto finish = [&](HirExprId id) { return coerce(id, expected, expr.span); };
   const auto add = [&](TypeId type, hir::HirExprData data) {
@@ -62,8 +99,14 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
       std::optional<TypeId> named = peek_type(interner_.view(callee_name));
       if (!named.has_value()) named = builtin_error_class(interner_.view(callee_name));
       if (named.has_value() &&
-          (types_.is_struct(*named) || types_.is_class(*named))) {
+          (types_.is_struct(*named) || types_.is_class(*named) ||
+           types_.is_union(*named))) {
         const TypeId struct_type = *named;
+        if (types_.is_union(struct_type)) {
+          // S04.1.R02.3: `U()`, `U(expr)`, and `U(name = expr)` are value-type
+          // construction expressions (at most one member).
+          return finish(build_union_construction(struct_type, call, expr.span));
+        }
         if (types_.is_class(struct_type) &&
             !builtin_error_class(interner_.view(callee_name)).has_value()) {
           // S04.1.R02.1: class objects are created only with `new C` / `new C(...)`.
@@ -362,11 +405,7 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
           const TypeId instance =
               instantiate_generic_union(generic->second, explicit_types, {}, expr.span);
           if (types_.is_error(instance)) return make_error(expr.span);
-          // A union is a value type: `U<T>()` is its zero value.
-          if (call.args.empty()) return finish(zero_expr(instance, expr.span));
-          error(expr.span, DiagId::SemaUnsupported,
-                "a union has no constructors; initialize it with a brace list");
-          return make_error(expr.span);
+          return finish(build_union_construction(instance, call, expr.span));
         }
         error(expr.span, DiagId::SemaUnsupported,
               "explicit type arguments apply only to generic functions and types");
@@ -639,11 +678,7 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
       if (!callee) {
         if (const auto type = peek_type(interner_.view(callee_name));
             type.has_value() && types_.is_union(*type)) {
-          // A union is a value type: `U()` is its zero value, like `U{}`.
-          if (call.args.empty()) return finish(zero_expr(*type, expr.span));
-          error(expr.span, DiagId::SemaUnsupported,
-                "a union has no constructors; initialize it with a brace list");
-          return make_error(expr.span);
+          return finish(build_union_construction(*type, call, expr.span));
         }
         if (find_local(callee_name)) {
           error(expr.span, DiagId::SemaTypeMismatch,

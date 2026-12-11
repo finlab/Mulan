@@ -240,6 +240,9 @@ class HirBuilder {
   [[nodiscard]] HirExprId build_new_expression(const ast::Expr& expr, TypeId expected);
   [[nodiscard]] HirExprId build_array_literal_expression(const ast::Expr& expr,
                                                          TypeId expected);
+  // `U()`, `U(expr)`, or `U(name = expr)`: a value-type construction for a union.
+  [[nodiscard]] HirExprId build_union_construction(TypeId type, const ast::CallExpr& call,
+                                                   Span span);
   [[nodiscard]] HirExprId build_call_expression(const ast::CallExpr& call,
                                                 const ast::Expr& expr, TypeId expected,
                                                 bool want_ref_pointer);

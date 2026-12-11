@@ -6773,3 +6773,25 @@ Treat unions as value types for zero-value construction.
 
 - Not affected. `U()` lowers to the same zero-value assignment as `{}`; no
   new generated code shapes and no runtime change.
+
+#### build 803 — 2026-12-11
+
+Union value-type construction expressions.
+
+- `U(expr)` initializes the first declared member and `U(name = expr)` the named
+  member, mirroring the brace forms; at most one member may be set, named and
+  positional arguments cannot be mixed, and the remaining storage bytes are
+  zeroed. `U()` remains the zero value.
+- Generic union instances support the same forms (`Slot<int>(5)`,
+  `Slot<int>(value = 6)`), sharing the struct generic-construction path.
+- Unions still declare no constructors: `U(...)` is a value-type construction
+  expression, and a constructor declaration in the union body is still rejected.
+- The obsolete `union_call` negative test (`U(1)` must fail) is removed.
+- Tests: `union_ctor_expr`; negative `union_ctor_multi`, `union_ctor_mixed`,
+  `union_ctor_unknown`; extended HIR unit test. Verified: full regression
+  843/843, `muc_unit_tests` 596/596.
+
+## Performance / size evidence
+
+- Not affected. Union construction lowers to the same `HirUnionLiteral` used by
+  brace initialization; no runtime code or linked size change.

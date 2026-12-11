@@ -55,13 +55,19 @@ HirExprId HirBuilder::build_call_expression(const ast::CallExpr& call, const ast
           const auto& callee = static_cast<const ast::IdentifierExpr&>(*call.callee);
           if (const auto type = peek_type(interner_.view(callee.name));
               type.has_value() &&
-              (types_.is_struct(*type) || types_.is_class(*type))) {
+              (types_.is_struct(*type) || types_.is_class(*type) ||
+               types_.is_union(*type))) {
+            construction = true;
+          }
+          // `Slot<int>(value = expr)` names members of a generic union instance.
+          if (!construction &&
+              generic_union_decls_.contains(std::string(interner_.view(callee.name)))) {
             construction = true;
           }
         }
         if (!construction) {
           error(expr.span, DiagId::SemaArgumentCount,
-                "named arguments are only allowed in struct/class construction");
+                "named arguments are only allowed in struct/class/union construction");
         }
       }
       if (call.callee != nullptr &&
