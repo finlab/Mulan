@@ -34,6 +34,9 @@ ast::Stmt* Parser::parse_statement() {
     case TokenKind::LBrace: return parse_block();
     case TokenKind::Semicolon: {
       const Token& token = advance();
+      // A standalone `;` is not a statement (05 S05.1.R01.2); `for` header clauses are
+      // parsed separately, so they are unaffected.
+      error(token, DiagId::SemaUnsupported, "empty statement ';' is not supported");
       return program_.make<ast::EmptyStmt>(token.span);
     }
     case TokenKind::KwReturn: return parse_return_statement();
