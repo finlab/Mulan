@@ -787,6 +787,21 @@ MU_TEST(hir, union_member_reads_follow_validity_rules) {
       " unsafe { return 1 if x.b else 0; } }\n");
   CHECK(!ok.diag.has_errors());
   CHECK(!ok.verify().has_value());
+
+  // Function pointers can also hold invalid bit patterns; reads require unsafe.
+  CHECK(Lowered(
+            "type Op = (int) => int;\n"
+            "union F { Op f; int i; }\n"
+            "int g() { F x = {}; Op op = x.f; return 0; }\n")
+            .reports(muc::DiagId::SemaUnsafeRequired));
+
+  Lowered fn_ok(
+      "type Op = (int) => int;\n"
+      "union F { Op f; int i; }\n"
+      "int g() { F x = {}; // SAFETY: f was zero-initialized to null\n"
+      " unsafe { Op op = x.f; return 0; } }\n");
+  CHECK(!fn_ok.diag.has_errors());
+  CHECK(!fn_ok.verify().has_value());
 }
 
 MU_TEST(hir, lowers_layout_modifiers) {

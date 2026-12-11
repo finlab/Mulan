@@ -220,6 +220,7 @@ bool HirBuilder::requires_unsafe_read(TypeId type) const {
     case TypeKind::Bool:
     case TypeKind::Enum:
     case TypeKind::Pointer:
+    case TypeKind::FunctionPointer:
     case TypeKind::Null: return true;
     case TypeKind::Array: return requires_unsafe_read(types_.info(type).element);
     case TypeKind::Struct:
