@@ -66,6 +66,72 @@ MU_TEST(directives, removes_inactive_branches) {
   CHECK(spliced.has("live"));
 }
 
+MU_TEST(directives, reports_arms_and_forces_a_dead_arm) {
+  muc::SourceManager sources;
+  muc::DiagnosticSink diag;
+  const muc::FileId file = sources.add_file(
+      "test.mu",
+      "#if false {\nint dead;\n}\n#else {\nint live;\n}\n");
+  const muc::TokenStream raw = muc::Lexer(sources, file, diag).tokenize();
+  const muc::DirectiveSpliceResult spliced = muc::splice_directives_with_arms(
+      raw, sources, muc::host_target(), muc::BuildConfig{}, {}, {}, diag);
+  CHECK(!diag.has_errors());
+  CHECK(spliced.arms.size() == 2);
+  CHECK(!spliced.arms[0].active);
+  CHECK(spliced.arms[1].active);
+  CHECK(spliced.arms[0].ordinal == 0);
+  CHECK(spliced.arms[1].ordinal == 1);
+  const std::size_t chain = spliced.arms[0].chain_begin;
+  const auto has = [&](const muc::TokenStream& tokens, std::string_view text) {
+    for (const muc::Token& token : tokens.tokens) {
+      if (sources.text(token.span) == text) return true;
+    }
+    return false;
+  };
+  CHECK(!has(spliced.tokens, "dead"));
+  CHECK(has(spliced.tokens, "live"));
+  // Forcing the dead arm selects it and turns the real arm off.
+  muc::DiagnosticSink forced_diag;
+  const muc::DirectiveSpliceResult forced = muc::splice_directives_with_arms(
+      raw, sources, muc::host_target(), muc::BuildConfig{}, {}, {}, forced_diag, {}, {},
+      {{chain, 0}});
+  CHECK(!forced_diag.has_errors());
+  CHECK(has(forced.tokens, "dead"));
+  CHECK(!has(forced.tokens, "live"));
+}
+
+MU_TEST(directives, forcing_a_nested_dead_arm_keeps_ancestors) {
+  muc::SourceManager sources;
+  muc::DiagnosticSink diag;
+  const muc::FileId file = sources.add_file(
+      "test.mu",
+      "#if false {\n"
+      "#if false {\nint inner;\n}\n"
+      "}\n"
+      "#else {\nint live;\n}\n");
+  const muc::TokenStream raw = muc::Lexer(sources, file, diag).tokenize();
+  const muc::DirectiveSpliceResult spliced = muc::splice_directives_with_arms(
+      raw, sources, muc::host_target(), muc::BuildConfig{}, {}, {}, diag);
+  CHECK(!diag.has_errors());
+  CHECK(spliced.arms.size() == 3);
+  const std::size_t outer_chain = spliced.arms[0].chain_begin;
+  const std::size_t inner_chain = spliced.arms[1].chain_begin;
+  CHECK(spliced.arms[1].parent == 0);
+  muc::DiagnosticSink forced_diag;
+  const muc::DirectiveSpliceResult forced = muc::splice_directives_with_arms(
+      raw, sources, muc::host_target(), muc::BuildConfig{}, {}, {}, forced_diag, {}, {},
+      {{outer_chain, 0}, {inner_chain, 0}});
+  CHECK(!forced_diag.has_errors());
+  const auto has = [&](std::string_view text) {
+    for (const muc::Token& token : forced.tokens.tokens) {
+      if (sources.text(token.span) == text) return true;
+    }
+    return false;
+  };
+  CHECK(has("inner"));
+  CHECK(!has("live"));
+}
+
 MU_TEST(directives, supports_elif_chains_and_nesting) {
   Spliced spliced(
       "#if false {\n"

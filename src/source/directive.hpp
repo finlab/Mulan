@@ -107,4 +107,41 @@ using DirectiveTypeResolverWithImports = std::function<std::optional<DirectiveTy
                                             const std::function<void(std::string_view)>& on_use = {},
                                             const DirectiveTypeResolver& type_resolver = {});
 
+// One `#if`/`#elif`/`#else` arm. `chain_begin` identifies the chain (the `#if` token offset),
+// `ordinal` is the arm's position in that chain (0 = `#if`, then `#elif`s, `#else` last).
+inline constexpr std::size_t kNoDirectiveArm = static_cast<std::size_t>(-1);
+
+struct DirectiveArm {
+  Span opening;         // the `#if`/`#elif`/`#else` token
+  Span content_begin;   // the arm's opening `{`
+  Span content_end;     // the arm's closing `}`
+  std::size_t chain_begin = kNoDirectiveArm;
+  std::size_t ordinal = 0;
+  std::size_t parent = kNoDirectiveArm;  // enclosing arm, or kNoDirectiveArm at unit scope
+  bool active = false;                   // selected in the real configuration
+};
+
+// Force one arm of a chain to be selected. Every arm of the chain except this one is treated
+// as dead; the caller must also force the arm's ancestor chain.
+struct DirectiveForce {
+  std::size_t chain_begin = kNoDirectiveArm;
+  std::size_t ordinal = 0;
+};
+
+struct DirectiveSpliceResult {
+  TokenStream tokens;
+  std::vector<DirectiveArm> arms;
+};
+
+// Splice and report every arm (including dead arms), optionally forcing a set of arm
+// selections. Forced splices are used to syntax-check dead arms (18 S18.4.R04.1); the caller
+// should pass an empty `on_use` and a scratch sink so directive side effects stay out.
+[[nodiscard]] DirectiveSpliceResult splice_directives_with_arms(
+    const TokenStream& tokens, const SourceManager& sources, const TargetInfo& target,
+    const BuildConfig& build, const std::map<std::string, std::string>& defines,
+    const UnitConstMap& unit_consts, DiagnosticSink& diag,
+    const std::function<void(std::string_view)>& on_use = {},
+    const DirectiveTypeResolver& type_resolver = {},
+    const std::vector<DirectiveForce>& forced = {});
+
 }  // namespace muc

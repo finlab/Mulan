@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <limits>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -27,12 +28,19 @@ namespace {
 
 struct Frame {
   Span opening;
+  Span arm_opening;
   bool parent_active = true;
   bool active = true;
   bool taken = false;
   bool seen_else = false;
   int depth = 0;        // brace depth inside the open arm; 0 when no arm is open
   bool in_arm = false;  // an arm is currently open
+  std::size_t chain_begin = kNoDirectiveArm;
+  std::size_t ordinal = 0;
+  std::size_t arm_index = kNoDirectiveArm;
+  std::size_t parent_arm = kNoDirectiveArm;
+  bool forced = false;
+  std::size_t forced_ordinal = 0;
 };
 
 enum class TypeKindish { Other, Int, Bool };
@@ -64,23 +72,29 @@ std::string directive_message(const TokenStream& tokens, const SourceManager& so
 
 }  // namespace
 
-TokenStream splice_directives(const TokenStream& tokens, const SourceManager& sources,
-                              const TargetInfo& target, const BuildConfig& build,
-                              const std::map<std::string, std::string>& defines,
-                              DiagnosticSink& diag, const DirectiveTypeResolver& type_resolver) {
-  return splice_directives(tokens, sources, target, build, defines, UnitConstMap{}, diag, {},
-                           type_resolver);
-}
+namespace {
 
-TokenStream splice_directives(const TokenStream& tokens, const SourceManager& sources,
-                              const TargetInfo& target, const BuildConfig& build,
-                              const std::map<std::string, std::string>& defines,
-                              const UnitConstMap& unit_consts, DiagnosticSink& diag,
-                              const std::function<void(std::string_view)>& on_use,
-                              const DirectiveTypeResolver& type_resolver) {
-  TokenStream out;
+// Shared implementation. `arms` (when non-null) receives every arm, including dead ones;
+// `forced` overrides chain selection so the loader can syntax-check a dead arm in context.
+DirectiveSpliceResult splice_impl(const TokenStream& tokens, const SourceManager& sources,
+                                  const TargetInfo& target, const BuildConfig& build,
+                                  const std::map<std::string, std::string>& defines,
+                                  const UnitConstMap& unit_consts, DiagnosticSink& diag,
+                                  const std::function<void(std::string_view)>& on_use,
+                                  const DirectiveTypeResolver& type_resolver,
+                                  std::vector<DirectiveArm>* arms,
+                                  const std::vector<DirectiveForce>& forced) {
+  DirectiveSpliceResult result;
+  TokenStream& out = result.tokens;
   out.file = tokens.file;
   out.trivia = tokens.trivia;
+
+  std::unordered_map<std::size_t, std::size_t> forced_ordinals;
+  for (const DirectiveForce& force : forced) {
+    if (force.chain_begin != kNoDirectiveArm) {
+      forced_ordinals[force.chain_begin] = force.ordinal;
+    }
+  }
 
   std::vector<Frame> stack;
   bool comptime_visible = false;
@@ -252,12 +266,28 @@ TokenStream splice_directives(const TokenStream& tokens, const SourceManager& so
           ++frame.depth;
         } else if (content.kind == TokenKind::RBrace && --frame.depth == 0) {
           frame.in_arm = false;
+          if (arms != nullptr && frame.arm_index != kNoDirectiveArm) {
+            (*arms)[frame.arm_index].content_end = content.span;
+          }
           continue;
         }
         if (!frame.active) continue;
       }
       emit(content);
     }
+  };
+
+  const auto begin_arm = [&](Frame& frame, std::size_t brace, bool active) {
+    if (arms == nullptr) return;
+    DirectiveArm arm;
+    arm.opening = frame.arm_opening;
+    arm.content_begin = tokens.tokens[brace].span;
+    arm.chain_begin = frame.chain_begin;
+    arm.ordinal = frame.ordinal;
+    arm.parent = frame.parent_arm;
+    arm.active = active;
+    frame.arm_index = arms->size();
+    arms->push_back(arm);
   };
 
   while (index < tokens.tokens.size()) {
@@ -330,8 +360,10 @@ TokenStream splice_directives(const TokenStream& tokens, const SourceManager& so
         index = end;
         continue;
       }
+      const auto forced_it = forced_ordinals.find(name_span.begin);
+      const bool chain_forced = forced_it != forced_ordinals.end();
       bool condition = false;
-      if (parent) {
+      if (parent && !chain_forced) {
         DirectiveValue value;
         if (evaluate_directive_expression(tokens, sources, target, build, defines, user_consts,
                                           unit_consts, active_units, comptime_visible, body,
@@ -346,10 +378,22 @@ TokenStream splice_directives(const TokenStream& tokens, const SourceManager& so
       }
       Frame frame;
       frame.opening = name_span;
+      frame.arm_opening = name_span;
+      frame.chain_begin = name_span.begin;
+      frame.ordinal = 0;
+      frame.parent_arm = stack.empty() ? kNoDirectiveArm : stack.back().arm_index;
       frame.parent_active = parent;
-      frame.active = parent && condition;
-      frame.taken = frame.active;
+      if (chain_forced) {
+        frame.forced = true;
+        frame.forced_ordinal = forced_it->second;
+        frame.active = parent && frame.forced_ordinal == 0;
+        frame.taken = true;
+      } else {
+        frame.active = parent && condition;
+        frame.taken = frame.active;
+      }
       stack.push_back(frame);
+      begin_arm(stack.back(), brace, stack.back().active);
       open_arm(stack.back(), brace);
       continue;
     }
@@ -371,22 +415,30 @@ TokenStream splice_directives(const TokenStream& tokens, const SourceManager& so
       if (frame.seen_else) {
         report(diag, DiagId::DirectiveError, name_span, "'#elif' after '#else'");
       }
+      frame.ordinal += 1;
+      frame.arm_opening = name_span;
       bool condition = false;
-      if (frame.parent_active && !frame.taken) {
-        DirectiveValue value;
-        if (evaluate_directive_expression(tokens, sources, target, build, defines, user_consts,
-                                          unit_consts, active_units, comptime_visible, body,
-                                          brace, diag, resolver, out, top_level_end,
-                                          /*quiet=*/false, value)) {
-          if (value.kind != DirectiveValue::Kind::Bool) {
-            report(diag, DiagId::DirectiveError, name_span, "'#elif' condition must be bool");
-          } else {
-            condition = value.boolean;
+      if (frame.forced) {
+        frame.active = frame.parent_active && frame.ordinal == frame.forced_ordinal;
+        frame.taken = true;
+      } else {
+        if (frame.parent_active && !frame.taken) {
+          DirectiveValue value;
+          if (evaluate_directive_expression(tokens, sources, target, build, defines, user_consts,
+                                            unit_consts, active_units, comptime_visible, body,
+                                            brace, diag, resolver, out, top_level_end,
+                                            /*quiet=*/false, value)) {
+            if (value.kind != DirectiveValue::Kind::Bool) {
+              report(diag, DiagId::DirectiveError, name_span, "'#elif' condition must be bool");
+            } else {
+              condition = value.boolean;
+            }
           }
         }
+        frame.active = frame.parent_active && !frame.taken && condition;
+        frame.taken = frame.taken || frame.active;
       }
-      frame.active = frame.parent_active && !frame.taken && condition;
-      frame.taken = frame.taken || frame.active;
+      begin_arm(frame, brace, frame.active);
       open_arm(frame, brace);
       continue;
     }
@@ -413,8 +465,15 @@ TokenStream splice_directives(const TokenStream& tokens, const SourceManager& so
         report(diag, DiagId::DirectiveError, name_span, "duplicate '#else'");
       }
       frame.seen_else = true;
-      frame.active = frame.parent_active && !frame.taken;
+      frame.ordinal += 1;
+      frame.arm_opening = name_span;
+      if (frame.forced) {
+        frame.active = frame.parent_active && frame.ordinal == frame.forced_ordinal;
+      } else {
+        frame.active = frame.parent_active && !frame.taken;
+      }
       frame.taken = true;
+      begin_arm(frame, brace, frame.active);
       open_arm(frame, brace);
       continue;
     }
@@ -486,7 +545,42 @@ TokenStream splice_directives(const TokenStream& tokens, const SourceManager& so
     if (!tokens.tokens.empty()) eof.span = tokens.tokens.back().span;
     out.tokens.push_back(eof);
   }
-  return out;
+  return result;
+}
+
+}  // namespace
+
+TokenStream splice_directives(const TokenStream& tokens, const SourceManager& sources,
+                              const TargetInfo& target, const BuildConfig& build,
+                              const std::map<std::string, std::string>& defines,
+                              DiagnosticSink& diag, const DirectiveTypeResolver& type_resolver) {
+  return splice_impl(tokens, sources, target, build, defines, UnitConstMap{}, diag, {},
+                     type_resolver, nullptr, {})
+      .tokens;
+}
+
+TokenStream splice_directives(const TokenStream& tokens, const SourceManager& sources,
+                              const TargetInfo& target, const BuildConfig& build,
+                              const std::map<std::string, std::string>& defines,
+                              const UnitConstMap& unit_consts, DiagnosticSink& diag,
+                              const std::function<void(std::string_view)>& on_use,
+                              const DirectiveTypeResolver& type_resolver) {
+  return splice_impl(tokens, sources, target, build, defines, unit_consts, diag, on_use,
+                     type_resolver, nullptr, {})
+      .tokens;
+}
+
+DirectiveSpliceResult splice_directives_with_arms(
+    const TokenStream& tokens, const SourceManager& sources, const TargetInfo& target,
+    const BuildConfig& build, const std::map<std::string, std::string>& defines,
+    const UnitConstMap& unit_consts, DiagnosticSink& diag,
+    const std::function<void(std::string_view)>& on_use,
+    const DirectiveTypeResolver& type_resolver, const std::vector<DirectiveForce>& forced) {
+  DirectiveSpliceResult result;
+  result.tokens = splice_impl(tokens, sources, target, build, defines, unit_consts, diag,
+                              on_use, type_resolver, &result.arms, forced)
+                      .tokens;
+  return result;
 }
 
 }  // namespace muc

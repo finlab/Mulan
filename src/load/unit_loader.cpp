@@ -13,6 +13,9 @@
 #include <algorithm>
 #include <limits>
 #include <optional>
+#include <set>
+#include <string>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -570,11 +573,51 @@ class Loader {
         return type_resolver_(type, prefix, imported_types, units);
       };
     }
-    tokens = splice_directives(tokens, sources_, target_, build_, defines_, unit_consts,
-                               diag_, on_use, bound_resolver);
+    TokenStream raw_tokens = std::move(tokens);
+    DirectiveSpliceResult spliced = splice_directives_with_arms(
+        raw_tokens, sources_, target_, build_, defines_, unit_consts, diag_, on_use,
+        bound_resolver);
+    tokens = std::move(spliced.tokens);
     Parser parser(tokens, sources_, interner_, diag_, max_nesting_, imported_types);
     ast::Program program = parser.parse_program();
     if (diag_.has_errors()) return std::nullopt;
+
+    // Dead arms must still pass a syntax check (18 S18.4.R04.1). Re-splice with the arm and
+    // its ancestors forced, then parse the result into a scratch sink: the live parse was
+    // clean, so anything new comes from content the real configuration dropped. The splice
+    // runs with an empty on_use and its own sink so dead `use`/`#error` effects stay out.
+    if (!spliced.arms.empty()) {
+      std::set<std::tuple<int, std::uint32_t, std::uint32_t, std::uint32_t, std::string>> reported;
+      const std::vector<std::string> no_imports;
+      for (std::size_t arm_index = 0; arm_index < spliced.arms.size(); ++arm_index) {
+        if (spliced.arms[arm_index].active) continue;
+        std::vector<DirectiveForce> forces;
+        for (std::size_t arm = arm_index;
+             arm != kNoDirectiveArm && arm < spliced.arms.size();
+             arm = spliced.arms[arm].parent) {
+          forces.push_back(
+              {spliced.arms[arm].chain_begin, spliced.arms[arm].ordinal});
+        }
+        DiagnosticSink splice_scratch;
+        DirectiveSpliceResult forced = splice_directives_with_arms(
+            raw_tokens, sources_, target_, build_, defines_, unit_consts, splice_scratch, {},
+            bound_resolver, forces);
+        DiagnosticSink parse_scratch;
+        Parser dead_parser(forced.tokens, sources_, interner_, parse_scratch, max_nesting_,
+                           no_imports);
+        (void)dead_parser.parse_program();
+        for (const Diagnostic& diagnostic : parse_scratch.diagnostics()) {
+          if (!diagnostic.primary.has_value()) continue;
+          const Span& span = *diagnostic.primary;
+          auto record = std::make_tuple(static_cast<int>(diagnostic.id),
+                                        span.file.value(), span.begin, span.end,
+                                        diagnostic.message);
+          if (!reported.insert(std::move(record)).second) continue;
+          diag_.report(diagnostic);
+        }
+      }
+      if (diag_.has_errors()) return std::nullopt;
+    }
     if (entry) entry_token_count_ = tokens.tokens.empty() ? 0 : tokens.tokens.size() - 1;
 
     // The canonical full name is the path below the search root; an explicit header name
