@@ -59,9 +59,17 @@ HirExprId HirBuilder::build_call_expression(const ast::CallExpr& call, const ast
                types_.is_union(*type))) {
             construction = true;
           }
+          const std::string generic_name(interner_.view(callee.name));
+          // `B<T>(field = expr)` names aggregate fields of a generic struct.
+          if (!construction) {
+            if (const auto generic = generic_decls_.find(generic_name);
+                generic != generic_decls_.end() &&
+                !generic->second.declaration->is_class) {
+              construction = true;
+            }
+          }
           // `Slot<int>(value = expr)` names members of a generic union instance.
-          if (!construction &&
-              generic_union_decls_.contains(std::string(interner_.view(callee.name)))) {
+          if (!construction && generic_union_decls_.contains(generic_name)) {
             construction = true;
           }
         }

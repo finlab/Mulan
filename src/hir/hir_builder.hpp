@@ -243,6 +243,11 @@ class HirBuilder {
   // `U()`, `U(expr)`, or `U(name = expr)`: a value-type construction for a union.
   [[nodiscard]] HirExprId build_union_construction(TypeId type, const ast::CallExpr& call,
                                                    Span span);
+  // Aggregate construction of a struct (declared or generic instance) from
+  // positional or named call arguments.
+  [[nodiscard]] HirExprId build_struct_aggregate_construction(TypeId type,
+                                                              const ast::CallExpr& call,
+                                                              Span span, bool any_named);
   [[nodiscard]] HirExprId build_call_expression(const ast::CallExpr& call,
                                                 const ast::Expr& expr, TypeId expected,
                                                 bool want_ref_pointer);

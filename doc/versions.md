@@ -6795,3 +6795,27 @@ Union value-type construction expressions.
 
 - Not affected. Union construction lowers to the same `HirUnionLiteral` used by
   brace initialization; no runtime code or linked size change.
+
+#### build 804 — 2026-12-11
+
+Align generic struct value construction with ordinary structs.
+
+- Explicitly instantiated generic structs support positional construction
+  (`Pair<int>(1, 2)`), named construction (`Pair<int>(x = 1, y = 2)`, which
+  must cover every field), and zero construction (`Box<int>()`). Previously
+  every argument form reported "must declare a constructor before
+  construction".
+- With a user constructor, named arguments bind constructor parameters; without
+  one, they bind aggregate fields. Missing/unknown/mixed arguments are
+  diagnosed. Generic class `Name(...)` behaviour is unchanged.
+- The aggregate construction logic is shared with ordinary structs via
+  `build_struct_aggregate_construction`.
+- Spec: 10 S10.4.R02.3.
+- Tests: `generic_struct_aggregate`; negative `generic_ctor_missing`,
+  `generic_ctor_unknown`, `generic_ctor_mixed`; extended HIR unit test.
+  Verified: full regression 847/847, `muc_unit_tests` 597/597.
+
+## Performance / size evidence
+
+- Not affected. Generic struct construction reuses the existing
+  `HirStructLiteral` / `HirConstruct` lowering; no new code shapes.

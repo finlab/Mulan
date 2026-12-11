@@ -908,6 +908,23 @@ MU_TEST(hir, lowers_union_construction_expressions) {
             .reports(muc::DiagId::SemaUnknownName));
 }
 
+MU_TEST(hir, lowers_generic_struct_construction_expressions) {
+  Lowered ok(
+      "struct Box<T> { T value; }\n"
+      "struct Pair<T> { T x; int y; }\n"
+      "struct Wrapped<T> { T v; Wrapped(T a) { v = a; } }\n"
+      "int f() { Box<int> a = Box<int>(value = 7);"
+      " Pair<int> p = Pair<int>(y = 3, x = 4);"
+      " Wrapped<int> w = Wrapped<int>(a = 5);"
+      " return a.value + p.x + p.y + w.v - 19; }\n");
+  CHECK(!ok.diag.has_errors());
+  CHECK(!ok.verify().has_value());
+
+  CHECK(Lowered("struct Pair<T> { T x; int y; }\n"
+                "int f() { Pair<int> p = Pair<int>(x = 1); return p.y; }\n")
+            .reports(muc::DiagId::SemaArgumentCount));
+}
+
 MU_TEST(hir, promoted_members_conflict_with_methods) {
   CHECK(Lowered(
             "struct S { union { int x; }; int x() const { return 1; } }\n"

@@ -70,6 +70,88 @@ HirExprId HirBuilder::build_union_construction(TypeId type, const ast::CallExpr&
       type, span, hir::HirUnionLiteral{member, build_expr(*call.args[0], member_type)});
 }
 
+HirExprId HirBuilder::build_struct_aggregate_construction(TypeId struct_type,
+                                                          const ast::CallExpr& call,
+                                                          Span span, bool any_named) {
+  const TypeInfo& info = types_.info(struct_type);
+  if (call.args.size() > info.fields.size()) {
+    error(span, DiagId::SemaArgumentCount,
+          "'" + std::string(info.name) + "' has " +
+              std::to_string(info.fields.size()) + " field(s), got " +
+              std::to_string(call.args.size()) + " value(s)");
+  }
+  std::vector<HirExprId> values;
+  values.reserve(info.fields.size());
+  if (any_named) {
+    values.assign(info.fields.size(), HirExprId{});
+    std::vector<bool> seen(info.fields.size(), false);
+    for (std::size_t i = 0; i < call.args.size(); ++i) {
+      if (i >= call.arg_names.size() || !call.arg_names[i].valid()) continue;
+      const std::string_view name = interner_.view(call.arg_names[i]);
+      std::optional<std::size_t> slot;
+      for (std::size_t f = 0; f < info.fields.size(); ++f) {
+        if (info.fields[f].name == std::string(name)) {
+          slot = f;
+          break;
+        }
+      }
+      if (!slot.has_value() || seen[*slot]) {
+        error(span, DiagId::SemaArgumentCount,
+              "'" + std::string(info.name) + "' has no unique field named '" +
+                  std::string(name) + "'");
+        continue;
+      }
+      seen[*slot] = true;
+      if (info.fields[*slot].is_private && current_method_owner_ != struct_type) {
+        error(span, DiagId::SemaPrivateAccess,
+              "field '" + info.fields[*slot].name + "' of '" + info.name +
+                  "' is private");
+      }
+      values[*slot] = build_expr(*call.args[i], info.fields[*slot].type);
+    }
+    for (std::size_t f = 0; f < info.fields.size(); ++f) {
+      if (values[f].valid()) continue;
+      error(span, DiagId::SemaArgumentCount,
+            "missing named initializer for field '" + info.fields[f].name + "'");
+      values[f] = zero_expr(info.fields[f].type, span);
+    }
+    return unit_.add_expr(struct_type, span, hir::HirStructLiteral{std::move(values)});
+  }
+  const ast::StructDecl* declaration = nullptr;
+  for (const auto& [type, decl] : declared_structs_) {
+    if (type == struct_type) {
+      declaration = decl;
+      break;
+    }
+  }
+  if (declaration == nullptr) {
+    if (const auto found = generic_instance_decls_.find(struct_type.value());
+        found != generic_instance_decls_.end()) {
+      declaration = found->second;
+    }
+  }
+  for (std::size_t i = 0; i < info.fields.size(); ++i) {
+    if (info.fields[i].is_private && current_method_owner_ != struct_type) {
+      error(span, DiagId::SemaPrivateAccess,
+            "field '" + info.fields[i].name + "' of '" + info.name + "' is private");
+    }
+    const TypeId field_type = info.fields[i].type;
+    if (i < call.args.size()) {
+      values.push_back(build_expr(*call.args[i], field_type));
+    } else {
+      const bool has_default =
+          declaration != nullptr && i < declaration->fields.size() &&
+          declaration->fields[i].default_init != nullptr;
+      if (info.fields[i].is_const && !has_default) {
+        error(span, DiagId::SemaMissingInitializer,
+              "const field '" + info.fields[i].name + "' must be initialized");
+      }
+      values.push_back(default_field_value(field_type, span));
+    }
+  }
+  return unit_.add_expr(struct_type, span, hir::HirStructLiteral{std::move(values)});
+}
+
 HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call, const ast::Expr& expr, TypeId expected, bool want_ref_pointer) {
   const auto finish = [&](HirExprId id) { return coerce(id, expected, expr.span); };
   const auto add = [&](TypeId type, hir::HirExprData data) {
@@ -199,81 +281,8 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
           return finish(add(struct_type, hir::HirConstruct{*ctor_id, std::move(args)}));
         }
 
-        if (call.args.size() > info.fields.size()) {
-          error(expr.span, DiagId::SemaArgumentCount,
-                "'" + std::string(info.name) + "' has " + std::to_string(info.fields.size()) +
-                    " field(s), got " + std::to_string(call.args.size()) + " value(s)");
-        }
-        std::vector<HirExprId> values;
-        values.reserve(info.fields.size());
-        if (any_named) {
-          values.assign(info.fields.size(), HirExprId{});
-          std::vector<bool> seen(info.fields.size(), false);
-          for (std::size_t i = 0; i < call.args.size(); ++i) {
-            if (i >= call.arg_names.size() || !call.arg_names[i].valid()) continue;
-            const std::string_view name = interner_.view(call.arg_names[i]);
-            std::optional<std::size_t> slot;
-            for (std::size_t f = 0; f < info.fields.size(); ++f) {
-              if (info.fields[f].name == std::string(name)) {
-                slot = f;
-                break;
-              }
-            }
-            if (!slot.has_value() || seen[*slot]) {
-              error(expr.span, DiagId::SemaArgumentCount,
-                    "'" + std::string(info.name) + "' has no unique field named '" +
-                        std::string(name) + "'");
-              continue;
-            }
-            seen[*slot] = true;
-            if (info.fields[*slot].is_private && current_method_owner_ != struct_type) {
-              error(expr.span, DiagId::SemaPrivateAccess,
-                    "field '" + info.fields[*slot].name + "' of '" + info.name +
-                        "' is private");
-            }
-            values[*slot] = build_expr(*call.args[i], info.fields[*slot].type);
-          }
-          for (std::size_t f = 0; f < info.fields.size(); ++f) {
-            if (values[f].valid()) continue;
-            error(expr.span, DiagId::SemaArgumentCount,
-                  "missing named initializer for field '" + info.fields[f].name + "'");
-            values[f] = zero_expr(info.fields[f].type, expr.span);
-          }
-          return finish(add(struct_type, hir::HirStructLiteral{std::move(values)}));
-        }
-        const ast::StructDecl* declaration = nullptr;
-        for (const auto& [type, decl] : declared_structs_) {
-          if (type == struct_type) {
-            declaration = decl;
-            break;
-          }
-        }
-        if (declaration == nullptr) {
-          if (const auto found = generic_instance_decls_.find(struct_type.value());
-              found != generic_instance_decls_.end()) {
-            declaration = found->second;
-          }
-        }
-        for (std::size_t i = 0; i < info.fields.size(); ++i) {
-          if (info.fields[i].is_private && current_method_owner_ != struct_type) {
-            error(expr.span, DiagId::SemaPrivateAccess,
-                  "field '" + info.fields[i].name + "' of '" + info.name + "' is private");
-          }
-          const TypeId field_type = info.fields[i].type;
-          if (i < call.args.size()) {
-            values.push_back(build_expr(*call.args[i], field_type));
-          } else {
-            const bool has_default =
-                declaration != nullptr && i < declaration->fields.size() &&
-                declaration->fields[i].default_init != nullptr;
-            if (info.fields[i].is_const && !has_default) {
-              error(expr.span, DiagId::SemaMissingInitializer,
-                    "const field '" + info.fields[i].name + "' must be initialized");
-            }
-            values.push_back(default_field_value(field_type, expr.span));
-          }
-        }
-        return finish(add(struct_type, hir::HirStructLiteral{std::move(values)}));
+        return finish(build_struct_aggregate_construction(struct_type, call, expr.span,
+                                                          any_named));
       }
 
       if (call.type_args.empty()) {
@@ -371,10 +380,27 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
           const TypeId instance =
               instantiate_generic_class(generic->second, explicit_types, {}, expr.span);
           if (types_.is_error(instance)) return make_error(expr.span);
+          const bool is_class = generic->second.declaration->is_class;
+          bool any_named = false;
+          bool any_positional = false;
+          for (std::size_t i = 0; i < call.args.size(); ++i) {
+            const bool named_arg =
+                i < call.arg_names.size() && call.arg_names[i].valid();
+            any_named = any_named || named_arg;
+            any_positional = any_positional || !named_arg;
+          }
+          if (any_named && any_positional) {
+            error(expr.span, DiagId::SemaArgumentCount,
+                  "named arguments cannot be mixed with positional arguments");
+          }
           const auto ctor = ctor_ids_.find(instance.value());
           if (ctor == ctor_ids_.end()) {
-            if (!generic->second.declaration->is_class && call.args.empty()) {
+            if (!is_class && call.args.empty()) {
               return finish(zero_expr(instance, expr.span));
+            }
+            if (!is_class) {
+              return finish(build_struct_aggregate_construction(instance, call, expr.span,
+                                                                any_named));
             }
             error(expr.span, DiagId::SemaUnsupported,
                   "'" + type_name(instance) +
@@ -382,6 +408,46 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
             return make_error(expr.span);
           }
           const hir::HirFunction& constructor = unit_.function(ctor->second);
+          if (!is_class && any_named) {
+            const std::size_t param_count =
+                constructor.params.size() > 0 ? constructor.params.size() - 1 : 0;
+            std::vector<HirExprId> args(param_count, HirExprId{});
+            std::vector<bool> seen(param_count, false);
+            for (std::size_t i = 0; i < call.args.size(); ++i) {
+              if (i >= call.arg_names.size() || !call.arg_names[i].valid()) continue;
+              const std::string_view name = interner_.view(call.arg_names[i]);
+              std::optional<std::size_t> slot;
+              for (std::size_t p = 0; p < param_count; ++p) {
+                if (interner_.view(
+                        constructor.locals[constructor.params[p + 1].value()].name) == name) {
+                  slot = p;
+                  break;
+                }
+              }
+              if (!slot.has_value() || seen[*slot]) {
+                error(expr.span, DiagId::SemaArgumentCount,
+                      "constructor for '" + type_name(instance) +
+                          "' has no unique parameter named '" + std::string(name) + "'");
+                continue;
+              }
+              seen[*slot] = true;
+              const hir::HirLocal& parameter =
+                  constructor.locals[constructor.params[*slot + 1].value()];
+              args[*slot] = build_argument(*call.args[i], parameter, expr.span);
+            }
+            for (std::size_t p = 0; p < param_count; ++p) {
+              if (args[p].valid()) continue;
+              const hir::HirLocal& parameter =
+                  constructor.locals[constructor.params[p + 1].value()];
+              error(expr.span, DiagId::SemaArgumentCount,
+                    "missing named initializer for parameter '" +
+                        std::string(interner_.view(parameter.name)) + "'");
+              args[p] = zero_expr(parameter.type, expr.span);
+            }
+            note_call_arguments(ctor->second, 1, args, expr.span);
+            return finish(add(instance,
+                              hir::HirConstruct{ctor->second, std::move(args)}));
+          }
           if (call.args.size() + 1 != constructor.params.size()) {
             error(expr.span, DiagId::SemaArgumentCount,
                   "constructor for '" + type_name(instance) + "' expects " +
@@ -588,13 +654,6 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
               !generic->second.declaration->is_class) {
             const TypeId struct_type = target;
             const TypeInfo& info = types_.info(struct_type);
-            if (!ctor_lists_.contains(struct_type.value())) {
-              if (call.args.empty()) return finish(zero_expr(struct_type, expr.span));
-              error(expr.span, DiagId::SemaUnsupported,
-                    "'" + std::string(info.name) +
-                        "' must declare a constructor before construction");
-              return make_error(expr.span);
-            }
             bool any_named = false;
             bool any_positional = false;
             for (std::size_t i = 0; i < call.args.size(); ++i) {
@@ -606,6 +665,11 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
             if (any_named && any_positional) {
               error(expr.span, DiagId::SemaArgumentCount,
                     "named arguments cannot be mixed with positional arguments");
+            }
+            if (!ctor_lists_.contains(struct_type.value())) {
+              if (call.args.empty()) return finish(zero_expr(struct_type, expr.span));
+              return finish(build_struct_aggregate_construction(struct_type, call, expr.span,
+                                                                any_named));
             }
             const std::optional<FuncId> ctor_id =
                 select_constructor(struct_type, call.args, call.arg_names,

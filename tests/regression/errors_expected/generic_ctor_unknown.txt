@@ -1,0 +1,1 @@
+@error E_SEMA_ARGUMENT_COUNT
