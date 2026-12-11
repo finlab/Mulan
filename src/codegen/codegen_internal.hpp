@@ -185,7 +185,11 @@ class Generator {
   void add_c_abi_call_attrs(llvm::CallBase* call, TypeId return_type,
                             const std::vector<TypeId>& arg_types,
                             unsigned first_index);
-  llvm::AllocaInst* entry_alloca(llvm::IRBuilder<>& builder, llvm::Type* ty);
+  // `align` is the source type's alignment; pass 0 to keep LLVM's type-derived default.
+  // Aggregates lowered to `[N x i8]` (unions) otherwise get align 1 and later typed
+  // loads/stores claim more, which is misaligned UB.
+  llvm::AllocaInst* entry_alloca(llvm::IRBuilder<>& builder, llvm::Type* ty,
+                                 std::uint32_t align = 0);
   llvm::Value* promote_vararg(llvm::IRBuilder<>& builder, llvm::Value* value, TypeId type_id);
   std::pair<llvm::Value*, llvm::Value*> load_rc_counts(llvm::IRBuilder<>& builder,
                                                        llvm::Value* pointer);

@@ -766,6 +766,15 @@ MU_TEST(hir, lowers_generic_unions) {
             .reports(muc::DiagId::SemaTypeMismatch));
 }
 
+MU_TEST(hir, rejects_const_union_members) {
+  CHECK(Lowered("union U { int i; const int c; }\n"
+                "int f() { return 0; }\n")
+            .reports(muc::DiagId::SemaUnsupported));
+  CHECK(Lowered("union Slot<T> { T value; }\n"
+                "int f() { Slot<const int> s = {}; return 0; }\n")
+            .reports(muc::DiagId::SemaUnsupported));
+}
+
 MU_TEST(hir, union_member_reads_follow_validity_rules) {
   CHECK(Lowered(
             "union B { bool b; int i; }\n"

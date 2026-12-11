@@ -300,6 +300,13 @@ void HirBuilder::complete_union_body(const PendingUnion& entry) {
       continue;
     }
     TypeId type = field.type != nullptr ? lower_type(*field.type) : types_.error_type();
+    if (types_.is_const(type)) {
+      // A union reinterprets one storage; a const member cannot keep its invariant when
+      // another member writes the shared bytes (03 S03.4.R02.5).
+      error(field.span, DiagId::SemaUnsupported,
+            "union member '" + field_name + "' cannot be const");
+      type = types_.unqualified(type);
+    }
     if (types_.is_void(type)) {
       error(field.span, DiagId::SemaVoidValue, "union member cannot have type 'void'");
       type = types_.error_type();

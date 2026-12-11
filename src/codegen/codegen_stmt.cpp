@@ -865,7 +865,8 @@ namespace codegen_detail {
             }
             llvm::Value* sret_slot = nullptr;
             if (return_coercion == CAggregate::ByRef) {
-              sret_slot = entry_alloca(builder, type(signature.element));
+              sret_slot = entry_alloca(builder, type(signature.element),
+                                       types_.info(signature.element).align);
               args.push_back(sret_slot);
               params.push_back(llvm::PointerType::getUnqual(context_));
             }
@@ -881,7 +882,8 @@ namespace codegen_detail {
                   c_abi ? c_aggregate(arg_type) : CAggregate::None;
               llvm::Type* param_type = type(arg_type);
               if (is_value_coercion(coercion)) {
-                llvm::Value* temp = entry_alloca(builder, value->getType());
+                llvm::Value* temp = entry_alloca(builder, value->getType(),
+                                                 types_.info(arg_type).align);
                 builder.CreateStore(value, temp);
                 param_type = coerce_type(arg_type);
                 value = builder.CreateLoad(
@@ -889,7 +891,8 @@ namespace codegen_detail {
                     builder.CreateBitCast(
                         temp, llvm::PointerType::get(context_, 0)));
               } else if (coercion == CAggregate::ByRef) {
-                llvm::Value* temp = entry_alloca(builder, value->getType());
+                llvm::Value* temp = entry_alloca(builder, value->getType(),
+                                                 types_.info(arg_type).align);
                 builder.CreateStore(value, temp);
                 param_type = llvm::PointerType::getUnqual(context_);
                 value = temp;
@@ -986,7 +989,8 @@ namespace codegen_detail {
             std::vector<llvm::Value*> args;
             args.reserve(data.args.size() + 1);
             if (return_coercion == CAggregate::ByRef) {
-              sret_slot = entry_alloca(builder, type(callee.return_type));
+              sret_slot = entry_alloca(builder, type(callee.return_type),
+                                       types_.info(callee.return_type).align);
               args.push_back(sret_slot);
             }
             std::vector<TypeId> arg_types;
@@ -1004,14 +1008,16 @@ namespace codegen_detail {
                 value = promote_vararg(builder, value, arg.type);
               }
               if (is_value_coercion(coercion)) {
-                llvm::Value* temp = entry_alloca(builder, value->getType());
+                llvm::Value* temp = entry_alloca(builder, value->getType(),
+                                                 types_.info(arg.type).align);
                 builder.CreateStore(value, temp);
                 value = builder.CreateLoad(
                     coerce_type(arg.type),
                     builder.CreateBitCast(
                         temp, llvm::PointerType::get(context_, 0)));
               } else if (coercion == CAggregate::ByRef) {
-                llvm::Value* temp = entry_alloca(builder, value->getType());
+                llvm::Value* temp = entry_alloca(builder, value->getType(),
+                                                 types_.info(arg.type).align);
                 builder.CreateStore(value, temp);
                 value = temp;
               }
@@ -1067,7 +1073,8 @@ namespace codegen_detail {
                   (fn.is_extern || fn.is_export) ? c_aggregate(fn.return_type)
                                                  : CAggregate::None;
               if (is_value_coercion(coercion)) {
-                llvm::Value* temp = entry_alloca(builder, value->getType());
+                llvm::Value* temp = entry_alloca(builder, value->getType(),
+                                                 types_.info(fn.return_type).align);
                 builder.CreateStore(value, temp);
                 llvm::Value* bits = builder.CreateLoad(
                     coerce_type(fn.return_type),

@@ -113,6 +113,11 @@ bool HirBuilder::union_reference_only(TypeId type) const {
   // Managed handle members (class/weak/dynamic array/delegate/interface) cannot be
   // retained or released correctly without a tag naming the active member.
   if (types_.needs_lifecycle(type)) return true;
+  // Any user destructor in the field tree makes the union reference-only, even when the
+  // member exempts copy/move hooks (`nocopy nomove` + only `~T`): the union cannot tell
+  // which member is active, so it cannot run that destructor.
+  std::unordered_set<std::uint32_t> seen;
+  if (type_has_user_destructor(type, seen)) return true;
   return member_hooks_needed(type, false, false) ||
          member_hooks_needed(type, true, false) ||
          member_hooks_needed(type, false, true) ||

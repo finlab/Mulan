@@ -716,6 +716,9 @@ MU_TEST(parser, parses_union_declarations) {
 
   Parsed nocopy("nocopy union U { int i; }\nint main() { return 0; }\n");
   CHECK(nocopy.reports(muc::DiagId::SemaUnsupported));
+
+  Parsed inherit("union U : I { int i; }\nint main() { return 0; }\n");
+  CHECK(inherit.reports(muc::DiagId::SemaUnsupported));
 }
 
 MU_TEST(parser, parses_enum_declarations) {

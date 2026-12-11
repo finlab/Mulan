@@ -553,6 +553,19 @@ MU_TEST(codegen, lowers_unions) {
   CHECK(emitted.result.ir.find("[4 x i8]") != std::string::npos);
 }
 
+MU_TEST(codegen, aligns_union_c_abi_coercion_slots) {
+  Emitted emitted(
+      "union U { int i; float f; }\n"
+      "export U make_u(int i) noexcept { U u = { i }; return u; }\n"
+      "export int read_u(U u) noexcept { return u.i; }\n");
+  CHECK(emitted.result.ok);
+  if (!emitted.result.ok) return;
+  // A union lowers to `[N x i8]`; coercion temporaries must carry the union's alignment
+  // instead of the byte array's default 1 (03/17 C ABI).
+  CHECK(emitted.result.ir.find("alloca [4 x i8], align 1") == std::string::npos);
+  CHECK(emitted.result.ir.find("alloca [4 x i8], align 4") != std::string::npos);
+}
+
 MU_TEST(codegen, lowers_enums) {
   Emitted emitted(
       "enum Color { Red, Green = 3 }\n"

@@ -333,11 +333,13 @@ namespace codegen_detail {
   }
 
 
-  llvm::AllocaInst* Generator::entry_alloca(llvm::IRBuilder<>& builder, llvm::Type* ty) {
+  llvm::AllocaInst* Generator::entry_alloca(llvm::IRBuilder<>& builder, llvm::Type* ty,
+                                            std::uint32_t align) {
     llvm::AllocaInst* slot = builder.CreateAlloca(ty);
     llvm::BasicBlock& entry_block = builder.GetInsertBlock()->getParent()->getEntryBlock();
     slot->removeFromParent();
     slot->insertInto(&entry_block, entry_block.getFirstInsertionPt());
+    if (align != 0) slot->setAlignment(llvm::Align(align));
     return slot;
   }
 

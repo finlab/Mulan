@@ -6635,3 +6635,27 @@ Generic unions.
   union layout paths; no runtime, layout, or generated-code shape changed for
   non-generic code, and instances have the same layout as an equivalent
   hand-written union. Linked size and representative workloads are unchanged.
+
+#### build 798 — 2026-12-11
+
+Union const members, inheritance clause, and two safety fixes.
+
+- Reject const members in unions (including through generic instantiation):
+  another member writes the shared bytes, so a const invariant cannot hold.
+- Reject `union U : I` with a dedicated diagnostic ("cannot inherit or
+  implement interfaces") instead of a generic parse error.
+- Fix reference-only detection for unions whose member declares only a
+  destructor (`nocopy nomove` + `~T`): by-value pass and return now report
+  `E_SEMA_UNSUPPORTED` instead of silently copying without running the dtor.
+- Fix C ABI coercion temporaries for unions (lowered as `[N x i8]`): carry the
+  union's alignment instead of the byte array's default 1, avoiding misaligned
+  typed loads/stores in generated IR.
+- Tests: `union_const_member`, `union_const_generic`, `union_inherit`,
+  `union_hook_dtor_param`, `union_hook_dtor_return`, `union_hook_ref`; parser,
+  HIR, and codegen unit tests. Verified: CTest 329/329.
+
+## Performance / size evidence
+
+- Not affected: the change adds diagnostics and corrects alloca alignment
+  metadata only; no runtime or layout change. Linked size and representative
+  workloads are unchanged.

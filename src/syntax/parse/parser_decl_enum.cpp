@@ -150,6 +150,13 @@ ast::UnionDecl* Parser::parse_union_decl(ast::Visibility visibility,
 
   ScopedTypeParams type_param_scope(*this, type_params, interner_);
 
+  if (at(TokenKind::Colon)) {
+    // A union has no inheritance, conformance, or member functions (03 S03.4.R02.4).
+    error(peek(), DiagId::SemaUnsupported,
+          "a union cannot inherit or implement interfaces");
+    while (!at(TokenKind::LBrace) && !at(TokenKind::Semicolon) && !at_end()) advance();
+  }
+
   if (!expect(TokenKind::LBrace, "'{'")) {
     skip_top_item();
     return nullptr;

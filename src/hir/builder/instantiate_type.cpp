@@ -565,6 +565,11 @@ TypeId HirBuilder::instantiate_generic_union(
       continue;
     }
     TypeId field_type = field.type != nullptr ? lower_type(*field.type) : types_.error_type();
+    if (types_.is_const(field_type)) {
+      error(field.span, DiagId::SemaUnsupported,
+            "union member '" + field_name + "' cannot be const");
+      field_type = types_.unqualified(field_type);
+    }
     if (types_.is_void(field_type)) {
       error(field.span, DiagId::SemaVoidValue, "union member cannot have type 'void'");
       field_type = types_.error_type();
