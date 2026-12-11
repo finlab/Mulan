@@ -29,10 +29,11 @@ int main() {
         genx.slot.Slot<long> b = { 9 };
         if b.value != 9 { puts(c"qualified instance"); return 3; }
 
-        // A unit-qualified generic type is a `sizeof` type operand in expressions too,
-        // not only inside `#if` directives.
-        if sizeof(genx.slot.Slot<int>) as int != 4 { puts(c"qualified sizeof"); return 4; }
-        if sizeof(genx.slot.Slot<long>) as int != 8 { puts(c"qualified sizeof long"); return 5; }
+        // A unit-qualified type name is a `sizeof` type operand in expressions too,
+        // generic or not, not only inside `#if` directives.
+        if sizeof(genx.slot.Plain) as int != 4 { puts(c"qualified sizeof"); return 4; }
+        if sizeof(genx.slot.Slot<int>) as int != 4 { puts(c"qualified sizeof"); return 5; }
+        if sizeof(genx.slot.Slot<long>) as int != 8 { puts(c"qualified sizeof long"); return 6; }
 
         puts(c"generic union xunit ok");
     }

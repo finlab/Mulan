@@ -290,6 +290,30 @@ std::optional<TypeId> HirBuilder::sizeof_operand_type(const ast::Expr& expr) {
       return expand_alias(*alias, {}, {}, expr.span);
     }
   }
+  // `sizeof(unit.Type)`: a unit-qualified type name parses as a field chain but is a type
+  // operand (S02.3.R09). A local or exported value keeps the expression path.
+  if (expr.kind == ast::NodeKind::Field) {
+    if (const auto qualified = split_qualified_name(expr, expr.span);
+        qualified.has_value() && qualified->trailing.size() == 1) {
+      const InternedString name = qualified->trailing[0];
+      const auto found = type_symbols_.find(name);
+      if (found != type_symbols_.end()) {
+        for (const TypeSymbol& symbol : found->second) {
+          if (symbol.unit != qualified->unit) continue;
+          if (symbol.visibility == ast::Visibility::Private) continue;
+          return symbol.type;
+        }
+      }
+      const std::string alias_name(interner_.view(name));
+      if (const auto alias = aliases_.find(alias_name); alias != aliases_.end()) {
+        for (const AliasSymbol& symbol : alias->second) {
+          if (symbol.unit != qualified->unit) continue;
+          if (symbol.visibility == ast::Visibility::Private) continue;
+          return expand_alias(symbol, {}, {}, expr.span);
+        }
+      }
+    }
+  }
   return guess_expr_type(expr);
 }
 
