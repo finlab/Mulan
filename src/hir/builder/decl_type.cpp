@@ -256,6 +256,16 @@ void HirBuilder::declare_union_names() {
     for (const ast::UnionDecl* declaration : programs_[unit]->unions) {
       const std::string name(interner_.view(declaration->name));
       const ast::Visibility visibility = effective_visibility(declaration->visibility);
+      if (!declaration->type_params.empty()) {
+        if (generic_decls_.contains(name) || generic_variant_decls_.contains(name) ||
+            generic_union_decls_.contains(name)) {
+          error(declaration->span, DiagId::SemaDuplicateName,
+                "duplicate generic type '" + name + "'");
+          continue;
+        }
+        generic_union_decls_.emplace(name, GenericUnionDecl{declaration, current_unit_});
+        continue;
+      }
       bool duplicate = false;
       if (const auto found = type_symbols_.find(declaration->name);
           found != type_symbols_.end()) {
@@ -320,7 +330,8 @@ void HirBuilder::declare_variant_names() {
       const std::string name(interner_.view(declaration->name));
       const ast::Visibility visibility = effective_visibility(declaration->visibility);
       if (!declaration->type_params.empty()) {
-        if (generic_decls_.contains(name) || generic_variant_decls_.contains(name)) {
+        if (generic_decls_.contains(name) || generic_variant_decls_.contains(name) ||
+            generic_union_decls_.contains(name)) {
           error(declaration->span, DiagId::SemaDuplicateName,
                 "duplicate generic type '" + name + "'");
           continue;
@@ -587,7 +598,8 @@ void HirBuilder::declare_struct_names() {
       const std::string name(interner_.view(declaration->name));
       const ast::Visibility visibility = effective_visibility(declaration->visibility);
       if (!declaration->type_params.empty()) {
-        if (generic_decls_.contains(name)) {
+        if (generic_decls_.contains(name) || generic_variant_decls_.contains(name) ||
+            generic_union_decls_.contains(name)) {
           error(declaration->span, DiagId::SemaDuplicateName,
                 "duplicate generic type '" + name + "'");
           continue;

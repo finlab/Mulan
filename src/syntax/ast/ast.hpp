@@ -722,6 +722,10 @@ struct UnionDecl final : Node {
   InternedString name;
   std::vector<FieldDecl> fields;
   LayoutSpec layout;
+  std::vector<InternedString> type_params;
+  std::vector<ConstraintExpr*> type_constraints;
+  // Parallel to type_params: `true` for `<N: isize>` value parameters (S10.3.R10).
+  std::vector<bool> value_params;
 };
 
 struct EnumVariantDecl {

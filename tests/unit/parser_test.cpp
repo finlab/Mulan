@@ -701,6 +701,21 @@ MU_TEST(parser, parses_union_declarations) {
 
   Parsed methods("union U { int f(); }\nint main() { return 0; }\n");
   CHECK(methods.reports(muc::DiagId::SemaUnsupported));
+
+  Parsed generic("union Slot<T> { T value; }\nint main() { return 0; }\n");
+  CHECK(!generic.diag.has_errors());
+  CHECK_EQ(generic.program.unions.size(), 1u);
+  CHECK_EQ(generic.program.unions[0]->type_params.size(), 1u);
+  CHECK_EQ(generic.program.unions[0]->value_params.size(), 1u);
+
+  Parsed empty("union U { }\nint main() { return 0; }\n");
+  CHECK(empty.reports(muc::DiagId::SemaTypeMismatch));
+
+  Parsed private_section("union U { private: int i; }\nint main() { return 0; }\n");
+  CHECK(private_section.reports(muc::DiagId::SemaUnsupported));
+
+  Parsed nocopy("nocopy union U { int i; }\nint main() { return 0; }\n");
+  CHECK(nocopy.reports(muc::DiagId::SemaUnsupported));
 }
 
 MU_TEST(parser, parses_enum_declarations) {

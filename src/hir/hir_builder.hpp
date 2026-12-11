@@ -430,6 +430,7 @@ class HirBuilder {
   struct GenericMethodDecl;
   struct GenericDecl;
   struct GenericVariantDecl;
+  struct GenericUnionDecl;
   [[nodiscard]] std::optional<FuncId> resolve_generic_method(
       TypeId owner, const GenericMethodDecl& generic, const ast::FieldExpr& member,
       const hir::HirPlace& receiver, bool via_pointer, const ast::CallExpr& call, Span span,
@@ -510,6 +511,9 @@ class HirBuilder {
                                                  Span span);
   [[nodiscard]] TypeId instantiate_generic_variant(
       const GenericVariantDecl& generic, const std::vector<TypeId>& arguments, Span span);
+  [[nodiscard]] TypeId instantiate_generic_union(
+      const GenericUnionDecl& generic, const std::vector<TypeId>& arguments,
+      const std::vector<std::int64_t>& value_arguments, Span span);
   [[nodiscard]] std::optional<TypeId> find_type(std::string_view name, Span span);
   [[nodiscard]] std::optional<TypeId> peek_type(std::string_view name);
   [[nodiscard]] std::optional<TypeId> named_builtin_type(std::string_view name);
@@ -982,6 +986,11 @@ class HirBuilder {
     std::uint32_t unit = 0;
   };
   std::unordered_map<std::string, GenericVariantDecl> generic_variant_decls_;
+  struct GenericUnionDecl {
+    const ast::UnionDecl* declaration = nullptr;
+    std::uint32_t unit = 0;
+  };
+  std::unordered_map<std::string, GenericUnionDecl> generic_union_decls_;
   struct GenericInstanceArgs {
     std::string name;
     std::vector<TypeId> type_arguments;

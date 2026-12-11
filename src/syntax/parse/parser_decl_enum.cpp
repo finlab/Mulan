@@ -116,6 +116,40 @@ ast::UnionDecl* Parser::parse_union_decl(ast::Visibility visibility,
     return nullptr;
   }
   const InternedString name = intern(advance());
+  std::vector<InternedString> type_params;
+  std::vector<ast::ConstraintExpr*> type_constraints;
+  std::vector<bool> value_params;
+  if (match(TokenKind::Less)) {
+    do {
+      if (!at(TokenKind::Identifier)) {
+        error(peek(), DiagId::ParseExpectedToken, "expected a type parameter name");
+        break;
+      }
+      type_params.push_back(intern(advance()));
+      bool is_value_param = false;
+      if (match(TokenKind::Colon)) {
+        // `<N: isize>` declares a compile-time value parameter (S10.3.R10).
+        if (at(TokenKind::KwIsize) &&
+            (peek(1).kind == TokenKind::Comma || peek(1).kind == TokenKind::Greater)) {
+          advance();
+          is_value_param = true;
+          type_constraints.push_back(nullptr);
+        } else {
+          type_constraints.push_back(parse_constraint());
+        }
+      } else {
+        type_constraints.push_back(nullptr);
+      }
+      value_params.push_back(is_value_param);
+    } while (match(TokenKind::Comma));
+    if (!expect(TokenKind::Greater, "'>'")) {
+      skip_top_item();
+      return nullptr;
+    }
+  }
+
+  ScopedTypeParams type_param_scope(*this, type_params, interner_);
+
   if (!expect(TokenKind::LBrace, "'{'")) {
     skip_top_item();
     return nullptr;
@@ -172,6 +206,9 @@ ast::UnionDecl* Parser::parse_union_decl(ast::Visibility visibility,
 
   auto* declaration = program_.make<ast::UnionDecl>(finish(start), visibility, name,
                                                     std::move(fields), layout);
+  declaration->type_params = std::move(type_params);
+  declaration->type_constraints = std::move(type_constraints);
+  declaration->value_params = std::move(value_params);
   program_.unions.push_back(declaration);
   declared_types_.insert(std::string(interner_.view(name)));
   return declaration;

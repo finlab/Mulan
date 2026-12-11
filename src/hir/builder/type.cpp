@@ -182,6 +182,53 @@ TypeId HirBuilder::lower_type_impl(const ast::TypeExpr& type) {
         }
         arguments.push_back(lowered_arg);
       }
+      // Maps explicit arguments to the declaration's type/value parameter kinds
+      // (`<N: isize>` value parameters, S10.3.R10). Shared by generic structs and unions.
+      const auto map_generic_arguments =
+          [&](const std::vector<InternedString>& param_names,
+              const std::vector<bool>& value_flags, std::vector<TypeId>& type_args,
+              std::vector<std::int64_t>& value_args) {
+            for (std::size_t i = 0; i < param_names.size(); ++i) {
+              const bool is_value = i < value_flags.size() && value_flags[i];
+              if (is_value) {
+                std::int64_t value = 0;
+                if (i < generic.value_args.size() && generic.value_args[i] != nullptr) {
+                  const auto constant = eval_manifest(*generic.value_args[i]);
+                  if (!constant.has_value() ||
+                      constant->kind != ManifestConstant::Kind::Integer) {
+                    error(type.span, DiagId::SemaTypeMismatch,
+                          "generic value argument must be an integer constant");
+                  } else {
+                    value = constant->integer;
+                  }
+                } else {
+                  error(type.span, DiagId::SemaArgumentCount,
+                        "generic type '" + std::string(name) +
+                            "' expects a value argument for '" +
+                            std::string(interner_.view(param_names[i])) + "'");
+                }
+                value_args.push_back(value);
+              } else {
+                if (i < generic.args.size() && generic.args[i] != nullptr) {
+                  type_args.push_back(lower_type(*generic.args[i]));
+                } else {
+                  error(type.span, DiagId::SemaArgumentCount,
+                        "generic type '" + std::string(name) +
+                            "' expects a type argument for '" +
+                            std::string(interner_.view(param_names[i])) + "'");
+                  type_args.push_back(types_.error_type());
+                }
+              }
+            }
+            if (generic.args.size() != param_names.size() ||
+                generic.value_args.size() != param_names.size()) {
+              error(type.span, DiagId::SemaArgumentCount,
+                    "generic type '" + std::string(name) + "' expects " +
+                        std::to_string(param_names.size()) + " argument(s), got " +
+                        std::to_string(std::max(generic.args.size(),
+                                                generic.value_args.size())));
+            }
+          };
       std::vector<VariantAlt> alternatives;
       std::string key;
       std::string display;
@@ -328,49 +375,33 @@ TypeId HirBuilder::lower_type_impl(const ast::TypeExpr& type) {
         const ast::StructDecl* declaration = generic_decl->second.declaration;
         std::vector<TypeId> type_arguments;
         std::vector<std::int64_t> value_arguments;
-        for (std::size_t i = 0; i < declaration->type_params.size(); ++i) {
-          const bool is_value =
-              i < declaration->value_params.size() && declaration->value_params[i];
-          if (is_value) {
-            std::int64_t value = 0;
-            if (i < generic.value_args.size() && generic.value_args[i] != nullptr) {
-              const auto constant = eval_manifest(*generic.value_args[i]);
-              if (!constant.has_value() ||
-                  constant->kind != ManifestConstant::Kind::Integer) {
-                error(type.span, DiagId::SemaTypeMismatch,
-                      "generic value argument must be an integer constant");
-              } else {
-                value = constant->integer;
-              }
-            } else {
-              error(type.span, DiagId::SemaArgumentCount,
-                    "generic type '" + std::string(name) +
-                        "' expects a value argument for '" +
-                        std::string(interner_.view(declaration->type_params[i])) + "'");
-            }
-            value_arguments.push_back(value);
-          } else {
-            if (i < generic.args.size() && generic.args[i] != nullptr) {
-              type_arguments.push_back(lower_type(*generic.args[i]));
-            } else {
-              error(type.span, DiagId::SemaArgumentCount,
-                    "generic type '" + std::string(name) +
-                        "' expects a type argument for '" +
-                        std::string(interner_.view(declaration->type_params[i])) + "'");
-              type_arguments.push_back(types_.error_type());
-            }
-          }
-        }
-        if (generic.args.size() != declaration->type_params.size() ||
-            generic.value_args.size() != declaration->type_params.size()) {
-          error(type.span, DiagId::SemaArgumentCount,
-                "generic type '" + std::string(name) + "' expects " +
-                    std::to_string(declaration->type_params.size()) +
-                    " argument(s), got " +
-                    std::to_string(std::max(generic.args.size(),
-                                            generic.value_args.size())));
-        }
+        map_generic_arguments(declaration->type_params, declaration->value_params,
+                              type_arguments, value_arguments);
         return instantiate_generic_class(generic_decl->second, type_arguments,
+                                         value_arguments, type.span);
+      } else if (const auto generic_union = generic_union_decls_.find(std::string(name));
+                 generic_union != generic_union_decls_.end()) {
+        if (qualified_unit.has_value() && generic_union->second.unit != *qualified_unit) {
+          error(type.span, DiagId::SemaUnknownName,
+                "unit '" + qualified_unit_name + "' has no generic type '" +
+                    std::string(name) + "'");
+          return types_.error_type();
+        }
+        const ast::UnionDecl* declaration = generic_union->second.declaration;
+        if (!can_see(generic_union->second.unit,
+                     effective_visibility(declaration->visibility))) {
+          error(type.span, DiagId::SemaUnknownName,
+                "generic type '" + std::string(name) +
+                    "' is not visible; add 'use " +
+                    std::string(programs_[generic_union->second.unit]->unit_name) +
+                    ";'");
+          return types_.error_type();
+        }
+        std::vector<TypeId> type_arguments;
+        std::vector<std::int64_t> value_arguments;
+        map_generic_arguments(declaration->type_params, declaration->value_params,
+                              type_arguments, value_arguments);
+        return instantiate_generic_union(generic_union->second, type_arguments,
                                          value_arguments, type.span);
       } else {
         if (qualified_unit.has_value()) {
@@ -379,7 +410,8 @@ TypeId HirBuilder::lower_type_impl(const ast::TypeExpr& type) {
                     std::string(name) + "'");
         } else {
           error(type.span, DiagId::SemaUnsupported,
-                "only Option<T>, Result<T, E>, and generic structs are implemented yet");
+                "only Option<T>, Result<T, E>, and generic structs or unions are "
+                "implemented yet");
         }
         return types_.error_type();
       }

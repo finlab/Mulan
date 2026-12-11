@@ -318,6 +318,11 @@ void HirBuilder::collect_signature_closure() {
         record(found->second.unit,
                effective_visibility(found->second.declaration->visibility));
       }
+      if (const auto found = generic_union_decls_.find(name);
+          found != generic_union_decls_.end()) {
+        record(found->second.unit,
+               effective_visibility(found->second.declaration->visibility));
+      }
     }
   }
 }

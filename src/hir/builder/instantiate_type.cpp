@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Zhang Guolong
 
-// owns:      generic class and variant instantiation
+// owns:      generic class, variant, and union instantiation
 // not:       generic function instantiation
 // pass:      sema → hir
 // concept:   generic type instantiation
@@ -464,6 +464,131 @@ TypeId HirBuilder::instantiate_generic_variant(
   }
   generic_in_progress_.erase(instance_key);
   type_bindings_ = saved_bindings;
+  return instance;
+}
+
+TypeId HirBuilder::instantiate_generic_union(
+    const GenericUnionDecl& generic, const std::vector<TypeId>& arguments,
+    const std::vector<std::int64_t>& value_arguments, Span span) {
+  const ast::UnionDecl* declaration = generic.declaration;
+  std::size_t type_param_count = 0;
+  for (std::size_t i = 0; i < declaration->type_params.size(); ++i) {
+    if (i >= declaration->value_params.size() || !declaration->value_params[i]) {
+      ++type_param_count;
+    }
+  }
+  if (arguments.size() != type_param_count ||
+      value_arguments.size() + type_param_count != declaration->type_params.size()) {
+    error(span, DiagId::SemaArgumentCount,
+          "generic union expects " + std::to_string(declaration->type_params.size()) +
+              " argument(s)");
+    return types_.error_type();
+  }
+  std::string instance_key = "gu" + std::to_string(generic.unit) + "$" +
+                             std::string(interner_.view(declaration->name)) + "<";
+  for (TypeId argument : arguments) {
+    instance_key += std::to_string(argument.value()) + ",";
+  }
+  for (std::int64_t value : value_arguments) {
+    instance_key += "v" + std::to_string(value) + ",";
+  }
+  instance_key += ">";
+  if (const auto cached = generic_instances_.find(instance_key);
+      cached != generic_instances_.end()) {
+    return cached->second;
+  }
+  if (!generic_in_progress_.insert(instance_key).second) {
+    error(span, DiagId::SemaUnsupported,
+          "recursive generic instantiation by value is not allowed");
+    return types_.error_type();
+  }
+
+  InstantiationDepthGuard depth_guard(generic_depth_);
+  if (generic_depth_ > 256) {
+    error(span, DiagId::SemaUnsupported,
+          "generic instantiation does not terminate (more than 256 nested instances)");
+    return types_.error_type();
+  }
+  std::string display = std::string(interner_.view(declaration->name)) + "<";
+  {
+    std::size_t type_index = 0;
+    std::size_t value_index = 0;
+    for (std::size_t i = 0; i < declaration->type_params.size(); ++i) {
+      if (i != 0) display += ", ";
+      const bool is_value =
+          i < declaration->value_params.size() && declaration->value_params[i];
+      if (is_value) {
+        display += std::to_string(value_arguments[value_index++]);
+      } else {
+        display += type_name(arguments[type_index++]);
+      }
+    }
+  }
+  display += ">";
+
+  const auto saved_bindings = type_bindings_;
+  const auto saved_values = value_bindings_;
+  std::vector<InternedString> type_param_names;
+  std::vector<ast::ConstraintExpr*> type_constraints;
+  {
+    std::size_t type_index = 0;
+    std::size_t value_index = 0;
+    for (std::size_t i = 0; i < declaration->type_params.size(); ++i) {
+      const bool is_value =
+          i < declaration->value_params.size() && declaration->value_params[i];
+      if (is_value) {
+        value_bindings_[declaration->type_params[i]] = value_arguments[value_index++];
+        continue;
+      }
+      type_bindings_[declaration->type_params[i]] = arguments[type_index];
+      type_param_names.push_back(declaration->type_params[i]);
+      type_constraints.push_back(i < declaration->type_constraints.size()
+                                     ? declaration->type_constraints[i]
+                                     : nullptr);
+      ++type_index;
+    }
+  }
+  check_type_constraints(type_param_names, type_constraints, arguments, span);
+  const TypeId instance = types_.declare_union(instance_key, display);
+  generic_instances_[instance_key] = instance;
+  generic_instance_args_[instance.value()] = {
+      std::string(interner_.view(declaration->name)), arguments};
+  std::vector<StructFieldSpec> fields;
+  std::unordered_map<std::string, bool> seen;
+  for (const ast::FieldDecl& field : declaration->fields) {
+    if (!field.name.valid()) continue;
+    const std::string field_name(interner_.view(field.name));
+    if (!seen.emplace(field_name, true).second) {
+      error(field.span, DiagId::SemaDuplicateName,
+            "duplicate union member '" + field_name + "' in '" +
+                std::string(interner_.view(declaration->name)) + "'");
+      continue;
+    }
+    TypeId field_type = field.type != nullptr ? lower_type(*field.type) : types_.error_type();
+    if (types_.is_void(field_type)) {
+      error(field.span, DiagId::SemaVoidValue, "union member cannot have type 'void'");
+      field_type = types_.error_type();
+    }
+    if (!storage_type_complete(field_type)) {
+      error(field.span, DiagId::SemaTypeMismatch,
+            "union member '" + field_name + "' has incomplete type '" +
+                std::string(types_.name(types_.unqualified(field_type))) + "'");
+      field_type = types_.error_type();
+    }
+    fields.push_back({field_name, field_type, false, false, field.is_const});
+  }
+  validate_layout(fields, declaration->layout, declaration->span);
+  validate_packed_fields(fields, declaration->layout.packed, /*is_union=*/true,
+                         declaration->span);
+  types_.complete_union(instance, fields, declaration->layout.packed,
+                        declaration->layout.align);
+  if (!types_.layout_valid(instance)) {
+    error(declaration->span, DiagId::SemaTypeMismatch,
+          "generic union layout exceeds the supported size representation");
+  }
+  generic_in_progress_.erase(instance_key);
+  type_bindings_ = saved_bindings;
+  value_bindings_ = saved_values;
   return instance;
 }
 }  // namespace muc

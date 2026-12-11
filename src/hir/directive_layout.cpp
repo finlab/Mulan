@@ -34,6 +34,17 @@ struct ImportedTypeLayout {
   bool is_class = false;
 };
 
+// A generic template whose layout is computable from type arguments alone.
+struct GenericTemplateRef {
+  const ast::StructDecl* struct_decl = nullptr;
+  const ast::UnionDecl* union_decl = nullptr;
+  bool ambiguous = false;
+
+  [[nodiscard]] const std::vector<InternedString>& type_params() const {
+    return struct_decl != nullptr ? struct_decl->type_params : union_decl->type_params;
+  }
+};
+
 // A generic argument reduced to the facts that affect layout.
 struct ImportedTypeArg {
   std::uint64_t bits = 0;
@@ -72,6 +83,7 @@ class LayoutProbe {
       if (exports(declaration->visibility)) exported_.emplace(name, id);
     }
     for (const ast::UnionDecl* declaration : program.unions) {
+      if (!declaration->type_params.empty()) continue;
       const std::string name(interner_.view(declaration->name));
       const TypeId id = types_.declare_union(key_prefix_ + name, name);
       named_.emplace(name, id);
@@ -79,25 +91,44 @@ class LayoutProbe {
     }
     // Generic templates are instantiated on demand. Only pure type-parameter templates with no
     // constraints or value parameters are layout-computable here (0.1 boundary).
+    const auto add_template = [&](const std::string& name, GenericTemplateRef reference,
+                                  ast::Visibility visibility) {
+      const auto inserted = generic_templates_.emplace(name, reference);
+      if (!inserted.second) {
+        inserted.first->second.ambiguous = true;
+        exported_templates_.erase(name);
+      } else if (exports(visibility)) {
+        exported_templates_.emplace(name, reference);
+      }
+    };
+    const auto layout_template_eligible = [](const std::vector<ast::ConstraintExpr*>& constraints,
+                                             const std::vector<bool>& value_params) {
+      return std::none_of(constraints.begin(), constraints.end(),
+                          [](const ast::ConstraintExpr* constraint) {
+                            return constraint != nullptr;
+                          }) &&
+             std::none_of(value_params.begin(), value_params.end(),
+                          [](bool value) { return value; });
+    };
     for (const ast::StructDecl* declaration : program.structs) {
       if (declaration->type_params.empty()) continue;
-      if (std::any_of(declaration->type_constraints.begin(),
-                      declaration->type_constraints.end(),
-                      [](const ast::ConstraintExpr* constraint) { return constraint != nullptr; })) {
-        continue;
-      }
-      if (std::any_of(declaration->value_params.begin(), declaration->value_params.end(),
-                      [](bool value) { return value; })) {
+      if (!layout_template_eligible(declaration->type_constraints,
+                                    declaration->value_params)) {
         continue;
       }
       const std::string name(interner_.view(declaration->name));
-      const auto inserted = generic_templates_.emplace(name, declaration);
-      if (!inserted.second) {
-        inserted.first->second = nullptr;  // ambiguous template name
-        exported_templates_.erase(name);
-      } else if (exports(declaration->visibility)) {
-        exported_templates_.emplace(name, declaration);
+      add_template(name, GenericTemplateRef{declaration, nullptr, false},
+                   declaration->visibility);
+    }
+    for (const ast::UnionDecl* declaration : program.unions) {
+      if (declaration->type_params.empty()) continue;
+      if (!layout_template_eligible(declaration->type_constraints,
+                                    declaration->value_params)) {
+        continue;
       }
+      const std::string name(interner_.view(declaration->name));
+      add_template(name, GenericTemplateRef{nullptr, declaration, false},
+                   declaration->visibility);
     }
 
     struct Work {
@@ -111,6 +142,7 @@ class LayoutProbe {
       work.push_back({declaration->span.begin, Work::Kind::Struct, declaration});
     }
     for (const ast::UnionDecl* declaration : program.unions) {
+      if (!declaration->type_params.empty()) continue;
       work.push_back({declaration->span.begin, Work::Kind::Union, declaration});
     }
     for (const ast::EnumDecl* declaration : program.enums) {
@@ -408,11 +440,14 @@ class LayoutProbe {
   [[nodiscard]] std::optional<TypeId> instantiate(std::string_view name,
                                                   const std::vector<TypeId>& arguments) {
     const auto template_found = generic_templates_.find(std::string(name));
-    if (template_found == generic_templates_.end() || template_found->second == nullptr) {
+    if (template_found == generic_templates_.end() || template_found->second.ambiguous ||
+        (template_found->second.struct_decl == nullptr &&
+         template_found->second.union_decl == nullptr)) {
       return std::nullopt;
     }
-    const ast::StructDecl& declaration = *template_found->second;
-    if (arguments.size() != declaration.type_params.size()) return std::nullopt;
+    const GenericTemplateRef& reference = template_found->second;
+    const std::vector<InternedString>& type_params = reference.type_params();
+    if (arguments.size() != type_params.size()) return std::nullopt;
     std::string key = key_prefix_ + "$g$";
     key += name;
     for (const TypeId argument : arguments) {
@@ -432,23 +467,35 @@ class LayoutProbe {
     }
     display += '>';
     const TypeId instance =
-        types_.declare_aggregate_type(key, display, declaration.is_class);
+        reference.struct_decl != nullptr
+            ? types_.declare_aggregate_type(key, display, reference.struct_decl->is_class)
+            : types_.declare_union(key, display);
     instances_.emplace(key, instance);
     const auto saved_bindings = bindings_;
-    for (std::size_t i = 0; i < declaration.type_params.size(); ++i) {
-      bindings_[std::string(interner_.view(declaration.type_params[i]))] = arguments[i];
+    for (std::size_t i = 0; i < type_params.size(); ++i) {
+      bindings_[std::string(interner_.view(type_params[i]))] = arguments[i];
     }
     std::optional<TypeId> result;
     std::vector<StructFieldSpec> fields;
-    if (build_fields(declaration.fields, fields)) {
-      if (declaration.is_class) {
-        types_.complete_class(instance, fields);
-      } else {
-        types_.complete_struct(instance, fields, declaration.layout.packed,
-                               declaration.layout.align, declaration.is_nocopy,
-                               declaration.is_nomove);
+    if (reference.struct_decl != nullptr) {
+      if (build_fields(reference.struct_decl->fields, fields)) {
+        const ast::StructDecl& declaration = *reference.struct_decl;
+        if (declaration.is_class) {
+          types_.complete_class(instance, fields);
+        } else {
+          types_.complete_struct(instance, fields, declaration.layout.packed,
+                                 declaration.layout.align, declaration.is_nocopy,
+                                 declaration.is_nomove);
+        }
+        if (types_.layout_valid(instance) && types_.has_layout(instance)) result = instance;
       }
-      if (types_.layout_valid(instance) && types_.has_layout(instance)) result = instance;
+    } else {
+      if (build_fields(reference.union_decl->fields, fields)) {
+        const ast::UnionDecl& declaration = *reference.union_decl;
+        types_.complete_union(instance, fields, declaration.layout.packed,
+                              declaration.layout.align);
+        if (types_.layout_valid(instance) && types_.has_layout(instance)) result = instance;
+      }
     }
     bindings_ = saved_bindings;
     --instance_depth_;
@@ -463,8 +510,8 @@ class LayoutProbe {
   std::unordered_map<std::string, TypeId> named_;
   std::unordered_map<std::string, TypeId> exported_;
   std::unordered_map<std::string, TypeId> imported_ids_;
-  std::unordered_map<std::string, const ast::StructDecl*> generic_templates_;
-  std::unordered_map<std::string, const ast::StructDecl*> exported_templates_;
+  std::unordered_map<std::string, GenericTemplateRef> generic_templates_;
+  std::unordered_map<std::string, GenericTemplateRef> exported_templates_;
   std::unordered_map<std::string, TypeId> instances_;
   std::unordered_map<std::string, TypeId> bindings_;
   std::size_t instance_depth_ = 0;

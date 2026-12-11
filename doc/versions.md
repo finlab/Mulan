@@ -6610,3 +6610,28 @@ Union defined as a C representation type.
   and `{}` initializers still lower to field 0, and no runtime, layout, or
   generated-code shape changed. Linked size and representative workloads are
   unchanged.
+
+#### build 797 — 2026-12-11
+
+Generic unions.
+
+- Parser accepts type parameters, `<N: isize>` value parameters, and
+  constraints on unions (`union Slot<T> { ... }`), matching generic structs.
+- HIR registers generic union templates and instantiates them on demand:
+  arguments are substituted, `packed_safe` and layout are re-checked on the
+  instance, value parameters can appear in static array lengths, and instance
+  type arguments are recorded for generic-function inference. Self-reference is
+  allowed only through pointers; by-value recursion is rejected.
+- Directive `sizeof`/`alignof` instantiate pure type-parameter union templates,
+  both in the current unit and in imported public units.
+- Tests: `generic_union`, `generic_union_xunit`, and an extended
+  `if_sizeof_generic_instance`; negative `generic_union_non_pod`,
+  `generic_union_constraint`, `generic_union_recursive_value`; parser and HIR
+  unit tests. Verified: CTest 329/329.
+
+## Performance / size evidence
+
+- Not affected: generic unions reuse the existing generic-instantiation and
+  union layout paths; no runtime, layout, or generated-code shape changed for
+  non-generic code, and instances have the same layout as an equivalent
+  hand-written union. Linked size and representative workloads are unchanged.

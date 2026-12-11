@@ -751,6 +751,21 @@ MU_TEST(hir, lowers_unions) {
   CHECK(lowered.dump().find("(union") != std::string::npos);
 }
 
+MU_TEST(hir, lowers_generic_unions) {
+  Lowered lowered(
+      "union Slot<T> { T value; byte[8] raw; }\n"
+      "union Bytes<N: isize> { byte[N] raw; int word; }\n"
+      "int f() { Slot<int> a = { value = 7 }; Bytes<8> b = {}; "
+      "return a.value + (sizeof(Slot<int>) as int) + (sizeof(Bytes<8>) as int); }\n");
+  CHECK(!lowered.diag.has_errors());
+  CHECK(!lowered.verify().has_value());
+
+  // packed_safe is checked after substituting the type arguments.
+  CHECK(Lowered("union Slot<T> { T value; }\n"
+                "int f() { Slot<int[]> s = {}; return 0; }\n")
+            .reports(muc::DiagId::SemaTypeMismatch));
+}
+
 MU_TEST(hir, union_member_reads_follow_validity_rules) {
   CHECK(Lowered(
             "union B { bool b; int i; }\n"
