@@ -725,6 +725,7 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
           check_moved_place(*receiver, expr.span);
           receiver_type = place_type(*receiver);
         }
+        check_union_field_read(*receiver, expr.span);
         if (types_.is_weak(receiver_type)) {
           if (interner_.view(member.field) == "upgrade" && call.args.empty()) {
             const TypeId element = types_.info(receiver_type).element;
@@ -742,28 +743,13 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
                 "weak references only support 'upgrade()'");
           return make_error(expr.span);
         }
-        if (types_.is_struct(receiver_type) || types_.is_class(receiver_type)) {
-          const TypeInfo& info = types_.info(receiver_type);
-          for (std::size_t i = 0; i < info.fields.size(); ++i) {
-            if (info.fields[i].name != interner_.view(member.field)) continue;
-            if (!types_.is_function_pointer(info.fields[i].type) &&
-                !types_.is_delegate(info.fields[i].type)) {
-              break;
-            }
-            if (info.fields[i].is_private && current_method_owner_ != receiver_type) {
-              error(expr.span, DiagId::SemaPrivateAccess,
-                    "field '" + std::string(interner_.view(member.field)) + "' of '" +
-                        std::string(types_.name(receiver_type)) + "' is private");
-            }
-            hir::HirPlace callee_place = *receiver;
-            if (types_.is_class(receiver_type)) {
-              callee_place.projections.push_back(
-                  hir::HirProjection{hir::HirProjection::Kind::Deref, HirExprId{}, 0});
-            }
-            callee_place.projections.push_back(hir::HirProjection{
-                hir::HirProjection::Kind::Field, HirExprId{},
-                static_cast<std::uint32_t>(i)});
-            const TypeInfo& signature = types_.info(info.fields[i].type);
+        if (types_.is_struct(receiver_type) || types_.is_class(receiver_type) ||
+            types_.is_union(receiver_type)) {
+          const auto callable_field = [&](TypeId type) {
+            return types_.is_function_pointer(type) || types_.is_delegate(type);
+          };
+          const auto emit_indirect = [&](hir::HirPlace callee_place, TypeId field_type) {
+            const TypeInfo& signature = types_.info(field_type);
             if (call.args.size() != signature.fields.size()) {
               error(expr.span, DiagId::SemaArgumentCount,
                     "function value expects " +
@@ -777,11 +763,44 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
                                               : types_.error_type();
               args.push_back(build_expr(*call.args[a], expected_arg));
             }
+            check_union_field_read(callee_place, expr.span);
             const HirExprId callee_value = unit_.add_expr(
-                info.fields[i].type, expr.span, hir::HirPlaceRead{callee_place});
+                field_type, expr.span, hir::HirPlaceRead{callee_place});
             note_unknown_call_arguments(args, expr.span);
-            return finish(add(signature.element,
-                              hir::HirIndirectCall{callee_value, std::move(args)}));
+            return add(signature.element,
+                       hir::HirIndirectCall{callee_value, std::move(args)});
+          };
+          const auto with_receiver_prefix = [&](hir::HirPlace place) {
+            // `->` dereferences a pointer; a class handle needs the same implicit deref.
+            if (via_pointer || types_.is_class(receiver_type)) {
+              place.projections.push_back(
+                  hir::HirProjection{hir::HirProjection::Kind::Deref, HirExprId{}, 0});
+            }
+            return place;
+          };
+          const TypeInfo& info = types_.info(receiver_type);
+          for (std::size_t i = 0; i < info.fields.size(); ++i) {
+            if (info.fields[i].name != interner_.view(member.field)) continue;
+            if (!callable_field(info.fields[i].type)) break;
+            if (info.fields[i].is_private && current_method_owner_ != receiver_type) {
+              error(expr.span, DiagId::SemaPrivateAccess,
+                    "field '" + std::string(interner_.view(member.field)) + "' of '" +
+                        std::string(types_.name(receiver_type)) + "' is private");
+            }
+            hir::HirPlace callee_place = with_receiver_prefix(*receiver);
+            callee_place.projections.push_back(hir::HirProjection{
+                hir::HirProjection::Kind::Field, HirExprId{},
+                static_cast<std::uint32_t>(i)});
+            return finish(emit_indirect(std::move(callee_place), info.fields[i].type));
+          }
+          // An anonymous union promotes its members: `s.f(...)` calls a promoted
+          // function value exactly like a declared field.
+          if (const auto promoted = find_promoted_field(
+                  receiver_type, interner_.view(member.field));
+              promoted.has_value() && callable_field(promoted->type)) {
+            hir::HirPlace callee_place = with_receiver_prefix(*receiver);
+            append_promoted_field(callee_place, receiver_type, *promoted, expr.span);
+            return finish(emit_indirect(std::move(callee_place), promoted->type));
           }
         }
         if (types_.is_interface_value(receiver_type)) {

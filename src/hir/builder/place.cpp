@@ -555,8 +555,9 @@ std::optional<hir::HirPlace> HirBuilder::resolve_place(const ast::Expr& target) 
               "dereferencing a pointer with '->' requires an 'unsafe' block");
       }
       struct_type = types_.info(pointer_type).element;
-      if (!types_.is_struct(struct_type)) {
-        error(target.span, DiagId::SemaTypeMismatch, "'->' requires a pointer to a struct");
+      if (!types_.is_struct(struct_type) && !types_.is_union(struct_type)) {
+        error(target.span, DiagId::SemaTypeMismatch,
+              "'->' requires a pointer to a struct or union");
         return std::nullopt;
       }
       pointer_place.projections.push_back(

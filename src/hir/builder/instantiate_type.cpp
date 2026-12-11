@@ -183,6 +183,26 @@ TypeId HirBuilder::instantiate_generic_class(
   }
   for (const ast::FuncDecl* method : declaration->methods) {
     const bool is_static = method->is_static_method;
+    // S03.2.R01.6: a method and a field (including a promoted anonymous-union member)
+    // cannot share a name. Generic instances must reject this like declared types do.
+    if (!method->is_constructor && !method->is_destructor && !method->is_operator) {
+      const std::string_view method_name = interner_.view(method->name);
+      bool conflict = false;
+      for (const StructField& field : types_.info(instance).fields) {
+        if (field.name == method_name) {
+          conflict = true;
+          break;
+        }
+      }
+      if (!conflict && find_promoted_field(instance, method_name).has_value()) {
+        conflict = true;
+      }
+      if (conflict) {
+        error(method->span, DiagId::SemaDuplicateName,
+              "method '" + std::string(method_name) + "' in '" + display +
+                  "' has the same name as a field");
+      }
+    }
     if (method->is_move_method &&
         (is_static || method->is_const_method || method->returns_ref ||
          types_.is_class(instance))) {

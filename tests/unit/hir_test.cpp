@@ -802,6 +802,85 @@ MU_TEST(hir, union_member_reads_follow_validity_rules) {
       " unsafe { Op op = x.f; return 0; } }\n");
   CHECK(!fn_ok.diag.has_errors());
   CHECK(!fn_ok.verify().has_value());
+
+  // The same validity rule applies to every read-equivalent path: indexing,
+  // iteration, move, compound assignment, and method/function-value receivers.
+  CHECK(Lowered(
+            "union B { bool[4] bs; int i; }\n"
+            "int f() { B x = {}; return 1 if x.bs[0] else 0; }\n")
+            .reports(muc::DiagId::SemaUnsafeRequired));
+  CHECK(Lowered(
+            "union B { bool[4] bs; int i; }\n"
+            "int f() { B x = {}; for b in x.bs { return 1; } return 0; }\n")
+            .reports(muc::DiagId::SemaUnsafeRequired));
+  CHECK(Lowered(
+            "union B { bool b; int i; }\n"
+            "int f() { B x = {}; bool y = move x.b; return 0; }\n")
+            .reports(muc::DiagId::SemaUnsafeRequired));
+  CHECK(Lowered(
+            "union P { int* p; int i; }\n"
+            "int f() { P x = {}; x.p += 1; return 0; }\n")
+            .reports(muc::DiagId::SemaUnsafeRequired));
+  CHECK(Lowered(
+            "struct M { bool b; int get() const { return 1; } }\n"
+            "union U { M m; int i; }\n"
+            "int f() { U x = {}; return x.m.get(); }\n")
+            .reports(muc::DiagId::SemaUnsafeRequired));
+  CHECK(Lowered(
+            "type Op = (int) => int;\n"
+            "int inc(int v) { return v + 1; }\n"
+            "union F { Op f; int i; }\n"
+            "int g() { F x = { f = inc }; return x.f(1); }\n")
+            .reports(muc::DiagId::SemaUnsafeRequired));
+
+  Lowered paths_ok(
+      "union B { bool[4] bs; int i; }\n"
+      "int f() { B x = {}; // SAFETY: zeroed storage is a valid bool[4]\n"
+      " unsafe { int n = 0; for b in x.bs { if b { n += 1; } }\n"
+      "   bool y = move x.bs[0]; if y { n += 1; } return n; } }\n");
+  CHECK(!paths_ok.diag.has_errors());
+  CHECK(!paths_ok.verify().has_value());
+
+  Lowered method_ok(
+      "struct M { bool b; int get() const { return 1; } }\n"
+      "union U { M m; int i; }\n"
+      "int f() { U x = {}; // SAFETY: m is zero-initialized storage\n"
+      " unsafe { return x.m.get(); } }\n");
+  CHECK(!method_ok.diag.has_errors());
+  CHECK(!method_ok.verify().has_value());
+
+  Lowered call_ok(
+      "type Op = (int) => int;\n"
+      "int inc(int v) { return v + 1; }\n"
+      "union F { Op f; int i; }\n"
+      "int g() { F x = { f = inc }; // SAFETY: f was initialized to inc\n"
+      " unsafe { return x.f(1); } }\n");
+  CHECK(!call_ok.diag.has_errors());
+  CHECK(!call_ok.verify().has_value());
+}
+
+MU_TEST(hir, supports_union_pointer_member_access) {
+  Lowered ok(
+      "type Op = (int) => int;\n"
+      "int inc(int v) { return v + 1; }\n"
+      "union U { int i; Op f; }\n"
+      "int g() { U x = {}; U* p = &x;"
+      " // SAFETY: p points at the live local x\n"
+      " unsafe { p->i = 3; p->f = inc; return p->i + p->f(1); } }\n");
+  CHECK(!ok.diag.has_errors());
+  CHECK(!ok.verify().has_value());
+}
+
+MU_TEST(hir, promoted_members_conflict_with_methods) {
+  CHECK(Lowered(
+            "struct S { union { int x; }; int x() const { return 1; } }\n"
+            "int f() { return 0; }\n")
+            .reports(muc::DiagId::SemaDuplicateName));
+  CHECK(Lowered(
+            "struct S { union { int x; }; }\n"
+            "extend S { int x() const { return 1; } }\n"
+            "int f() { return 0; }\n")
+            .reports(muc::DiagId::SemaDuplicateName));
 }
 
 MU_TEST(hir, lowers_layout_modifiers) {

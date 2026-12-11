@@ -110,6 +110,7 @@ HirExprId HirBuilder::build_unary_expression(const ast::Expr& expr, TypeId expec
           }
           check_moved_place(*place, expr.span);
           check_para_place_use(*place, expr.span, "move");
+          check_union_field_read(*place, expr.span);
           const TypeId moved_type = place_type(*place);
           if (types_.is_error(moved_type)) return make_error(expr.span);
           if (types_.is_const(moved_type) ||

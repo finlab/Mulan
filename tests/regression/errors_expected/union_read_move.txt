@@ -1,0 +1,1 @@
+@error E_SEMA_UNSAFE_REQUIRED

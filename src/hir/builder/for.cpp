@@ -681,6 +681,7 @@ HirStmtId HirBuilder::build_for_in(const ast::ForInStmt& for_in) {
           : materialize_place(*for_in.iterable);
   if (!iterable) return {};
   check_moved_place(*iterable, for_in.span);
+  check_union_field_read(*iterable, for_in.span);
   const TypeId array_type = place_type(*iterable);
   const bool dynamic = types_.is_dynamic_array(array_type);
   const bool const_sequence =

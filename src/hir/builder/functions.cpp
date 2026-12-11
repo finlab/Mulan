@@ -418,13 +418,22 @@ void HirBuilder::declare_functions() {
       // S03.2.R? : a method and a field of the same type cannot share a name.
       if (!method->is_constructor && !method->is_destructor && !method->is_operator) {
         const std::string_view method_name = interner_.view(method->name);
+        bool conflict = false;
         for (const StructField& field : types_.info(owner_type).fields) {
           if (field.name == method_name) {
-            error(method->span, DiagId::SemaDuplicateName,
-                  "method '" + std::string(method_name) + "' in '" + owner_name +
-                      "' has the same name as a field");
+            conflict = true;
             break;
           }
+        }
+        if (!conflict &&
+            find_promoted_field(owner_type, method_name).has_value()) {
+          // An anonymous union promotes its members to fields of the container.
+          conflict = true;
+        }
+        if (conflict) {
+          error(method->span, DiagId::SemaDuplicateName,
+                "method '" + std::string(method_name) + "' in '" + owner_name +
+                    "' has the same name as a field");
         }
       }
       const TypeId this_base =

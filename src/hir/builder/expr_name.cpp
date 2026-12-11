@@ -355,7 +355,10 @@ HirExprId HirBuilder::build_index_expression(const ast::Expr& expr, TypeId expec
             place = resolve_place(*index_expr.base);
           }
           if (!place.has_value()) base_value = build_expr(*index_expr.base, TypeId{});
-          if (place.has_value()) check_moved_place(*place, expr.span);
+          if (place.has_value()) {
+            check_moved_place(*place, expr.span);
+            check_union_field_read(*place, expr.span);
+          }
           const TypeId owner =
               types_.unqualified(place.has_value() ? place_type(*place)
                                                    : unit_.expr(base_value).type);
@@ -389,6 +392,7 @@ HirExprId HirBuilder::build_index_expression(const ast::Expr& expr, TypeId expec
         std::optional<hir::HirPlace> place = resolve_place(expr);
         if (!place) return make_error(expr.span);
         check_moved_place(*place, expr.span);
+        check_union_field_read(*place, expr.span);
         const TypeId type = place_type(*place);
         return finish(add(type, hir::HirPlaceRead{*place}));
   }

@@ -6719,3 +6719,35 @@ Union completeness and anonymous unions.
   `align(N)`, and a representation-equivalent lowering for anonymous unions
   (one nested union field with the same C layout). Generated code, linked size,
   and representative workloads are unchanged.
+
+#### build 801 — 2026-12-11
+
+Union member read safety, union pointer access, and promoted members.
+
+- Union member reads now enforce the validity rule on every read-equivalent path,
+  not only on identifier/field rvalues: array indexing, `for`-in iteration,
+  `move`, compound assignment, method receivers, and function-value member calls
+  all report `E_SEMA_UNSAFE_REQUIRED` for `bool`/enum/pointer/function-pointer
+  members outside `unsafe`.
+- `->` accepts pointers to unions (in addition to structs); union pointer member
+  access lowers to `(*p).m` with all members at offset 0. This also fixes an
+  internal verifier failure when calling a function-value field through a struct
+  pointer (`p->f(...)`).
+- Function-value fields of unions and promoted anonymous-union members can be
+  called (`u.f(1)`, `s.promoted(1)`), matching struct field behaviour; reading
+  the function pointer itself still requires `unsafe`.
+- A method (declared or extension) that shares a name with an anonymous union's
+  promoted member is rejected with `E_SEMA_DUPLICATE_NAME`, matching ordinary
+  field/method conflicts; generic instances apply the same check.
+- Tests: `union_arrow`, `union_read_paths`, `union_read_index`,
+  `union_read_for`, `union_read_move`, `union_read_compound`,
+  `union_read_method`, `union_fnptr_safe`, `anon_union_method_conflict`,
+  `anon_union_method_conflict_generic`; extended HIR unit tests for union
+  reads, union pointer member access, and promoted/method conflicts.
+  Verified: full regression 839/839, `muc_unit_tests` 594/594.
+
+## Performance / size evidence
+
+- Not affected. The new checks run only while building HIR. Union `->` emits the
+  same accesses as the existing `(*p).m` form, and function-value calls reuse the
+  struct field-call lowering. Linked size and runtime code are unchanged.
