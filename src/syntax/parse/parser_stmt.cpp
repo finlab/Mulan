@@ -62,12 +62,25 @@ ast::Stmt* Parser::parse_statement() {
     case TokenKind::KwTry: return parse_try_statement();
     case TokenKind::KwThrow: return parse_throw_statement();
     case TokenKind::KwPara: return parse_para_statement();
+    case TokenKind::KwStatic:
+      error(peek(), DiagId::SemaUnsupported,
+            "'static' has been removed: local variables do not need it");
+      skip_statement();
+      return nullptr;
     case TokenKind::Hash:
       error(peek(), DiagId::ParseUnexpectedToken,
             "statement is not implemented yet: " + std::string(token_kind_name(peek().kind)));
       skip_statement();
       return nullptr;
     default: break;
+  }
+  // `type T = ...` is a unit-scope declaration; it is not a statement (05/02).
+  if (at(TokenKind::Identifier) && token_text(peek()) == "type" &&
+      peek(1).kind == TokenKind::Identifier && peek(2).kind == TokenKind::Equal) {
+    error(peek(), DiagId::SemaUnsupported,
+          "type aliases must be declared at unit scope");
+    skip_statement();
+    return nullptr;
   }
   if (at_decl_statement()) return parse_decl_statement();
   return parse_expr_statement();

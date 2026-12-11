@@ -106,6 +106,14 @@ ast::StructDecl* Parser::parse_struct_decl(ast::Visibility visibility,
       member_private = at(TokenKind::KwPrivate);
       advance();
     }
+    // `type T = ...` is a unit-scope declaration, not an aggregate member.
+    if (at(TokenKind::Identifier) && token_text(peek()) == "type" &&
+        peek(1).kind == TokenKind::Identifier && peek(2).kind == TokenKind::Equal) {
+      error(peek(), DiagId::SemaUnsupported,
+            "type aliases must be declared at unit scope");
+      skip_statement();
+      continue;
+    }
     bool member_is_static = false;
     Span member_static_start;
     if (match(TokenKind::KwStatic)) {
