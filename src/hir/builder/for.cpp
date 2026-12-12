@@ -471,17 +471,21 @@ HirStmtId HirBuilder::build_for_in_range(const ast::ForInStmt& for_in) {
   }
   HirExprId begin = build_expr(*for_in.iterable, TypeId{});
   HirExprId end = build_expr(*for_in.range_end, TypeId{});
-  const TypeId value_type = unit_.expr(begin).type;
-  if (!types_.is_integer(value_type)) {
+  const TypeId begin_type = unit_.expr(begin).type;
+  const TypeId end_type = unit_.expr(end).type;
+  if (!types_.is_integer(begin_type) || !types_.is_integer(end_type)) {
     error(for_in.iterable->span, DiagId::SemaTypeMismatch,
           "a range for-in requires integer bounds");
     return {};
   }
-  if (unit_.expr(end).type != value_type && !convert_to(end, value_type)) {
+  const TypeId value_type = types_.common_numeric_type(begin_type, end_type);
+  if (!value_type.valid()) {
     error(for_in.range_end->span, DiagId::SemaTypeMismatch,
           "range bounds must have the same integer type");
     return {};
   }
+  convert_to(begin, value_type);
+  convert_to(end, value_type);
   HirExprId stride =
       for_in.step != nullptr ? build_expr(*for_in.step, value_type)
                              : unit_.add_expr(value_type, span, hir::HirIntLiteral{1});

@@ -275,7 +275,22 @@ HirExprId HirBuilder::build_binary_expression(const ast::BinaryExpr& binary, Typ
   TypeId lhs_type = unit_.expr(lhs).type;
   TypeId rhs_type = unit_.expr(rhs).type;
   if (lhs_type != rhs_type) {
-    if (convert_to(rhs, lhs_type)) {
+    const bool numeric_join =
+        (is_arithmetic(binary.op) || is_comparison(binary.op)) &&
+        types_.is_numeric(lhs_type) && types_.is_numeric(rhs_type);
+    if (numeric_join) {
+      const TypeId join = types_.common_numeric_type(lhs_type, rhs_type);
+      if (!join.valid()) {
+        error(binary.span, DiagId::SemaTypeMismatch,
+              "operand types do not match: '" + type_name(lhs_type) + "' and '" +
+                  type_name(rhs_type) + "'");
+        return finish(add(types_.error_type(), hir::HirBinary{binary.op, lhs, rhs}));
+      }
+      convert_to(lhs, join);
+      convert_to(rhs, join);
+      lhs_type = join;
+      rhs_type = join;
+    } else if (convert_to(rhs, lhs_type)) {
       rhs_type = unit_.expr(rhs).type;
     } else if (convert_to(lhs, rhs_type)) {
       lhs_type = unit_.expr(lhs).type;

@@ -69,8 +69,6 @@ HirStmtId HirBuilder::build_assignment(const ast::AssignStmt& assign) {
             types_.is_integer(rhs_type);
         if (!pointer_arithmetic && lhs_type != rhs_type) {
           if (convert_to(rhs, lhs_type)) {
-          } else if (convert_to(lhs, rhs_type)) {
-            lhs_type = unit_.expr(lhs).type;
           } else {
             error(assign.span, DiagId::SemaTypeMismatch,
                   "operand types do not match");
@@ -345,10 +343,10 @@ HirStmtId HirBuilder::build_assignment(const ast::AssignStmt& assign) {
             "pointer arithmetic is not allowed on 'void*'");
     }
   } else if (lhs_type != rhs_type) {
+    // Compound assignment reads `lhs op rhs` and stores back into the same place, so the
+    // right side must be safely convertible to the left value type (no implicit widening).
     if (convert_to(rhs, lhs_type)) {
       // rhs now has the local's type
-    } else if (convert_to(lhs, rhs_type)) {
-      lhs_type = unit_.expr(lhs).type;
     } else {
       error(assign.span, DiagId::SemaTypeMismatch,
             "operand types do not match: '" + type_name(lhs_type) + "' and '" +
