@@ -599,12 +599,6 @@ void HirBuilder::declare_builtin_extension_methods(std::string_view base_name,
               "duplicate parameter '" + std::string(interner_.view(param.name)) + "'");
         continue;
       }
-      if (param.mode != ast::ParamMode::Ref && param.mode != ast::ParamMode::ConstRef &&
-          types_.kind(type) == TypeKind::Array) {
-        error(param.span, DiagId::SemaUnsupported,
-              "a static array cannot be passed by value; declare the parameter "
-              "'const ref' or as a pointer");
-      }
       const LocalId local{static_cast<std::uint32_t>(lowered.locals.size())};
       const bool by_ref = param.mode == ast::ParamMode::Ref ||
                           param.mode == ast::ParamMode::ConstRef ||
@@ -710,7 +704,8 @@ void HirBuilder::validate_generic_manual_lifecycle() {
 HirExprId HirBuilder::materialize_copy(HirExprId value, Span span) {
   if (!value.valid()) return value;
   const TypeId type = unit_.expr(value).type;
-  if ((!types_.is_struct(type) && !types_.is_variant(type)) ||
+  if ((!types_.is_struct(type) && !types_.is_variant(type) &&
+       types_.kind(type) != TypeKind::Array) ||
       !std::holds_alternative<hir::HirPlaceRead>(unit_.expr(value).data)) {
     return value;
   }

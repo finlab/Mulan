@@ -2601,7 +2601,44 @@ MU_TEST(hir, lowers_multidimensional_static_arrays) {
   CHECK(!row_reference.verify().has_value());
   Lowered row_iteration(
       "int main() { int[2][2] m = {}; for x in m { } return 0; }\n");
-  CHECK(row_iteration.diag.has_errors());
+  CHECK(!row_iteration.diag.has_errors());
+  CHECK(!row_iteration.verify().has_value());
+}
+
+MU_TEST(hir, lowers_static_array_copies) {
+  Lowered lowered(
+      "int sum(int[4] row) { return row[0]; }\n"
+      "int[4] make() { int[4] r = {}; return r; }\n"
+      "struct S { int[3] v; }\n"
+      "int main() { int[2][4] a = {}; int[2][4] b = a; b = a; "
+      "int[4] r = make(); int[4] s = a[0]; int t = sum(a[1]); "
+      "S x = {}; int[3] r3 = {}; x.v = r3; "
+      "for row in a { t += row[0]; } return t + s[0]; }\n");
+  CHECK(!lowered.diag.has_errors());
+  CHECK(!lowered.verify().has_value());
+
+  Lowered not_copyable(
+      "nocopy struct R { int v; }\n"
+      "int main() { R[2] a = {}; R[2] b = a; return 0; }\n");
+  CHECK(not_copyable.reports(muc::DiagId::SemaUnsupported));
+
+  Lowered extern_param(
+      "extern int sum4(int[4] row);\nint main() { return 0; }\n");
+  CHECK(extern_param.reports(muc::DiagId::SemaUnsupported));
+
+  Lowered extern_return(
+      "extern int[4] make4();\nint main() { return 0; }\n");
+  CHECK(extern_return.reports(muc::DiagId::SemaUnsupported));
+
+  Lowered large(
+      "int main() { int[100] a = {}; int[100] b = a; return 0; }\n");
+  CHECK(large.reports(muc::DiagId::HintLargeArrayCopy));
+
+  Lowered pod(
+      "struct S { int[3] v; }\n"
+      "void p<T: is_pod(T)>(T x) { }\n"
+      "int main() { S s = {}; p(s); return 0; }\n");
+  CHECK(!pod.diag.has_errors());
 }
 
 MU_TEST(hir, computes_type_predicates) {

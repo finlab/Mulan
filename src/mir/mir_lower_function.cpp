@@ -279,7 +279,8 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
                 types_.is_weak(type);
             const bool owned_aggregate =
                 (types_.is_struct(type) || types_.is_union(type) ||
-                 types_.is_variant(type)) &&
+                 types_.is_variant(type) ||
+                 types_.kind(type) == TypeKind::Array) &&
                 managed_value(type) && !contains_user_destructor(type);
             if (local.is_receiver || local.is_ref ||
                 (!owned_handle && !owned_aggregate)) {

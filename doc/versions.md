@@ -6903,6 +6903,30 @@ Value-range numeric conversions and operator operand conversions.
   and the updated operator fixture. Verified: `muc_unit_tests` 606/606,
   CTest 329/329.
 
+#### build 808 — 2026-12-12
+
+Static arrays copy by value (decision 99, S02.2.R06.2).
+
+- `copyable(T[N])` now follows the element type instead of being always false.
+  Copy initialization (`T[N] b = a;`), whole assignment (`b = a;`), by-value
+  parameters, by-value returns, `for row in ...` bindings, and struct fields of
+  static-array type all copy element by element.
+- Arrays whose element declares lifecycle hooks use the synthesized derived
+  array copy/move operations, matching the existing struct-field path; managed
+  elements retain/release through the aggregate RC helpers.
+- `extern`/`export` still reject by-value array parameters and returns because
+  C has no array values; C ABI structs may contain static arrays (is_pod and
+  C ABI qualification unchanged).
+- A single by-value copy larger than 256 bytes reports the
+  `H_LARGE_ARRAY_COPY` hint (not an error).
+- Tests: `hir.lowers_static_array_copies`,
+  `hir.lowers_multidimensional_static_arrays`; regression `array_copy`,
+  `array_copy_nocopy`, `array_extern_param`; the six old "array cannot be
+  copied" error cases were removed. Verified: `muc_unit_tests` 607/607,
+  CTest 329/329.
+- Spec: 02 S02.2.R06.2/R06.5, 05 S05.2.R04.7, 07 S07.3.R04.5/S07.4.R01,
+  00 decision 99 (decisions 42/76 annotated as superseded).
+
 ## Performance / size evidence
 
 - Not affected. The conversion nodes lower to the same LLVM casts the

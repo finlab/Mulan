@@ -176,23 +176,20 @@ HirStmtId HirBuilder::build_local_declaration(TypeId type, bool is_const,
           "a union with hook-bearing members cannot be initialized from another value; "
           "use a pointer or construct it in place");
   }
-  if (types_.kind(type) == TypeKind::Array && init.valid() &&
-      !std::holds_alternative<hir::HirArrayLiteral>(unit_.expr(init).data)) {
-    // C array semantics: only an initializer list initializes a static array.
-    error(span, DiagId::SemaUnsupported,
-          "a static array cannot be copied; initialize it with an initializer list, "
-          "copy with 'std.mem.copy', or assign elements");
-  }
   if ((types_.is_struct(type) || types_.is_variant(type) ||
+       types_.kind(type) == TypeKind::Array ||
        (types_.is_union(type) && !union_has_lifecycle_members(type))) &&
       from_lvalue && !move_exprs_.contains(init.value())) {
     std::unordered_set<std::uint32_t> copy_seen;
     if (!type_copyable(type, copy_seen)) {
       error(span, DiagId::SemaUnsupported, "cannot copy a value of a move-only type");
+    } else {
+      check_large_array_copy(type, span);
     }
   }
-  if ((types_.is_struct(type) || types_.is_variant(type)) && from_lvalue &&
-      unit_.expr(init).type == type) {
+  if ((types_.is_struct(type) || types_.is_variant(type) ||
+       types_.kind(type) == TypeKind::Array) &&
+      from_lvalue && unit_.expr(init).type == type) {
     if (const auto hook = hook_for(type, move_exprs_.contains(init.value()), false)) {
       const hir::HirPlace destination{local, {}};
       const HirExprId slot = unit_.add_expr(types_.pointer_to(type), span,
@@ -212,7 +209,8 @@ HirStmtId HirBuilder::build_local_declaration(TypeId type, bool is_const,
   // transfer explicitly: MIR stores the bytes, skips the retain, and zeroes the source
   // (S07.4.R02.1). Manual-lifecycle types returned above through their move constructor.
   if (init.valid() && move_exprs_.contains(init.value()) &&
-      (types_.is_struct(type) || types_.is_variant(type) || types_.is_union(type))) {
+      (types_.is_struct(type) || types_.is_variant(type) ||
+       types_.is_union(type) || types_.kind(type) == TypeKind::Array)) {
     if (auto* read = std::get_if<hir::HirPlaceRead>(&unit_.expr(init).data)) {
       const hir::HirPlace moved_place = read->place;
       unit_.expr(init).data = hir::HirMove{moved_place};
@@ -342,7 +340,8 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
             }
           }
           if (!implicit_move) raw = build_expr(*ret.value, expected);
-          if (types_.is_struct(expected) &&
+          if ((types_.is_struct(expected) ||
+               types_.kind(expected) == TypeKind::Array) &&
               std::holds_alternative<hir::HirPlaceRead>(unit_.expr(raw).data) &&
               !move_exprs_.contains(raw.value())) {
             std::unordered_set<std::uint32_t> return_copy_seen;
@@ -355,6 +354,8 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
                 error(ret.span, DiagId::SemaUnsupported,
                       "cannot copy a value of a move-only type by return");
               }
+            } else {
+              check_large_array_copy(expected, ret.span);
             }
           }
           value = materialize_copy(raw, ret.span);
@@ -363,7 +364,8 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
           if (value.valid() && move_exprs_.contains(value.value()) &&
               (types_.is_struct(unit_.expr(value).type) ||
                types_.is_variant(unit_.expr(value).type) ||
-               types_.is_union(unit_.expr(value).type))) {
+               types_.is_union(unit_.expr(value).type) ||
+               types_.kind(unit_.expr(value).type) == TypeKind::Array)) {
             if (auto* read =
                     std::get_if<hir::HirPlaceRead>(&unit_.expr(value).data)) {
               const hir::HirPlace moved_place = read->place;

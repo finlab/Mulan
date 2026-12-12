@@ -216,13 +216,6 @@ HirStmtId HirBuilder::build_assignment(const ast::AssignStmt& assign) {
             "pointer or construct a new value in place");
       return {};
     }
-    if (types_.kind(target_type) == TypeKind::Array) {
-      // C array semantics: no whole-array assignment; copy with `std.mem.copy` or per element.
-      error(assign.span, DiagId::SemaUnsupported,
-            "a static array cannot be assigned as a whole; assign elements or use "
-            "'std.mem.copy'");
-      return {};
-    }
     HirExprId value = build_expr(*assign.value, target_type);
     if (const auto* move = std::get_if<hir::HirMove>(&unit_.expr(value).data);
         move != nullptr && same_place(move->place, *place)) {
@@ -230,7 +223,8 @@ HirStmtId HirBuilder::build_assignment(const ast::AssignStmt& assign) {
       return {};
     }
     if ((types_.is_struct(target_type) || types_.is_variant(target_type) ||
-         types_.is_union(target_type)) &&
+         types_.is_union(target_type) ||
+         types_.kind(target_type) == TypeKind::Array) &&
         std::holds_alternative<hir::HirPlaceRead>(unit_.expr(value).data) &&
         !move_exprs_.contains(value.value())) {
       std::unordered_set<std::uint32_t> copy_seen;
@@ -239,6 +233,7 @@ HirStmtId HirBuilder::build_assignment(const ast::AssignStmt& assign) {
               "cannot copy a value of a move-only type");
         return {};
       }
+      check_large_array_copy(target_type, assign.span);
     }
     const EscapeOrigins origins = expr_origins(value);
     if (place->projections.empty()) {
@@ -266,8 +261,8 @@ HirStmtId HirBuilder::build_assignment(const ast::AssignStmt& assign) {
     if (place->projections.empty()) initialized_locals_.insert(place->local.value());
     bool value_from_place = from_lvalue;
     bool moving = from_lvalue && move_exprs_.contains(value.value());
-    if (types_.is_struct(target_type) && !from_lvalue &&
-        unit_.expr(value).type == target_type &&
+    if ((types_.is_struct(target_type) || types_.kind(target_type) == TypeKind::Array) &&
+        !from_lvalue && unit_.expr(value).type == target_type &&
         (hook_for(target_type, true, true).has_value() ||
          hook_for(target_type, false, true).has_value())) {
       // A prvalue of the destination type is a temporary: materialize it once and assign
@@ -288,8 +283,8 @@ HirStmtId HirBuilder::build_assignment(const ast::AssignStmt& assign) {
          member_hooks_needed(target_type, true, true))) {
       return build_variant_assignment(*place, value, moving, assign.span);
     }
-    if (types_.is_struct(target_type) && value_from_place &&
-        unit_.expr(value).type == target_type) {
+    if ((types_.is_struct(target_type) || types_.kind(target_type) == TypeKind::Array) &&
+        value_from_place && unit_.expr(value).type == target_type) {
       if (const auto hook = hook_for(target_type, moving, true)) {
         const HirExprId slot = unit_.add_expr(types_.pointer_to(target_type), assign.span,
                                               hir::HirAddressOf{*place});
@@ -302,7 +297,8 @@ HirStmtId HirBuilder::build_assignment(const ast::AssignStmt& assign) {
     }
     if (moving && value_from_place &&
         (types_.is_struct(target_type) || types_.is_variant(target_type) ||
-         types_.is_union(target_type))) {
+         types_.is_union(target_type) ||
+         types_.kind(target_type) == TypeKind::Array)) {
       // A field-derived aggregate has no assignment hook: `dest = move src` transfers the
       // managed value in place. Mark the read as an explicit move so MIR stores the bits
       // without a retain and zeroes the source (S07.4.R02.1); a plain store would retain
@@ -312,7 +308,8 @@ HirStmtId HirBuilder::build_assignment(const ast::AssignStmt& assign) {
         unit_.expr(value).data = hir::HirMove{moved_place};
       }
     }
-    if (types_.is_struct(target_type) && member_hooks_needed(target_type, moving, true) &&
+    if ((types_.is_struct(target_type) || types_.kind(target_type) == TypeKind::Array) &&
+        member_hooks_needed(target_type, moving, true) &&
         !hook_for(target_type, moving, true).has_value()) {
       error(assign.span, DiagId::SemaUnsupported,
             std::string("cannot ") + (moving ? "move-assign" : "copy-assign") +

@@ -80,7 +80,8 @@ bool HirBuilder::type_copyable(TypeId type,
         return false;
       }
       return true;
-    case TypeKind::Array: return false;  // C semantics: a static array is never copyable
+    // S02.2.R06.2: a static array is copyable when its element type is copyable.
+    case TypeKind::Array: return type_copyable(types_.info(type).element, seen);
     default: return true;
   }
 }

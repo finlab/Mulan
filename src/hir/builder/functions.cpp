@@ -227,10 +227,11 @@ void HirBuilder::declare_functions() {
     lowered.name = function->name;
     lowered.return_type =
         function->return_type ? lower_type(*function->return_type) : types_.error_type();
-    if (types_.kind(lowered.return_type) == TypeKind::Array) {
+    if ((function->is_extern || function->is_export) &&
+        types_.kind(lowered.return_type) == TypeKind::Array) {
+      // C functions cannot return arrays by value (S17); Mulan-internal functions can.
       error(function->span, DiagId::SemaUnsupported,
-            "a static array cannot be returned by value; return a pointer or use an "
-            "out-parameter");
+            "a C ABI function cannot return a static array by value; return a pointer");
     }
     lowered.returns_ref = function->returns_ref;
     lowered.returns_const_ref = function->returns_const_ref;
@@ -254,11 +255,13 @@ void HirBuilder::declare_functions() {
               "duplicate parameter '" + std::string(interner_.view(param.name)) + "'");
         continue;
       }
-      if (param.mode != ast::ParamMode::Ref && param.mode != ast::ParamMode::ConstRef &&
+      if ((function->is_extern || function->is_export) &&
+          param.mode != ast::ParamMode::Ref && param.mode != ast::ParamMode::ConstRef &&
           types_.kind(type) == TypeKind::Array) {
+        // C array parameters are pointers; a by-value array parameter is not C ABI.
         error(param.span, DiagId::SemaUnsupported,
-              "a static array cannot be passed by value; declare the parameter "
-              "'const ref' or as a pointer");
+              "a C ABI function cannot take a static array by value; declare the "
+              "parameter as a pointer");
       }
       if (param.mode != ast::ParamMode::Ref && param.mode != ast::ParamMode::ConstRef &&
           union_has_lifecycle_members(type)) {
@@ -516,8 +519,8 @@ void HirBuilder::declare_functions() {
                     "duplicate generic method '" + display + "'");
               continue;
             }
-            std::uint32_t ordinal = 1;
-            for (const GenericMethodDecl& extra : extra_generic_methods_[key]) ++ordinal;
+            const std::uint32_t ordinal = static_cast<std::uint32_t>(
+                extra_generic_methods_[key].size()) + 1;
             extra_generic_methods_[key].push_back(GenericMethodDecl{
                 method, current_unit_, owner_type, false, {}, ordinal});
             continue;

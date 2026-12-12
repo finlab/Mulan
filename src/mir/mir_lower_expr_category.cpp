@@ -31,12 +31,20 @@ bool MirLowering::prepare_owned_aggregate_argument(
     return false;
   }
   const TypeId type = parameter->type;
-  if (!types_.is_struct(type) && !types_.is_union(type) && !types_.is_variant(type)) {
+  const TypeKind kind = types_.kind(type);
+  if (!types_.is_struct(type) && !types_.is_union(type) && !types_.is_variant(type) &&
+      kind != TypeKind::Array) {
     return false;
   }
   // Manual-lifecycle aggregates move through their hooks; the caller materializes a
-  // `$hook` temporary and transfers it separately.
-  if (!managed_value(type) || contains_user_destructor(type)) return false;
+  // `$hook` temporary and transfers it separately. Arrays have no hooks of their own:
+  // an array of hook-bearing elements is transferred like a managed aggregate, and the
+  // callee drops the parameter through the array destructor walk.
+  if (kind == TypeKind::Array) {
+    if (!managed_value(type) && !contains_user_destructor(type)) return false;
+  } else if (!managed_value(type) || contains_user_destructor(type)) {
+    return false;
+  }
   auto* place = std::get_if<mir::Place>(&operand.value);
   if (place == nullptr || !place->local.valid() ||
       place->local.value() >= function_->locals.size()) {
@@ -451,7 +459,8 @@ mir::Operand MirLowering::lower_expr_call(const hir::HirExpr& expr,
                read != nullptr && read->place.projections.empty() &&
                read->place.local.valid() &&
                read->place.local.value() < function_->locals.size() &&
-               types_.is_struct(hir_.expr(arg).type)) {
+               (types_.is_struct(hir_.expr(arg).type) ||
+                types_.kind(hir_.expr(arg).type) == TypeKind::Array)) {
       const InternedString local_name =
           function_->locals[read->place.local.value()].name;
       const std::string_view temp_name =
@@ -480,6 +489,13 @@ mir::Operand MirLowering::lower_expr_call(const hir::HirExpr& expr,
   }
   const auto clear_move_sources = [&]() {
     for (auto& [source, source_type] : move_sources) {
+      if (types_.kind(source_type) == TypeKind::Array &&
+          contains_user_destructor(source_type) && source.projections.empty() &&
+          source.local.valid()) {
+        // The callee owns the by-value array now; its zeroed source must not run the
+        // element destructors again from the caller's scope cleanup.
+        function_->locals[source.local.value()].is_transferred = true;
+      }
       mir::AssignStmt clear;
       clear.place = std::move(source);
       clear.rvalue = mir::ZeroRvalue{source_type};

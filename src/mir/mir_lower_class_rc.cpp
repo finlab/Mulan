@@ -90,7 +90,8 @@ void MirLowering::insert_class_rc(mir::MirUnit& unit) {
     const auto by_value_aggregate_param = [&](const mir::MirLocal& local) {
       if (!local.is_param || local.is_receiver || local.is_ref) return false;
       if (!types_.is_struct(local.type) && !types_.is_union(local.type) &&
-          !types_.is_variant(local.type)) {
+          !types_.is_variant(local.type) &&
+          types_.kind(local.type) != TypeKind::Array) {
         return false;
       }
       return managed_value(local.type) && !contains_user_destructor(local.type);

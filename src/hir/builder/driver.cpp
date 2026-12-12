@@ -131,6 +131,21 @@ hir::HirUnit HirBuilder::build() {
   return std::move(unit_);
 }
 
+void HirBuilder::hint(Span span, DiagId id, std::string message) {
+  Diagnostic diagnostic = make_diagnostic(id, std::move(message));
+  diagnostic.primary = span;
+  diag_.report(std::move(diagnostic));
+}
+
+void HirBuilder::check_large_array_copy(TypeId type, Span span) {
+  if (!types_.valid(type) || types_.kind(type) != TypeKind::Array) return;
+  const std::uint64_t bytes = (types_.info(type).bits + 7) / 8;
+  if (bytes <= 256) return;
+  hint(span, DiagId::HintLargeArrayCopy,
+       "copying a static array of " + std::to_string(bytes) +
+           " bytes; pass a 'const ref' or use 'std.mem.copy_static'");
+}
+
 void HirBuilder::error(Span span, DiagId id, std::string message,
                        std::vector<std::string> notes) {
   Diagnostic diagnostic = make_diagnostic(id, std::move(message));

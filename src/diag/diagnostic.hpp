@@ -75,6 +75,7 @@ enum class DiagId : std::uint16_t {
   AssertAsValue,
   DirectiveError,
   MemIntrinsicViolation,
+  HintLargeArrayCopy,
   Count,
 };
 

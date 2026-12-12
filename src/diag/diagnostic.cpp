@@ -98,6 +98,8 @@ constexpr DiagInfo kDiagnostics[] = {
     {DiagId::DirectiveError, Severity::Error, "E_DIRECTIVE", "invalid directive"},
     {DiagId::MemIntrinsicViolation, Severity::Error, "E_MEM_INTRINSIC",
      "invalid memory intrinsic call"},
+    {DiagId::HintLargeArrayCopy, Severity::Hint, "H_LARGE_ARRAY_COPY",
+     "copying a large static array"},
 };
 
 static_assert(sizeof(kDiagnostics) / sizeof(kDiagnostics[0]) ==

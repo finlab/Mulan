@@ -732,17 +732,12 @@ HirStmtId HirBuilder::build_for_in(const ast::ForInStmt& for_in) {
   }
   const TypeInfo& array = types_.info(array_type);
   const TypeId element_type = array.element;
-  if (types_.kind(element_type) == TypeKind::Array && !for_in.by_reference) {
-    // Static arrays are not copyable (C semantics), so a row binds only by reference.
-    error(for_in.iterable->span, DiagId::SemaUnsupported,
-          "an array element of type '" + std::string(types_.name(element_type)) +
-              "' cannot be copied; iterate with 'for ref " +
-              std::string(interner_.view(for_in.value_name)) + " in ...'");
-    return {};
-  }
   if (!check_for_in_copy(element_type, for_in.by_reference, for_in.by_move,
                          for_in.iterable->span)) {
     return {};
+  }
+  if (!for_in.by_reference && !for_in.by_move) {
+    check_large_array_copy(element_type, for_in.iterable->span);
   }
   const TypeId isize = types_.isize_type();
   const Span span = for_in.span;
@@ -779,18 +774,15 @@ HirStmtId HirBuilder::build_for_in(const ast::ForInStmt& for_in) {
   }
   const TypeId value_type =
       for_in.by_reference ? types_.pointer_to(element_type) : element_type;
+  const bool aggregate_element =
+      types_.is_struct(element_type) || types_.kind(element_type) == TypeKind::Array;
   const std::optional<FuncId> hooked_move =
-      for_in.by_move && types_.is_struct(element_type)
+      for_in.by_move && aggregate_element
           ? hook_for(element_type, true, true)
           : std::nullopt;
-  if (for_in.by_move && types_.kind(element_type) == TypeKind::Array) {
+  if (for_in.by_move && aggregate_element && !hooked_move.has_value()) {
     error(span, DiagId::SemaUnsupported,
-          "a static array element cannot be moved; iterate with 'for ref'");
-  }
-  if (for_in.by_move && types_.is_struct(element_type) &&
-      !hooked_move.has_value()) {
-    error(span, DiagId::SemaUnsupported,
-          "for move over a hook-bearing struct requires a move assignment");
+          "for move over a hook-bearing aggregate requires a move assignment");
   }
   const LocalId value_local =
       add_local(for_in.value_name, value_type, false, for_in.is_const_ref, span,
@@ -813,6 +805,10 @@ HirStmtId HirBuilder::build_for_in(const ast::ForInStmt& for_in) {
   hir::HirPlace element_place = *iterable;
   element_place.projections.push_back(hir::HirProjection{
       hir::HirProjection::Kind::Index, read(hidden_index, isize), 0});
+  const std::optional<FuncId> value_copy_hook =
+      (!for_in.by_reference && !for_in.by_move)
+          ? hook_for(element_type, false, false)
+          : std::nullopt;
   HirExprId element_value;
   if (for_in.by_reference) {
     element_value = unit_.add_expr(value_type, span, hir::HirAddressOf{element_place});
@@ -834,9 +830,9 @@ HirStmtId HirBuilder::build_for_in(const ast::ForInStmt& for_in) {
                              types_.is_interface_value(element_type) ||
                              types_.is_delegate(element_type) ||
                              types_.is_dynamic_array(element_type) ||
-                             types_.is_weak(element_type);
-    if (types_.is_struct(element_type) &&
-        hook_for(element_type, true, false).has_value()) {
+                             types_.is_weak(element_type) ||
+                             types_.kind(element_type) == TypeKind::Array;
+    if (aggregate_element && hook_for(element_type, true, false).has_value()) {
       error(span, DiagId::SemaUnsupported,
             "for move over hook-bearing structs is not supported yet");
     }
@@ -845,13 +841,36 @@ HirStmtId HirBuilder::build_for_in(const ast::ForInStmt& for_in) {
             ? unit_.add_expr(element_type, span, hir::HirMove{element_place})
             : unit_.add_expr(element_type, span,
                              hir::HirPlaceRead{element_place});
-  } else {
+  } else if (!value_copy_hook.has_value()) {
     element_value = unit_.add_expr(element_type, span,
                                    hir::HirPlaceRead{element_place});
   }
-  if (element_value.valid()) {
-    body_block.stmts.push_back(unit_.add_stmt(
-        span, hir::HirAssign{hir::HirPlace{value_local, {}}, element_value}));
+  if (value_copy_hook.has_value()) {
+    // A value binding is a fresh copy per iteration: declare it inside the body so its
+    // copy constructor runs and its destructor fires at the end of each iteration. The
+    // element place is addressable; hand it to the copy hook directly instead of
+    // materializing a temporary the hook would then copy again.
+    const HirExprId slot = unit_.add_expr(
+        types_.pointer_to(element_type), span,
+        hir::HirAddressOf{hir::HirPlace{value_local, {}}});
+    const HirExprId argument = unit_.add_expr(
+        types_.pointer_to(element_type), span, hir::HirAddressOf{element_place});
+    const HirExprId call = unit_.add_expr(
+        types_.void_type(), span, hir::HirCall{*value_copy_hook, {slot, argument}});
+    note_call_arguments(*value_copy_hook, 0, {slot, argument}, span);
+    hir::HirStmtGroup group;
+    group.stmts.push_back(unit_.add_stmt(
+        span, hir::HirLocalDecl{value_local, zero_expr(element_type, span)}));
+    group.stmts.push_back(unit_.add_stmt(span, hir::HirExprStmt{call}));
+    body_block.stmts.push_back(unit_.add_stmt(span, std::move(group)));
+  } else if (element_value.valid()) {
+    if (!for_in.by_reference && !for_in.by_move) {
+      body_block.stmts.push_back(
+          unit_.add_stmt(span, hir::HirLocalDecl{value_local, element_value}));
+    } else {
+      body_block.stmts.push_back(unit_.add_stmt(
+          span, hir::HirAssign{hir::HirPlace{value_local, {}}, element_value}));
+    }
   }
   if (index_local.valid()) {
     body_block.stmts.push_back(unit_.add_stmt(
@@ -910,12 +929,10 @@ HirStmtId HirBuilder::build_for_in(const ast::ForInStmt& for_in) {
       guard.valid()) {
     outer.stmts.push_back(guard);
   }
-  if (hooked_move.has_value()) {
-    outer.stmts.push_back(unit_.add_stmt(
-        span, hir::HirLocalDecl{value_local, zero_expr(element_type, span)}));
-  } else {
-    // The binding owns a value-copied element; declare it in the loop block so the
-    // block-end drop releases it even when the loop never runs.
+  if (for_in.by_reference || for_in.by_move) {
+    // A borrowed or moved binding is assigned once per iteration; the outer declaration
+    // gives it storage (and a block-end drop when the loop never runs). A value binding is
+    // declared inside the body instead, so each iteration owns a fresh copy.
     outer.stmts.push_back(unit_.add_stmt(
         span, hir::HirLocalDecl{value_local, zero_expr(value_type, span)}));
   }

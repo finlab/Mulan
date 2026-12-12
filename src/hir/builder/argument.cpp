@@ -50,19 +50,17 @@ HirExprId HirBuilder::build_argument(const ast::Expr& argument,
     return make_error(span);
   }
   if (!by_ref) {
-    if (types_.kind(parameter.type) == TypeKind::Array) {
-      error(span, DiagId::SemaUnsupported,
-            "a static array cannot be passed by value; take a 'const ref' or a pointer");
-      return make_error(span);
-    }
     HirExprId value = build_expr(argument, parameter.type);
-    if ((types_.is_struct(parameter.type) || types_.is_variant(parameter.type)) &&
+    if ((types_.is_struct(parameter.type) || types_.is_variant(parameter.type) ||
+         types_.kind(parameter.type) == TypeKind::Array) &&
         std::holds_alternative<hir::HirPlaceRead>(unit_.expr(value).data) &&
         !move_exprs_.contains(value.value())) {
       std::unordered_set<std::uint32_t> copy_seen;
       if (!type_copyable(parameter.type, copy_seen)) {
         error(span, DiagId::SemaUnsupported,
               "cannot copy a value of a move-only type as an argument");
+      } else {
+        check_large_array_copy(parameter.type, span);
       }
     }
     // A derived-lifecycle aggregate has no hook to hold the move; mark the transfer so
@@ -73,7 +71,8 @@ HirExprId HirBuilder::build_argument(const ast::Expr& argument,
         dtor_ids_.contains(parameter.type.value());
     if (!manual_struct && value.valid() && move_exprs_.contains(value.value()) &&
         (types_.is_struct(parameter.type) || types_.is_variant(parameter.type) ||
-         types_.is_union(parameter.type))) {
+         types_.is_union(parameter.type) ||
+         types_.kind(parameter.type) == TypeKind::Array)) {
       if (auto* read = std::get_if<hir::HirPlaceRead>(&unit_.expr(value).data)) {
         const hir::HirPlace moved_place = read->place;
         unit_.expr(value).data = hir::HirMove{moved_place};

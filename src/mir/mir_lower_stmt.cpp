@@ -223,7 +223,11 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
             const bool struct_dtor =
                 types_.is_struct(local.type) &&
                 hir_.destructors.contains(local.type.value());
-            if (struct_dtor || (!local.is_param && managed_value(local.type))) {
+            const bool array_dtor =
+                types_.kind(local.type) == TypeKind::Array &&
+                contains_user_destructor(local.type);
+            if (struct_dtor || array_dtor ||
+                (!local.is_param && managed_value(local.type))) {
               drops_before_return = true;
               break;
             }
@@ -244,6 +248,14 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
               clear.place = std::move(source);
               clear.rvalue = mir::ZeroRvalue{source_type};
               emit(mir::Stmt{statement.span, std::move(clear)});
+              if (types_.kind(source_type) == TypeKind::Array &&
+                  contains_user_destructor(source_type) && move->place.projections.empty() &&
+                  move->place.local.valid()) {
+                // The move zeroed the source storage; its element destructors must not run
+                // again when the source scope ends (the array has no per-element "constructed"
+                // flag to distinguish a moved-from slot from a live one).
+                function_->locals[move->place.local.value()].is_transferred = true;
+              }
               terminator.value = mir::Operand{value_type, mir::Place{snapshot, {}}};
             } else {
               mir::Operand value = lower_expr(data.value);
@@ -313,6 +325,12 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
                       emit(mir::Stmt{
                           statement.span,
                           mir::ClearStmt{*temp_place, cleared_type}});
+                      if (types_.kind(cleared_type) == TypeKind::Array &&
+                          contains_user_destructor(cleared_type)) {
+                        // The snapshot took the array's storage; the zeroed source must not
+                        // run its element destructors again on every scope-drop path.
+                        function_->locals[temp_place->local.value()].is_transferred = true;
+                      }
                     }
                   } else {
                     const auto* read =
@@ -325,6 +343,13 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
                     clear.rvalue = mir::ZeroRvalue{source_type};
                     clear.moves = types_.is_variant(source_type);
                     emit(mir::Stmt{statement.span, std::move(clear)});
+                    if (types_.kind(source_type) == TypeKind::Array &&
+                        contains_user_destructor(source_type) &&
+                        read->place.projections.empty() && read->place.local.valid()) {
+                      // The returned copy was taken from this zeroed source; skip its
+                      // element destructors on the remaining scope-drop paths.
+                      function_->locals[read->place.local.value()].is_transferred = true;
+                    }
                   }
                 }
                 terminator.value = mir::Operand{value.type, mir::Place{snapshot, {}}};
@@ -361,7 +386,8 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
           const bool aggregate_move =
               (types_.is_struct(init_expr.type) &&
                !hir_.destructors.contains(init_expr.type.value())) ||
-              types_.is_variant(init_expr.type) || types_.is_union(init_expr.type);
+              types_.is_variant(init_expr.type) || types_.is_union(init_expr.type) ||
+              types_.kind(init_expr.type) == TypeKind::Array;
           if (const auto* move = std::get_if<hir::HirMove>(&init_expr.data);
               move != nullptr && (managed_value(init_expr.type) || aggregate_move)) {
             TypeId source_type = types_.error_type();
@@ -452,7 +478,10 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
           // A constructed variant temporary transfers its storage into the declaration;
           // a whole-value copy would release the zeroed destination shell and call the
           // first alternative's destructor on zeros.
-          const bool managed = managed_value(init_expr.type) || types_.is_variant(init_expr.type);
+          const bool managed = managed_value(init_expr.type) ||
+                               types_.is_variant(init_expr.type) ||
+                               (types_.kind(init_expr.type) == TypeKind::Array &&
+                                contains_user_destructor(init_expr.type));
           if (managed) {
             if (const auto* place = std::get_if<mir::Place>(&init.value);
                 place != nullptr && place->projections.empty() &&
@@ -523,7 +552,8 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
           // types clear the source instead (ClearStmt accepts handle-like locals).
           const bool aggregate_source =
               types_.is_struct(value_expr.type) || types_.is_variant(value_expr.type) ||
-              types_.is_union(value_expr.type);
+              types_.is_union(value_expr.type) ||
+              types_.kind(value_expr.type) == TypeKind::Array;
           if (move != nullptr && (managed_value(value_expr.type) || aggregate_source)) {
             TypeId source_type = types_.error_type();
             mir::Place source = lower_place(move->place, &source_type, statement.span);

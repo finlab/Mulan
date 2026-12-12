@@ -716,6 +716,10 @@ class HirBuilder {
 
   void error(Span span, DiagId id, std::string message,
              std::vector<std::string> notes = {});
+  void hint(Span span, DiagId id, std::string message);
+  // S02.2.R06.2: hint (not an error) when a single by-value static-array copy exceeds
+  // 256 bytes, so a large array is passed by reference or copied with std.mem.
+  void check_large_array_copy(TypeId type, Span span);
   // Queues the body of a generic-extension method the first time a call resolves it.
   void activate_extension_method(FuncId id);
   [[nodiscard]] std::string type_name(TypeId type) const;
