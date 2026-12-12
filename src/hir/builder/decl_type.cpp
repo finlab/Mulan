@@ -401,6 +401,22 @@ void HirBuilder::complete_union_body(const PendingUnion& entry) {
   register_promoted_fields(entry.type, fields, std::move(promoted), name, declaration->span);
   pending_packed_checks_.push_back({entry.type, declaration->span, layout.packed, true});
   types_.complete_union(entry.type, fields, layout.packed, layout.align);
+  if (!fields.empty()) {
+    bool any_zero_valid = false;
+    for (const StructFieldSpec& field : fields) {
+      std::unordered_set<std::uint32_t> zero_seen;
+      if (zero_representation_valid(field.type, zero_seen)) {
+        any_zero_valid = true;
+        break;
+      }
+    }
+    if (!any_zero_valid) {
+      hint(declaration->span, DiagId::HintUnionNoZeroValue,
+           "union '" + name +
+               "' has no member whose all-zero representation is valid; '{}' / 'U()' is "
+               "still constructible, but reading any member requires 'unsafe'");
+    }
+  }
   if (!types_.layout_valid(entry.type)) {
     error(declaration->span, DiagId::SemaTypeMismatch,
           "union layout exceeds the supported size representation");

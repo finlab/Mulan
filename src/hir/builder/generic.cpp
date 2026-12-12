@@ -196,6 +196,8 @@ HirBuilder::ConstraintOutcome HirBuilder::evaluate_constraint(
       return value ? ConstraintOutcome::Satisfied : ConstraintOutcome::Unsatisfied;
     };
     if (name == "is_pod") return predicate(type_is_pod(subject, seen));
+    if (name == "packed_safe") return predicate(packed_safe(subject));
+    if (name == "union_member_safe") return predicate(union_member_safe(subject));
     if (name == "copyable") return predicate(type_copyable(subject, seen));
     if (name == "movable") return predicate(type_movable(subject, seen));
     if (name == "has_default") return predicate(type_has_default(subject, seen));

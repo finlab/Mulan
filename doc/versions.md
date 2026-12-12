@@ -6927,6 +6927,28 @@ Static arrays copy by value (decision 99, S02.2.R06.2).
 - Spec: 02 S02.2.R06.2/R06.5, 05 S05.2.R04.7, 07 S07.3.R04.5/S07.4.R01,
   00 decision 99 (decisions 42/76 annotated as superseded).
 
+#### build 809 — 2026-12-13
+
+Union delta audit fixes (decision 102 and D1–D7).
+
+- `const C as C` now removes the read-only class-handle view and requires an
+  `unsafe` block; `C as const C` remains safe. Safe const stripping reports
+  `E_SEMA_UNSAFE_REQUIRED`. Regression `const_as_strip` and
+  `const_as_strip_safe`.
+- Generic constraints and `#if` recognise `packed_safe(T)` and
+  `union_member_safe(T)`; `is_pod(union)` is defined when every member is POD.
+  Unit test `hir.accepts_layout_safety_predicates`.
+- Unions whose members all reject the all-zero representation get the
+  `H_UNION_NO_ZERO_VALUE` hint (the zero value remains constructible).
+  Unit test `hir.hints_union_without_zero_value`.
+- Anonymous-union constructors are covered by regression `anon_union_ctor`
+  (implementation already supported them).
+- Spec: decision 102; 09 S09.5.R06.5, 11 S11.1.R02.4/S11.6.R01,
+  10 S10.6.R03, 02 S02.6.R03.2, 03 S03.2.R01.8/S03.4.R02/R04/R05,
+  18 S18.5.R04, 07 S07.4.R07.7; lib_spec platform-selection/layers/
+  compiler-architecture/c-bindings.
+- Verified: `muc_unit_tests` 608/608, CTest 329/329.
+
 ## Performance / size evidence
 
 - Not affected. The conversion nodes lower to the same LLVM casts the

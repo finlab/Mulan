@@ -470,6 +470,10 @@ class HirBuilder {
                                       std::unordered_set<std::uint32_t>& seen) const;
   [[nodiscard]] bool type_is_pod(TypeId type,
                                  std::unordered_set<std::uint32_t>& seen) const;
+  // Whether the all-zero byte representation is a valid value of `type` (used for the
+  // union zero-value hint). Conservative: unknown/incomplete types return true.
+  [[nodiscard]] bool zero_representation_valid(
+      TypeId type, std::unordered_set<std::uint32_t>& seen) const;
   [[nodiscard]] bool type_nothrow_moveable(
       TypeId type, std::unordered_set<std::uint32_t>& seen) const;
   [[nodiscard]] bool type_nothrow_default(

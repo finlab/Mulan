@@ -2641,6 +2641,31 @@ MU_TEST(hir, lowers_static_array_copies) {
   CHECK(!pod.diag.has_errors());
 }
 
+MU_TEST(hir, accepts_layout_safety_predicates) {
+  Lowered lowered(
+      "struct S { int[3] v; }\n"
+      "union U { int[2] a; }\n"
+      "void ps<T: packed_safe(T)>(T x) { }\n"
+      "void us<T: union_member_safe(T)>(T x) { }\n"
+      "int main() { S s = {}; U u = {}; ps(s); us(u); ps(u); return 0; }\n");
+  CHECK(!lowered.diag.has_errors());
+  CHECK(!lowered.verify().has_value());
+}
+
+MU_TEST(hir, hints_union_without_zero_value) {
+  Lowered bad(
+      "enum E { A = 1, B = 2 }\n"
+      "union U { E e; }\n"
+      "int main() { U u = {}; return 0; }\n");
+  CHECK(bad.reports(muc::DiagId::HintUnionNoZeroValue));
+
+  Lowered good(
+      "enum E { A = 0, B = 1 }\n"
+      "union U { E e; }\n"
+      "int main() { U u = {}; return 0; }\n");
+  CHECK(!good.reports(muc::DiagId::HintUnionNoZeroValue));
+}
+
 MU_TEST(hir, computes_type_predicates) {
   Lowered good(
       "struct S { int v; }\n"

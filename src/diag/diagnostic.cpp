@@ -100,6 +100,8 @@ constexpr DiagInfo kDiagnostics[] = {
      "invalid memory intrinsic call"},
     {DiagId::HintLargeArrayCopy, Severity::Hint, "H_LARGE_ARRAY_COPY",
      "copying a large static array"},
+    {DiagId::HintUnionNoZeroValue, Severity::Hint, "H_UNION_NO_ZERO_VALUE",
+     "union has no valid zero-valued member representation"},
 };
 
 static_assert(sizeof(kDiagnostics) / sizeof(kDiagnostics[0]) ==

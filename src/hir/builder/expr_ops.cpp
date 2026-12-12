@@ -386,12 +386,24 @@ HirExprId HirBuilder::build_cast_expression(const ast::Expr& expr, TypeId expect
                             hir::HirDynamicCast{value, target}));
         }
         if (types_.is_class(from) && types_.is_class(target)) {
-          if (from != target) {
-            error(expr.span, DiagId::SemaTypeMismatch,
-                  "classes have no inheritance; this downcast cannot succeed");
-            return make_error(expr.span);
+          if (types_.unqualified(from) == types_.unqualified(target)) {
+            // Classes have no inheritance, so only the const view can differ. Removing
+            // const is the unsafe direction (11 S11.6.R01); adding it is an implicit
+            // view widening.
+            if (from == target) return finish(value);
+            if (types_.is_const(from) && !types_.is_const(target)) {
+              if (unsafe_depth_ == 0) {
+                error(expr.span, DiagId::SemaUnsafeRequired,
+                      "removing const from a class handle requires an 'unsafe' block");
+              }
+              return finish(add(target, hir::HirCast{value}));
+            }
+            if (!convert_to(value, target)) return make_error(expr.span);
+            return finish(value);
           }
-          return finish(value);
+          error(expr.span, DiagId::SemaTypeMismatch,
+                "classes have no inheritance; this downcast cannot succeed");
+          return make_error(expr.span);
         }
         if (types_.is_class(from) && types_.is_interface(target)) {
           if (!class_conforms(from, target)) {
