@@ -409,6 +409,13 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
       if (expr_stmt.expr != nullptr && expr_stmt.expr->kind == ast::NodeKind::Call) {
         const auto& call = static_cast<const ast::CallExpr&>(*expr_stmt.expr);
         if (const auto kind = builtin_call_kind(call); kind.has_value()) {
+          if (*kind == BuiltinKind::DestroyAt) {
+            return build_builtin_destroy_at(call, expr_stmt.span);
+          }
+          if (*kind == BuiltinKind::ConstructAt) {
+            const HirExprId value = build_builtin_construct_at(call, expr_stmt.span);
+            return unit_.add_stmt(expr_stmt.span, hir::HirExprStmt{value});
+          }
           return build_builtin_assert(call, *kind, expr_stmt.span);
         }
       }

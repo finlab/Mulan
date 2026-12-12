@@ -315,7 +315,7 @@ BlockId MirLowering::emit_raise(TypeId tag, Span span) {
   const BlockId fail = new_block();
   const BlockId saved = current_block_;
   current_block_ = fail;
-  emit(mir::Stmt{span, mir::RaiseExceptionStmt{tag}});
+  emit(mir::Stmt{span, mir::RaiseExceptionStmt{tag, {}}});
   if (unwind_exceptions_) {
     // The raise unwinds like a throwing call; its landing pad runs the scope cleanups.
     emit_exception_check();

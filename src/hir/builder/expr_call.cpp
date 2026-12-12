@@ -39,9 +39,14 @@ HirExprId HirBuilder::build_call_expression(const ast::CallExpr& call, const ast
     return unit_.add_expr(type, expr.span, std::move(data));
   };
   {
-      if (builtin_call_kind(call).has_value()) {
+      if (const auto kind = builtin_call_kind(call); kind.has_value()) {
+        if (*kind == BuiltinKind::ConstructAt) {
+          return build_builtin_construct_at(call, expr.span);
+        }
         error(expr.span, DiagId::AssertAsValue,
-              "'assert'/'debug_assert' cannot be used as a value");
+              *kind == BuiltinKind::DestroyAt
+                  ? "'destroy_at' cannot be used as a value"
+                  : "'assert'/'debug_assert' cannot be used as a value");
         return make_error(expr.span);
       }
       if (auto define = build_define_call(call); define.has_value()) return finish(*define);

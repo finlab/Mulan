@@ -6949,6 +6949,29 @@ Union delta audit fixes (decision 102 and D1–D7).
   compiler-architecture/c-bindings.
 - Verified: `muc_unit_tests` 608/608, CTest 329/329.
 
+#### build 810 — 2026-12-13
+
+Raw object layer for value types (struct, static arrays, scalars, String; decision 103).
+
+- `std.mem` adds `construct_at<T>(T*[, move T])` and `destroy_at<T>(T*)` as
+  compiler-recognised builtins, plus `alloc_object_array<T>(n)` /
+  `free_object_array<T>(p, n)` and the owning helpers
+  `new_object<T>()` / `delete_object<T>(p)` /
+  `new_object_array<T>(n)` / `delete_object_array<T>(p, n)`.
+- `alloc_object*`, `free_object*`, `new_object*`, and `delete_object*` are
+  constrained to `is_value(T)`; class/interface handles are rejected. Class
+  instances continue to use `new C(...)`.
+- Default construction zeroes placement storage directly (`HirZeroPlace`)
+  instead of materialising a zero temporary, so constructing managed fields in
+  uninitialised raw storage never releases uninitialised bytes. Default arrays
+  construct element-wise; `destroy_at` runs the destructor/release path without
+  freeing storage.
+- `new_object` frees storage when construction throws; `new_object_array`
+  destroys already-constructed elements and frees storage on both `Error` and
+  `Exception`.
+- Tests: regression `raw_object`, `raw_class_alloc`, `raw_class_object`;
+  unit 609/609, CTest 329/329.
+
 ## Performance / size evidence
 
 - Not affected. The conversion nodes lower to the same LLVM casts the

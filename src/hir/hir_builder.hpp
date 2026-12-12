@@ -146,8 +146,9 @@ class HirBuilder {
   void validate_generic_manual_lifecycle();
   void check_conformance();
   void declare_functions();
-  // Compiler-recognized `std.debug` assertion builtins (S18.5.R12).
-  enum class BuiltinKind { Assert, DebugAssert };
+  // Compiler-recognized builtins: `std.debug` assertions (S18.5.R12) and `std.mem`
+  // placement construction/destruction (S13.3.R04/R05).
+  enum class BuiltinKind { Assert, DebugAssert, ConstructAt, DestroyAt };
   struct BuiltinSymbol {
     FuncId id;
     std::uint32_t unit = 0;
@@ -160,12 +161,16 @@ class HirBuilder {
   [[nodiscard]] std::optional<BuiltinKind> builtin_call_kind(const ast::CallExpr& call);
   [[nodiscard]] HirStmtId build_builtin_assert(const ast::CallExpr& call, BuiltinKind kind,
                                                Span span);
+  [[nodiscard]] HirExprId build_builtin_construct_at(const ast::CallExpr& call, Span span);
+  [[nodiscard]] HirStmtId build_builtin_destroy_at(const ast::CallExpr& call, Span span);
   [[nodiscard]] std::optional<FuncId> find_unit_function(std::uint32_t unit,
                                                          std::string_view name);
   [[nodiscard]] std::optional<TypeId> find_unit_type(std::uint32_t unit,
                                                      std::string_view name);
   std::optional<BuiltinSymbol> assert_builtin_;
   std::optional<BuiltinSymbol> debug_assert_builtin_;
+  std::optional<BuiltinSymbol> construct_at_builtin_;
+  std::optional<BuiltinSymbol> destroy_at_builtin_;
   bool debug_assertions_ = true;
   void synthesize_default_constructors();
   // Builds bodies: every non-lazy body, then the lazy bodies reachable from them.

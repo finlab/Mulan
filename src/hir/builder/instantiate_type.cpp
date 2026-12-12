@@ -222,8 +222,8 @@ TypeId HirBuilder::instantiate_generic_class(
                       std::string(interner_.view(method->name)) + "'");
             continue;
           }
-          std::uint32_t ordinal = 1;
-          for (const GenericMethodDecl& extra : extra_generic_methods_[key]) ++ordinal;
+          const std::uint32_t ordinal = static_cast<std::uint32_t>(
+              extra_generic_methods_[key].size()) + 1;
           extra_generic_methods_[key].push_back(
               GenericMethodDecl{method, generic.unit, instance, false, bindings, ordinal});
           continue;

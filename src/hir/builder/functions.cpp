@@ -127,6 +127,51 @@ void HirBuilder::declare_functions() {
     for (const ast::FuncDecl* function : programs_[unit]->functions) {
     const std::string name(interner_.view(function->name));
     const ast::Visibility visibility = effective_visibility(function->visibility);
+    if (function->is_builtin &&
+        (name == "construct_at" || name == "destroy_at")) {
+      std::string path;
+      if (unit < programs_.size() && programs_[unit] != nullptr) {
+        if (programs_[unit]->file.valid()) {
+          path = std::string(sources_.file(programs_[unit]->file).path);
+          for (char& character : path) {
+            if (character == '\\') character = '/';
+          }
+        }
+      }
+      const bool in_std_mem =
+          (unit < programs_.size() && programs_[unit] != nullptr &&
+           programs_[unit]->unit_name == "std.mem") ||
+          path.ends_with("std/mem.mu");
+      if (!in_std_mem) {
+        error(function->span, DiagId::SemaUnsupported,
+              "'" + name + "' builtin is only allowed in std.mem");
+        continue;
+      }
+      if (function->type_params.size() != 1 || function->params.empty() ||
+          function->is_extern || function->is_export || function->is_variadic ||
+          function->is_noexcept) {
+        error(function->span, DiagId::AssertBuiltinSignature,
+              "'" + name + "' builtin signature is invalid");
+        continue;
+      }
+      if (visibility != ast::Visibility::Public) {
+        error(function->span, DiagId::AssertBuiltinSignature,
+              "'" + name + "' builtin must be public");
+        continue;
+      }
+      BuiltinSymbol symbol{};
+      symbol.unit = static_cast<std::uint32_t>(unit);
+      symbol.visibility = visibility;
+      // The call site carries no function ID: recognition is by name + unit + visibility.
+      if (name == "construct_at") {
+        // The value and default forms are overloads of the same builtin; one symbol is
+        // enough because recognition is by name, unit, and visibility.
+        if (!construct_at_builtin_.has_value()) construct_at_builtin_ = symbol;
+      } else {
+        if (!destroy_at_builtin_.has_value()) destroy_at_builtin_ = symbol;
+      }
+      continue;
+    }
     if (!function->type_params.empty()) {
       if (function->is_export) {
         error(function->span, DiagId::SemaUnsupported,

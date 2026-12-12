@@ -374,6 +374,10 @@ class Verifier {
       if (!verify_place(function, release->place, "release")) return;
       return;
     }
+    if (const auto* zero = std::get_if<hir::HirZeroPlace>(&statement.data)) {
+      if (!verify_place(function, zero->place, "zero-place")) return;
+      return;
+    }
     fail("statement: unknown node kind");
   }
 

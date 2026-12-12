@@ -146,6 +146,10 @@ class Printer {
       line(indent, "release " + place(function, release->place));
       return;
     }
+    if (const auto* zero = std::get_if<hir::HirZeroPlace>(&statement.data)) {
+      line(indent, "zero-place " + place(function, zero->place));
+      return;
+    }
     if (const auto* check = std::get_if<hir::HirTagCheck>(&statement.data)) {
       line(indent, "tag-check " + place(function, check->variant) + " == " +
                        std::to_string(check->alternative));

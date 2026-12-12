@@ -421,12 +421,19 @@ struct HirRelease {
   HirPlace place;
 };
 
+// Compiler-generated: store the all-zero representation without releasing the destination.
+// Used by `std.mem.construct_at` placement construction into uninitialized storage.
+struct HirZeroPlace {
+  HirPlace place;
+  TypeId type;
+};
+
 using HirStmtData =
     std::variant<HirBlock, HirReturn, HirExprStmt, HirLocalDecl, HirAssign, HirWeakBind,
                  HirIf, HirWhile,
                  HirFor, HirBreak, HirContinue, HirUnsafeBlock, HirUnreachable, HirThrow,
                  HirTry, HirExternStore, HirPara, HirStmtGroup, HirBorrowAcquire,
-                 HirTagCheck, HirRelease>;
+                 HirTagCheck, HirRelease, HirZeroPlace>;
 
 struct HirStmt {
   HirId id;

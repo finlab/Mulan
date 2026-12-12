@@ -21,15 +21,135 @@ public void mu_free(void* pointer) {
 
 // Allocates uninitialized storage for one `T`, including array types such as `T[2][4]`.
 // The caller initializes the object and releases the storage with `free_object<T>`.
-public T* alloc_object<T>() {
+/// # Safety
+/// The returned storage is uninitialized and must be constructed before it is read.
+public unsafe T* alloc_object<T: is_value(T)>() {
     // SAFETY: raw storage of `sizeof(T)` bytes; the caller initializes the object.
     unsafe { return mu_alloc(sizeof(T) as usize) as T*; }
 }
 
 // Frees storage returned by `alloc_object<T>`; storage only, no destructor (C `free`).
-public void free_object<T>(T* pointer) {
+/// # Safety
+/// `pointer` must come from `alloc_object<T>` and be freed exactly once.
+public unsafe void free_object<T: is_value(T)>(T* pointer) {
     // SAFETY: the pointer must come from alloc_object<T> and be freed exactly once.
     unsafe { mu_free(pointer as void*); }
+}
+
+// Placement construction/destruction. These are compiler builtins: `construct_at`
+// constructs one value into raw storage (default form or moving the given value), and
+// `destroy_at` runs the destructor without releasing storage.
+public builtin T* construct_at<T>(T* pointer);
+public builtin T* construct_at<T>(T* pointer, move T value);
+public builtin void destroy_at<T>(T* pointer);
+
+// Allocates raw storage for `n` values of T. No construction, no zero initialization.
+/// # Safety
+/// The returned storage is uninitialized; the caller constructs the elements before use.
+public unsafe T* alloc_object_array<T: is_value(T)>(isize n) {
+    if n < 0 { throw InvalidOperationError(); }
+    if n == 0 { return null; }
+    isize element = sizeof(T) as isize;
+    if element <= 0 or n > (0x7FFFFFFFFFFFFFFF as isize) / element {
+        throw ArithmeticError();
+    }
+    isize bytes = n * element;
+    // SAFETY: raw storage of `bytes`; the caller initializes the objects.
+    unsafe {
+        void* raw = mu_alloc(bytes as usize);
+        if raw == null { throw OutOfMemoryError(); }
+        return raw as T*;
+    }
+}
+
+// Frees storage returned by `alloc_object_array<T>`; storage only, no destructor.
+/// # Safety
+/// `pointer` must come from `alloc_object_array<T>` and be freed exactly once.
+public unsafe void free_object_array<T: is_value(T)>(T* pointer, isize n) {
+    if pointer == null { return; }
+    // SAFETY: the pointer must come from alloc_object_array<T> and be freed exactly once.
+    unsafe { mu_free(pointer as void*); }
+}
+
+// Allocates and default-constructs one T (or a static array T[N]).
+public T* new_object<T: is_value(T) & has_default(T)>() {
+    T* pointer = null;
+    // SAFETY: the pointer is only used for the matching construct/free pair below.
+    unsafe { pointer = alloc_object<T>(); }
+    if pointer == null { throw OutOfMemoryError(); }
+    try {
+        // SAFETY: pointer came from alloc_object<T> and is aligned raw storage.
+        unsafe { return construct_at<T>(pointer); }
+    } catch (Error e) {
+        // SAFETY: the object was not constructed; only the storage is released.
+        unsafe { free_object<T>(pointer); }
+        throw;
+    } catch (Exception e) {
+        // SAFETY: the object was not constructed; only the storage is released.
+        unsafe { free_object<T>(pointer); }
+        throw;
+    }
+}
+
+// Destroys the object and releases its storage.
+public void delete_object<T: is_value(T)>(T* pointer) {
+    if pointer == null { return; }
+    // SAFETY: pointer came from new_object and has not been destroyed yet.
+    unsafe { destroy_at<T>(pointer); }
+    // SAFETY: storage came from alloc_object and is released exactly once here.
+    unsafe { free_object<T>(pointer); }
+}
+
+// Allocates and default-constructs n values. On failure, already constructed elements are
+// destroyed and the storage is released.
+public T* new_object_array<T: is_value(T) & has_default(T)>(isize n) {
+    if n < 0 { throw InvalidOperationError(); }
+    if n == 0 { return null; }
+    T* pointer = null;
+    // SAFETY: raw storage for n values; the loop constructs them below.
+    unsafe { pointer = alloc_object_array<T>(n); }
+    isize constructed = 0;
+    try {
+        while constructed < n {
+            // SAFETY: pointer + constructed stays inside the allocated block.
+            unsafe { construct_at<T>(pointer + constructed); }
+            constructed += 1;
+        }
+    } catch (Error e) {
+        isize i = 0;
+        while i < constructed {
+            // SAFETY: i < constructed, so pointer + i stays inside the block.
+            unsafe { destroy_at<T>(pointer + i); }
+            i += 1;
+        }
+        // SAFETY: storage came from alloc_object_array and is released exactly once.
+        unsafe { free_object_array<T>(pointer, n); }
+        throw;
+    } catch (Exception e) {
+        isize i = 0;
+        while i < constructed {
+            // SAFETY: i < constructed, so pointer + i stays inside the block.
+            unsafe { destroy_at<T>(pointer + i); }
+            i += 1;
+        }
+        // SAFETY: storage came from alloc_object_array and is released exactly once.
+        unsafe { free_object_array<T>(pointer, n); }
+        throw;
+    }
+    return pointer;
+}
+
+// Destroys n values and releases their storage.
+public void delete_object_array<T: is_value(T)>(T* pointer, isize n) {
+    if pointer == null { return; }
+    isize i = 0;
+    while i < n {
+        // SAFETY: i < n, so pointer + i stays inside the block.
+        unsafe { destroy_at<T>(pointer + i); }
+        i += 1;
+    }
+    // SAFETY: storage came from alloc_object_array and is released exactly once.
+    unsafe { free_object_array<T>(pointer, n); }
 }
 
 // Element-wise fill: every element is assigned through the language, so a managed element
