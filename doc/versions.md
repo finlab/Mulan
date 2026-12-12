@@ -6876,3 +6876,37 @@ Syntax-check dead directive arms (18 S18.4.R04.1).
 - Full corpus regression: 1m28.25s → 1m21.09s (noise; no regression).
   `--check` on directive-heavy units is within the noise interval. Units
   without dead arms pay no extra parse; linked size is unchanged.
+
+#### build 807 — 2026-12-12
+
+Value-range numeric conversions and operator operand conversions.
+
+- `implicitly_convertible` decides numeric conversions by value range:
+  same-signedness integers need `bits(S) <= bits(T)`; unsigned → signed
+  needs strictly wider; signed → unsigned is never implicit; any integer
+  converts to a float; `float → double` is the only implicit float widening.
+  `isize`/`usize` use their target pointer width.
+- `common_numeric_type` joins two numerics (wider side wins; equal ranges
+  prefer the pointer-width form), rejecting `int`/`uint` and `long`/`ulong`.
+- Binary arithmetic and comparisons join numeric operands; range `for-in`
+  joins both bounds and derives the induction/step type; compound assignment
+  converts the right side to the left value type.
+- Operator call lowering now materializes implicit conversions for by-value
+  parameters in both the static and member operator paths, matching what the
+  matcher accepts.
+- Removed 79 redundant `as isize` casts from `libs/std` and the test corpus;
+  64-bit sentinel constants keep an explicit cast so the width stays stated
+  for 32-bit targets.
+- Spec: decision 101; 02 S02.3.R02/R05/R07/R10, 04 S04.5.R01/R02,
+  05 S05.1.R03/S05.2.R04.6.
+- Tests: type-table conversion/join unit tests; regression `numeric_join`
+  and the updated operator fixture. Verified: `muc_unit_tests` 606/606,
+  CTest 329/329.
+
+## Performance / size evidence
+
+- Not affected. The conversion nodes lower to the same LLVM casts the
+  explicit `as isize` produced, and the operator fix only adds a cast where
+  codegen previously left the argument at the wrong width. Linked size and
+  representative loads are unchanged.
+
