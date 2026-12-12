@@ -19,7 +19,7 @@ public struct Val : IOrder {
 
 public T smallest<T: IOrder>(T[] s) {
     T best = s[0];
-    for i in (1 as isize)..s.length() {
+    for i in 1..s.length() {
         if s[i] < best { best = s[i]; }
     }
     return best;

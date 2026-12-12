@@ -4,7 +4,7 @@ use cstd.stdio;
 
 int sum<N: isize>(const ref int[N] values) {
     int total = 0;
-    for i in 0 as isize..N {
+    for i in 0..N {
         total += values[i];
     }
     return total;

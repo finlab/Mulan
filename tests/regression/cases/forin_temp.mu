@@ -14,7 +14,7 @@ Vec make() {
     v.data[0] = 1;
     v.data[1] = 2;
     v.data[2] = 3;
-    v.n = 3 as isize;
+    v.n = 3;
     return v;
 }
 

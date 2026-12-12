@@ -61,8 +61,8 @@ int main() {
         row_ptr_target[0] = rowp[0][2];
         if row_ptr_target[0] != 7 { puts(c"dyn row pointer"); return 14; }
         int sum = 0;
-        for r in 0 as isize..2 as isize {
-            for c in 0 as isize..3 as isize {
+        for r in 0..2 {
+            for c in 0..3 {
                 sum += b[r][c];
             }
         }

@@ -51,7 +51,7 @@ public struct String {
         // SAFETY: the fresh buffer is exactly `bytes.length()` bytes; every byte is copied.
         unsafe {
             char[] buffer = new char[bytes.length()];
-            for i in 0 as isize..bytes.length() { buffer[i] = bytes[i] as char; }
+            for i in 0..bytes.length() { buffer[i] = bytes[i] as char; }
             value.owner = buffer;
             value.data = &buffer[0];
             value.len = bytes.length();
@@ -92,15 +92,15 @@ public struct String {
         unsafe {
             while offset < len {
                 int first = (data[offset] as byte) as int;
-                isize width = 1 as isize;
+                isize width = 1;
                 int code_point = first;
                 if first >= 0x80 {
                     if first >= 0xC2 and first <= 0xDF {
-                        width = 2 as isize;
+                        width = 2;
                     } else if first >= 0xE0 and first <= 0xEF {
-                        width = 3 as isize;
+                        width = 3;
                     } else if first >= 0xF0 and first <= 0xF4 {
-                        width = 4 as isize;
+                        width = 4;
                     } else {
                         throw IndexError();
                     }
@@ -136,7 +136,7 @@ public struct String {
                                  (((data[offset + 3] as byte) as int) & 0x3F);
                 }
                 if count == index { return code_point; }
-                count += 1 as isize;
+                count += 1;
                 offset += width;
             }
         }
@@ -153,7 +153,7 @@ public struct String {
             const isize allocation_size = len + 1;
             char* copy = mu_alloc(allocation_size as usize) as char*;
             if copy == null { throw OutOfMemoryError(); }
-            for i in 0 as isize..len { copy[i] = data[i]; }
+            for i in 0..len { copy[i] = data[i]; }
             copy[len] = 0 as char;
             return copy;
         }
@@ -193,12 +193,12 @@ public struct String {
         while begin < end {
             const byte b = byte_unchecked(begin);
             if b != 32 and b != 9 and b != 10 and b != 13 and b != 11 and b != 12 { break; }
-            begin += 1 as isize;
+            begin += 1;
         }
         while end > begin {
             const byte b = byte_unchecked(end - 1);
             if b != 32 and b != 9 and b != 10 and b != 13 and b != 11 and b != 12 { break; }
-            end -= 1 as isize;
+            end -= 1;
         }
         return substr(begin, end - begin);
     }
@@ -208,7 +208,7 @@ public struct String {
         // SAFETY: the fresh buffer is exactly `len` bytes and every byte is filled below.
         unsafe {
             char[] buffer = new char[len];
-            for i in 0 as isize..len {
+            for i in 0..len {
                 const byte b = data[i] as byte;
                 if b >= 65 and b <= 90 {
                     buffer[i] = (b + 32) as char;
@@ -248,7 +248,7 @@ public struct String {
             if matched { return start; }
             start = start + 1;
         }
-        return -1 as isize;
+        return -1;
     }
 
     // Splits on every occurrence of `separator`. An empty separator returns the whole
@@ -263,23 +263,23 @@ public struct String {
         isize parts = 1;
         isize at = 0;
         while at <= len {
-            isize found = -1 as isize;
+            isize found = -1;
             // SAFETY: the receiver's buffer holds `len` readable bytes for this call.
             unsafe { found = String.find_in(data, len, at, separator); }
             if found < 0 { break; }
             if parts == 0x7FFFFFFFFFFFFFFF as isize { throw OutOfMemoryError(); }
-            parts += 1 as isize;
+            parts += 1;
             at = found + separator.length();
         }
         String[] result = new String[parts];
         isize index = 0;
         at = 0;
         while index < parts - 1 {
-            isize found = -1 as isize;
+            isize found = -1;
             // SAFETY: the receiver's buffer holds `len` readable bytes for this call.
             unsafe { found = String.find_in(data, len, at, separator); }
             result[index] = substr(at, found - at);
-            index += 1 as isize;
+            index += 1;
             at = found + separator.length();
         }
         result[index] = substr(at, len - at);
@@ -298,8 +298,8 @@ public struct String {
             }
             const isize total = a.len + b.len;
             char[] buffer = new char[total];
-            for i in 0 as isize..a.len { buffer[i] = a.data[i]; }
-            for i in 0 as isize..b.len { buffer[i + a.len] = b.data[i]; }
+            for i in 0..a.len { buffer[i] = a.data[i]; }
+            for i in 0..b.len { buffer[i + a.len] = b.data[i]; }
             result.owner = buffer;
             result.data = &buffer[0];
             result.len = total;
@@ -311,7 +311,7 @@ public struct String {
         if a.len != b.len { return false; }
         // SAFETY: both lengths are equal and every index is below that length.
         unsafe {
-            for i in 0 as isize..a.len {
+            for i in 0..a.len {
                 if a.data[i] != b.data[i] { return false; }
             }
         }
@@ -323,7 +323,7 @@ public struct String {
         const isize shortest = a.len if a.len < b.len else b.len;
         // SAFETY: every index is below the shorter length.
         unsafe {
-            for i in 0 as isize..shortest {
+            for i in 0..shortest {
                 const byte left = a.data[i] as byte;
                 const byte right = b.data[i] as byte;
                 if left < right { return true; }
@@ -356,7 +356,7 @@ public struct String {
     // passes the bits through. Hex and octal are bit-preserving, so signedness is moot.
     private static String __format_integer(ulong bits, int base, bool uppercase, isize width,
                                            bool zero_pad, bool left_align, bool is_unsigned) {
-        if width > (0x7FFFFFFF - 64) as isize { throw OutOfMemoryError(); }
+        if width > (0x7FFFFFFF - 64) { throw OutOfMemoryError(); }
         char[48] format_buffer = {};
         // SAFETY: the format buffer fits every emitted character; snprintf only writes bounds.
         unsafe {
@@ -370,9 +370,9 @@ public struct String {
                 int digit_count = 0;
                 isize remaining = width;
                 while remaining > 0 {
-                    digits[digit_count] = (48 + (remaining % 10 as isize) as int) as char;
+                    digits[digit_count] = (48 + (remaining % 10) as int) as char;
                     digit_count += 1;
-                    remaining /= 10 as isize;
+                    remaining /= 10;
                 }
                 while digit_count > 0 {
                     digit_count -= 1;
@@ -406,7 +406,7 @@ public struct String {
             } else {
                 written = snprintf(&buffer[0], size as usize, &format_buffer[0], bits as long);
             }
-            isize actual = written as isize;
+            isize actual = written;
             if actual < 0 { actual = 0; }
             if actual >= size { actual = size - 1; }
             String result = {};
@@ -425,7 +425,7 @@ public struct String {
             throw InvalidOperationError();
         }
         if precision < -1 { throw InvalidOperationError(); }
-        if width > (0x7FFFFFFF - 64) as isize or precision > 0x7FFFFFFF - 64 {
+        if width > (0x7FFFFFFF - 64) or precision > 0x7FFFFFFF - 64 {
             throw OutOfMemoryError();
         }
         char[48] format_buffer = {};
@@ -440,9 +440,9 @@ public struct String {
                 int digit_count = 0;
                 isize remaining = width;
                 while remaining > 0 {
-                    digits[digit_count] = (48 + (remaining % 10 as isize) as int) as char;
+                    digits[digit_count] = (48 + (remaining % 10) as int) as char;
                     digit_count += 1;
-                    remaining /= 10 as isize;
+                    remaining /= 10;
                 }
                 while digit_count > 0 {
                     digit_count -= 1;
@@ -479,7 +479,7 @@ public struct String {
             if size < 64 { size = 64; }
             char[] buffer = new char[size];
             int written = snprintf(&buffer[0], size as usize, &format_buffer[0], value);
-            isize actual = written as isize;
+            isize actual = written;
             if actual < 0 { actual = 0; }
             if actual >= size { actual = size - 1; }
             String result = {};
@@ -497,7 +497,7 @@ public struct String {
         // SAFETY: the fresh buffer is exactly `width` bytes; every byte is written below.
         unsafe {
             char[] buffer = new char[width];
-            for i in 0 as isize..width { buffer[i] = fill; }
+            for i in 0..width { buffer[i] = fill; }
             isize left_over = width - value.len;
             isize offset = 0;
             if align == 1 {
@@ -505,7 +505,7 @@ public struct String {
             } else if align == 2 {
                 offset = left_over / 2;
             }
-            for i in 0 as isize..value.len { buffer[offset + i] = value.data[i]; }
+            for i in 0..value.len { buffer[offset + i] = value.data[i]; }
             result.owner = buffer;
             result.data = &buffer[0];
             result.len = width;
@@ -539,7 +539,7 @@ public bool ends_with(String s, String suffix) {
 
 public isize index_of(String s, String needle) {
     if needle.length() == 0 { return 0; }
-    if needle.length() > s.length() { return -1 as isize; }
+    if needle.length() > s.length() { return -1; }
     const isize last = s.length() - needle.length();
     isize start = 0;
     while start <= last {
@@ -555,7 +555,7 @@ public isize index_of(String s, String needle) {
         if matched { return start; }
         start = start + 1;
     }
-    return -1 as isize;
+    return -1;
 }
 
 public bool contains(String s, String needle) {
@@ -604,12 +604,12 @@ public struct StringBuilder {
                 capacity = needed;
                 break;
             }
-            capacity *= 2 as isize;
+            capacity *= 2;
         }
         // SAFETY: the fresh buffer is owned by the builder; the used prefix is copied.
         unsafe {
             char[] grown = new char[capacity];
-            for i in 0 as isize..used { grown[i] = buffer[i]; }
+            for i in 0..used { grown[i] = buffer[i]; }
             buffer = grown;
         }
     }
@@ -618,7 +618,7 @@ public struct StringBuilder {
         reserve(text.length());
         // SAFETY: `reserve` guarantees room for `text.length()` bytes after `used`.
         unsafe {
-            for i in 0 as isize..text.length() {
+            for i in 0..text.length() {
                 buffer[used + i] = text[i] as char;
             }
         }
@@ -629,7 +629,7 @@ public struct StringBuilder {
         reserve(1);
         // SAFETY: `reserve` guarantees room for one more byte.
         unsafe { buffer[used] = value; }
-        used += 1 as isize;
+        used += 1;
     }
 
     public String to_string() const {
@@ -637,7 +637,7 @@ public struct StringBuilder {
         // SAFETY: the fresh buffer is exactly `used` bytes and the prefix is copied.
         unsafe {
             char[] copy = new char[used];
-            for i in 0 as isize..used { copy[i] = buffer[i]; }
+            for i in 0..used { copy[i] = buffer[i]; }
             return String.__from_owned(copy, used);
         }
     }

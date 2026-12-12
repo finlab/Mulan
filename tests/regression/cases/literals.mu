@@ -11,7 +11,7 @@ int main() {
         }
         int n = 0;
         String hi = "hi";
-        for i in (0 as isize)..hi.length() {
+        for i in 0..hi.length() {
             n += hi.char_at(i);
         }
         if n == 209 {

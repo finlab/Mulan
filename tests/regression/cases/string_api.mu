@@ -14,7 +14,7 @@ int main() {
     String sub = lower.substr(0, 5);
     if sub != "hello" { return 3; }
     if sub.length() != 5 { return 4; }
-    if lower.substr(-5 as isize, 100 as isize) != lower { return 5; }
+    if lower.substr(-5, 100) != lower { return 5; }
 
     String[] parts = lower.split(" ");
     if parts.length() != 2 { return 6; }
@@ -67,7 +67,7 @@ int main() {
     rejected = false;
     try {
         String too_wide = String.__format_int(
-            1, 10, false, 0x7FFFFFFF as isize, false, false);
+            1, 10, false, 0x7FFFFFFF, false, false);
     } catch (OutOfMemoryError e) { rejected = true; }
     if not rejected { return 24; }
 

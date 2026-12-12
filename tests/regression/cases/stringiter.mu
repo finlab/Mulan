@@ -11,7 +11,7 @@ P mk(int a, int b) {
 void show(String s) {
     // SAFETY: the test driver only writes to stdout through C stdio.
     unsafe {
-        for i in 0 as isize..s.length() {
+        for i in 0..s.length() {
             putchar(s.at(i) as int);
         }
         putchar(10);

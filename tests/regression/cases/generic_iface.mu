@@ -17,7 +17,7 @@ struct Vec : ISeq<int> {
 
 int sum_all<T: ISeq<int>>(T seq) {
     int total = 0;
-    for i in (0 as isize)..seq.length() {
+    for i in 0..seq.length() {
         total = total + seq.at(i);
     }
     return total;

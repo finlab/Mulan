@@ -15,7 +15,7 @@ struct Buf : IMutable<int> {
 }
 
 void fill<T: IMutable<int>>(T c, int v) {
-    for i in (0 as isize)..c.length() {
+    for i in 0..c.length() {
         c[i] = v;
     }
 }

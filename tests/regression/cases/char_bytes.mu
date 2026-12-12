@@ -35,7 +35,7 @@ int main() {
         if (s.at(1) as int) != 0xB8 { puts(c"second byte fail"); return 1; }
         if (s.at(2) as int) != 0xAD { puts(c"third byte fail"); return 1; }
         int n = 0;
-        for i in (0 as isize)..s.length() {
+        for i in 0..s.length() {
             n += 1;
         }
         if n != 3 { puts(c"byte iteration fail"); return 1; }

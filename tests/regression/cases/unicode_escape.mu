@@ -32,7 +32,7 @@ void print_int(int v) {
 void show(String s) {
     // SAFETY: writes the UTF-8 bytes of a live String to stdout.
     unsafe {
-        for i in (0 as isize)..s.length() {
+        for i in 0..s.length() {
             putchar(s.at(i) as int);
         }
         putchar('\n');
@@ -42,7 +42,7 @@ void show(String s) {
 void show_bytes(String s) {
     // SAFETY: writes the UTF-8 bytes of a live String to stdout.
     unsafe {
-        for i in (0 as isize)..s.length() {
+        for i in 0..s.length() {
             if i > 0 {
                 putchar(' ');
             }

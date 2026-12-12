@@ -19,12 +19,12 @@ int main() {
         rows[0].v[0] = 9;
         int t = 0;
         Row r = rows[idx()];
-        for i in (0 as isize)..r.v.length() {
+        for i in 0..r.v.length() {
             t += r.v[i];
         }
         if calls == 1 and t == 9 { puts(c"seq evaluated once ok"); }
 
-        for i in (0 as isize)..rows[0].v.length() {
+        for i in 0..rows[0].v.length() {
             int v = rows[0].v[i];
             v += 100;
         }

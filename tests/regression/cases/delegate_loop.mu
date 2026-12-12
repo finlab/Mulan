@@ -9,7 +9,7 @@ int main() {
     unsafe {
         // One environment per iteration: every lambda keeps its own value.
         Get[3] fs = {};
-        for i in (0 as isize)..(3 as isize) {
+        for i in 0..3 {
             fs[i] = [i] () => i as int;
         }
         if fs[0]() != 0 or fs[1]() != 1 or fs[2]() != 2 {
@@ -20,7 +20,7 @@ int main() {
         // The same loop with `[ref i]` shares one variable.
         Get[3] refs = {};
         int shared = 0;
-        for j in (0 as isize)..(3 as isize) {
+        for j in 0..3 {
             shared = j as int;
             refs[j] = [ref shared] () => shared;
         }

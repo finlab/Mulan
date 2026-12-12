@@ -80,7 +80,7 @@ int main() {
         {
             Buf a = Buf(1);
             Buf neg = -a;
-            Buf sub = a[3 as isize];
+            Buf sub = a[3];
             printf(c"values %d %d\n", neg.p[0], sub.p[0]);
         }
         printf(c"allocs %d frees %d\n", allocs, frees);

@@ -10,7 +10,7 @@ int sum_ptr(const int* p, isize n) {
     // SAFETY: the caller passes a live array of at least n ints.
     unsafe {
         int t = 0;
-        for i in 0 as isize..n { t += p[i]; }
+        for i in 0..n { t += p[i]; }
         return t;
     }
 }

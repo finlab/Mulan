@@ -5,7 +5,7 @@ use cstd.stdio;
 struct Vec {
     int[3] data;
     int count;
-    isize length() { return count as isize; }
+    isize length() { return count; }
     ref int operator[](isize i) { return data[i]; }
 }
 

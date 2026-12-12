@@ -28,7 +28,7 @@ int main() {
         if addr_bits() != target_pointer_bits {
             return 2;
         }
-        if target_endianness == Endianness.Little and target_pointer_bits != (64 as isize) {
+        if target_endianness == Endianness.Little and target_pointer_bits != 64 {
             return 3;
         }
         putchar('o');

@@ -11,7 +11,7 @@ nocopy struct V {
 V makev(int n) {
     V v = {};
     v.n = n;
-    v.a = new int[n as isize];
+    v.a = new int[n];
     return move v;
 }
 

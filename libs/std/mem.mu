@@ -35,7 +35,7 @@ public void free_object<T>(T* pointer) {
 // Element-wise fill: every element is assigned through the language, so a managed element
 // is retained/released exactly like a hand-written `dst[i] = value`.
 public void fill<T>(T[] dst, T value) {
-    for i in 0 as isize..dst.length() {
+    for i in 0..dst.length() {
         dst[i] = value;
     }
 }
@@ -43,14 +43,14 @@ public void fill<T>(T[] dst, T value) {
 // Element-wise copy from `src` into `dst`. A destination shorter than the source raises
 // `IndexError` at the first out-of-range index (S02.2.R04.6).
 public void copy<T>(T[] dst, T[] src) {
-    for i in 0 as isize..src.length() {
+    for i in 0..src.length() {
         dst[i] = src[i];
     }
 }
 
 // Element-wise copy between static arrays of the same shape (C arrays are not assignable).
 public void copy_static<T, N: isize>(ref T[N] dst, const ref T[N] src) {
-    for i in 0 as isize..N {
+    for i in 0..N {
         dst[i] = src[i];
     }
 }

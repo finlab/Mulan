@@ -9,7 +9,7 @@ int main() {
         String t = "hello world";
         if t.length() != 11 { return 2; }
         if index_of(t, "world") != 6 { return 3; }
-        if index_of(t, "xyz") != (-1 as isize) { return 4; }
+        if index_of(t, "xyz") != -1 { return 4; }
         if not starts_with(t, "hello") { return 5; }
         if not ends_with(t, "world") { return 6; }
         if starts_with(t, "world") { return 7; }

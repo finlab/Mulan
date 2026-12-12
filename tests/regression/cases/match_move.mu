@@ -10,7 +10,7 @@ variant Option {
 isize payload(Option o) {
     return match move o {
         Option.Some(x): x.length();
-        Option.None: 0 as isize;
+        Option.None: 0;
     };
 }
 

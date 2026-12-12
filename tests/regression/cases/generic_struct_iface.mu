@@ -35,7 +35,7 @@ struct Row<T> : IIndex<T> {
 
 int total<T: IIndex<int>>(T c) {
     int s = 0;
-    for i in (0 as isize)..c.length() { s += c[i]; }
+    for i in 0..c.length() { s += c[i]; }
     return s;
 }
 

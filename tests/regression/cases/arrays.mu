@@ -19,7 +19,7 @@ int sum_n(const int* p, isize n) {
     // SAFETY: the caller passes a live array of at least n ints.
     unsafe {
         int s = 0;
-        for i in 0 as isize..n { s += p[i]; }
+        for i in 0..n { s += p[i]; }
         return s;
     }
 }
@@ -53,7 +53,7 @@ int main() {
         print_int(a[0]); putchar(10);
 
         // A value binding is a copy: writing it does not affect the array.
-        for i in 0 as isize..(sizeof(a) / sizeof(a[0])) {
+        for i in 0..(sizeof(a) / sizeof(a[0])) {
             int v = a[i];
             v = 0;
         }
@@ -61,16 +61,16 @@ int main() {
 
         // Fill element by element, then read.
         int[5] c = {};
-        for i in 0 as isize..5 as isize {
+        for i in 0..5 {
             c[i] = (i * i) as int;
         }
         int total = 0;
-        for i in 0 as isize..5 as isize {
+        for i in 0..5 {
             total += c[i];
             c[i] += 10;
         }
         print_int(total); putchar(10);
-        for i in 0 as isize..5 as isize {
+        for i in 0..5 {
             print_int(c[i]); putchar(32);
         }
         putchar(10);
@@ -78,7 +78,7 @@ int main() {
         auto n = sizeof(a) / sizeof(a[0]);
         if n == 5 { puts(c"len ok"); }
         int s2 = 0;
-        for i in 0 as isize..(sizeof(a) / sizeof(a[0])) {
+        for i in 0..(sizeof(a) / sizeof(a[0])) {
             s2 += a[i];
         }
         print_int(s2); putchar(10);

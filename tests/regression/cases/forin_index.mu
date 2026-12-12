@@ -23,7 +23,7 @@ Vec make() {
     v.data[0] = 1;
     v.data[1] = 2;
     v.data[2] = 3;
-    v.n = 3 as isize;
+    v.n = 3;
     return v;
 }
 
@@ -34,7 +34,7 @@ int main() {
         v.data[0] = 10;
         v.data[1] = 11;
         v.data[2] = 12;
-        v.n = 3 as isize;
+        v.n = 3;
 
         int sum = 0;
         for x in v { sum += x; }
@@ -49,7 +49,7 @@ int main() {
         l.data[1] = 2;
         l.data[2] = 3;
         l.data[3] = 4;
-        l.n = 4 as isize;
+        l.n = 4;
 
         int s2 = 0;
         for x in l { s2 += x; }
@@ -62,11 +62,11 @@ int main() {
         // i for builtins: real index for arrays, offset from lo for ranges
         int[3] a = {5, 6, 7};
         int bi = 0;
-        for i in (0 as isize)..a.length() { bi += (i as int) * a[i]; }
+        for i in 0..a.length() { bi += (i as int) * a[i]; }
         if bi != 20 { puts(c"array index failed"); return 1; }
 
         // writing through an index into a static array
-        for i in (0 as isize)..a.length() { a[i] += i as int; }
+        for i in 0..a.length() { a[i] += i as int; }
         if a[0] != 5 or a[1] != 7 or a[2] != 9 { puts(c"array ref index failed"); return 1; }
 
         int ri = 0;

@@ -24,7 +24,7 @@ struct Box2 { int[] b; }
 int addlen(byte[] b, int x) { return (b.length() as int) + x; }
 
 S mk(int n) {
-    S s = {new byte[n as isize]};
+    S s = {new byte[n]};
     return s;
 }
 
