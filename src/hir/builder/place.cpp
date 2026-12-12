@@ -76,6 +76,79 @@ TypeId HirBuilder::place_type(const hir::HirPlace& place) {
   return type;
 }
 
+bool HirBuilder::place_is_const(const hir::HirPlace& place) {
+  if (!place.local.valid() || place.local.value() >= current_->locals.size()) {
+    return false;
+  }
+  const hir::HirLocal& local = current_->locals[place.local.value()];
+  TypeId type = local.type;
+  bool is_const = local.is_const || types_.is_const(type);
+  // A `ref`/`const ref` local stores the referent behind an internal pointer. Its first
+  // dereference is the binding, not a pointer field: `local.is_const` already describes the
+  // referent, so the pointer-deref rule must not overwrite it.
+  bool first_binding_deref = local.is_ref;
+  for (const hir::HirProjection& projection : place.projections) {
+    switch (projection.kind) {
+      case hir::HirProjection::Kind::Index: {
+        if (types_.kind(type) != TypeKind::Array && !types_.is_dynamic_array(type)) {
+          return is_const;
+        }
+        type = types_.info(type).element;
+        is_const = is_const || types_.is_const(type);
+        break;
+      }
+      case hir::HirProjection::Kind::Deref: {
+        if (types_.is_class(type)) break;  // class handle deref keeps the handle constness
+        if (!types_.is_pointer(type)) return is_const;
+        type = types_.info(type).element;
+        if (first_binding_deref) {
+          first_binding_deref = false;
+          break;
+        }
+        // A const pointer value does not make its pointee const; only `const T*` does.
+        is_const = types_.is_const(type);
+        break;
+      }
+      case hir::HirProjection::Kind::PtrIndex: {
+        if (!types_.is_pointer(type)) return is_const;
+        type = types_.info(type).element;
+        is_const = types_.is_const(type);
+        break;
+      }
+      case hir::HirProjection::Kind::VariantTag: {
+        type = types_.int_type();
+        is_const = false;
+        break;
+      }
+      case hir::HirProjection::Kind::VariantPayload: {
+        if (types_.kind(type) != TypeKind::Variant) return is_const;
+        const TypeInfo& info = types_.info(type);
+        if (projection.field >= info.alternatives.size() ||
+            projection.payload_index >=
+                info.alternatives[projection.field].payload.size()) {
+          return is_const;
+        }
+        type = info.alternatives[projection.field].payload[projection.payload_index];
+        is_const = is_const || types_.is_const(type);
+        break;
+      }
+      case hir::HirProjection::Kind::Field: {
+        const TypeKind kind = types_.kind(type);
+        if (kind != TypeKind::Struct && kind != TypeKind::Union &&
+            kind != TypeKind::Class) {
+          return is_const;
+        }
+        const TypeInfo& info = types_.info(type);
+        if (projection.field >= info.fields.size()) return is_const;
+        type = info.fields[projection.field].type;
+        is_const = is_const || types_.is_const(type);
+        break;
+      }
+    }
+  }
+  return is_const;
+}
+
 HirExprId HirBuilder::build_index(const ast::Expr& index, Span span) {
   HirExprId value = build_expr(index, TypeId{});
   const TypeId raw = unit_.expr(value).type;
@@ -296,6 +369,19 @@ std::optional<hir::HirPlace> HirBuilder::build_global_place(
           append_promoted_field(place, current, *promoted, node->span);
           continue;
         }
+        if (const auto promote = find_promote_member(current, interner_.view(field.field));
+            promote.has_value() && promote->is_field) {
+          if (!promoted_member_visible(*promote)) {
+            error(node->span, DiagId::SemaUnknownName,
+                  "promoted field '" + std::string(interner_.view(field.field)) +
+                      "' is not visible: the field type '" +
+                      std::string(types_.name(promote->source_type)) +
+                      "' is not visible from this unit");
+            return std::nullopt;
+          }
+          append_promote_member_place(place, current, *promote, node->span);
+          continue;
+        }
         error(node->span, DiagId::SemaUnknownName,
               "type '" + type_name(current) + "' has no field '" +
                   std::string(interner_.view(field.field)) + "'");
@@ -365,6 +451,23 @@ std::optional<hir::HirPlace> HirBuilder::resolve_place(const ast::Expr& target) 
             current_this_,
             {hir::HirProjection{hir::HirProjection::Kind::Deref, HirExprId{}, 0}}};
         append_promoted_field(place, current_method_owner_, *promoted, target.span);
+        return place;
+      }
+      if (const auto promote =
+              find_promote_member(current_method_owner_, interner_.view(identifier.name));
+          promote.has_value() && promote->is_field) {
+        if (!promoted_member_visible(*promote)) {
+          error(target.span, DiagId::SemaUnknownName,
+                "promoted field '" + std::string(interner_.view(identifier.name)) +
+                    "' is not visible: the field type '" +
+                    std::string(types_.name(promote->source_type)) +
+                    "' is not visible from this unit");
+          return std::nullopt;
+        }
+        hir::HirPlace place{
+            current_this_,
+            {hir::HirProjection{hir::HirProjection::Kind::Deref, HirExprId{}, 0}}};
+        append_promote_member_place(place, current_method_owner_, *promote, target.span);
         return place;
       }
     }
@@ -617,12 +720,26 @@ std::optional<hir::HirPlace> HirBuilder::resolve_place(const ast::Expr& target) 
         append_promoted_field(*base, struct_type, *promoted, target.span);
         return base;
       }
+      if (const auto promote = find_promote_member(struct_type, interner_.view(field.field));
+          promote.has_value() && promote->is_field) {
+        if (!promoted_member_visible(*promote)) {
+          error(target.span, DiagId::SemaUnknownName,
+                "promoted field '" + std::string(interner_.view(field.field)) +
+                    "' is not visible: the field type '" +
+                    std::string(types_.name(promote->source_type)) +
+                    "' is not visible from this unit");
+          return std::nullopt;
+        }
+        append_promote_member_place(*base, struct_type, *promote, target.span);
+        return base;
+      }
       error(target.span, DiagId::SemaUnknownName,
             "struct '" + std::string(types_.name(struct_type)) + "' has no field '" +
                 std::string(interner_.view(field.field)) + "'");
       return std::nullopt;
     }
-    if (info.fields[*index].is_private && current_method_owner_ != struct_type) {
+    if (info.fields[*index].is_private && current_method_owner_ != struct_type &&
+        !field.is_promote_source) {
       error(target.span, DiagId::SemaPrivateAccess,
             "field '" + std::string(interner_.view(field.field)) + "' of '" +
                 std::string(types_.name(struct_type)) + "' is private");

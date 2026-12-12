@@ -6972,6 +6972,44 @@ Raw object layer for value types (struct, static arrays, scalars, String; decisi
 - Tests: regression `raw_object`, `raw_class_alloc`, `raw_class_object`;
   unit 609/609, CTest 329/329.
 
+#### build 811 — 2026-12-13
+
+Restore field member promotion (`promote`; decision 104, 03 S03.2.R03).
+
+- Parser/AST: member declaration `promote [all] field [{...}];` with optional
+  `unsafe`; contextual `promote`/`all`; absolute whitelist (`name`, `this.name`,
+  `field.name`) and incremental selection (`+name`, `-name`, `=this.name`,
+  `=field.name`); duplicate/empty/mode diagnostics.
+- Sema/HIR: per-type (and per generic instantiation) promote table; base is the
+  field type's own public instance methods (`all` adds public fields); strict
+  disjointness against the wrapper's own/interface/anonymous-union-flattened/
+  visible-extension names; global provider/claim resolution with explicit
+  conflict diagnostics. No layout, `sizeof`/`alignof`/`offsetof`, identity, RC,
+  conformance, itable, C ABI or symbol changes.
+- Desugaring: `w.m(args)` → `w.f.m(args)` / `(*p).m(args)` and `w.x` → `w.f.x`;
+  pointer fields require `unsafe promote` and get the normal null check
+  (`NullReferenceError`); invalid/dangling pointers are UB-11. Class and
+  interface fields work through their handles; pointer-to-class/interface
+  targets are supported. Promotion is non-transitive; interface defaults and
+  extensions are not promoted.
+- Const: promoted receivers use the field path's const view; nested const
+  receivers are checked through a dedicated place-constness query (no change to
+  `place_type`). Ref-returning promoted methods work in assignment/compound
+  assignment.
+- Generics: promoted sets resolve per instantiation; a type-parameter field
+  uses the instantiated type's own members; scalar instantiations yield an empty
+  set; `-name` is a no-op on instantiations that lack it.
+- Tests: regression `promote_*` (16 positive, 26 negative, including overload,
+  cross-unit generic, private-field, pointer-receiver arrow, `// SAFETY:`,
+  class-wrapper, ref-field, non-promotable field, private/static/extension/
+  default-method exclusions, pointer scalar, private-section, and
+  generic-extension-conflict cases); full regression 935/935, CTest 329/329;
+  clean build zero warnings.
+- Spec: decision 104; 00 decisions 22/27/54 amendments; 01/03/06/07/08/09/10/
+  11/12/13/15/17/19, appendix grammar/glossary/interactions/ub, design_spec
+  compiler-architecture/hir-contracts; lib_spec unchanged (Box/Rc/Arc stay on
+  explicit accessors).
+
 ## Performance / size evidence
 
 - Not affected. The conversion nodes lower to the same LLVM casts the

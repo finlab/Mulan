@@ -258,7 +258,8 @@ class HirBuilder {
                                                 bool want_ref_pointer);
   [[nodiscard]] HirExprId build_field_call_expression(const ast::CallExpr& call,
                                                       const ast::Expr& expr, TypeId expected,
-                                                      bool want_ref_pointer);
+                                                      bool want_ref_pointer,
+                                                      bool promoted_receiver = false);
   [[nodiscard]] HirExprId build_identifier_call_expression(const ast::CallExpr& call,
                                                            const ast::Expr& expr,
                                                            TypeId expected,
@@ -369,6 +370,9 @@ class HirBuilder {
   TypeId lower_type(const ast::TypeExpr& type);
   TypeId lower_type_impl(const ast::TypeExpr& type);
   [[nodiscard]] TypeId place_type(const hir::HirPlace& place);
+  // Whether the projected place is a const view, following the root local and the
+  // field/index/class-deref path without changing `place_type` (11 S11.1.R01.3).
+  [[nodiscard]] bool place_is_const(const hir::HirPlace& place);
   [[nodiscard]] std::optional<hir::HirPlace> resolve_place(const ast::Expr& target);
   [[nodiscard]] std::optional<hir::HirPlace> build_global_place(
       const ast::Expr& target, Span span);
@@ -630,6 +634,61 @@ class HirBuilder {
   // privacy against the current method owner.
   void append_promoted_field(hir::HirPlace& place, TypeId container,
                              const PromotedField& promoted, Span span);
+  // A member promoted by an explicit `promote` declaration (03 S03.2.R03).
+  struct PromoteMember {
+    InternedString name;
+    InternedString field;              // the promote clause's field
+    std::uint32_t field_index = 0;     // container field index
+    bool via_pointer = false;          // `unsafe promote p`
+    bool is_field = false;
+    std::uint32_t source_field_index = 0;
+    TypeId source_type = TypeId{};     // field type (pointee for pointers)
+    Span span;
+  };
+  struct PromoteCandidate {
+    InternedString name;
+    bool is_field = false;
+    std::uint32_t field_index = 0;
+    TypeId type = TypeId{};
+  };
+  std::unordered_map<std::uint32_t, std::vector<PromoteMember>> promote_members_;
+  std::unordered_set<std::uint32_t> promotes_declared_;
+  struct PendingPromote {
+    TypeId type = TypeId{};
+    const ast::StructDecl* declaration = nullptr;
+    std::uint32_t unit = 0;
+  };
+  std::vector<PendingPromote> pending_promotes_;
+  bool promote_pass_ready_ = false;
+  // Builds/validates the promote tables for declared (non-generic) types and for generic
+  // instances created before this pass; later instances build theirs at instantiation.
+  void declare_promotes();
+  void declare_promotes_for(TypeId container, const ast::StructDecl* declaration,
+                            std::uint32_t unit);
+  [[nodiscard]] std::optional<PromoteMember> find_promote_member(
+      TypeId type, std::string_view name) const;
+  // Declaring unit/effective visibility of a source type, or nullopt for builtins. Used
+  // to cap a promoted member by the field type's effective visibility.
+  [[nodiscard]] std::optional<std::pair<std::uint32_t, ast::Visibility>>
+  type_visibility(TypeId type) const;
+  [[nodiscard]] bool promoted_member_visible(const PromoteMember& member) const;
+  // Appends the field projections that reach a promoted field (`w.field.x`).
+  void append_promote_member_place(hir::HirPlace& place, TypeId container,
+                                   const PromoteMember& member, Span span);
+  // Enumerates the promotable own members of a source type: public instance methods, plus
+  // public fields when `include_fields` is set.
+  [[nodiscard]] std::vector<PromoteCandidate> promote_candidates(
+      TypeId source_type, bool include_fields);
+  [[nodiscard]] const ast::StructDecl* struct_decl_for(TypeId type) const;
+  [[nodiscard]] bool container_has_own_or_interface_member(
+      TypeId container, std::string_view name);
+  [[nodiscard]] bool container_has_extension(TypeId container, std::string_view name);
+  // Any declaration on the container, regardless of the current unit's `use` visibility;
+  // used by the promote declaration to reject every extension name collision.
+  [[nodiscard]] bool container_has_any_extension(TypeId container,
+                                                 std::string_view name);
+  [[nodiscard]] bool container_has_member(TypeId container,
+                                          std::string_view name);
   // `packed_safe` consults hook IDs that only exist after `declare_functions()`, so packed
   // structs and unions are validated in this deferred pass instead of at body completion.
   void validate_pending_packed_fields();

@@ -90,6 +90,7 @@ ast::StructDecl* Parser::parse_struct_decl(ast::Visibility visibility,
 
   std::vector<ast::FieldDecl> fields;
   std::vector<ast::FuncDecl*> methods;
+  std::vector<ast::PromoteDecl> promotes;
   bool section_private = false;
   while (!at(TokenKind::RBrace) && !at_end()) {
     if ((at(TokenKind::KwPublic) || at(TokenKind::KwPrivate)) &&
@@ -105,6 +106,35 @@ ast::StructDecl* Parser::parse_struct_decl(ast::Visibility visibility,
         peek(1).kind != TokenKind::Colon) {
       member_private = at(TokenKind::KwPrivate);
       advance();
+    }
+    // `promote` / `unsafe promote` at member position (03 S03.2.R03). `promote` is a
+    // contextual keyword; a method named `promote` is not reachable at this position.
+    {
+      bool promote_is_unsafe = false;
+      Span promote_start = peek().span;
+      if (at(TokenKind::KwUnsafe) && peek(1).kind == TokenKind::Identifier &&
+          token_text(peek(1)) == "promote" &&
+          peek(2).kind != TokenKind::LParen && peek(2).kind != TokenKind::Less) {
+        promote_is_unsafe = true;
+        promote_start = peek().span;
+        const Token unsafe_token = peek();
+        advance();  // 'unsafe'
+        const bool has_doc = has_safety_doc_before(unsafe_token);
+        const bool has_block_safety =
+            safety_comment_before(unsafe_token) == SafetyComment::Present;
+        if (!has_doc && !has_block_safety) {
+          error(unsafe_token, DiagId::SemaPromoteSafetyDocMissing,
+                "'unsafe promote' requires a '/// # Safety' doc comment or a "
+                "'// SAFETY:' comment");
+        }
+      }
+      if (at(TokenKind::Identifier) && token_text(peek()) == "promote") {
+        if (!parse_promote_decl(promotes, member_private, promote_is_unsafe,
+                                promote_start)) {
+          skip_statement();
+        }
+        continue;
+      }
     }
     // `type T = ...` is a unit-scope declaration, not an aggregate member.
     if (at(TokenKind::Identifier) && token_text(peek()) == "type" &&
@@ -546,8 +576,9 @@ ast::StructDecl* Parser::parse_struct_decl(ast::Visibility visibility,
   match(TokenKind::Semicolon);  // tolerate an optional trailing semicolon
 
   auto* declaration = program_.make<ast::StructDecl>(
-      finish(start), visibility, name, std::move(fields), std::move(methods), layout,
-      is_class, std::move(interfaces), std::move(type_params));
+      finish(start), visibility, name, std::move(fields), std::move(methods),
+      std::move(promotes), layout, is_class, std::move(interfaces),
+      std::move(type_params));
   declaration->type_constraints = std::move(type_constraints);
   declaration->value_params = std::move(value_params);
   program_.structs.push_back(declaration);

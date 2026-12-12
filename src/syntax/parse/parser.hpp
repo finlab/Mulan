@@ -66,6 +66,7 @@ class Parser {
   [[nodiscard]] InternedString intern(const Token& token);
 
   void error(const Token& token, DiagId id, std::string message);
+  void error(Span span, DiagId id, std::string message);
   void error_expected(std::string_view what);
 
   // declarations
@@ -78,6 +79,11 @@ class Parser {
                       bool is_builtin = false);
   ast::StructDecl* parse_struct_decl(ast::Visibility visibility, ast::LayoutSpec layout,
                                      bool is_class = false);
+  // Parses one `promote` member declaration after the keyword was recognized. `start` is the
+  // first token (including `unsafe`); returns false after a diagnostic and leaves recovery to
+  // the caller.
+  bool parse_promote_decl(std::vector<ast::PromoteDecl>& promotes, bool is_private,
+                          bool is_unsafe, Span start);
   ast::EnumDecl* parse_enum_decl(ast::Visibility visibility);
   ast::UnionDecl* parse_union_decl(ast::Visibility visibility, ast::LayoutSpec layout);
   // Parses a union member list after its `{`, through the closing `}`. Shared by named union

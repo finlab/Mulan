@@ -413,6 +413,11 @@ TypeId HirBuilder::instantiate_generic_class(
   }
   declare_builtin_extension_methods(interner_.view(declaration->name), arguments,
                                     instance);
+  if (promote_pass_ready_) {
+    declare_promotes_for(instance, declaration, generic.unit);
+  } else {
+    pending_promotes_.push_back({instance, declaration, generic.unit});
+  }
   generic_in_progress_.erase(instance_key);
   type_bindings_ = saved_bindings;
   value_bindings_ = saved_values;

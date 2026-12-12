@@ -1,0 +1,1 @@
+@error E_PROMOTE_NO_EFFECT

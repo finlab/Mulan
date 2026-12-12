@@ -114,7 +114,8 @@ HirExprId HirBuilder::build_unary_expression(const ast::Expr& expr, TypeId expec
           } else if (!types_.is_error(pointer_type)) {
             error(expr.span, DiagId::SemaInvalidOperand, "'*' requires a pointer operand");
           }
-          if (unsafe_depth_ == 0 && !types_.is_error(pointer_type)) {
+          if (unsafe_depth_ == 0 && !unary.is_promoted_deref &&
+              !types_.is_error(pointer_type)) {
             error(expr.span, DiagId::SemaUnsafeRequired,
                   "dereferencing a pointer requires an 'unsafe' block");
           }
@@ -131,9 +132,7 @@ HirExprId HirBuilder::build_unary_expression(const ast::Expr& expr, TypeId expec
           check_union_field_read(*place, expr.span);
           const TypeId moved_type = place_type(*place);
           if (types_.is_error(moved_type)) return make_error(expr.span);
-          if (types_.is_const(moved_type) ||
-              (place->projections.empty() &&
-               current_->locals[place->local.value()].is_const)) {
+          if (types_.is_const(moved_type) || place_is_const(*place)) {
             error(expr.span, DiagId::SemaConstAssignment, "cannot move a const value");
             return make_error(expr.span);
           }

@@ -115,8 +115,12 @@ InternedString Parser::intern(const Token& token) {
 }
 
 void Parser::error(const Token& token, DiagId id, std::string message) {
+  error(token.span, id, std::move(message));
+}
+
+void Parser::error(Span span, DiagId id, std::string message) {
   Diagnostic diagnostic = make_diagnostic(id, std::move(message));
-  diagnostic.primary = token.span;
+  diagnostic.primary = span;
   diag_.report(std::move(diagnostic));
 }
 

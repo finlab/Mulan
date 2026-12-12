@@ -52,6 +52,12 @@ A fifth batch covers interface temporaries and exceptions (`is_rvalue_release`,
 `class_iface_return`, `iface_return_paths`, `exception_owner`, `return_lifetime`)
 and generic-instance lifecycle hooks (`generic_instance_hooks`).
 
+A promote batch covers field member promotion (`promote_*`): default public methods,
+`all` fields, absolute and incremental selections, global claims (`=this` / `=field`),
+class/interface fields, pointer fields (`unsafe promote`, null checks),
+generic per-instantiation resolution, function-valued fields, ref returns, const
+receivers, and the declaration/instantiation diagnostics.
+
 ## Adaptation rules
 
 Only cases that are still valid under the current spec and are not already
@@ -73,5 +79,6 @@ the port:
   literals.
 
 Features removed from the current spec (implicit array-to-pointer decay,
-contracts, `finally`, slices, `promote`, unit runtime initialization) are not
-ported. Cases blocked by current compiler gaps are tracked separately.
+contracts, `finally`, slices, unit runtime initialization) are not ported.
+`promote` was restored by decision 104 and is covered by the promote batch.
+Cases blocked by current compiler gaps are tracked separately.

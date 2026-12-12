@@ -87,6 +87,7 @@ hir::HirUnit HirBuilder::build() {
   synthesize_default_constructors();
   validate_manual_lifecycle();
   check_conformance();
+  declare_promotes();
   build_bodies();
   validate_pending_packed_fields();
   validate_generic_manual_lifecycle();

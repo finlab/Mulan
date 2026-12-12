@@ -288,6 +288,9 @@ struct UnaryExpr final : Expr {
       : Expr(NodeKind::Unary, span), op(op), operand(operand) {}
   UnaryOp op = UnaryOp::Positive;
   Expr* operand = nullptr;
+  // Compiler-synthesized `*p` for an `unsafe promote` pointer receiver: the declaration's
+  // author assertion replaces the source-level unsafe block (03 S03.2.R03.13).
+  bool is_promoted_deref = false;
 };
 
 struct BinaryExpr final : Expr {
@@ -349,6 +352,9 @@ struct FieldExpr final : Expr {
   Expr* base = nullptr;
   InternedString field;
   bool arrow = false;
+  // Compiler-synthesized `w.field` for a promote call: the promote declaration in the
+  // container grants access even when the container's field itself is private.
+  bool is_promote_source = false;
 };
 
 struct IndexExpr final : Expr {
@@ -687,13 +693,42 @@ struct MemberInit {
   Expr* value = nullptr;
 };
 
+// One entry of a `promote f{...}` selection (03 S03.2.R03).
+enum class PromoteItemKind : std::uint8_t {
+  Name,        // absolute: `name`
+  Add,         // incremental: `+name`
+  Remove,      // incremental: `-name`
+  ThisClaim,   // `this.name` / `=this.name`
+  FieldClaim,  // `field.name` / `=field.name`
+};
+
+struct PromoteItem {
+  Span span;
+  PromoteItemKind kind = PromoteItemKind::Name;
+  InternedString name;
+  InternedString field;     // FieldClaim only
+  bool from_equal = false;  // `=` form; only valid in incremental mode
+};
+
+// `promote [unsafe] field [all] [{...}];` inside a struct/class body.
+struct PromoteDecl {
+  Span span;
+  Span unsafe_span;
+  bool is_unsafe = false;
+  bool is_all = false;
+  bool has_selection = false;
+  bool is_incremental = false;
+  InternedString field;
+  std::vector<PromoteItem> items;
+};
+
 struct FuncDecl;  // defined below; struct methods reference it
 
 
 struct StructDecl final : Node {
   StructDecl(Span span, Visibility visibility, InternedString name,
              std::vector<FieldDecl> fields, std::vector<FuncDecl*> methods,
-             LayoutSpec layout, bool is_class = false,
+             std::vector<PromoteDecl> promotes, LayoutSpec layout, bool is_class = false,
              std::vector<TypeExpr*> interfaces = {},
              std::vector<InternedString> type_params = {})
       : Node(NodeKind::StructDecl, span),
@@ -701,6 +736,7 @@ struct StructDecl final : Node {
         name(name),
         fields(std::move(fields)),
         methods(std::move(methods)),
+        promotes(std::move(promotes)),
         layout(layout),
         is_class(is_class),
         interfaces(std::move(interfaces)),
@@ -709,6 +745,7 @@ struct StructDecl final : Node {
   InternedString name;
   std::vector<FieldDecl> fields;
   std::vector<FuncDecl*> methods;
+  std::vector<PromoteDecl> promotes;
   LayoutSpec layout;
   bool is_class = false;
   bool is_nocopy = false;

@@ -91,6 +91,7 @@ add_library(muc_core STATIC
   src/syntax/parse/parser_lookahead.cpp
   src/syntax/parse/parser_decl.cpp
   src/syntax/parse/parser_decl_aggregate.cpp
+  src/syntax/parse/parser_decl_promote.cpp
   src/syntax/parse/parser_decl_enum.cpp
   src/syntax/parse/parser_type.cpp
   src/syntax/parse/parser_stmt.cpp
@@ -107,6 +108,7 @@ add_library(muc_core STATIC
   src/hir/builder/comptime.cpp
   src/hir/builder/decl_type.cpp
   src/hir/builder/anonymous_union.cpp
+  src/hir/builder/promote.cpp
   src/hir/builder/conformance.cpp
   src/hir/builder/symbols.cpp
   src/hir/builder/extensions.cpp

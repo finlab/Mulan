@@ -476,6 +476,20 @@ std::optional<hir::HirPlace> HirBuilder::resolve_ref_assignment_place(
       append_promoted_field(*base, base_type, *promoted, span);
       return base;
     }
+    if (const auto promote =
+            find_promote_member(base_type, interner_.view(field_expr.field));
+        promote.has_value() && promote->is_field) {
+      if (!promoted_member_visible(*promote)) {
+        error(span, DiagId::SemaUnknownName,
+              "promoted field '" + std::string(interner_.view(field_expr.field)) +
+                  "' is not visible: the field type '" +
+                  std::string(types_.name(promote->source_type)) +
+                  "' is not visible from this unit");
+        return std::nullopt;
+      }
+      append_promote_member_place(*base, base_type, *promote, span);
+      return base;
+    }
     error(span, DiagId::SemaUnknownName,
           "struct '" + std::string(info.name) + "' has no field '" +
               std::string(interner_.view(field_expr.field)) + "'");
@@ -669,6 +683,18 @@ std::optional<FuncId> HirBuilder::direct_callee(const ast::CallExpr& call) {
     if (const auto method = find_method(*receiver, member.field);
         method.has_value()) {
       return *method;
+    }
+    // A ref-returning promoted method is still a direct call on the field's type; the
+    // ordinary promoted-call rewrite supplies the adjusted receiver.
+    if (const auto promote =
+            find_promote_member(*receiver, interner_.view(member.field));
+        promote.has_value() && !promote->is_field &&
+        promoted_member_visible(*promote) &&
+        !container_has_member(*receiver, interner_.view(member.field))) {
+      if (const auto method = find_method(promote->source_type, member.field);
+          method.has_value()) {
+        return *method;
+      }
     }
   }
   return std::nullopt;

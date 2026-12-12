@@ -1,0 +1,1 @@
+promote class interface ok

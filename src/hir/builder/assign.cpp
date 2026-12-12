@@ -143,7 +143,7 @@ HirStmtId HirBuilder::build_assignment(const ast::AssignStmt& assign) {
           "cannot modify fields in a const method");
   }
   const TypeId target_type = place_type(*place);
-  if (types_.is_const(target_type)) {
+  if (types_.is_const(target_type) || place_is_const(*place)) {
     error(assign.span, DiagId::SemaConstAssignment,
           "cannot assign to a const value");
     return {};

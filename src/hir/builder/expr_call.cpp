@@ -127,7 +127,7 @@ HirExprId HirBuilder::build_call_expression(const ast::CallExpr& call, const ast
   }
 }
 
-HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, const ast::Expr& expr, TypeId expected, bool want_ref_pointer) {
+HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, const ast::Expr& expr, TypeId expected, bool want_ref_pointer, bool promoted_receiver) {
   const auto finish = [&](HirExprId id) { return coerce(id, expected, expr.span); };
   const auto add = [&](TypeId type, hir::HirExprData data) {
     return unit_.add_expr(type, expr.span, std::move(data));
@@ -762,6 +762,45 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
                 "weak references only support 'upgrade()'");
           return make_error(expr.span);
         }
+        // A promoted member only participates when the receiver has no own/interface/extension
+        // member of that name (03 S03.2.R03.7/.9). Rewrite to the field path and resolve the
+        // member on the field's type; this also keeps promotion non-transitive.
+        if (const auto promoted =
+                find_promote_member(receiver_type, interner_.view(member.field));
+            promoted.has_value() &&
+            !container_has_member(receiver_type, interner_.view(member.field))) {
+          if (!promoted_member_visible(*promoted)) {
+            error(expr.span, DiagId::SemaUnknownName,
+                  "promoted member '" + std::string(interner_.view(member.field)) +
+                      "' is not visible: the field type '" +
+                      std::string(types_.name(promoted->source_type)) +
+                      "' is not visible from this unit");
+            return make_error(expr.span);
+          }
+          // Keep the receiver form: `p->m()` becomes `p->field.m()`, while `w.m()` becomes
+          // `w.field.m()`.
+          ast::FieldExpr source_field(expr.span, member.base, promoted->field, member.arrow);
+          source_field.is_promote_source = true;
+          ast::UnaryExpr promoted_deref(expr.span, UnaryOp::Deref, &source_field);
+          ast::Expr* promoted_base = &source_field;
+          const bool pointer_to_handle =
+              promoted->via_pointer &&
+              (types_.is_class(types_.unqualified(promoted->source_type)) ||
+               types_.is_interface_value(types_.unqualified(promoted->source_type)));
+          if (pointer_to_handle) {
+            promoted_deref.is_promoted_deref = true;
+            promoted_base = &promoted_deref;
+          }
+          ast::FieldExpr promoted_field(
+              expr.span, promoted_base, promoted->name,
+              promoted->via_pointer && !pointer_to_handle);
+          ast::CallExpr synthetic_call(expr.span, &promoted_field, call.args);
+          synthetic_call.arg_names = call.arg_names;
+          synthetic_call.type_args = call.type_args;
+          synthetic_call.value_args = call.value_args;
+          return build_field_call_expression(synthetic_call, expr, expected,
+                                             want_ref_pointer, true);
+        }
         if (types_.is_struct(receiver_type) || types_.is_class(receiver_type) ||
             types_.is_union(receiver_type)) {
           const auto callable_field = [&](TypeId type) {
@@ -1069,9 +1108,7 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
                 "const method cannot call a non-const method on 'this'");
         }
         if (!function.is_const_method && !function.is_move_method &&
-            (types_.is_const(place_type(*receiver)) ||
-             (receiver->local.valid() &&
-              current_->locals[receiver->local.value()].is_const))) {
+            place_is_const(*receiver)) {
           // A `const` local, `const ref` parameter, or const view is readonly
           // (11 S11.2.R01.4): non-const methods need a mutable view. `move` methods keep
           // their own const handling (copyable receivers copy through a const view).
@@ -1108,12 +1145,25 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
           args.push_back(unit_.add_expr(receiver_type, member.base->span,
                                         hir::HirPlaceRead{*receiver}));
         } else if (via_pointer) {
-          if (unsafe_depth_ == 0) {
+          if (!promoted_receiver && unsafe_depth_ == 0) {
             error(member.base->span, DiagId::SemaUnsafeRequired,
                   "calling a method through a pointer requires an 'unsafe' block");
           }
-          args.push_back(unit_.add_expr(types_.pointer_to(receiver_type), member.base->span,
-                                        hir::HirPlaceRead{*receiver}));
+          if (promoted_receiver) {
+            // The promoted call is safe by the `unsafe promote` author assertion. Address of
+            // the dereferenced place reuses the normal place null check and yields the same
+            // pointer as `this`.
+            hir::HirPlace dereferenced = *receiver;
+            dereferenced.projections.push_back(hir::HirProjection{
+                hir::HirProjection::Kind::Deref, HirExprId{}, 0});
+            args.push_back(unit_.add_expr(types_.pointer_to(receiver_type),
+                                          member.base->span,
+                                          hir::HirAddressOf{dereferenced}));
+          } else {
+            args.push_back(unit_.add_expr(types_.pointer_to(receiver_type),
+                                          member.base->span,
+                                          hir::HirPlaceRead{*receiver}));
+          }
         } else {
           require_aligned_place(*receiver, receiver_type, member.base->span,
                                 "method receiver");

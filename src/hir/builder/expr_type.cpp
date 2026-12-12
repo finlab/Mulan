@@ -85,8 +85,43 @@ std::optional<TypeId> HirBuilder::guess_expr_type(const ast::Expr& expr) {
           return base;
         }
         const auto method = find_method(*base, member.field);
-        if (!method.has_value()) return std::nullopt;
-        return unit_.function(*method).return_type;
+        if (method.has_value()) return unit_.function(*method).return_type;
+        if (const auto promote = find_promote_member(*base, interner_.view(member.field));
+            promote.has_value() && promoted_member_visible(*promote) &&
+            !container_has_member(*base, interner_.view(member.field))) {
+          if (promote->is_field) {
+            const TypeInfo& source =
+                types_.info(types_.unqualified(promote->source_type));
+            if (promote->source_field_index < source.fields.size()) {
+              const TypeId field_type = source.fields[promote->source_field_index].type;
+              if (types_.is_function_pointer(field_type) ||
+                  types_.is_delegate(field_type)) {
+                return types_.info(field_type).element;
+              }
+            }
+            return std::nullopt;
+          }
+          if (types_.is_interface_value(promote->source_type)) {
+            const TypeId interface_type = types_.is_dynamic_interface(promote->source_type)
+                                              ? types_.info(promote->source_type).element
+                                              : promote->source_type;
+            if (const std::vector<InterfaceSig>* signatures =
+                    interface_signatures(interface_type);
+                signatures != nullptr) {
+              for (const InterfaceSig& signature : *signatures) {
+                if (signature.name != member.field) continue;
+                return signature.return_type == types_.self_type() ? interface_type
+                                                                   : signature.return_type;
+              }
+            }
+            return std::nullopt;
+          }
+          if (const auto source_method = find_method(promote->source_type, member.field);
+              source_method.has_value()) {
+            return unit_.function(*source_method).return_type;
+          }
+        }
+        return std::nullopt;
       }
       if (call.callee->kind != ast::NodeKind::Identifier) return std::nullopt;
       const auto& callee = static_cast<const ast::IdentifierExpr&>(*call.callee);
@@ -177,6 +212,15 @@ std::optional<TypeId> HirBuilder::guess_expr_type(const ast::Expr& expr) {
       if (const auto promoted = find_promoted_field(*base, interner_.view(field.field));
           promoted.has_value()) {
         return promoted->type;
+      }
+      if (const auto promote = find_promote_member(*base, interner_.view(field.field));
+          promote.has_value() && promote->is_field &&
+          promoted_member_visible(*promote) &&
+          !container_has_member(*base, interner_.view(field.field))) {
+        const TypeInfo& source = types_.info(types_.unqualified(promote->source_type));
+        if (promote->source_field_index < source.fields.size()) {
+          return source.fields[promote->source_field_index].type;
+        }
       }
       return std::nullopt;
     }
