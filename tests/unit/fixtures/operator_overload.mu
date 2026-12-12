@@ -59,7 +59,7 @@ int main() {
     Vec c = a + b;
     if c != Vec(4, 6) { return 1; }
     if not (c == Vec(4, 6)) { return 2; }
-    if not (c * (2 as isize) == Vec(8, 12)) { return 3; }
+    if not (c * 2 == Vec(8, 12)) { return 3; }
     if not (a * b == Vec(3, 8)) { return 4; }
     a += b;
     if a != c { return 5; }

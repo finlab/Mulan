@@ -284,7 +284,12 @@ HirExprId HirBuilder::read_ref_result(HirExprId call, Span span) {
 
 HirExprId HirBuilder::ref_argument_for(HirExprId value,
                                        const hir::HirLocal& parameter, Span span) {
-  if (!parameter.is_ref) return materialize_copy(value, span);
+  if (!parameter.is_ref) {
+    // The operator matcher accepts by-value parameters when the operand is implicitly
+    // convertible; materialize that conversion before codegen sees the call.
+    convert_to(value, parameter.type);
+    return materialize_copy(value, span);
+  }
   const TypeId pointer_type =
       types_.is_pointer(parameter.type) ? parameter.type
                                         : types_.pointer_to(parameter.type);
@@ -365,7 +370,11 @@ HirExprId HirBuilder::ref_argument(HirExprId value, FuncId callee, Span span) {
   const hir::HirFunction& function = unit_.function(callee);
   if (function.params.size() < 2) return value;
   const hir::HirLocal& parameter = function.locals[function.params[1].value()];
-  if (!parameter.is_ref) return value;
+  if (!parameter.is_ref) {
+    // Member operator operands follow the same implicit-conversion rule as static ones.
+    convert_to(value, parameter.type);
+    return value;
+  }
   const TypeId pointer_type =
       types_.is_pointer(parameter.type) ? parameter.type
                                         : types_.pointer_to(parameter.type);
