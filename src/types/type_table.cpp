@@ -246,23 +246,46 @@ bool TypeTable::implicitly_convertible(TypeId from, TypeId to) const {
   }
   if (is_class(from) && is_weak(to)) return info(to).element == from;
 
-  // Numeric widening initializes a fresh value, including a const-qualified target.
+  // Numeric widening initializes a fresh value, including a const-qualified target (R1).
   to = unqualified(to);
-  const TypeKind target = kind(to);
-  switch (kind(from)) {
-    case TypeKind::Float: return target == TypeKind::Double;
-    case TypeKind::Byte:
-      return one_of(to, {short_type(), ushort_type(), int_type(), uint_type(), long_type(),
-                         ulong_type()});
-    case TypeKind::Char:
-      return one_of(to, {short_type(), int_type(), long_type()});
-    case TypeKind::Short: return one_of(to, {int_type(), long_type()});
-    case TypeKind::UShort:
-      return one_of(to, {int_type(), uint_type(), long_type(), ulong_type()});
-    case TypeKind::Int: return target == TypeKind::Long;
-    case TypeKind::UInt: return one_of(to, {long_type(), ulong_type()});
-    default: return false;
+  const TypeKind from_kind = kind(from);
+  const TypeKind to_kind = kind(to);
+  // Any integer widens to a floating-point type by value range, accepting precision loss.
+  if (is_integer(from) && is_float(to)) return true;
+  if (is_float(from)) {
+    // float → double is the only implicit floating-point widening; double → float and
+    // float → integer are never implicit.
+    return from_kind == TypeKind::Float && to_kind == TypeKind::Double;
   }
+  if (!is_integer(from) || !is_integer(to)) return false;
+  // Integer → integer is decided by value range: same signedness requires S ≤ T; an
+  // unsigned source needs a strictly wider signed target; signed → unsigned never.
+  const std::uint64_t from_bits = info(from).bits;
+  const std::uint64_t to_bits = info(to).bits;
+  const bool from_signed = is_signed_integer(from);
+  const bool to_signed = is_signed_integer(to);
+  if (from_signed == to_signed) return from_bits <= to_bits;
+  if (!from_signed && to_signed) return from_bits < to_bits;
+  return false;
+}
+
+TypeId TypeTable::common_numeric_type(TypeId a, TypeId b) const {
+  a = unqualified(a);
+  b = unqualified(b);
+  if (!valid(a) || !valid(b)) return {};
+  if (a == b) return a;
+  if (!is_numeric(a) || !is_numeric(b)) return {};
+  const bool a_to_b = implicitly_convertible(a, b);
+  const bool b_to_a = implicitly_convertible(b, a);
+  if (a_to_b && b_to_a) {
+    // Equal value range: prefer the pointer-width form when one side is isize/usize (R2).
+    if (kind(a) == TypeKind::ISize || kind(a) == TypeKind::USize) return a;
+    if (kind(b) == TypeKind::ISize || kind(b) == TypeKind::USize) return b;
+    return a;
+  }
+  if (b_to_a) return a;  // a represents every b value: a is the wider side.
+  if (a_to_b) return b;  // b represents every a value: b is the wider side.
+  return {};  // both directions unsafe: incompatible (int ↔ uint, long ↔ ulong)
 }
 
 bool TypeTable::explicitly_convertible(TypeId from, TypeId to) const {

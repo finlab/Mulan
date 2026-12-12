@@ -81,13 +81,74 @@ MU_TEST(types, implicit_widening_follows_s02_3_r07) {
   CHECK(!t.implicitly_convertible(t.int_type(), t.uint_type()));
   CHECK(!t.implicitly_convertible(t.char_type(), t.byte_type()));
   CHECK(!t.implicitly_convertible(t.bool_type(), t.int_type()));
-  CHECK(!t.implicitly_convertible(t.int_type(), t.float_type()));
+  CHECK(t.implicitly_convertible(t.int_type(), t.float_type()));
+  CHECK(t.implicitly_convertible(t.int_type(), t.double_type()));
   CHECK(!t.implicitly_convertible(t.double_type(), t.float_type()));
   CHECK(!t.implicitly_convertible(t.usize_type(), t.long_type()));
 
   const muc::TypeId int_ptr = t.pointer_to(t.int_type());
   CHECK(t.implicitly_convertible(t.null_type(), int_ptr));
   CHECK(!t.implicitly_convertible(int_ptr, t.null_type()));
+}
+
+MU_TEST(types, numeric_conversion_follows_value_range_r1) {
+  Types types("x86_64-pc-windows-msvc");
+  auto& t = types.table;
+  // Same-signed integer widening by storage width.
+  CHECK(t.implicitly_convertible(t.byte_type(), t.short_type()));
+  CHECK(t.implicitly_convertible(t.short_type(), t.int_type()));
+  CHECK(t.implicitly_convertible(t.int_type(), t.long_type()));
+  CHECK(t.implicitly_convertible(t.uint_type(), t.ulong_type()));
+  CHECK(t.implicitly_convertible(t.ushort_type(), t.uint_type()));
+  // Unsigned → signed requires a strictly wider target.
+  CHECK(t.implicitly_convertible(t.byte_type(), t.int_type()));
+  CHECK(t.implicitly_convertible(t.ushort_type(), t.long_type()));
+  CHECK(t.implicitly_convertible(t.uint_type(), t.long_type()));
+  CHECK(!t.implicitly_convertible(t.uint_type(), t.int_type()));
+  // Signed → unsigned is never implicit.
+  CHECK(!t.implicitly_convertible(t.int_type(), t.uint_type()));
+  CHECK(!t.implicitly_convertible(t.long_type(), t.ulong_type()));
+  CHECK(!t.implicitly_convertible(t.char_type(), t.byte_type()));
+  // Integer → floating-point is allowed (precision loss accepted).
+  CHECK(t.implicitly_convertible(t.int_type(), t.float_type()));
+  CHECK(t.implicitly_convertible(t.int_type(), t.double_type()));
+  CHECK(t.implicitly_convertible(t.long_type(), t.double_type()));
+  CHECK(t.implicitly_convertible(t.ulong_type(), t.double_type()));
+  // Float → double only; double → float and float → integer are never implicit.
+  CHECK(t.implicitly_convertible(t.float_type(), t.double_type()));
+  CHECK(!t.implicitly_convertible(t.double_type(), t.float_type()));
+  CHECK(!t.implicitly_convertible(t.float_type(), t.int_type()));
+  CHECK(!t.implicitly_convertible(t.double_type(), t.int_type()));
+  // isize/usize participate by pointer width (64 on this target).
+  CHECK(t.implicitly_convertible(t.int_type(), t.isize_type()));
+  CHECK(t.implicitly_convertible(t.isize_type(), t.long_type()));
+  CHECK(!t.implicitly_convertible(t.isize_type(), t.int_type()));
+  CHECK(t.implicitly_convertible(t.uint_type(), t.usize_type()));
+  CHECK(!t.implicitly_convertible(t.usize_type(), t.long_type()));
+  CHECK(!t.implicitly_convertible(t.long_type(), t.usize_type()));
+}
+
+MU_TEST(types, numeric_join_prefers_pointer_width_and_rejects_mixed_sign) {
+  Types types("x86_64-pc-windows-msvc");
+  auto& t = types.table;
+  // The wider side wins.
+  CHECK(t.common_numeric_type(t.int_type(), t.long_type()) == t.long_type());
+  CHECK(t.common_numeric_type(t.long_type(), t.int_type()) == t.long_type());
+  CHECK(t.common_numeric_type(t.int_type(), t.double_type()) == t.double_type());
+  CHECK(t.common_numeric_type(t.float_type(), t.double_type()) == t.double_type());
+  CHECK(t.common_numeric_type(t.int_type(), t.isize_type()) == t.isize_type());
+  // Equal value range prefers the pointer-width form.
+  CHECK(t.common_numeric_type(t.long_type(), t.isize_type()) == t.isize_type());
+  CHECK(t.common_numeric_type(t.isize_type(), t.long_type()) == t.isize_type());
+  CHECK(t.common_numeric_type(t.ulong_type(), t.usize_type()) == t.usize_type());
+  CHECK(t.common_numeric_type(t.usize_type(), t.ulong_type()) == t.usize_type());
+  // Incompatible pairs have no common type.
+  CHECK(!t.common_numeric_type(t.int_type(), t.uint_type()).valid());
+  CHECK(!t.common_numeric_type(t.uint_type(), t.int_type()).valid());
+  CHECK(!t.common_numeric_type(t.long_type(), t.ulong_type()).valid());
+  CHECK(!t.common_numeric_type(t.char_type(), t.byte_type()).valid());
+  // Same type returns itself.
+  CHECK(t.common_numeric_type(t.int_type(), t.int_type()) == t.int_type());
 }
 
 MU_TEST(types, explicit_conversions_follow_s02_3_r07) {

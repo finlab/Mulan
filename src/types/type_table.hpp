@@ -284,6 +284,11 @@ class TypeTable {
   // S02.3.R07: strict, lossless widening only; `null` converts to any pointer.
   [[nodiscard]] bool implicitly_convertible(TypeId from, TypeId to) const;
 
+  // The value-range join of two numeric types (R2): the type that can represent every
+  // value of both. Returns an invalid TypeId when neither direction is safe
+  // (e.g. `int` ↔ `uint`, `long` ↔ `ulong`).
+  [[nodiscard]] TypeId common_numeric_type(TypeId a, TypeId b) const;
+
   // Explicit `as` conversions: any numeric↔numeric (including narrowing and
   // int↔float), pointer↔pointer, pointer↔integer, and null→pointer.
   [[nodiscard]] bool explicitly_convertible(TypeId from, TypeId to) const;
