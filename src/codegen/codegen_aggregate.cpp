@@ -399,27 +399,19 @@ namespace codegen_detail {
     if (types_.is_interface_value(base)) {
       llvm::Value* object = builder.CreateExtractValue(value, {0});
       llvm::Value* itable = builder.CreateExtractValue(value, {1});
-      llvm::Value* flag = builder.CreateLoad(
-          llvm::PointerType::getUnqual(context_),
-          builder.CreateGEP(llvm::PointerType::getUnqual(context_), itable,
-                            llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_), 0)));
       llvm::Function* parent = builder.GetInsertBlock()->getParent();
-      llvm::BasicBlock* shared =
-          llvm::BasicBlock::Create(context_, "dyn.retain.shared", parent);
-      llvm::BasicBlock* normal =
-          llvm::BasicBlock::Create(context_, "dyn.retain.normal", parent);
+      llvm::BasicBlock* nonnull =
+          llvm::BasicBlock::Create(context_, "dyn.retain.nonnull", parent);
       llvm::BasicBlock* done =
           llvm::BasicBlock::Create(context_, "dyn.retain.done", parent);
+      // A null interface value owns nothing, and its itable is null as well.
       builder.CreateCondBr(
           builder.CreateICmpEQ(
-              flag, llvm::ConstantPointerNull::get(
-                        llvm::PointerType::getUnqual(context_))),
-          normal, shared);
-      builder.SetInsertPoint(shared);
-      builder.CreateCall(retain_shared_hook_, {object});
-      builder.CreateBr(done);
-      builder.SetInsertPoint(normal);
-      builder.CreateCall(retain_hook_, {object});
+              object, llvm::ConstantPointerNull::get(
+                          llvm::PointerType::getUnqual(context_))),
+          done, nonnull);
+      builder.SetInsertPoint(nonnull);
+      emit_retain_dynamic(builder, object, itable);
       builder.CreateBr(done);
       builder.SetInsertPoint(done);
       return;
@@ -429,6 +421,42 @@ namespace codegen_detail {
       return;
     }
     builder.CreateCall(retain_hook_, {value});
+  }
+
+
+  void Generator::emit_retain_handle(llvm::IRBuilder<>& builder, TypeId concrete,
+                                     llvm::Value* object) {
+    const TypeId base = types_.unqualified(concrete);
+    if (types_.is_class(base) && types_.is_shared_class(base)) {
+      builder.CreateCall(retain_shared_hook_, {object});
+      return;
+    }
+    builder.CreateCall(retain_hook_, {object});
+  }
+
+
+  void Generator::emit_retain_dynamic(llvm::IRBuilder<>& builder, llvm::Value* object,
+                                      llvm::Value* itable) {
+    llvm::PointerType* ptr_ty = llvm::PointerType::getUnqual(context_);
+    llvm::Function* parent = builder.GetInsertBlock()->getParent();
+    llvm::BasicBlock* shared =
+        llvm::BasicBlock::Create(context_, "dyn.retain.shared", parent);
+    llvm::BasicBlock* normal =
+        llvm::BasicBlock::Create(context_, "dyn.retain.normal", parent);
+    llvm::BasicBlock* done =
+        llvm::BasicBlock::Create(context_, "dyn.retain.done", parent);
+    llvm::Value* flag = builder.CreateLoad(
+        ptr_ty, builder.CreateGEP(ptr_ty, itable,
+                                  llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_), 0)));
+    builder.CreateCondBr(
+        builder.CreateICmpEQ(flag, llvm::ConstantPointerNull::get(ptr_ty)), normal, shared);
+    builder.SetInsertPoint(shared);
+    builder.CreateCall(retain_shared_hook_, {object});
+    builder.CreateBr(done);
+    builder.SetInsertPoint(normal);
+    builder.CreateCall(retain_hook_, {object});
+    builder.CreateBr(done);
+    builder.SetInsertPoint(done);
   }
 
 

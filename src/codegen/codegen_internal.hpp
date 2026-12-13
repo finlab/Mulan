@@ -90,6 +90,13 @@ class Generator {
   // bitwise: its copy hooks (S07 manual lifecycle) own the deep copy, so the compiler must
   // not invent a second one; its release side still runs the user destructor.
   void emit_retain_at(llvm::IRBuilder<>& builder, TypeId type_id, llvm::Value* addr);
+  // Retain a class object through a handle whose concrete class is known at compile time;
+  // shared classes use the atomic count.
+  void emit_retain_handle(llvm::IRBuilder<>& builder, TypeId concrete, llvm::Value* object);
+  // Retain a class object reached through a dynamic interface value; the itable flag selects
+  // the atomic shared path. `object` must be non-null, and `itable` is its table.
+  void emit_retain_dynamic(llvm::IRBuilder<>& builder, llvm::Value* object,
+                           llvm::Value* itable);
   llvm::Function* aggregate_release_fn(TypeId id);
   llvm::Function* aggregate_retain_fn(TypeId id);
   llvm::Function* build_aggregate_fn(TypeId id, bool retain,

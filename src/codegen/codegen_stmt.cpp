@@ -336,7 +336,7 @@ namespace codegen_detail {
                 *module_, array_type, true, llvm::GlobalValue::InternalLinkage,
                 llvm::ConstantArray::get(array_type, methods), ".vtable");
             // The dynamic value owns a reference to the object.
-            builder.CreateCall(retain_hook_, {data_value});
+            emit_retain_handle(builder, data.concrete, data_value);
             builder.CreateStore(data_value,
                                 builder.CreateStructGEP(type(dynamic_type), address, 0));
             builder.CreateStore(table,
@@ -354,12 +354,31 @@ namespace codegen_detail {
             llvm::Value* data_value = builder.CreateLoad(
                 llvm::PointerType::getUnqual(context_),
                 builder.CreateStructGEP(type(source_type), source_address, 0));
+            llvm::Value* source_itable = builder.CreateLoad(
+                llvm::PointerType::getUnqual(context_),
+                builder.CreateStructGEP(type(source_type), source_address, 1));
             llvm::Value* tag = builder.CreateLoad(
                 llvm::Type::getInt64Ty(context_),
                 builder.CreateStructGEP(type(source_type), source_address, 2));
             llvm::Value* table =
                 builder.CreateCall(iface_table(data.target_interface), {tag});
-            builder.CreateCall(retain_hook_, {data_value});
+            {
+              // A null dynamic value stays null; otherwise the source itable flag selects
+              // the atomic retain for shared concrete classes.
+              llvm::Value* null_data = builder.CreateICmpEQ(
+                  data_value,
+                  llvm::ConstantPointerNull::get(
+                      llvm::PointerType::getUnqual(context_)));
+              llvm::BasicBlock* nonnull = llvm::BasicBlock::Create(
+                  context_, "upcast.retain", current_llvm_function_);
+              llvm::BasicBlock* done = llvm::BasicBlock::Create(
+                  context_, "upcast.done", current_llvm_function_);
+              builder.CreateCondBr(null_data, done, nonnull);
+              builder.SetInsertPoint(nonnull);
+              emit_retain_dynamic(builder, data_value, source_itable);
+              builder.CreateBr(done);
+              builder.SetInsertPoint(done);
+            }
             llvm::Value* target_address = slot(data.destination);
             builder.CreateStore(
                 data_value,
@@ -404,6 +423,9 @@ namespace codegen_detail {
             llvm::Value* data_value = builder.CreateLoad(
                 llvm::PointerType::getUnqual(context_),
                 builder.CreateStructGEP(type(dynamic_type), address, 0));
+            llvm::Value* source_itable = builder.CreateLoad(
+                llvm::PointerType::getUnqual(context_),
+                builder.CreateStructGEP(type(dynamic_type), address, 1));
             llvm::Value* tag = builder.CreateLoad(
                 llvm::Type::getInt64Ty(context_),
                 builder.CreateStructGEP(type(dynamic_type), address, 2));
@@ -428,7 +450,23 @@ namespace codegen_detail {
                 llvm::BasicBlock::Create(context_, "cast.ok", current_llvm_function_);
             builder.CreateCondBr(match, ok, current_blocks_->at(data.fail.value()));
             builder.SetInsertPoint(ok);
-            builder.CreateCall(retain_hook_, {data_value});
+            {
+              // A matched dynamic value has a non-null data pointer; the source itable flag
+              // selects the atomic retain for shared concrete classes.
+              llvm::Value* null_data = builder.CreateICmpEQ(
+                  data_value,
+                  llvm::ConstantPointerNull::get(
+                      llvm::PointerType::getUnqual(context_)));
+              llvm::BasicBlock* nonnull = llvm::BasicBlock::Create(
+                  context_, "cast.retain", current_llvm_function_);
+              llvm::BasicBlock* done = llvm::BasicBlock::Create(
+                  context_, "cast.done", current_llvm_function_);
+              builder.CreateCondBr(null_data, done, nonnull);
+              builder.SetInsertPoint(nonnull);
+              emit_retain_dynamic(builder, data_value, source_itable);
+              builder.CreateBr(done);
+              builder.SetInsertPoint(done);
+            }
             const TypeId destination_type =
                 current_function_->locals[data.destination.value()].type;
             if (types_.is_dynamic_interface(destination_type)) {
@@ -553,6 +591,7 @@ namespace codegen_detail {
                   // descriptor from the tag and raise TypeCastError when it is not throwable.
                   llvm::Value* aggregate = operand(builder, data.value);
                   llvm::Value* payload = builder.CreateExtractValue(aggregate, {0});
+                  llvm::Value* payload_itable = builder.CreateExtractValue(aggregate, {1});
                   llvm::Value* tag = builder.CreateExtractValue(aggregate, {2});
                   llvm::Value* descriptor =
                       builder.CreateCall(tag_descriptor_function(), {tag});
@@ -565,7 +604,7 @@ namespace codegen_detail {
                       context_, "throw.typecast", current_llvm_function_);
                   builder.CreateCondBr(missing, type_cast, real);
                   builder.SetInsertPoint(real);
-                  builder.CreateCall(retain_hook_, {payload});
+                  emit_retain_dynamic(builder, payload, payload_itable);
                   builder.CreateInvoke(eh_throw_, invoke_normal_, invoke_unwind_,
                                        {descriptor, payload});
                   builder.SetInsertPoint(type_cast);
@@ -578,7 +617,7 @@ namespace codegen_detail {
                 } else if (types_.is_class(thrown_type)) {
                   llvm::Value* payload = operand(builder, data.value);
                   // The runtime takes one reference for the exception object.
-                  builder.CreateCall(retain_hook_, {payload});
+                  emit_retain_handle(builder, thrown_type, payload);
                   builder.CreateInvoke(eh_throw_, invoke_normal_, invoke_unwind_,
                                        {type_descriptor(thrown_type), payload});
                 } else {
@@ -606,6 +645,7 @@ namespace codegen_detail {
                 // never enters the exception state (S14.1.R04.1).
                 llvm::Value* aggregate = operand(builder, data.value);
                 llvm::Value* payload = builder.CreateExtractValue(aggregate, {0});
+                llvm::Value* payload_itable = builder.CreateExtractValue(aggregate, {1});
                 llvm::Value* tag = builder.CreateExtractValue(aggregate, {2});
                 llvm::Value* throwable =
                     builder.CreateCall(throwable_tag_predicate(), {tag});
@@ -617,7 +657,7 @@ namespace codegen_detail {
                     context_, "throw.done", current_llvm_function_);
                 builder.CreateCondBr(throwable, real, type_cast);
                 builder.SetInsertPoint(real);
-                builder.CreateCall(retain_hook_, {payload});
+                emit_retain_dynamic(builder, payload, payload_itable);
                 builder.CreateStore(payload, exc_value_);
                 builder.CreateStore(tag, exc_tag_);
                 builder.CreateBr(done);
@@ -635,7 +675,7 @@ namespace codegen_detail {
                 builder.SetInsertPoint(done);
               } else {
                 llvm::Value* value = operand(builder, data.value);
-                builder.CreateCall(retain_hook_, {value});
+                emit_retain_handle(builder, types_.unqualified(data.value.type), value);
                 builder.CreateStore(value, exc_value_);
                 builder.CreateStore(
                     llvm::ConstantInt::get(i64,
@@ -862,8 +902,11 @@ namespace codegen_detail {
               const TypeId capture_type = env_info.fields[i + 2].type;
               const bool weak_capture = env_info.fields[i + 2].is_weak;
               if (types_.is_class(capture_type)) {
-                builder.CreateCall(weak_capture ? weak_retain_hook_ : retain_hook_,
-                                   {capture});
+                if (weak_capture) {
+                  builder.CreateCall(weak_retain_hook_, {capture});
+                } else {
+                  emit_retain_handle(builder, capture_type, capture);
+                }
               } else if (types_.is_delegate(capture_type)) {
                 builder.CreateCall(
                     array_retain_hook_,
@@ -1018,15 +1061,14 @@ namespace codegen_detail {
                 llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_),
                                        data.bytes),
                 std::max<std::uint64_t>(8, types_.info(object_type).object_align));
-            // Normal classes store packed [strong:u32|weak:u32]; shared classes store a
-            // 32-bit strong count (the high half is the borrow count).
-            if (types_.is_shared_class(object_type)) {
-              builder.CreateStore(
-                  llvm::ConstantInt::get(llvm::Type::getInt32Ty(context_), 1), raw);
-            } else {
-              builder.CreateStore(
-                  llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_), 1), raw);
-            }
+            // Header word 0 holds [strong:u32|weak:u32] (normal) or [strong:u32|borrow:u32]
+            // (shared); word 1 holds [borrow:u32|flags:u32] or the gate slot. Both words must
+            // be initialized before the object can be published.
+            llvm::Type* i64_ty = llvm::Type::getInt64Ty(context_);
+            builder.CreateStore(llvm::ConstantInt::get(i64_ty, 1), raw);
+            builder.CreateStore(
+                llvm::ConstantInt::get(i64_ty, 0),
+                builder.CreateGEP(i64_ty, raw, llvm::ConstantInt::get(i64_ty, 1)));
             builder.CreateStore(raw, slot(data.destination));
           } else if constexpr (std::is_same_v<T, mir::FreeObjectStmt>) {
             // A constructor that threw leaves no constructed object: only the storage goes.

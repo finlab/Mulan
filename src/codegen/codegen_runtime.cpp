@@ -886,10 +886,11 @@ namespace codegen_detail {
           llvm::PointerType::getUnqual(context_),
           builder.CreateGEP(llvm::Type::getInt8Ty(context_), element_address,
                             llvm::ConstantInt::get(i64, 8)));
+      // Slot 0 is the shared flag; slot 1 is the drop function (S08.3.R04).
       llvm::Value* destroy_fn = builder.CreateLoad(
           llvm::PointerType::getUnqual(context_),
           builder.CreateGEP(llvm::PointerType::getUnqual(context_), itable,
-                            llvm::ConstantInt::get(i64, 0)));
+                            llvm::ConstantInt::get(i64, 1)));
       builder.CreateCall(
           llvm::FunctionType::get(llvm::Type::getVoidTy(context_),
                                   {llvm::PointerType::getUnqual(context_)}, false),
