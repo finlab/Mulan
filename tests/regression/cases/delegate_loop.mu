@@ -19,10 +19,10 @@ int main() {
 
         // The same loop with `[ref i]` shares one variable.
         Get[3] refs = {};
-        int shared = 0;
+        int shared_value = 0;
         for j in 0..3 {
-            shared = j as int;
-            refs[j] = [ref shared] () => shared;
+            shared_value = j as int;
+            refs[j] = [ref shared_value] () => shared_value;
         }
         if refs[0]() != 2 or refs[2]() != 2 {
             puts(c"shared ref");
@@ -32,7 +32,7 @@ int main() {
         // Null comparison.
         Get empty = null;
         if not (empty == null) { puts(c"null eq"); return 3; }
-        Get notnull = [shared] () => shared;
+        Get notnull = [shared_value] () => shared_value;
         if notnull == null { puts(c"non-null"); return 4; }
         if not (notnull != null) { puts(c"non-null ne"); return 5; }
 

@@ -63,8 +63,8 @@ int main() {
             sum += row[2];
         }
         if sum != 7 { puts(c"rows ref iter"); return 8; }
-        int[][4] shared = g;
-        shared[0][0] = 4;
+        int[][4] shared_rows = g;
+        shared_rows[0][0] = 4;
         if g[0][0] != 4 { puts(c"rows share"); return 9; }
         int[][4] empty = {};
         if empty.length() != 0 { puts(c"rows empty"); return 10; }
