@@ -561,10 +561,15 @@ bool HirBuilder::c_abi_compatible(TypeId type) const {
     case TypeKind::Enum: return true;
     // `void` returns are C-compatible; void parameters are rejected by the parameter checks.
     case TypeKind::Void: return true;
-    case TypeKind::Array: return c_abi_compatible(types_.info(type).element);
+    case TypeKind::Array:
+      if (types_.info(type).bits == 0) return false;
+      return c_abi_compatible(types_.info(type).element);
     case TypeKind::Struct: {
       // C ABI structs are POD: no managed fields, no manual lifecycle hooks
       // (S17.2.R01.1); constructors/methods do not change the layout.
+      // A zero-sized struct (empty or all-ZST fields) is not a portable C ABI value
+      // (C++ size 1 vs GNU C size 0), so reject it recursively (00 decision 107).
+      if (types_.info(type).bits == 0) return false;
       if (unit_.destructors.contains(type.value())) return false;
       if (type_has_declared_hooks(type)) return false;
       for (const StructField& field : types_.info(type).fields) {
@@ -573,6 +578,7 @@ bool HirBuilder::c_abi_compatible(TypeId type) const {
       return true;
     }
     case TypeKind::Union: {
+      if (types_.info(type).bits == 0) return false;
       for (const StructField& field : types_.info(type).fields) {
         if (!c_abi_compatible(field.type)) return false;
       }

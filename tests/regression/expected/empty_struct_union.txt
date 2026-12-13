@@ -1,0 +1,2 @@
+union zst member ok
+all-zst union ok

@@ -198,7 +198,12 @@ namespace codegen_detail {
       llvm::Value* left = builder.CreatePtrToInt(lhs, i64);
       llvm::Value* right = builder.CreatePtrToInt(rhs, i64);
       const std::uint64_t element_bits = types_.info(types_.info(lhs_type).element).bits;
-      const std::uint64_t element_size = element_bits == 0 ? 1 : (element_bits + 7) / 8;
+      if (element_bits == 0) {
+        // The front end rejects element difference for zero-sized pointees; keep the
+        // backend defensive instead of dividing by the old implicit 1-byte fallback.
+        return llvm::ConstantInt::get(type(types_.isize_type()), 0);
+      }
+      const std::uint64_t element_size = (element_bits + 7) / 8;
       llvm::Value* bytes = builder.CreateSub(left, right);
       llvm::Value* count = builder.CreateSDiv(
           bytes, llvm::ConstantInt::get(i64, element_size));

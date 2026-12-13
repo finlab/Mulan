@@ -52,6 +52,7 @@ enum class DiagId : std::uint16_t {
   SemaDuplicateName,
   SemaUnknownType,
   SemaTypeMismatch,
+  SemaZeroSizePointerDiff,
   SemaInvalidOperand,
   SemaArgumentCount,
   SemaUnsupported,

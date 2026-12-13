@@ -279,10 +279,13 @@ namespace codegen_detail {
         kind != TypeKind::Array) {
       return CAggregate::None;
     }
+    // Zero-sized aggregates are rejected at the C ABI boundary (00 decision 107);
+    // keep the codegen path consistent on every target as a defensive measure.
+    const std::uint64_t bytes = bytes_of(types_.info(type_id));
+    if (bytes == 0) return CAggregate::None;
     if (c_abi_windows()) {
       // MS x64 passes/returns only 1/2/4/8-byte aggregates in registers; any other size
-      // (3/5/6/7) uses a pointer (S17.2). Zero-size aggregates are rejected in HIR.
-      const std::uint64_t bytes = bytes_of(types_.info(type_id));
+      // (3/5/6/7) uses a pointer (S17.2).
       return (bytes == 1 || bytes == 2 || bytes == 4 || bytes == 8) ? CAggregate::Int
                                                                     : CAggregate::ByRef;
     }

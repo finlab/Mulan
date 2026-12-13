@@ -746,9 +746,9 @@ MU_TEST(parser, parses_anonymous_unions) {
   CHECK(named_nested.reports(muc::DiagId::SemaUnsupported));
 }
 
-MU_TEST(parser, rejects_empty_structs) {
+MU_TEST(parser, accepts_empty_structs) {
   Parsed empty("struct S { }\nint main() { return 0; }\n");
-  CHECK(empty.reports(muc::DiagId::SemaTypeMismatch));
+  CHECK(!empty.diag.has_errors());
 
   // An empty class is a handle value and stays allowed.
   Parsed cls("class C { }\nint main() { return 0; }\n");

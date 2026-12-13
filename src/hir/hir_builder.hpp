@@ -602,6 +602,8 @@ class HirBuilder {
   // True when some bit patterns of the type are not valid values (S03.4.R02).
   bool validate_layout(const std::vector<StructFieldSpec>& fields, ResolvedLayout layout,
                        Span span);
+  // Rejects explicit align(N) on a zero-sized aggregate for now (00 decision 107).
+  void reject_zero_size_align(TypeId type, Span span);
   // `packed_safe(T)` (S02.6.R03): scalars, enums, pointers, static arrays and POD aggregates
   // without lifecycle hooks or managed fields. Conservative: incomplete/unknown types are not
   // packed-safe.

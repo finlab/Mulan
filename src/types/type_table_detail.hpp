@@ -99,13 +99,14 @@ inline bool compute_union_layout(const TypeTable& types,
   return true;
 }
 // Builtin scalars and handles have a known width even though only aggregates set
-// is_complete, so require completion only for value-shaped aggregates.
+// is_complete, so require completion only for value-shaped aggregates. A static array is
+// ready when its element layout is known even if the total size is zero (ZST element).
 inline bool storage_layout_ready(const TypeInfo& type) {
   switch (type.kind) {
     case TypeKind::Struct:
     case TypeKind::Union:
     case TypeKind::Variant: return type.is_complete;
-    case TypeKind::Array: return type.bits != 0;
+    case TypeKind::Array: return type.layout_valid && type.is_complete;
     default: return true;
   }
 }

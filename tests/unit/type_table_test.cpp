@@ -7,6 +7,7 @@
 // concept:   type
 
 #include <string_view>
+#include <vector>
 
 #include "config/target_info.hpp"
 #include "test_framework.hpp"
@@ -476,4 +477,45 @@ MU_TEST(types, union_with_invalid_nested_array_is_rejected) {
   CHECK(!t.layout_valid(u));
   CHECK(!t.is_complete(u));
   CHECK_EQ(t.info(u).bits, 0u);
+}
+
+MU_TEST(types, empty_struct_is_a_zero_sized_layout) {
+  Types types("x86_64-unknown-linux-gnu");
+  auto& t = types.table;
+  const auto empty = t.struct_type("Empty", std::vector<muc::StructFieldSpec>{});
+  CHECK(t.is_complete(empty));
+  CHECK(t.has_layout(empty));
+  CHECK_EQ(t.info(empty).bits, 0u);
+  CHECK_EQ(t.info(empty).align, 1u);
+
+  const auto only = t.struct_type(
+      "OnlyZst", {{"a", empty}, {"b", empty}});
+  CHECK(t.is_complete(only));
+  CHECK(t.has_layout(only));
+  CHECK_EQ(t.info(only).bits, 0u);
+  CHECK_EQ(t.info(only).align, 1u);
+  CHECK_EQ(t.info(only).fields.size(), 2u);
+  CHECK_EQ(t.info(only).fields[0].offset, 0u);
+  CHECK_EQ(t.info(only).fields[1].offset, 0u);
+
+  const auto holder =
+      t.struct_type("Holder", {{"b", t.byte_type()}, {"e", empty}, {"x", t.int_type()}});
+  CHECK(t.is_complete(holder));
+  CHECK(t.has_layout(holder));
+  CHECK_EQ(t.info(holder).bits, 64u);
+  CHECK_EQ(t.info(holder).align, 4u);
+  CHECK_EQ(t.info(holder).fields[1].offset, 1u);
+  CHECK_EQ(t.info(holder).fields[2].offset, 4u);
+}
+
+MU_TEST(types, zero_sized_static_array_is_layout_ready) {
+  Types types("x86_64-unknown-linux-gnu");
+  auto& t = types.table;
+  const auto empty = t.struct_type("Empty", std::vector<muc::StructFieldSpec>{});
+  const auto array = t.array_of(empty, 4);
+  CHECK(t.is_complete(array));
+  CHECK(t.has_layout(array));
+  CHECK_EQ(t.info(array).bits, 0u);
+  CHECK_EQ(t.info(array).align, 1u);
+  CHECK_EQ(t.info(array).length, 4u);
 }

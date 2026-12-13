@@ -56,6 +56,8 @@ constexpr DiagInfo kDiagnostics[] = {
      "duplicate declaration"},
     {DiagId::SemaUnknownType, Severity::Error, "E_SEMA_UNKNOWN_TYPE", "unknown type"},
     {DiagId::SemaTypeMismatch, Severity::Error, "E_SEMA_TYPE_MISMATCH", "type mismatch"},
+    {DiagId::SemaZeroSizePointerDiff, Severity::Error, "E_SEMA_ZST_POINTER_DIFF",
+     "pointer subtraction requires a non-zero-sized pointee"},
     {DiagId::SemaInvalidOperand, Severity::Error, "E_SEMA_INVALID_OPERAND",
      "invalid operand type"},
     {DiagId::SemaArgumentCount, Severity::Error, "E_SEMA_ARGUMENT_COUNT",

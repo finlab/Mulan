@@ -139,6 +139,16 @@ bool HirBuilder::validate_layout(const std::vector<StructFieldSpec>& fields,
   return true;
 }
 
+void HirBuilder::reject_zero_size_align(TypeId type, Span span) {
+  if (!types_.valid(type) || !types_.is_complete(type)) return;
+  const TypeInfo& info = types_.info(type);
+  if (info.bits == 0 && info.explicit_align && info.align > 1) {
+    error(span, DiagId::SemaUnsupported,
+          "'align(N)' on a zero-sized aggregate is not supported yet; use a one-byte "
+          "placeholder if alignment is required");
+  }
+}
+
 bool HirBuilder::packed_safe(TypeId type) const {
   return packed_safe_impl(type, /*allow_explicit_align=*/false);
 }
@@ -401,6 +411,7 @@ void HirBuilder::complete_union_body(const PendingUnion& entry) {
   register_promoted_fields(entry.type, fields, std::move(promoted), name, declaration->span);
   pending_packed_checks_.push_back({entry.type, declaration->span, layout.packed, true});
   types_.complete_union(entry.type, fields, layout.packed, layout.align);
+  reject_zero_size_align(entry.type, declaration->span);
   if (!fields.empty()) {
     bool any_zero_valid = false;
     for (const StructFieldSpec& field : fields) {
@@ -824,6 +835,7 @@ void HirBuilder::complete_struct_body(const PendingAggregate& entry) {
   } else {
     types_.complete_struct(entry.type, fields, layout.packed, layout.align,
                            declaration->is_nocopy, declaration->is_nomove);
+    reject_zero_size_align(entry.type, declaration->span);
   }
   if (!types_.layout_valid(entry.type)) {
     error(declaration->span, DiagId::SemaTypeMismatch,

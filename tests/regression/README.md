@@ -60,6 +60,15 @@ field path instead of promoted names, generic per-instantiation resolution,
 function-valued fields, ref returns, const receivers, and the
 declaration/instantiation diagnostics.
 
+A zero-sized-type batch covers empty structs (`empty_struct`, `empty_struct_array`,
+`empty_struct_class`, `empty_struct_union`, `empty_struct_mem`, `empty_struct_ffi_ptr`)
+and their must-fail cases (`empty_struct_align`, `empty_struct_export`,
+`empty_struct_ffi_global`, `empty_struct_ffi_nested`, `empty_struct_ffi_value`,
+`empty_struct_local`, `empty_struct_ptrdiff`): size 0 / align 1, all-ZST
+aggregates, zero-stride arrays, pointer-offset no-ops, all-ZST unions, variant
+payloads, class fields, `std.mem` canonical pointers, recursive C ABI rejection,
+and the `p - q` diagnostic.
+
 ## Adaptation rules
 
 Only cases that are still valid under the current spec and are not already
