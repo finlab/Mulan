@@ -292,6 +292,16 @@ void HirBuilder::declare_promotes_for(TypeId container, const ast::StructDecl* d
   if (declaration->promotes.empty()) return;
 
   container = types_.unqualified(container);
+  if (types_.is_shared_class(container)) {
+    // Promoted fields/methods reach the shared class storage outside `this` + `lock`: an
+    // external `c.field = x` or a promoted mutating method would bypass the gate, so the
+    // capability analysis cannot see it. Keep promote out of shared classes in 0.1.
+    for (const ast::PromoteDecl& promote : declaration->promotes) {
+      error(promote.span, DiagId::SemaUnsupported,
+            "'promote' is not supported in a shared class in 0.1");
+    }
+    return;
+  }
   const TypeInfo& container_info = types_.info(container);
   const std::string owner_name(types_.name(container));
   const bool is_generic_instance =

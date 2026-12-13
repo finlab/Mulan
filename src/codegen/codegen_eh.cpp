@@ -99,6 +99,10 @@ std::vector<TypeId> Generator::throwable_classes() const {
   for (const mir::MirUnit::Conformance& conformance : unit_.conformances) {
     const TypeId concrete = conformance.concrete;
     if (!types_.is_class(concrete)) continue;
+    // Exception objects keep the immutable class model (14 S14.1.R02); the exception runtime
+    // releases payloads through the non-atomic class hook, so a shared class must never
+    // become a runtime throwable.
+    if (types_.is_shared_class(concrete)) continue;
     if (!conforms_to(concrete, types_.error_interface_type()) &&
         !conforms_to(concrete, types_.exception_interface_type())) {
       continue;
