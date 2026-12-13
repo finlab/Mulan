@@ -707,3 +707,30 @@ MU_TEST(codegen, array_reference_counts_are_atomic_unless_single_thread) {
   if (!plain.result.ok) return;
   CHECK(plain.result.ir.find("atomic") == std::string::npos);
 }
+
+MU_TEST(codegen, empty_struct_lowers_zero_sized_values) {
+  const std::string source =
+      "struct Empty { }\n"
+      "struct Holder { byte b; Empty e; int x; }\n"
+      "class Only {\n"
+      "    Empty e;\n"
+      "}\n"
+      "int main() {\n"
+      "    Empty e = {};\n"
+      "    Empty[4] a = {};\n"
+      "    Holder h = {1, {}, 2};\n"
+      "    Only c = new Only();\n"
+      "    return (sizeof(Empty) as int) + (sizeof(Holder) as int) - 8 + h.x - 2\n"
+      "         + (sizeof(a) as int) + (sizeof(c) as int) - 8;\n"
+      "}\n";
+  Emitted emitted(source);
+  CHECK(!emitted.diag.has_errors());
+  CHECK(emitted.result.ok);
+  if (!emitted.result.ok) return;
+  CHECK(emitted.result.ir.find("define i32 @main") != std::string::npos);
+  CHECK(emitted.result.ir.find("{}") != std::string::npos);
+
+  Emitted debug(source, muc::host_target(), {}, muc::OptLevel::O0, /*debug_info=*/true);
+  CHECK(!debug.diag.has_errors());
+  CHECK(debug.result.ok);
+}

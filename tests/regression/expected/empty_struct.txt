@@ -1,0 +1,18 @@
+zst size ok
+all-zst ok
+zst fields ok
+holder layout ok
+if sizeof ok
+packed zst ok
+zst predicates ok
+holder init ok
+static array ok
+static array sizeof ok
+dynamic array ok
+zst ref iteration ok
+zst pointer ok
+zst pointer read ok
+variant payload ok
+union zst member ok
+zst interface ok
+zst class field ok

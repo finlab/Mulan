@@ -24,6 +24,11 @@ public void mu_free(void* pointer) {
 /// # Safety
 /// The returned storage is uninitialized and must be constructed before it is read.
 public unsafe T* alloc_object<T: is_value(T)>() {
+    if sizeof(T) == 0 {
+        // Zero-sized objects need no storage; return a non-null, aligned pointer that is
+        // never dereferenced for a memory access (00 decision 107).
+        return alignof(T) as T*;
+    }
     // SAFETY: raw storage of `sizeof(T)` bytes; the caller initializes the object.
     unsafe { return mu_alloc(sizeof(T) as usize) as T*; }
 }
@@ -32,6 +37,7 @@ public unsafe T* alloc_object<T: is_value(T)>() {
 /// # Safety
 /// `pointer` must come from `alloc_object<T>` and be freed exactly once.
 public unsafe void free_object<T: is_value(T)>(T* pointer) {
+    if sizeof(T) == 0 { return; }
     // SAFETY: the pointer must come from alloc_object<T> and be freed exactly once.
     unsafe { mu_free(pointer as void*); }
 }
@@ -49,6 +55,10 @@ public builtin void destroy_at<T>(T* pointer);
 public unsafe T* alloc_object_array<T: is_value(T)>(isize n) {
     if n < 0 { throw InvalidOperationError(); }
     if n == 0 { return null; }
+    if sizeof(T) == 0 {
+        // All elements share one canonical aligned address; no storage is allocated.
+        return alignof(T) as T*;
+    }
     isize element = sizeof(T) as isize;
     if element <= 0 or n > (0x7FFFFFFFFFFFFFFF as isize) / element {
         throw ArithmeticError();
@@ -66,7 +76,7 @@ public unsafe T* alloc_object_array<T: is_value(T)>(isize n) {
 /// # Safety
 /// `pointer` must come from `alloc_object_array<T>` and be freed exactly once.
 public unsafe void free_object_array<T: is_value(T)>(T* pointer, isize n) {
-    if pointer == null { return; }
+    if pointer == null or sizeof(T) == 0 { return; }
     // SAFETY: the pointer must come from alloc_object_array<T> and be freed exactly once.
     unsafe { mu_free(pointer as void*); }
 }

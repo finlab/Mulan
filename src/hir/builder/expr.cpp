@@ -240,6 +240,12 @@ HirExprId HirBuilder::build_binary_expression(const ast::BinaryExpr& binary, Typ
       error(binary.span, DiagId::SemaTypeMismatch,
             "pointer subtraction requires operands of the same type");
     }
+    const TypeInfo& pointee = types_.info(types_.info(raw_lhs).element);
+    if (pointee.is_complete && pointee.bits == 0) {
+      error(binary.span, DiagId::SemaZeroSizePointerDiff,
+            "pointer subtraction requires a non-zero-sized pointee; use an index or length");
+      return make_error(binary.span);
+    }
     return finish(add(types_.isize_type(), hir::HirBinary{binary.op, lhs, rhs}));
   }
   if ((binary.op == BinaryOp::Add || binary.op == BinaryOp::Subtract) &&

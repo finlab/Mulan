@@ -1,0 +1,3 @@
+static zst array ok
+dynamic zst array ok
+zst array iteration ok

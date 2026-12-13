@@ -586,6 +586,13 @@ if(MUC_BUILD_TESTS)
   add_test(NAME cli_build_run_struct
     COMMAND muc build "${MUC_STRUCT}" -o "${MUC_STRUCT_EXE}" --run --cc "${CMAKE_C_COMPILER}")
 
+  set(MUC_EMPTY_STRUCT "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/fixtures/empty_struct.mu")
+  set(MUC_EMPTY_STRUCT_EXE
+      "${CMAKE_CURRENT_BINARY_DIR}/tests/empty_struct${CMAKE_EXECUTABLE_SUFFIX}")
+  add_test(NAME cli_build_run_empty_struct
+    COMMAND muc build "${MUC_EMPTY_STRUCT}" -o "${MUC_EMPTY_STRUCT_EXE}" --run
+            --cc "${CMAKE_C_COMPILER}")
+
   set(MUC_ENUM "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/fixtures/enum.mu")
   set(MUC_ENUM_EXE "${CMAKE_CURRENT_BINARY_DIR}/tests/enum${CMAKE_EXECUTABLE_SUFFIX}")
   add_test(NAME cli_build_run_enum
@@ -1800,6 +1807,15 @@ if(MUC_BUILD_TESTS)
   add_test(NAME cli_build_run_stdlib_mem
     COMMAND muc -I "${CMAKE_CURRENT_SOURCE_DIR}/libs"
             build "${MUC_STDLIB_MEM}" -o "${MUC_STDLIB_MEM_EXE}" --run
+            --cc "${CMAKE_C_COMPILER}")
+
+  set(MUC_EMPTY_STRUCT_MEM
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/fixtures/empty_struct_mem.mu")
+  set(MUC_EMPTY_STRUCT_MEM_EXE
+      "${CMAKE_CURRENT_BINARY_DIR}/tests/empty_struct_mem${CMAKE_EXECUTABLE_SUFFIX}")
+  add_test(NAME cli_build_run_empty_struct_mem
+    COMMAND muc -I "${CMAKE_CURRENT_SOURCE_DIR}/libs"
+            build "${MUC_EMPTY_STRUCT_MEM}" -o "${MUC_EMPTY_STRUCT_MEM_EXE}" --run
             --cc "${CMAKE_C_COMPILER}")
 
   set(MUC_DYNAMIC_MULTIDIM

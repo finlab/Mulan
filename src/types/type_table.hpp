@@ -175,8 +175,9 @@ class TypeTable {
     return valid(id) && info(id).is_complete;
   }
   // Storage-layout readiness: builtin scalars and handles have a known width even though only
-  // aggregates set `is_complete`; arrays need a nonzero size. This is the predicate for
-  // "can this type be laid out?", not "has the aggregate body been completed?".
+  // aggregates set `is_complete`; a static array is ready when its element layout is complete,
+  // including zero-sized elements (total size 0). This is the predicate for "can this type be
+  // laid out?", not "has the aggregate body been completed?".
   [[nodiscard]] bool has_layout(TypeId id) const;
   [[nodiscard]] bool layout_valid(TypeId id) const {
     return valid(id) && info(id).layout_valid;

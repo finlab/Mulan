@@ -7037,9 +7037,42 @@ Revise promote pointer syntax and wrapper-body visibility (decision 105).
   01/13/appendix (grammar, glossary, interactions, ub), 19 conformance and the
   conformance rule map.
 
+#### build 813 — 2026-12-14
+
+Allow zero-sized structs (ZST; decision 107, supersedes decision 92).
+
+- Parser/layout: `struct Empty { }` is accepted; empty and all-ZST aggregates
+  have `sizeof = 0` / `alignof = 1`; static arrays of ZST elements are layout
+  ready with stride 0; `align(N)` on a zero-sized struct/union is rejected for
+  now (`E_SEMA_UNSUPPORTED`).
+- Pointers: `p ± n`, `++`/`--`, and `p[i]` are no-ops for zero-sized pointees;
+  `p - q` is rejected with `E_SEMA_ZST_POINTER_DIFF`; zero-size access requires
+  a non-null aligned pointer but no allocation; distinct ZST objects may share
+  addresses.
+- C ABI: zero-sized types are recursively rejected by value in `extern`/`export`
+  parameters, returns, and extern variables; `T*` remains allowed.
+- std.mem: zero-size `alloc_object`/`alloc_object_array` return a canonical
+  non-null aligned pointer without allocating; `free_object*` is a no-op;
+  `n == 0` still returns null; construct/destroy loops keep hook counts.
+- MIR fix: a zero-sized struct literal temporary is zero-initialized, so a class
+  whose only field is an empty struct passes the MIR verifier.
+- Tests: `empty_struct`, `empty_struct_array`, `empty_struct_class`,
+  `empty_struct_union`, `empty_struct_mem`, `empty_struct_ffi_ptr`; must-fail
+  `empty_struct_align`/`export`/`ffi_global`/`ffi_nested`/`ffi_value`/`local`/
+  `ptrdiff`; unit 613/613, CTest 331/331, regression 968/968; clean build zero
+  warnings.
+- Spec: decision 107; 00 decision 92 superseded; 02/03/04/07/13/17/19,
+  appendix/ub.md, conformance rule map.
+
 ## Performance / size evidence
 
-- Not affected. The conversion nodes lower to the same LLVM casts the
+- build 813: Non-ZST paths are unchanged: every new branch is gated by `sizeof(T) == 0` /
+  `bits == 0`; the MIR edit only zeroes a zero-sized struct literal temporary.
+  ZST values emit no memory traffic, and the existing layout/C ABI checks for
+  non-ZST types are untouched. Linked size and representative loads are
+  unchanged; no new L1 performance claim is made.
+
+- build 812: Not affected. The conversion nodes lower to the same LLVM casts the
   explicit `as isize` produced, and the operator fix only adds a cast where
   codegen previously left the argument at the wrong width. Linked size and
   representative loads are unchanged.
