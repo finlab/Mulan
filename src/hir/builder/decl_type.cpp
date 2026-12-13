@@ -783,6 +783,16 @@ void HirBuilder::complete_struct_body(const PendingAggregate& entry) {
                 std::string(types_.name(types_.unqualified(type))) + "'");
       type = types_.error_type();
     }
+    if (declaration->is_class && declaration->is_shared) {
+      if (!field.is_private && !field.is_const) {
+        error(field.span, DiagId::SemaUnsupported,
+              "mutable fields of a shared class must be private");
+      }
+      if (types_.is_weak(type) && types_.is_shared_class(types_.info(type).element)) {
+        error(field.span, DiagId::SemaUnsupported,
+              "shared class weak references are not supported in 0.1");
+      }
+    }
     fields.push_back({field_name, type, field.is_private, false, field.is_const});
   }
   ResolvedLayout layout;
@@ -797,7 +807,7 @@ void HirBuilder::complete_struct_body(const PendingAggregate& entry) {
     pending_packed_checks_.push_back({entry.type, declaration->span, true, false});
   }
   if (declaration->is_class) {
-    types_.complete_class(entry.type, fields);
+    types_.complete_class(entry.type, fields, declaration->is_shared);
   } else {
     types_.complete_struct(entry.type, fields, layout.packed, layout.align,
                            declaration->is_nocopy, declaration->is_nomove);

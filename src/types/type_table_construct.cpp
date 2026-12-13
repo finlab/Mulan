@@ -380,9 +380,12 @@ TypeId TypeTable::class_type(std::string key, std::string display_name,
   TypeInfo info;
   info.kind = TypeKind::Class;
   info.name = display_name;
-  // Heap object: { refcount: i64, fields..., active borrows: i64 }; the TypeId itself is the
-  // pointer handle.
-  std::uint64_t offset = 8;
+  // Heap object: { strong/weak/borrow header: 16 bytes, fields... }; the TypeId itself is
+  // the pointer handle. `class_type` creates ordinary classes only.
+  info.borrow_bits = 32;
+  info.borrow_offset = 8;
+  info.gate_offset = 0;
+  std::uint64_t offset = 16;
   std::uint32_t object_align = pointer_align_;
   bool valid_layout = true;
   for (const StructFieldSpec& spec : fields) {
@@ -408,20 +411,11 @@ TypeId TypeTable::class_type(std::string key, std::string display_name,
   std::uint64_t final_bits = 0;
   if (valid_layout &&
       (!checked_align_layout(offset, object_align, offset) ||
-       offset > std::numeric_limits<std::uint32_t>::max())) {
+       offset > std::numeric_limits<std::uint32_t>::max() ||
+       offset > std::numeric_limits<std::uint32_t>::max() / 8u)) {
     valid_layout = false;
   }
-  if (valid_layout) {
-    info.borrow_offset = static_cast<std::uint32_t>(offset);
-    if (!checked_add_layout(offset, 8, offset) ||
-        !checked_align_layout(offset, object_align, offset) ||
-        offset > std::numeric_limits<std::uint32_t>::max() ||
-        offset > std::numeric_limits<std::uint32_t>::max() / 8u) {
-      valid_layout = false;
-    } else {
-      final_bits = offset * 8;
-    }
-  }
+  if (valid_layout) final_bits = offset * 8;
   info.layout_valid = valid_layout;
   if (valid_layout) {
     info.object_bits = static_cast<std::uint32_t>(final_bits);
@@ -430,6 +424,7 @@ TypeId TypeTable::class_type(std::string key, std::string display_name,
     info.fields.clear();
     info.object_bits = 0;
     info.borrow_offset = 0;
+    info.gate_offset = 0;
   }
   info.bits = pointer_bits_;
   info.align = pointer_align_;
@@ -451,12 +446,14 @@ TypeId TypeTable::declare_aggregate_type(std::string key, std::string display_na
   info.name = std::move(display_name);
   info.is_complete = false;
   if (is_class) {
-    // Handle layout: the heap object is { refcount: i64, ..., active borrows: i64 }.
+    // Handle layout: the heap object starts with a 16-byte header; fields follow.
     info.bits = pointer_bits_;
     info.align = pointer_align_;
     info.object_bits = 16 * 8;
     info.object_align = pointer_align_;
+    info.borrow_bits = 32;
     info.borrow_offset = 8;
+    info.gate_offset = 0;
   }
   const TypeId id{static_cast<std::uint32_t>(types_.size())};
   types_.push_back(std::move(info));
@@ -489,11 +486,18 @@ void TypeTable::complete_struct(TypeId id, const std::vector<StructFieldSpec>& f
   info.is_complete = info.layout_valid;
 }
 
-void TypeTable::complete_class(TypeId id, const std::vector<StructFieldSpec>& fields) const {
+void TypeTable::complete_class(TypeId id, const std::vector<StructFieldSpec>& fields,
+                               bool is_shared) const {
   TypeInfo& info = types_[id.value()];
   info.kind = TypeKind::Class;
   info.fields.clear();
-  std::uint64_t offset = 8;
+  info.is_shared = is_shared;
+  info.borrow_bits = 32;
+  // Header: [strong:u32 | weak:u32 | borrow:u32 | flags:u32] for a normal class, or
+  // [strong:u32 | borrow:u32 | gate:u64] for a shared class. Fields start at offset 16.
+  info.borrow_offset = is_shared ? 4 : 8;
+  info.gate_offset = is_shared ? 8 : 0;
+  std::uint64_t offset = 16;
   std::uint32_t object_align = pointer_align_;
   bool valid_layout = true;
   for (const StructFieldSpec& spec : fields) {
@@ -519,20 +523,11 @@ void TypeTable::complete_class(TypeId id, const std::vector<StructFieldSpec>& fi
   std::uint64_t final_bits = 0;
   if (valid_layout &&
       (!checked_align_layout(offset, object_align, offset) ||
-       offset > std::numeric_limits<std::uint32_t>::max())) {
+       offset > std::numeric_limits<std::uint32_t>::max() ||
+       offset > std::numeric_limits<std::uint32_t>::max() / 8u)) {
     valid_layout = false;
   }
-  if (valid_layout) {
-    info.borrow_offset = static_cast<std::uint32_t>(offset);
-    if (!checked_add_layout(offset, 8, offset) ||
-        !checked_align_layout(offset, object_align, offset) ||
-        offset > std::numeric_limits<std::uint32_t>::max() ||
-        offset > std::numeric_limits<std::uint32_t>::max() / 8u) {
-      valid_layout = false;
-    } else {
-      final_bits = offset * 8;
-    }
-  }
+  if (valid_layout) final_bits = offset * 8;
   info.layout_valid = valid_layout;
   if (valid_layout) {
     info.object_bits = static_cast<std::uint32_t>(final_bits);
@@ -541,6 +536,7 @@ void TypeTable::complete_class(TypeId id, const std::vector<StructFieldSpec>& fi
     info.fields.clear();
     info.object_bits = 0;
     info.borrow_offset = 0;
+    info.gate_offset = 0;
   }
   info.bits = pointer_bits_;
   info.align = pointer_align_;

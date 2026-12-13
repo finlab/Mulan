@@ -120,6 +120,7 @@ class Parser {
   ast::Stmt* parse_for_statement();
   ast::Stmt* parse_for_in_statement();
   ast::Stmt* parse_unsafe_statement();
+  ast::Stmt* parse_lock_statement();
   ast::Stmt* parse_try_statement();
   ast::Stmt* parse_throw_statement();
   ast::Stmt* parse_para_statement();

@@ -16,6 +16,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <type_traits>
 #include <unordered_map>
 #include <utility>
@@ -110,15 +111,16 @@ namespace codegen_detail {
 
 
   llvm::Function* Generator::class_drop(TypeId id) {
-    const auto found = drop_functions_.find(id.value());
+    const TypeId base = types_.unqualified(id);
+    const auto found = drop_functions_.find(base.value());
     if (found != drop_functions_.end()) return found->second;
 
     llvm::Type* ptr = llvm::PointerType::getUnqual(context_);
     llvm::Type* void_type = llvm::Type::getVoidTy(context_);
     llvm::Function* function = llvm::Function::Create(
         llvm::FunctionType::get(void_type, {ptr}, false), llvm::Function::ExternalLinkage,
-        "muc_rt_drop_" + std::to_string(id.value()), *module_);
-    drop_functions_[id.value()] = function;
+        "muc_rt_drop_" + std::to_string(base.value()), *module_);
+    drop_functions_[base.value()] = function;
 
     llvm::BasicBlock* entry = llvm::BasicBlock::Create(context_, "entry", function);
     llvm::BasicBlock* body = llvm::BasicBlock::Create(context_, "body", function);
@@ -133,33 +135,48 @@ namespace codegen_detail {
         done, body);
 
     builder.SetInsertPoint(body);
-    const auto [strong, weak] = load_rc_counts(builder, object);
-    llvm::Value* next = builder.CreateSub(
-        strong, llvm::ConstantInt::get(llvm::Type::getInt32Ty(context_), 1));
-    builder.CreateStore(pack_rc_counts(builder, next, weak), object);
+    const bool shared = types_.is_shared_class(base);
+    llvm::Value* weak = nullptr;
+    llvm::Value* next = nullptr;
+    if (shared) {
+      llvm::Type* i32 = llvm::Type::getInt32Ty(context_);
+      llvm::Value* strong = builder.CreateLoad(i32, object);
+      next = builder.CreateSub(strong, llvm::ConstantInt::get(i32, 1));
+      builder.CreateStore(next, object);
+    } else {
+      llvm::Value* strong = nullptr;
+      std::tie(strong, weak) = load_rc_counts(builder, object);
+      next = builder.CreateSub(
+          strong, llvm::ConstantInt::get(llvm::Type::getInt32Ty(context_), 1));
+      builder.CreateStore(pack_rc_counts(builder, next, weak), object);
+    }
     builder.CreateCondBr(
         builder.CreateICmpEQ(next, llvm::ConstantInt::get(
                                        llvm::Type::getInt32Ty(context_), 0)),
         destroy, done);
 
     builder.SetInsertPoint(destroy);
-    const std::string dtor_name = std::string(types_.name(id)) + ".__dtor";
+    const std::string dtor_name = std::string(types_.name(base)) + ".__dtor";
     for (std::size_t i = 0; i < unit_.functions.size(); ++i) {
       if (std::string(interner_.view(unit_.functions[i].name)) == dtor_name) {
         builder.CreateCall(llvm_functions_[i], {object});
         break;
       }
     }
-    for (std::size_t i = 0; i < types_.info(id).fields.size(); ++i) {
-      const TypeId field_type = types_.info(id).fields[i].type;
+    for (std::size_t i = 0; i < types_.info(base).fields.size(); ++i) {
+      const TypeId field_type = types_.info(base).fields[i].type;
       llvm::Value* field_address =
-          object_address(builder, id, object, static_cast<std::uint32_t>(i));
+          object_address(builder, base, object, static_cast<std::uint32_t>(i));
       emit_release_at(builder, field_type, field_address);
     }
-    builder.CreateCondBr(
-        builder.CreateICmpEQ(weak, llvm::ConstantInt::get(
-                                       llvm::Type::getInt32Ty(context_), 0)),
-        free_block, done);
+    if (shared) {
+      builder.CreateBr(free_block);
+    } else {
+      builder.CreateCondBr(
+          builder.CreateICmpEQ(weak, llvm::ConstantInt::get(
+                                         llvm::Type::getInt32Ty(context_), 0)),
+          free_block, done);
+    }
     builder.SetInsertPoint(free_block);
     emit_free(builder, object);
     builder.CreateBr(done);
@@ -172,6 +189,7 @@ namespace codegen_detail {
 
   [[nodiscard]] bool Generator::value_has_dtor(TypeId id) const {
     if (!types_.valid(id)) return false;
+    if (types_.is_const(id)) return value_has_dtor(types_.unqualified(id));
     switch (types_.kind(id)) {
       case TypeKind::Struct: {
         if (unit_.destructors.contains(id.value())) return true;
@@ -195,8 +213,9 @@ namespace codegen_detail {
 
 
   [[nodiscard]] bool Generator::aggregate_lifecycle(TypeId id) const {
-    if (!types_.needs_lifecycle(id) && !value_has_dtor(id)) return false;
-    const TypeKind k = types_.kind(id);
+    const TypeId base = types_.unqualified(id);
+    if (!types_.needs_lifecycle(base) && !value_has_dtor(base)) return false;
+    const TypeKind k = types_.kind(base);
     return k == TypeKind::Variant || k == TypeKind::Struct || k == TypeKind::Array;
   }
 
@@ -224,31 +243,33 @@ namespace codegen_detail {
 
   llvm::Value* Generator::borrow_word_address(llvm::IRBuilder<>& builder, TypeId type_id,
                                    llvm::Value* handle) {
+    const TypeId base = types_.unqualified(type_id);
     const std::uint64_t offset =
-        types_.is_class(type_id) ? types_.info(type_id).borrow_offset : 16;
+        types_.is_class(base) ? types_.info(base).borrow_offset : 16;
     return builder.CreateGEP(llvm::Type::getInt8Ty(context_), handle,
                              llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_), offset));
   }
 
 
   void Generator::emit_release_at(llvm::IRBuilder<>& builder, TypeId type_id, llvm::Value* addr) {
-    if (aggregate_lifecycle(type_id)) {
-      builder.CreateCall(aggregate_release_fn(type_id), {addr});
+    const TypeId base = types_.unqualified(type_id);
+    if (aggregate_lifecycle(base)) {
+      builder.CreateCall(aggregate_release_fn(base), {addr});
       return;
     }
-    if (!types_.needs_lifecycle(type_id)) return;
+    if (!types_.needs_lifecycle(base)) return;
     llvm::Value* value = builder.CreateLoad(type(type_id), addr);
-    if (types_.is_weak(type_id)) {
+    if (types_.is_weak(base)) {
       builder.CreateCall(weak_release_hook_, {value});
       return;
     }
-    if (types_.is_delegate(type_id)) {
+    if (types_.is_delegate(base)) {
       builder.CreateCall(env_release_hook_,
                          {builder.CreateExtractValue(value, {1})});
       return;
     }
-    if (types_.is_dynamic_array(type_id)) {
-      const TypeId element = types_.info(type_id).element;
+    if (types_.is_dynamic_array(base)) {
+      const TypeId element = types_.unqualified(types_.info(base).element);
       llvm::Value* element_size = llvm::ConstantInt::get(
           llvm::Type::getInt64Ty(context_), (types_.info(element).bits + 7) / 8);
       const bool struct_dtor = types_.kind(element) == TypeKind::Struct &&
@@ -276,7 +297,7 @@ namespace codegen_detail {
                      llvm::Type::getInt64Ty(context_), 24)});
       return;
     }
-    if (types_.is_interface_value(type_id)) {
+    if (types_.is_interface_value(base)) {
       llvm::Function* parent = builder.GetInsertBlock()->getParent();
       llvm::BasicBlock* release_block =
           llvm::BasicBlock::Create(context_, "dyn.release", parent);
@@ -300,35 +321,36 @@ namespace codegen_detail {
       builder.SetInsertPoint(done_block);
       return;
     }
-    if (types_.is_class(type_id)) {
-      builder.CreateCall(class_drop(type_id), {value});
+    if (types_.is_class(base)) {
+      builder.CreateCall(class_drop(base), {value});
     }
   }
 
 
   void Generator::emit_retain_at(llvm::IRBuilder<>& builder, TypeId type_id, llvm::Value* addr) {
-    if (aggregate_lifecycle(type_id)) {
-      builder.CreateCall(aggregate_retain_fn(type_id), {addr});
+    const TypeId base = types_.unqualified(type_id);
+    if (aggregate_lifecycle(base)) {
+      builder.CreateCall(aggregate_retain_fn(base), {addr});
       return;
     }
-    if (!types_.needs_lifecycle(type_id)) return;
+    if (!types_.needs_lifecycle(base)) return;
     llvm::Value* value = builder.CreateLoad(type(type_id), addr);
-    if (types_.is_weak(type_id)) {
+    if (types_.is_weak(base)) {
       builder.CreateCall(weak_retain_hook_, {value});
       return;
     }
-    if (types_.is_delegate(type_id)) {
+    if (types_.is_delegate(base)) {
       builder.CreateCall(array_retain_hook_,
                          {builder.CreateExtractValue(value, {1})});
       return;
     }
     // A dynamic array's reference count lives at header offset 0 (see NewArrayStmt);
     // it is bumped through the array hook, matching the array release hooks.
-    if (types_.is_dynamic_array(type_id)) {
+    if (types_.is_dynamic_array(base)) {
       builder.CreateCall(array_retain_hook_, {value});
       return;
     }
-    if (types_.is_interface_value(type_id)) {
+    if (types_.is_interface_value(base)) {
       value = builder.CreateExtractValue(value, {0});
     }
     builder.CreateCall(retain_hook_, {value});
@@ -336,20 +358,22 @@ namespace codegen_detail {
 
 
   llvm::Function* Generator::aggregate_release_fn(TypeId id) {
-    if (const auto found = aggregate_release_fn_.find(id.value());
+    const TypeId base = types_.unqualified(id);
+    if (const auto found = aggregate_release_fn_.find(base.value());
         found != aggregate_release_fn_.end()) {
       return found->second;
     }
-    return build_aggregate_fn(id, false, aggregate_release_fn_);
+    return build_aggregate_fn(base, false, aggregate_release_fn_);
   }
 
 
   llvm::Function* Generator::aggregate_retain_fn(TypeId id) {
-    if (const auto found = aggregate_retain_fn_.find(id.value());
+    const TypeId base = types_.unqualified(id);
+    if (const auto found = aggregate_retain_fn_.find(base.value());
         found != aggregate_retain_fn_.end()) {
       return found->second;
     }
-    return build_aggregate_fn(id, true, aggregate_retain_fn_);
+    return build_aggregate_fn(base, true, aggregate_retain_fn_);
   }
 
 
@@ -481,12 +505,20 @@ namespace codegen_detail {
 
 
   llvm::Type* Generator::object_type(TypeId id) {
-    const TypeInfo& info = types_.info(id);
+    const TypeInfo& info = types_.info(types_.unqualified(id));
     std::vector<llvm::Type*> fields;
-    fields.reserve(info.fields.size() + 1);
-    fields.push_back(llvm::Type::getInt64Ty(context_));  // refcount
+    fields.reserve(info.fields.size() + 4);
+    if (info.is_shared) {
+      fields.push_back(llvm::Type::getInt32Ty(context_));  // strong
+      fields.push_back(llvm::Type::getInt32Ty(context_));  // borrow
+      fields.push_back(llvm::Type::getInt64Ty(context_));  // gate*
+    } else {
+      fields.push_back(llvm::Type::getInt32Ty(context_));  // strong
+      fields.push_back(llvm::Type::getInt32Ty(context_));  // weak
+      fields.push_back(llvm::Type::getInt32Ty(context_));  // borrow
+      fields.push_back(llvm::Type::getInt32Ty(context_));  // flags/reserved
+    }
     for (const StructField& field : info.fields) fields.push_back(type(field.type));
-    fields.push_back(llvm::Type::getInt64Ty(context_));  // active borrows
     llvm::StructType* struct_type = llvm::StructType::get(context_, fields);
     const std::uint64_t want = (info.object_bits + 7) / 8;
     const std::uint64_t have = module_->getDataLayout().getTypeAllocSize(struct_type);

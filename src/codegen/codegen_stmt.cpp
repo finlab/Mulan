@@ -181,11 +181,11 @@ namespace codegen_detail {
                 done, acquired);
             builder.SetInsertPoint(acquired);
             emit_retain_at(builder, data.value.type, address);
-            llvm::Type* i64 = llvm::Type::getInt64Ty(context_);
+            llvm::Type* i32 = llvm::Type::getInt32Ty(context_);
             llvm::Value* word =
-                builder.CreateLoad(i64, borrow_word_address(builder, data.value.type, handle));
+                builder.CreateLoad(i32, borrow_word_address(builder, data.value.type, handle));
             builder.CreateStore(
-                builder.CreateAdd(word, llvm::ConstantInt::get(i64, 1)),
+                builder.CreateAdd(word, llvm::ConstantInt::get(i32, 1)),
                 borrow_word_address(builder, data.value.type, handle));
             builder.CreateBr(done);
             builder.SetInsertPoint(done);
@@ -202,11 +202,11 @@ namespace codegen_detail {
                 builder.CreateICmpEQ(handle, llvm::ConstantPointerNull::get(ptr_ty)),
                 done, release);
             builder.SetInsertPoint(release);
-            llvm::Type* i64 = llvm::Type::getInt64Ty(context_);
+            llvm::Type* i32 = llvm::Type::getInt32Ty(context_);
             llvm::Value* word =
-                builder.CreateLoad(i64, borrow_word_address(builder, data.value.type, handle));
+                builder.CreateLoad(i32, borrow_word_address(builder, data.value.type, handle));
             builder.CreateStore(
-                builder.CreateSub(word, llvm::ConstantInt::get(i64, 1)),
+                builder.CreateSub(word, llvm::ConstantInt::get(i32, 1)),
                 borrow_word_address(builder, data.value.type, handle));
             emit_release_at(builder, data.value.type, address);
             builder.CreateBr(done);
@@ -232,11 +232,11 @@ namespace codegen_detail {
                 builder.CreateICmpEQ(handle, llvm::ConstantPointerNull::get(ptr_ty)),
                 done, test);
             builder.SetInsertPoint(test);
-            llvm::Type* i64 = llvm::Type::getInt64Ty(context_);
+            llvm::Type* i32 = llvm::Type::getInt32Ty(context_);
             llvm::Value* word =
-                builder.CreateLoad(i64, borrow_word_address(builder, data.value.type, handle));
+                builder.CreateLoad(i32, borrow_word_address(builder, data.value.type, handle));
             branch_on_failure(
-                builder, builder.CreateICmpNE(word, llvm::ConstantInt::get(i64, 0)),
+                builder, builder.CreateICmpNE(word, llvm::ConstantInt::get(i32, 0)),
                 data.fail);
             builder.CreateBr(done);
             builder.SetInsertPoint(done);
@@ -973,9 +973,15 @@ namespace codegen_detail {
                 llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_),
                                        data.bytes),
                 std::max<std::uint64_t>(8, types_.info(object_type).object_align));
-            // The object header stores the packed [strong:u32|weak:u32] reference counts.
-            builder.CreateStore(llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_), 1),
-                                raw);
+            // Normal classes store packed [strong:u32|weak:u32]; shared classes store a
+            // 32-bit strong count (the high half is the borrow count).
+            if (types_.is_shared_class(object_type)) {
+              builder.CreateStore(
+                  llvm::ConstantInt::get(llvm::Type::getInt32Ty(context_), 1), raw);
+            } else {
+              builder.CreateStore(
+                  llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_), 1), raw);
+            }
             builder.CreateStore(raw, slot(data.destination));
           } else if constexpr (std::is_same_v<T, mir::FreeObjectStmt>) {
             // A constructor that threw leaves no constructed object: only the storage goes.

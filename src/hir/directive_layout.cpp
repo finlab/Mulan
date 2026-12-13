@@ -357,7 +357,7 @@ class LayoutProbe {
     if (!build_fields(declaration.fields, fields)) return;
     if (!layout_resolved(declaration.layout)) return;
     if (declaration.is_class) {
-      types_.complete_class(found->second, fields);
+      types_.complete_class(found->second, fields, declaration.is_shared);
     } else {
       types_.complete_struct(found->second, fields, declaration.layout.packed,
                              declaration.layout.align, declaration.is_nocopy,
@@ -525,7 +525,7 @@ class LayoutProbe {
           layout_resolved(reference.struct_decl->layout)) {
         const ast::StructDecl& declaration = *reference.struct_decl;
         if (declaration.is_class) {
-          types_.complete_class(instance, fields);
+          types_.complete_class(instance, fields, declaration.is_shared);
         } else {
           types_.complete_struct(instance, fields, declaration.layout.packed,
                                  declaration.layout.align, declaration.is_nocopy,

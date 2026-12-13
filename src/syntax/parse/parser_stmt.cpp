@@ -74,6 +74,11 @@ ast::Stmt* Parser::parse_statement() {
       return nullptr;
     default: break;
   }
+  // `lock` is a contextual keyword: only `lock { ... }` at statement position.
+  if (at(TokenKind::Identifier) && token_text(peek()) == "lock" &&
+      peek(1).kind == TokenKind::LBrace) {
+    return parse_lock_statement();
+  }
   // `type T = ...` is a unit-scope declaration; it is not a statement (05/02).
   if (at(TokenKind::Identifier) && token_text(peek()) == "type" &&
       peek(1).kind == TokenKind::Identifier && peek(2).kind == TokenKind::Equal) {
@@ -478,6 +483,19 @@ ast::Stmt* Parser::parse_throw_statement() {
   ast::Expr* value = parse_expression();
   if (!expect(TokenKind::Semicolon, "';'")) return nullptr;
   return program_.make<ast::ThrowStmt>(finish(start), value, false);
+}
+
+ast::Stmt* Parser::parse_lock_statement() {
+  const Span start = peek().span;
+  advance();  // contextual 'lock'
+  if (!at(TokenKind::LBrace)) {
+    error_expected("'{' after 'lock'");
+    skip_statement();
+    return nullptr;
+  }
+  ast::BlockStmt* body = parse_block();
+  if (body == nullptr) return nullptr;
+  return program_.make<ast::LockStmt>(finish(start), body);
 }
 
 ast::Stmt* Parser::parse_unsafe_statement() {

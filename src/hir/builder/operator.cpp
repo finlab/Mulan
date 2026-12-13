@@ -43,6 +43,7 @@ std::optional<FuncId> HirBuilder::declared_hook_for(TypeId type, bool is_move,
 }
 
 bool HirBuilder::type_has_declared_hooks(TypeId type) const {
+  if (types_.is_const(type)) return type_has_declared_hooks(types_.unqualified(type));
   return dtor_ids_.contains(type.value()) || copy_ctor_ids_.contains(type.value()) ||
          move_ctor_ids_.contains(type.value()) ||
          copy_assign_ids_.contains(type.value()) ||

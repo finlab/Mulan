@@ -117,9 +117,17 @@ const TypeInfo& TypeTable::info(TypeId id) const {
   if (type.kind == TypeKind::Array && !type.is_complete) {
     const TypeInfo& element = info(type.element);
     if (element.is_complete) {
-      type.bits = element.bits * type.length;
-      type.align = element.align;
-      type.is_complete = true;
+      const bool overflowed =
+          element.bits != 0 && type.length != 0 &&
+          element.bits > std::numeric_limits<std::uint64_t>::max() / type.length;
+      if (overflowed) {
+        type.bits = 0;
+        type.layout_valid = false;
+      } else {
+        type.bits = element.bits * type.length;
+        type.align = element.align;
+        type.is_complete = true;
+      }
     }
   }
   return type;
@@ -170,6 +178,8 @@ bool TypeTable::needs_lifecycle(TypeId id) const {
 
 bool TypeTable::needs_lifecycle(TypeId id, std::vector<std::uint32_t>& visiting) const {
   if (!valid(id)) return false;
+  // `const T` is a view over the same storage; lifecycle follows the underlying type.
+  if (is_const(id)) return needs_lifecycle(unqualified(id), visiting);
   if (is_class(id) || is_interface_value(id) || is_dynamic_array(id) || is_delegate(id) ||
       is_weak(id)) {
     return true;

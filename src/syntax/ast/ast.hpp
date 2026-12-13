@@ -75,6 +75,7 @@ enum class NodeKind : std::uint8_t {
   ContinueStmt,
   AssignStmt,
   UnsafeStmt,
+  LockStmt,
   MatchStmt,
   TryStmt,
   ThrowStmt,
@@ -546,6 +547,12 @@ struct MatchStmt final : Stmt {
   std::vector<MatchArmAst> arms;
 };
 
+struct LockStmt final : Stmt {
+  LockStmt(Span span, BlockStmt* body)
+      : Stmt(NodeKind::LockStmt, span), body(body) {}
+  BlockStmt* body = nullptr;
+};
+
 struct UnsafeStmt final : Stmt {
   UnsafeStmt(Span span, BlockStmt* body, bool has_safety_comment,
              bool safety_comment_empty = false)
@@ -750,6 +757,7 @@ struct StructDecl final : Node {
   std::vector<PromoteDecl> promotes;
   LayoutSpec layout;
   bool is_class = false;
+  bool is_shared = false;
   bool is_nocopy = false;
   bool is_nomove = false;
   std::vector<TypeExpr*> interfaces;
