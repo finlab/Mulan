@@ -413,7 +413,9 @@ int build_file(const char* path, const std::string& output, const std::string& c
       return kExitFailure;
     }
   }
-  {
+  if (result.uses_gate_runtime) {
+    // The gate runtime is only needed by shared class lock/drop paths; linking it
+    // unconditionally would require a GCC-compatible C compiler for every build.
     std::string runtime_error;
     if (!ensure_sync_runtime(front_end.target, cc, runtime_objects, runtime_error)) {
       std::cerr << "muc: " << runtime_error << '\n';

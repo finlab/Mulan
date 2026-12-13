@@ -151,7 +151,7 @@ namespace codegen_detail {
       if (atomic_counts_) {
         previous = builder.CreateAtomicRMW(
             llvm::AtomicRMWInst::Sub, object, llvm::ConstantInt::get(i32, 1),
-            llvm::MaybeAlign(4), llvm::AtomicOrdering::Release);
+            llvm::MaybeAlign(4), llvm::AtomicOrdering::AcquireRelease);
       } else {
         previous = builder.CreateLoad(i32, object);
         builder.CreateStore(builder.CreateSub(previous, llvm::ConstantInt::get(i32, 1)),
@@ -201,6 +201,7 @@ namespace codegen_detail {
           llvm::Type::getInt8Ty(context_), object,
           llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_),
                                  types_.info(base).gate_offset));
+      uses_gate_runtime_ = true;
       llvm::Value* gate = builder.CreateLoad(ptr_ty, gate_slot);
       llvm::BasicBlock* gate_destroy =
           llvm::BasicBlock::Create(context_, "gate.destroy", function);
