@@ -453,23 +453,8 @@ std::optional<hir::HirPlace> HirBuilder::resolve_place(const ast::Expr& target) 
         append_promoted_field(place, current_method_owner_, *promoted, target.span);
         return place;
       }
-      if (const auto promote =
-              find_promote_member(current_method_owner_, interner_.view(identifier.name));
-          promote.has_value() && promote->is_field) {
-        if (!promoted_member_visible(*promote)) {
-          error(target.span, DiagId::SemaUnknownName,
-                "promoted field '" + std::string(interner_.view(identifier.name)) +
-                    "' is not visible: the field type '" +
-                    std::string(types_.name(promote->source_type)) +
-                    "' is not visible from this unit");
-          return std::nullopt;
-        }
-        hir::HirPlace place{
-            current_this_,
-            {hir::HirProjection{hir::HirProjection::Kind::Deref, HirExprId{}, 0}}};
-        append_promote_member_place(place, current_method_owner_, *promote, target.span);
-        return place;
-      }
+      // Promoted names are not members of the wrapper inside its own bodies (03
+      // S03.2.R03.9): write the field path (`a.v` / `p->v`) instead of a bare name.
     }
     bool visible_constant = false;
     if (const auto found = manifest_symbols_.find(identifier.name);
@@ -723,8 +708,11 @@ std::optional<hir::HirPlace> HirBuilder::resolve_place(const ast::Expr& target) 
         append_promoted_field(*base, struct_type, *promoted, target.span);
         return base;
       }
+      // `this.v` does not reach the promoted surface inside the declaring type: promoted
+      // names are not members of the wrapper (03 S03.2.R03.9). `this.a.v` still resolves
+      // because its receiver is the field `a`, not `this`.
       if (const auto promote = find_promote_member(struct_type, interner_.view(field.field));
-          promote.has_value() && promote->is_field) {
+          !is_this_expr(field.base) && promote.has_value() && promote->is_field) {
         if (!promoted_member_visible(*promote)) {
           error(target.span, DiagId::SemaUnknownName,
                 "promoted field '" + std::string(interner_.view(field.field)) +

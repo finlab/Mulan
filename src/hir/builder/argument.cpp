@@ -685,11 +685,12 @@ std::optional<FuncId> HirBuilder::direct_callee(const ast::CallExpr& call) {
       return *method;
     }
     // A ref-returning promoted method is still a direct call on the field's type; the
-    // ordinary promoted-call rewrite supplies the adjusted receiver.
+    // ordinary promoted-call rewrite supplies the adjusted receiver. Promoted names are
+    // not members of the wrapper inside its own bodies (03 S03.2.R03.9).
     if (const auto promote =
             find_promote_member(*receiver, interner_.view(member.field));
-        promote.has_value() && !promote->is_field &&
-        promoted_member_visible(*promote) &&
+        !is_this_expr(member.base) && promote.has_value() &&
+        !promote->is_field && promoted_member_visible(*promote) &&
         !container_has_member(*receiver, interner_.view(member.field))) {
       if (const auto method = find_method(promote->source_type, member.field);
           method.has_value()) {

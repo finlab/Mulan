@@ -17,14 +17,14 @@ struct WC {
     C* p;
     /// # Safety
     /// p points to a live class handle for the duration of every promoted access.
-    unsafe promote all p;
+    unsafe promote all *p;
 }
 
 struct WI {
     dynamic I* p;
     /// # Safety
     /// p points to a live interface value for the duration of every promoted access.
-    unsafe promote p;
+    unsafe promote *p;
 }
 
 int main() {

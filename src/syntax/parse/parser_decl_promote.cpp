@@ -31,13 +31,17 @@ bool Parser::parse_promote_decl(std::vector<ast::PromoteDecl>& promotes,
 
   advance();  // 'promote'
 
-  // `all` is contextual only when followed by the target field name; `promote all;`
-  // promotes a field literally named `all`.
+  // `all` is contextual only when followed by the target field name (or its `*` marker);
+  // `promote all;` promotes a field literally named `all`.
   if (at(TokenKind::Identifier) && token_text(peek()) == "all" &&
-      peek(1).kind == TokenKind::Identifier) {
+      (peek(1).kind == TokenKind::Identifier || peek(1).kind == TokenKind::Star)) {
     declaration.is_all = true;
     advance();
   }
+
+  // Pointer targets are written `*field`; the marker is required for pointer fields and
+  // rejected on non-pointer fields (03 S03.2.R03.2).
+  if (match(TokenKind::Star)) declaration.is_pointer_target = true;
 
   if (!at(TokenKind::Identifier)) {
     error(peek(), DiagId::ParseExpectedToken,

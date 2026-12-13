@@ -87,7 +87,8 @@ std::optional<TypeId> HirBuilder::guess_expr_type(const ast::Expr& expr) {
         const auto method = find_method(*base, member.field);
         if (method.has_value()) return unit_.function(*method).return_type;
         if (const auto promote = find_promote_member(*base, interner_.view(member.field));
-            promote.has_value() && promoted_member_visible(*promote) &&
+            !is_this_expr(member.base) && promote.has_value() &&
+            promoted_member_visible(*promote) &&
             !container_has_member(*base, interner_.view(member.field))) {
           if (promote->is_field) {
             const TypeInfo& source =
@@ -214,8 +215,8 @@ std::optional<TypeId> HirBuilder::guess_expr_type(const ast::Expr& expr) {
         return promoted->type;
       }
       if (const auto promote = find_promote_member(*base, interner_.view(field.field));
-          promote.has_value() && promote->is_field &&
-          promoted_member_visible(*promote) &&
+          !is_this_expr(field.base) && promote.has_value() &&
+          promote->is_field && promoted_member_visible(*promote) &&
           !container_has_member(*base, interner_.view(field.field))) {
         const TypeInfo& source = types_.info(types_.unqualified(promote->source_type));
         if (promote->source_field_index < source.fields.size()) {

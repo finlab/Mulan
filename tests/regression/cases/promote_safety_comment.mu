@@ -10,7 +10,7 @@ struct Inner {
 struct W {
     Inner* p;
     // SAFETY: p points to a live Inner for the duration of every promoted access.
-    unsafe promote p;
+    unsafe promote *p;
 }
 
 int main() {

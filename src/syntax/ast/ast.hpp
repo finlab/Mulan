@@ -710,12 +710,14 @@ struct PromoteItem {
   bool from_equal = false;  // `=` form; only valid in incremental mode
 };
 
-// `promote [unsafe] field [all] [{...}];` inside a struct/class body.
+// `[unsafe] promote [all] [*] field [{...}];` inside a struct/class body.
 struct PromoteDecl {
   Span span;
   Span unsafe_span;
   bool is_unsafe = false;
   bool is_all = false;
+  // `*field`: the target field is a pointer and the pointee's members are promoted.
+  bool is_pointer_target = false;
   bool has_selection = false;
   bool is_incremental = false;
   InternedString field;

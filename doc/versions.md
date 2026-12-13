@@ -7010,6 +7010,33 @@ Restore field member promotion (`promote`; decision 104, 03 S03.2.R03).
   compiler-architecture/hir-contracts; lib_spec unchanged (Box/Rc/Arc stay on
   explicit accessors).
 
+#### build 812 — 2026-12-14
+
+Revise promote pointer syntax and wrapper-body visibility (decision 105).
+
+- Syntax: a pointer field is promoted as `unsafe promote *p`; `*` marks the
+  pointee and is required for pointer fields, rejected on value fields.
+  `promote p` / `unsafe promote p` on a pointer, `promote *p` without
+  `unsafe`, and `*`/`unsafe` on a non-pointer are errors.
+- Visibility: promoted names are not members of the wrapper inside the
+  declaring type's own or extension bodies. `this.m()`, bare `m()`, `this.x`,
+  and bare `x` no longer resolve through the promote table; use the field path
+  (`a.m()` / `p->m()` / `a.x` / `p->x`, with `unsafe` for raw pointers).
+  External receivers keep the promoted surface; `(this)` is treated like
+  `this`.
+- Also includes the earlier fix that keeps `unsafe promote *p` pointer access
+  safe outside an `unsafe` block: HIR/MIR dereference projections carry a
+  `trusted` bit set only by promote desugaring, the MIR verifier accepts it,
+  and lowering still emits the null check.
+- Tests: `promote_pointer_safe`, `promote_pointer_handle_safe` (safe call
+  sites, struct/class/interface, null paths); `promote_pointer_no_star`,
+  `promote_pointer_no_unsafe`, `promote_star_non_pointer`,
+  `promote_this_member`, `promote_bare_member`; field-path positives inside
+  wrappers; full regression, CTest 329/329.
+- Spec: decision 105; 00 decisions 22/27/54/104, 03 S03.2.R03.1/.2/.9/.13,
+  01/13/appendix (grammar, glossary, interactions, ub), 19 conformance and the
+  conformance rule map.
+
 ## Performance / size evidence
 
 - Not affected. The conversion nodes lower to the same LLVM casts the

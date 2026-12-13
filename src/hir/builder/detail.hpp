@@ -43,6 +43,8 @@ const char* binary_symbol(BinaryOp op);
 const char* assign_symbol(ast::AssignOp op);
 std::optional<BinaryOp> assign_binary(ast::AssignOp op);
 bool place_capable_expr(const ast::Expr& expr);
+// True when `expr` is `this` through any number of parentheses.
+bool is_this_expr(const ast::Expr* expr);
 bool same_place(const hir::HirPlace& left, const hir::HirPlace& right);
 std::string operator_tag(std::string_view symbol);
 // Compares generic declaration parameter lists modulo type-parameter names: `f<T>(T)` and

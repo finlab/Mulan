@@ -65,7 +65,7 @@ struct Projection {
   MirLocalId index;              // an isize-typed local holding the index (Index only)
   std::uint32_t field = 0;       // struct field index (Field) or alternative index
   std::uint32_t payload_index = 0;  // payload position within a variant alternative
-  // Carried from `hir::HirProjection::trusted`: an `unsafe promote` author assertion makes
+  // Carried from `hir::HirProjection::trusted`: an `unsafe promote *p` author assertion makes
   // the dereference safe without a surrounding `unsafe` block. Null checks still apply.
   bool trusted = false;
 };

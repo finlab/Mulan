@@ -368,10 +368,26 @@ void HirBuilder::declare_promotes_for(TypeId container, const ast::StructDecl* d
     const TypeId source_type =
         via_pointer ? types_.unqualified(types_.info(field_type).element)
                     : types_.unqualified(field_type);
+    // The `*` marker must match the field: pointer fields are promoted as `*p` (the
+    // pointee), and `*` on a value field is an error (03 S03.2.R03.2).
+    if (via_pointer && !promote.is_pointer_target) {
+      error(promote.span, DiagId::SemaPromotePointerSafe,
+            "pointer field '" + std::string(interner_.view(promote.field)) +
+                "' must be promoted as '*" + std::string(interner_.view(promote.field)) +
+                "'; a pointer is never promoted directly");
+      continue;
+    }
     if (via_pointer && !promote.is_unsafe) {
       error(promote.span, DiagId::SemaPromotePointerSafe,
             "pointer field '" + std::string(interner_.view(promote.field)) +
-                "' requires 'unsafe promote'");
+                "' requires 'unsafe': write 'unsafe promote *" +
+                std::string(interner_.view(promote.field)) + "'");
+      continue;
+    }
+    if (!via_pointer && promote.is_pointer_target) {
+      error(promote.span, DiagId::SemaPromoteTarget,
+            "'*' requires a pointer field; '" +
+                std::string(interner_.view(promote.field)) + "' is not a pointer");
       continue;
     }
     if (!via_pointer && promote.is_unsafe) {

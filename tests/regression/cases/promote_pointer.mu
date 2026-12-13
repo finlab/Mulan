@@ -12,14 +12,19 @@ struct WP {
     Inner* p;
     /// # Safety
     /// p points to a live Inner for the duration of every promoted access.
-    unsafe promote p;
+    unsafe promote *p;
 }
 
 struct WPA {
     Inner* p;
     /// # Safety
     /// p points to a live Inner for the duration of every promoted access.
-    unsafe promote all p;
+    unsafe promote all *p;
+    // Inside the wrapper the promoted names are not members; use the field path.
+    int via_field() const {
+        // SAFETY: the declaration asserts p is live for every access.
+        unsafe { return p->get(); }
+    }
 }
 
 int main() {
@@ -36,6 +41,7 @@ int main() {
         wpa.v = 7;
         if inner.v != 7 { return 4; }
         if wpa.get() != 7 { return 5; }
+        if wpa.via_field() != 7 { return 8; }
 
         WP nullp = {};
         try {
