@@ -244,9 +244,13 @@ llvm::Value* Generator::emit_exception_object(llvm::IRBuilder<>& builder,
       builder,
       llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_), bytes),
       std::max<std::uint64_t>(8, info.object_align));
-  // The allocation starts with the packed strong/weak counts; the throw transfers the
-  // object's single reference to the runtime.
-  builder.CreateStore(llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_), 1), raw);
+  // The allocation starts with the class header: [strong:u32|weak:u32|borrow:u32|flags:u32].
+  // The throw transfers the object's single reference to the runtime; the borrow/flags word
+  // must start zeroed so borrow checks see no active borrows.
+  llvm::Type* i64 = llvm::Type::getInt64Ty(context_);
+  builder.CreateStore(llvm::ConstantInt::get(i64, 1), raw);
+  builder.CreateStore(llvm::ConstantInt::get(i64, 0),
+                      builder.CreateGEP(i64, raw, llvm::ConstantInt::get(i64, 1)));
   return raw;
 }
 
