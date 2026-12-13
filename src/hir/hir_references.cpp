@@ -169,6 +169,8 @@ class Collector {
             // No children.
           } else if constexpr (std::is_same_v<T, hir::HirUnsafeBlock>) {
             scan_stmt(data.body);
+          } else if constexpr (std::is_same_v<T, hir::HirLock>) {
+            scan_stmt(data.body);
           } else if constexpr (std::is_same_v<T, hir::HirThrow>) {
             scan_expr(data.value);
           } else if constexpr (std::is_same_v<T, hir::HirTry>) {

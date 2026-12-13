@@ -221,6 +221,11 @@ class Printer {
       print_stmt(function, unsafe_block->body, indent + 1);
       return;
     }
+    if (const auto* lock = std::get_if<hir::HirLock>(&statement.data)) {
+      line(indent, "lock");
+      print_stmt(function, lock->body, indent + 1);
+      return;
+    }
     if (std::holds_alternative<hir::HirUnreachable>(statement.data)) {
       line(indent, "unreachable");
       return;

@@ -578,6 +578,8 @@ void HirBuilder::declare_builtin_extension_methods(std::string_view base_name,
     lowered.is_const_method = method->is_const_method;
     lowered.is_move_method = method->is_move_method;
     lowered.is_class_method = types_.is_class(instance);
+    lowered.is_extension = true;
+    lowered.method_owner = instance;
     const LocalId this_local{0};
     const TypeId this_base =
         method->is_const_method ? types_.const_type(instance) : instance;

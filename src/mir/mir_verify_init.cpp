@@ -163,6 +163,10 @@ namespace mir_verify_detail {
                   if (data.destination.valid()) {
                     out[data.destination.value()] = true;
                   }
+                } else if constexpr (std::is_same_v<T, mir::LockEnterStmt>) {
+                  if (data.destination.valid()) {
+                    out[data.destination.value()] = true;
+                  }
                 } else if constexpr (std::is_same_v<T, mir::DynamicUpcastStmt>) {
                   if (data.destination.valid()) {
                     out[data.destination.value()] = true;
@@ -227,6 +231,13 @@ namespace mir_verify_detail {
                 if (data.destination.valid()) {
                   initialized[data.destination.value()] = true;
                 }
+              } else if constexpr (std::is_same_v<T, mir::LockEnterStmt>) {
+                check_operand_initialized(function, function_index, b, data.value, initialized);
+                if (data.destination.valid()) {
+                  initialized[data.destination.value()] = true;
+                }
+              } else if constexpr (std::is_same_v<T, mir::LockExitStmt>) {
+                check_operand_initialized(function, function_index, b, data.value, initialized);
               } else if constexpr (std::is_same_v<T, mir::BorrowReleaseStmt> ||
                                    std::is_same_v<T, mir::BorrowCheckStmt> ||
                                    std::is_same_v<T, mir::TagCheckStmt>) {

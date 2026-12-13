@@ -141,6 +141,8 @@ void HirBuilder::build_function_body(const BodyEntry& entry) {
   current_this_ = entry_this;
   current_method_is_const_ = entry_const;
   current_method_is_static_ = entry.is_static_method;
+  current_is_lambda_ = false;
+  lock_depth_ = 0;
   // Local ids are per function, so origins must not survive into the next body.
   origins_.clear();
   moved_places_.clear();
@@ -222,6 +224,8 @@ bool HirBuilder::always_returns(HirStmtId id) const {
           return !data.condition.valid() && !loop_has_break(data.body);
         } else if constexpr (std::is_same_v<T, hir::HirUnsafeBlock>) {
           return always_returns(data.body);
+        } else if constexpr (std::is_same_v<T, hir::HirLock>) {
+          return always_returns(data.body);
         } else if constexpr (std::is_same_v<T, hir::HirUnreachable>) {
           return true;
         } else if constexpr (std::is_same_v<T, hir::HirThrow>) {
@@ -261,6 +265,8 @@ bool HirBuilder::loop_has_break(HirStmtId id) const {
         } else if constexpr (std::is_same_v<T, hir::HirIf>) {
           return loop_has_break(data.then_branch) || loop_has_break(data.else_branch);
         } else if constexpr (std::is_same_v<T, hir::HirUnsafeBlock>) {
+          return loop_has_break(data.body);
+        } else if constexpr (std::is_same_v<T, hir::HirLock>) {
           return loop_has_break(data.body);
         } else if constexpr (std::is_same_v<T, hir::HirTry>) {
           if (loop_has_break(data.body)) return true;

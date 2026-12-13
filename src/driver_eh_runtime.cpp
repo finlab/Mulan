@@ -127,5 +127,54 @@ bool ensure_eh_runtime(const TargetInfo& target, const std::string& cc,
   return true;
 }
 
+bool ensure_sync_runtime(const TargetInfo& target, const std::string& cc,
+                         std::vector<std::filesystem::path>& objects, std::string& error) {
+  if (uses_msvc_linker(cc)) {
+    error = "the shared-class gate runtime requires a GCC-compatible C compiler";
+    return false;
+  }
+  const bool windows = target.os == Os::Windows;
+  const std::string key = std::string(runtime_src::kSyncHeader) +
+                          runtime_src::kSyncSource + target.triple + cc;
+  std::ostringstream name;
+  name << std::hex << fnv1a(key);
+  std::error_code ec;
+  const std::filesystem::path directory =
+      std::filesystem::temp_directory_path(ec) / "muc-sync-runtime" / name.str();
+  if (ec) {
+    error = "cannot locate a temporary directory for the sync runtime";
+    return false;
+  }
+  std::filesystem::create_directories(directory, ec);
+  if (ec) {
+    error = "cannot create the sync runtime cache: " + directory.string();
+    return false;
+  }
+
+  const std::filesystem::path header = directory / "muc_gate.h";
+  const std::filesystem::path source = directory / "muc_gate.c";
+  if (!write_if_changed(header, runtime_src::kSyncHeader, error)) return false;
+  if (!write_if_changed(source, runtime_src::kSyncSource, error)) return false;
+
+  const std::filesystem::path object = directory / "muc_gate.o";
+  if (!std::filesystem::is_regular_file(object, ec)) {
+    const std::string pthread = windows ? "" : " -pthread";
+    const std::string command = shell_quote(cc) + " -c -O2 -I " +
+                                shell_quote(directory.string()) + pthread + " " +
+                                shell_quote(source.string()) + " -o " +
+                                shell_quote(object.string());
+    if (run_command(command) != 0) {
+      error = "cannot build the sync runtime: " + command;
+      return false;
+    }
+    if (!std::filesystem::is_regular_file(object, ec)) {
+      error = "sync runtime compilation produced no object";
+      return false;
+    }
+  }
+  objects.push_back(object);
+  return true;
+}
+
 }  // namespace driver_detail
 }  // namespace muc

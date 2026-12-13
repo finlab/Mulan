@@ -299,6 +299,23 @@ class Verifier {
       verify_stmt(function, unsafe_block->body);
       return;
     }
+    if (const auto* lock = std::get_if<hir::HirLock>(&statement.data)) {
+      if (!lock->guard.valid() || lock->guard.value() >= function.locals.size()) {
+        fail("lock: guard local out of range");
+        return;
+      }
+      if (!types_.is_pointer(function.locals[lock->guard.value()].type)) {
+        fail("lock: guard local is not a pointer");
+        return;
+      }
+      if (!lock->object.valid() || lock->object.value() >= function.locals.size() ||
+          !types_.is_shared_class(function.locals[lock->object.value()].type)) {
+        fail("lock: receiver is not a shared class");
+        return;
+      }
+      verify_stmt(function, lock->body);
+      return;
+    }
     if (std::holds_alternative<hir::HirUnreachable>(statement.data)) return;
     if (const auto* store = std::get_if<hir::HirExternStore>(&statement.data)) {
       if (!check_type(store->type, "extern store type")) return;

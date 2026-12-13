@@ -1,0 +1,177 @@
+#include "muc_gate.h"
+
+#include <stddef.h>
+#include <stdint.h>
+#include <stdlib.h>
+
+#if defined(_WIN32)
+
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0600
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+
+typedef struct MucGate {
+  SRWLOCK lock;
+  CONDITION_VARIABLE cv;
+  uint64_t owner;
+  uint32_t depth;
+} MucGate;
+
+static void gate_init(MucGate* gate) {
+  InitializeSRWLock(&gate->lock);
+  InitializeConditionVariable(&gate->cv);
+  gate->owner = 0;
+  gate->depth = 0;
+}
+
+static void gate_destroy(MucGate* gate) {
+  /* SRWLOCK/CONDITION_VARIABLE need no explicit destruction. */
+  free(gate);
+}
+
+static void gate_lock(MucGate* gate, uint64_t owner) {
+  AcquireSRWLockExclusive(&gate->lock);
+  while (gate->owner != 0 && gate->owner != owner) {
+    SleepConditionVariableSRW(&gate->cv, &gate->lock, INFINITE, 0);
+  }
+  if (gate->owner == owner) {
+    ++gate->depth;
+  } else {
+    gate->owner = owner;
+    gate->depth = 1;
+  }
+  ReleaseSRWLockExclusive(&gate->lock);
+}
+
+static void gate_unlock(MucGate* gate, uint64_t owner) {
+  AcquireSRWLockExclusive(&gate->lock);
+  if (gate->owner == owner && gate->depth != 0) {
+    --gate->depth;
+    if (gate->depth == 0) {
+      gate->owner = 0;
+      WakeAllConditionVariable(&gate->cv);
+    }
+  }
+  ReleaseSRWLockExclusive(&gate->lock);
+}
+
+uint64_t muc_rt_task_current_id(void) {
+  return (uint64_t)GetCurrentThreadId();
+}
+
+static void* gate_load_slot(void** slot) {
+  return InterlockedCompareExchangePointer((PVOID volatile*)slot, NULL, NULL);
+}
+
+static int gate_store_if_empty(void** slot, void* gate) {
+  return InterlockedCompareExchangePointer((PVOID volatile*)slot, gate, NULL) == NULL;
+}
+
+#else
+
+#include <pthread.h>
+
+typedef struct MucGate {
+  pthread_mutex_t lock;
+  pthread_cond_t cv;
+  uint64_t owner;
+  uint32_t depth;
+} MucGate;
+
+static int gate_init(MucGate* gate) {
+  if (pthread_mutex_init(&gate->lock, NULL) != 0) return 0;
+  if (pthread_cond_init(&gate->cv, NULL) != 0) {
+    pthread_mutex_destroy(&gate->lock);
+    return 0;
+  }
+  gate->owner = 0;
+  gate->depth = 0;
+  return 1;
+}
+
+static void gate_destroy(MucGate* gate) {
+  pthread_cond_destroy(&gate->cv);
+  pthread_mutex_destroy(&gate->lock);
+  free(gate);
+}
+
+static void gate_lock(MucGate* gate, uint64_t owner) {
+  pthread_mutex_lock(&gate->lock);
+  while (gate->owner != 0 && gate->owner != owner) {
+    pthread_cond_wait(&gate->cv, &gate->lock);
+  }
+  if (gate->owner == owner) {
+    ++gate->depth;
+  } else {
+    gate->owner = owner;
+    gate->depth = 1;
+  }
+  pthread_mutex_unlock(&gate->lock);
+}
+
+static void gate_unlock(MucGate* gate, uint64_t owner) {
+  pthread_mutex_lock(&gate->lock);
+  if (gate->owner == owner && gate->depth != 0) {
+    --gate->depth;
+    if (gate->depth == 0) {
+      gate->owner = 0;
+      pthread_cond_broadcast(&gate->cv);
+    }
+  }
+  pthread_mutex_unlock(&gate->lock);
+}
+
+uint64_t muc_rt_task_current_id(void) {
+  return (uint64_t)(uintptr_t)pthread_self();
+}
+
+static void* gate_load_slot(void** slot) {
+  return __atomic_load_n(slot, __ATOMIC_ACQUIRE);
+}
+
+static int gate_store_if_empty(void** slot, void* gate) {
+  void* expected = NULL;
+  return __atomic_compare_exchange_n(slot, &expected, gate, 0, __ATOMIC_ACQ_REL,
+                                     __ATOMIC_ACQUIRE);
+}
+
+#endif
+
+void* muc_rt_gate_acquire(void** slot) {
+  if (slot == NULL) return NULL;
+  MucGate* gate = (MucGate*)gate_load_slot(slot);
+  if (gate == NULL) {
+    MucGate* fresh = (MucGate*)malloc(sizeof(MucGate));
+    if (fresh == NULL) return NULL;
+#if defined(_WIN32)
+    gate_init(fresh);
+#else
+    if (!gate_init(fresh)) {
+      free(fresh);
+      return NULL;
+    }
+#endif
+    if (!gate_store_if_empty(slot, fresh)) {
+      gate_destroy(fresh);
+      gate = (MucGate*)gate_load_slot(slot);
+    } else {
+      gate = fresh;
+    }
+  }
+  gate_lock(gate, muc_rt_task_current_id());
+  return gate;
+}
+
+void muc_rt_gate_release(void* gate) {
+  if (gate == NULL) return;
+  gate_unlock((MucGate*)gate, muc_rt_task_current_id());
+}
+
+void muc_rt_gate_destroy(void* gate) {
+  if (gate == NULL) return;
+  gate_destroy((MucGate*)gate);
+}

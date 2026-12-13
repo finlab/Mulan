@@ -879,6 +879,8 @@ class HirBuilder {
   LocalId current_this_;
   bool current_method_is_const_ = false;
   bool current_method_is_static_ = false;
+  bool current_is_lambda_ = false;
+  int lock_depth_ = 0;
   // Constructors write into the object under construction, not into caller storage.
   std::unordered_set<std::uint32_t> constructor_functions_;
   int loop_depth_ = 0;

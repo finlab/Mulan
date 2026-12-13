@@ -311,6 +311,17 @@ void MirLowering::emit_scope_drops(std::size_t stop_depth, Span span,
          it != block_scopes_[depth - 1].rend(); ++it) {
       if (!it->valid() || it->value() >= function_->locals.size()) continue;
       if (function_->locals[it->value()].is_transferred) continue;
+      if (function_->locals[it->value()].is_lock_guard) {
+        const TypeId type = function_->locals[it->value()].type;
+        mir::Place place{MirLocalId{it->value()}, {}};
+        emit(mir::Stmt{span, mir::LockExitStmt{mir::Operand{type, place}}});
+        mir::AssignStmt zero;
+        zero.place = place;
+        zero.rvalue = mir::ZeroRvalue{type};
+        zero.moves = true;
+        emit(mir::Stmt{span, std::move(zero)});
+        continue;
+      }
       if (include_top_level || it->value() >= top_level_locals_.size() ||
           !top_level_locals_[it->value()]) {
         if (pending_init_locals_.contains(it->value()) ||

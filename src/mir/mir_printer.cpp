@@ -273,6 +273,12 @@ class Printer {
           } else if constexpr (std::is_same_v<T, mir::BorrowAcquireStmt>) {
             line(3, place(function, mir::Place{data.destination, {}}) + " = borrow " +
                         operand(function, data.value));
+          } else if constexpr (std::is_same_v<T, mir::LockEnterStmt>) {
+            line(3, place(function, mir::Place{data.destination, {}}) + " = lock " +
+                        operand(function, data.value) + " else bb" +
+                        std::to_string(data.oom_fail.value()));
+          } else if constexpr (std::is_same_v<T, mir::LockExitStmt>) {
+            line(3, "lock_exit " + operand(function, data.value));
           } else if constexpr (std::is_same_v<T, mir::BorrowReleaseStmt>) {
             line(3, "borrow_release " + operand(function, data.value));
           } else if constexpr (std::is_same_v<T, mir::TagCheckStmt>) {

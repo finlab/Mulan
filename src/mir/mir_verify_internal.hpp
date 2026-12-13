@@ -155,7 +155,9 @@ class Verifier {
             operand(data.weak);
           } else if constexpr (std::is_same_v<T, mir::BorrowAcquireStmt> ||
                                std::is_same_v<T, mir::BorrowReleaseStmt> ||
-                               std::is_same_v<T, mir::BorrowCheckStmt>) {
+                               std::is_same_v<T, mir::BorrowCheckStmt> ||
+                               std::is_same_v<T, mir::LockEnterStmt> ||
+                               std::is_same_v<T, mir::LockExitStmt>) {
             operand(data.value);
           } else if constexpr (std::is_same_v<T, mir::TagCheckStmt>) {
             operand(data.value);
@@ -214,6 +216,8 @@ class Verifier {
                         std::is_same_v<T, mir::BorrowCheckStmt> ||
                         std::is_same_v<T, mir::DynamicCastStmt>) {
             fn(data.fail);
+          } else if constexpr (std::is_same_v<T, mir::LockEnterStmt>) {
+            fn(data.oom_fail);
           } else if constexpr (std::is_same_v<T, mir::WeakUpgradeStmt>) {
             if (data.throwing) fn(data.fail);
           } else if constexpr (std::is_same_v<T, mir::NewArrayStmt>) {
