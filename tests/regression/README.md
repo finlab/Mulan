@@ -54,8 +54,9 @@ and generic-instance lifecycle hooks (`generic_instance_hooks`).
 
 A promote batch covers field member promotion (`promote_*`): default public methods,
 `all` fields, absolute and incremental selections, global claims (`=this` / `=field`),
-class/interface fields, pointer fields (`unsafe promote`, safe call sites without an
-enclosing `unsafe` block, null checks), generic per-instantiation resolution,
+class/interface fields, pointer fields (`unsafe promote *p`, safe call sites
+without an enclosing `unsafe` block, null checks), wrapper bodies using the
+field path instead of promoted names, generic per-instantiation resolution,
 function-valued fields, ref returns, const receivers, and the
 declaration/instantiation diagnostics.
 

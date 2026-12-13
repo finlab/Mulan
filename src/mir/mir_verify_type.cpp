@@ -469,7 +469,7 @@ namespace mir_verify_detail {
         } else if (!unsafe && !projection.trusted) {
           // A raw pointer dereference (including `p[i]`) is an unsafe operation. `ref`
           // parameters, method receivers, and compiler-managed pointers are safe by
-          // contract; `unsafe promote` dereferences are safe by the author assertion;
+          // contract; `unsafe promote *p` dereferences are safe by the author assertion;
           // everything else needs an explicit unsafe statement.
           const bool safe_root =
               prefix.projections.empty() && prefix.local.valid() &&

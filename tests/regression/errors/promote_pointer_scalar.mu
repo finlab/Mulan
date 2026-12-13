@@ -6,6 +6,6 @@ struct W {
     int* p;
     /// # Safety
     /// p points to a live int.
-    unsafe promote p;
+    unsafe promote *p;
 }
 int main() { return 0; }

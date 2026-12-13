@@ -765,9 +765,12 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
         // A promoted member only participates when the receiver has no own/interface/extension
         // member of that name (03 S03.2.R03.7/.9). Rewrite to the field path and resolve the
         // member on the field's type; this also keeps promotion non-transitive.
+        // Promoted names are not members of the wrapper inside its own bodies (03
+        // S03.2.R03.9): `this.f()` does not resolve through the promoted surface; write
+        // the field path (`a.f()` / `p->f()`) instead.
         if (const auto promoted =
                 find_promote_member(receiver_type, interner_.view(member.field));
-            promoted.has_value() &&
+            !is_this_expr(member.base) && promoted.has_value() &&
             !container_has_member(receiver_type, interner_.view(member.field))) {
           if (!promoted_member_visible(*promoted)) {
             error(expr.span, DiagId::SemaUnknownName,
@@ -1150,7 +1153,7 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
                   "calling a method through a pointer requires an 'unsafe' block");
           }
           if (promoted_receiver) {
-            // The promoted call is safe by the `unsafe promote` author assertion. Address of
+            // The promoted call is safe by the `unsafe promote *p` author assertion. Address of
             // the dereferenced place reuses the normal place null check and yields the same
             // pointer as `this`.
             hir::HirPlace dereferenced = *receiver;

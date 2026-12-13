@@ -12,14 +12,14 @@ struct WP {
     Inner* p;
     /// # Safety
     /// p points to a live Inner for the duration of every promoted access.
-    unsafe promote p;
+    unsafe promote *p;
 }
 
 struct WPA {
     Inner* p;
     /// # Safety
     /// p points to a live Inner for the duration of every promoted access.
-    unsafe promote all p;
+    unsafe promote all *p;
 }
 
 int main() {

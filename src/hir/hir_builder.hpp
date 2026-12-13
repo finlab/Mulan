@@ -639,7 +639,7 @@ class HirBuilder {
     InternedString name;
     InternedString field;              // the promote clause's field
     std::uint32_t field_index = 0;     // container field index
-    bool via_pointer = false;          // `unsafe promote p`
+    bool via_pointer = false;          // `unsafe promote *p`
     bool is_field = false;
     std::uint32_t source_field_index = 0;
     TypeId source_type = TypeId{};     // field type (pointee for pointers)

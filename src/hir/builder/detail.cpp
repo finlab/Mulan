@@ -26,6 +26,13 @@ bool param_is_const(ast::ParamMode mode) {
   return mode == ast::ParamMode::Const || mode == ast::ParamMode::ConstRef;
 }
 
+bool is_this_expr(const ast::Expr* expr) {
+  while (expr != nullptr && expr->kind == ast::NodeKind::Paren) {
+    expr = static_cast<const ast::ParenExpr*>(expr)->inner;
+  }
+  return expr != nullptr && expr->kind == ast::NodeKind::This;
+}
+
 // Returns the `move` expression at the root of `expr` (through parentheses), or null.
 const ast::Expr* unwrap_move_expr(const ast::Expr* expr) {
   while (expr != nullptr && expr->kind == ast::NodeKind::Paren) {
