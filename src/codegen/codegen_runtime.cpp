@@ -443,6 +443,49 @@ namespace codegen_detail {
       builder.CreateRetVoid();
     }
 
+    retain_shared_hook_ = llvm::Function::Create(
+        llvm::FunctionType::get(void_type, {ptr}, false),
+        llvm::Function::ExternalLinkage, "muc_rt_retain_shared", *module_);
+    {
+      llvm::BasicBlock* entry =
+          llvm::BasicBlock::Create(context_, "entry", retain_shared_hook_);
+      llvm::BasicBlock* body =
+          llvm::BasicBlock::Create(context_, "body", retain_shared_hook_);
+      llvm::BasicBlock* overflow =
+          llvm::BasicBlock::Create(context_, "overflow", retain_shared_hook_);
+      llvm::BasicBlock* done =
+          llvm::BasicBlock::Create(context_, "done", retain_shared_hook_);
+      llvm::IRBuilder<> builder(entry);
+      builder.CreateCondBr(
+          builder.CreateICmpEQ(retain_shared_hook_->getArg(0),
+                               llvm::ConstantPointerNull::get(
+                                   llvm::cast<llvm::PointerType>(ptr))),
+          done, body);
+      builder.SetInsertPoint(body);
+      llvm::Type* i32 = llvm::Type::getInt32Ty(context_);
+      llvm::Value* previous = nullptr;
+      if (atomic_counts_) {
+        previous = builder.CreateAtomicRMW(
+            llvm::AtomicRMWInst::Add, retain_shared_hook_->getArg(0),
+            llvm::ConstantInt::get(i32, 1), llvm::MaybeAlign(4),
+            llvm::AtomicOrdering::Monotonic);
+      } else {
+        previous = builder.CreateLoad(i32, retain_shared_hook_->getArg(0));
+        builder.CreateStore(builder.CreateAdd(previous, llvm::ConstantInt::get(i32, 1)),
+                            retain_shared_hook_->getArg(0));
+      }
+      builder.CreateCondBr(
+          builder.CreateICmpEQ(
+              previous,
+              llvm::ConstantInt::get(llvm::Type::getInt32Ty(context_), 0xFFFFFFFFu)),
+          overflow, done);
+      builder.SetInsertPoint(overflow);
+      builder.CreateCall(abort_);
+      builder.CreateUnreachable();
+      builder.SetInsertPoint(done);
+      builder.CreateRetVoid();
+    }
+
     release_hook_ = llvm::Function::Create(
         llvm::FunctionType::get(void_type, {ptr}, false),
         llvm::Function::ExternalLinkage, "muc_rt_release", *module_);

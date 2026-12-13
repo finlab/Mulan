@@ -317,15 +317,21 @@ namespace codegen_detail {
                 current_function_->locals[data.destination.value()].type;
             llvm::Value* address = slot(data.destination);
             llvm::Value* data_value = operand(builder, data.value);
+            llvm::PointerType* ptr_ty = llvm::PointerType::getUnqual(context_);
             std::vector<llvm::Constant*> methods;
-            methods.reserve(data.methods.size() + 1);
-            methods.push_back(class_drop(data.concrete));  // slot 0: drop
+            methods.reserve(data.methods.size() + 2);
+            methods.push_back(
+                types_.is_shared_class(data.concrete)
+                    ? llvm::ConstantExpr::getIntToPtr(
+                          llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_), 1),
+                          ptr_ty)
+                    : llvm::ConstantPointerNull::get(ptr_ty));  // slot 0: shared flag
+            methods.push_back(class_drop(data.concrete));       // slot 1: drop
             for (FuncId method : data.methods) {
               methods.push_back(llvm_functions_.at(method.value()));
             }
             auto* array_type =
-                llvm::ArrayType::get(llvm::PointerType::getUnqual(context_),
-                                     methods.size());
+                llvm::ArrayType::get(ptr_ty, methods.size());
             auto* table = new llvm::GlobalVariable(
                 *module_, array_type, true, llvm::GlobalValue::InternalLinkage,
                 llvm::ConstantArray::get(array_type, methods), ".vtable");
@@ -457,7 +463,7 @@ namespace codegen_detail {
                                        llvm::PointerType::getUnqual(context_), itable,
                                        llvm::ConstantInt::get(
                                            llvm::Type::getInt64Ty(context_),
-                                           data.slot + 1)));
+                                           data.slot + 2)));
             std::vector<llvm::Type*> params{llvm::PointerType::getUnqual(context_)};
             std::vector<llvm::Value*> args{data_value};
             for (const mir::Operand& arg : data.args) {
