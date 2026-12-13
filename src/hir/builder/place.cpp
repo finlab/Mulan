@@ -519,7 +519,9 @@ std::optional<hir::HirPlace> HirBuilder::resolve_place(const ast::Expr& target) 
             "this unary expression is not a valid assignment target");
       return std::nullopt;
     }
-    if (unsafe_depth_ == 0) {
+    // The synthesized `*p` of an `unsafe promote` pointer receiver is safe by the author
+    // assertion (03 S03.2.R03.13); the expression builder applies the same exemption.
+    if (unsafe_depth_ == 0 && !unary.is_promoted_deref) {
       error(target.span, DiagId::SemaUnsafeRequired,
             "dereferencing a pointer requires an 'unsafe' block");
     }
@@ -560,6 +562,7 @@ std::optional<hir::HirPlace> HirBuilder::resolve_place(const ast::Expr& target) 
     }
     pointer->projections.push_back(
         hir::HirProjection{hir::HirProjection::Kind::Deref, HirExprId{}, 0});
+    pointer->projections.back().trusted = unary.is_promoted_deref;
     return pointer;
   }
   if (target.kind == ast::NodeKind::Index) {

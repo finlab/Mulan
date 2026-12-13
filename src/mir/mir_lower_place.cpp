@@ -112,9 +112,11 @@ mir::Place MirLowering::lower_place(const hir::HirPlace& place, TypeId* out_type
         emit(mir::Stmt{span, std::move(store_index)});
         lowered.projections.push_back(
             mir::Projection{mir::Projection::Kind::PtrIndex, index, 0});
+        lowered.projections.back().trusted = projection.trusted;
       } else {
         lowered.projections.push_back(
             mir::Projection{mir::Projection::Kind::Deref, MirLocalId{}, 0});
+        lowered.projections.back().trusted = projection.trusted;
       }
       if (!is_class_deref) type = types_.info(type).element;
     } else if (projection.kind == hir::HirProjection::Kind::VariantTag) {
