@@ -616,6 +616,12 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
         } else if (types_.is_class(type) && !is_throwable(type)) {
           error(thrown.span, DiagId::SemaTypeMismatch,
                 "thrown class must implement Error or Exception");
+        } else if (types_.is_shared_class(type)) {
+          // Exception objects keep the immutable class model (14 S14.1.R02); the exception
+          // runtime releases the payload through the non-atomic class hook, so a shared
+          // class payload would corrupt its atomic count and skip the gate/destructor.
+          error(thrown.span, DiagId::SemaUnsupported,
+                "a shared class cannot be thrown in 0.1");
         }
       }
       return unit_.add_stmt(thrown.span, hir::HirThrow{value, false, LocalId{}, LocalId{}});

@@ -658,6 +658,9 @@ void HirBuilder::declare_functions() {
         lowered.is_move_method = method->is_move_method;
         lowered.is_static_method = is_static;
       }
+      // Extension blocks are lowered through this same path; keep the flag so the `lock`
+      // position check (S08.3.R06) can reject `extend T { ... }` methods.
+      lowered.is_extension = entry.is_extension;
 
       const LocalId this_local = is_static ? LocalId{} : LocalId{0};
       if (!is_static) {

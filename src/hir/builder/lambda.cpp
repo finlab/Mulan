@@ -98,6 +98,13 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
               "weak capture requires a class handle");
         continue;
       }
+      if (is_weak && types_.is_shared_class(capture_type)) {
+        // Shared class objects have no weak count (the header word is the gate slot), and
+        // their drop path frees at strong == 0, so a weak reference would dangle.
+        error(lambda.span, DiagId::SemaUnsupported,
+              "weak captures of a shared class are not supported in 0.1");
+        continue;
+      }
       const TypeId field_type =
           is_ref ? types_.pointer_to(capture_type) : capture_type;
       // Every ref capture stores an address; a by-value capture of a value that already
