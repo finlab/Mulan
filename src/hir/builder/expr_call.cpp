@@ -1156,6 +1156,7 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
             hir::HirPlace dereferenced = *receiver;
             dereferenced.projections.push_back(hir::HirProjection{
                 hir::HirProjection::Kind::Deref, HirExprId{}, 0});
+            dereferenced.projections.back().trusted = true;
             args.push_back(unit_.add_expr(types_.pointer_to(receiver_type),
                                           member.base->span,
                                           hir::HirAddressOf{dereferenced}));

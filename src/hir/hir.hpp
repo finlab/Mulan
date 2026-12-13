@@ -72,6 +72,9 @@ struct HirProjection {
   HirExprId index;                 // already typed as isize (Index only)
   std::uint32_t field = 0;         // field index (Field) or alternative index
   std::uint32_t payload_index = 0; // payload position (VariantPayload only)
+  // Author-asserted pointer dereference from `unsafe promote` (03 S03.2.R03.13): the
+  // call site is safe; lowering still emits the null check.
+  bool trusted = false;
 };
 
 struct HirPlace {

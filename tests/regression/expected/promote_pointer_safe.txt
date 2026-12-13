@@ -1,0 +1,1 @@
+promote pointer safe ok

@@ -246,9 +246,11 @@ void HirBuilder::append_promote_member_place(hir::HirPlace& place, TypeId contai
       hir::HirProjection{hir::HirProjection::Kind::Field, HirExprId{},
                          member.field_index});
   if (member.via_pointer) {
-    // The pointer itself needs a checked dereference to reach the pointee.
+    // The pointer itself needs a checked dereference to reach the pointee. The `unsafe
+    // promote` declaration makes it safe outside `unsafe`; lowering keeps the null check.
     place.projections.push_back(hir::HirProjection{
         hir::HirProjection::Kind::Deref, HirExprId{}, 0});
+    place.projections.back().trusted = true;
   }
   if (types_.is_class(types_.unqualified(member.source_type))) {
     // A class-handle value needs a second (checked) dereference to reach its object.
