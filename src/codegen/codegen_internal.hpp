@@ -245,6 +245,7 @@ class Generator {
   llvm::GlobalVariable* exc_tag_ = nullptr;
   llvm::GlobalVariable* exc_pending_ = nullptr;
   llvm::Function* retain_hook_ = nullptr;
+  llvm::Function* retain_shared_hook_ = nullptr;
   llvm::Function* release_hook_ = nullptr;
   llvm::Function* weak_retain_hook_ = nullptr;
   llvm::Function* weak_release_hook_ = nullptr;

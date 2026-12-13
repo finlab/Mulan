@@ -60,7 +60,14 @@ namespace codegen_detail {
         conformance.interface_type.value();
     const auto cached = iface_tables_.find(key);
     if (cached != iface_tables_.end()) return cached->second;
+    llvm::PointerType* ptr_ty = llvm::PointerType::getUnqual(context_);
     std::vector<llvm::Constant*> slots;
+    // Slot 0: shared flag (non-null for a shared class); slot 1: drop; methods follow.
+    slots.push_back(
+        types_.is_shared_class(conformance.concrete)
+            ? llvm::ConstantExpr::getIntToPtr(
+                  llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_), 1), ptr_ty)
+            : llvm::ConstantPointerNull::get(ptr_ty));
     slots.push_back(class_drop(conformance.concrete));
     for (FuncId method : conformance.methods) {
       slots.push_back(llvm_functions_.at(method.value()));
@@ -140,9 +147,28 @@ namespace codegen_detail {
     llvm::Value* next = nullptr;
     if (shared) {
       llvm::Type* i32 = llvm::Type::getInt32Ty(context_);
-      llvm::Value* strong = builder.CreateLoad(i32, object);
-      next = builder.CreateSub(strong, llvm::ConstantInt::get(i32, 1));
-      builder.CreateStore(next, object);
+      llvm::Value* previous = nullptr;
+      if (atomic_counts_) {
+        previous = builder.CreateAtomicRMW(
+            llvm::AtomicRMWInst::Sub, object, llvm::ConstantInt::get(i32, 1),
+            llvm::MaybeAlign(4), llvm::AtomicOrdering::Release);
+      } else {
+        previous = builder.CreateLoad(i32, object);
+        builder.CreateStore(builder.CreateSub(previous, llvm::ConstantInt::get(i32, 1)),
+                            object);
+      }
+      next = builder.CreateSub(previous, llvm::ConstantInt::get(i32, 1));
+      llvm::BasicBlock* after_sub =
+          llvm::BasicBlock::Create(context_, "rc.after_sub", function);
+      llvm::BasicBlock* underflow =
+          llvm::BasicBlock::Create(context_, "rc.underflow", function);
+      builder.CreateCondBr(
+          builder.CreateICmpEQ(previous, llvm::ConstantInt::get(i32, 0)), underflow,
+          after_sub);
+      builder.SetInsertPoint(underflow);
+      builder.CreateCall(abort_);
+      builder.CreateUnreachable();
+      builder.SetInsertPoint(after_sub);
     } else {
       llvm::Value* strong = nullptr;
       std::tie(strong, weak) = load_rc_counts(builder, object);
@@ -332,7 +358,7 @@ namespace codegen_detail {
           llvm::PointerType::getUnqual(context_),
           builder.CreateGEP(llvm::PointerType::getUnqual(context_),
                             builder.CreateExtractValue(value, {1}),
-                            llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_), 0)));
+                            llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_), 1)));
       builder.CreateCall(
           llvm::FunctionType::get(llvm::Type::getVoidTy(context_),
                                   {llvm::PointerType::getUnqual(context_)}, false),
@@ -371,7 +397,36 @@ namespace codegen_detail {
       return;
     }
     if (types_.is_interface_value(base)) {
-      value = builder.CreateExtractValue(value, {0});
+      llvm::Value* object = builder.CreateExtractValue(value, {0});
+      llvm::Value* itable = builder.CreateExtractValue(value, {1});
+      llvm::Value* flag = builder.CreateLoad(
+          llvm::PointerType::getUnqual(context_),
+          builder.CreateGEP(llvm::PointerType::getUnqual(context_), itable,
+                            llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_), 0)));
+      llvm::Function* parent = builder.GetInsertBlock()->getParent();
+      llvm::BasicBlock* shared =
+          llvm::BasicBlock::Create(context_, "dyn.retain.shared", parent);
+      llvm::BasicBlock* normal =
+          llvm::BasicBlock::Create(context_, "dyn.retain.normal", parent);
+      llvm::BasicBlock* done =
+          llvm::BasicBlock::Create(context_, "dyn.retain.done", parent);
+      builder.CreateCondBr(
+          builder.CreateICmpEQ(
+              flag, llvm::ConstantPointerNull::get(
+                        llvm::PointerType::getUnqual(context_))),
+          normal, shared);
+      builder.SetInsertPoint(shared);
+      builder.CreateCall(retain_shared_hook_, {object});
+      builder.CreateBr(done);
+      builder.SetInsertPoint(normal);
+      builder.CreateCall(retain_hook_, {object});
+      builder.CreateBr(done);
+      builder.SetInsertPoint(done);
+      return;
+    }
+    if (types_.is_class(base) && types_.is_shared_class(base)) {
+      builder.CreateCall(retain_shared_hook_, {value});
+      return;
     }
     builder.CreateCall(retain_hook_, {value});
   }
