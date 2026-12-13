@@ -232,18 +232,24 @@ set(MUC_EH_DIR "${CMAKE_CURRENT_SOURCE_DIR}/runtime/eh")
 file(READ "${MUC_EH_DIR}/muc_eh.h" MUC_EH_HEADER_TEXT)
 file(READ "${MUC_EH_DIR}/muc_eh.c" MUC_EH_SOURCE_TEXT)
 file(READ "${MUC_EH_DIR}/muc_eh_seh.c" MUC_EH_SEH_TEXT)
+set(MUC_SYNC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/runtime/sync")
+file(READ "${MUC_SYNC_DIR}/muc_gate.h" MUC_SYNC_HEADER_TEXT)
+file(READ "${MUC_SYNC_DIR}/muc_gate.c" MUC_SYNC_SOURCE_TEXT)
 file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/generated")
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/generated/runtime_sources.hpp"
-"// generated from runtime/eh by CMake; do not edit
+"// generated from runtime/eh and runtime/sync by CMake; do not edit
 #pragma once
 namespace muc::runtime_src {
 inline constexpr const char* kHeader = R\"MUC_EH_HDR(${MUC_EH_HEADER_TEXT})MUC_EH_HDR\";
 inline constexpr const char* kSource = R\"MUC_EH_SRC(${MUC_EH_SOURCE_TEXT})MUC_EH_SRC\";
 inline constexpr const char* kSeh = R\"MUC_EH_SEH(${MUC_EH_SEH_TEXT})MUC_EH_SEH\";
+inline constexpr const char* kSyncHeader = R\"MUC_SYNC_HDR(${MUC_SYNC_HEADER_TEXT})MUC_SYNC_HDR\";
+inline constexpr const char* kSyncSource = R\"MUC_SYNC_SRC(${MUC_SYNC_SOURCE_TEXT})MUC_SYNC_SRC\";
 }
 ")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-  "${MUC_EH_DIR}/muc_eh.h" "${MUC_EH_DIR}/muc_eh.c" "${MUC_EH_DIR}/muc_eh_seh.c")
+  "${MUC_EH_DIR}/muc_eh.h" "${MUC_EH_DIR}/muc_eh.c" "${MUC_EH_DIR}/muc_eh_seh.c"
+  "${MUC_SYNC_DIR}/muc_gate.h" "${MUC_SYNC_DIR}/muc_gate.c")
 
 add_executable(muc
   src/main.cpp

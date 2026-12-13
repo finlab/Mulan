@@ -37,6 +37,8 @@ struct MirLocal {
   bool is_temp = false;
   bool block_scoped = false;
   bool is_borrow_guard = false;
+  // Synthetic `lock{}` guard: holds the runtime gate pointer and is released by scope cleanup.
+  bool is_lock_guard = false;
   // The implicit class receiver (`this`); borrowed from the caller, never retained here.
   bool is_receiver = false;
   // Compiler temporary whose ownership was transferred to a callee; never released here.
@@ -310,6 +312,18 @@ struct BorrowAcquireStmt {
   Operand value;
 };
 
+// `lock{}` enter: lazily acquire the object's gate and store it in `destination`.
+struct LockEnterStmt {
+  MirLocalId destination;
+  Operand value;
+  BlockId oom_fail;
+};
+
+// `lock{}` exit: release the gate stored in `value` (null is a no-op).
+struct LockExitStmt {
+  Operand value;
+};
+
 // Release a borrow guard: decrement the active-borrow word, then drop the owned handle.
 struct BorrowReleaseStmt {
   Operand value;
@@ -471,6 +485,7 @@ using StmtData = std::variant<AssignStmt, ClearStmt, CallStmt, CheckBoundsStmt, 
                               CheckArithmeticStmt,
                               CheckFloatToIntStmt,
                               WeakUpgradeStmt, BorrowAcquireStmt, BorrowReleaseStmt,
+                              LockEnterStmt, LockExitStmt,
                               BorrowCheckStmt, TagCheckStmt,
                               AllocateStmt, FreeObjectStmt, MakeDynamicStmt,
                               DynamicUpcastStmt, DynamicIsStmt,

@@ -370,6 +370,36 @@ namespace mir_verify_detail {
                   !types_.is_dynamic_array(data.value.type)) {
                 fail("borrow acquire: operand is not reference storage");
               }
+            } else if constexpr (std::is_same_v<T, mir::LockEnterStmt>) {
+              if (!data.destination.valid() ||
+                  data.destination.value() >= function.locals.size()) {
+                fail("lock enter: destination out of range");
+                return;
+              }
+              if (!function.locals[data.destination.value()].is_lock_guard) {
+                fail("lock enter: destination is not a lock guard");
+              }
+              if (!types_.is_pointer(function.locals[data.destination.value()].type)) {
+                fail("lock enter: destination is not a pointer");
+              }
+              if (!check_operand(function, data.value, "lock enter")) return;
+              if (!types_.is_shared_class(data.value.type)) {
+                fail("lock enter: operand is not a shared class");
+              }
+              check_fail_block(function, data.oom_fail,
+                               types_.out_of_memory_error_type(), "lock enter");
+            } else if constexpr (std::is_same_v<T, mir::LockExitStmt>) {
+              if (!check_operand(function, data.value, "lock exit")) return;
+              const auto* guard = std::get_if<mir::Place>(&data.value.value);
+              if (guard == nullptr || !guard->projections.empty() ||
+                  !guard->local.valid() ||
+                  guard->local.value() >= function.locals.size() ||
+                  !function.locals[guard->local.value()].is_lock_guard) {
+                fail("lock exit: operand is not a whole lock guard");
+              }
+              if (!types_.is_pointer(data.value.type)) {
+                fail("lock exit: operand is not a pointer");
+              }
             } else if constexpr (std::is_same_v<T, mir::BorrowReleaseStmt>) {
               if (!check_operand(function, data.value, "borrow release")) return;
               const auto* guard = std::get_if<mir::Place>(&data.value.value);

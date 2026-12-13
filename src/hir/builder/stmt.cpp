@@ -621,6 +621,10 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
     }
     case ast::NodeKind::ParaStmt: {
       const auto& para = static_cast<const ast::ParaStmt&>(statement);
+      if (lock_depth_ > 0) {
+        error(statement.span, DiagId::SemaUnsupported,
+              "'para' is not allowed inside 'lock'");
+      }
       if (single_threaded_) {
         error(statement.span, DiagId::SemaUnsupported,
               "'para' is not available in single-threaded builds");
@@ -826,6 +830,49 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
 
       return unit_.add_stmt(try_stmt.span, std::move(lowered));
 
+    }
+    case ast::NodeKind::LockStmt: {
+      const auto& lock_statement = static_cast<const ast::LockStmt&>(statement);
+      if (current_is_lambda_) {
+        error(statement.span, DiagId::SemaUnsupported,
+              "'lock' is not allowed inside a lambda or delegate");
+        return {};
+      }
+      if (para_section_depth_ > 0) {
+        error(statement.span, DiagId::SemaUnsupported,
+              "'lock' is not allowed inside a 'para' section");
+        return {};
+      }
+      if (current_ == nullptr || current_->is_extension) {
+        error(statement.span, DiagId::SemaUnsupported,
+              "'lock' is not allowed in an extension method");
+        return {};
+      }
+      if (current_->is_static_method || !current_this_.valid()) {
+        error(statement.span, DiagId::SemaUnsupported,
+              "'lock' requires a shared class instance method");
+        return {};
+      }
+      if (current_->is_destructor) {
+        error(statement.span, DiagId::SemaUnsupported,
+              "'lock' is not allowed in a destructor");
+        return {};
+      }
+      if (!types_.is_shared_class(current_method_owner_)) {
+        error(statement.span, DiagId::SemaUnsupported,
+              "'lock' requires a shared class instance method");
+        return {};
+      }
+      const TypeId guard_type = types_.pointer_to(types_.byte_type());
+      const LocalId guard{static_cast<std::uint32_t>(current_->locals.size())};
+      current_->locals.push_back(
+          {interner_.intern("$lock" + std::to_string(guard.value())), guard_type, false,
+           false, statement.span, false});
+      ++lock_depth_;
+      HirStmtId body;
+      if (lock_statement.body != nullptr) body = build_block(*lock_statement.body);
+      --lock_depth_;
+      return unit_.add_stmt(statement.span, hir::HirLock{guard, current_this_, body});
     }
     case ast::NodeKind::UnsafeStmt: {
       const auto& unsafe_statement = static_cast<const ast::UnsafeStmt&>(statement);

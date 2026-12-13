@@ -52,6 +52,10 @@ int child_exit_code(int status);
 bool ensure_eh_runtime(const muc::TargetInfo& target, const std::string& cc,
                        std::vector<std::filesystem::path>& objects, std::string& error);
 
+// Prepares the embedded sync runtime (shared-class gate) for a link.
+bool ensure_sync_runtime(const muc::TargetInfo& target, const std::string& cc,
+                         std::vector<std::filesystem::path>& objects, std::string& error);
+
 // Runs `muc test`; returns the process exit code.
 int run_tests(const std::vector<std::string>& args,
               const std::map<std::string, std::string>& defines);

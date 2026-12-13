@@ -413,6 +413,13 @@ int build_file(const char* path, const std::string& output, const std::string& c
       return kExitFailure;
     }
   }
+  {
+    std::string runtime_error;
+    if (!ensure_sync_runtime(front_end.target, cc, runtime_objects, runtime_error)) {
+      std::cerr << "muc: " << runtime_error << '\n';
+      return kExitFailure;
+    }
+  }
 
   std::string link_command =
       shell_quote(cc) + " " + shell_quote(object_path) + " -o " + shell_quote(output);
@@ -422,7 +429,7 @@ int build_file(const char* path, const std::string& output, const std::string& c
   // Mach-O linkers keep DWARF only when the driver is asked for debug info; the
   // flag is harmless for ELF/COFF and cl rejects it, so skip cl.
   if (front_end.build.debug_info && !uses_msvc_linker(cc)) link_command += " -g";
-  if (front_end.target.os == muc::Os::Linux) link_command += " -lm";
+  if (front_end.target.os == muc::Os::Linux) link_command += " -lm -pthread";
   if (run_command(link_command) != 0) {
     std::cerr << "muc: linking failed: " << link_command << '\n';
     return kExitFailure;
@@ -760,6 +767,10 @@ int run(int argc, char** argv) {
     std::vector<std::filesystem::path> objects;
     std::string error;
     if (!ensure_eh_runtime(target, cc, objects, error)) {
+      std::cerr << "muc: " << error << '\n';
+      return kExitFailure;
+    }
+    if (!ensure_sync_runtime(target, cc, objects, error)) {
       std::cerr << "muc: " << error << '\n';
       return kExitFailure;
     }

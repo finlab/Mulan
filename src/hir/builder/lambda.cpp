@@ -155,6 +155,8 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
   auto saved_moved = std::move(moved_places_);
   auto saved_initialized = std::move(initialized_locals_);
   const bool saved_flow = flow_terminated_;
+  const bool saved_is_lambda = current_is_lambda_;
+  const int saved_lock_depth = lock_depth_;
   auto saved_depths = std::move(local_control_depth_);
   const std::uint32_t saved_control_depth = control_depth_;
   const int saved_move_barrier = move_barrier_depth_;
@@ -177,6 +179,8 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
   current_ = &unit_.function(id);
   current_this_ = LocalId{};
   current_method_owner_ = TypeId{};
+  current_is_lambda_ = true;
+  lock_depth_ = 0;
   initialized_locals_.clear();
   flow_terminated_ = false;
   for (LocalId param : unit_.function(id).params) {
@@ -291,6 +295,8 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
   current_func_id_ = saved_func;
   current_this_ = saved_this;
   current_method_owner_ = saved_owner;
+  current_is_lambda_ = saved_is_lambda;
+  lock_depth_ = saved_lock_depth;
   scope_ = std::move(saved_scope);
   origins_ = std::move(saved_origins);
   moved_places_ = std::move(saved_moved);

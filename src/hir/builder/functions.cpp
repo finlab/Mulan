@@ -881,6 +881,8 @@ void HirBuilder::declare_functions() {
 
       lowered.is_noexcept = method->is_noexcept || method->is_destructor;
       lowered.is_class_method = !is_static && types_.is_class(owner_type);
+      lowered.is_destructor = method->is_destructor;
+      lowered.method_owner = owner_type;
       lowered.is_constructor = method->is_constructor;
       if (method->is_constructor) lowered.constructor_owner = owner_type;
       if (lowered.is_const_method && lowered.returns_ref &&

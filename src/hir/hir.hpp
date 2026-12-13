@@ -374,6 +374,14 @@ struct HirUnsafeBlock {
   bool has_safety_comment = false;
 };
 
+// `lock { ... }` on a shared class instance. `guard` is a synthetic pointer local holding the
+// runtime gate; scope cleanup releases it on every exit path.
+struct HirLock {
+  LocalId guard;
+  LocalId object;
+  HirStmtId body;
+};
+
 // A path that cannot be reached (synthesized for exhaustive matches without `_`).
 struct HirUnreachable {};
 
@@ -434,7 +442,7 @@ struct HirZeroPlace {
 using HirStmtData =
     std::variant<HirBlock, HirReturn, HirExprStmt, HirLocalDecl, HirAssign, HirWeakBind,
                  HirIf, HirWhile,
-                 HirFor, HirBreak, HirContinue, HirUnsafeBlock, HirUnreachable, HirThrow,
+                 HirFor, HirBreak, HirContinue, HirUnsafeBlock, HirLock, HirUnreachable, HirThrow,
                  HirTry, HirExternStore, HirPara, HirStmtGroup, HirBorrowAcquire,
                  HirTagCheck, HirRelease, HirZeroPlace>;
 
@@ -485,8 +493,11 @@ struct HirFunction {
   bool is_move_method = false;  // consuming receiver; `this` points at an owned value
   bool is_static_method = false;
   bool is_class_method = false;
+  bool is_extension = false;
+  bool is_destructor = false;
   bool is_constructor = false;
   TypeId constructor_owner;
+  TypeId method_owner;
   bool is_operator = false;
   InternedString operator_symbol;  // e.g. "+", "+=", "[]"
   std::vector<LocalId> params;  // indices into `locals`, params first

@@ -170,6 +170,26 @@ namespace codegen_detail {
       emit_release_at(builder, field_type, field_address);
     }
     if (shared) {
+      llvm::PointerType* ptr_ty = llvm::PointerType::getUnqual(context_);
+      llvm::Value* gate_slot = builder.CreateGEP(
+          llvm::Type::getInt8Ty(context_), object,
+          llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_),
+                                 types_.info(base).gate_offset));
+      llvm::Value* gate = builder.CreateLoad(ptr_ty, gate_slot);
+      llvm::BasicBlock* gate_destroy =
+          llvm::BasicBlock::Create(context_, "gate.destroy", function);
+      llvm::BasicBlock* gate_done =
+          llvm::BasicBlock::Create(context_, "gate.done", function);
+      builder.CreateCondBr(
+          builder.CreateICmpEQ(gate, llvm::ConstantPointerNull::get(ptr_ty)),
+          gate_done, gate_destroy);
+      builder.SetInsertPoint(gate_destroy);
+      llvm::FunctionCallee destroy_fn = module_->getOrInsertFunction(
+          "muc_rt_gate_destroy",
+          llvm::FunctionType::get(llvm::Type::getVoidTy(context_), {ptr_ty}, false));
+      builder.CreateCall(destroy_fn, {gate});
+      builder.CreateBr(gate_done);
+      builder.SetInsertPoint(gate_done);
       builder.CreateBr(free_block);
     } else {
       builder.CreateCondBr(

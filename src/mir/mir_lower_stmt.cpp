@@ -127,6 +127,24 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
           emit_scope_drops(block_scopes_.size() - 1, statement.span);
           forget_catch_end(block_scopes_.size(), /*exception=*/MirLocalId{});
           block_scopes_.pop_back();
+        } else if constexpr (std::is_same_v<T, hir::HirLock>) {
+          const MirLocalId guard{data.guard.value()};
+          if (guard.value() < function_->locals.size()) {
+            function_->locals[guard.value()].is_lock_guard = true;
+            function_->locals[guard.value()].block_scoped = true;
+          }
+          block_scopes_.push_back(std::vector<LocalId>{data.guard});
+          TypeId object_type = function_->locals[data.object.value()].type;
+          mir::LockEnterStmt enter;
+          enter.destination = guard;
+          enter.value = mir::Operand{
+              object_type, mir::Place{MirLocalId{data.object.value()}, {}}};
+          enter.oom_fail = emit_raise(types_.out_of_memory_error_type(), statement.span);
+          emit(mir::Stmt{statement.span, std::move(enter)});
+          if (data.body.valid()) lower_stmt(hir_.stmt(data.body));
+          emit_scope_drops(block_scopes_.size() - 1, statement.span);
+          forget_catch_end(block_scopes_.size(), /*exception=*/MirLocalId{});
+          block_scopes_.pop_back();
         } else if constexpr (std::is_same_v<T, hir::HirTagCheck>) {
           TypeId variant_type = types_.error_type();
           mir::Place variant = lower_place(data.variant, &variant_type, statement.span);

@@ -168,6 +168,45 @@ namespace codegen_detail {
             llvm::Value* failed = builder.CreateOr(
                 invalid, builder.CreateOr(too_low, too_high));
             branch_on_failure(builder, failed, data.fail);
+          } else if constexpr (std::is_same_v<T, mir::LockEnterStmt>) {
+            llvm::PointerType* ptr_ty = llvm::PointerType::getUnqual(context_);
+            llvm::Value* address = operand_address(builder, data.value);
+            llvm::Value* object = builder.CreateLoad(type(data.value.type), address);
+            const TypeId base = types_.unqualified(data.value.type);
+            const std::uint64_t gate_offset = types_.info(base).gate_offset;
+            llvm::Value* gate_slot = builder.CreateGEP(
+                llvm::Type::getInt8Ty(context_), object,
+                llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_), gate_offset));
+            builder.CreateStore(llvm::ConstantPointerNull::get(ptr_ty),
+                                slot(data.destination));
+            llvm::FunctionCallee acquire = module_->getOrInsertFunction(
+                "muc_rt_gate_acquire",
+                llvm::FunctionType::get(ptr_ty, {ptr_ty}, false));
+            llvm::Value* gate = builder.CreateCall(acquire, {gate_slot});
+            builder.CreateStore(gate, slot(data.destination));
+            branch_on_failure(
+                builder,
+                builder.CreateICmpEQ(gate, llvm::ConstantPointerNull::get(ptr_ty)),
+                data.oom_fail);
+          } else if constexpr (std::is_same_v<T, mir::LockExitStmt>) {
+            llvm::PointerType* ptr_ty = llvm::PointerType::getUnqual(context_);
+            llvm::Value* address = operand_address(builder, data.value);
+            llvm::Value* gate = builder.CreateLoad(ptr_ty, address);
+            llvm::Function* parent = builder.GetInsertBlock()->getParent();
+            llvm::BasicBlock* release =
+                llvm::BasicBlock::Create(context_, "lock.release", parent);
+            llvm::BasicBlock* done =
+                llvm::BasicBlock::Create(context_, "lock.done", parent);
+            builder.CreateCondBr(
+                builder.CreateICmpEQ(gate, llvm::ConstantPointerNull::get(ptr_ty)), done,
+                release);
+            builder.SetInsertPoint(release);
+            llvm::FunctionCallee release_fn = module_->getOrInsertFunction(
+                "muc_rt_gate_release",
+                llvm::FunctionType::get(llvm::Type::getVoidTy(context_), {ptr_ty}, false));
+            builder.CreateCall(release_fn, {gate});
+            builder.CreateBr(done);
+            builder.SetInsertPoint(done);
           } else if constexpr (std::is_same_v<T, mir::BorrowAcquireStmt>) {
             llvm::PointerType* ptr_ty = llvm::PointerType::getUnqual(context_);
             llvm::Value* address = operand_address(builder, data.value);
@@ -985,7 +1024,32 @@ namespace codegen_detail {
             builder.CreateStore(raw, slot(data.destination));
           } else if constexpr (std::is_same_v<T, mir::FreeObjectStmt>) {
             // A constructor that threw leaves no constructed object: only the storage goes.
-            emit_free(builder, operand(builder, data.value));
+            llvm::Value* object = operand(builder, data.value);
+            const TypeId base = types_.unqualified(data.value.type);
+            if (types_.is_shared_class(base)) {
+              llvm::PointerType* ptr_ty = llvm::PointerType::getUnqual(context_);
+              llvm::Value* gate_slot = builder.CreateGEP(
+                  llvm::Type::getInt8Ty(context_), object,
+                  llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_),
+                                         types_.info(base).gate_offset));
+              llvm::Value* gate = builder.CreateLoad(ptr_ty, gate_slot);
+              llvm::Function* parent = builder.GetInsertBlock()->getParent();
+              llvm::BasicBlock* destroy =
+                  llvm::BasicBlock::Create(context_, "gate.destroy", parent);
+              llvm::BasicBlock* done =
+                  llvm::BasicBlock::Create(context_, "gate.done", parent);
+              builder.CreateCondBr(
+                  builder.CreateICmpEQ(gate, llvm::ConstantPointerNull::get(ptr_ty)),
+                  done, destroy);
+              builder.SetInsertPoint(destroy);
+              llvm::FunctionCallee destroy_fn = module_->getOrInsertFunction(
+                  "muc_rt_gate_destroy",
+                  llvm::FunctionType::get(llvm::Type::getVoidTy(context_), {ptr_ty}, false));
+              builder.CreateCall(destroy_fn, {gate});
+              builder.CreateBr(done);
+              builder.SetInsertPoint(done);
+            }
+            emit_free(builder, object);
           } else {
             const mir::MirFunction& callee = unit_.functions.at(data.callee.value());
             const bool c_abi = callee.is_extern || callee.is_export;
