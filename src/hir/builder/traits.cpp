@@ -473,28 +473,70 @@ void HirBuilder::check_para_place_use(const hir::HirPlace& place, Span span,
 }
 
 void HirBuilder::check_para_captures(Span span) {
+  PendingParaCapture pending;
+  pending.span = span;
   if (active_captures_ != nullptr) {
     for (std::uint32_t value : *active_captures_) {
-      const hir::HirLocal& local = current_->locals[value];
-      std::unordered_set<std::uint32_t> sendable_seen;
-      if (!type_sendable(local.type, sendable_seen)) {
-        error(span, DiagId::SemaUnsupported,
-              "'para' capture '" + std::string(interner_.view(local.name)) +
-                  "' must be sendable");
-      }
-      std::unordered_set<std::uint32_t> seen;
-      if (!type_copyable(local.type, seen)) {
-        error(span, DiagId::SemaUnsupported,
-              "'para' capture '" + std::string(interner_.view(local.name)) +
-                  "' must be copyable");
-      }
+      if (value >= current_->locals.size()) continue;
+      pending.local_types.push_back(current_->locals[value].type);
+      pending.local_names.push_back(current_->locals[value].name);
     }
   }
-  if (captured_this_) {
-    error(span, DiagId::SemaUnsupported, "'para' cannot capture 'this'");
+  pending.captured_this = captured_this_;
+  if (captured_this_ && current_this_.valid() &&
+      current_this_.value() < current_->locals.size()) {
+    pending.this_type = current_->locals[current_this_.value()].type;
+  }
+  if (!pending.local_types.empty() || pending.captured_this) {
+    pending_para_captures_.push_back(std::move(pending));
   }
   active_captures_ = nullptr;
   captured_this_ = false;
+}
+
+void HirBuilder::validate_para_captures() {
+  for (const PendingParaCapture& pending : pending_para_captures_) {
+    for (std::size_t i = 0; i < pending.local_types.size(); ++i) {
+      const TypeId type = pending.local_types[i];
+      const InternedString name = pending.local_names[i];
+      std::unordered_set<std::uint32_t> sendable_seen;
+      if (!type_sendable(type, sendable_seen)) {
+        const TypeId base = types_.unqualified(type);
+        std::string message =
+            "'para' capture '" + std::string(interner_.view(name)) + "'";
+        if (types_.is_shared_class(base)) {
+          message += types_.is_const(type)
+                         ? " is not const_shareable (shared class '"
+                         : " is not shareable (shared class '";
+          message += std::string(types_.name(base)) + "')";
+        } else {
+          message += " must be sendable";
+        }
+        error(pending.span, DiagId::SemaUnsupported, message);
+      }
+      std::unordered_set<std::uint32_t> seen;
+      if (!type_copyable(type, seen)) {
+        error(pending.span, DiagId::SemaUnsupported,
+              "'para' capture '" + std::string(interner_.view(name)) +
+                  "' must be copyable");
+      }
+    }
+    if (pending.captured_this) {
+      const TypeId base = types_.unqualified(pending.this_type);
+      if (!types_.is_shared_class(base)) {
+        error(pending.span, DiagId::SemaUnsupported, "'para' cannot capture 'this'");
+      } else if (types_.is_const(pending.this_type) &&
+                 !shared_class_const_shareable(base)) {
+        error(pending.span, DiagId::SemaUnsupported,
+              "'para' cannot capture a const 'this' that is not const_shareable");
+      } else if (!types_.is_const(pending.this_type) &&
+                 !shared_class_shareable(base)) {
+        error(pending.span, DiagId::SemaUnsupported,
+              "'para' cannot capture a 'this' that is not shareable");
+      }
+    }
+  }
+  pending_para_captures_.clear();
 }
 
 bool HirBuilder::c_abi_compatible(TypeId type) const {
@@ -544,7 +586,11 @@ bool HirBuilder::type_sendable(TypeId type,
                                std::unordered_set<std::uint32_t>& seen) const {
   if (!types_.valid(type) || types_.is_error(type)) return true;
   if (types_.is_void(type)) return false;
-  if (types_.is_const(type)) return type_sendable(types_.unqualified(type), seen);
+  if (types_.is_const(type)) {
+    const TypeId base = types_.unqualified(type);
+    if (types_.is_shared_class(base)) return shared_class_const_shareable(base);
+    return type_sendable(base, seen);
+  }
   // S13.4.R02.5: the parallel-build owner is an atomic ARC; the single-thread build may
   // use a non-atomic owner, so String is not Send there.
   if (is_string_type(type)) return !single_threaded_;
@@ -565,6 +611,7 @@ bool HirBuilder::type_sendable(TypeId type,
       return true;
     case TypeKind::Array: return type_sendable(types_.info(type).element, seen);
     case TypeKind::Class:
+      return types_.is_shared_class(type) && shared_class_shareable(type);
     case TypeKind::Interface:
     case TypeKind::DynamicInterface:
     case TypeKind::DynamicArray:
@@ -578,7 +625,11 @@ bool HirBuilder::type_shareable(TypeId type,
                                 std::unordered_set<std::uint32_t>& seen) const {
   if (!types_.valid(type) || types_.is_error(type)) return true;
   if (types_.is_void(type)) return false;
-  if (types_.is_const(type)) return type_shareable(types_.unqualified(type), seen);
+  if (types_.is_const(type)) {
+    const TypeId base = types_.unqualified(type);
+    if (types_.is_shared_class(base)) return shared_class_const_shareable(base);
+    return type_shareable(base, seen);
+  }
   // S13.4.R02.5: the parallel-build owner is an atomic ARC; the single-thread build may
   // use a non-atomic owner, so String is not Send there.
   if (is_string_type(type)) return !single_threaded_;
@@ -599,6 +650,7 @@ bool HirBuilder::type_shareable(TypeId type,
       return true;
     case TypeKind::Array: return type_shareable(types_.info(type).element, seen);
     case TypeKind::Class:
+      return types_.is_shared_class(type) && shared_class_shareable(type);
     case TypeKind::Interface:
     case TypeKind::DynamicInterface:
     case TypeKind::DynamicArray:

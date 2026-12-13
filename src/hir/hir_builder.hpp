@@ -175,6 +175,8 @@ class HirBuilder {
   void synthesize_default_constructors();
   // Builds bodies: every non-lazy body, then the lazy bodies reachable from them.
   void build_bodies();
+  // Computes shareable/const_shareable for every shared class after all bodies exist.
+  void finalize_shared_classes();
   void build_function_body(const BodyEntry& entry);
 
   [[nodiscard]] HirStmtId build_block(const ast::BlockStmt& block);
@@ -493,6 +495,12 @@ class HirBuilder {
                                    std::unordered_set<std::uint32_t>& seen) const;
   [[nodiscard]] bool type_shareable(TypeId type,
                                     std::unordered_set<std::uint32_t>& seen) const;
+  [[nodiscard]] bool shared_class_shareable(TypeId type) const;
+  [[nodiscard]] bool shared_class_const_shareable(TypeId type) const;
+  void note_shared_field_access(TypeId owner, std::uint32_t field_index,
+                                const hir::HirPlace& base, Span span);
+  void note_shared_ref_escape(const hir::HirPlace& place, Span span);
+  void note_shared_this_escape(Span span);
   struct ManifestConstant {
     TypeId type;
     enum class Kind { Integer, Float, Bool, String, Null, Function } kind = Kind::Integer;
@@ -807,8 +815,17 @@ class HirBuilder {
   mutable std::unordered_set<std::uint32_t>* active_captures_ = nullptr;
   mutable std::size_t capture_boundary_ = 0;
   mutable bool captured_this_ = false;
-  // Validates the captures collected while building the current `para` section and resets
-  // the tracking state (sendable + copyable, `this` rejected).
+  struct PendingParaCapture {
+    Span span;
+    std::vector<TypeId> local_types;
+    std::vector<InternedString> local_names;
+    bool captured_this = false;
+    TypeId this_type;
+  };
+  std::vector<PendingParaCapture> pending_para_captures_;
+  void validate_para_captures();
+  // Records the captures of the current `para` section for validate_para_captures(), which
+  // runs after shared class capabilities are final, and resets the tracking state.
   void check_para_captures(Span span);
   // Rejects a mutating or borrowing use of a local declared outside the current `para`
   // section: captures are by value, so there is no implicit borrow capture (S16.1.R06.2).
@@ -881,6 +898,20 @@ class HirBuilder {
   bool current_method_is_static_ = false;
   bool current_is_lambda_ = false;
   int lock_depth_ = 0;
+  struct SharedClassState {
+    bool shareable_violation = false;
+    bool const_violation = false;
+    bool ctor_escape = false;
+    bool shareable = false;
+    bool const_shareable = false;
+    struct PublicFieldCheck {
+      TypeId type;
+      Span span;
+      bool is_const = false;
+    };
+    std::vector<PublicFieldCheck> public_fields;
+  };
+  std::unordered_map<std::uint32_t, SharedClassState> shared_classes_;
   // Constructors write into the object under construction, not into caller storage.
   std::unordered_set<std::uint32_t> constructor_functions_;
   int loop_depth_ = 0;
