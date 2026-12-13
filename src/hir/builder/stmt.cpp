@@ -259,6 +259,7 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
                 "a ref return cannot borrow a global variable");
         } else if (std::optional<hir::HirPlace> place = resolve_place(*ret.value)) {
           check_moved_place(*place, ret.span);
+          note_shared_ref_escape(*place, ret.span);
           bool rooted = false;
           bool readonly_root = false;
           if (current_this_.valid()) {

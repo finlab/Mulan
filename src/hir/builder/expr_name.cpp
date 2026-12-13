@@ -143,6 +143,9 @@ HirExprId HirBuilder::build_this_expression(const ast::Expr& expr, TypeId expect
                                           : "'this' is only valid in methods");
           return make_error(expr.span);
         }
+        if (current_ != nullptr && current_->is_constructor) {
+          note_shared_this_escape(expr.span);
+        }
         {
           const TypeId this_type = current_->locals[current_this_.value()].type;
           // A value-type receiver is a pointer internally; `this` in a value context (for

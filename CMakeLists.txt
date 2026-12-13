@@ -121,6 +121,7 @@ add_library(muc_core STATIC
   src/hir/builder/generic.cpp
   src/hir/builder/generic_call.cpp
   src/hir/builder/traits.cpp
+  src/hir/builder/shared_capabilities.cpp
   src/hir/builder/instantiate_interface.cpp
   src/hir/builder/instantiate_type.cpp
   src/hir/builder/type.cpp

@@ -745,6 +745,9 @@ void HirBuilder::complete_struct_body(const PendingAggregate& entry) {
   const ast::StructDecl* declaration = entry.declaration;
   current_unit_ = entry.unit;
   const std::string name(interner_.view(declaration->name));
+  if (declaration->is_class && declaration->is_shared) {
+    shared_classes_[entry.type.value()] = SharedClassState{};
+  }
   std::vector<StructFieldSpec> fields;
   std::vector<PromotedField> promoted;
   std::unordered_map<std::string, bool> seen;
@@ -791,6 +794,10 @@ void HirBuilder::complete_struct_body(const PendingAggregate& entry) {
       if (types_.is_weak(type) && types_.is_shared_class(types_.info(type).element)) {
         error(field.span, DiagId::SemaUnsupported,
               "shared class weak references are not supported in 0.1");
+      }
+      if (!field.is_private) {
+        shared_classes_[entry.type.value()].public_fields.push_back(
+            SharedClassState::PublicFieldCheck{type, field.span, field.is_const});
       }
     }
     fields.push_back({field_name, type, field.is_private, false, field.is_const});

@@ -437,6 +437,11 @@ std::optional<hir::HirPlace> HirBuilder::resolve_place(const ast::Expr& target) 
       const TypeInfo& info = types_.info(current_method_owner_);
       for (std::size_t i = 0; i < info.fields.size(); ++i) {
         if (info.fields[i].name == interner_.view(identifier.name)) {
+          hir::HirPlace base_place{
+              current_this_,
+              {hir::HirProjection{hir::HirProjection::Kind::Deref, HirExprId{}, 0}}};
+          note_shared_field_access(current_method_owner_, static_cast<std::uint32_t>(i),
+                                   base_place, target.span);
           return hir::HirPlace{
               current_this_,
               {hir::HirProjection{hir::HirProjection::Kind::Deref, HirExprId{}, 0},
@@ -735,6 +740,7 @@ std::optional<hir::HirPlace> HirBuilder::resolve_place(const ast::Expr& target) 
             "field '" + std::string(interner_.view(field.field)) + "' of '" +
                 std::string(types_.name(struct_type)) + "' is private");
     }
+    note_shared_field_access(struct_type, *index, *base, target.span);
     base->projections.push_back(hir::HirProjection{hir::HirProjection::Kind::Field,
                                                    HirExprId{}, *index});
     return base;
