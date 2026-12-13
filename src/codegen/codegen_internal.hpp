@@ -55,6 +55,8 @@ class Generator {
   bool write_object(const std::filesystem::path& path);
   [[nodiscard]] const std::string& error() const;
   [[nodiscard]] const std::string& llvm_layout() const;
+  // True when the module references muc_rt_gate_* and must link the sync runtime.
+  [[nodiscard]] bool uses_gate_runtime() const { return uses_gate_runtime_; }
   bool verify_module();
   void optimize_module();
   static void initialize_targets();
@@ -211,6 +213,8 @@ class Generator {
   llvm::BasicBlock* block_at(BlockId id);
   // Dynamic-array reference-count updates are atomic unless the build is single-threaded.
   bool atomic_counts_ = true;
+  // Set when the module emits muc_rt_gate_* calls (shared class lock/gate paths).
+  bool uses_gate_runtime_ = false;
   std::unique_ptr<llvm::DIBuilder> di_builder_;
   std::unique_ptr<DebugInfoBuilder> debug_info_builder_;
   llvm::DICompileUnit* di_compile_unit_ = nullptr;

@@ -163,6 +163,14 @@ HirExprId HirBuilder::build_argument(const ast::Expr& argument,
     return make_error(span);
   }
   check_moved_place(*place, span);
+  // A ref/const-ref/move argument hands the callee the address of the place. A mutable
+  // shared-class field, or the constructor's `this`, thereby escapes the lock discipline
+  // (S08.3.R05: shareable requires no ref escape and no constructor publication).
+  note_shared_ref_escape(*place, span);
+  if (current_ != nullptr && current_->is_constructor && current_this_.valid() &&
+      place->local == current_this_) {
+    note_shared_this_escape(span);
+  }
   if (parameter.mode != hir::ParamMode::ConstRef) {
     check_para_place_use(*place, span,
                          parameter.mode == hir::ParamMode::Move ? "move from" : "borrow");

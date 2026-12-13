@@ -26,6 +26,9 @@ struct CodegenResult {
   std::string error;
   std::string ir;                 // module text, for --dump-llvm and tests
   std::string llvm_data_layout;   // what the target machine reports
+  // The module references muc_rt_gate_* (shared class gate paths) and must link the
+  // embedded sync runtime.
+  bool uses_gate_runtime = false;
 };
 
 // `object_path` may be empty to generate IR only. The TargetInfo data layout is checked

@@ -27,6 +27,10 @@ struct muc_exception {
 
 // The object references are module runtime hooks (muc_rt_retain/release), so the exception
 // runtime owns one reference without knowing the RC layout.
+//
+// Exception payloads are immutable class objects (14 S14.1.R02). Shared classes are excluded
+// from the throwable tag set (08 S08.3.R05), so every payload the runtime can see is a
+// normal class and the non-atomic class hooks below are sufficient.
 extern void muc_rt_retain(void* pointer);
 extern void muc_rt_release(void* pointer);
 

@@ -174,6 +174,7 @@ namespace codegen_detail {
             llvm::Value* object = builder.CreateLoad(type(data.value.type), address);
             const TypeId base = types_.unqualified(data.value.type);
             const std::uint64_t gate_offset = types_.info(base).gate_offset;
+            uses_gate_runtime_ = true;
             llvm::Value* gate_slot = builder.CreateGEP(
                 llvm::Type::getInt8Ty(context_), object,
                 llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_), gate_offset));
@@ -1075,6 +1076,7 @@ namespace codegen_detail {
             llvm::Value* object = operand(builder, data.value);
             const TypeId base = types_.unqualified(data.value.type);
             if (types_.is_shared_class(base)) {
+              uses_gate_runtime_ = true;
               llvm::PointerType* ptr_ty = llvm::PointerType::getUnqual(context_);
               llvm::Value* gate_slot = builder.CreateGEP(
                   llvm::Type::getInt8Ty(context_), object,

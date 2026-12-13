@@ -33,6 +33,7 @@ CodegenResult codegen_llvm(const mir::MirUnit& unit, const TypeTable& types,
   }
   result.ir = generator.ir();
   result.llvm_data_layout = generator.llvm_layout();
+  result.uses_gate_runtime = generator.uses_gate_runtime();
   result.ok = true;
   return result;
 }
