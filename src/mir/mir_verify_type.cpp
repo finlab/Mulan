@@ -28,6 +28,7 @@ namespace mir_verify_detail {
 
   [[nodiscard]] bool Verifier::contains_user_destructor(TypeId type) const {
     if (dtor_types_ == nullptr || !types_.valid(type)) return false;
+    if (types_.is_const(type)) return contains_user_destructor(types_.unqualified(type));
     switch (types_.kind(type)) {
       case TypeKind::Struct: {
         if (dtor_types_->contains(type.value())) return true;

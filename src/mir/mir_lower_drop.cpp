@@ -27,6 +27,7 @@ namespace {
 
 bool MirLowering::contains_user_destructor(TypeId type) const {
   if (!types_.valid(type)) return false;
+  if (types_.is_const(type)) return contains_user_destructor(types_.unqualified(type));
   switch (types_.kind(type)) {
     case TypeKind::Struct: {
       if (hir_.destructors.contains(type.value())) return true;
@@ -50,6 +51,7 @@ bool MirLowering::contains_user_destructor(TypeId type) const {
 
 bool MirLowering::contains_nomove(TypeId type) const {
   if (!types_.valid(type)) return false;
+  if (types_.is_const(type)) return contains_nomove(types_.unqualified(type));
   if (types_.info(type).is_nomove) return true;
   switch (types_.kind(type)) {
     case TypeKind::Struct:
@@ -76,15 +78,16 @@ bool MirLowering::release_needed(TypeId type) const {
   if (managed_value(type)) return true;
   // A static array or variant has no handle of its own, but its leaves may own destructors
   // (S07.4.R07.4: a variant destroys only its active payload).
-  if ((types_.kind(type) == TypeKind::Array || types_.kind(type) == TypeKind::Variant) &&
-      contains_user_destructor(type)) {
+  const TypeId base = types_.unqualified(type);
+  if ((types_.kind(base) == TypeKind::Array || types_.kind(base) == TypeKind::Variant) &&
+      contains_user_destructor(base)) {
     return true;
   }
   return false;
 }
 
 bool MirLowering::emit_struct_drop(MirLocalId local, Span span) {
-  const TypeId type = function_->locals[local.value()].type;
+  const TypeId type = types_.unqualified(function_->locals[local.value()].type);
   if (!types_.is_struct(type)) return false;
   if (!current_block_.valid() || block(current_block_).terminator) return false;
   // A struct with no user destructor still destroys its fields: recurse into fields that

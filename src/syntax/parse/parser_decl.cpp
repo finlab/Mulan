@@ -249,6 +249,15 @@ void Parser::parse_top_item() {
     return;
   }
 
+  bool is_shared = false;
+  if (match(TokenKind::KwShared)) {
+    is_shared = true;
+    if (!at(TokenKind::KwClass)) {
+      error(peek(), DiagId::SemaUnsupported,
+            "'shared' is only allowed on class declarations");
+    }
+  }
+
   bool is_nocopy = false;
   bool is_nomove = false;
   while (at(TokenKind::Identifier) &&
@@ -275,6 +284,10 @@ void Parser::parse_top_item() {
     error(peek(), DiagId::SemaUnsupported,
           "nocopy/nomove are only allowed on struct declarations");
   }
+  if (is_shared && (is_nocopy || is_nomove)) {
+    error(peek(), DiagId::SemaUnsupported,
+          "nocopy/nomove are only allowed on struct declarations");
+  }
 
   if (at(TokenKind::KwStruct)) {
     auto* declaration = parse_struct_decl(visibility, layout);
@@ -289,7 +302,8 @@ void Parser::parse_top_item() {
       error(peek(), DiagId::SemaUnsupported,
             "layout modifiers are not allowed on classes");
     }
-    parse_struct_decl(visibility, ast::LayoutSpec{}, true);
+    auto* declaration = parse_struct_decl(visibility, ast::LayoutSpec{}, true);
+    if (declaration != nullptr) declaration->is_shared = is_shared;
     return;
   }
   if (at(TokenKind::KwEnum)) {

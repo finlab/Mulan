@@ -59,10 +59,11 @@ TypeId mirror_place_type(const TypeTable& types, const mir::MirFunction& functio
 }  // namespace
 
 bool MirLowering::managed_value(TypeId type) const {
+  const TypeId base = types_.unqualified(type);
   // A struct with a user destructor owns its fields: the destructor (emit_struct_drop) is the
   // single release path, so the whole-value machinery must not release through it as well.
-  if (types_.is_struct(type) && hir_.destructors.contains(type.value())) return false;
-  return types_.needs_lifecycle(type);
+  if (types_.is_struct(base) && hir_.destructors.contains(base.value())) return false;
+  return types_.needs_lifecycle(base);
 }
 
 void MirLowering::insert_class_rc(mir::MirUnit& unit) {
@@ -79,7 +80,7 @@ void MirLowering::insert_class_rc(mir::MirUnit& unit) {
     // parameters and the implicit class receiver are borrowed and stay untouched.
     const auto by_value_handle_param = [&](const mir::MirLocal& local) {
       if (!local.is_param || local.is_receiver || local.is_ref) return false;
-      const TypeId type = local.type;
+      const TypeId type = types_.unqualified(local.type);
       return types_.is_class(type) || types_.is_interface_value(type) ||
              types_.is_dynamic_array(type) || types_.is_delegate(type) ||
              types_.is_weak(type);
@@ -89,12 +90,12 @@ void MirLowering::insert_class_rc(mir::MirUnit& unit) {
     // every exit. Manual-lifecycle aggregates keep their destructor as the release path.
     const auto by_value_aggregate_param = [&](const mir::MirLocal& local) {
       if (!local.is_param || local.is_receiver || local.is_ref) return false;
-      if (!types_.is_struct(local.type) && !types_.is_union(local.type) &&
-          !types_.is_variant(local.type) &&
-          types_.kind(local.type) != TypeKind::Array) {
+      const TypeId type = types_.unqualified(local.type);
+      if (!types_.is_struct(type) && !types_.is_union(type) &&
+          !types_.is_variant(type) && types_.kind(type) != TypeKind::Array) {
         return false;
       }
-      return managed_value(local.type) && !contains_user_destructor(local.type);
+      return managed_value(type) && !contains_user_destructor(type);
     };
     const auto owned_param = [&](const mir::MirLocal& local) {
       return by_value_handle_param(local) || by_value_aggregate_param(local);

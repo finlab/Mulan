@@ -99,6 +99,9 @@ struct TypeInfo {
   std::uint32_t object_bits = 0;         // Class only: heap object size
   std::uint32_t object_align = 1;        // Class only: heap object alignment
   std::uint32_t borrow_offset = 0;       // Class only: active-borrow word offset (bytes)
+  std::uint32_t borrow_bits = 64;        // Class only: borrow count width (32 in 0.1)
+  std::uint32_t gate_offset = 0;         // Shared class only: lazy gate slot offset
+  bool is_shared = false;                // Shared class: atomic RC + gate slot
   bool is_complete = true;               // false while an aggregate placeholder awaits fields
   bool is_unsafe = false;                // FunctionPointer only
   bool is_noexcept = false;              // FunctionPointer only
@@ -162,7 +165,8 @@ class TypeTable {
   void complete_struct(TypeId id, const std::vector<StructFieldSpec>& fields, bool packed,
                        std::uint32_t explicit_align, bool is_nocopy = false,
                        bool is_nomove = false) const;
-  void complete_class(TypeId id, const std::vector<StructFieldSpec>& fields) const;
+  void complete_class(TypeId id, const std::vector<StructFieldSpec>& fields,
+                      bool is_shared = false) const;
   // Variant counterpart: register an empty placeholder so a payload can refer to the
   // variant being declared, then fill the alternatives.
   TypeId declare_variant(std::string key, std::string display_name) const;
@@ -250,6 +254,10 @@ class TypeTable {
   [[nodiscard]] bool is_union(TypeId id) const { return kind(id) == TypeKind::Union; }
   [[nodiscard]] bool is_variant(TypeId id) const { return kind(id) == TypeKind::Variant; }
   [[nodiscard]] bool is_class(TypeId id) const { return kind(id) == TypeKind::Class; }
+  [[nodiscard]] bool is_shared_class(TypeId id) const {
+    const TypeId base = unqualified(id);
+    return is_class(base) && info(base).is_shared;
+  }
   [[nodiscard]] bool is_weak(TypeId id) const { return kind(id) == TypeKind::Weak; }
   [[nodiscard]] bool is_interface(TypeId id) const {
     return kind(id) == TypeKind::Interface;

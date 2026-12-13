@@ -220,7 +220,8 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
     for (LocalId param : function.params) {
       const hir::HirLocal& local = function.locals[param.value()];
       if (!local.is_ref || local.is_const) continue;
-      const TypeId owner = types_.info(lowered.locals[param.value()].type).element;
+      const TypeId owner =
+          types_.unqualified(types_.info(lowered.locals[param.value()].type).element);
       if (!types_.is_class(owner) && !types_.is_dynamic_array(owner)) continue;
       mir::Place place{MirLocalId{param.value()}, {}};
       place.projections.push_back(

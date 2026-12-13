@@ -256,10 +256,26 @@ MU_TEST(types, class_layout_uses_a_pointer_handle_and_heap_object) {
   CHECK(t.is_class(id));
   CHECK_EQ(t.info(id).bits, 64u);   // handle
   CHECK_EQ(t.info(id).align, 8u);
-  CHECK_EQ(t.info(id).object_bits, 192u);  // refcount + two ints + borrow word
+  CHECK_EQ(t.info(id).object_bits, 192u);  // 16-byte header + two ints
   CHECK_EQ(t.info(id).object_align, 8u);
-  CHECK_EQ(t.info(id).fields[0].offset, 8u);
-  CHECK_EQ(t.info(id).fields[1].offset, 12u);
+  CHECK_EQ(t.info(id).borrow_offset, 8u);
+  CHECK_EQ(t.info(id).borrow_bits, 32u);
+  CHECK_EQ(t.info(id).gate_offset, 0u);
+  CHECK_EQ(t.info(id).fields[0].offset, 16u);
+  CHECK_EQ(t.info(id).fields[1].offset, 20u);
+}
+
+MU_TEST(types, shared_class_layout_has_a_gate_slot_and_32_bit_borrow) {
+  Types types("x86_64-pc-windows-msvc");
+  auto& t = types.table;
+  const auto placeholder = t.declare_aggregate_type("Shared", "Shared", true);
+  t.complete_class(placeholder, {{"v", t.int_type()}}, true);
+  CHECK(t.is_shared_class(placeholder));
+  CHECK_EQ(t.info(placeholder).object_bits, 192u);  // 16-byte header + int + padding
+  CHECK_EQ(t.info(placeholder).borrow_offset, 4u);
+  CHECK_EQ(t.info(placeholder).borrow_bits, 32u);
+  CHECK_EQ(t.info(placeholder).gate_offset, 8u);
+  CHECK_EQ(t.info(placeholder).fields[0].offset, 16u);
 }
 
 MU_TEST(types, variant_layout_has_tag_and_payload_area) {

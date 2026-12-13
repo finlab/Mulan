@@ -36,6 +36,7 @@ using namespace hir_detail;
 bool HirBuilder::type_copyable(TypeId type,
                                std::unordered_set<std::uint32_t>& seen) const {
   if (!types_.valid(type) || types_.is_error(type)) return true;
+  if (types_.is_const(type)) return type_copyable(types_.unqualified(type), seen);
   if (types_.is_void(type)) return false;
   if (!seen.insert(type.value()).second) return true;
   switch (types_.kind(type)) {
@@ -227,6 +228,7 @@ bool HirBuilder::type_has_default(TypeId type,
 bool HirBuilder::type_is_pod(TypeId type,
                              std::unordered_set<std::uint32_t>& seen) const {
   if (!types_.valid(type) || types_.is_error(type)) return true;
+  if (types_.is_const(type)) return type_is_pod(types_.unqualified(type), seen);
   if (types_.is_void(type)) return false;
   if (is_string_type(type)) return false;
   if (!seen.insert(type.value()).second) return true;
@@ -497,6 +499,7 @@ void HirBuilder::check_para_captures(Span span) {
 
 bool HirBuilder::c_abi_compatible(TypeId type) const {
   if (is_string_type(type)) return false;  // S13.4.R02.7 / S17
+  if (types_.is_const(type)) return c_abi_compatible(types_.unqualified(type));
   switch (types_.kind(type)) {
     case TypeKind::Bool:
     case TypeKind::Byte:
@@ -541,6 +544,7 @@ bool HirBuilder::type_sendable(TypeId type,
                                std::unordered_set<std::uint32_t>& seen) const {
   if (!types_.valid(type) || types_.is_error(type)) return true;
   if (types_.is_void(type)) return false;
+  if (types_.is_const(type)) return type_sendable(types_.unqualified(type), seen);
   // S13.4.R02.5: the parallel-build owner is an atomic ARC; the single-thread build may
   // use a non-atomic owner, so String is not Send there.
   if (is_string_type(type)) return !single_threaded_;
@@ -574,6 +578,7 @@ bool HirBuilder::type_shareable(TypeId type,
                                 std::unordered_set<std::uint32_t>& seen) const {
   if (!types_.valid(type) || types_.is_error(type)) return true;
   if (types_.is_void(type)) return false;
+  if (types_.is_const(type)) return type_shareable(types_.unqualified(type), seen);
   // S13.4.R02.5: the parallel-build owner is an atomic ARC; the single-thread build may
   // use a non-atomic owner, so String is not Send there.
   if (is_string_type(type)) return !single_threaded_;
