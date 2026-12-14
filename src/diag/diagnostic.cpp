@@ -117,6 +117,8 @@ constexpr DiagInfo kDiagnostics[] = {
      "copying a large static array"},
     {DiagId::HintUnionNoZeroValue, Severity::Hint, "H_UNION_NO_ZERO_VALUE",
      "union has no valid zero-valued member representation"},
+    {DiagId::SemaCustomForRefUnsafe, Severity::Error, "E_CUSTOM_FOR_REF_UNSAFE",
+     "a borrowed for-in over a custom container requires a borrow guard or 'unsafe'"},
 };
 
 static_assert(sizeof(kDiagnostics) / sizeof(kDiagnostics[0]) ==

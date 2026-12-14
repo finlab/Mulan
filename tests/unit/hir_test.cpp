@@ -2330,8 +2330,9 @@ MU_TEST(hir, iterates_user_containers) {
   Lowered good(
       "struct A { int[3] d; int length() const { return 3; } "
       "ref int operator[](isize i) { return d[i]; } }\n"
-      "int main() { A a = {{1, 2, 3}}; int s = 0; for x in a { s = s + x; } "
-      "for ref y in a { s = s + y; } return s - 12; }\n");
+      "int main() { A a = {{1, 2, 3}}; int s = 0; for x in a { s = s + x; }\n"
+      "// SAFETY: A owns its inline storage; the loop cannot reallocate it.\n"
+      "unsafe { for ref y in a { s = s + y; } } return s - 12; }\n");
   CHECK(!good.diag.has_errors());
   CHECK(!good.verify().has_value());
   Lowered no_index(

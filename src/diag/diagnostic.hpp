@@ -84,6 +84,7 @@ enum class DiagId : std::uint16_t {
   MemIntrinsicViolation,
   HintLargeArrayCopy,
   HintUnionNoZeroValue,
+  SemaCustomForRefUnsafe,
   Count,
 };
 
