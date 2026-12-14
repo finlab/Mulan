@@ -318,7 +318,14 @@ HirExprId HirBuilder::build_string_expression(const ast::Expr& expr, TypeId expe
             const TypeId type = types_.unqualified(raw_type);
             if (is_string_type(type)) {
               if (raw_type != string_type_) convert_to(piece, string_type_);
-            } else if (types_.is_integer(type)) {
+            } else if (types_.is_integer(type) || types_.is_enum(type)) {
+              // An enum formats through its underlying `int` (03 S03.3.R01).
+              TypeId format_type = type;
+              if (types_.is_enum(type)) {
+                format_type = types_.int_type();
+                piece = unit_.add_expr(format_type, part.expression->span,
+                                       hir::HirCast{piece});
+              }
               int base = 10;
               bool uppercase = false;
               int width = 0;
@@ -371,8 +378,26 @@ HirExprId HirBuilder::build_string_expression(const ast::Expr& expr, TypeId expe
                 }
               }
               const bool padded = center || custom_pad;
+              // Hex/octal print the two's-complement bits of the source width; widening a
+              // signed value straight to `ulong` would sign-extend it and defeat `08x`.
+              TypeId format_signed_type = format_type;
+              if (base != 10 && types_.is_signed_integer(format_type)) {
+                TypeId unsigned_type = format_type;
+                switch (types_.kind(format_type)) {
+                  case TypeKind::Char: unsigned_type = types_.byte_type(); break;
+                  case TypeKind::Short: unsigned_type = types_.ushort_type(); break;
+                  case TypeKind::Int: unsigned_type = types_.uint_type(); break;
+                  case TypeKind::Long: unsigned_type = types_.ulong_type(); break;
+                  case TypeKind::ISize: unsigned_type = types_.usize_type(); break;
+                  default: break;
+                }
+                piece = unit_.add_expr(unsigned_type, part.expression->span,
+                                       hir::HirCast{piece});
+                format_signed_type = unsigned_type;
+              }
               piece = call_string_helper(
-                  types_.is_signed_integer(type) ? string_format_int_ : string_format_uint_,
+                  types_.is_signed_integer(format_signed_type) ? string_format_int_
+                                                               : string_format_uint_,
                   part.expression->span,
                   {piece,
                    unit_.add_expr(types_.int_type(), part.expression->span,
@@ -483,7 +508,8 @@ HirExprId HirBuilder::build_string_expression(const ast::Expr& expr, TypeId expe
                                      hir::HirConditional{piece, yes, no});
             } else {
               error(part.expression->span, DiagId::SemaUnsupported,
-                    "f-string interpolation supports String, integers, and bool");
+                    "f-string interpolation supports String, integers, bool, and enum "
+                    "values; formatting user-defined types awaits std.fmt");
               piece = make_error(expr.span);
             }
           }
