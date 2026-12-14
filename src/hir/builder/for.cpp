@@ -709,6 +709,13 @@ HirStmtId HirBuilder::build_for_in_range(const ast::ForInStmt& for_in) {
 
 HirStmtId HirBuilder::build_for_in(const ast::ForInStmt& for_in) {
   if (for_in.range_end != nullptr) return build_for_in_range(for_in);
+  // S05.2.R04.8: a borrowed binding needs addressable element storage. Materializing a
+  // temporary would make every write through the binding disappear into the hidden copy.
+  if (for_in.by_reference && !place_capable_expr(*for_in.iterable)) {
+    error(for_in.iterable->span, DiagId::SemaTypeMismatch,
+          "a 'for ref' binding requires an addressable sequence, not a temporary");
+    return {};
+  }
   std::optional<hir::HirPlace> iterable =
       place_capable_expr(*for_in.iterable)
           ? resolve_place(*for_in.iterable)
