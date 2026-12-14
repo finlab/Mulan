@@ -463,6 +463,20 @@ namespace mir_verify_detail {
                                "float-to-int check");
               check_policy(data.policy, statement.unsafe, "float-to-int check");
 
+            } else if constexpr (std::is_same_v<T, mir::CheckEnumValueStmt>) {
+              if (!check_operand(function, data.value, "enum-value check")) return;
+              if (!types_.is_integer(data.value.type)) {
+                fail("enum-value check: operand is not an integer");
+                return;
+              }
+              if (!types_.is_enum(data.enum_type)) {
+                fail("enum-value check: destination is not an enum");
+                return;
+              }
+              check_fail_block(function, data.fail, types_.type_cast_error_type(),
+                               "enum-value check");
+              check_policy(data.policy, statement.unsafe, "enum-value check");
+
             } else if constexpr (std::is_same_v<T, mir::DynamicUpcastStmt>) {
               if (!data.receiver.valid() ||
                   data.receiver.value() >= function.locals.size() ||

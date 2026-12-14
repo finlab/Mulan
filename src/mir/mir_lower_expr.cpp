@@ -649,6 +649,14 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
             check.fail = emit_raise(types_.arithmetic_error_type(), expr.span);
             emit(mir::Stmt{expr.span, std::move(check)});
           }
+          if (types_.is_enum(expr.type) && types_.is_integer(hir_.expr(data.value).type)) {
+            // S03.3.R02.3: an integer cast to an enum must name one of its variant values.
+            mir::CheckEnumValueStmt check;
+            check.value = operand;
+            check.enum_type = expr.type;
+            check.fail = emit_raise(types_.type_cast_error_type(), expr.span);
+            emit(mir::Stmt{expr.span, std::move(check)});
+          }
           const MirLocalId destination = new_temp(expr.type);
           mir::AssignStmt assign;
           assign.place = mir::Place{destination, {}};
