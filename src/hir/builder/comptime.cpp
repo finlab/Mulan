@@ -735,10 +735,7 @@ HirExprId HirBuilder::build_manifest_value(const ManifestConstant& value, Span s
   const auto literal_bits = [&](TypeId type) -> std::uint64_t {
     const std::uint64_t bits = types_.info(type).bits;
     if (bits == 0 || bits > 64) return static_cast<std::uint64_t>(value.integer);
-    const bool is_unsigned =
-        types_.is_integer(type) && !types_.is_signed_integer(type);
-    return static_cast<std::uint64_t>(
-        int_ops::wrap_integer(value.integer, static_cast<int>(bits), is_unsigned));
+    return int_ops::as_unsigned_bits(value.integer, static_cast<int>(bits));
   };
   if (types_.is_enum(value.type)) {
     return unit_.add_expr(value.type, span,
