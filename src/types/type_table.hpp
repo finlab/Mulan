@@ -9,6 +9,7 @@
 #pragma once
 
 #include <cstdint>
+#include <deque>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -308,7 +309,11 @@ class TypeTable {
  private:
   [[nodiscard]] bool needs_lifecycle(TypeId id, std::vector<std::uint32_t>& visiting) const;
 
-  mutable std::vector<TypeInfo> types_;
+  // References to TypeInfo must stay valid while later declarations grow the table:
+  // builders cache `types_.info(...)` across expression/body construction, and a vector
+  // would reallocate underneath them. `std::deque` never invalidates references on
+  // push_back.
+  mutable std::deque<TypeInfo> types_;
   mutable std::unordered_map<std::uint32_t, TypeId> pointer_types_;
   mutable std::unordered_map<std::uint32_t, TypeId> dynamic_array_types_;
   mutable std::unordered_map<std::uint64_t, TypeId> array_types_;
