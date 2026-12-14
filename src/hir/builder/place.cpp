@@ -161,13 +161,15 @@ HirExprId HirBuilder::build_index(const ast::Expr& index, Span span) {
                        : unit_.add_expr(isize, unit_.expr(value).span,
                                         hir::HirCast{value});
   }
-  // S02.2.R04.2: a signed integer narrower than isize may be used as an index. HIR records
-  // it as an explicit cast so the verifier does not have to special-case index contexts.
-  if (types_.is_signed_integer(type) && types_.info(type).bits < types_.info(isize).bits) {
+  // S02.2.R04.2 with S02.3.R07: any signed integer whose value set fits isize may index,
+  // including an equal-width spelling such as `long` on a 64-bit target. HIR records an
+  // explicit cast so the verifier does not have to special-case index contexts.
+  if (types_.is_signed_integer(type) &&
+      types_.info(type).bits <= types_.info(isize).bits) {
     return unit_.add_expr(isize, unit_.expr(value).span, hir::HirCast{value});
   }
   error(span, DiagId::SemaTypeMismatch,
-        "array index must be isize or a narrower signed integer; use 'as isize'");
+        "array index must be isize or a signed integer that fits isize; use 'as isize'");
   return value;
 }
 
