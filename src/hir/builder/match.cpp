@@ -773,7 +773,8 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
   std::vector<VariantPatternNode> variant_patterns;
   std::vector<std::optional<std::size_t>> arm_variant_patterns(arm_list.size());
   std::unordered_set<std::string> seen_variant_pattern_keys;
-  const TypeInfo& variant_info = types_.info(type);
+  // Do not cache `types_.info(type)` here: building earlier arms can grow the type table
+  // and reallocate its vector, invalidating the reference for later arms.
 
   const std::function<std::optional<std::size_t>(const ast::Expr&, TypeId)>
       parse_variant_pattern = [&](const ast::Expr& pattern,
@@ -1063,7 +1064,7 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
       if (pattern_index.has_value()) {
         const VariantPatternNode& pattern = variant_patterns[*pattern_index];
         alternative = pattern.alternative;
-        const VariantAlt& alt = variant_info.alternatives[*alternative];
+        const VariantAlt alt = types_.info(type).alternatives[*alternative];
         std::vector<std::pair<InternedString, LocalId>> bindings;
         std::vector<HirStmtId> initializers;
         const bool scoped_bindings = !pattern.payload.empty();
@@ -1272,7 +1273,8 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
   if (variant_match) {
     // One tag check per alternative; nested payload patterns form an inner if-chain so a
     // failed inner match still falls through to the next arm of the same alternative.
-    std::vector<std::vector<std::size_t>> groups(variant_info.alternatives.size());
+    std::vector<std::vector<std::size_t>> groups(
+        types_.info(type).alternatives.size());
     for (std::size_t i = 0; i < arm_list.size(); ++i) {
       if (variant_keys[i].has_value()) {
         groups[*variant_keys[i]].push_back(i);
