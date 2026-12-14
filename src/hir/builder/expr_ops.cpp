@@ -55,6 +55,20 @@ HirExprId HirBuilder::build_unary_expression(const ast::Expr& expr, TypeId expec
             const TypeId type = expected == types_.long_type() ? expected : types_.long_type();
             return finish(add(type, hir::HirIntLiteral{kLongMinMagnitude}));
           }
+          // A negated unsuffixed literal takes the expected type when the negative value
+          // fits it (S01.4.R03.1): `char c = -1` is one char literal, not a narrowing
+          // conversion of an int value. `-` stays the ordinary unary operator (S01.4.R05).
+          if (literal.suffix == IntSuffix::None && expected.valid() &&
+              types_.is_signed_integer(expected)) {
+            const std::uint64_t bits = types_.info(expected).bits;
+            const std::uint64_t magnitude_limit =
+                bits >= 64 ? kLongMinMagnitude : (std::uint64_t{1} << (bits - 1));
+            if (literal.value <= magnitude_limit) {
+              const std::uint64_t mask =
+                  bits >= 64 ? ~std::uint64_t{0} : (std::uint64_t{1} << bits) - 1;
+              return finish(add(expected, hir::HirIntLiteral{(0 - literal.value) & mask}));
+            }
+          }
         }
         if (unary.op == UnaryOp::AddressOf) {
           if (unary.operand->kind == ast::NodeKind::Identifier) {
@@ -75,9 +89,31 @@ HirExprId HirBuilder::build_unary_expression(const ast::Expr& expr, TypeId expec
               }
             }
           }
-          if (!place_capable_expr(*unary.operand) &&
-              unary.operand->kind != ast::NodeKind::Paren &&
-              unary.operand->kind != ast::NodeKind::Call) {
+          // A call denotes storage only when it returns `ref`/`const ref` (06); every other
+          // call produces a temporary value, which has no address (02 S02.4.R07.1).
+          const ast::Expr* called = unary.operand;
+          while (called->kind == ast::NodeKind::Paren) {
+            called = static_cast<const ast::ParenExpr&>(*called).inner;
+          }
+          if (called->kind == ast::NodeKind::Call) {
+            const auto callee = direct_callee(static_cast<const ast::CallExpr&>(*called));
+            if (!callee.has_value() || !unit_.function(*callee).returns_ref) {
+              error(expr.span, DiagId::SemaTypeMismatch,
+                    "cannot take the address of a temporary value");
+              return make_error(expr.span);
+            }
+            // The ref return already is the referent's address; `&f()` is that pointer.
+            const HirExprId pointer = build_expr(*called, TypeId{}, true);
+            const TypeId pointer_type = unit_.expr(pointer).type;
+            if (types_.is_error(pointer_type)) return make_error(expr.span);
+            if (!types_.is_pointer(pointer_type)) {
+              error(expr.span, DiagId::SemaTypeMismatch,
+                    "a ref-returning call did not produce a reference");
+              return make_error(expr.span);
+            }
+            return finish(pointer);
+          }
+          if (!place_capable_expr(*unary.operand)) {
             error(expr.span, DiagId::SemaTypeMismatch,
                   "cannot take the address of a temporary value");
             return make_error(expr.span);
@@ -100,6 +136,9 @@ HirExprId HirBuilder::build_unary_expression(const ast::Expr& expr, TypeId expec
           }
           std::optional<hir::HirPlace> place = resolve_place(*unary.operand);
           if (!place) return make_error(expr.span);
+          // A moved-from value may not be read, referenced, moved again, or addressed
+          // (02 S02.4.R07.1).
+          check_moved_place(*place, expr.span);
           check_para_place_use(*place, expr.span, "take the address of");
           note_shared_ref_escape(*place, expr.span);
           const TypeId place_type_ = place_type(*place);
@@ -140,7 +179,8 @@ HirExprId HirBuilder::build_unary_expression(const ast::Expr& expr, TypeId expec
           }
           if (types_.kind(moved_type) == TypeKind::Struct ||
               types_.kind(moved_type) == TypeKind::Variant ||
-              types_.kind(moved_type) == TypeKind::Union) {
+              types_.kind(moved_type) == TypeKind::Union ||
+              types_.kind(moved_type) == TypeKind::Array) {
             std::unordered_set<std::uint32_t> seen;
             if (!type_movable(moved_type, seen)) {
               error(expr.span, DiagId::SemaUnsupported,
@@ -432,6 +472,18 @@ HirExprId HirBuilder::build_question_expression(const ast::Expr& expr, TypeId ex
     return unit_.add_expr(type, expr.span, std::move(data));
   };
   if (expr.kind == ast::NodeKind::Question) {
+        // `?` early-returns a value; it is forbidden in a noexcept context, where it could
+        // only fail by escaping as an exception (S04.5.R03.7, S05.5.R02.4).
+        if (current_ != nullptr && current_->is_noexcept) {
+          error(expr.span, DiagId::SemaUnsupported,
+                "'?' cannot be used in a noexcept function");
+          return make_error(expr.span);
+        }
+        if (para_section_depth_ > 0) {
+          error(expr.span, DiagId::SemaUnsupported,
+                "'?' cannot be used in a para section");
+          return make_error(expr.span);
+        }
         const auto& question = static_cast<const ast::QuestionExpr&>(expr);
         const HirExprId value = build_expr(*question.value, TypeId{});
         const TypeId source = unit_.expr(value).type;
