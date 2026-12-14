@@ -20,6 +20,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 
@@ -48,6 +49,7 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
     EscapeOrigins origins;
   };
   std::vector<CaptureInfo> capture_infos;
+  std::unordered_map<std::uint32_t, ast::CaptureMode> seen_captures;
   TypeId env_type{};
   if (!lambda.captures.empty()) {
     std::vector<StructFieldSpec> fields;
@@ -80,6 +82,19 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
         local_id = *local;
       }
       const TypeId type = current_->locals[local_id.value()].type;
+      // A capture list may name each outer variable once; duplicates and conflicting
+      // modifiers are errors (06 S06.4.R03.10).
+      if (const auto [previous, inserted] =
+              seen_captures.emplace(local_id.value(), capture.mode);
+          !inserted) {
+        error(lambda.span, DiagId::SemaDuplicateName,
+              previous->second == capture.mode
+                  ? "duplicate capture of '" +
+                        std::string(interner_.view(capture_name)) + "'"
+                  : "conflicting capture modifiers for '" +
+                        std::string(interner_.view(capture_name)) + "'");
+        continue;
+      }
       const bool struct_this = capture.is_this && types_.is_pointer(type);
       const TypeId capture_type =
           struct_this ? types_.info(type).element : type;
