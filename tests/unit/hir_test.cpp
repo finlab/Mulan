@@ -2531,6 +2531,22 @@ MU_TEST(hir, lowers_unit_constants) {
   Lowered string_mismatch(
       "const int X = \"hi\";\nint main() { return X; }\n");
   CHECK(string_mismatch.diag.has_errors());
+  // Manifest values hold signed 64-bit mathematical values; the literal must carry
+  // the 32-bit bit pattern of the declared type, not a sign-extended 64-bit value.
+  Lowered negative(
+      "const int NEG = -1;\nint main() { return NEG; }\n");
+  CHECK(!negative.diag.has_errors());
+  const auto* negative_literal =
+      std::get_if<muc::hir::HirIntLiteral>(&negative.unit.expr(negative.first_return().value).data);
+  CHECK(negative_literal != nullptr);
+  if (negative_literal != nullptr) CHECK_EQ(negative_literal->value, 0xFFFFFFFFull);
+  Lowered minimum(
+      "const int MIN = -2147483647 - 1;\nint main() { return MIN; }\n");
+  CHECK(!minimum.diag.has_errors());
+  const auto* minimum_literal =
+      std::get_if<muc::hir::HirIntLiteral>(&minimum.unit.expr(minimum.first_return().value).data);
+  CHECK(minimum_literal != nullptr);
+  if (minimum_literal != nullptr) CHECK_EQ(minimum_literal->value, 0x80000000ull);
 }
 
 MU_TEST(hir, enforces_nocopy_nomove) {
