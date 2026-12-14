@@ -168,6 +168,25 @@ namespace codegen_detail {
             llvm::Value* failed = builder.CreateOr(
                 invalid, builder.CreateOr(too_low, too_high));
             branch_on_failure(builder, failed, data.fail);
+          } else if constexpr (std::is_same_v<T, mir::CheckEnumValueStmt>) {
+            // Compare the mathematical value against every variant in a common 64-bit
+            // domain so a truncated narrower source cannot produce a false match.
+            llvm::Value* value = operand(builder, data.value);
+            llvm::Type* i64 = llvm::Type::getInt64Ty(context_);
+            llvm::Value* wide = types_.is_signed_integer(data.value.type)
+                                    ? builder.CreateSExtOrTrunc(value, i64)
+                                    : builder.CreateZExtOrTrunc(value, i64);
+            llvm::Value* matched = nullptr;
+            for (const EnumVariant& variant : types_.info(data.enum_type).variants) {
+              llvm::Value* equal = builder.CreateICmpEQ(
+                  wide, llvm::ConstantInt::get(
+                            i64, static_cast<std::uint64_t>(variant.value), true));
+              matched = matched == nullptr ? equal : builder.CreateOr(matched, equal);
+            }
+            llvm::Value* failed = matched == nullptr
+                                      ? llvm::ConstantInt::getTrue(context_)
+                                      : builder.CreateNot(matched);
+            branch_on_failure(builder, failed, data.fail);
           } else if constexpr (std::is_same_v<T, mir::LockEnterStmt>) {
             llvm::PointerType* ptr_ty = llvm::PointerType::getUnqual(context_);
             llvm::Value* address = operand_address(builder, data.value);

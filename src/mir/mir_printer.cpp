@@ -270,6 +270,10 @@ class Printer {
             line(3, "check_float_to_int " + operand(function, data.value) + " -> " +
                         std::string(types_.name(data.to)) + " else bb" +
                         std::to_string(data.fail.value()));
+          } else if constexpr (std::is_same_v<T, mir::CheckEnumValueStmt>) {
+            line(3, "check_enum_value " + operand(function, data.value) + " in " +
+                        std::string(types_.name(data.enum_type)) + " else bb" +
+                        std::to_string(data.fail.value()));
           } else if constexpr (std::is_same_v<T, mir::BorrowAcquireStmt>) {
             line(3, place(function, mir::Place{data.destination, {}}) + " = borrow " +
                         operand(function, data.value));

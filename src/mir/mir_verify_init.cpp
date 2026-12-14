@@ -77,6 +77,12 @@ namespace mir_verify_detail {
             predecessors[float_check->fail.value()].push_back(
                 BlockId{static_cast<std::uint32_t>(b)});
           }
+        } else if (const auto* enum_check =
+                       std::get_if<mir::CheckEnumValueStmt>(&statement.data)) {
+          if (enum_check->fail.valid() && enum_check->fail.value() < blocks) {
+            predecessors[enum_check->fail.value()].push_back(
+                BlockId{static_cast<std::uint32_t>(b)});
+          }
         } else if (const auto* weak_upgrade =
                        std::get_if<mir::WeakUpgradeStmt>(&statement.data)) {
           if (weak_upgrade->throwing && weak_upgrade->fail.valid() &&
@@ -415,6 +421,9 @@ namespace mir_verify_detail {
               } else if constexpr (std::is_same_v<T, mir::CheckFloatToIntStmt>) {
                 check_operand_initialized(function, function_index, b, data.value,
                                           initialized);
+              } else if constexpr (std::is_same_v<T, mir::CheckEnumValueStmt>) {
+                check_operand_initialized(function, function_index, b, data.value,
+                                          initialized);
               } else {
                 for (const mir::Operand& arg : data.args) {
                   check_operand_initialized(function, function_index, b, arg, initialized);
@@ -460,6 +469,7 @@ namespace mir_verify_detail {
                           std::is_same_v<T, mir::CheckNullStmt> ||
                           std::is_same_v<T, mir::CheckArithmeticStmt> ||
                           std::is_same_v<T, mir::CheckFloatToIntStmt> ||
+                          std::is_same_v<T, mir::CheckEnumValueStmt> ||
                           std::is_same_v<T, mir::BorrowCheckStmt> ||
                           std::is_same_v<T, mir::TagCheckStmt> ||
                           std::is_same_v<T, mir::DynamicCastStmt>) {

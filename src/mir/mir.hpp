@@ -290,6 +290,14 @@ struct CheckFloatToIntStmt {
   CheckPolicy policy = CheckPolicy::AlwaysCheck;
 };
 
+// Traps an integer value that is not one of an enum's variant values (S03.3.R02.3).
+struct CheckEnumValueStmt {
+  Operand value;
+  TypeId enum_type;
+  BlockId fail;  // raised as TypeCastError when no variant matches
+  CheckPolicy policy = CheckPolicy::AlwaysCheck;
+};
+
 // Upgrade a weak class handle; a dead target branches to `fail` (WeakExpiredError).
 struct WeakUpgradeStmt {
   MirLocalId destination;
@@ -484,6 +492,7 @@ struct ReleaseStmt {
 using StmtData = std::variant<AssignStmt, ClearStmt, CallStmt, CheckBoundsStmt, CheckNullStmt,
                               CheckArithmeticStmt,
                               CheckFloatToIntStmt,
+                              CheckEnumValueStmt,
                               WeakUpgradeStmt, BorrowAcquireStmt, BorrowReleaseStmt,
                               LockEnterStmt, LockExitStmt,
                               BorrowCheckStmt, TagCheckStmt,

@@ -151,6 +151,8 @@ class Verifier {
             operand(data.rhs);
           } else if constexpr (std::is_same_v<T, mir::CheckFloatToIntStmt>) {
             operand(data.value);
+          } else if constexpr (std::is_same_v<T, mir::CheckEnumValueStmt>) {
+            operand(data.value);
           } else if constexpr (std::is_same_v<T, mir::WeakUpgradeStmt>) {
             operand(data.weak);
           } else if constexpr (std::is_same_v<T, mir::BorrowAcquireStmt> ||
@@ -212,6 +214,7 @@ class Verifier {
                         std::is_same_v<T, mir::CheckNullStmt> ||
                         std::is_same_v<T, mir::CheckArithmeticStmt> ||
                         std::is_same_v<T, mir::CheckFloatToIntStmt> ||
+                        std::is_same_v<T, mir::CheckEnumValueStmt> ||
                         std::is_same_v<T, mir::TagCheckStmt> ||
                         std::is_same_v<T, mir::BorrowCheckStmt> ||
                         std::is_same_v<T, mir::DynamicCastStmt>) {
