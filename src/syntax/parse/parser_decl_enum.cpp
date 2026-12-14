@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -333,23 +334,39 @@ ast::EnumDecl* Parser::parse_enum_decl(ast::Visibility visibility) {
     variant.span = variant_token.span;
     variant.name = intern(variant_token);
     if (match(TokenKind::Equal)) {
-      bool negative = false;
-      if (at(TokenKind::Minus)) {
-        negative = true;
-        advance();
-      } else {
-        match(TokenKind::Plus);
+      // S03.3.R01.2: the explicit value is a const-int expression (literals, arithmetic,
+      // and unit constants that the parser has already folded).
+      const std::size_t value_start = pos_;
+      ast::Expr* init = parse_expression();
+      std::optional<std::int64_t> constant =
+          init != nullptr ? eval_int_constant(*init) : std::nullopt;
+      // `-9223372036854775808` (the int64 minimum magnitude) is only valid directly under
+      // a unary minus; the generic folder rejects it to avoid overflow.
+      if (!constant.has_value() && init != nullptr &&
+          init->kind == ast::NodeKind::Unary) {
+        const auto& unary = static_cast<const ast::UnaryExpr&>(*init);
+        if (unary.op == ast::UnaryOp::Negate && unary.operand != nullptr &&
+            unary.operand->kind == ast::NodeKind::IntLiteral) {
+          const auto& literal = static_cast<const ast::IntLiteral&>(*unary.operand);
+          constexpr std::uint64_t kInt64MinMagnitude = 0x8000000000000000ULL;
+          if ((literal.suffix == IntSuffix::None ||
+               literal.suffix == IntSuffix::L) &&
+              literal.value == kInt64MinMagnitude) {
+            constant = std::numeric_limits<std::int64_t>::min();
+          }
+        }
       }
-      if (!at(TokenKind::IntegerLiteral)) {
+      if (!constant.has_value()) {
+        if (init == nullptr) {
+          pos_ = value_start;
+        }
         error(peek(), DiagId::ParseExpectedToken,
-              "enum value must be an integer literal");
+              "enum value must be an integer constant expression");
         skip_statement();
         continue;
       }
-      const Token& value = advance();
       variant.has_value = true;
-      variant.value = negative ? -static_cast<std::int64_t>(value.int_value)
-                               : static_cast<std::int64_t>(value.int_value);
+      variant.value = *constant;
     }
     variants.push_back(variant);
     if (!match(TokenKind::Comma)) break;
