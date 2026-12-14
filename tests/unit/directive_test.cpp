@@ -279,6 +279,20 @@ MU_TEST(directives, supports_user_defines) {
   Spliced bad("use std.comptime;\n#if get_define_int(\"BAD\") {\n}\n", windows, build,
               {{"BAD", "x"}});
   CHECK(bad.diag.has_errors());
+  // S18.5.R08.4 with S01.4.R01.3: octal spellings are not integers in a define value.
+  for (const char* octal : {"00", "010", "08", "-010"}) {
+    Spliced leading_zero("use std.comptime;\n#if get_define_int(\"BAD\") == 10 {\n}\n",
+                         windows, build, {{"BAD", octal}});
+    CHECK(leading_zero.diag.has_errors());
+  }
+  Spliced zero("use std.comptime;\n#if get_define_int(\"ZERO\") == 0 {\nint zero_ok;\n}\n",
+               windows, build, {{"ZERO", "0"}});
+  CHECK(!zero.diag.has_errors());
+  CHECK(zero.has("zero_ok"));
+  Spliced hex("use std.comptime;\n#if get_define_int(\"HEX\") == 16 {\nint hex_ok;\n}\n",
+              windows, build, {{"HEX", "0x10"}});
+  CHECK(!hex.diag.has_errors());
+  CHECK(hex.has("hex_ok"));
 }
 
 MU_TEST(directives, rejects_malformed_directives) {
