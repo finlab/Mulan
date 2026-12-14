@@ -147,6 +147,7 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
   // The body is built in the enclosing lexical context; a lambda written inside an
   // `unsafe` block keeps that authority in its lifted body.
   lowered.is_unsafe = unsafe_depth_ > 0;
+  lowered.is_noexcept = lambda.is_noexcept;
   const LocalId env_local{0};
   if (!capture_infos.empty()) {
     lowered.locals.push_back({interner_.intern("$env"), types_.pointer_to(env_type),
@@ -339,7 +340,8 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
   if (!capture_infos.empty()) {
     std::vector<TypeId> user_params;
     for (std::size_t i = 1; i < params.size(); ++i) user_params.push_back(params[i]);
-    const TypeId delegate_type = types_.delegate_type(user_params, return_type);
+    const TypeId delegate_type =
+        types_.delegate_type(user_params, return_type, false, lambda.is_noexcept);
     std::vector<HirExprId> capture_values;
     for (const CaptureInfo& capture : capture_infos) {
       if (capture.struct_this) {
@@ -380,7 +382,7 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
                   expected, lambda.span);
   }
   const TypeId function_type =
-      types_.function_pointer_type(params, return_type);
+      types_.function_pointer_type(params, return_type, false, lambda.is_noexcept);
   return coerce(unit_.add_expr(function_type, lambda.span, hir::HirFunctionValue{id}),
                 expected, lambda.span);
 }

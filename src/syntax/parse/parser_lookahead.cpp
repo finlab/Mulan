@@ -61,8 +61,14 @@ bool Parser::lambda_ahead() const {
                kind == TokenKind::RBrace) {
       --depth;
       if (depth == 0) {
-        return i + 1 < tokens_.tokens.size() &&
-               tokens_.tokens[i + 1].kind == TokenKind::FatArrow;
+        if (i + 1 < tokens_.tokens.size() &&
+            tokens_.tokens[i + 1].kind == TokenKind::FatArrow) {
+          return true;
+        }
+        // `(params) noexcept => ...` is a lambda as well.
+        return i + 2 < tokens_.tokens.size() &&
+               tokens_.tokens[i + 1].kind == TokenKind::KwNoexcept &&
+               tokens_.tokens[i + 2].kind == TokenKind::FatArrow;
       }
     } else if (kind == TokenKind::EndOfFile) {
       return false;

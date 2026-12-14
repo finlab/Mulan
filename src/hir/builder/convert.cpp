@@ -147,7 +147,9 @@ bool HirBuilder::convert_to(HirExprId& value, TypeId expected) {
     const TypeInfo& source = types_.info(actual);
     const TypeInfo& target = types_.info(expected);
     bool same = source.element == target.element &&
-                source.fields.size() == target.fields.size();
+                source.fields.size() == target.fields.size() &&
+                source.is_unsafe == target.is_unsafe &&
+                source.is_noexcept == target.is_noexcept;
     for (std::size_t i = 0; same && i < source.fields.size(); ++i) {
       same = source.fields[i].type == target.fields[i].type;
     }
