@@ -165,8 +165,11 @@ HirStmtId HirBuilder::build_variant_guarded_match(
     if (base != nullptr &&
         (base->kind == ast::NodeKind::Identifier ||
          base->kind == ast::NodeKind::TypeName)) {
+      // The scrutinee of an extension method is `const this`, so the pattern type and the
+      // scrutinee type only have to agree up to top-level const.
       const auto pattern_type = variant_type_of_base(*base);
-      if (!pattern_type.has_value() || *pattern_type != type) {
+      if (!pattern_type.has_value() ||
+          types_.unqualified(*pattern_type) != types_.unqualified(type)) {
         error(arm.span, DiagId::SemaTypeMismatch,
               "variant pattern names a different variant type");
       }

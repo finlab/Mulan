@@ -95,7 +95,10 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
         return std::nullopt;
       }
       const auto pattern_type = variant_type_of_base(*base);
-      if (!pattern_type.has_value() || *pattern_type != type) return std::nullopt;
+      if (!pattern_type.has_value() ||
+          types_.unqualified(*pattern_type) != types_.unqualified(type)) {
+        return std::nullopt;
+      }
     }
     const TypeInfo& info = types_.info(type);
     for (std::size_t i = 0; i < info.alternatives.size(); ++i) {
@@ -721,7 +724,10 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
           if (base->kind == ast::NodeKind::Identifier ||
               base->kind == ast::NodeKind::TypeName) {
             const auto pattern_type = variant_type_of_base(*base);
-            if (!pattern_type.has_value() || *pattern_type != type) type_ok = false;
+            if (!pattern_type.has_value() ||
+                types_.unqualified(*pattern_type) != types_.unqualified(type)) {
+              type_ok = false;
+            }
           }
           if (!type_ok) {
             error(arm.span, DiagId::SemaTypeMismatch,
