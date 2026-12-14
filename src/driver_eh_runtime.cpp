@@ -8,12 +8,14 @@
 
 #include "driver_internal.hpp"
 
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 #include "runtime_sources.hpp"
@@ -22,6 +24,59 @@ namespace muc {
 namespace driver_detail {
 
 namespace {
+
+// Compiling the embedded runtime is cheap; a writer holds the lock for well under a
+// second. The stale threshold is generous enough for heavily loaded CI but well below the
+// 60 s acquisition timeout, so a crashed writer cannot wedge later builds.
+constexpr int kLockAttempts = 3000;
+constexpr auto kLockRetry = std::chrono::milliseconds(20);
+constexpr auto kStaleLockAge = std::chrono::seconds(30);
+
+// Serializes source installation and object compilation for one runtime cache directory.
+// Parallel compilation (regression --jobs) otherwise lets two muc processes write the same
+// .tmp/.o paths; the observed symptoms were truncated objects ("file format not
+// recognized") and failed renames ("cannot install exception runtime source").
+class CacheLock {
+ public:
+  CacheLock() = default;
+  CacheLock(const CacheLock&) = delete;
+  CacheLock& operator=(const CacheLock&) = delete;
+  ~CacheLock() {
+    if (path_.empty()) return;
+    std::error_code ignored;
+    std::filesystem::remove_all(path_, ignored);
+  }
+
+  bool acquire(const std::filesystem::path& directory, std::string& error) {
+    path_ = directory / ".lock";
+    for (int attempt = 0; attempt < kLockAttempts; ++attempt) {
+      std::error_code ec;
+      if (std::filesystem::create_directory(path_, ec)) return true;
+      std::error_code inspect;
+      if (std::filesystem::is_regular_file(path_, inspect)) {
+        // A file at the lock path can only be corruption; drop it and retry.
+        std::error_code ignored;
+        std::filesystem::remove(path_, ignored);
+        continue;
+      }
+      std::error_code time_error;
+      const auto modified = std::filesystem::last_write_time(path_, time_error);
+      if (!time_error &&
+          std::filesystem::file_time_type::clock::now() - modified > kStaleLockAge) {
+        std::error_code ignored;
+        std::filesystem::remove_all(path_, ignored);
+        continue;
+      }
+      std::this_thread::sleep_for(kLockRetry);
+    }
+    error = "timed out waiting for the runtime cache lock: " + path_.string();
+    path_.clear();
+    return false;
+  }
+
+ private:
+  std::filesystem::path path_;
+};
 
 std::uint64_t fnv1a(std::string_view text) {
   std::uint64_t hash = 1469598103934665603ull;
@@ -88,6 +143,8 @@ bool ensure_eh_runtime(const TargetInfo& target, const std::string& cc,
     error = "cannot create the exception runtime cache: " + directory.string();
     return false;
   }
+  CacheLock lock;
+  if (!lock.acquire(directory, error)) return false;
 
   const std::filesystem::path header = directory / "muc_eh.h";
   const std::filesystem::path source = directory / "muc_eh.c";
@@ -96,16 +153,34 @@ bool ensure_eh_runtime(const TargetInfo& target, const std::string& cc,
 
   const auto build = [&](const std::filesystem::path& from,
                          const std::filesystem::path& to) -> bool {
-    if (std::filesystem::is_regular_file(to, ec)) return true;
+    std::error_code local;
+    if (std::filesystem::is_regular_file(to, local) && !local) {
+      std::error_code size_error;
+      if (std::filesystem::file_size(to, size_error) > 0 && !size_error) return true;
+    }
+    const std::filesystem::path temporary = to.string() + ".tmp";
     const std::string command = shell_quote(cc) + " -c -O2 -I " +
                                 shell_quote(directory.string()) + " " +
                                 shell_quote(from.string()) + " -o " +
-                                shell_quote(to.string());
+                                shell_quote(temporary.string());
     if (run_command(command) != 0) {
       error = "cannot build the exception runtime: " + command;
       return false;
     }
-    return std::filesystem::is_regular_file(to, ec);
+    if (!std::filesystem::is_regular_file(temporary, local)) {
+      error = "exception runtime compilation produced no object: " + temporary.string();
+      return false;
+    }
+    std::filesystem::rename(temporary, to, local);
+    if (local) {
+      std::error_code ignored;
+      std::filesystem::remove(temporary, ignored);
+      if (!std::filesystem::is_regular_file(to, ignored)) {
+        error = "cannot install the exception runtime object: " + to.string();
+        return false;
+      }
+    }
+    return true;
   };
 
   const std::filesystem::path main_object = directory / "muc_eh.o";
@@ -150,6 +225,8 @@ bool ensure_sync_runtime(const TargetInfo& target, const std::string& cc,
     error = "cannot create the sync runtime cache: " + directory.string();
     return false;
   }
+  CacheLock lock;
+  if (!lock.acquire(directory, error)) return false;
 
   const std::filesystem::path header = directory / "muc_gate.h";
   const std::filesystem::path source = directory / "muc_gate.c";
@@ -157,19 +234,35 @@ bool ensure_sync_runtime(const TargetInfo& target, const std::string& cc,
   if (!write_if_changed(source, runtime_src::kSyncSource, error)) return false;
 
   const std::filesystem::path object = directory / "muc_gate.o";
-  if (!std::filesystem::is_regular_file(object, ec)) {
+  std::error_code local;
+  bool object_ready = false;
+  if (std::filesystem::is_regular_file(object, local) && !local) {
+    std::error_code size_error;
+    object_ready = std::filesystem::file_size(object, size_error) > 0 && !size_error;
+  }
+  if (!object_ready) {
+    const std::filesystem::path temporary = object.string() + ".tmp";
     const std::string pthread = windows ? "" : " -pthread";
     const std::string command = shell_quote(cc) + " -c -O2 -I " +
                                 shell_quote(directory.string()) + pthread + " " +
                                 shell_quote(source.string()) + " -o " +
-                                shell_quote(object.string());
+                                shell_quote(temporary.string());
     if (run_command(command) != 0) {
       error = "cannot build the sync runtime: " + command;
       return false;
     }
-    if (!std::filesystem::is_regular_file(object, ec)) {
-      error = "sync runtime compilation produced no object";
+    if (!std::filesystem::is_regular_file(temporary, local)) {
+      error = "sync runtime compilation produced no object: " + temporary.string();
       return false;
+    }
+    std::filesystem::rename(temporary, object, local);
+    if (local) {
+      std::error_code ignored;
+      std::filesystem::remove(temporary, ignored);
+      if (!std::filesystem::is_regular_file(object, ignored)) {
+        error = "cannot install the sync runtime object: " + object.string();
+        return false;
+      }
     }
   }
   objects.push_back(object);
