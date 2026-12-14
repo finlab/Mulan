@@ -272,7 +272,19 @@ HirExprId HirBuilder::build_binary_expression(const ast::BinaryExpr& binary, Typ
     if (!types_.is_integer(target)) return;
     hir::HirExpr& node = unit_.expr(id);
     const auto* literal = std::get_if<hir::HirIntLiteral>(&node.data);
-    if (literal != nullptr && types_.integer_fits(target, literal->value)) {
+    if (literal == nullptr) return;
+    // A literal carries the bit pattern of its current type. A negative signed value must
+    // go through an explicit conversion so the sign extension happens; retyping the raw
+    // pattern would reinterpret it as a large positive number.
+    const TypeId source = node.type;
+    if (types_.is_integer(source) && types_.is_signed_integer(source)) {
+      const int source_bits = static_cast<int>(types_.info(source).bits);
+      if (source_bits < 64 &&
+          (literal->value & (std::uint64_t{1} << (source_bits - 1))) != 0) {
+        return;
+      }
+    }
+    if (types_.integer_fits(target, literal->value)) {
       node.type = target;
     }
   };
