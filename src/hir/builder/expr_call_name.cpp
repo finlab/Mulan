@@ -180,6 +180,29 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
       const auto& callee_name = static_cast<const ast::IdentifierExpr&>(*call.callee).name;
       std::optional<TypeId> named = peek_type(interner_.view(callee_name));
       if (!named.has_value()) named = builtin_error_class(interner_.view(callee_name));
+      if (named.has_value() && types_.is_variant(*named)) {
+        // S03.5.R04.6: `V()` default-constructs the first alternative.
+        const TypeId variant_type = *named;
+        if (!call.args.empty() || !call.arg_names.empty()) {
+          error(expr.span, DiagId::SemaArgumentCount,
+                "variant default construction takes no arguments; construct an "
+                "alternative like 'V.Alt(...)'");
+          return make_error(expr.span);
+        }
+        std::unordered_set<std::uint32_t> default_seen;
+        if (!type_has_default(variant_type, default_seen)) {
+          error(expr.span, DiagId::SemaMissingInitializer,
+                "variant '" + type_name(variant_type) +
+                    "' has no default value; construct an alternative");
+          return make_error(expr.span);
+        }
+        std::vector<HirExprId> args;
+        for (TypeId payload : types_.info(variant_type).alternatives.front().payload) {
+          args.push_back(default_field_value(payload, expr.span));
+        }
+        return finish(add(variant_type,
+                          hir::HirVariantConstruct{0, std::move(args)}));
+      }
       if (named.has_value() &&
           (types_.is_struct(*named) || types_.is_class(*named) ||
            types_.is_union(*named))) {
