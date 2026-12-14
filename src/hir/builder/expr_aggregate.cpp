@@ -273,6 +273,26 @@ HirExprId HirBuilder::build_array_literal_expression(const ast::Expr& expr, Type
                   : build_expr(*literal.elements[0], info.fields[0].type);
           return add(expected, hir::HirUnionLiteral{0, value});
         }
+        if (types_.valid(expected) && types_.kind(expected) == TypeKind::Variant) {
+          // S03.5.R04.6: `V{}` is the same default construction as `V()`.
+          if (!literal.elements.empty()) {
+            error(expr.span, DiagId::SemaTypeMismatch,
+                  "a variant initializer must be 'V()' or 'V.Alt(...)'");
+            return make_error(expr.span);
+          }
+          std::unordered_set<std::uint32_t> default_seen;
+          if (!type_has_default(expected, default_seen)) {
+            error(expr.span, DiagId::SemaMissingInitializer,
+                  "variant '" + type_name(expected) +
+                      "' has no default value; construct an alternative");
+            return make_error(expr.span);
+          }
+          std::vector<HirExprId> args;
+          for (TypeId payload : types_.info(expected).alternatives.front().payload) {
+            args.push_back(default_field_value(payload, expr.span));
+          }
+          return add(expected, hir::HirVariantConstruct{0, std::move(args)});
+        }
         if (types_.valid(expected) && types_.kind(expected) == TypeKind::Struct) {
           const TypeInfo& info = types_.info(expected);
           if (literal.elements.size() > info.fields.size()) {
