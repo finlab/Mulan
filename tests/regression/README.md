@@ -74,7 +74,10 @@ A raw-object batch covers `construct_at<T[N]>` unwind cleanup
 constructed prefix for flat and nested static arrays, leaving the storage in the
 unconstructed state. Over-aligned raw storage (`alloc_aligned`) checks that
 `alloc_object<T>`/`alloc_object_array<T>` honour `alignof(T) > 16` and that the
-aligned allocator family rejects a non-power-of-two alignment.
+aligned allocator family rejects a non-power-of-two alignment. A borrow-guard
+batch covers borrowed for-in over custom containers (`custom_for_ref_unsafe`,
+plus the must-fail `custom_for_ref_no_guard` / `custom_cursor_ref_no_guard`):
+safe borrowed iteration requires a guard, value iteration does not.
 
 ## Adaptation rules
 

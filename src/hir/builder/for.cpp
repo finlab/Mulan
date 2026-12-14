@@ -134,6 +134,14 @@ HirStmtId HirBuilder::build_for_in_cursor(const ast::ForInStmt& for_in,
           "for move requires cursor current() to return ref");
     return {};
   }
+  // S05.2.R04.11: a struct cursor has no borrow guard; a borrowed binding is only sound
+  // when the user takes responsibility through `unsafe` (raw/unsafe views are UB-12).
+  if (for_in.by_reference && types_.is_struct(owner) && unsafe_depth_ == 0) {
+    error(for_in.iterable->span, DiagId::SemaCustomForRefUnsafe,
+          "a borrowed for-in binding over a custom cursor requires a borrow guard or "
+          "an 'unsafe' block");
+    return {};
+  }
   const TypeId value_type =
       for_in.by_reference ? types_.pointer_to(element) : element;
   const std::optional<FuncId> hooked_move =
@@ -294,6 +302,14 @@ HirStmtId HirBuilder::build_for_in_container(const ast::ForInStmt& for_in,
   }
   if (!check_for_in_copy(element, for_in.by_reference, for_in.by_move,
                          for_in.iterable->span)) {
+    return {};
+  }
+  // S05.2.R04.11: a struct container has no borrow guard; a borrowed binding is only sound
+  // when the user takes responsibility through `unsafe` (raw/unsafe views are UB-12).
+  if (for_in.by_reference && types_.is_struct(owner) && unsafe_depth_ == 0) {
+    error(for_in.iterable->span, DiagId::SemaCustomForRefUnsafe,
+          "a borrowed for-in binding over a custom container requires a borrow guard or "
+          "an 'unsafe' block");
     return {};
   }
   const TypeId value_type =
