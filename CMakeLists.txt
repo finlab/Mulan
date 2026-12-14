@@ -428,6 +428,38 @@ if(MUC_BUILD_TESTS)
   set_tests_properties(cli_check_minimal PROPERTIES
     PASS_REGULAR_EXPRESSION "ok: .* functions")
 
+  # Single-source commands reject extra operands instead of silently checking only the
+  # first file (the `build` command already reported a usage error).
+  add_test(NAME cli_check_extra_source_rejected
+    COMMAND ${CMAKE_COMMAND}
+      -DMUC=$<TARGET_FILE:muc>
+      "-DARGS=--check;${MUC_MINIMAL};${MUC_MINIMAL}"
+      -DEXPECT_STATUS=2
+      "-DEXPECT_REGEX=--check accepts one source file"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/run_cli_reject.cmake")
+  add_test(NAME cli_dump_hir_extra_source_rejected
+    COMMAND ${CMAKE_COMMAND}
+      -DMUC=$<TARGET_FILE:muc>
+      "-DARGS=--dump-hir;${MUC_MINIMAL};${MUC_MINIMAL}"
+      -DEXPECT_STATUS=2
+      "-DEXPECT_REGEX=--dump-hir accepts one source file"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/run_cli_reject.cmake")
+  add_test(NAME cli_dump_tokens_extra_source_rejected
+    COMMAND ${CMAKE_COMMAND}
+      -DMUC=$<TARGET_FILE:muc>
+      "-DARGS=--dump-tokens;${MUC_MINIMAL};${MUC_MINIMAL}"
+      -DEXPECT_STATUS=2
+      "-DEXPECT_REGEX=--dump-tokens accepts one source file"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/run_cli_reject.cmake")
+  # A filter that matches no test reports the filter, not a missing corpus directory.
+  add_test(NAME cli_test_filter_no_match
+    COMMAND ${CMAKE_COMMAND}
+      -DMUC=$<TARGET_FILE:muc>
+      "-DARGS=test;${CMAKE_CURRENT_SOURCE_DIR}/tests/muc_test;--filter;zzz_nomatch"
+      -DEXPECT_STATUS=1
+      "-DEXPECT_REGEX=no tests matched filter 'zzz_nomatch'"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/run_cli_reject.cmake")
+
   # The prelude compile eagerly when it is the entry unit; keep every prelude body checked.
   set(MUC_PRELUDE "${CMAKE_CURRENT_SOURCE_DIR}/libs/std/string.mu")
   add_test(NAME cli_check_prelude COMMAND muc --check "${MUC_PRELUDE}")
