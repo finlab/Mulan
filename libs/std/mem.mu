@@ -19,6 +19,51 @@ public void mu_free(void* pointer) {
     unsafe { free(pointer); }
 }
 
+// Allocates `bytes` of raw storage aligned to `align` (a power of two). Failure raises
+// OutOfMemoryError (S13.3.R01.2); release the block with `free_aligned`, never `mu_free`.
+// The block stores the allocator's original pointer in the slot just before the returned
+// address, so freeing needs no separate size/alignment (S13.3.R02.2).
+/// # Safety
+/// `align` must be a power of two; the storage is uninitialized and must be constructed
+/// before it is read.
+public unsafe void* alloc_aligned(isize bytes, isize align) {
+    if bytes < 0 {
+        throw InvalidOperationError();
+    }
+    if align <= 0 or (align & (align - 1)) != 0 {
+        throw InvalidOperationError();
+    }
+    // SAFETY: raw byte arithmetic stays inside the over-allocated block.
+    unsafe {
+        usize alignment = align as usize;
+        usize header = sizeof(void*) as usize;
+        if bytes as usize > 0x7FFFFFFFFFFFFFFF as usize - alignment - header {
+            throw ArithmeticError();
+        }
+        void* raw = mu_alloc(bytes as usize + alignment + header);
+        if raw == null { throw OutOfMemoryError(); }
+        ulong start = raw as ulong + header as ulong;
+        ulong mask = alignment as ulong - 1;
+        ulong aligned = (start + mask) & ~mask;
+        void** slot = (aligned - header as ulong) as void**;
+        *slot = raw;
+        return aligned as void*;
+    }
+}
+
+// Releases storage returned by `alloc_aligned`; `null` is a no-op.
+/// # Safety
+/// `pointer` must come from `alloc_aligned` and be freed exactly once with this function.
+public unsafe void free_aligned(void* pointer) {
+    if pointer == null { return; }
+    // SAFETY: alloc_aligned put the allocator's original pointer in the preceding slot.
+    unsafe {
+        void** slot = pointer as void**;
+        void* raw = *(slot - 1);
+        mu_free(raw);
+    }
+}
+
 // Allocates uninitialized storage for one `T`, including array types such as `T[2][4]`.
 // The caller initializes the object and releases the storage with `free_object<T>`.
 /// # Safety
@@ -30,7 +75,12 @@ public unsafe T* alloc_object<T: is_value(T)>() {
         return alignof(T) as T*;
     }
     // SAFETY: raw storage of `sizeof(T)` bytes; the caller initializes the object.
-    unsafe { return mu_alloc(sizeof(T) as usize) as T*; }
+    unsafe {
+        if alignof(T) > 16 {
+            return alloc_aligned(sizeof(T), alignof(T)) as T*;
+        }
+        return mu_alloc(sizeof(T) as usize) as T*;
+    }
 }
 
 // Frees storage returned by `alloc_object<T>`; storage only, no destructor (C `free`).
@@ -39,7 +89,13 @@ public unsafe T* alloc_object<T: is_value(T)>() {
 public unsafe void free_object<T: is_value(T)>(T* pointer) {
     if sizeof(T) == 0 { return; }
     // SAFETY: the pointer must come from alloc_object<T> and be freed exactly once.
-    unsafe { mu_free(pointer as void*); }
+    unsafe {
+        if alignof(T) > 16 {
+            free_aligned(pointer as void*);
+            return;
+        }
+        mu_free(pointer as void*);
+    }
 }
 
 // Placement construction/destruction. These are compiler builtins: `construct_at`
@@ -66,8 +122,13 @@ public unsafe T* alloc_object_array<T: is_value(T)>(isize n) {
     isize bytes = n * element;
     // SAFETY: raw storage of `bytes`; the caller initializes the objects.
     unsafe {
-        void* raw = mu_alloc(bytes as usize);
-        if raw == null { throw OutOfMemoryError(); }
+        void* raw = null;
+        if alignof(T) > 16 {
+            raw = alloc_aligned(bytes, alignof(T));
+        } else {
+            raw = mu_alloc(bytes as usize);
+            if raw == null { throw OutOfMemoryError(); }
+        }
         return raw as T*;
     }
 }
@@ -78,7 +139,13 @@ public unsafe T* alloc_object_array<T: is_value(T)>(isize n) {
 public unsafe void free_object_array<T: is_value(T)>(T* pointer, isize n) {
     if pointer == null or sizeof(T) == 0 { return; }
     // SAFETY: the pointer must come from alloc_object_array<T> and be freed exactly once.
-    unsafe { mu_free(pointer as void*); }
+    unsafe {
+        if alignof(T) > 16 {
+            free_aligned(pointer as void*);
+            return;
+        }
+        mu_free(pointer as void*);
+    }
 }
 
 // Allocates and default-constructs one T (or a static array T[N]).
