@@ -1039,6 +1039,7 @@ class HirBuilder {
     bool is_static = false;
     bool is_virtual = false;
     bool is_final = false;
+    bool is_noexcept = false;
     bool returns_ref = false;
     bool returns_const_ref = false;
     bool is_operator = false;

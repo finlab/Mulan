@@ -141,6 +141,7 @@ TypeId HirBuilder::instantiate_interface(const ast::InterfaceDecl* declaration,
     signature.type_constraints = method.type_constraints;
     signature.value_params = method.value_params;
     signature.is_const = method.is_const;
+    signature.is_noexcept = method.is_noexcept;
     signature.is_static = method.is_static;
     signature.is_virtual = !method.is_static && (method.is_virtual || method.body == nullptr);
     signature.is_final = method.is_final;
@@ -198,6 +199,7 @@ const ast::FuncDecl* HirBuilder::synthetic_interface_func(
   function.type_constraints = method.type_constraints;
   function.value_params = method.value_params;
   function.is_static_method = true;
+  function.is_noexcept = method.is_noexcept;
   function.returns_const_ref = method.returns_const_ref;
   synthetic_interface_funcs_[&method] = &function;
   return &function;

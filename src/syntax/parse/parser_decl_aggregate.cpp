@@ -793,6 +793,7 @@ ast::InterfaceDecl* Parser::parse_interface_decl(ast::Visibility visibility,
     }
     const bool method_const = match(TokenKind::KwConst);
     method.is_const = method_const;
+    method.is_noexcept = match(TokenKind::KwNoexcept);
     if (modifier_static) {
       if (method_const) {
         error(peek(), DiagId::SemaUnsupported,

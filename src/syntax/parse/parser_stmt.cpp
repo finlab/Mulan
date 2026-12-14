@@ -367,6 +367,7 @@ ast::Expr* Parser::parse_lambda_expression() {
   if (!expect(TokenKind::LParen, "'('")) return nullptr;
   std::vector<ast::Param> params = parse_params();
   if (!expect(TokenKind::RParen, "')'")) return nullptr;
+  const bool lambda_noexcept = match(TokenKind::KwNoexcept);
   if (!expect(TokenKind::FatArrow, "'=>' in a lambda")) return nullptr;
   if (at(TokenKind::LBrace)) {
     ast::BlockStmt* body_block = parse_block();
@@ -374,6 +375,7 @@ ast::Expr* Parser::parse_lambda_expression() {
     auto* lambda = program_.make<ast::LambdaExpr>(
         finish(start), std::move(params), nullptr, body_block);
     lambda->captures = std::move(captures);
+    lambda->is_noexcept = lambda_noexcept;
     return lambda;
   }
   ast::Expr* body = parse_expression();
@@ -381,6 +383,7 @@ ast::Expr* Parser::parse_lambda_expression() {
   auto* lambda =
       program_.make<ast::LambdaExpr>(finish(start), std::move(params), body, nullptr);
   lambda->captures = std::move(captures);
+  lambda->is_noexcept = lambda_noexcept;
   return lambda;
 }
 

@@ -664,6 +664,7 @@ struct LambdaExpr final : Expr {
         body_block(body_block) {}
   std::vector<Param> params;
   std::vector<LambdaCapture> captures;
+  bool is_noexcept = false;
   Expr* body = nullptr;
   BlockStmt* body_block = nullptr;
 };
@@ -821,6 +822,7 @@ struct InterfaceMethodDecl {
   std::vector<InternedString> type_params;
   std::vector<ConstraintExpr*> type_constraints;
   std::vector<bool> value_params;
+  bool is_noexcept = false;
   BlockStmt* body = nullptr;  // default method body, if any
 };
 

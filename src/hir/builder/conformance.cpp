@@ -106,6 +106,7 @@ const std::vector<HirBuilder::InterfaceSig>* HirBuilder::interface_signatures(
     signature.type_constraints = method.type_constraints;
     signature.value_params = method.value_params;
     signature.is_const = method.is_const;
+    signature.is_noexcept = method.is_noexcept;
     signature.is_static = method.is_static;
     signature.is_virtual = !method.is_static && (method.is_virtual || method.body == nullptr);
     signature.is_final = method.is_final;
@@ -293,10 +294,12 @@ bool HirBuilder::same_interface_signature(const InterfaceSig& left,
   }
   if (left.is_operator) {
     return left.params == right.params && left.return_type == right.return_type &&
-           left.is_const == right.is_const;
+           left.is_const == right.is_const &&
+           left.is_noexcept == right.is_noexcept;
   }
   return left.params == right.params && left.param_modes == right.param_modes &&
          left.return_type == right.return_type && left.is_const == right.is_const &&
+         left.is_noexcept == right.is_noexcept &&
          left.returns_ref == right.returns_ref &&
          left.returns_const_ref == right.returns_const_ref;
 }
@@ -321,6 +324,7 @@ std::optional<FuncId> HirBuilder::find_interface_implementation(
     const hir::HirFunction& function = unit_.function(id);
     if (function.params.size() != argument_count + 1) return false;
     if (function.is_const_method != signature.is_const) return false;
+    if (function.is_noexcept != signature.is_noexcept) return false;
     if (function.returns_ref != signature.returns_ref ||
         function.returns_const_ref != signature.returns_const_ref) {
       return false;
@@ -679,6 +683,7 @@ void HirBuilder::check_conformance() {
                                                  : types_.void_type();
               bool same = matches_type(required.return_type, actual_return) &&
                           method->is_const_method == required.is_const &&
+                          method->is_noexcept == required.is_noexcept &&
                           method->returns_ref == required.returns_ref &&
                           method->returns_const_ref == required.returns_const_ref &&
                           method->params.size() == required.params.size();
@@ -709,6 +714,7 @@ void HirBuilder::check_conformance() {
             bool operator_matches =
                 matches_type(required.return_type, actual_return) &&
                 method->is_const_method == required.is_const &&
+                method->is_noexcept == required.is_noexcept &&
                 method->params.size() + receiver_offset == required.params.size();
             for (std::size_t i = receiver_offset; operator_matches && i < required.params.size();
                  ++i) {
@@ -734,7 +740,8 @@ void HirBuilder::check_conformance() {
               for (FuncId existing : operator_ids_[key]) {
                 const hir::HirFunction& function = unit_.function(existing);
                 if (function.params.size() != required.params.size() + 1) continue;
-                bool same = function.is_const_method == required.is_const;
+                bool same = function.is_const_method == required.is_const &&
+                            function.is_noexcept == required.is_noexcept;
                 for (std::size_t i = 0; same && i < required.params.size(); ++i) {
                   const TypeId required_type =
                       required.params[i] == types_.self_type() ? owner_type
@@ -776,6 +783,7 @@ void HirBuilder::check_conformance() {
                     required.return_type == types_.self_type() ? owner_type
                                                                : required.return_type;
                 synthesized.is_const_method = required.is_const;
+                synthesized.is_noexcept = required.is_noexcept;
                 synthesized.returns_ref = required.returns_ref;
                 synthesized.returns_const_ref = required.returns_const_ref;
                 synthesized.is_operator = required.is_operator;
