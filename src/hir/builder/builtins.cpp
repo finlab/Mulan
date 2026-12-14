@@ -349,8 +349,28 @@ HirExprId HirBuilder::build_builtin_construct_at(const ast::CallExpr& call, Span
         unit_.add_stmt(span, hir::HirZeroPlace{place, current}));
   };
 
-  const std::function<void(const hir::HirPlace&, TypeId)> construct_default =
-      [&](const hir::HirPlace& place, TypeId current) {
+  // S13.3.R04.4: an array constructed in raw storage must return to the unconstructed state
+  // when an element constructor throws, so the caller can release the storage safely.
+  LocalId constructed_count;
+  const auto bump_constructed = [&]() {
+    if (!constructed_count.valid()) return;
+    const HirExprId current = unit_.add_expr(
+        types_.isize_type(), span,
+        hir::HirPlaceRead{hir::HirPlace{constructed_count, {}}});
+    const HirExprId next = unit_.add_expr(
+        types_.isize_type(), span,
+        hir::HirBinary{BinaryOp::Add, current,
+                       unit_.add_expr(types_.isize_type(), span,
+                                      hir::HirIntLiteral{1})});
+    pending_stmts_.push_back(unit_.add_stmt(
+        span, hir::HirAssign{hir::HirPlace{constructed_count, {}}, next}));
+  };
+
+  // A place builder recreates its projection expressions on every call: HIR is a tree, so
+  // nested array elements must not share the outer index literal node between leaves.
+  using PlaceBuilder = std::function<hir::HirPlace()>;
+  const std::function<void(const PlaceBuilder&, TypeId)> construct_default =
+      [&](const PlaceBuilder& make_place, TypeId current) {
         current = types_.unqualified(current);
         if (!types_.valid(current) || types_.is_error(current)) return;
         if (types_.is_class(current) || types_.is_interface_value(current) ||
@@ -369,15 +389,19 @@ HirExprId HirBuilder::build_builtin_construct_at(const ast::CallExpr& call, Span
           }
         }
         if (types_.kind(current) == TypeKind::Array) {
-          zero_place(place, current);
+          zero_place(make_place(), current);
           const TypeId element = types_.info(current).element;
           const std::size_t length = static_cast<std::size_t>(types_.info(current).length);
           if (types_.is_struct(element) || types_.kind(element) == TypeKind::Array) {
             for (std::size_t i = 0; i < length; ++i) {
-              const HirExprId index = unit_.add_expr(
-                  types_.isize_type(), span,
-                  hir::HirIntLiteral{static_cast<std::uint64_t>(i)});
-              construct_default(indexed_place(place, index), element);
+              const std::uint64_t index = i;
+              const PlaceBuilder element_place = [&, index]() {
+                return indexed_place(
+                    make_place(),
+                    unit_.add_expr(types_.isize_type(), span,
+                                   hir::HirIntLiteral{index}));
+              };
+              construct_default(element_place, element);
             }
           }
           return;
@@ -385,10 +409,11 @@ HirExprId HirBuilder::build_builtin_construct_at(const ast::CallExpr& call, Span
         if (types_.is_struct(current)) {
           if (const auto ctor = default_constructor_for(current, span); ctor.has_value()) {
             const HirExprId address = unit_.add_expr(
-                types_.pointer_to(current), span, hir::HirAddressOf{place});
+                types_.pointer_to(current), span, hir::HirAddressOf{make_place()});
             const HirExprId call = unit_.add_expr(
                 types_.void_type(), span, hir::HirCall{*ctor, {address}});
             pending_stmts_.push_back(unit_.add_stmt(span, hir::HirExprStmt{call}));
+            bump_constructed();
             return;
           }
           std::unordered_set<std::uint32_t> default_seen;
@@ -399,11 +424,129 @@ HirExprId HirBuilder::build_builtin_construct_at(const ast::CallExpr& call, Span
             return;
           }
         }
-        zero_place(place, current);
+        zero_place(make_place(), current);
+        if (types_.is_struct(current)) bump_constructed();
       };
+  const PlaceBuilder destination_place = [&]() { return destination; };
 
   if (call.args.size() == 1) {
-    construct_default(destination, type);
+    // Only a leaf struct constructor can throw; arrays of scalars or plain zeroed leaves
+    // need no unwind cleanup.
+    std::vector<std::uint64_t> dimensions;
+    TypeId leaf = types_.unqualified(type);
+    while (types_.valid(leaf) && types_.kind(leaf) == TypeKind::Array) {
+      dimensions.push_back(types_.info(leaf).length);
+      leaf = types_.unqualified(types_.info(leaf).element);
+    }
+    const bool exceptions_enabled =
+        comptime_build_ == nullptr ||
+        comptime_build_->exception_mode != ExceptionMode::None;
+    bool unwind_cleanup = false;
+    if (!dimensions.empty() && types_.is_struct(leaf) && exceptions_enabled) {
+      unwind_cleanup = default_constructor_for(leaf, span).has_value();
+    }
+    if (!unwind_cleanup) {
+      construct_default(destination_place, type);
+      return pointer_value;
+    }
+    constructed_count = add_local(
+        interner_.intern("$construct_count" + std::to_string(match_counter_++)),
+        types_.isize_type(), false, false, span);
+    pending_stmts_.push_back(unit_.add_stmt(
+        span, hir::HirLocalDecl{
+                  constructed_count,
+                  unit_.add_expr(types_.isize_type(), span, hir::HirIntLiteral{0})}));
+    const std::size_t body_mark = pending_stmts_.size();
+    construct_default(destination_place, type);
+    hir::HirBlock try_body;
+    try_body.stmts.assign(pending_stmts_.begin() + static_cast<std::ptrdiff_t>(body_mark),
+                          pending_stmts_.end());
+    pending_stmts_.resize(body_mark);
+
+    // Destroy the constructed prefix (flat leaf ordinal over the array dimensions), then
+    // rethrow the original exception.
+    std::vector<std::uint64_t> suffix(dimensions.size(), 1);
+    for (std::size_t d = dimensions.size(); d-- > 1;) {
+      suffix[d - 1] = suffix[d] * dimensions[d];
+    }
+    const auto flat_place = [&](LocalId flat_local) {
+      hir::HirPlace place = destination;
+      for (std::size_t d = 0; d < dimensions.size(); ++d) {
+        // A digit is `(flat / suffix[d]) % length[d]`; build it from fresh reads so no HIR
+        // expression node has two parents.
+        HirExprId index = unit_.add_expr(
+            types_.isize_type(), span, hir::HirPlaceRead{hir::HirPlace{flat_local, {}}});
+        if (suffix[d] != 1) {
+          index = unit_.add_expr(
+              types_.isize_type(), span,
+              hir::HirBinary{BinaryOp::Divide, index,
+                             unit_.add_expr(types_.isize_type(), span,
+                                            hir::HirIntLiteral{suffix[d]})});
+        }
+        if (dimensions[d] != 1) {
+          index = unit_.add_expr(
+              types_.isize_type(), span,
+              hir::HirBinary{BinaryOp::Remainder, index,
+                             unit_.add_expr(types_.isize_type(), span,
+                                            hir::HirIntLiteral{dimensions[d]})});
+        }
+        place = indexed_place(place, index);
+      }
+      return place;
+    };
+
+    const auto make_catch = [&](TypeId catch_type) {
+      const bool dynamic_binding = types_.is_interface(catch_type);
+      const TypeId binding_type =
+          dynamic_binding ? types_.dynamic_interface_type(catch_type) : catch_type;
+      const LocalId binding = add_local(
+          interner_.intern("$construct_exc" + std::to_string(match_counter_++)),
+          binding_type, false, false, span);
+      const LocalId exception_value = add_local(
+          interner_.intern("$construct_exc_value" + std::to_string(match_counter_++)),
+          types_.pointer_to(types_.byte_type()), false, false, span);
+      const LocalId exception_tag = add_local(
+          interner_.intern("$construct_exc_tag" + std::to_string(match_counter_++)),
+          types_.ulong_type(), false, false, span);
+      const LocalId cleanup_index = add_local(
+          interner_.intern("$construct_cleanup" + std::to_string(match_counter_++)),
+          types_.isize_type(), false, false, span);
+      const auto read = [&](LocalId local) {
+        return unit_.add_expr(types_.isize_type(), span,
+                              hir::HirPlaceRead{hir::HirPlace{local, {}}});
+      };
+      hir::HirBlock cleanup;
+      cleanup.stmts.push_back(unit_.add_stmt(
+          span, hir::HirLocalDecl{
+                    cleanup_index,
+                    unit_.add_expr(types_.isize_type(), span, hir::HirIntLiteral{0})}));
+      const HirExprId condition = unit_.add_expr(
+          types_.bool_type(), span,
+          hir::HirBinary{BinaryOp::Less, read(cleanup_index),
+                         read(constructed_count)});
+      hir::HirBlock loop_body;
+      loop_body.stmts.push_back(unit_.add_stmt(
+          span, hir::HirRelease{flat_place(cleanup_index)}));
+      const HirExprId next_index = unit_.add_expr(
+          types_.isize_type(), span,
+          hir::HirBinary{BinaryOp::Add, read(cleanup_index),
+                         unit_.add_expr(types_.isize_type(), span,
+                                        hir::HirIntLiteral{1})});
+      loop_body.stmts.push_back(unit_.add_stmt(
+          span, hir::HirAssign{hir::HirPlace{cleanup_index, {}}, next_index}));
+      cleanup.stmts.push_back(unit_.add_stmt(
+          span, hir::HirWhile{condition, unit_.add_stmt(span, std::move(loop_body))}));
+      cleanup.stmts.push_back(unit_.add_stmt(
+          span, hir::HirThrow{HirExprId{}, true, exception_value, exception_tag}));
+      return hir::HirCatch{catch_type, binding, unit_.add_stmt(span, std::move(cleanup)),
+                           dynamic_binding, exception_value, exception_tag};
+    };
+
+    hir::HirTry lowered;
+    lowered.body = unit_.add_stmt(span, std::move(try_body));
+    lowered.catches.push_back(make_catch(types_.error_interface_type()));
+    lowered.catches.push_back(make_catch(types_.exception_interface_type()));
+    pending_stmts_.push_back(unit_.add_stmt(span, std::move(lowered)));
     return pointer_value;
   }
 
