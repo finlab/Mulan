@@ -57,6 +57,9 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
     return HirStmtId{};
   }
   const bool variant_match = types_.is_variant(type);
+  const bool moving_match =
+      scrutinee_expr != nullptr && scrutinee_expr->kind == ast::NodeKind::Unary &&
+      static_cast<const ast::UnaryExpr&>(*scrutinee_expr).op == ast::UnaryOp::Move;
   struct OrAlternative {
     std::size_t index = 0;
     std::vector<InternedString> bindings;
@@ -221,18 +224,45 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
   if (has_guard && variant_match) {
     return build_variant_guarded_match(scrutinee_expr, arm_list, span, scrutinee, type, result_local, result_type);
   }
-  // Empty ranges and overlapping constant/range patterns are unreachable (05 S05.2.R04.7).
-  if (has_range_pattern && types_.is_integer(type)) {
-    struct CoveredRange {
-      std::int64_t low = 0;
-      std::int64_t high = 0;
+  const bool nullable_match = !types_.is_error(type) &&
+                              (types_.is_class(type) || types_.is_interface_value(type));
+  const bool quick_match =
+      has_range_pattern || (has_guard && !nullable_match);
+  // Range/guard arms lower to an if-chain, which bypasses the generic match coverage
+  // check below. Validate overlap and exhaustiveness here so a guarded arm still does not
+  // cover its pattern (05 S05.2.R04.6/R04.7).
+  if (quick_match && (!has_range_pattern || types_.is_integer(type)) &&
+      (types_.is_integer(type) || types_.is_bool(type) || types_.is_enum(type))) {
+    bool saw_fallback = false;
+    bool covered_true = false;
+    bool covered_false = false;
+    std::unordered_set<std::string> covered_enum_names;
+    std::unordered_set<std::int64_t> covered_values;
+    std::vector<std::pair<std::int64_t, std::int64_t>> covered_ranges;
+    const auto enum_pattern_name = [&](const ast::Expr& pattern)
+        -> std::optional<std::string> {
+      if (pattern.kind != ast::NodeKind::Field) return std::nullopt;
+      const auto& field = static_cast<const ast::FieldExpr&>(pattern);
+      if (field.base == nullptr || field.base->kind != ast::NodeKind::Identifier) {
+        return std::nullopt;
+      }
+      const auto& base = static_cast<const ast::IdentifierExpr&>(*field.base);
+      const auto base_type = peek_type(interner_.view(base.name));
+      if (!base_type.has_value() || !types_.is_enum(*base_type)) return std::nullopt;
+      return std::string(interner_.view(field.field));
     };
-    std::vector<CoveredRange> covered;
     for (const ast::MatchArmAst& arm : arm_list) {
-      if (arm.pattern == nullptr) continue;
-      std::int64_t low = 0;
-      std::int64_t high = 0;
-      std::string text;
+      if (arm.pattern == nullptr) {
+        if (saw_fallback && arm.guard == nullptr) {
+          error(arm.span, DiagId::SemaDuplicateName, "duplicate '_' match arm");
+        }
+        if (arm.guard == nullptr) saw_fallback = true;
+        continue;
+      }
+      if (saw_fallback) {
+        error(arm.span, DiagId::SemaUnsupported,
+              "the '_' match arm must be last");
+      }
       if (arm.pattern->kind == ast::NodeKind::RangePatternExpr) {
         const auto& range = static_cast<const ast::RangePatternExpr&>(*arm.pattern);
         const auto begin = eval_manifest(*range.begin);
@@ -242,11 +272,12 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
             end->kind != ManifestConstant::Kind::Integer) {
           continue;
         }
-        low = begin->integer;
-        high = end->integer;
-        text = std::string(sources_.text(range.begin->span)) +
-               (range.inclusive ? "..=" : "..") +
-               std::string(sources_.text(range.end->span));
+        std::int64_t low = begin->integer;
+        std::int64_t high = end->integer;
+        const std::string text =
+            std::string(sources_.text(range.begin->span)) +
+            (range.inclusive ? "..=" : "..") +
+            std::string(sources_.text(range.end->span));
         if (!range.inclusive) {
           if (high == std::numeric_limits<std::int64_t>::min()) {
             error(arm.span, DiagId::SemaLiteralRange,
@@ -260,39 +291,87 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
                 "match range `" + text + "` is empty");
           continue;
         }
-      } else {
-        if (arm.guard != nullptr) continue;
-        const auto value = eval_manifest(*arm.pattern);
-        if (!value.has_value() ||
-            value->kind != ManifestConstant::Kind::Integer) {
+        bool overlaps = false;
+        for (const auto& previous : covered_ranges) {
+          if (low <= previous.second && previous.first <= high) {
+            overlaps = true;
+            break;
+          }
+        }
+        if (overlaps) {
+          error(arm.span, DiagId::SemaDuplicateName,
+                "overlapping match patterns");
           continue;
         }
-        low = value->integer;
-        high = value->integer;
-        text = std::to_string(low);
+        if (arm.guard == nullptr) covered_ranges.emplace_back(low, high);
+        continue;
       }
-      // A guarded range still names a reachable pattern when the guard fails, so only
-      // unguarded arms cover values for overlap/unreachability.
-      if (arm.guard != nullptr) continue;
-      bool overlaps = false;
-      for (const CoveredRange& previous : covered) {
-        if (low <= previous.high && previous.low <= high) {
-          overlaps = true;
+      if (types_.is_bool(type) && arm.pattern->kind == ast::NodeKind::BoolLiteral) {
+        const bool value = static_cast<const ast::BoolLiteral&>(*arm.pattern).value;
+        bool* covered = value ? &covered_true : &covered_false;
+        if (*covered) {
+          error(arm.span, DiagId::SemaDuplicateName,
+                "match pattern is unreachable after an unguarded arm");
+        } else if (arm.guard == nullptr) {
+          *covered = true;
+        }
+        continue;
+      }
+      if (types_.is_enum(type)) {
+        const auto name = enum_pattern_name(*arm.pattern);
+        if (!name.has_value()) continue;
+        if (covered_enum_names.contains(*name)) {
+          error(arm.span, DiagId::SemaDuplicateName,
+                "match pattern is unreachable after an unguarded arm");
+        } else if (arm.guard == nullptr) {
+          covered_enum_names.insert(*name);
+        }
+        continue;
+      }
+      const auto value = eval_manifest(*arm.pattern);
+      if (!value.has_value() || value->kind != ManifestConstant::Kind::Integer) {
+        continue;
+      }
+      bool covered = covered_values.contains(value->integer);
+      for (const auto& range : covered_ranges) {
+        if (value->integer >= range.first && value->integer <= range.second) {
+          covered = true;
           break;
         }
       }
-      if (overlaps) {
+      if (covered) {
         error(arm.span, DiagId::SemaDuplicateName,
-              "overlapping match patterns");
-        continue;
+              "match pattern is unreachable after an unguarded arm");
+      } else if (arm.guard == nullptr) {
+        covered_values.insert(value->integer);
       }
-      covered.push_back({low, high});
+    }
+    if (!saw_fallback && !types_.is_error(type)) {
+      if (types_.is_enum(type)) {
+        const TypeInfo& info = types_.info(type);
+        std::string missing;
+        for (const EnumVariant& variant : info.variants) {
+          if (covered_enum_names.contains(variant.name)) continue;
+          if (!missing.empty()) missing += ", ";
+          missing += variant.name;
+        }
+        if (!missing.empty()) {
+          error(span, DiagId::SemaNonExhaustive,
+                "match on '" + info.name + "' is missing: " + missing);
+        }
+      } else if (types_.is_bool(type)) {
+        if (!covered_true || !covered_false) {
+          error(span, DiagId::SemaNonExhaustive,
+                "'match' on bool is missing true or false");
+        }
+      } else {
+        error(span, DiagId::SemaNonExhaustive,
+              "'match' requires a '_' arm unless the scrutinee is an enum or variant");
+      }
     }
   }
-  const bool nullable_match = !types_.is_error(type) &&
-                              (types_.is_class(type) || types_.is_interface_value(type));
-  if (has_range_pattern || (has_guard && !nullable_match)) {
-    if (!types_.is_error(type) && !types_.is_integer(type)) {
+  if (quick_match) {
+    if (has_range_pattern && !types_.is_error(type) && !types_.is_integer(type)) {
       error(span, DiagId::SemaTypeMismatch,
             "range patterns require an integer scrutinee");
     }
@@ -614,6 +693,13 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
         }
       }
     }
+    if (types_.is_class(type) && !saw_else && !saw_unguarded_null) {
+      // A class type pattern only covers non-null values (05 S05.2.R04.6); `null` needs
+      // its own arm or a fallback.
+      error(span, DiagId::SemaNonExhaustive,
+            "match on '" + std::string(types_.name(types_.unqualified(type))) +
+                "' is missing 'null'");
+    }
     hir::HirBlock nullable_block;
     nullable_block.stmts = std::move(nullable_stmts);
     return unit_.add_stmt(span, std::move(nullable_block));
@@ -783,6 +869,28 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
             error(argument->span, DiagId::SemaUnsupported,
                   "variant payload bindings must be identifiers or ref bindings");
             continue;
+          }
+          if (!by_ref && interner_.view(binding_name) == "_") {
+            // `_` discards the payload without binding or copying it.
+            continue;
+          }
+          if (!by_ref) {
+            // Binding by value copies the payload (03 S03.5.R06.3); a move-only payload
+            // needs `match move`, and even then it must be movable.
+            std::unordered_set<std::uint32_t> capability_seen;
+            const TypeId payload_type = alt.payload[b];
+            if (moving_match) {
+              if (!type_movable(payload_type, capability_seen)) {
+                error(argument->span, DiagId::SemaUnsupported,
+                      "cannot move a non-movable variant payload out of the match");
+                continue;
+              }
+            } else if (!type_copyable(payload_type, capability_seen)) {
+              error(argument->span, DiagId::SemaUnsupported,
+                    "cannot bind a non-copyable variant payload by value; use 'ref', "
+                    "'const ref', or 'match move'");
+              continue;
+            }
           }
           hir::HirPlace payload_place =
               by_ref && ref_scrutinee.has_value() ? *ref_scrutinee
