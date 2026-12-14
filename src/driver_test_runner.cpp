@@ -171,10 +171,20 @@ int run_tests(const std::vector<std::string>& args,
     std::cerr << "muc: test directory '" << root.string() << "' does not exist\n";
     return kExitFailure;
   }
-  const std::vector<TestFile> tests = discover_tests(root, filter);
+  std::vector<TestFile> tests = discover_tests(root, "");
   if (tests.empty()) {
     std::cerr << "muc: no test_*.mu files found under '" << root.string() << "'\n";
     return kExitFailure;
+  }
+  if (!filter.empty()) {
+    std::erase_if(tests, [&](const TestFile& test) {
+      return test.display.find(filter) == std::string::npos;
+    });
+    if (tests.empty()) {
+      std::cerr << "muc: no tests matched filter '" << filter << "' under '"
+                << root.string() << "'\n";
+      return kExitFailure;
+    }
   }
 
   std::string flags;

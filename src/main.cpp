@@ -482,6 +482,15 @@ int build_file(const char* path, const std::string& output, const std::string& c
 #endif
 }
 
+// Single-source front-end commands process exactly one file; extra operands are a usage
+// error instead of being silently dropped (`build` already rejects them).
+bool rejects_extra_sources(std::string_view command,
+                           const std::vector<std::string>& args) {
+  if (args.size() <= 3) return false;
+  std::cerr << "muc: " << command << " accepts one source file\n";
+  return true;
+}
+
 int run_build(const std::vector<std::string>& args,
               const std::map<std::string, std::string>& defines) {
   std::string path;
@@ -824,6 +833,7 @@ int run(int argc, char** argv) {
       std::cerr << "muc: " << command << " requires a file path\n" << kUsage;
       return kExitUsage;
     }
+    if (rejects_extra_sources(command, args)) return kExitUsage;
     return dump_tokens(args[2].c_str());
   }
   if (command == "build") return run_build(args, defines);
@@ -836,6 +846,7 @@ int run(int argc, char** argv) {
       std::cerr << "muc: " << command << " requires a file path\n" << kUsage;
       return kExitUsage;
     }
+    if (rejects_extra_sources(command, args)) return kExitUsage;
     OutputMode mode = OutputMode::Check;
     if (command == "--dump-hir") {
       mode = OutputMode::DumpHir;
