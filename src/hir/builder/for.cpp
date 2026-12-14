@@ -729,12 +729,17 @@ HirStmtId HirBuilder::build_for_in(const ast::ForInStmt& for_in) {
       types_.is_const(array_type) ||
       ((dynamic || types_.kind(array_type) == TypeKind::Array) &&
        types_.is_const(types_.info(array_type).element)) ||
-      (iterable->projections.empty() && iterable->local.valid() &&
-       current_->locals[iterable->local.value()].is_const);
+      place_is_const(*iterable);
   if (for_in.by_reference && !for_in.is_const_ref && const_sequence) {
     // A const sequence binds only through `for const ref` (05 S05.2.R04.4).
     error(for_in.iterable->span, DiagId::SemaConstAssignment,
           "'for ref' cannot bind a const sequence; use 'for const ref'");
+  }
+  if (for_in.by_move && const_sequence) {
+    // Moving out of const storage would leave a readonly object moved-from.
+    error(for_in.iterable->span, DiagId::SemaConstAssignment,
+          "'for move' cannot consume a const sequence");
+    return {};
   }
   if (types_.kind(array_type) != TypeKind::Array && !dynamic) {
     if (types_.is_struct(array_type) || types_.is_class(array_type)) {
