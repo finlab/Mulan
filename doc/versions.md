@@ -7064,7 +7064,49 @@ Allow zero-sized structs (ZST; decision 107, supersedes decision 92).
 - Spec: decision 107; 00 decision 92 superseded; 02/03/04/07/13/17/19,
   appendix/ub.md, conformance rule map.
 
+#### build 814 — 2026-12-14
+
+Close the build-812 review batch (19 issues: expressions, match, noexcept,
+lambdas, f-string, enums, and driver diagnostics).
+
+- Expressions: address-of rejects moved-from places and value-returning calls
+  while accepting ref returns; `?` is rejected in `noexcept` functions and
+  `para` sections; negative unsuffixed literals adopt a narrower expected
+  signed type within range; static-array `move` checks element movability.
+- Match: range/guard arms now run overlap, unreachable, and exhaustiveness
+  checks (guarded arms do not cover); class scrutinees require a `null` arm or
+  `else`; variant value bindings require a copyable payload unless moving;
+  nested payload patterns (`Outer.A(Inner.X(x))`) are parsed recursively with
+  per-level tag projections and recursive coverage; qualified variant patterns
+  compare unqualified type identity (const extension receivers).
+- Variant construction: `V()` and declaration block initialization default the
+  first alternative with each payload default-initialized; arguments and a
+  first payload without a default are rejected. `V{}` as a general expression
+  remains rejected per 04; tracked as a spec-spelling decision.
+- noexcept: interface methods (bodyless and default) parse and carry noexcept
+  through signatures/conformance; lambdas parse `(params) noexcept =>` and
+  produce noexcept function/delegate types; fn→delegate conversion compares
+  noexcept/unsafe.
+- Lambdas: duplicate or conflicting captures are rejected.
+- f-string: non-decimal formatting of signed integers uses the source width
+  (`int -42` → `ffffffd6`, `08x` works); enum interpolation formats through its
+  underlying `int`; user-defined types keep a std.fmt diagnostic.
+- Enums: initializers are parsed as const-int expressions (arithmetic, shifts,
+  mask, and already-folded unit constants); `sizeof`/qualified enum references
+  remain tracked in the TODO.
+- Driver: single-source commands reject extra operands; `muc test --filter`
+  with no match reports the filter instead of a missing corpus.
+- Tests: new `issue259`–`issue281` regression families; CTest 335/335,
+  regression 1059/1059; clean build with zero warnings.
+- Spec: conformance rule map notes the 0.1 f-string interpolation type set.
+
 ## Performance / size evidence
+
+- build 814: Not affected. Emitted code is structurally the same tag checks and
+  payload projections a hand-written nested match would produce; signed
+  non-decimal f-string formatting adds a same-width unsigned cast before the
+  existing helper call; enum interpolation is an int cast. No runtime, layout,
+  or ABI change.
 
 - build 813: Non-ZST paths are unchanged: every new branch is gated by `sizeof(T) == 0` /
   `bits == 0`; the MIR edit only zeroes a zero-sized struct literal temporary.
