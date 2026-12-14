@@ -760,12 +760,23 @@ HirStmtId HirBuilder::build_for_in(const ast::ForInStmt& for_in) {
   const LocalId hidden_index =
       add_local(interner_.intern(hidden_name), isize, false, false, span);
   LocalId hidden_length;
+  LocalId hidden_source;
+  HirStmtId source_init{};
   HirStmtId length_init{};
   if (dynamic) {
+    // S05.2.R04.2: `seq` is evaluated once; the length and the element view are fixed at
+    // loop entry. Keep the handle in a hidden local so reassigning the source variable in
+    // the body cannot switch the loop to a different array.
+    hidden_source = add_local(interner_.intern(hidden_name + "src"), array_type, false,
+                              false, span);
+    const HirExprId source_value = unit_.add_expr(
+        array_type, span, hir::HirPlaceRead{*iterable});
+    source_init = unit_.add_stmt(
+        span, hir::HirAssign{hir::HirPlace{hidden_source, {}}, source_value});
     hidden_length = add_local(interner_.intern(hidden_name + "len"), isize, false,
                               false, span);
     const HirExprId iterable_value = unit_.add_expr(
-        array_type, span, hir::HirPlaceRead{*iterable});
+        array_type, span, hir::HirPlaceRead{hir::HirPlace{hidden_source, {}}});
     length_init = unit_.add_stmt(
         span, hir::HirAssign{
                   hir::HirPlace{hidden_length, {}},
@@ -802,7 +813,8 @@ HirStmtId HirBuilder::build_for_in(const ast::ForInStmt& for_in) {
   }
 
   hir::HirBlock body_block;
-  hir::HirPlace element_place = *iterable;
+  hir::HirPlace element_place =
+      dynamic ? hir::HirPlace{hidden_source, {}} : *iterable;
   element_place.projections.push_back(hir::HirProjection{
       hir::HirProjection::Kind::Index, read(hidden_index, isize), 0});
   const std::optional<FuncId> value_copy_hook =
@@ -909,6 +921,7 @@ HirStmtId HirBuilder::build_for_in(const ast::ForInStmt& for_in) {
   HirStmtId init = index_init;
   if (dynamic) {
     hir::HirStmtGroup init_block;
+    init_block.stmts.push_back(source_init);
     init_block.stmts.push_back(length_init);
     init_block.stmts.push_back(index_init);
     init = unit_.add_stmt(span, std::move(init_block));
@@ -928,6 +941,11 @@ HirStmtId HirBuilder::build_for_in(const ast::ForInStmt& for_in) {
           borrow_guard(array_type, *iterable, dynamic && for_in.by_reference, span);
       guard.valid()) {
     outer.stmts.push_back(guard);
+  }
+  if (dynamic) {
+    // Declared in the loop's scope so the snapshot's reference is released on every exit.
+    outer.stmts.push_back(unit_.add_stmt(
+        span, hir::HirLocalDecl{hidden_source, zero_expr(array_type, span)}));
   }
   if (for_in.by_reference || for_in.by_move) {
     // A borrowed or moved binding is assigned once per iteration; the outer declaration
