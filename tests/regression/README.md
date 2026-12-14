@@ -69,6 +69,11 @@ aggregates, zero-stride arrays, pointer-offset no-ops, all-ZST unions, variant
 payloads, class fields, `std.mem` canonical pointers, recursive C ABI rejection,
 and the `p - q` diagnostic.
 
+A raw-object batch covers `construct_at<T[N]>` unwind cleanup
+(`construct_at_array_unwind`): a throwing element constructor destroys the
+constructed prefix for flat and nested static arrays, leaving the storage in the
+unconstructed state.
+
 ## Adaptation rules
 
 Only cases that are still valid under the current spec and are not already
