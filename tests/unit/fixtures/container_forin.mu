@@ -12,7 +12,10 @@ int main() {
     if sum != 6 { return 1; }
 
     int refsum = 0;
-    for ref x in a { refsum = refsum + x; }
+    // SAFETY: Arr owns its inline storage; the loop cannot reallocate it.
+    unsafe {
+        for ref x in a { refsum = refsum + x; }
+    }
     if refsum != 6 { return 2; }
     return 0;
 }
