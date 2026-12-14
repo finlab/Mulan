@@ -90,14 +90,16 @@ int main() {
         };
         if r != 2 { puts(c"guard fallthrough"); return 11; }
 
-        // a range arm and a guard on a later arm of the same value space
+        // a guard arm before a range arm that covers the same value: the guard is
+        // evaluated first, so it wins when it succeeds (S05.2.R04.7 only rejects a
+        // guarded arm overlapping an earlier unguarded arm).
         int s = 12;
         int t = match s {
-            10..13: 1;
             12 if s == 12: 2;
+            10..13: 1;
             else: 3;
         };
-        if t != 1 { puts(c"range precedence"); return 12; }
+        if t != 2 { puts(c"range precedence"); return 12; }
 
         puts(c"match const ok");
     }

@@ -37,6 +37,9 @@ HirStmtId HirBuilder::build_variant_guarded_match(
     const ast::Expr* scrutinee_expr, const std::vector<ast::MatchArmAst>& arms, Span span,
     HirExprId scrutinee, TypeId type, LocalId result_local, TypeId result_type) {
   const TypeInfo& info = types_.info(type);
+  const bool moving_match =
+      scrutinee_expr != nullptr && scrutinee_expr->kind == ast::NodeKind::Unary &&
+      static_cast<const ast::UnaryExpr&>(*scrutinee_expr).op == ast::UnaryOp::Move;
   bool has_ref_payload = false;
   for (const ast::MatchArmAst& arm : arms) {
     if (arm.pattern == nullptr || arm.pattern->kind != ast::NodeKind::Call) continue;
@@ -221,6 +224,30 @@ HirStmtId HirBuilder::build_variant_guarded_match(
         skip_arm = true;
         break;
       }
+      if (interner_.view(binding_name) == "_") {
+        // `_` discards the payload without binding or copying it.
+        continue;
+      }
+      if (!by_ref) {
+        // Binding by value copies the payload (03 S03.5.R06.3); a move-only payload
+        // needs `match move`, and even then it must be movable.
+        std::unordered_set<std::uint32_t> capability_seen;
+        const TypeId payload_type = alt.payload[bindex];
+        if (moving_match) {
+          if (!type_movable(payload_type, capability_seen)) {
+            error(argument->span, DiagId::SemaUnsupported,
+                  "cannot move a non-movable variant payload out of the match");
+            skip_arm = true;
+            break;
+          }
+        } else if (!type_copyable(payload_type, capability_seen)) {
+          error(argument->span, DiagId::SemaUnsupported,
+                "cannot bind a non-copyable variant payload by value; use 'ref', "
+                "'const ref', or 'match move'");
+          skip_arm = true;
+          break;
+        }
+      }
       hir::HirPlace source_place = payload_place(
           *alternative, static_cast<std::uint32_t>(bindex));
       if (by_ref && ref_scrutinee.has_value()) {
@@ -385,10 +412,24 @@ HirStmtId HirBuilder::build_is_pattern_if(const ast::IfStmt& statement) {
     hir::HirBlock then_block;
     const auto saved_scope = scope_;
     std::vector<std::pair<LocalId, TypeId>> owned_bindings;
+    const bool moving_is =
+        is_expr.value != nullptr && is_expr.value->kind == ast::NodeKind::Unary &&
+        static_cast<const ast::UnaryExpr&>(*is_expr.value).op == ast::UnaryOp::Move;
     for (std::size_t b = 0;
          b < is_expr.bindings.size() && b < alt.payload.size(); ++b) {
       if (!is_expr.bindings[b].valid()) continue;
+      if (interner_.view(is_expr.bindings[b]) == "_") continue;
       const TypeId payload_type = alt.payload[b];
+      std::unordered_set<std::uint32_t> capability_seen;
+      if (moving_is ? !type_movable(payload_type, capability_seen)
+                    : !type_copyable(payload_type, capability_seen)) {
+        error(statement.condition->span, DiagId::SemaUnsupported,
+              moving_is
+                  ? "cannot move a non-movable variant payload out of 'is'"
+                  : "cannot bind a non-copyable variant payload by value; use match "
+                    "with 'ref' or 'const ref'");
+        continue;
+      }
       const LocalId local = add_local(is_expr.bindings[b], payload_type, false, false,
                                       statement.condition->span, false);
       scope_[is_expr.bindings[b]] = local;
