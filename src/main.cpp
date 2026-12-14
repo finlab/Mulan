@@ -61,34 +61,47 @@ using muc::TargetErrorInfo;
 using muc::TargetInfo;
 
 
-constexpr char kUsage[] =
-    "Usage: muc <command>\n"
-    "\n"
-    "Commands:\n"
-    "  --version              print the compiler version and build number\n"
-    "  --list-targets         print every supported target triple\n"
-    "  --dump-target [TRIPLE] print the resolved target facts (host when TRIPLE is absent)\n"
-    "  --target SPEC          select <os>[-<arch>[-<abi>]]; build is native-only\n"
-    "  --dump-tokens FILE     print the token stream of FILE\n"
-    "  --check FILE           lex, parse, and lower FILE to HIR; report diagnostics\n"
-    "  --dump-hir FILE        print the HIR of FILE\n"
-    "  --verify-hir FILE      lower FILE to HIR and verify it\n"
-    "  --dump-mir FILE        print the MIR of FILE\n"
-    "  --verify-mir FILE      lower FILE to MIR and verify it\n"
-    "  --dump-llvm FILE       print the LLVM IR of FILE\n"
-    "  --eh-runtime-objects  print the exception runtime object paths for external links\n"
-    "  --list-tests FILE      list public test_* functions of FILE\n"
-    "  --dump-config          print target/build constants and user defines\n"
-    "  --define NAME[=VALUE]  set a user define (repeatable)\n"
-    "  -I DIR                 add a search root for use units (repeatable)\n"
-    "  --max-nesting=N        set the parser/HIR nesting limit (1..512, default 256)\n"
-    "  --release|--debug      select the build profile (default debug)\n"
-    "  -O0|-O1|-O2|-O3        override the profile optimization level (codegen only;\n"
-    "                         does not change is_debug_build, debug_assertions, or checks)\n"
-    "  --bounds=on|off        enable/disable bounds checks (off is an unsafe/UB opt-out)\n"
-    "  --null=on|off          enable/disable null checks (off is an unsafe/UB opt-out)\n"
-    "  --overflow=on|off      enable/disable signed overflow/shift checks\n"
-    "  --eh=pending|unwind|none  select the exception lowering (default pending)\n"
+const char* exception_mode_name(muc::ExceptionMode mode) {
+  switch (mode) {
+    case muc::ExceptionMode::Pending: return "pending";
+    case muc::ExceptionMode::Unwind: return "unwind";
+    case muc::ExceptionMode::None: return "none";
+  }
+  return "pending";
+}
+
+// The help text derives selectable defaults from the build configuration so it cannot drift
+// from `--dump-config` again (build 252).
+const std::string kUsage =
+    std::string(
+        "Usage: muc <command>\n"
+        "\n"
+        "Commands:\n"
+        "  --version              print the compiler version and build number\n"
+        "  --list-targets         print every supported target triple\n"
+        "  --dump-target [TRIPLE] print the resolved target facts (host when TRIPLE is absent)\n"
+        "  --target SPEC          select <os>[-<arch>[-<abi>]]; build is native-only\n"
+        "  --dump-tokens FILE     print the token stream of FILE\n"
+        "  --check FILE           lex, parse, and lower FILE to HIR; report diagnostics\n"
+        "  --dump-hir FILE        print the HIR of FILE\n"
+        "  --verify-hir FILE      lower FILE to HIR and verify it\n"
+        "  --dump-mir FILE        print the MIR of FILE\n"
+        "  --verify-mir FILE      lower FILE to MIR and verify it\n"
+        "  --dump-llvm FILE       print the LLVM IR of FILE\n"
+        "  --eh-runtime-objects  print the exception runtime object paths for external links\n"
+        "  --list-tests FILE      list public test_* functions of FILE\n"
+        "  --dump-config          print target/build constants and user defines\n"
+        "  --define NAME[=VALUE]  set a user define (repeatable)\n"
+        "  -I DIR                 add a search root for use units (repeatable)\n"
+        "  --max-nesting=N        set the parser/HIR nesting limit (1..512, default 256)\n"
+        "  --release|--debug      select the build profile (default debug)\n"
+        "  -O0|-O1|-O2|-O3        override the profile optimization level (codegen only;\n"
+        "                         does not change is_debug_build, debug_assertions, or checks)\n"
+        "  --bounds=on|off        enable/disable bounds checks (off is an unsafe/UB opt-out)\n"
+        "  --null=on|off          enable/disable null checks (off is an unsafe/UB opt-out)\n"
+        "  --overflow=on|off      enable/disable signed overflow/shift checks\n"
+        "  --eh=pending|unwind|none  select the exception lowering (default ") +
+    exception_mode_name(muc::BuildConfig::debug().exception_mode) + ")\n"
     "  -g                     request debug info without changing is_debug_build\n"
     "  --single-thread        set is_single_threaded for the whole program\n"
     "  build FILE [-o OUT] [--run] [--cc C]\n"
@@ -546,15 +559,6 @@ bool reserved_define_name(std::string_view name) {
     if (name == reserved) return true;
   }
   return false;
-}
-
-const char* exception_mode_name(muc::ExceptionMode mode) {
-  switch (mode) {
-    case muc::ExceptionMode::Pending: return "pending";
-    case muc::ExceptionMode::Unwind: return "unwind";
-    case muc::ExceptionMode::None: return "none";
-  }
-  return "pending";
 }
 
 int dump_config(const std::map<std::string, std::string>& defines) {
