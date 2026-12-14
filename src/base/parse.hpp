@@ -32,6 +32,10 @@ namespace muc {
              (text[i + 1] == 'b' || text[i + 1] == 'B')) {
     base = 2;
     i += 2;
+  } else if (i + 1 < text.size() && text[i] == '0') {
+    // S18.5.R08.4 with S01.4.R01.3: a leading zero followed by another decimal digit
+    // is an octal spelling, which this grammar rejects rather than reading as decimal.
+    return std::nullopt;
   }
   if (i >= text.size()) return std::nullopt;
   std::uint64_t magnitude = 0;
