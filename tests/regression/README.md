@@ -72,7 +72,9 @@ and the `p - q` diagnostic.
 A raw-object batch covers `construct_at<T[N]>` unwind cleanup
 (`construct_at_array_unwind`): a throwing element constructor destroys the
 constructed prefix for flat and nested static arrays, leaving the storage in the
-unconstructed state.
+unconstructed state. Over-aligned raw storage (`alloc_aligned`) checks that
+`alloc_object<T>`/`alloc_object_array<T>` honour `alignof(T) > 16` and that the
+aligned allocator family rejects a non-power-of-two alignment.
 
 ## Adaptation rules
 
