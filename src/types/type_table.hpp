@@ -249,6 +249,8 @@ class TypeTable {
   void mark_const_decl(TypeId id) const {
     if (valid(id)) types_[id.value()].is_const_decl = true;
   }
+  void set_enum_variants(
+      TypeId id, const std::vector<std::pair<std::string, std::int64_t>>& variants) const;
   [[nodiscard]] TypeId unqualified(TypeId id) const {
     return is_const(id) ? types_[id.value()].element : id;
   }

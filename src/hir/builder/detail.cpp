@@ -272,7 +272,8 @@ std::optional<ConstValue> eval_const_expression(
     const std::function<void(const ast::Expr&, std::string_view)>& report,
     const std::function<std::optional<ConstValue>(const ast::CastExpr&, const ConstValue&)>&
         cast,
-    const std::function<std::optional<ConstValue>(const ast::Expr&)>& sizeof_like) {
+    const std::function<std::optional<ConstValue>(const ast::Expr&)>& sizeof_like,
+    const std::function<std::optional<ConstValue>(const ast::Expr&)>& field_like) {
   const auto promote = [](ConstValue value) {
     if (value.kind != ConstValue::Kind::Integer) return value;
     const int_ops::Promoted promoted =
@@ -299,6 +300,9 @@ std::optional<ConstValue> eval_const_expression(
        expr.kind == ast::NodeKind::Offsetof) &&
       sizeof_like) {
     return sizeof_like(expr);
+  }
+  if (expr.kind == ast::NodeKind::Field && field_like) {
+    if (auto value = field_like(expr); value.has_value()) return value;
   }
   if (expr.kind == ast::NodeKind::IntLiteral) {
     const auto& literal = static_cast<const ast::IntLiteral&>(expr);
@@ -342,14 +346,14 @@ std::optional<ConstValue> eval_const_expression(
     if (!cast) return std::nullopt;
     const auto& cast_expr = static_cast<const ast::CastExpr&>(expr);
     const auto operand =
-        eval_const_expression(*cast_expr.value, resolve, report, cast, sizeof_like);
+        eval_const_expression(*cast_expr.value, resolve, report, cast, sizeof_like, field_like);
     if (!operand) return std::nullopt;
     return cast(cast_expr, *operand);
   }
   if (expr.kind == ast::NodeKind::Unary) {
     const auto& unary = static_cast<const ast::UnaryExpr&>(expr);
     const auto value =
-        eval_const_expression(*unary.operand, resolve, report, cast, sizeof_like);
+        eval_const_expression(*unary.operand, resolve, report, cast, sizeof_like, field_like);
     if (!value) return std::nullopt;
     switch (unary.op) {
       case UnaryOp::Negate: {
@@ -358,6 +362,14 @@ std::optional<ConstValue> eval_const_expression(
           return ConstValue{ConstValue::Kind::Float, 0, -operand.floating};
         }
         if (operand.kind != ConstValue::Kind::Integer) return std::nullopt;
+        if (unary.operand->kind == ast::NodeKind::IntLiteral && !operand.is_unsigned) {
+          const auto& literal = static_cast<const ast::IntLiteral&>(*unary.operand);
+          constexpr std::uint64_t kInt64MinMagnitude = 0x8000000000000000ULL;
+          if ((literal.suffix == IntSuffix::None || literal.suffix == IntSuffix::L) &&
+              literal.value == kInt64MinMagnitude) {
+            return integer(std::numeric_limits<std::int64_t>::min(), 64, false);
+          }
+        }
         if (operand.is_unsigned) {
           const auto raw = static_cast<std::uint64_t>(0) -
                            static_cast<std::uint64_t>(operand.integer);
@@ -385,9 +397,9 @@ std::optional<ConstValue> eval_const_expression(
   if (expr.kind == ast::NodeKind::Binary) {
     const auto& binary = static_cast<const ast::BinaryExpr&>(expr);
     const auto lhs_value =
-        eval_const_expression(*binary.lhs, resolve, report, cast, sizeof_like);
+        eval_const_expression(*binary.lhs, resolve, report, cast, sizeof_like, field_like);
     const auto rhs_value =
-        eval_const_expression(*binary.rhs, resolve, report, cast, sizeof_like);
+        eval_const_expression(*binary.rhs, resolve, report, cast, sizeof_like, field_like);
     if (!lhs_value || !rhs_value) return std::nullopt;
     const bool floating = lhs_value->kind == ConstValue::Kind::Float ||
                           rhs_value->kind == ConstValue::Kind::Float;
@@ -564,7 +576,7 @@ std::optional<ConstValue> eval_const_expression(
   }
   if (expr.kind == ast::NodeKind::Paren) {
     return eval_const_expression(*static_cast<const ast::ParenExpr&>(expr).inner, resolve,
-                                 report, cast, sizeof_like);
+                                 report, cast, sizeof_like, field_like);
   }
   return std::nullopt;
 }

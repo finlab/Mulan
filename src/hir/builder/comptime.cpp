@@ -475,6 +475,49 @@ std::optional<HirBuilder::ManifestConstant> HirBuilder::find_manifest_in_unit(
 
 std::optional<HirBuilder::ManifestConstant> HirBuilder::eval_manifest(
     const ast::Expr& expr) {
+  const auto manifest_to_const = [&](const ManifestConstant& constant) -> ConstValue {
+    if (constant.kind == ManifestConstant::Kind::Float) {
+      return ConstValue{ConstValue::Kind::Float, 0, constant.floating};
+    }
+    if (constant.kind == ManifestConstant::Kind::Bool) {
+      return ConstValue{ConstValue::Kind::Bool, constant.integer, 0.0};
+    }
+    int bits = constant.bits;
+    bool is_unsigned = constant.is_unsigned;
+    if (constant.type.valid() && types_.is_integer(constant.type)) {
+      bits = static_cast<int>(types_.info(constant.type).bits);
+      is_unsigned = !types_.is_signed_integer(constant.type);
+    } else if (constant.type.valid() && types_.is_enum(constant.type)) {
+      bits = static_cast<int>(types_.info(constant.type).bits);
+      is_unsigned = !types_.is_signed_enum(constant.type);
+    }
+    return ConstValue{ConstValue::Kind::Integer, constant.integer, 0.0, bits, is_unsigned};
+  };
+  const auto resolve_field_constant = [&](const ast::FieldExpr& field)
+      -> std::optional<ManifestConstant> {
+    if (field.base != nullptr && field.base->kind == ast::NodeKind::Identifier) {
+      const auto& base = static_cast<const ast::IdentifierExpr&>(*field.base);
+      const auto type = peek_type(interner_.view(base.name));
+      if (type.has_value() && types_.is_enum(*type)) {
+        ensure_enum_variants(*type);
+        for (const EnumVariant& variant : types_.info(*type).variants) {
+          if (variant.name != interner_.view(field.field)) continue;
+          ManifestConstant constant;
+          constant.type = *type;
+          constant.kind = ManifestConstant::Kind::Integer;
+          constant.integer = static_cast<std::int64_t>(variant.value);
+          constant.bits = static_cast<int>(types_.info(types_.enum_underlying(*type)).bits);
+          constant.is_unsigned = !types_.is_signed_enum(*type);
+          return constant;
+        }
+      }
+    }
+    if (const auto qualified = split_qualified_name(field, field.span);
+        qualified.has_value() && qualified->trailing.size() == 1) {
+      return find_manifest_in_unit(qualified->unit, qualified->trailing[0]);
+    }
+    return std::nullopt;
+  };
   if (expr.kind == ast::NodeKind::Call) {
     if (auto define = eval_define_call(static_cast<const ast::CallExpr&>(expr));
         define.has_value()) {
@@ -488,6 +531,8 @@ std::optional<HirBuilder::ManifestConstant> HirBuilder::eval_manifest(
       ManifestConstant constant;
       constant.kind = ManifestConstant::Kind::Integer;
       constant.integer = bound->second;
+      constant.bits = static_cast<int>(types_.info(types_.isize_type()).bits);
+      constant.is_unsigned = false;
       return constant;
     }
     if (const auto found = find_manifest(identifier.name, expr.span);
@@ -517,6 +562,7 @@ std::optional<HirBuilder::ManifestConstant> HirBuilder::eval_manifest(
     constant.integer = size.is_alignof
                            ? types_.info(type).align
                            : static_cast<std::int64_t>((types_.info(type).bits + 7) / 8);
+    constant.bits = static_cast<int>(types_.info(types_.isize_type()).bits);
     return constant;
   }
   if (expr.kind == ast::NodeKind::SizeofExpr) {
@@ -532,6 +578,8 @@ std::optional<HirBuilder::ManifestConstant> HirBuilder::eval_manifest(
     constant.integer = size.is_alignof
                            ? types_.info(*type).align
                            : static_cast<std::int64_t>((types_.info(*type).bits + 7) / 8);
+    constant.bits = static_cast<int>(types_.info(types_.isize_type()).bits);
+    constant.is_unsigned = false;
     return constant;
   }
   if (expr.kind == ast::NodeKind::Offsetof) {
@@ -544,6 +592,7 @@ std::optional<HirBuilder::ManifestConstant> HirBuilder::eval_manifest(
       ManifestConstant constant;
       constant.kind = ManifestConstant::Kind::Integer;
       constant.integer = field.offset;
+      constant.bits = static_cast<int>(types_.info(types_.isize_type()).bits);
       return constant;
     }
     if (const auto promoted = find_promoted_field(type, interner_.view(offset.field));
@@ -552,32 +601,14 @@ std::optional<HirBuilder::ManifestConstant> HirBuilder::eval_manifest(
         ManifestConstant constant;
         constant.kind = ManifestConstant::Kind::Integer;
         constant.integer = static_cast<std::int64_t>(*value);
+        constant.bits = static_cast<int>(types_.info(types_.isize_type()).bits);
         return constant;
       }
     }
     return std::nullopt;
   }
   if (expr.kind == ast::NodeKind::Field) {
-    const auto& field = static_cast<const ast::FieldExpr&>(expr);
-    if (field.base != nullptr && field.base->kind == ast::NodeKind::Identifier) {
-      const auto& base = static_cast<const ast::IdentifierExpr&>(*field.base);
-      const auto type = peek_type(interner_.view(base.name));
-      if (type.has_value() && types_.is_enum(*type)) {
-        for (const EnumVariant& variant : types_.info(*type).variants) {
-          if (variant.name != interner_.view(field.field)) continue;
-          ManifestConstant constant;
-          constant.type = *type;
-          constant.kind = ManifestConstant::Kind::Integer;
-          constant.integer = static_cast<std::int64_t>(variant.value);
-          return constant;
-        }
-      }
-    }
-    if (const auto qualified = split_qualified_name(expr, expr.span);
-        qualified.has_value() && qualified->trailing.size() == 1) {
-      return find_manifest_in_unit(qualified->unit, qualified->trailing[0]);
-    }
-    return std::nullopt;
+    return resolve_field_constant(static_cast<const ast::FieldExpr&>(expr));
   }
   if (expr.kind == ast::NodeKind::NullLiteral) {
     ManifestConstant constant;
@@ -599,24 +630,7 @@ std::optional<HirBuilder::ManifestConstant> HirBuilder::eval_manifest(
         }
         const auto found = find_manifest(name, expr.span);
         if (!found.has_value()) return std::nullopt;
-        const ManifestConstant& constant = *found;
-        if (constant.kind == ManifestConstant::Kind::Float) {
-          return ConstValue{ConstValue::Kind::Float, 0, constant.floating};
-        }
-        if (constant.kind == ManifestConstant::Kind::Bool) {
-          return ConstValue{ConstValue::Kind::Bool, constant.integer, 0.0};
-        }
-        int bits = 32;
-        bool is_unsigned = false;
-        if (constant.type.valid() && types_.is_integer(constant.type)) {
-          bits = static_cast<int>(types_.info(constant.type).bits);
-          is_unsigned = !types_.is_signed_integer(constant.type);
-        } else if (constant.type.valid() && types_.is_enum(constant.type)) {
-          bits = static_cast<int>(types_.info(constant.type).bits);
-          is_unsigned = !types_.is_signed_enum(constant.type);
-        }
-        return ConstValue{ConstValue::Kind::Integer, constant.integer, 0.0, bits,
-                          is_unsigned};
+        return manifest_to_const(*found);
       },
       [&](const ast::Expr& at, std::string_view message) {
         if (manifest_error_reported_) return;
@@ -699,7 +713,16 @@ std::optional<HirBuilder::ManifestConstant> HirBuilder::eval_manifest(
           return std::nullopt;
         }
         return ConstValue{ConstValue::Kind::Integer, constant->integer, 0.0,
-                          static_cast<int>(types_.info(types_.isize_type()).bits), false};
+                          constant->bits, constant->is_unsigned};
+      },
+      [&](const ast::Expr& at) -> std::optional<ConstValue> {
+        if (at.kind != ast::NodeKind::Field) return std::nullopt;
+        const auto constant =
+            resolve_field_constant(static_cast<const ast::FieldExpr&>(at));
+        if (!constant.has_value() || constant->kind != ManifestConstant::Kind::Integer) {
+          return std::nullopt;
+        }
+        return manifest_to_const(*constant);
       });
   if (!value.has_value()) return std::nullopt;
   ManifestConstant constant;
@@ -707,6 +730,8 @@ std::optional<HirBuilder::ManifestConstant> HirBuilder::eval_manifest(
     case ConstValue::Kind::Integer:
       constant.kind = ManifestConstant::Kind::Integer;
       constant.integer = value->integer;
+      constant.bits = value->bits;
+      constant.is_unsigned = value->is_unsigned;
       break;
     case ConstValue::Kind::Float:
       constant.kind = ManifestConstant::Kind::Float;

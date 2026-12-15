@@ -797,6 +797,8 @@ struct EnumVariantDecl {
   InternedString name;
   bool has_value = false;
   std::int64_t value = 0;
+  // Explicit initializer expression, evaluated by the HIR manifest evaluator.
+  const Expr* value_expr = nullptr;
 };
 
 struct EnumDecl final : Node {
