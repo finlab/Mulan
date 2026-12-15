@@ -245,6 +245,11 @@ HirExprId HirBuilder::build_bracketed_array_literal(const ast::ArrayLiteralExpr&
                             hir::HirFloatLiteral{static_cast<double>(value)});
     }
     if (types_.is_enum(element_type)) {
+      if (!types_.integer_value_fits(types_.enum_underlying(element_type), value)) {
+        error(where, DiagId::SemaTypeMismatch,
+              "range fill value does not fit in element type");
+        return make_error(where);
+      }
       return unit_.add_expr(element_type, where,
                             hir::HirIntLiteral{static_cast<std::uint64_t>(value)});
     }

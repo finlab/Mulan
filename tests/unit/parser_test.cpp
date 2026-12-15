@@ -765,6 +765,21 @@ MU_TEST(parser, parses_enum_declarations) {
   CHECK(!decl->variants[0].has_value);
   CHECK(decl->variants[1].has_value);
   CHECK_EQ(decl->variants[1].value, 3);
+  CHECK(decl->underlying == nullptr);
+}
+
+MU_TEST(parser, parses_enum_underlying_type) {
+  Parsed parsed("enum Color : byte { Red, Green = 200 }\nint main() { return 0; }\n");
+  CHECK(!parsed.diag.has_errors());
+  CHECK_EQ(parsed.program.enums.size(), 1u);
+  const muc::ast::EnumDecl* decl = parsed.program.enums[0];
+  CHECK(decl->underlying != nullptr);
+  CHECK(decl->underlying->kind == muc::ast::NodeKind::NamedType);
+  const auto* named = static_cast<const muc::ast::NamedType*>(decl->underlying);
+  CHECK_EQ(parsed.name(named->name), std::string_view("byte"));
+  CHECK(named->builtin);
+  CHECK_EQ(decl->variants.size(), 2u);
+  CHECK_EQ(decl->variants[1].value, 200);
 }
 
 MU_TEST(parser, parses_struct_declarations) {

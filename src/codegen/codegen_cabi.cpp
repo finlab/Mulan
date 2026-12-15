@@ -358,10 +358,16 @@ namespace codegen_detail {
     if (types_.is_bool(type_id)) {
       return builder.CreateZExt(value, llvm::Type::getInt32Ty(context_));
     }
-    if (types_.is_integer(type_id) && types_.info(type_id).bits < 32) {
+    const bool small_integer =
+        (types_.is_integer(type_id) || types_.is_enum(type_id)) &&
+        types_.info(type_id).bits < 32;
+    if (small_integer) {
       llvm::Type* target = llvm::Type::getInt32Ty(context_);
-      return types_.is_signed_integer(type_id) ? builder.CreateSExt(value, target)
-                                               : builder.CreateZExt(value, target);
+      const bool signed_value = types_.is_enum(type_id)
+                                    ? types_.is_signed_enum(type_id)
+                                    : types_.is_signed_integer(type_id);
+      return signed_value ? builder.CreateSExt(value, target)
+                          : builder.CreateZExt(value, target);
     }
     return value;
   }

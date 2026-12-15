@@ -317,6 +317,14 @@ ast::EnumDecl* Parser::parse_enum_decl(ast::Visibility visibility) {
     return nullptr;
   }
   const InternedString name = intern(advance());
+  ast::TypeExpr* underlying = nullptr;
+  if (match(TokenKind::Colon)) {
+    underlying = parse_type();
+    if (underlying == nullptr) {
+      skip_top_item();
+      return nullptr;
+    }
+  }
   if (!expect(TokenKind::LBrace, "'{'")) {
     skip_top_item();
     return nullptr;
@@ -378,7 +386,7 @@ ast::EnumDecl* Parser::parse_enum_decl(ast::Visibility visibility) {
   match(TokenKind::Semicolon);
 
   auto* declaration = program_.make<ast::EnumDecl>(finish(start), visibility, name,
-                                                  std::move(variants));
+                                                  std::move(variants), underlying);
   program_.enums.push_back(declaration);
   declared_types_.insert(std::string(interner_.view(name)));
   return declaration;

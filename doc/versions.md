@@ -7177,8 +7177,42 @@ Implement the initialization-syntax redesign (decisions 110–113).
   aggregate/class/interface/generic/const/memory/errors/concurrency/FFI/conformance chapters,
   grammar, glossary, interactions, rule map, and `discuss/2026-12-15-initialization-syntax.md`.
 
+#### build 817 — 2026-12-15
+
+Implement `enum E : T` underlying integer types (decision 114).
+
+- Syntax/AST: `enum E : T { ... }`; optional `T` parsed as a type expression; omitted defaults to
+  `int`.
+- Types: `TypeInfo::underlying` recorded for enums; `bits`/`align` follow the underlying scalar;
+  `enum_underlying()`/`is_signed_enum()`/`integer_value_fits()` added. Allowed: `byte`/`char`/
+  `short`/`ushort`/`int`/`uint`/`long` (aliases allowed); `isize`/`usize`, `ulong`, non-integer
+  types, and `const` are rejected. `#if`/directive layout mirrors the underlying width.
+- HIR: variant values (explicit and implicit next) are range-checked against the underlying type;
+  manifest constant unsignedness and constant `as E` checks use the underlying type; f-string
+  enum formatting uses the underlying type; array range-fill validates the underlying range.
+- Codegen: enum LLVM type uses the underlying width; signedness queries (`Generator::is_signed`,
+  comparisons, `as` extensions) follow the underlying type; sub-int enums promote to `int` in C
+  variadic calls; DWARF enum base type and `IsUnsigned` follow the underlying type.
+- Bug fixes exposed by the work: enum relational comparison now respects signedness (previously
+  unsigned for all enums, e.g. `-1 < 0` was false); f-string no longer truncates wide enums to
+  `int`; manifest constant evaluation treats unsigned enums as unsigned.
+- Tests: new `enum_underlying` runtime case (layout, casts, comparisons, defaults, constants,
+  alias, match, runtime cast check, f-string, variadic promotion) with expected output; negative
+  cases for range/negative/implicit overflow/long overflow/ulong/isize/const/bool/pointer;
+  parser and type-table unit tests; ABI probe extended with a byte-backed enum across C
+  (`c_small_next`/`c_small_sum`/`mulan_small_next`). CTest 335/335, unit 618/618, regression
+  1087/1087; clean build zero warnings (mingw64). Windows ABI probe passes; Linux/macOS coverage
+  via CI.
+- Known limitation: `ulong` as underlying is rejected for now because enum initializer folding is
+  signed 64-bit; enable together with moving enum initializer evaluation to HIR (#268, TODO).
+
 ## Performance / size evidence
 
+- build 817: Not affected for existing programs: enums without `: T` keep `int` (32-bit signed)
+  layout, casts, comparisons, and ABI as before; a non-default underlying type uses the same LLVM
+  width, sign extension, and C ABI path as the corresponding integer scalar type. No runtime or
+  standard-library change; no L1 benchmark or linked-size comparison was run, so no
+  "faster/smaller" claim is made.
 - build 816: initialization syntax and semantics are front-end/HIR lowering changes; existing
   migrated programs emit the same aggregate/constructor/array-element operations as before.
   Array default fills and range expansion are compile-time, with a bounded expansion limit.

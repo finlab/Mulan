@@ -154,15 +154,16 @@ llvm::DIType* DebugInfoBuilder::di_type(TypeId id) {
       break;
     }
     case TypeKind::Enum: {
+      const bool is_unsigned = !types_.is_signed_enum(id);
       std::vector<llvm::Metadata*> elements;
       elements.reserve(info.variants.size());
       for (const EnumVariant& variant : info.variants) {
         elements.push_back(builder_.createEnumerator(
-            variant.name, static_cast<std::uint64_t>(variant.value), /*IsUnsigned=*/false));
+            variant.name, variant.value, /*IsUnsigned=*/is_unsigned));
       }
       result = builder_.createEnumerationType(
           scope_, name, file_, 0, info.bits, static_cast<std::uint32_t>(info.align * 8),
-          builder_.getOrCreateArray(elements), di_type(types_.int_type()), 0, name);
+          builder_.getOrCreateArray(elements), di_type(types_.enum_underlying(id)), 0, name);
       break;
     }
     case TypeKind::Variant: result = di_variant(id, name, info); break;

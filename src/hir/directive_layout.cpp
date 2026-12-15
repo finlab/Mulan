@@ -386,7 +386,22 @@ class LayoutProbe {
       variants.emplace_back(variant_name, value);
       next = value == std::numeric_limits<std::int64_t>::max() ? value : value + 1;
     }
-    named_.emplace(name, types_.enum_type(key_prefix_ + name, name, variants));
+    TypeId underlying = types_.int_type();
+    if (declaration.underlying != nullptr && !declaration.underlying->is_const) {
+      if (const auto resolved = lower(*declaration.underlying); resolved.has_value()) {
+        switch (types_.kind(*resolved)) {
+          case TypeKind::Byte:
+          case TypeKind::Char:
+          case TypeKind::Short:
+          case TypeKind::UShort:
+          case TypeKind::Int:
+          case TypeKind::UInt:
+          case TypeKind::Long: underlying = *resolved; break;
+          default: break;
+        }
+      }
+    }
+    named_.emplace(name, types_.enum_type(key_prefix_ + name, name, variants, underlying));
     if (exports(declaration.visibility)) exported_.emplace(name, named_.at(name));
   }
 

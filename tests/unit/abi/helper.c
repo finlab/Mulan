@@ -7,6 +7,7 @@ typedef union { int i; float f; } U;
 typedef union { unsigned char raw[3]; } U3;
 typedef union { unsigned char raw[5]; } U5;
 typedef struct { int a; int b; int c; int d; } Big;
+typedef unsigned char SmallColor;
 
 extern int mulan_add(int, int);
 extern int mulan_counter;
@@ -14,6 +15,7 @@ extern U3 mulan_make_u3(int);
 extern int mulan_read_u3(U3);
 extern U5 mulan_make_u5(int);
 extern int mulan_read_u5(U5);
+extern SmallColor mulan_small_next(SmallColor);
 
 int c_add(int a, int b) { return a + b; }
 long long c_labs(long long v) { return v < 0 ? -v : v; }
@@ -23,6 +25,11 @@ unsigned long long c_len(char* s) { unsigned long long n = 0; while (s[n]) n++; 
 #include <stdio.h>
 int c_p_sum(P p) { printf("c_p_sum got x=%d y=%d size=%d\n", p.x, p.y, (int)sizeof(P)); return p.x + p.y; }
 Color c_next(Color c) { return c == Red ? Green : Blue; }
+SmallColor c_small_next(SmallColor c) {
+    return c == (SmallColor)200 ? (SmallColor)201 : (SmallColor)0;
+}
+int c_small_sum(SmallColor a, SmallColor b) { return (int)a + (int)b; }
+int c_call_mulan_small(void) { return (int)mulan_small_next((SmallColor)200); }
 U c_make_u(int i) { U u; u.i = i; return u; }
 U3 c_make_u3(int i) { U3 u; u.raw[0] = (unsigned char)i; u.raw[1] = 1; u.raw[2] = 2; return u; }
 int c_read_u3(U3 u) { return u.raw[0] + u.raw[1] + u.raw[2]; }

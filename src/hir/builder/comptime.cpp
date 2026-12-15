@@ -608,11 +608,12 @@ std::optional<HirBuilder::ManifestConstant> HirBuilder::eval_manifest(
         }
         int bits = 32;
         bool is_unsigned = false;
-        if (constant.type.valid() &&
-            (types_.is_integer(constant.type) || types_.is_enum(constant.type))) {
+        if (constant.type.valid() && types_.is_integer(constant.type)) {
           bits = static_cast<int>(types_.info(constant.type).bits);
-          is_unsigned = types_.is_integer(constant.type) &&
-                        !types_.is_signed_integer(constant.type);
+          is_unsigned = !types_.is_signed_integer(constant.type);
+        } else if (constant.type.valid() && types_.is_enum(constant.type)) {
+          bits = static_cast<int>(types_.info(constant.type).bits);
+          is_unsigned = !types_.is_signed_enum(constant.type);
         }
         return ConstValue{ConstValue::Kind::Integer, constant.integer, 0.0, bits,
                           is_unsigned};
@@ -653,7 +654,9 @@ std::optional<HirBuilder::ManifestConstant> HirBuilder::eval_manifest(
           } else {
             return fail("constant conversion requires a numeric value");
           }
-          const TypeId check_type = types_.is_enum(target) ? types_.int_type() : target;
+          const TypeId check_type = types_.is_enum(target)
+                                        ? types_.enum_underlying(target)
+                                        : target;
           const std::uint64_t bits = types_.info(check_type).bits;
           const bool signed_type = types_.is_signed_integer(check_type);
           bool fits = true;
