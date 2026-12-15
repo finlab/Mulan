@@ -51,8 +51,44 @@ void HirBuilder::declare_enums() {
       continue;
     }
     std::vector<std::pair<std::string, std::int64_t>> variants;
+    TypeId underlying = types_.int_type();
+    if (declaration->underlying != nullptr) {
+      if (declaration->underlying->is_const) {
+        error(declaration->underlying->span, DiagId::SemaTypeMismatch,
+              "an enum underlying type cannot be 'const'");
+      } else {
+        const TypeId candidate = lower_type(*declaration->underlying);
+        if (!types_.is_error(candidate)) {
+          switch (types_.kind(candidate)) {
+            case TypeKind::Byte:
+            case TypeKind::Char:
+            case TypeKind::Short:
+            case TypeKind::UShort:
+            case TypeKind::Int:
+            case TypeKind::UInt:
+            case TypeKind::Long: underlying = candidate; break;
+            case TypeKind::ULong:
+              error(declaration->underlying->span, DiagId::SemaUnsupported,
+                    "'ulong' is not supported as an enum underlying type");
+              break;
+            case TypeKind::USize:
+            case TypeKind::ISize:
+              error(declaration->underlying->span, DiagId::SemaUnsupported,
+                    "'" + type_name(candidate) +
+                        "' cannot be an enum underlying type; its layout depends on the target");
+              break;
+            default:
+              error(declaration->underlying->span, DiagId::SemaTypeMismatch,
+                    "an enum underlying type must be one of byte, char, short, ushort, "
+                    "int, uint, long");
+              break;
+          }
+        }
+      }
+    }
     std::unordered_map<std::string, bool> seen;
     std::int64_t next = 0;
+    bool next_valid = true;
     for (const ast::EnumVariantDecl& variant : declaration->variants) {
       const std::string variant_name(interner_.view(variant.name));
       if (!seen.emplace(variant_name, true).second) {
@@ -60,19 +96,30 @@ void HirBuilder::declare_enums() {
               "duplicate enum variant '" + variant_name + "' in '" + name + "'");
         continue;
       }
-      const std::int64_t value = variant.has_value ? variant.value : next;
-      if (value < std::numeric_limits<std::int32_t>::min() ||
-          value > std::numeric_limits<std::int32_t>::max()) {
+      std::int64_t value = next;
+      if (variant.has_value) {
+        value = variant.value;
+      } else if (!next_valid) {
         error(variant.span, DiagId::SemaLiteralRange,
-              "enum value is outside the 'int' range");
+              "enum value is outside the '" + type_name(underlying) + "' range");
+        value = 0;
+      }
+      if (!types_.integer_value_fits(underlying, value)) {
+        error(variant.span, DiagId::SemaLiteralRange,
+              "enum value is outside the '" + type_name(underlying) + "' range");
       }
       variants.emplace_back(variant_name, value);
       // Keep an out-of-range enumerator diagnosable without overflowing the
       // compiler's signed next-value counter at INT64_MAX.
-      next = value == std::numeric_limits<std::int64_t>::max() ? value : value + 1;
+      if (value == std::numeric_limits<std::int64_t>::max()) {
+        next_valid = false;
+      } else {
+        next = value + 1;
+        next_valid = true;
+      }
     }
     const TypeId type = types_.enum_type(type_key(current_unit_, name, visibility), name,
-                                         variants);
+                                         variants, underlying);
     type_symbols_[declaration->name].push_back({type, current_unit_, visibility});
     }
   }

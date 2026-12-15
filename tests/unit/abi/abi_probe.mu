@@ -11,6 +11,7 @@ struct Big {
 }
 
 enum Color { Red = 1, Green = 2, Blue = 3 }
+enum SmallColor : byte { A = 200, B = 201 }
 
 union U {
     int i;
@@ -31,6 +32,9 @@ extern double c_half(double v);
 extern usize c_len(char* s);
 extern int c_p_sum(P p);
 extern Color c_next(Color c);
+extern SmallColor c_small_next(SmallColor c);
+extern int c_small_sum(SmallColor a, SmallColor b);
+extern int c_call_mulan_small();
 extern U c_make_u(int i);
 extern U3 c_make_u3(int i);
 extern int c_read_u3(U3 u);
@@ -48,6 +52,11 @@ extern unsafe (int) => Big c_get_make();
 extern int c_vararg_struct_sum(int n, ...);
 
 export int mulan_add(int a, int b) noexcept { return a + b; }
+
+export SmallColor mulan_small_next(SmallColor c) noexcept {
+    if c == SmallColor.A { return SmallColor.B; }
+    return SmallColor.A;
+}
 
 export int mulan_counter = 7;
 
@@ -131,6 +140,9 @@ int main() {
         if mulan_read_u3(c_make_u3(9)) != 12 { return 25; }
         if mulan_read_u5(c_make_u5(10)) != 20 { return 26; }
         if c_call_mulan_odd() != 36 { return 27; }
+        if c_small_next(SmallColor.A) != SmallColor.B { return 28; }
+        if c_small_sum(SmallColor.A, SmallColor.B) != 401 { return 29; }
+        if c_call_mulan_small() != 201 { return 30; }
     }
     return 0;
 }

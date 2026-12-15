@@ -359,7 +359,8 @@ namespace codegen_detail {
         }
         return struct_type;
       }
-      case TypeKind::Enum: return llvm::Type::getInt32Ty(context_);
+      case TypeKind::Enum:
+        return llvm::Type::getIntNTy(context_, static_cast<unsigned>(info.bits));
       case TypeKind::Union:
       case TypeKind::Variant:
         return llvm::ArrayType::get(llvm::Type::getInt8Ty(context_),
@@ -381,7 +382,9 @@ namespace codegen_detail {
   [[nodiscard]] bool Generator::is_float(TypeId id) const { return types_.is_float(id); }
 
 
-  [[nodiscard]] bool Generator::is_signed(TypeId id) const { return types_.is_signed_integer(id); }
+  [[nodiscard]] bool Generator::is_signed(TypeId id) const {
+    return types_.is_signed_integer(id) || types_.is_signed_enum(id);
+  }
 
 
   llvm::GlobalVariable* Generator::extern_global(InternedString name, TypeId type_id) {

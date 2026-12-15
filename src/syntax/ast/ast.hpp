@@ -799,14 +799,17 @@ struct EnumVariantDecl {
 
 struct EnumDecl final : Node {
   EnumDecl(Span span, Visibility visibility, InternedString name,
-           std::vector<EnumVariantDecl> variants)
+           std::vector<EnumVariantDecl> variants, TypeExpr* underlying = nullptr)
       : Node(NodeKind::EnumDecl, span),
         visibility(visibility),
         name(name),
-        variants(std::move(variants)) {}
+        variants(std::move(variants)),
+        underlying(underlying) {}
   Visibility visibility = Visibility::None;
   InternedString name;
   std::vector<EnumVariantDecl> variants;
+  // `enum E : T {`: T is the underlying integer scalar; null means the default `int`.
+  TypeExpr* underlying = nullptr;
 };
 
 struct InterfaceMethodDecl {

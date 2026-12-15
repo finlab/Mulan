@@ -110,6 +110,7 @@ struct TypeInfo {
   bool explicit_align = false;           // struct/union declared with align(N)
   bool layout_valid = true;              // false when aggregate layout exceeds stored limits
   bool is_elements = false;              // built-in read-only `Elements<T>` view
+  TypeId underlying = TypeId{};          // Enum only: underlying integer scalar type
 };
 
 class TypeTable {
@@ -224,11 +225,17 @@ class TypeTable {
                                bool is_unsafe = false, bool is_noexcept = false) const;
   TypeId delegate_type(const std::vector<TypeId>& params, TypeId return_type,
                        bool is_unsafe = false, bool is_noexcept = false) const;
-  // Underlying type is `int` (S03.3.R01); values must fit in int32.
+  // Underlying type defaults to `int` when omitted (03 S03.3.R01).
   TypeId enum_type(std::string name,
                    const std::vector<std::pair<std::string, std::int64_t>>& variants) const;
+  TypeId enum_type(std::string name,
+                   const std::vector<std::pair<std::string, std::int64_t>>& variants,
+                   TypeId underlying) const;
   TypeId enum_type(std::string key, std::string display_name,
                    const std::vector<std::pair<std::string, std::int64_t>>& variants) const;
+  TypeId enum_type(std::string key, std::string display_name,
+                   const std::vector<std::pair<std::string, std::int64_t>>& variants,
+                   TypeId underlying) const;
   // `const T`: a distinct type that shares T's layout/ABI. `info`/`kind` resolve to T.
   TypeId const_type(TypeId base) const;
   [[nodiscard]] bool is_const(TypeId id) const {
@@ -292,6 +299,9 @@ class TypeTable {
     return kind(id) == TypeKind::DynamicInterface;
   }
   [[nodiscard]] bool is_enum(TypeId id) const { return kind(id) == TypeKind::Enum; }
+  // Underlying integer scalar of an enum; returns the type itself for non-enums.
+  [[nodiscard]] TypeId enum_underlying(TypeId id) const;
+  [[nodiscard]] bool is_signed_enum(TypeId id) const;
   [[nodiscard]] bool is_null(TypeId id) const { return kind(id) == TypeKind::Null; }
   [[nodiscard]] bool is_elements(TypeId id) const {
     if (!valid(id)) return false;
@@ -322,6 +332,8 @@ class TypeTable {
 
   // Whether `value` fits an integer type's range (value is the literal's non-negative magnitude).
   [[nodiscard]] bool integer_fits(TypeId id, std::uint64_t value) const;
+  // Whether a signed mathematical value fits an integer scalar type's range.
+  [[nodiscard]] bool integer_value_fits(TypeId id, std::int64_t value) const;
 
  private:
   [[nodiscard]] bool needs_lifecycle(TypeId id, std::vector<std::uint32_t>& visiting) const;

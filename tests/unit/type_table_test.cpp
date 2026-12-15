@@ -203,11 +203,46 @@ MU_TEST(types, enum_layout_and_conversions) {
   CHECK_EQ(t.info(color).variants.size(), 3u);
   CHECK_EQ(t.info(color).variants[1].value, 3);
   CHECK(t.named_type("Color") == color);
+  CHECK(t.enum_underlying(color) == t.int_type());
+  CHECK(t.is_signed_enum(color));
 
   CHECK(t.explicitly_convertible(color, t.int_type()));
   CHECK(t.explicitly_convertible(t.int_type(), color));
   CHECK(!t.implicitly_convertible(color, t.int_type()));
   CHECK(!t.explicitly_convertible(color, t.bool_type()));
+}
+
+MU_TEST(types, enum_underlying_type_controls_layout_and_signedness) {
+  Types types("x86_64-pc-windows-msvc");
+  auto& t = types.table;
+  const muc::TypeId small =
+      t.enum_type("Small", {{"A", 0}, {"B", 200}}, t.byte_type());
+  CHECK_EQ(t.info(small).bits, 8u);
+  CHECK_EQ(t.info(small).align, 1u);
+  CHECK(t.enum_underlying(small) == t.byte_type());
+  CHECK(!t.is_signed_enum(small));
+
+  const muc::TypeId signed_char =
+      t.enum_type("SignedChar", {{"Neg", -1}}, t.char_type());
+  CHECK_EQ(t.info(signed_char).bits, 8u);
+  CHECK(t.enum_underlying(signed_char) == t.char_type());
+  CHECK(t.is_signed_enum(signed_char));
+
+  const muc::TypeId wide =
+      t.enum_type("Wide", {{"Big", 5000000000}}, t.long_type());
+  CHECK_EQ(t.info(wide).bits, 64u);
+  CHECK(t.info(wide).align == t.info(t.long_type()).align);
+  CHECK(t.is_signed_enum(wide));
+
+  CHECK(t.integer_value_fits(t.byte_type(), 0));
+  CHECK(t.integer_value_fits(t.byte_type(), 255));
+  CHECK(!t.integer_value_fits(t.byte_type(), 256));
+  CHECK(!t.integer_value_fits(t.byte_type(), -1));
+  CHECK(t.integer_value_fits(t.char_type(), -128));
+  CHECK(!t.integer_value_fits(t.char_type(), 128));
+  CHECK(t.integer_value_fits(t.uint_type(), 4294967295));
+  CHECK(!t.integer_value_fits(t.uint_type(), -1));
+  CHECK(t.integer_value_fits(t.long_type(), -9223372036854775807 - 1));
 }
 
 MU_TEST(types, union_layout_puts_every_member_at_zero) {

@@ -315,7 +315,7 @@ namespace codegen_detail {
     }
     const bool from_integer = types_.is_integer(from) || types_.is_enum(from);
     const bool to_integer = types_.is_integer(to) || types_.is_enum(to);
-    const bool from_signed = is_signed(from) || types_.is_enum(from);
+    const bool from_signed = is_signed(from);
     if (from_integer && types_.is_float(to)) {
       return from_signed ? builder.CreateSIToFP(value, target_type)
                          : builder.CreateUIToFP(value, target_type);

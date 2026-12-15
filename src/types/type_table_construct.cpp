@@ -295,16 +295,46 @@ TypeId TypeTable::enum_type(
 }
 
 TypeId TypeTable::enum_type(
+    std::string name, const std::vector<std::pair<std::string, std::int64_t>>& variants,
+    TypeId underlying) const {
+  return enum_type(name, name, variants, underlying);
+}
+
+TypeId TypeTable::enum_type(
     std::string key, std::string display_name,
     const std::vector<std::pair<std::string, std::int64_t>>& variants) const {
+  return enum_type(std::move(key), std::move(display_name), variants, int_type());
+}
+
+TypeId TypeTable::enum_type(
+    std::string key, std::string display_name,
+    const std::vector<std::pair<std::string, std::int64_t>>& variants,
+    TypeId underlying) const {
   const auto found = named_types_.find(key);
   if (found != named_types_.end()) return found->second;
+
+  const auto is_underlying = [&](TypeId id) {
+    switch (kind(id)) {
+      case TypeKind::Byte:
+      case TypeKind::Char:
+      case TypeKind::Short:
+      case TypeKind::UShort:
+      case TypeKind::Int:
+      case TypeKind::UInt:
+      case TypeKind::Long:
+      case TypeKind::ULong: return true;
+      default: return false;
+    }
+  };
+  const TypeId base = is_underlying(underlying) ? unqualified(underlying) : int_type();
+  const TypeInfo& layout = this->info(base);
 
   TypeInfo info;
   info.kind = TypeKind::Enum;
   info.name = display_name;
-  info.bits = 32;  // underlying `int`
-  info.align = 4;
+  info.underlying = base;
+  info.bits = layout.bits;
+  info.align = layout.align;
   info.variants.reserve(variants.size());
   for (const auto& [variant_name, value] : variants) {
     info.variants.push_back({variant_name, value});

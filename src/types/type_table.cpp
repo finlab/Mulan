@@ -173,6 +173,19 @@ bool TypeTable::is_signed_integer(TypeId id) const {
   }
 }
 
+TypeId TypeTable::enum_underlying(TypeId id) const {
+  const TypeId base = unqualified(id);
+  if (!valid(base) || kind(base) != TypeKind::Enum) return base;
+  const TypeId underlying = types_[base.value()].underlying;
+  return underlying.valid() ? underlying : int_type();
+}
+
+bool TypeTable::is_signed_enum(TypeId id) const {
+  const TypeId base = unqualified(id);
+  if (!valid(base) || kind(base) != TypeKind::Enum) return false;
+  return is_signed_integer(enum_underlying(base));
+}
+
 bool TypeTable::is_float(TypeId id) const {
   return kind(id) == TypeKind::Float || kind(id) == TypeKind::Double;
 }
@@ -348,5 +361,20 @@ bool TypeTable::integer_fits(TypeId id, std::uint64_t value) const {
   const std::uint64_t max = type.bits >= 64 ? std::numeric_limits<std::uint64_t>::max()
                                             : (std::uint64_t{1} << type.bits) - 1;
   return value <= max;
+}
+
+bool TypeTable::integer_value_fits(TypeId id, std::int64_t value) const {
+  const TypeId base = unqualified(id);
+  if (!valid(base) || !is_integer(base)) return false;
+  const TypeInfo& type = info(base);
+  if (is_signed_integer(base)) {
+    if (type.bits >= 64) return true;
+    const std::int64_t low = -(std::int64_t{1} << (type.bits - 1));
+    const std::int64_t high = (std::int64_t{1} << (type.bits - 1)) - 1;
+    return value >= low && value <= high;
+  }
+  if (value < 0) return false;
+  if (type.bits >= 64) return true;
+  return static_cast<std::uint64_t>(value) <= (std::uint64_t{1} << type.bits) - 1;
 }
 }  // namespace muc

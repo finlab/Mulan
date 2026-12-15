@@ -321,13 +321,9 @@ HirExprId HirBuilder::build_string_expression(const ast::Expr& expr, TypeId expe
             if (is_string_type(type)) {
               if (raw_type != string_type_) convert_to(piece, string_type_);
             } else if (types_.is_integer(type) || types_.is_enum(type)) {
-              // An enum formats through its underlying `int` (03 S03.3.R01).
-              TypeId format_type = type;
-              if (types_.is_enum(type)) {
-                format_type = types_.int_type();
-                piece = unit_.add_expr(format_type, part.expression->span,
-                                       hir::HirCast{piece});
-              }
+              // An enum formats through its underlying integer type (03 S03.3.R02).
+              const TypeId format_type =
+                  types_.is_enum(type) ? types_.enum_underlying(type) : type;
               int base = 10;
               bool uppercase = false;
               int width = 0;
