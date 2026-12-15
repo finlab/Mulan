@@ -5682,6 +5682,31 @@ Complete nested variant patterns and nested `ref` bindings in guarded match (#28
   three-level guarded patterns, guarded nested `ref` mutation, and unguarded nested ref
   projections. CTest 335/335, unit 618/618, regression 1097/1097.
 
+#### build 823 — 2026-12-15
+
+Phase 0 fiber/task runtime skeleton: single-carrier scheduler, stacks, context switch, trampoline.
+
+- New embedded runtime layout `runtime/task/`: `muc_task.h` public Phase 0 API,
+  `muc_context.h` context layout, `muc_task.c` stack allocator/scheduler/trampoline, and
+  `muc_context_x86_64.S` context switch assembly.
+- Context switch: Windows x64 saves/restores GPR callee-saved registers, XMM6-XMM15, MXCSR
+  and x87 control word, and updates TEB StackBase/StackLimit/DeallocationStack on every
+  switch; System V x86_64 saves callee-saved GPRs plus MXCSR/x87 control. Initial frames set
+  up ABI entry stack alignment (including Windows shadow space).
+- Stack allocator: per-task reserve with one guard page, page-rounded usable region,
+  default 256 KiB, min 16 KiB, max 1 GiB; Windows uses reserve + commit, POSIX uses
+  `mmap` + `mprotect`; tasks are never moved or copied.
+- Scheduler/trampoline: single-carrier FIFO cooperative scheduler with spawn/yield/join
+  (join from a task blocks on its target and wakes on completion), stable task ids
+  (root/main = 1, spawned from 2), opaque `MucTask` handles, one-time boundary exception
+  transfer slot via `muc_task_set_exception` consumed by join, stack bounds/remaining
+  queries, and `muc_task_stack_check` software overflow diagnostic.
+- Tests: `tests/unit/task_runtime_test.cpp` covers spawn/join/ids, round-robin yield order,
+  nested spawn/join blocking, boundary exception transfer, stack validation/bounds, and
+  monotonic spawn ids (6 new tests). CTest 335/335, unit 624/624, regression 1097/1097;
+  clean build zero warnings. x86_64 Windows/System V only; arm64/macOS tests are gated until
+  the Phase 3 backends land.
+
 ## Performance / size evidence
 
 - build 820: Only compile-time layout checks change; runtime codegen is unaffected (ZST
