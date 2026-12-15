@@ -924,17 +924,32 @@ class HirBuilder {
     LocalId list;
     const ast::ForInStmt* loop = nullptr;
     std::optional<ParaLiftedSection> lifted;
+    bool value_form = false;
+    bool parallel = true;
+    LocalId result_local;
+    LocalId position_local;
+    TypeId element_type;
+    TypeId result_type;
+    TypeId expected_element;
   };
   std::optional<ParaForContext> para_for_ctx_;
   [[nodiscard]] bool parallel_para_enabled() const;
   [[nodiscard]] std::optional<ParaLiftedSection> lift_para_section(
       const ast::BlockStmt* block, const ast::Expr* value, TypeId expected, Span span,
-      const std::vector<ParaExtraCapture>& extras = {});
+      const std::vector<ParaExtraCapture>& extras = {}, bool para_for_result = false);
   void build_para_for_body(const ast::ForInStmt& for_in, LocalId value_local,
                            LocalId index_local, Span span, hir::HirBlock& body_block);
   [[nodiscard]] HirStmtId build_parallel_para_statement(const ast::ParaStmt& para, Span span);
   [[nodiscard]] HirExprId build_parallel_para_expression(const ast::ParaExpr& para,
                                                          TypeId expected, Span span);
+  [[nodiscard]] HirExprId build_parallel_para_for_expression(const ast::ForInStmt& loop,
+                                                              TypeId expected, Span span);
+  [[nodiscard]] HirExprId make_para_for_new_array(HirExprId length, Span span);
+  [[nodiscard]] HirStmtId para_for_alloc_statement(HirExprId length, Span span);
+  [[nodiscard]] std::vector<HirStmtId> para_for_length_setup(
+      std::uint64_t constant_length, bool has_constant_length, LocalId length_local,
+      HirExprId stride, bool has_step, Span span, HirExprId& out_length,
+      LocalId& out_stride_local);
   [[nodiscard]] std::vector<HirExprId> para_capture_values(
       const ParaLiftedSection& section, Span span);
   LocalId add_para_delegate(const ParaLiftedSection& section,

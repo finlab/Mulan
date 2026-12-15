@@ -407,6 +407,11 @@ HirExprId HirBuilder::build_para_expression(const ast::Expr& expr, TypeId expect
   const auto add = [&](TypeId type, hir::HirExprData data) {
     return unit_.add_expr(type, expr.span, std::move(data));
   };
+  if (expr.kind == ast::NodeKind::ParaForExpr) {
+    const auto& para = static_cast<const ast::ParaForExpr&>(expr);
+    if (para.loop == nullptr) return make_error(expr.span);
+    return build_parallel_para_for_expression(*para.loop, expected, expr.span);
+  }
   if (expr.kind == ast::NodeKind::ParaExpr) {
         const auto& para = static_cast<const ast::ParaExpr&>(expr);
         if (para.sections.empty()) {
@@ -427,7 +432,7 @@ HirExprId HirBuilder::build_para_expression(const ast::Expr& expr, TypeId expect
         check_para_captures(expr.span);
         const TypeId element = unit_.expr(first).type;
         if (types_.is_void(element) || types_.is_error(element)) {
-          error(expr.span, DiagId::SemaVoidValue,
+          error(expr.span, DiagId::SemaParaSectionType,
                 "each 'para' expression section must produce a value");
           return make_error(expr.span);
         }

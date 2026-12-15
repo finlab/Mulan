@@ -32,7 +32,7 @@ bool HirBuilder::parallel_para_enabled() const {
 
 std::optional<HirBuilder::ParaLiftedSection> HirBuilder::lift_para_section(
     const ast::BlockStmt* block, const ast::Expr* value, TypeId expected, Span span,
-    const std::vector<ParaExtraCapture>& extras) {
+    const std::vector<ParaExtraCapture>& extras, bool para_for_result) {
   // Snapshot the outer function context before creating the lifted function (adding a
   // function may reallocate the function table).
   const FuncId saved_func = current_func_id_;
@@ -187,7 +187,24 @@ std::optional<HirBuilder::ParaLiftedSection> HirBuilder::lift_para_section(
   HirStmtId section_stmt{};
   HirExprId section_value{};
   TypeId result_type{};
-  if (block != nullptr) {
+  if (block != nullptr && value != nullptr) {
+    auto saved_block_scope = scope_;
+    const std::size_t saved_block_borrows = active_local_borrows_.size();
+    scope_marks_.push_back(static_cast<std::uint32_t>(current_->locals.size()));
+    scope_declared_.push_back({});
+    hir::HirBlock statements;
+    for (const ast::Stmt* statement : block->stmts) {
+      const HirStmtId lowered = build_stmt(*statement);
+      if (lowered.valid()) statements.stmts.push_back(lowered);
+    }
+    section_stmt = unit_.add_stmt(block->span, std::move(statements));
+    section_value = build_expr(*value, expected);
+    if (section_value.valid()) result_type = unit_.expr(section_value).type;
+    active_local_borrows_.resize(saved_block_borrows);
+    scope_marks_.pop_back();
+    scope_declared_.pop_back();
+    scope_ = std::move(saved_block_scope);
+  } else if (block != nullptr) {
     section_stmt = build_block(*block);
   } else if (value != nullptr) {
     section_value = build_expr(*value, expected);
@@ -224,8 +241,12 @@ std::optional<HirBuilder::ParaLiftedSection> HirBuilder::lift_para_section(
   }
 
   if (value != nullptr && (types_.is_void(result_type) || types_.is_error(result_type))) {
-    error(span, DiagId::SemaVoidValue,
-          "each 'para' expression section must produce a value");
+    if (!types_.is_error(result_type)) {
+      error(span,
+            para_for_result ? DiagId::SemaParaForResult : DiagId::SemaParaSectionType,
+            para_for_result ? "'para for' expression body must produce a value"
+                            : "each 'para' expression section must produce a value");
+    }
   }
 
   std::vector<StructFieldSpec> fields;
@@ -453,7 +474,7 @@ HirExprId HirBuilder::build_parallel_para_expression(const ast::ParaExpr& para,
       element = lifted->result_type;
       if (types_.is_void(element) || types_.is_error(element)) {
         if (!types_.is_error(element)) {
-          error(span, DiagId::SemaVoidValue,
+          error(span, DiagId::SemaParaSectionType,
                 "each 'para' expression section must produce a value");
         }
         return {};
@@ -492,6 +513,143 @@ HirExprId HirBuilder::build_parallel_para_expression(const ast::ParaExpr& para,
                 expected, span);
 }
 
+HirExprId HirBuilder::make_para_for_new_array(HirExprId length, Span span) {
+  if (!para_for_ctx_.has_value() || !para_for_ctx_->element_type.valid()) {
+    return make_error(span);
+  }
+  const TypeId element = para_for_ctx_->element_type;
+  TypeId leaf = element;
+  std::uint64_t static_count = 1;
+  while (types_.kind(leaf) == TypeKind::Array) {
+    static_count *= types_.info(leaf).length;
+    leaf = types_.info(leaf).element;
+  }
+  return unit_.add_expr(
+      para_for_ctx_->result_type, span,
+      hir::HirNewArray{element, length, leaf, static_count, FuncId{}});
+}
+
+HirStmtId HirBuilder::para_for_alloc_statement(HirExprId length, Span span) {
+  if (!para_for_ctx_.has_value() || !para_for_ctx_->result_local.valid()) return {};
+  const HirExprId allocation = make_para_for_new_array(length, span);
+  return unit_.add_stmt(
+      span, hir::HirAssign{hir::HirPlace{para_for_ctx_->result_local, {}}, allocation});
+}
+
+std::vector<HirStmtId> HirBuilder::para_for_length_setup(
+    std::uint64_t constant_length, bool has_constant_length, LocalId length_local,
+    HirExprId stride, bool has_step, Span span, HirExprId& out_length,
+    LocalId& out_stride_local) {
+  out_stride_local = LocalId{};
+  const TypeId isize = types_.isize_type();
+  const auto integer = [&](std::uint64_t value) {
+    return unit_.add_expr(isize, span, hir::HirIntLiteral{value});
+  };
+  const auto read = [&](LocalId local) {
+    return unit_.add_expr(isize, span, hir::HirPlaceRead{hir::HirPlace{local, {}}});
+  };
+  const auto make_length = [&]() {
+    return has_constant_length ? integer(constant_length) : read(length_local);
+  };
+  std::vector<HirStmtId> setup;
+  if (!has_step) {
+    out_length = make_length();
+    return setup;
+  }
+  const LocalId stride_local = add_local(
+      interner_.intern("$para_stride" + std::to_string(match_counter_++)),
+      isize, false, false, span, false);
+  const LocalId count_local = add_local(
+      interner_.intern("$para_count" + std::to_string(match_counter_++)),
+      isize, false, false, span, false);
+  setup.push_back(unit_.add_stmt(
+      span, hir::HirAssign{hir::HirPlace{stride_local, {}}, stride}));
+  out_stride_local = stride_local;
+  setup.push_back(unit_.add_stmt(
+      span, hir::HirAssign{hir::HirPlace{count_local, {}}, integer(0)}));
+  const TypeId bool_type = types_.bool_type();
+  const HirExprId positive = unit_.add_expr(
+      bool_type, span, hir::HirBinary{BinaryOp::Greater, make_length(), integer(0)});
+  const HirExprId stride_positive = unit_.add_expr(
+      bool_type, span,
+      hir::HirBinary{BinaryOp::Greater, read(stride_local), integer(0)});
+  const HirExprId guarded = unit_.add_expr(
+      bool_type, span,
+      hir::HirBinary{BinaryOp::LogicalAnd, positive, stride_positive});
+  const HirExprId one_less = unit_.add_expr(
+      isize, span, hir::HirBinary{BinaryOp::Subtract, make_length(), integer(1)});
+  const HirExprId quotient = unit_.add_expr(
+      isize, span,
+      hir::HirBinary{BinaryOp::Divide, one_less, read(stride_local)});
+  const HirExprId count = unit_.add_expr(
+      isize, span, hir::HirBinary{BinaryOp::Add, quotient, integer(1)});
+  const HirStmtId compute = unit_.add_stmt(
+      span, hir::HirAssign{hir::HirPlace{count_local, {}}, count});
+  setup.push_back(unit_.add_stmt(span, hir::HirIf{guarded, compute, HirStmtId{}}));
+  out_length = read(count_local);
+  return setup;
+}
+
+HirExprId HirBuilder::build_parallel_para_for_expression(const ast::ForInStmt& loop,
+                                                         TypeId expected, Span span) {
+  if (loop.by_reference) {
+    error(span, DiagId::SemaParaForResult,
+          "'para for ref' cannot be used as an expression");
+    return make_error(span);
+  }
+  if (loop.para_value == nullptr) {
+    error(span, DiagId::SemaParaForResult,
+          "'para for' expression body must produce a value");
+    return make_error(span);
+  }
+  if (single_threaded_) {
+    error(span, DiagId::SemaUnsupported,
+          "'para for' is not available in single-threaded builds");
+  }
+  if (lock_depth_ > 0) {
+    error(span, DiagId::SemaUnsupported,
+          "'para for' is not allowed inside 'lock'");
+  }
+  TypeId expected_element{};
+  if (types_.valid(expected) && !types_.is_error(expected)) {
+    const TypeId base = types_.unqualified(expected);
+    if (types_.is_dynamic_array(base)) expected_element = types_.info(base).element;
+  }
+  const bool parallel = parallel_para_enabled();
+  LocalId list;
+  if (parallel) {
+    list = add_local(
+        interner_.intern("$para_for_list" + std::to_string(match_counter_++)),
+        types_.pointer_to(types_.byte_type()), false, false, span, false);
+  }
+  auto saved_context = std::move(para_for_ctx_);
+  ParaForContext context;
+  context.list = list;
+  context.loop = &loop;
+  context.value_form = true;
+  context.parallel = parallel;
+  context.expected_element = expected_element;
+  para_for_ctx_ = std::move(context);
+  const HirStmtId loop_stmt = build_for_in(loop);
+  ParaForContext finished;
+  if (para_for_ctx_.has_value()) finished = std::move(*para_for_ctx_);
+  para_for_ctx_ = std::move(saved_context);
+  if (!loop_stmt.valid() || !finished.result_local.valid()) return make_error(span);
+  hir::HirBlock wrapper;
+  if (parallel) {
+    wrapper.stmts.push_back(unit_.add_stmt(span, hir::HirTaskListCreate{list}));
+  }
+  wrapper.stmts.push_back(loop_stmt);
+  if (parallel) {
+    wrapper.stmts.push_back(unit_.add_stmt(span, hir::HirTaskListJoin{list}));
+  }
+  pending_stmts_.push_back(unit_.add_stmt(span, std::move(wrapper)));
+  const HirExprId value = unit_.add_expr(
+      finished.result_type, span,
+      hir::HirPlaceRead{hir::HirPlace{finished.result_local, {}}});
+  return coerce(value, expected, span);
+}
+
 
 void HirBuilder::build_para_for_body(const ast::ForInStmt& for_in, LocalId value_local,
                                      LocalId index_local, Span span,
@@ -508,12 +666,45 @@ void HirBuilder::build_para_for_body(const ast::ForInStmt& for_in, LocalId value
       extras.push_back(ParaExtraCapture{for_in.index_name, index_info.type,
                                         index_info.is_const, index_info.is_ref});
     }
-    context.lifted = lift_para_section(for_in.body, nullptr, TypeId{}, span, extras);
-    if (!context.lifted.has_value()) return;
+    if (context.value_form) {
+      if (for_in.para_value == nullptr) {
+        error(span, DiagId::SemaParaForResult,
+              "'para for' expression body must produce a value");
+        return;
+      }
+      context.lifted = lift_para_section(for_in.body, for_in.para_value,
+                                         context.expected_element, span, extras, true);
+      if (!context.lifted.has_value()) return;
+      const TypeId element = context.lifted->result_type;
+      if (types_.is_void(element) || types_.is_error(element)) {
+        if (!types_.is_error(element)) {
+          error(span, DiagId::SemaParaForResult,
+                "'para for' expression body must produce a value");
+        }
+        return;
+      }
+      context.element_type = element;
+      context.result_type = types_.dynamic_array_of(element);
+      context.result_local = add_local(
+          interner_.intern("$para_for_result" + std::to_string(match_counter_++)),
+          context.result_type, false, false, span, false);
+      pending_stmts_.push_back(unit_.add_stmt(
+          span, hir::HirLocalDecl{context.result_local,
+                                  zero_expr(context.result_type, span)}));
+      context.position_local = add_local(
+          interner_.intern("$para_for_pos" + std::to_string(match_counter_++)),
+          types_.isize_type(), false, false, span, false);
+      pending_stmts_.push_back(unit_.add_stmt(
+          span, hir::HirLocalDecl{context.position_local,
+                                  zero_expr(types_.isize_type(), span)}));
+    } else {
+      context.lifted = lift_para_section(for_in.body, nullptr, TypeId{}, span, extras);
+      if (!context.lifted.has_value()) return;
+    }
   }
   const ParaLiftedSection& section = *context.lifted;
   std::vector<HirExprId> captures;
-  captures.reserve(section.capture_sources.size());
+  captures.reserve(section.capture_sources.size() + 1);
   for (const ParaCaptureSource& source : section.capture_sources) {
     LocalId local = source.outer;
     if (source.kind == ParaCaptureSource::Kind::LoopValue) {
@@ -533,6 +724,17 @@ void HirBuilder::build_para_for_body(const ast::ForInStmt& for_in, LocalId value
     captures.push_back(unit_.add_expr(
         type, span, hir::HirPlaceRead{hir::HirPlace{local, {}}}));
   }
+  if (context.value_form) {
+    if (!context.result_local.valid()) return;
+    const TypeId isize = types_.isize_type();
+    const HirExprId position = unit_.add_expr(
+        isize, span, hir::HirPlaceRead{hir::HirPlace{context.position_local, {}}});
+    const hir::HirPlace element_place{
+        context.result_local,
+        {hir::HirProjection{hir::HirProjection::Kind::Index, position, 0}}};
+    captures.push_back(unit_.add_expr(
+        types_.pointer_to(context.element_type), span, hir::HirAddressOf{element_place}));
+  }
   const TypeId delegate_type =
       types_.delegate_type({}, types_.void_type(), false, false);
   const LocalId delegate = add_local(
@@ -543,8 +745,27 @@ void HirBuilder::build_para_for_body(const ast::ForInStmt& for_in, LocalId value
       hir::HirMakeCapturingDelegate{section.function, section.env_type,
                                     std::move(captures), false});
   body_block.stmts.push_back(unit_.add_stmt(span, hir::HirLocalDecl{delegate, make}));
-  body_block.stmts.push_back(unit_.add_stmt(
-      span, hir::HirTaskListSpawn{context.list, delegate}));
+  if (!context.value_form || context.parallel) {
+    body_block.stmts.push_back(unit_.add_stmt(
+        span, hir::HirTaskListSpawn{context.list, delegate}));
+  } else {
+    const HirExprId callee = unit_.add_expr(
+        delegate_type, span, hir::HirPlaceRead{hir::HirPlace{delegate, {}}});
+    const HirExprId call = unit_.add_expr(
+        types_.void_type(), span, hir::HirIndirectCall{callee, {}});
+    body_block.stmts.push_back(unit_.add_stmt(span, hir::HirExprStmt{call}));
+  }
+  if (context.value_form) {
+    const TypeId isize = types_.isize_type();
+    const HirExprId current_position = unit_.add_expr(
+        isize, span, hir::HirPlaceRead{hir::HirPlace{context.position_local, {}}});
+    const HirExprId next_position = unit_.add_expr(
+        isize, span,
+        hir::HirBinary{BinaryOp::Add, current_position,
+                       unit_.add_expr(isize, span, hir::HirIntLiteral{1})});
+    body_block.stmts.push_back(unit_.add_stmt(
+        span, hir::HirAssign{hir::HirPlace{context.position_local, {}}, next_position}));
+  }
 }
 
 }  // namespace muc
