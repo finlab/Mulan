@@ -78,10 +78,10 @@ HirExprId HirBuilder::build_argument(const ast::Expr& argument,
         unit_.expr(value).data = hir::HirMove{moved_place};
       }
     }
-    // A by-value parameter of a managed struct without a destructor is borrowed by the
-    // callee (it neither retains nor drops it). Materialize a moved argument into an owned
-    // temporary so the transfer stays balanced: the temporary owns the moved value and is
-    // dropped with the enclosing scope, while the callee reads its borrowed copy.
+    // A by-value managed struct without a user destructor is owned by the callee: the
+    // call site retains an lvalue or transfers a temporary, and the callee releases it
+    // on every exit (S06.1.R02). Materialize a moved argument into a caller temporary so
+    // the transfer operates on a local slot; the `move` zeroes the source.
     if ((parameter.mode == hir::ParamMode::Value ||
          parameter.mode == hir::ParamMode::Const) &&
         types_.is_struct(parameter.type) &&
