@@ -69,7 +69,8 @@ std::optional<ConstValue> eval_const_expression(
     const std::function<void(const ast::Expr&, std::string_view)>& report = {},
     const std::function<std::optional<ConstValue>(const ast::CastExpr&, const ConstValue&)>&
         cast = {},
-    const std::function<std::optional<ConstValue>(const ast::Expr&)>& sizeof_like = {});
+    const std::function<std::optional<ConstValue>(const ast::Expr&)>& sizeof_like = {},
+    const std::function<std::optional<ConstValue>(const ast::Expr&)>& field_like = {});
 
 bool is_arithmetic(BinaryOp op);
 bool is_bitwise_or_shift(BinaryOp op);

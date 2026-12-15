@@ -37,92 +37,232 @@ void HirBuilder::declare_enums() {
   for (std::size_t unit = 0; unit < programs_.size(); ++unit) {
     current_unit_ = static_cast<std::uint32_t>(unit);
     for (const ast::EnumDecl* declaration : programs_[unit]->enums) {
-    const std::string name(interner_.view(declaration->name));
-    const ast::Visibility visibility = effective_visibility(declaration->visibility);
-    bool duplicate = false;
-    if (const auto found = type_symbols_.find(declaration->name);
-        found != type_symbols_.end()) {
-      for (const TypeSymbol& symbol : found->second) {
-        if (symbol.unit == current_unit_) duplicate = true;
+      const std::string name(interner_.view(declaration->name));
+      const ast::Visibility visibility = effective_visibility(declaration->visibility);
+      bool duplicate = false;
+      if (const auto found = type_symbols_.find(declaration->name);
+          found != type_symbols_.end()) {
+        for (const TypeSymbol& symbol : found->second) {
+          if (symbol.unit == current_unit_) duplicate = true;
+        }
       }
-    }
-    if (duplicate) {
-      error(declaration->span, DiagId::SemaDuplicateName, "duplicate type '" + name + "'");
-      continue;
-    }
-    std::vector<std::pair<std::string, std::int64_t>> variants;
-    TypeId underlying = types_.int_type();
-    if (declaration->underlying != nullptr) {
-      if (declaration->underlying->is_const) {
-        error(declaration->underlying->span, DiagId::SemaTypeMismatch,
-              "an enum underlying type cannot be 'const'");
-      } else {
-        const TypeId candidate = lower_type(*declaration->underlying);
-        if (!types_.is_error(candidate)) {
-          switch (types_.kind(candidate)) {
-            case TypeKind::Byte:
-            case TypeKind::Char:
-            case TypeKind::Short:
-            case TypeKind::UShort:
-            case TypeKind::Int:
-            case TypeKind::UInt:
-            case TypeKind::Long: underlying = candidate; break;
-            case TypeKind::ULong:
-              error(declaration->underlying->span, DiagId::SemaUnsupported,
-                    "'ulong' is not supported as an enum underlying type");
-              break;
-            case TypeKind::USize:
-            case TypeKind::ISize:
-              error(declaration->underlying->span, DiagId::SemaUnsupported,
-                    "'" + type_name(candidate) +
-                        "' cannot be an enum underlying type; its layout depends on the target");
-              break;
-            default:
-              error(declaration->underlying->span, DiagId::SemaTypeMismatch,
-                    "an enum underlying type must be one of byte, char, short, ushort, "
-                    "int, uint, long");
-              break;
+      if (duplicate) {
+        error(declaration->span, DiagId::SemaDuplicateName, "duplicate type '" + name + "'");
+        continue;
+      }
+      TypeId underlying = types_.int_type();
+      if (declaration->underlying != nullptr) {
+        if (declaration->underlying->is_const) {
+          error(declaration->underlying->span, DiagId::SemaTypeMismatch,
+                "an enum underlying type cannot be 'const'");
+        } else {
+          const TypeId candidate = lower_type(*declaration->underlying);
+          if (!types_.is_error(candidate)) {
+            switch (types_.kind(candidate)) {
+              case TypeKind::Byte:
+              case TypeKind::Char:
+              case TypeKind::Short:
+              case TypeKind::UShort:
+              case TypeKind::Int:
+              case TypeKind::UInt:
+              case TypeKind::Long:
+              case TypeKind::ULong: underlying = candidate; break;
+              case TypeKind::USize:
+              case TypeKind::ISize:
+                error(declaration->underlying->span, DiagId::SemaUnsupported,
+                      "'" + type_name(candidate) +
+                          "' cannot be an enum underlying type; its layout depends on the target");
+                break;
+              default:
+                error(declaration->underlying->span, DiagId::SemaTypeMismatch,
+                      "an enum underlying type must be one of byte, char, short, ushort, "
+                      "int, uint, long, ulong");
+                break;
+            }
           }
         }
       }
-    }
-    std::unordered_map<std::string, bool> seen;
-    std::int64_t next = 0;
-    bool next_valid = true;
-    for (const ast::EnumVariantDecl& variant : declaration->variants) {
-      const std::string variant_name(interner_.view(variant.name));
-      if (!seen.emplace(variant_name, true).second) {
-        error(variant.span, DiagId::SemaDuplicateName,
-              "duplicate enum variant '" + variant_name + "' in '" + name + "'");
-        continue;
+      std::unordered_set<std::string> seen;
+      std::vector<std::pair<std::string, std::int64_t>> variants;
+      for (const ast::EnumVariantDecl& variant : declaration->variants) {
+        const std::string variant_name(interner_.view(variant.name));
+        if (!seen.insert(variant_name).second) {
+          error(variant.span, DiagId::SemaDuplicateName,
+                "duplicate enum variant '" + variant_name + "' in '" + name + "'");
+          continue;
+        }
+        variants.emplace_back(variant_name, 0);
       }
-      std::int64_t value = next;
-      if (variant.has_value) {
-        value = variant.value;
-      } else if (!next_valid) {
-        error(variant.span, DiagId::SemaLiteralRange,
-              "enum value is outside the '" + type_name(underlying) + "' range");
-        value = 0;
-      }
-      if (!types_.integer_value_fits(underlying, value)) {
-        error(variant.span, DiagId::SemaLiteralRange,
-              "enum value is outside the '" + type_name(underlying) + "' range");
-      }
-      variants.emplace_back(variant_name, value);
-      // Keep an out-of-range enumerator diagnosable without overflowing the
-      // compiler's signed next-value counter at INT64_MAX.
-      if (value == std::numeric_limits<std::int64_t>::max()) {
-        next_valid = false;
-      } else {
-        next = value + 1;
-        next_valid = true;
-      }
-    }
-    const TypeId type = types_.enum_type(type_key(current_unit_, name, visibility), name,
-                                         variants, underlying);
-    type_symbols_[declaration->name].push_back({type, current_unit_, visibility});
+      const TypeId type = types_.enum_type(type_key(current_unit_, name, visibility), name,
+                                           variants, underlying);
+      type_symbols_[declaration->name].push_back({type, current_unit_, visibility});
+      pending_enums_[type.value()] = PendingEnum{declaration, current_unit_};
     }
   }
+}
+
+void HirBuilder::ensure_enum_variants(TypeId type) {
+  const TypeId base = types_.unqualified(type);
+  if (!types_.valid(base) || !types_.is_enum(base)) return;
+  const auto found = pending_enums_.find(base.value());
+  if (found == pending_enums_.end()) return;
+  if (!resolving_enums_.insert(base.value()).second) {
+    const PendingEnum& pending = found->second;
+    if (pending.declaration != nullptr) {
+      error(pending.declaration->span, DiagId::SemaNotConstant,
+            "circular enum value definition");
+      manifest_error_reported_ = true;
+    }
+    return;
+  }
+  const PendingEnum pending = found->second;
+  const std::uint32_t saved_unit = current_unit_;
+  const bool saved_error = manifest_error_reported_;
+  current_unit_ = pending.unit;
+  const TypeId underlying = types_.enum_underlying(base);
+  const std::uint64_t bits = types_.info(underlying).bits;
+  const bool signed_underlying = types_.is_signed_integer(underlying);
+  const std::string underlying_name = type_name(underlying);
+  bool eval_error = false;
+  const auto fits_underlying = [&](const ManifestConstant& constant,
+                                   std::int64_t& out) -> bool {
+    if (constant.kind != ManifestConstant::Kind::Integer) return false;
+    int src_bits = constant.bits;
+    if (src_bits <= 0 || src_bits > 64) src_bits = 64;
+    const bool src_unsigned = constant.is_unsigned;
+    const auto unsigned_source = [&]() -> std::uint64_t {
+      if (src_bits >= 64) return static_cast<std::uint64_t>(constant.integer);
+      return static_cast<std::uint64_t>(constant.integer) &
+             ((std::uint64_t{1} << src_bits) - 1);
+    };
+    if (!signed_underlying) {
+      std::uint64_t value = 0;
+      if (src_unsigned) {
+        value = unsigned_source();
+      } else {
+        if (constant.integer < 0) return false;
+        value = static_cast<std::uint64_t>(constant.integer);
+      }
+      const std::uint64_t max_value =
+          bits >= 64 ? ~std::uint64_t{0} : ((std::uint64_t{1} << bits) - 1);
+      if (value > max_value) return false;
+      out = static_cast<std::int64_t>(value);
+      return true;
+    }
+    if (src_unsigned) {
+      const std::uint64_t value = unsigned_source();
+      if (bits < 64) {
+        if (value > (std::uint64_t{1} << (bits - 1)) - 1) return false;
+        out = static_cast<std::int64_t>(value);
+        return true;
+      }
+      if (value > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
+        return false;
+      }
+      out = static_cast<std::int64_t>(value);
+      return true;
+    }
+    if (bits < 64) {
+      const std::int64_t min_value = -(std::int64_t{1} << (bits - 1));
+      const std::int64_t max_value = (std::int64_t{1} << (bits - 1)) - 1;
+      if (constant.integer < min_value || constant.integer > max_value) return false;
+    }
+    out = constant.integer;
+    return true;
+  };
+  std::vector<std::pair<std::string, std::int64_t>> variants;
+  std::unordered_set<std::string> seen;
+  bool next_valid = true;
+  std::int64_t next_value = 0;
+  for (const ast::EnumVariantDecl& variant : pending.declaration->variants) {
+    const std::string variant_name(interner_.view(variant.name));
+    if (!seen.insert(variant_name).second) continue;
+    std::int64_t value = 0;
+    if (variant.value_expr != nullptr) {
+      manifest_error_reported_ = false;
+      const auto constant = eval_manifest(*variant.value_expr);
+      bool failed = false;
+      if (!constant.has_value() || constant->kind != ManifestConstant::Kind::Integer) {
+        if (!manifest_error_reported_) {
+          manifest_error_reported_ = true;
+          error(variant.span, DiagId::SemaNotConstant,
+                "enum value must be an integer constant expression");
+        }
+        failed = true;
+      } else if (!fits_underlying(*constant, value)) {
+        error(variant.span, DiagId::SemaLiteralRange,
+              "enum value is outside the '" + underlying_name + "' range");
+        failed = true;
+      }
+      if (failed) {
+        eval_error = true;
+        value = 0;
+      }
+    } else if (!next_valid) {
+      error(variant.span, DiagId::SemaLiteralRange,
+            "enum value is outside the '" + underlying_name + "' range");
+      eval_error = true;
+      value = 0;
+    } else {
+      value = next_value;
+    }
+    variants.emplace_back(variant_name, value);
+    const auto advance = [&](std::int64_t current) -> bool {
+      if (!signed_underlying) {
+        const std::uint64_t unsigned_value =
+            bits >= 64 ? static_cast<std::uint64_t>(current)
+                       : (static_cast<std::uint64_t>(current) &
+                          ((std::uint64_t{1} << bits) - 1));
+        const std::uint64_t max_value =
+            bits >= 64 ? ~std::uint64_t{0} : ((std::uint64_t{1} << bits) - 1);
+        if (unsigned_value == max_value) return false;
+        next_value = static_cast<std::int64_t>(unsigned_value + 1);
+        return true;
+      }
+      const std::int64_t max_value =
+          bits >= 64 ? std::numeric_limits<std::int64_t>::max()
+                     : ((std::int64_t{1} << (bits - 1)) - 1);
+      if (current == max_value) return false;
+      next_value = current + 1;
+      return true;
+    };
+    next_valid = advance(value);
+  }
+  types_.set_enum_variants(base, variants);
+  pending_enums_.erase(base.value());
+  resolving_enums_.erase(base.value());
+  current_unit_ = saved_unit;
+  manifest_error_reported_ = saved_error || eval_error;
+}
+
+void HirBuilder::complete_pending_enums() {
+  const bool saved_error = manifest_error_reported_;
+  while (!pending_enums_.empty()) {
+    const std::uint32_t key = pending_enums_.begin()->first;
+    ensure_enum_variants(TypeId{key});
+    if (pending_enums_.contains(key)) pending_enums_.erase(key);
+  }
+  manifest_error_reported_ = saved_error;
+}
+
+void HirBuilder::check_union_zero_hints() {
+  for (const PendingUnionZeroHint& item : pending_union_zero_hints_) {
+    bool any_zero_valid = false;
+    for (const StructField& field : types_.info(item.type).fields) {
+      std::unordered_set<std::uint32_t> zero_seen;
+      if (zero_representation_valid(field.type, zero_seen)) {
+        any_zero_valid = true;
+        break;
+      }
+    }
+    if (!any_zero_valid) {
+      hint(item.span, DiagId::HintUnionNoZeroValue,
+           "union '" + std::string(types_.name(item.type)) +
+               "' has no member whose all-zero representation is valid; '{}' / 'U()' is "
+               "still constructible, but reading any member requires 'unsafe'");
+    }
+  }
+  pending_union_zero_hints_.clear();
 }
 
 bool HirBuilder::storage_type_complete(TypeId type) const {
@@ -463,20 +603,7 @@ void HirBuilder::complete_union_body(const PendingUnion& entry) {
   pending_packed_checks_.push_back({entry.type, declaration->span, layout.packed, true});
   types_.complete_union(entry.type, fields, layout.packed, layout.align);
   if (!fields.empty()) {
-    bool any_zero_valid = false;
-    for (const StructFieldSpec& field : fields) {
-      std::unordered_set<std::uint32_t> zero_seen;
-      if (zero_representation_valid(field.type, zero_seen)) {
-        any_zero_valid = true;
-        break;
-      }
-    }
-    if (!any_zero_valid) {
-      hint(declaration->span, DiagId::HintUnionNoZeroValue,
-           "union '" + name +
-               "' has no member whose all-zero representation is valid; '{}' / 'U()' is "
-               "still constructible, but reading any member requires 'unsafe'");
-    }
+    pending_union_zero_hints_.push_back({entry.type, declaration->span});
   }
   if (!types_.layout_valid(entry.type)) {
     error(declaration->span, DiagId::SemaTypeMismatch,

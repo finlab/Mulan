@@ -102,9 +102,13 @@ ast::Stmt* Parser::parse_return_statement() {
 
 std::optional<std::int64_t> Parser::eval_int_constant(const ast::Expr& expr) const {
   switch (expr.kind) {
-    case ast::NodeKind::IntLiteral:
-      return static_cast<std::int64_t>(
-          static_cast<const ast::IntLiteral&>(expr).value);
+    case ast::NodeKind::IntLiteral: {
+      const auto& literal = static_cast<const ast::IntLiteral&>(expr);
+      if (literal.value > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
+        return std::nullopt;
+      }
+      return static_cast<std::int64_t>(literal.value);
+    }
     case ast::NodeKind::Paren:
       return eval_int_constant(*static_cast<const ast::ParenExpr&>(expr).inner);
     case ast::NodeKind::Identifier: {

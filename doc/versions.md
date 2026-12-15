@@ -5645,6 +5645,28 @@ Allow explicit `align(N)` on zero-sized struct/union aggregates (decision 125).
   `std.mem.alloc_object` canonical pointer alignment); CTest 335/335, unit 618/618,
   regression 1094/1094.
 
+#### build 821 — 2026-12-15
+
+Evaluate enum initializers in HIR manifest evaluation and enable `enum E : ulong` (#268).
+
+- AST/parser: `EnumVariantDecl` stores the explicit initializer expression; the parser keeps
+  a folded value for AST-only consumers but no longer rejects expressions it cannot fold.
+- HIR: enum types are created with placeholder values in `declare_enums` and completed after
+  global constants (`complete_pending_enums` / lazy `ensure_enum_variants`) using the manifest
+  evaluator, with cycle detection. Initializers now accept `sizeof`/`alignof`/`offsetof`,
+  constant arithmetic/casts, unit constants, and qualified enum references (including nested
+  references inside expressions); range checks use the expression width/signedness and
+  detect implicit-next overflow per underlying type. Union zero-value hints are emitted after
+  enum completion.
+- Constant evaluator: nested `E.A` field references resolve inside expressions; direct
+  `-9223372036854775808` is accepted; manifest constants carry width/unsignedness;
+  `ulong` enum underlying types are allowed and values above `INT64_MAX` are handled
+  (`18446744073709551615ul` valid, `-1` rejected).
+- Tests: `issue268_enum_const_expr` extended with `sizeof` and qualified enum reference forms;
+  new `enum_underlying_ulong` case plus negative `enum_underlying_ulong_next` and
+  `enum_underlying_ulong_negative`; updated #268 error expectations. CTest 335/335, unit
+  618/618, regression 1097/1097.
+
 ## Performance / size evidence
 
 - build 820: Only compile-time layout checks change; runtime codegen is unaffected (ZST

@@ -342,16 +342,18 @@ ast::EnumDecl* Parser::parse_enum_decl(ast::Visibility visibility) {
     variant.span = variant_token.span;
     variant.name = intern(variant_token);
     if (match(TokenKind::Equal)) {
-      // S03.3.R01.2: the explicit value is a const-int expression (literals, arithmetic,
-      // and unit constants that the parser has already folded).
-      const std::size_t value_start = pos_;
       ast::Expr* init = parse_expression();
-      std::optional<std::int64_t> constant =
-          init != nullptr ? eval_int_constant(*init) : std::nullopt;
+      if (init == nullptr) {
+        skip_statement();
+        continue;
+      }
+      variant.value_expr = init;
+      // Keep a folded value for AST-only consumers (directive layout); the HIR manifest
+      // evaluator evaluates `value_expr` with the full type table.
+      std::optional<std::int64_t> constant = eval_int_constant(*init);
       // `-9223372036854775808` (the int64 minimum magnitude) is only valid directly under
       // a unary minus; the generic folder rejects it to avoid overflow.
-      if (!constant.has_value() && init != nullptr &&
-          init->kind == ast::NodeKind::Unary) {
+      if (!constant.has_value() && init->kind == ast::NodeKind::Unary) {
         const auto& unary = static_cast<const ast::UnaryExpr&>(*init);
         if (unary.op == ast::UnaryOp::Negate && unary.operand != nullptr &&
             unary.operand->kind == ast::NodeKind::IntLiteral) {
@@ -364,17 +366,10 @@ ast::EnumDecl* Parser::parse_enum_decl(ast::Visibility visibility) {
           }
         }
       }
-      if (!constant.has_value()) {
-        if (init == nullptr) {
-          pos_ = value_start;
-        }
-        error(peek(), DiagId::ParseExpectedToken,
-              "enum value must be an integer constant expression");
-        skip_statement();
-        continue;
+      if (constant.has_value()) {
+        variant.has_value = true;
+        variant.value = *constant;
       }
-      variant.has_value = true;
-      variant.value = *constant;
     }
     variants.push_back(variant);
     if (!match(TokenKind::Comma)) break;

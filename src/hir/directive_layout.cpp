@@ -1046,7 +1046,8 @@ class LayoutProbe {
           case TypeKind::UShort:
           case TypeKind::Int:
           case TypeKind::UInt:
-          case TypeKind::Long: underlying = *resolved; break;
+          case TypeKind::Long:
+          case TypeKind::ULong: underlying = *resolved; break;
           default: break;
         }
       }

@@ -567,9 +567,22 @@ class HirBuilder {
     TypeId type;
     enum class Kind { Integer, Float, Bool, String, Null, Function } kind = Kind::Integer;
     std::int64_t integer = 0;
+    int bits = 32;
+    bool is_unsigned = false;
     double floating = 0.0;
     const ast::Expr* literal = nullptr;
   };
+  struct PendingEnum {
+    const ast::EnumDecl* declaration = nullptr;
+    std::uint32_t unit = 0;
+  };
+  std::unordered_map<std::uint32_t, PendingEnum> pending_enums_;
+  std::unordered_set<std::uint32_t> resolving_enums_;
+  struct PendingUnionZeroHint {
+    TypeId type;
+    Span span;
+  };
+  std::vector<PendingUnionZeroHint> pending_union_zero_hints_;
   // Unit-level constants keyed by their source name; entries are unit-scoped and only
   // visible through a `use` edge (S15.3.R04).
   struct ManifestSymbol {
@@ -592,6 +605,9 @@ class HirBuilder {
   [[nodiscard]] std::optional<HirExprId> build_define_call(const ast::CallExpr& call);
   [[nodiscard]] std::optional<ManifestConstant> eval_define_call(const ast::CallExpr& call);
   [[nodiscard]] std::optional<ManifestConstant> eval_manifest(const ast::Expr& expr);
+  void complete_pending_enums();
+  void ensure_enum_variants(TypeId type);
+  void check_union_zero_hints();
   [[nodiscard]] HirExprId build_manifest_value(const ManifestConstant& value, Span span);
   // Value parameters of the generic instance being lowered (`<N: isize>`), consulted by
   // eval_manifest before named constants.

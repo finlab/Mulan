@@ -346,6 +346,18 @@ TypeId TypeTable::enum_type(
   return id;
 }
 
+void TypeTable::set_enum_variants(
+    TypeId id, const std::vector<std::pair<std::string, std::int64_t>>& variants) const {
+  const TypeId base = unqualified(id);
+  if (!valid(base) || kind(base) != TypeKind::Enum) return;
+  TypeInfo& info = types_[base.value()];
+  info.variants.clear();
+  info.variants.reserve(variants.size());
+  for (const auto& [variant_name, value] : variants) {
+    info.variants.push_back({variant_name, value});
+  }
+}
+
 TypeId TypeTable::function_pointer_type(const std::vector<TypeId>& params,
                                            TypeId return_type, bool is_unsafe,
                                            bool is_noexcept) const {

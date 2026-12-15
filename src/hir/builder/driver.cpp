@@ -83,6 +83,8 @@ hir::HirUnit HirBuilder::build() {
   declare_export_vars();
   declare_global_vars();
   declare_global_consts();
+  complete_pending_enums();
+  check_union_zero_hints();
   declare_functions();
   validate_pending_packed_fields();
   synthesize_default_constructors();
