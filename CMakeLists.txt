@@ -18,6 +18,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
              "${CMAKE_CURRENT_SOURCE_DIR}/VERSION")
 
 project(muc VERSION ${MUC_VERSION} LANGUAGES C CXX)
+enable_language(ASM)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -296,6 +297,14 @@ if(MUC_BUILD_TESTS)
     tests/unit/eh_runtime_test.cpp
     runtime/eh/muc_eh.c
   )
+  # Phase 0 task runtime currently ships the x86_64 Windows/System V context switch. Other
+  # architectures/macOS join in Phase 3; keep their test targets buildable meanwhile.
+  if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$" AND NOT APPLE)
+    target_sources(muc_unit_tests PRIVATE
+      tests/unit/task_runtime_test.cpp
+      runtime/task/muc_task.c
+      runtime/task/muc_context_x86_64.S)
+  endif()
   if(WIN32)
     target_sources(muc_unit_tests PRIVATE runtime/eh/muc_eh_seh.c)
   endif()
@@ -306,7 +315,8 @@ if(MUC_BUILD_TESTS)
   endif()
   target_include_directories(muc_unit_tests PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit"
-    "${CMAKE_CURRENT_SOURCE_DIR}/runtime/eh")
+    "${CMAKE_CURRENT_SOURCE_DIR}/runtime/eh"
+    "${CMAKE_CURRENT_SOURCE_DIR}/runtime/task")
   if(MINGW)
     target_link_options(muc_unit_tests PRIVATE -Wl,--stack,33554432)
   elseif(MSVC)
