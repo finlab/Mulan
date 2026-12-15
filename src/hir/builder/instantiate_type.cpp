@@ -199,7 +199,6 @@ TypeId HirBuilder::instantiate_generic_class(
     }
     types_.complete_struct(instance, fields, layout.packed, layout.align,
                            declaration->is_nocopy, declaration->is_nomove);
-    reject_zero_size_align(instance, declaration->span);
   }
   if (!types_.layout_valid(instance)) {
     error(declaration->span, DiagId::SemaTypeMismatch,
@@ -683,7 +682,6 @@ TypeId HirBuilder::instantiate_generic_union(
                            declaration->span);
   pending_packed_checks_.push_back({instance, declaration->span, layout.packed, true});
   types_.complete_union(instance, fields, layout.packed, layout.align);
-  reject_zero_size_align(instance, declaration->span);
   if (!types_.layout_valid(instance)) {
     error(declaration->span, DiagId::SemaTypeMismatch,
           "generic union layout exceeds the supported size representation");

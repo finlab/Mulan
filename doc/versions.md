@@ -5632,7 +5632,24 @@ Implement compile-time predicates in `#if` directive conditions (S10.6.R03.3).
   traits) and negative `if_predicate_unknown_type`; CTest 335/335, unit 618/618,
   regression 1094/1094.
 
+#### build 820 — 2026-12-15
+
+Allow explicit `align(N)` on zero-sized struct/union aggregates (decision 125).
+
+- Removed the `reject_zero_size_align` rejection (`decl_type.cpp`, `anonymous_union.cpp`,
+  `instantiate_type.cpp`, `hir_builder.hpp`): `align(N)` on a ZST now keeps `sizeof == 0`
+  and reports `alignof == N`; static arrays keep stride 0 with element alignment N;
+  `packed_safe` still rejects explicit `align(N) > 1`; ZSTs remain outside C ABI.
+- Tests: replaced the `empty_struct_align` rejection case with positive `zst_align`
+  (aligned ZST struct/packed struct/union, holder layout offsets/padding, array sizeof/align,
+  `std.mem.alloc_object` canonical pointer alignment); CTest 335/335, unit 618/618,
+  regression 1094/1094.
+
 ## Performance / size evidence
+
+- build 820: Only compile-time layout checks change; runtime codegen is unaffected (ZST
+  loads/stores remain no-ops and canonical pointers retain their existing representation).
+  No L1 benchmark or linked-size comparison was run, so no "faster/smaller" claim is made.
 
 - build 819: Directives are evaluated at compile time; predicate queries parse the already
   spliced prefix through the existing layout probe cache and produce no runtime code. No

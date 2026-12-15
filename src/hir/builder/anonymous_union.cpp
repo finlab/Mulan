@@ -86,7 +86,6 @@ TypeId HirBuilder::build_anonymous_union_type(const ast::FieldDecl& declaration,
   validate_layout(fields, layout, declaration.span);
   validate_packed_fields(fields, layout.packed, /*is_union=*/true, declaration.span);
   types_.complete_union(type, fields, layout.packed, layout.align);
-  reject_zero_size_align(type, declaration.span);
   if (!types_.layout_valid(type)) {
     error(declaration.span, DiagId::SemaTypeMismatch,
           "union layout exceeds the supported size representation");
