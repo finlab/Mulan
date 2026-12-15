@@ -5615,7 +5615,28 @@ Add restricted local `ref`/`const ref` bindings (decision 115; C1 prerequisite).
   `local_ref_conflict`, `local_ref_capture`, `local_ref_move`; removed obsolete `ref_var_decl`
   must-fail. CTest 335/335, unit 618/618, regression 1092/1092.
 
+#### build 819 — 2026-12-15
+
+Implement compile-time predicates in `#if` directive conditions (S10.6.R03.3).
+
+- Directive evaluator: parses `predicate(Type)` calls for the S10.6.R03 predicate set
+  (`copyable`, `movable`, `nothrow_moveable`, `nothrow_default`, `nothrow_assignable`,
+  `has_default`, `is_pod`, `packed_safe`, `union_member_safe`, `is_value`, `is_reference`,
+  `is_class`, `is_const`, `sendable`, `shareable`, `const_shareable`), resolves the type
+  through the existing prefix/layout probe, and returns a directive bool.
+- HIR directive layout probe: tracks per-type hook facts, constructor/default facts,
+  `const class/struct` marker, field default-initializer presence, and trait masks;
+  evaluates all predicates for local types, builtin types, imported concrete types, and
+  imported generic instances without duplicating a full HIR environment.
+- Tests: new `if_predicates` runtime case (POD/union/const/no-copy/generic/String/imported
+  traits) and negative `if_predicate_unknown_type`; CTest 335/335, unit 618/618,
+  regression 1094/1094.
+
 ## Performance / size evidence
+
+- build 819: Directives are evaluated at compile time; predicate queries parse the already
+  spliced prefix through the existing layout probe cache and produce no runtime code. No
+  L1 benchmark or linked-size comparison was run, so no "faster/smaller" claim is made.
 
 - build 818: Local ref bindings lower to existing pointer-local plus address/deref MIR; non-ref
   code is unchanged (HIR-only borrow checks). Class/dynamic-array roots add one hidden borrow

@@ -15,6 +15,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -26,12 +27,90 @@
 
 namespace muc {
 
+namespace {
+enum TraitBit : std::uint32_t {
+  kTraitIsValue = 1u << 0,
+  kTraitIsReference = 1u << 1,
+  kTraitIsClass = 1u << 2,
+  kTraitIsConst = 1u << 3,
+  kTraitIsPod = 1u << 4,
+  kTraitCopyable = 1u << 5,
+  kTraitMovable = 1u << 6,
+  kTraitHasDefault = 1u << 7,
+  kTraitNothrowMoveable = 1u << 8,
+  kTraitNothrowDefault = 1u << 9,
+  kTraitNothrowAssignable = 1u << 10,
+  kTraitPackedSafe = 1u << 11,
+  kTraitUnionMemberSafe = 1u << 12,
+  kTraitSendable = 1u << 13,
+  kTraitShareable = 1u << 14,
+  kTraitConstShareable = 1u << 15,
+};
+
+struct HookFacts {
+  bool has_dtor = false;
+  bool has_copy_ctor = false;
+  bool has_move_ctor = false;
+  bool has_copy_assign = false;
+  bool has_move_assign = false;
+  bool copy_ctor_noexcept = true;
+  bool move_ctor_noexcept = true;
+  bool copy_assign_noexcept = true;
+  bool move_assign_noexcept = true;
+  bool has_user_ctor = false;
+  bool zero_arg_ctor = false;
+  bool zero_arg_ctor_noexcept = true;
+
+  [[nodiscard]] bool manual() const {
+    return has_dtor || has_copy_ctor || has_move_ctor || has_copy_assign ||
+           has_move_assign;
+  }
+};
+
+HookFacts collect_hooks(const ast::StructDecl& declaration) {
+  HookFacts facts;
+  for (const ast::FuncDecl* method : declaration.methods) {
+    if (method == nullptr) continue;
+    if (method->is_destructor) facts.has_dtor = true;
+    if (method->is_copy_constructor) {
+      facts.has_copy_ctor = true;
+      facts.copy_ctor_noexcept = method->is_noexcept;
+    }
+    if (method->is_move_constructor) {
+      facts.has_move_ctor = true;
+      facts.move_ctor_noexcept = method->is_noexcept;
+    }
+    if (method->is_copy_assignment) {
+      facts.has_copy_assign = true;
+      facts.copy_assign_noexcept = method->is_noexcept;
+    }
+    if (method->is_move_assignment) {
+      facts.has_move_assign = true;
+      facts.move_assign_noexcept = method->is_noexcept;
+    }
+    if (method->is_constructor && !method->is_copy_constructor &&
+        !method->is_move_constructor) {
+      facts.has_user_ctor = true;
+      const bool zero = std::all_of(
+          method->params.begin(), method->params.end(),
+          [](const ast::Param& param) { return param.default_value != nullptr; });
+      if (zero) {
+        facts.zero_arg_ctor = true;
+        facts.zero_arg_ctor_noexcept = method->is_noexcept;
+      }
+    }
+  }
+  return facts;
+}
+}  // namespace
+
 // Internal to this translation unit: layout of a type exported by another unit.
 struct ImportedTypeLayout {
   std::string qualified_name;
   std::uint64_t bits = 0;
   std::uint32_t align = 1;
   bool is_class = false;
+  std::uint32_t traits = 0;
 };
 
 // A generic template whose layout is computable from type arguments alone.
@@ -50,6 +129,7 @@ struct ImportedTypeArg {
   std::uint64_t bits = 0;
   std::uint32_t align = 1;
   bool is_class = false;
+  std::uint32_t traits = 0;
 };
 
 // Internal to this translation unit: builds the types declared before the directive and answers
@@ -185,6 +265,7 @@ class LayoutProbe {
                                          imported->qualified_name, imported->bits,
                                          imported->align, imported->is_class);
     imported_ids_.emplace(imported->qualified_name, id);
+    imported_traits_.emplace(id.value(), imported->traits);
     return id;
   }
 
@@ -195,7 +276,8 @@ class LayoutProbe {
     if (found == exported_.end()) return std::nullopt;
     const TypeInfo& info = types_.info(found->second);
     return ImportedTypeLayout{std::string(name), info.bits, info.align,
-                              types_.kind(found->second) == TypeKind::Class};
+                              types_.kind(found->second) == TypeKind::Class,
+                              trait_bits(found->second)};
   }
 
   // Layout of a public generic instance, with arguments reduced to layout facts. The template
@@ -209,15 +291,20 @@ class LayoutProbe {
     ids.reserve(arguments.size());
     for (const ImportedTypeArg& argument : arguments) {
       std::string key = key_prefix_ + "$arg$" + std::to_string(argument.bits) + ":" +
-                        std::to_string(argument.align) + (argument.is_class ? ":c" : ":s");
-      ids.push_back(types_.opaque_type(key, "<argument>", argument.bits, argument.align,
-                                       argument.is_class));
+                        std::to_string(argument.align) + (argument.is_class ? ":c" : ":s") +
+                        ":" + std::to_string(argument.traits);
+      const TypeId argument_id =
+          types_.opaque_type(key, "<argument>", argument.bits, argument.align,
+                             argument.is_class);
+      imported_traits_[argument_id.value()] = argument.traits;
+      ids.push_back(argument_id);
     }
     const auto instance = instantiate(name, ids);
     if (!instance.has_value()) return std::nullopt;
     const TypeInfo& info = types_.info(*instance);
     return ImportedTypeLayout{std::string(name), info.bits, info.align,
-                              types_.kind(*instance) == TypeKind::Class};
+                              types_.kind(*instance) == TypeKind::Class,
+                              trait_bits(*instance)};
   }
 
   // Resolves a directive type reference: named or generic base, qualifiers, and declarators.
@@ -259,6 +346,51 @@ class LayoutProbe {
     return id;
   }
 
+  [[nodiscard]] std::optional<bool> evaluate_predicate(std::string_view predicate,
+                                                       const DirectiveTypeRef& type) {
+    const auto resolved = resolve_ref(type);
+    if (!resolved.has_value()) return std::nullopt;
+    const TypeId id = *resolved;
+    if (!types_.valid(id)) return std::nullopt;
+    const TypeId unqualified = types_.unqualified(id);
+    bool imported = false;
+    if (predicate == "is_class") {
+      if (imported_trait(unqualified, kTraitIsClass, imported)) return imported;
+      return types_.kind(id) == TypeKind::Class;
+    }
+    if (predicate == "is_value") {
+      if (imported_trait(unqualified, kTraitIsValue, imported)) return imported;
+      const TypeKind kind = types_.kind(id);
+      return kind != TypeKind::Class && kind != TypeKind::Interface &&
+             kind != TypeKind::DynamicInterface && kind != TypeKind::DynamicArray &&
+             kind != TypeKind::Void && !types_.is_elements(id);
+    }
+    if (predicate == "is_reference") {
+      if (imported_trait(unqualified, kTraitIsReference, imported)) return imported;
+      const TypeKind kind = types_.kind(id);
+      return kind == TypeKind::Class || kind == TypeKind::Interface ||
+             kind == TypeKind::DynamicInterface || kind == TypeKind::DynamicArray;
+    }
+    if (predicate == "is_const") {
+      if (imported_trait(unqualified, kTraitIsConst, imported)) return imported;
+      return types_.is_const_decl(id);
+    }
+    std::unordered_set<std::uint32_t> seen;
+    if (predicate == "is_pod") return trait_is_pod(id, seen);
+    if (predicate == "copyable") return trait_copyable(id, seen);
+    if (predicate == "movable") return trait_movable(id, seen);
+    if (predicate == "has_default") return trait_has_default(id, seen);
+    if (predicate == "nothrow_moveable") return trait_nothrow_moveable(id, seen);
+    if (predicate == "nothrow_default") return trait_nothrow_default(id, seen);
+    if (predicate == "nothrow_assignable") return trait_nothrow_assignable(id, seen);
+    if (predicate == "packed_safe") return trait_packed_safe(id, false, seen);
+    if (predicate == "union_member_safe") return trait_packed_safe(id, true, seen);
+    if (predicate == "sendable") return trait_sendable(id, seen);
+    if (predicate == "shareable") return trait_shareable(id, seen);
+    if (predicate == "const_shareable") return trait_shareable(id, seen);
+    return std::nullopt;
+  }
+
   // Instantiates a local template, or asks the import resolver for an imported template's
   // layout and represents the instance as an opaque type in this table.
   [[nodiscard]] std::optional<TypeId> resolve_generic(
@@ -271,7 +403,8 @@ class LayoutProbe {
     layouts.reserve(arguments.size());
     for (const TypeId argument : arguments) {
       const TypeInfo& info = types_.info(argument);
-      layouts.push_back({info.bits, info.align, types_.kind(argument) == TypeKind::Class});
+      layouts.push_back({info.bits, info.align, types_.kind(argument) == TypeKind::Class,
+                         trait_bits(argument)});
     }
     const auto imported = import_generic_resolver_(name, layouts);
     if (!imported.has_value()) return std::nullopt;
@@ -283,10 +416,513 @@ class LayoutProbe {
                                          imported->qualified_name, imported->bits,
                                          imported->align, imported->is_class);
     imported_ids_.emplace(imported->qualified_name, id);
+    imported_traits_.emplace(id.value(), imported->traits);
     return id;
   }
 
  private:
+  [[nodiscard]] bool imported_trait(TypeId id, std::uint32_t bit, bool& out) const {
+    const auto found = imported_traits_.find(id.value());
+    if (found == imported_traits_.end()) return false;
+    out = (found->second & bit) != 0;
+    return true;
+  }
+
+  [[nodiscard]] bool trait_is_string(TypeId id) const {
+    const std::string& name = types_.info(types_.unqualified(id)).name;
+    return name == "String" ||
+           (name.size() > 7 && name.compare(name.size() - 7, 7, ".String") == 0);
+  }
+
+  [[nodiscard]] const HookFacts* hooks_for(TypeId id) const {
+    const auto found = hooks_.find(id.value());
+    return found == hooks_.end() ? nullptr : &found->second;
+  }
+
+  [[nodiscard]] bool field_has_initializer(TypeId owner, std::size_t index) const {
+    const auto found = field_defaults_.find(owner.value());
+    if (found == field_defaults_.end() || index >= found->second.size()) return true;
+    return found->second[index];
+  }
+
+  [[nodiscard]] bool trait_is_pod(TypeId id, std::unordered_set<std::uint32_t>& seen) const {
+    TypeId type = types_.unqualified(id);
+    if (!types_.valid(type) || types_.is_error(type)) return true;
+    bool imported = false;
+    if (imported_trait(type, kTraitIsPod, imported)) return imported;
+    if (types_.is_void(type) || types_.is_elements(type) || trait_is_string(type)) return false;
+    if (!seen.insert(type.value()).second) return true;
+    switch (types_.kind(type)) {
+      case TypeKind::Struct: {
+        const TypeInfo& info = types_.info(type);
+        if (info.is_nocopy || info.is_nomove) return false;
+        if (const HookFacts* hooks = hooks_for(type); hooks != nullptr && hooks->manual()) {
+          return false;
+        }
+        for (const StructField& field : info.fields) {
+          if (!trait_is_pod(field.type, seen)) return false;
+        }
+        return true;
+      }
+      case TypeKind::Union: {
+        for (const StructField& field : types_.info(type).fields) {
+          if (!trait_is_pod(field.type, seen)) return false;
+        }
+        return true;
+      }
+      case TypeKind::Array: return trait_is_pod(types_.info(type).element, seen);
+      case TypeKind::Enum:
+      case TypeKind::Bool:
+      case TypeKind::Byte:
+      case TypeKind::Char:
+      case TypeKind::Short:
+      case TypeKind::UShort:
+      case TypeKind::Int:
+      case TypeKind::UInt:
+      case TypeKind::Long:
+      case TypeKind::ULong:
+      case TypeKind::Float:
+      case TypeKind::Double:
+      case TypeKind::USize:
+      case TypeKind::ISize:
+      case TypeKind::Pointer:
+      case TypeKind::FunctionPointer: return true;
+      default: return false;
+    }
+  }
+
+  [[nodiscard]] bool trait_copyable(TypeId id,
+                                    std::unordered_set<std::uint32_t>& seen) const {
+    TypeId type = types_.unqualified(id);
+    if (!types_.valid(type) || types_.is_error(type)) return true;
+    bool imported = false;
+    if (imported_trait(type, kTraitCopyable, imported)) return imported;
+    if (types_.is_void(type)) return false;
+    if (!seen.insert(type.value()).second) return true;
+    switch (types_.kind(type)) {
+      case TypeKind::Struct: {
+        const TypeInfo& info = types_.info(type);
+        if (info.is_nocopy) return false;
+        if (const HookFacts* hooks = hooks_for(type); hooks != nullptr && hooks->manual()) {
+          return hooks->has_copy_ctor;
+        }
+        for (const StructField& field : info.fields) {
+          const bool ok = types_.kind(field.type) == TypeKind::Array
+                              ? trait_copyable(types_.info(field.type).element, seen)
+                              : trait_copyable(field.type, seen);
+          if (!ok) return false;
+        }
+        return true;
+      }
+      case TypeKind::Union: {
+        for (const StructField& field : types_.info(type).fields) {
+          if (!trait_copyable(field.type, seen)) return false;
+        }
+        return true;
+      }
+      case TypeKind::Variant: {
+        for (const VariantAlt& alt : types_.info(type).alternatives) {
+          for (TypeId payload : alt.payload) {
+            if (!trait_copyable(payload, seen)) return false;
+          }
+        }
+        return true;
+      }
+      case TypeKind::Array: return trait_copyable(types_.info(type).element, seen);
+      default: return true;
+    }
+  }
+
+  [[nodiscard]] bool trait_movable(TypeId id,
+                                   std::unordered_set<std::uint32_t>& seen) const {
+    TypeId type = types_.unqualified(id);
+    if (!types_.valid(type) || types_.is_error(type)) return true;
+    bool imported = false;
+    if (imported_trait(type, kTraitMovable, imported)) return imported;
+    if (types_.is_void(type)) return false;
+    if (!seen.insert(type.value()).second) return true;
+    switch (types_.kind(type)) {
+      case TypeKind::Struct: {
+        const TypeInfo& info = types_.info(type);
+        if (info.is_nomove) return false;
+        if (const HookFacts* hooks = hooks_for(type); hooks != nullptr && hooks->manual()) {
+          return hooks->has_move_ctor && hooks->has_move_assign;
+        }
+        for (const StructField& field : info.fields) {
+          if (!trait_movable(field.type, seen)) return false;
+        }
+        return true;
+      }
+      case TypeKind::Union: {
+        for (const StructField& field : types_.info(type).fields) {
+          if (!trait_movable(field.type, seen)) return false;
+        }
+        return true;
+      }
+      case TypeKind::Variant: {
+        for (const VariantAlt& alt : types_.info(type).alternatives) {
+          for (TypeId payload : alt.payload) {
+            if (!trait_movable(payload, seen)) return false;
+          }
+        }
+        return true;
+      }
+      case TypeKind::Array: return trait_movable(types_.info(type).element, seen);
+      default: return true;
+    }
+  }
+
+  [[nodiscard]] bool trait_has_default(TypeId id,
+                                       std::unordered_set<std::uint32_t>& seen) const {
+    TypeId type = types_.unqualified(id);
+    if (!types_.valid(type) || types_.is_error(type)) return true;
+    bool imported = false;
+    if (imported_trait(type, kTraitHasDefault, imported)) return imported;
+    if (types_.is_void(type) || types_.is_elements(type)) return false;
+    if (!seen.insert(type.value()).second) return true;
+    switch (types_.kind(type)) {
+      case TypeKind::Struct: {
+        const TypeInfo& info = types_.info(type);
+        const HookFacts* hooks = hooks_for(type);
+        if (hooks != nullptr && hooks->has_user_ctor) return hooks->zero_arg_ctor;
+        if (hooks != nullptr && hooks->manual()) return false;
+        for (std::size_t i = 0; i < info.fields.size(); ++i) {
+          const StructField& field = info.fields[i];
+          if (field.is_const && !field_has_initializer(type, i)) return false;
+          if (!field_has_initializer(type, i) && !trait_has_default(field.type, seen)) {
+            return false;
+          }
+        }
+        return true;
+      }
+      case TypeKind::Class: {
+        const HookFacts* hooks = hooks_for(type);
+        if (hooks == nullptr) return true;
+        if (hooks->has_user_ctor) return hooks->zero_arg_ctor;
+        for (std::size_t i = 0; i < types_.info(type).fields.size(); ++i) {
+          const StructField& field = types_.info(type).fields[i];
+          if (!field_has_initializer(type, i) && !trait_has_default(field.type, seen)) {
+            return false;
+          }
+        }
+        return true;
+      }
+      case TypeKind::Interface:
+      case TypeKind::DynamicInterface:
+      case TypeKind::Weak: return false;
+      case TypeKind::Union: return true;
+      case TypeKind::Variant: {
+        const auto& alternatives = types_.info(type).alternatives;
+        if (alternatives.empty()) return true;
+        for (TypeId payload : alternatives.front().payload) {
+          if (!trait_has_default(payload, seen)) return false;
+        }
+        return true;
+      }
+      case TypeKind::Array: return trait_has_default(types_.info(type).element, seen);
+      default: return true;
+    }
+  }
+
+  [[nodiscard]] bool trait_nothrow_moveable(
+      TypeId id, std::unordered_set<std::uint32_t>& seen) const {
+    TypeId type = types_.unqualified(id);
+    if (!types_.valid(type) || types_.is_error(type)) return true;
+    bool imported = false;
+    if (imported_trait(type, kTraitNothrowMoveable, imported)) return imported;
+    {
+      std::unordered_set<std::uint32_t> inner;
+      if (!trait_movable(type, inner)) return false;
+      if (trait_is_pod(type, inner)) return true;
+    }
+    if (!seen.insert(type.value()).second) return true;
+    switch (types_.kind(type)) {
+      case TypeKind::Struct: {
+        const HookFacts* hooks = hooks_for(type);
+        if (hooks != nullptr && hooks->manual()) {
+          return hooks->has_move_ctor && hooks->has_move_assign &&
+                 hooks->move_ctor_noexcept && hooks->move_assign_noexcept;
+        }
+        for (const StructField& field : types_.info(type).fields) {
+          if (!trait_nothrow_moveable(field.type, seen)) return false;
+        }
+        return true;
+      }
+      case TypeKind::Union: {
+        for (const StructField& field : types_.info(type).fields) {
+          if (!trait_nothrow_moveable(field.type, seen)) return false;
+        }
+        return true;
+      }
+      case TypeKind::Variant: {
+        for (const VariantAlt& alt : types_.info(type).alternatives) {
+          for (TypeId payload : alt.payload) {
+            if (!trait_nothrow_moveable(payload, seen)) return false;
+          }
+        }
+        return true;
+      }
+      case TypeKind::Array:
+        return trait_nothrow_moveable(types_.info(type).element, seen);
+      default: return true;
+    }
+  }
+
+  [[nodiscard]] bool trait_nothrow_default(
+      TypeId id, std::unordered_set<std::uint32_t>& seen) const {
+    TypeId type = types_.unqualified(id);
+    if (!types_.valid(type) || types_.is_error(type)) return true;
+    bool imported = false;
+    if (imported_trait(type, kTraitNothrowDefault, imported)) return imported;
+    {
+      std::unordered_set<std::uint32_t> inner;
+      if (!trait_has_default(type, inner)) return false;
+      if (trait_is_pod(type, inner)) return true;
+    }
+    if (!seen.insert(type.value()).second) return true;
+    switch (types_.kind(type)) {
+      case TypeKind::Struct: {
+        const HookFacts* hooks = hooks_for(type);
+        if (hooks != nullptr && hooks->manual()) {
+          return hooks->has_user_ctor && hooks->zero_arg_ctor &&
+                 hooks->zero_arg_ctor_noexcept;
+        }
+        for (const StructField& field : types_.info(type).fields) {
+          if (!trait_nothrow_default(field.type, seen)) return false;
+        }
+        return true;
+      }
+      case TypeKind::Class: return false;
+      case TypeKind::Union: {
+        for (const StructField& field : types_.info(type).fields) {
+          if (!trait_nothrow_default(field.type, seen)) return false;
+        }
+        return true;
+      }
+      case TypeKind::Variant: {
+        const auto& alternatives = types_.info(type).alternatives;
+        if (alternatives.empty()) return true;
+        for (TypeId payload : alternatives.front().payload) {
+          if (!trait_nothrow_default(payload, seen)) return false;
+        }
+        return true;
+      }
+      case TypeKind::Array: return trait_nothrow_default(types_.info(type).element, seen);
+      case TypeKind::Interface:
+      case TypeKind::DynamicInterface:
+      case TypeKind::Weak: return false;
+      default: return true;
+    }
+  }
+
+  [[nodiscard]] bool trait_nothrow_assignable(
+      TypeId id, std::unordered_set<std::uint32_t>& seen) const {
+    TypeId type = types_.unqualified(id);
+    if (!types_.valid(type) || types_.is_error(type)) return true;
+    bool imported = false;
+    if (imported_trait(type, kTraitNothrowAssignable, imported)) return imported;
+    {
+      std::unordered_set<std::uint32_t> inner;
+      if (trait_is_pod(type, inner)) return true;
+    }
+    if (!seen.insert(type.value()).second) return true;
+    switch (types_.kind(type)) {
+      case TypeKind::Struct: {
+        const HookFacts* hooks = hooks_for(type);
+        if (hooks != nullptr && hooks->manual()) {
+          return hooks->has_copy_assign && hooks->has_move_assign &&
+                 hooks->copy_assign_noexcept && hooks->move_assign_noexcept;
+        }
+        for (const StructField& field : types_.info(type).fields) {
+          if (!trait_nothrow_assignable(field.type, seen)) return false;
+        }
+        return true;
+      }
+      case TypeKind::Union: {
+        for (const StructField& field : types_.info(type).fields) {
+          if (!trait_nothrow_assignable(field.type, seen)) return false;
+        }
+        return true;
+      }
+      case TypeKind::Variant: {
+        for (const VariantAlt& alt : types_.info(type).alternatives) {
+          for (TypeId payload : alt.payload) {
+            if (!trait_nothrow_assignable(payload, seen)) return false;
+          }
+        }
+        return true;
+      }
+      case TypeKind::Array:
+        return trait_nothrow_assignable(types_.info(type).element, seen);
+      default: return true;
+    }
+  }
+
+  [[nodiscard]] bool trait_packed_safe(TypeId id, bool allow_explicit_align,
+                                       std::unordered_set<std::uint32_t>& seen) const {
+    TypeId type = types_.unqualified(id);
+    if (!types_.valid(type)) return false;
+    bool imported = false;
+    if (imported_trait(type, allow_explicit_align ? kTraitUnionMemberSafe : kTraitPackedSafe,
+                       imported)) {
+      return imported;
+    }
+    if (types_.is_elements(type)) return false;
+    switch (types_.kind(type)) {
+      case TypeKind::Error:
+      case TypeKind::Void:
+      case TypeKind::Null:
+      case TypeKind::Bool:
+      case TypeKind::Byte:
+      case TypeKind::Char:
+      case TypeKind::Short:
+      case TypeKind::UShort:
+      case TypeKind::Int:
+      case TypeKind::UInt:
+      case TypeKind::Long:
+      case TypeKind::ULong:
+      case TypeKind::Float:
+      case TypeKind::Double:
+      case TypeKind::USize:
+      case TypeKind::ISize:
+      case TypeKind::Enum:
+      case TypeKind::Pointer:
+      case TypeKind::FunctionPointer: return true;
+      case TypeKind::Array:
+        return trait_packed_safe(types_.info(type).element, allow_explicit_align, seen);
+      case TypeKind::Struct:
+      case TypeKind::Union: {
+        if (!types_.is_complete(type)) return false;
+        if (!seen.insert(type.value()).second) return true;
+        const TypeInfo& info = types_.info(type);
+        if (!allow_explicit_align && info.explicit_align && info.align > 1) return false;
+        if (const HookFacts* hooks = hooks_for(type); hooks != nullptr && hooks->manual()) {
+          return false;
+        }
+        for (const StructField& field : info.fields) {
+          if (!trait_packed_safe(field.type, allow_explicit_align, seen)) return false;
+        }
+        return true;
+      }
+      default: return false;
+    }
+  }
+
+  [[nodiscard]] bool trait_sendable(TypeId id,
+                                    std::unordered_set<std::uint32_t>& seen) const {
+    TypeId type = types_.unqualified(id);
+    if (!types_.valid(type) || types_.is_error(type)) return true;
+    bool imported = false;
+    if (imported_trait(type, kTraitSendable, imported)) return imported;
+    if (trait_is_string(type)) return true;
+    if (!seen.insert(type.value()).second) return true;
+    switch (types_.kind(type)) {
+      case TypeKind::Struct:
+      case TypeKind::Union: {
+        for (const StructField& field : types_.info(type).fields) {
+          if (!trait_sendable(field.type, seen)) return false;
+        }
+        return true;
+      }
+      case TypeKind::Variant: {
+        for (const VariantAlt& alt : types_.info(type).alternatives) {
+          for (TypeId payload : alt.payload) {
+            if (!trait_sendable(payload, seen)) return false;
+          }
+        }
+        return true;
+      }
+      case TypeKind::Array: return trait_sendable(types_.info(type).element, seen);
+      case TypeKind::Class:
+      case TypeKind::Interface:
+      case TypeKind::DynamicInterface:
+      case TypeKind::DynamicArray:
+      case TypeKind::Weak:
+      case TypeKind::Void: return false;
+      default: return true;
+    }
+  }
+
+  [[nodiscard]] bool trait_shareable(TypeId id,
+                                     std::unordered_set<std::uint32_t>& seen) const {
+    TypeId type = types_.unqualified(id);
+    if (!types_.valid(type) || types_.is_error(type)) return true;
+    bool imported = false;
+    if (imported_trait(type, kTraitShareable, imported)) return imported;
+    if (trait_is_string(type)) return true;
+    if (types_.kind(type) == TypeKind::Class && !types_.info(type).is_shared) {
+      return false;
+    }
+    if (!seen.insert(type.value()).second) return true;
+    switch (types_.kind(type)) {
+      case TypeKind::Struct:
+      case TypeKind::Union: {
+        for (const StructField& field : types_.info(type).fields) {
+          if (!trait_shareable(field.type, seen)) return false;
+        }
+        return true;
+      }
+      case TypeKind::Variant: {
+        for (const VariantAlt& alt : types_.info(type).alternatives) {
+          for (TypeId payload : alt.payload) {
+            if (!trait_shareable(payload, seen)) return false;
+          }
+        }
+        return true;
+      }
+      case TypeKind::Array: return trait_shareable(types_.info(type).element, seen);
+      case TypeKind::Interface:
+      case TypeKind::DynamicInterface:
+      case TypeKind::DynamicArray:
+      case TypeKind::Weak:
+      case TypeKind::Void: return false;
+      default: return true;
+    }
+  }
+
+  [[nodiscard]] std::uint32_t trait_bits(TypeId id) const {
+    const auto imported = imported_traits_.find(id.value());
+    if (imported != imported_traits_.end()) return imported->second;
+    const TypeId type = types_.unqualified(id);
+    if (!types_.valid(type)) return 0;
+    std::uint32_t bits = 0;
+    const TypeKind kind = types_.kind(type);
+    if (kind != TypeKind::Class && kind != TypeKind::Interface &&
+        kind != TypeKind::DynamicInterface && kind != TypeKind::DynamicArray &&
+        kind != TypeKind::Void && !types_.is_elements(type)) {
+      bits |= kTraitIsValue;
+    }
+    if (kind == TypeKind::Class || kind == TypeKind::Interface ||
+        kind == TypeKind::DynamicInterface || kind == TypeKind::DynamicArray) {
+      bits |= kTraitIsReference;
+    }
+    if (kind == TypeKind::Class) bits |= kTraitIsClass;
+    if (types_.is_const_decl(type)) bits |= kTraitIsConst;
+    std::unordered_set<std::uint32_t> seen;
+    if (trait_is_pod(type, seen)) bits |= kTraitIsPod;
+    seen.clear();
+    if (trait_copyable(type, seen)) bits |= kTraitCopyable;
+    seen.clear();
+    if (trait_movable(type, seen)) bits |= kTraitMovable;
+    seen.clear();
+    if (trait_has_default(type, seen)) bits |= kTraitHasDefault;
+    seen.clear();
+    if (trait_nothrow_moveable(type, seen)) bits |= kTraitNothrowMoveable;
+    seen.clear();
+    if (trait_nothrow_default(type, seen)) bits |= kTraitNothrowDefault;
+    seen.clear();
+    if (trait_nothrow_assignable(type, seen)) bits |= kTraitNothrowAssignable;
+    seen.clear();
+    if (trait_packed_safe(type, false, seen)) bits |= kTraitPackedSafe;
+    seen.clear();
+    if (trait_packed_safe(type, true, seen)) bits |= kTraitUnionMemberSafe;
+    seen.clear();
+    if (trait_sendable(type, seen)) bits |= kTraitSendable;
+    seen.clear();
+    if (trait_shareable(type, seen)) bits |= kTraitShareable | kTraitConstShareable;
+    return bits;
+  }
+
   // A declaration is imported when it is explicitly public, or when the unit header is public
   // and the declaration has no narrower visibility.
   [[nodiscard]] bool exports(ast::Visibility visibility) const {
@@ -349,6 +985,15 @@ class LayoutProbe {
     return layout.align_expr == nullptr || layout.align != 0;
   }
 
+  static std::vector<bool> field_init_flags(const std::vector<ast::FieldDecl>& fields) {
+    std::vector<bool> flags;
+    flags.reserve(fields.size());
+    for (const ast::FieldDecl& field : fields) {
+      flags.push_back(field.is_anonymous_union || field.default_init != nullptr);
+    }
+    return flags;
+  }
+
   void complete_struct(const ast::StructDecl& declaration) {
     const std::string name(interner_.view(declaration.name));
     const auto found = named_.find(name);
@@ -363,6 +1008,9 @@ class LayoutProbe {
                              declaration.layout.align, declaration.is_nocopy,
                              declaration.is_nomove);
     }
+    hooks_[found->second.value()] = collect_hooks(declaration);
+    field_defaults_[found->second.value()] = field_init_flags(declaration.fields);
+    if (declaration.is_const_decl) types_.mark_const_decl(found->second);
   }
 
   void complete_union(const ast::UnionDecl& declaration) {
@@ -374,6 +1022,8 @@ class LayoutProbe {
     if (!layout_resolved(declaration.layout)) return;
     types_.complete_union(found->second, fields, declaration.layout.packed,
                           declaration.layout.align);
+    hooks_.emplace(found->second.value(), HookFacts{});
+    field_defaults_[found->second.value()] = field_init_flags(declaration.fields);
   }
 
   void declare_enum(const ast::EnumDecl& declaration) {
@@ -546,6 +1196,9 @@ class LayoutProbe {
                                  declaration.layout.align, declaration.is_nocopy,
                                  declaration.is_nomove);
         }
+        hooks_[instance.value()] = collect_hooks(declaration);
+        field_defaults_[instance.value()] = field_init_flags(declaration.fields);
+        if (declaration.is_const_decl) types_.mark_const_decl(instance);
         if (types_.layout_valid(instance) && types_.has_layout(instance)) result = instance;
       }
     } else {
@@ -554,6 +1207,8 @@ class LayoutProbe {
         const ast::UnionDecl& declaration = *reference.union_decl;
         types_.complete_union(instance, fields, declaration.layout.packed,
                               declaration.layout.align);
+        hooks_.emplace(instance.value(), HookFacts{});
+        field_defaults_[instance.value()] = field_init_flags(declaration.fields);
         if (types_.layout_valid(instance) && types_.has_layout(instance)) result = instance;
       }
     }
@@ -570,6 +1225,9 @@ class LayoutProbe {
   std::unordered_map<std::string, TypeId> named_;
   std::unordered_map<std::string, TypeId> exported_;
   std::unordered_map<std::string, TypeId> imported_ids_;
+  std::unordered_map<std::uint32_t, HookFacts> hooks_;
+  std::unordered_map<std::uint32_t, std::vector<bool>> field_defaults_;
+  std::unordered_map<std::uint32_t, std::uint32_t> imported_traits_;
   std::unordered_map<std::string, GenericTemplateRef> generic_templates_;
   std::unordered_map<std::string, GenericTemplateRef> exported_templates_;
   std::unordered_map<std::string, TypeId> instances_;
@@ -635,7 +1293,8 @@ std::optional<ImportedTypeLayout> resolve_imported_layout(
     if (!layout.has_value()) continue;
     if (result.has_value()) return std::nullopt;  // ambiguous unqualified name
     result = ImportedTypeLayout{candidate.unit_name + "." + candidates.type_name,
-                                layout->bits, layout->align, layout->is_class};
+                                layout->bits, layout->align, layout->is_class,
+                                layout->traits};
   }
   return result;
 }
@@ -658,11 +1317,12 @@ std::optional<ImportedTypeLayout> resolve_imported_generic(
     for (std::size_t i = 0; i < arguments.size(); ++i) {
       if (i > 0) qualified += ",";
       qualified += std::to_string(arguments[i].bits) + "/" +
-                   std::to_string(arguments[i].align) + (arguments[i].is_class ? "c" : "s");
+                   std::to_string(arguments[i].align) + (arguments[i].is_class ? "c" : "s") +
+                   "/" + std::to_string(arguments[i].traits);
     }
     qualified += ">";
     result = ImportedTypeLayout{std::move(qualified), layout->bits, layout->align,
-                                layout->is_class};
+                                layout->is_class, layout->traits};
   }
   return result;
 }
@@ -768,6 +1428,13 @@ std::optional<DirectiveTypeLayout> DirectiveLayoutResolver::resolve(
     impl.cache = std::move(cached);
   }
   if (!impl.cache->parse_ok || impl.cache->current == nullptr) return std::nullopt;
+  if (!type.predicate.empty()) {
+    const auto value = impl.cache->current->evaluate_predicate(type.predicate, type);
+    if (!value.has_value()) return std::nullopt;
+    DirectiveTypeLayout result;
+    result.predicate = *value;
+    return result;
+  }
   return resolve_from_probe(*impl.cache->current, impl.cache->types, type);
 }
 

@@ -53,11 +53,13 @@ struct DirectiveTypeRef {
   bool is_const = false;
   bool is_weak = false;
   bool is_dynamic = false;
+  std::string predicate;  // non-empty for a compile-time predicate query `pred(type)`
 };
 
 struct DirectiveTypeLayout {
   std::uint64_t bits = 0;
   std::uint32_t align = 1;
+  std::optional<bool> predicate = std::nullopt;  // set for predicate queries (S10.6.R03)
 };
 
 // Resolves a type's layout from the tokens already spliced for the current unit. `prefix` ends
