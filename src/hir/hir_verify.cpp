@@ -362,6 +362,44 @@ class Verifier {
       }
       return;
     }
+    if (const auto* spawn = std::get_if<hir::HirTaskSpawn>(&statement.data)) {
+      if (!spawn->delegate.valid() || spawn->delegate.value() >= function.locals.size() ||
+          !spawn->handle.valid() || spawn->handle.value() >= function.locals.size()) {
+        fail("task spawn: local out of range");
+      }
+      return;
+    }
+    if (const auto* join = std::get_if<hir::HirTaskJoin>(&statement.data)) {
+      if (!join->handle.valid() || join->handle.value() >= function.locals.size()) {
+        fail("task join: handle local out of range");
+      }
+      return;
+    }
+    if (const auto* capture = std::get_if<hir::HirTaskBoundaryCapture>(&statement.data)) {
+      if (!capture->binding.valid() || capture->binding.value() >= function.locals.size()) {
+        fail("task boundary capture: binding local out of range");
+      }
+      return;
+    }
+    if (const auto* create = std::get_if<hir::HirTaskListCreate>(&statement.data)) {
+      if (!create->list.valid() || create->list.value() >= function.locals.size()) {
+        fail("task list create: local out of range");
+      }
+      return;
+    }
+    if (const auto* spawn = std::get_if<hir::HirTaskListSpawn>(&statement.data)) {
+      if (!spawn->list.valid() || spawn->list.value() >= function.locals.size() ||
+          !spawn->delegate.valid() || spawn->delegate.value() >= function.locals.size()) {
+        fail("task list spawn: local out of range");
+      }
+      return;
+    }
+    if (const auto* join = std::get_if<hir::HirTaskListJoin>(&statement.data)) {
+      if (!join->list.valid() || join->list.value() >= function.locals.size()) {
+        fail("task list join: local out of range");
+      }
+      return;
+    }
     if (const auto* try_stmt = std::get_if<hir::HirTry>(&statement.data)) {
       verify_stmt(function, try_stmt->body);
       if (!error_.empty()) return;

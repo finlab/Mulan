@@ -69,6 +69,7 @@ struct MucTask {
   MucStack stack;
   MucTaskEntry entry;
   void* argument;
+  void (*argument_release)(void*);
   uint64_t id;
   MucTaskState state;
   MucCarrier* running_on;  // carrier currently executing (or switching out) this task
@@ -369,6 +370,7 @@ static _Noreturn void muc_task_trampoline(void) {
   MucTask* task = current_task_tls();
   if (task == NULL) runtime_abort("task trampoline entered without a current task");
   task->entry(task->argument);
+  if (task->argument_release != NULL) task->argument_release(task->argument);
   mutex_lock(&g_runtime.lock);
   task->state = MUC_TASK_DONE;
   mutex_unlock(&g_runtime.lock);
@@ -534,8 +536,9 @@ void muc_task_runtime_shutdown(void) {
 
 int muc_task_runtime_is_initialized(void) { return g_runtime.initialized; }
 
-MucTaskStatus muc_task_spawn(MucTaskEntry entry, void* argument, size_t stack_bytes,
-                             MucTask** out_task) {
+static MucTaskStatus spawn_task(MucTaskEntry entry, void* argument,
+                                void (*release)(void*), size_t stack_bytes,
+                                MucTask** out_task) {
   if (out_task != NULL) *out_task = NULL;
   if (entry == NULL || out_task == NULL) return MUC_TASK_ERR_INVALID_ARGUMENT;
   if (!g_runtime.initialized) {
@@ -560,6 +563,7 @@ MucTaskStatus muc_task_spawn(MucTaskEntry entry, void* argument, size_t stack_by
   task->stack = stack;
   task->entry = entry;
   task->argument = argument;
+  task->argument_release = release;
   task->state = MUC_TASK_READY;
   memset(&task->context, 0, sizeof(task->context));
   muc_ctx_prepare(&task->context, task->stack.stack_high, task->stack.stack_high,
@@ -573,6 +577,79 @@ MucTaskStatus muc_task_spawn(MucTaskEntry entry, void* argument, size_t stack_by
   mutex_unlock(&g_runtime.lock);
   *out_task = task;
   return MUC_TASK_OK;
+}
+
+MucTaskStatus muc_task_spawn(MucTaskEntry entry, void* argument, size_t stack_bytes,
+                             MucTask** out_task) {
+  return spawn_task(entry, argument, NULL, stack_bytes, out_task);
+}
+
+MucTaskStatus muc_task_spawn_release(MucTaskEntry entry, void* argument,
+                                     void (*release)(void*), size_t stack_bytes,
+                                     MucTask** out_task) {
+  return spawn_task(entry, argument, release, stack_bytes, out_task);
+}
+
+struct MucTaskList {
+  MucTask** tasks;
+  size_t count;
+  size_t capacity;
+};
+
+MucTaskStatus muc_task_list_create(MucTaskList** out_list) {
+  if (out_list == NULL) return MUC_TASK_ERR_INVALID_ARGUMENT;
+  *out_list = NULL;
+  MucTaskList* list = (MucTaskList*)calloc(1, sizeof(MucTaskList));
+  if (list == NULL) return MUC_TASK_ERR_OUT_OF_MEMORY;
+  *out_list = list;
+  return MUC_TASK_OK;
+}
+
+MucTaskStatus muc_task_list_spawn(MucTaskList* list, MucTaskEntry entry, void* argument,
+                                  void (*release)(void*), size_t stack_bytes) {
+  if (list == NULL || entry == NULL) return MUC_TASK_ERR_INVALID_ARGUMENT;
+  if (list->count == list->capacity) {
+    const size_t next = list->capacity == 0 ? 16 : list->capacity * 2;
+    MucTask** grown = (MucTask**)realloc(list->tasks, next * sizeof(MucTask*));
+    if (grown == NULL) return MUC_TASK_ERR_OUT_OF_MEMORY;
+    list->tasks = grown;
+    list->capacity = next;
+  }
+  MucTask* task = NULL;
+  const MucTaskStatus status =
+      spawn_task(entry, argument, release, stack_bytes, &task);
+  if (status != MUC_TASK_OK) return status;
+  list->tasks[list->count++] = task;
+  return MUC_TASK_OK;
+}
+
+MucTaskStatus muc_task_list_join(MucTaskList* list, MucTaskException* out_exception) {
+  if (list == NULL) return MUC_TASK_ERR_INVALID_ARGUMENT;
+  if (out_exception != NULL) {
+    out_exception->type_descriptor = NULL;
+    out_exception->payload = NULL;
+  }
+  MucTaskStatus result = MUC_TASK_OK;
+  for (size_t i = 0; i < list->count; ++i) {
+    if (result != MUC_TASK_OK) {
+      (void)muc_task_join(list->tasks[i], NULL);
+      continue;
+    }
+    MucTaskException exception = {NULL, NULL};
+    const MucTaskStatus status =
+        muc_task_join(list->tasks[i], out_exception != NULL ? &exception : NULL);
+    if (status != MUC_TASK_OK) {
+      result = status;
+      continue;
+    }
+    if (out_exception != NULL && out_exception->type_descriptor == NULL &&
+        exception.type_descriptor != NULL) {
+      *out_exception = exception;
+    }
+  }
+  free(list->tasks);
+  free(list);
+  return result;
 }
 
 static MucTaskStatus run_main_until_done(MucTask* target) {

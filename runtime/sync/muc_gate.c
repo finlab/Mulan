@@ -19,9 +19,11 @@
 #endif
 #include <windows.h>
 
+#ifndef MUC_TASK_RUNTIME
 static uint64_t platform_thread_id(void) {
   return (uint64_t)GetCurrentThreadId();
 }
+#endif
 
 static void* gate_load_slot(void** slot) {
   return InterlockedCompareExchangePointer((PVOID volatile*)slot, NULL, NULL);
@@ -35,9 +37,11 @@ static int gate_store_if_empty(void** slot, void* gate) {
 
 #include <pthread.h>
 
+#ifndef MUC_TASK_RUNTIME
 static uint64_t platform_thread_id(void) {
   return (uint64_t)(uintptr_t)pthread_self();
 }
+#endif
 
 static void* gate_load_slot(void** slot) {
   return __atomic_load_n(slot, __ATOMIC_ACQUIRE);

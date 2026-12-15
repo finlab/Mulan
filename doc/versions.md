@@ -5734,6 +5734,41 @@ Task runtime Phase 1 runtime core: M:N cooperative carriers, task-aware sync, ga
 - Note: compiler `para`/`para for` lowering still uses the sequential bootstrap in this
   build; the parallel lowering is the next Phase 1 step.
 
+#### build 825 — 2026-12-16
+
+Lower `para` / `para for` to the M:N task runtime and embed the task runtime.
+
+- HIR (`src/hir/builder/para.cpp`): lifts each `para` section into a hidden
+  `void($env)` function with a capturing-delegate environment, copies/freezes enclosing
+  captures (including nested capture tracking and shared-class `this` capture), stores
+  expression results through a parent slot pointer, and emits runtime task spawn/join
+  operations. `para for` statement form lifts the body once, spawns one task per element
+  through a growable task list (array/range/container/cursor paths share the loop hook),
+  captures the loop value/index plus outer locals, and joins all tasks after the loop.
+- Runtime ABI: added `muc_task_spawn_release`, `MucTaskList` create/spawn/join and the
+  task-boundary exception transfer path; `muc_task_runtime` accepts owned delegate
+  environments released by the task trampoline, and the task-aware sync primitives remain
+  used by compiler-generated capture/exception paths.
+- MIR/codegen: new task spawn/join/list statements; exception boundaries capture caught
+  Error/Exception payloads via a compiler-generated try/catch in both unwind and pending
+  EH modes, and transfer/rethrow the first exception at join. Codegen links the embedded
+  task runtime when needed; shared-class gate compiles its task-aware branch when both
+  runtimes are linked. Targets without the x86_64 Windows/System V backend keep the
+  sequential `para` lowering and do not link the task runtime.
+- Tests: new regression cases `para_parallel` (expression/captures/nested/exception),
+  `para_for_parallel` (array/range/index/dynamic/empty/shared counter/exception), and
+  `para_this_shared` (shared-class method `this` capture); task runtime unit suite adds
+  spawn-release/task-list coverage (unit 628/628). Full default/pending regression
+  1100/1100 each; CTest 335/335.
+- Performance / size evidence: programs without `para` are unaffected (sequential path
+  remains byte-compatible at the MIR/codegen layer and no task runtime is linked). The
+  standalone runtime benchmark `bench/task_runtime_bench.c` measured 100,000 parked tasks
+  with 4 carriers and 16 KiB shallow stacks at ~486 ms total on a Windows x64 host
+  (spawn 255 ms, release 63 ms, join 168 ms; single host sanity run, not a paired
+  before/after and no linked-size claim). Remaining Phase 1 items: standard sync/channel/
+  task library wrappers and `TaskGroup` API, cooperative cancellation, `para for` value
+  form, shared-class borrow-word atomicity/debug lock depth and L1 evidence.
+
 ## Performance / size evidence
 
 - build 820: Only compile-time layout checks change; runtime codegen is unaffected (ZST

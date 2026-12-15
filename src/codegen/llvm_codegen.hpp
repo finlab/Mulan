@@ -29,6 +29,7 @@ struct CodegenResult {
   // The module references muc_rt_gate_* (shared class gate paths) and must link the
   // embedded sync runtime.
   bool uses_gate_runtime = false;
+  bool uses_task_runtime = false;
 };
 
 // `object_path` may be empty to generate IR only. The TargetInfo data layout is checked

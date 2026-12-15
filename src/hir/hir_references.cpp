@@ -181,6 +181,13 @@ class Collector {
             scan_expr(data.value);
           } else if constexpr (std::is_same_v<T, hir::HirPara>) {
             for (HirStmtId section : data.sections) scan_stmt(section);
+          } else if constexpr (std::is_same_v<T, hir::HirTaskSpawn> ||
+                               std::is_same_v<T, hir::HirTaskJoin> ||
+                               std::is_same_v<T, hir::HirTaskBoundaryCapture> ||
+                               std::is_same_v<T, hir::HirTaskListCreate> ||
+                               std::is_same_v<T, hir::HirTaskListSpawn> ||
+                               std::is_same_v<T, hir::HirTaskListJoin>) {
+            // Locals only; the delegate initializer is scanned where it is built.
           } else if constexpr (std::is_same_v<T, hir::HirBorrowAcquire>) {
             scan_place(data.source);
           } else if constexpr (std::is_same_v<T, hir::HirTagCheck>) {

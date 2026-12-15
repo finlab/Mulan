@@ -416,6 +416,9 @@ HirExprId HirBuilder::build_para_expression(const ast::Expr& expr, TypeId expect
           error(expr.span, DiagId::SemaUnsupported,
                 "'para' is not available in single-threaded builds");
         }
+        if (parallel_para_enabled()) {
+          return build_parallel_para_expression(para, expected, expr.span);
+        }
         std::unordered_set<std::uint32_t> first_captures;
         active_captures_ = &first_captures;
         capture_boundary_ = current_->locals.size();

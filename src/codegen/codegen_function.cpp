@@ -64,6 +64,7 @@ const mir::UnwindEdge* statement_unwind_edge(const mir::Stmt& statement) {
                       std::is_same_v<T, mir::DynamicCallStmt> ||
                       std::is_same_v<T, mir::IndirectCallStmt> ||
                       std::is_same_v<T, mir::ThrowStmt> ||
+                      std::is_same_v<T, mir::ThrowTransferredStmt> ||
                       std::is_same_v<T, mir::RaiseExceptionStmt>) {
           return &data.unwind;
         } else {

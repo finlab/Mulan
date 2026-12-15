@@ -432,7 +432,7 @@ ast::Stmt* Parser::parse_para_statement() {
   advance();  // 'para'
   if (at(TokenKind::KwFor)) {
     // `para for` still lowers to the sequential for-in loop until the task runtime lands.
-    return parse_for_in_statement();
+    return parse_for_in_statement(/*is_para=*/true);
   }
   if (!expect(TokenKind::LBrace, "'{' after 'para'")) {
     skip_statement();

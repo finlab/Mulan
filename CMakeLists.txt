@@ -105,6 +105,7 @@ add_library(muc_core STATIC
   src/hir/directive_layout.cpp
   src/hir/builder/detail.cpp
   src/hir/builder/driver.cpp
+  src/hir/builder/para.cpp
   src/hir/builder/operator.cpp
   src/hir/builder/comptime.cpp
   src/hir/builder/decl_type.cpp
@@ -240,6 +241,12 @@ file(READ "${MUC_EH_DIR}/muc_eh_seh.c" MUC_EH_SEH_TEXT)
 set(MUC_SYNC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/runtime/sync")
 file(READ "${MUC_SYNC_DIR}/muc_gate.h" MUC_SYNC_HEADER_TEXT)
 file(READ "${MUC_SYNC_DIR}/muc_gate.c" MUC_SYNC_SOURCE_TEXT)
+set(MUC_TASK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/runtime/task")
+file(READ "${MUC_TASK_DIR}/muc_task.h" MUC_TASK_HEADER_TEXT)
+file(READ "${MUC_TASK_DIR}/muc_task_sync.h" MUC_TASK_SYNC_HEADER_TEXT)
+file(READ "${MUC_TASK_DIR}/muc_context.h" MUC_TASK_CONTEXT_HEADER_TEXT)
+file(READ "${MUC_TASK_DIR}/muc_task.c" MUC_TASK_SOURCE_TEXT)
+file(READ "${MUC_TASK_DIR}/muc_context_x86_64.S" MUC_TASK_CONTEXT_SOURCE_TEXT)
 file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/generated")
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/generated/runtime_sources.hpp"
 "// generated from runtime/eh and runtime/sync by CMake; do not edit
@@ -250,11 +257,19 @@ inline constexpr const char* kSource = R\"MUC_EH_SRC(${MUC_EH_SOURCE_TEXT})MUC_E
 inline constexpr const char* kSeh = R\"MUC_EH_SEH(${MUC_EH_SEH_TEXT})MUC_EH_SEH\";
 inline constexpr const char* kSyncHeader = R\"MUC_SYNC_HDR(${MUC_SYNC_HEADER_TEXT})MUC_SYNC_HDR\";
 inline constexpr const char* kSyncSource = R\"MUC_SYNC_SRC(${MUC_SYNC_SOURCE_TEXT})MUC_SYNC_SRC\";
+inline constexpr const char* kTaskHeader = R\"MUC_TASK_HDR(${MUC_TASK_HEADER_TEXT})MUC_TASK_HDR\";
+inline constexpr const char* kTaskSyncHeader = R\"MUC_TSYNC_HDR(${MUC_TASK_SYNC_HEADER_TEXT})MUC_TSYNC_HDR\";
+inline constexpr const char* kTaskContextHeader = R\"MUC_TASK_CTX_HDR(${MUC_TASK_CONTEXT_HEADER_TEXT})MUC_TASK_CTX_HDR\";
+inline constexpr const char* kTaskSource = R\"MUC_TASK_SRC(${MUC_TASK_SOURCE_TEXT})MUC_TASK_SRC\";
+inline constexpr const char* kTaskContextSource = R\"MUC_TASK_CTX_SRC(${MUC_TASK_CONTEXT_SOURCE_TEXT})MUC_TASK_CTX_SRC\";
 }
 ")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${MUC_EH_DIR}/muc_eh.h" "${MUC_EH_DIR}/muc_eh.c" "${MUC_EH_DIR}/muc_eh_seh.c"
-  "${MUC_SYNC_DIR}/muc_gate.h" "${MUC_SYNC_DIR}/muc_gate.c")
+  "${MUC_SYNC_DIR}/muc_gate.h" "${MUC_SYNC_DIR}/muc_gate.c"
+  "${MUC_TASK_DIR}/muc_task.h" "${MUC_TASK_DIR}/muc_task_sync.h"
+  "${MUC_TASK_DIR}/muc_context.h" "${MUC_TASK_DIR}/muc_task.c"
+  "${MUC_TASK_DIR}/muc_context_x86_64.S")
 
 add_executable(muc
   src/main.cpp

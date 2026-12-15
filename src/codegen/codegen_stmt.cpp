@@ -1119,6 +1119,137 @@ namespace codegen_detail {
               builder.SetInsertPoint(done);
             }
             emit_free(builder, object);
+          } else if constexpr (std::is_same_v<T, mir::TaskSpawnStmt>) {
+            uses_task_runtime_ = true;
+            llvm::Type* ptr = llvm::PointerType::getUnqual(context_);
+            llvm::Type* i32 = llvm::Type::getInt32Ty(context_);
+            llvm::Type* i64 = llvm::Type::getInt64Ty(context_);
+            llvm::FunctionCallee spawn = module_->getOrInsertFunction(
+                "muc_task_spawn_release",
+                llvm::FunctionType::get(i32, {ptr, ptr, ptr, i64, ptr}, false));
+            llvm::Value* delegate = operand(builder, data.delegate);
+            llvm::Value* code = builder.CreateExtractValue(delegate, {0});
+            llvm::Value* env = builder.CreateExtractValue(delegate, {1});
+            // The task owns one environment reference until its trampoline returns.
+            builder.CreateStore(
+                builder.CreateAdd(builder.CreateLoad(i64, env),
+                                  llvm::ConstantInt::get(i64, 1)),
+                env);
+            llvm::Value* status = builder.CreateCall(
+                spawn, {code, env, env_release_hook_,
+                        llvm::ConstantInt::get(i64, 0), slot(data.destination)});
+            branch_on_failure(
+                builder,
+                builder.CreateICmpNE(status, llvm::ConstantInt::get(i32, 0)),
+                data.oom_fail);
+          } else if constexpr (std::is_same_v<T, mir::TaskListCreateStmt>) {
+            uses_task_runtime_ = true;
+            llvm::Type* ptr = llvm::PointerType::getUnqual(context_);
+            llvm::Type* i32 = llvm::Type::getInt32Ty(context_);
+            llvm::FunctionCallee create = module_->getOrInsertFunction(
+                "muc_task_list_create",
+                llvm::FunctionType::get(i32, {ptr}, false));
+            llvm::Value* status = builder.CreateCall(create, {slot(data.destination)});
+            branch_on_failure(
+                builder,
+                builder.CreateICmpNE(status, llvm::ConstantInt::get(i32, 0)),
+                data.oom_fail);
+          } else if constexpr (std::is_same_v<T, mir::TaskListSpawnStmt>) {
+            uses_task_runtime_ = true;
+            llvm::Type* ptr = llvm::PointerType::getUnqual(context_);
+            llvm::Type* i32 = llvm::Type::getInt32Ty(context_);
+            llvm::Type* i64 = llvm::Type::getInt64Ty(context_);
+            llvm::FunctionCallee spawn = module_->getOrInsertFunction(
+                "muc_task_list_spawn",
+                llvm::FunctionType::get(i32, {ptr, ptr, ptr, ptr, i64}, false));
+            llvm::Value* list = operand(builder, data.list);
+            llvm::Value* delegate = operand(builder, data.delegate);
+            llvm::Value* code = builder.CreateExtractValue(delegate, {0});
+            llvm::Value* env = builder.CreateExtractValue(delegate, {1});
+            builder.CreateStore(
+                builder.CreateAdd(builder.CreateLoad(i64, env),
+                                  llvm::ConstantInt::get(i64, 1)),
+                env);
+            llvm::Value* status = builder.CreateCall(
+                spawn, {list, code, env, env_release_hook_,
+                        llvm::ConstantInt::get(i64, 0)});
+            branch_on_failure(
+                builder,
+                builder.CreateICmpNE(status, llvm::ConstantInt::get(i32, 0)),
+                data.oom_fail);
+          } else if constexpr (std::is_same_v<T, mir::TaskListJoinStmt>) {
+            uses_task_runtime_ = true;
+            llvm::Type* ptr = llvm::PointerType::getUnqual(context_);
+            llvm::Type* i32 = llvm::Type::getInt32Ty(context_);
+            llvm::FunctionCallee join = module_->getOrInsertFunction(
+                "muc_task_list_join",
+                llvm::FunctionType::get(i32, {ptr, ptr}, false));
+            llvm::Value* exception =
+                builder.CreateAlloca(llvm::ArrayType::get(ptr, 2), nullptr, "task.ex");
+            builder.CreateCall(join, {operand(builder, data.list), exception});
+            builder.CreateStore(
+                builder.CreateLoad(ptr, builder.CreateConstGEP1_32(ptr, exception, 0)),
+                slot(data.exception_type));
+            builder.CreateStore(
+                builder.CreateLoad(ptr, builder.CreateConstGEP1_32(ptr, exception, 1)),
+                slot(data.exception_payload));
+          } else if constexpr (std::is_same_v<T, mir::TaskJoinStmt>) {
+            uses_task_runtime_ = true;
+            llvm::Type* ptr = llvm::PointerType::getUnqual(context_);
+            llvm::Type* i32 = llvm::Type::getInt32Ty(context_);
+            llvm::FunctionCallee join = module_->getOrInsertFunction(
+                "muc_task_join", llvm::FunctionType::get(i32, {ptr, ptr}, false));
+            llvm::Value* exception =
+                builder.CreateAlloca(llvm::ArrayType::get(ptr, 2), nullptr, "task.ex");
+            builder.CreateCall(join, {operand(builder, data.handle), exception});
+            builder.CreateStore(
+                builder.CreateLoad(ptr, builder.CreateConstGEP1_32(ptr, exception, 0)),
+                slot(data.exception_type));
+            builder.CreateStore(
+                builder.CreateLoad(ptr, builder.CreateConstGEP1_32(ptr, exception, 1)),
+                slot(data.exception_payload));
+          } else if constexpr (std::is_same_v<T, mir::TaskExceptionPresentStmt>) {
+            llvm::Type* ptr = llvm::PointerType::getUnqual(context_);
+            llvm::Value* payload = operand(builder, data.payload);
+            builder.CreateStore(
+                builder.CreateICmpNE(payload, llvm::ConstantPointerNull::get(
+                                                 llvm::cast<llvm::PointerType>(ptr))),
+                slot(data.destination));
+          } else if constexpr (std::is_same_v<T, mir::TaskBoundaryCaptureStmt>) {
+            uses_task_runtime_ = true;
+            llvm::Type* ptr = llvm::PointerType::getUnqual(context_);
+            llvm::Value* binding = operand(builder, data.binding);
+            llvm::Value* payload = builder.CreateExtractValue(binding, {0});
+            llvm::Value* itable = builder.CreateExtractValue(binding, {1});
+            llvm::Value* tag = builder.CreateExtractValue(binding, {2});
+            llvm::Value* descriptor = nullptr;
+            if (unit_.unwind_exceptions) {
+              descriptor = builder.CreateCall(tag_descriptor_function(), {tag});
+            } else {
+              descriptor = builder.CreateIntToPtr(tag, ptr);
+            }
+            emit_retain_dynamic(builder, payload, itable);
+            llvm::FunctionCallee capture = module_->getOrInsertFunction(
+                "muc_task_set_exception", llvm::FunctionType::get(
+                    llvm::Type::getVoidTy(context_), {ptr, ptr}, false));
+            builder.CreateCall(capture, {descriptor, payload});
+          } else if constexpr (std::is_same_v<T, mir::TaskPendingRethrowStmt>) {
+            llvm::Type* i64 = llvm::Type::getInt64Ty(context_);
+            llvm::Type* i8 = llvm::Type::getInt8Ty(context_);
+            builder.CreateStore(operand(builder, data.payload), exc_value_);
+            builder.CreateStore(
+                builder.CreatePtrToInt(operand(builder, data.type_descriptor), i64),
+                exc_tag_);
+            builder.CreateStore(llvm::ConstantInt::get(i8, 1), exc_pending_);
+          } else if constexpr (std::is_same_v<T, mir::ThrowTransferredStmt>) {
+            if (invoke_unwind_ == nullptr) {
+              fail("transferred throw has no unwind destination");
+              return;
+            }
+            builder.CreateInvoke(eh_throw_, invoke_normal_, invoke_unwind_,
+                                 {operand(builder, data.type_descriptor),
+                                  operand(builder, data.payload)});
+            builder.SetInsertPoint(invoke_normal_);
           } else {
             const mir::MirFunction& callee = unit_.functions.at(data.callee.value());
             const bool c_abi = callee.is_extern || callee.is_export;

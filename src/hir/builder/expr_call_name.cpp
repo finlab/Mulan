@@ -488,6 +488,7 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
         }
       }
       if (!callee && current_this_.valid()) {
+        if (active_captures_ != nullptr) captured_this_ = true;
         // Unqualified `method(...)` inside a method calls the method on `this`.
         const MethodResolution this_method =
             resolve_method(current_method_owner_, callee_name);

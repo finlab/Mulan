@@ -27,7 +27,7 @@ namespace muc {
 
 using namespace parser_detail;
 
-ast::Stmt* Parser::parse_for_in_statement() {
+ast::Stmt* Parser::parse_for_in_statement(bool is_para) {
   const Span start = peek().span;
   advance();  // 'for'
 
@@ -99,6 +99,7 @@ ast::Stmt* Parser::parse_for_in_statement() {
   lowered->range_end = range_end;
   lowered->range_inclusive = range_inclusive;
   lowered->by_move = by_move;
+  lowered->is_para = is_para;
   return lowered;
 }
 

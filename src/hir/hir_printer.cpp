@@ -239,6 +239,32 @@ class Printer {
       for (HirStmtId section : para->sections) print_stmt(function, section, indent + 1);
       return;
     }
+    if (const auto* spawn = std::get_if<hir::HirTaskSpawn>(&statement.data)) {
+      line(indent, "task-spawn " + local_name(spawn->delegate) + " -> " +
+                       local_name(spawn->handle));
+      return;
+    }
+    if (const auto* join = std::get_if<hir::HirTaskJoin>(&statement.data)) {
+      line(indent, "task-join " + local_name(join->handle));
+      return;
+    }
+    if (const auto* capture = std::get_if<hir::HirTaskBoundaryCapture>(&statement.data)) {
+      line(indent, "task-boundary-capture " + local_name(capture->binding));
+      return;
+    }
+    if (const auto* create = std::get_if<hir::HirTaskListCreate>(&statement.data)) {
+      line(indent, "task-list-create " + local_name(create->list));
+      return;
+    }
+    if (const auto* spawn = std::get_if<hir::HirTaskListSpawn>(&statement.data)) {
+      line(indent, "task-list-spawn " + local_name(spawn->list) + " <- " +
+                       local_name(spawn->delegate));
+      return;
+    }
+    if (const auto* join = std::get_if<hir::HirTaskListJoin>(&statement.data)) {
+      line(indent, "task-list-join " + local_name(join->list));
+      return;
+    }
     if (const auto* group = std::get_if<hir::HirStmtGroup>(&statement.data)) {
       line(indent, "group");
       for (HirStmtId child : group->stmts) print_stmt(function, child, indent + 1);
