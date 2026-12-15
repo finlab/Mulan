@@ -93,9 +93,16 @@ static void gate_lock(MucGate* gate, uint64_t owner) {
     gate->depth = 1;
   }
   muc_task_mutex_unlock(&gate->mutex);
+#ifdef MUC_TASK_DEBUG
+  muc_task_lock_enter();
+#endif
 }
 
 static void gate_unlock(MucGate* gate, uint64_t owner) {
+#ifdef MUC_TASK_DEBUG
+  /* The user critical section ends before gate bookkeeping can park on its mutex. */
+  muc_task_lock_leave();
+#endif
   gate_ensure_task_runtime();
   muc_task_mutex_lock(&gate->mutex);
   if (gate->owner == owner && gate->depth != 0) {

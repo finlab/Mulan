@@ -708,6 +708,32 @@ MU_TEST(codegen, array_reference_counts_are_atomic_unless_single_thread) {
   CHECK(plain.result.ir.find("atomic") == std::string::npos);
 }
 
+MU_TEST(codegen, shared_class_borrow_word_is_atomic_unless_single_thread) {
+  const char* source =
+      "shared class C {\n"
+      "private:\n"
+      "    int x;\n"
+      "public:\n"
+      "    C(int v) { x = v; }\n"
+      "    int get() const { return x; }\n"
+      "}\n"
+      "int main() { C c = new C(3); const ref C r = c; return r.get() - 3; }\n";
+  Emitted emitted(source);
+  CHECK(!emitted.diag.has_errors());
+  CHECK(emitted.result.ok);
+  if (!emitted.result.ok) return;
+  CHECK(emitted.result.ir.find("borrow.acq") != std::string::npos);
+  CHECK(emitted.result.ir.find("borrow.rel") != std::string::npos);
+  CHECK(emitted.result.ir.find("atomicrmw add ptr") != std::string::npos);
+  CHECK(emitted.result.ir.find("atomicrmw sub ptr") != std::string::npos);
+
+  Emitted plain(source, muc::host_target(), {}, muc::OptLevel::O0, false, true);
+  CHECK(plain.result.ok);
+  if (!plain.result.ok) return;
+  CHECK(plain.result.ir.find("borrow.acq") != std::string::npos);
+  CHECK(plain.result.ir.find("atomic") == std::string::npos);
+}
+
 MU_TEST(codegen, empty_struct_lowers_zero_sized_values) {
   const std::string source =
       "struct Empty { }\n"

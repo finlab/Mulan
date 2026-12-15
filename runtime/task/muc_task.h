@@ -15,7 +15,7 @@
 extern "C" {
 #endif
 
-#define MUC_TASK_RUNTIME_VERSION 3u
+#define MUC_TASK_RUNTIME_VERSION 4u
 #define MUC_TASK_DEFAULT_STACK_BYTES (256u * 1024u)
 #define MUC_TASK_MIN_STACK_BYTES (16u * 1024u)
 #define MUC_TASK_MAX_STACK_BYTES (1024u * 1024u * 1024u)
@@ -86,8 +86,15 @@ MucTaskStatus muc_task_list_join(MucTaskList* list, MucTaskException* out_except
 MucTaskStatus muc_task_join(MucTask* task, MucTaskException* out_exception);
 
 // Cooperative yield. On the main/root context outside join this runs one ready slice if
-// available.
+// available. In debug task-runtime builds, yielding while the current task or root context
+// is inside a shared-class `lock{}` section terminates.
 void muc_task_yield(void);
+
+// Shared-class gate lock-section depth tracking. The gate runtime calls enter after
+// acquiring a gate and leave when releasing it; debug scheduling points check the depth.
+void muc_task_lock_enter(void);
+void muc_task_lock_leave(void);
+int muc_task_current_lock_depth(void);
 
 MucTask* muc_task_current(void);
 // Stable task identity: the main/root context has id 1; spawned tasks start at 2.

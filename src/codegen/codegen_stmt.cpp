@@ -241,11 +241,23 @@ namespace codegen_detail {
             builder.SetInsertPoint(acquired);
             emit_retain_at(builder, data.value.type, address);
             llvm::Type* i32 = llvm::Type::getInt32Ty(context_);
-            llvm::Value* word =
-                builder.CreateLoad(i32, borrow_word_address(builder, data.value.type, handle));
-            builder.CreateStore(
-                builder.CreateAdd(word, llvm::ConstantInt::get(i32, 1)),
-                borrow_word_address(builder, data.value.type, handle));
+            const TypeId borrow_base = types_.unqualified(data.value.type);
+            const bool atomic_borrow =
+                types_.is_class(borrow_base) && types_.is_shared_class(borrow_base) &&
+                atomic_counts_;
+            llvm::Value* borrow_word =
+                borrow_word_address(builder, data.value.type, handle);
+            if (atomic_borrow) {
+              builder.CreateAtomicRMW(llvm::AtomicRMWInst::Add, borrow_word,
+                                      llvm::ConstantInt::get(i32, 1),
+                                      llvm::MaybeAlign(4),
+                                      llvm::AtomicOrdering::AcquireRelease);
+            } else {
+              llvm::Value* word = builder.CreateLoad(i32, borrow_word);
+              builder.CreateStore(
+                  builder.CreateAdd(word, llvm::ConstantInt::get(i32, 1)),
+                  borrow_word);
+            }
             builder.CreateBr(done);
             builder.SetInsertPoint(done);
             builder.CreateStore(handle, slot(data.destination));
@@ -262,11 +274,23 @@ namespace codegen_detail {
                 done, release);
             builder.SetInsertPoint(release);
             llvm::Type* i32 = llvm::Type::getInt32Ty(context_);
-            llvm::Value* word =
-                builder.CreateLoad(i32, borrow_word_address(builder, data.value.type, handle));
-            builder.CreateStore(
-                builder.CreateSub(word, llvm::ConstantInt::get(i32, 1)),
-                borrow_word_address(builder, data.value.type, handle));
+            const TypeId borrow_base = types_.unqualified(data.value.type);
+            const bool atomic_borrow =
+                types_.is_class(borrow_base) && types_.is_shared_class(borrow_base) &&
+                atomic_counts_;
+            llvm::Value* borrow_word =
+                borrow_word_address(builder, data.value.type, handle);
+            if (atomic_borrow) {
+              builder.CreateAtomicRMW(llvm::AtomicRMWInst::Sub, borrow_word,
+                                      llvm::ConstantInt::get(i32, 1),
+                                      llvm::MaybeAlign(4),
+                                      llvm::AtomicOrdering::AcquireRelease);
+            } else {
+              llvm::Value* word = builder.CreateLoad(i32, borrow_word);
+              builder.CreateStore(
+                  builder.CreateSub(word, llvm::ConstantInt::get(i32, 1)),
+                  borrow_word);
+            }
             emit_release_at(builder, data.value.type, address);
             builder.CreateBr(done);
             builder.SetInsertPoint(done);
@@ -292,8 +316,21 @@ namespace codegen_detail {
                 done, test);
             builder.SetInsertPoint(test);
             llvm::Type* i32 = llvm::Type::getInt32Ty(context_);
-            llvm::Value* word =
-                builder.CreateLoad(i32, borrow_word_address(builder, data.value.type, handle));
+            const TypeId borrow_base = types_.unqualified(data.value.type);
+            const bool atomic_borrow =
+                types_.is_class(borrow_base) && types_.is_shared_class(borrow_base) &&
+                atomic_counts_;
+            llvm::Value* borrow_word =
+                borrow_word_address(builder, data.value.type, handle);
+            llvm::Value* word = nullptr;
+            if (atomic_borrow) {
+              llvm::LoadInst* load = builder.CreateLoad(i32, borrow_word);
+              load->setAtomic(llvm::AtomicOrdering::Acquire);
+              load->setAlignment(llvm::Align(4));
+              word = load;
+            } else {
+              word = builder.CreateLoad(i32, borrow_word);
+            }
             branch_on_failure(
                 builder, builder.CreateICmpNE(word, llvm::ConstantInt::get(i32, 0)),
                 data.fail);

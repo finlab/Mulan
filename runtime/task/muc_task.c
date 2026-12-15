@@ -80,6 +80,7 @@ struct MucTask {
   int exception_present;
   const void* exception_type;
   void* exception_payload;
+  int lock_depth;
 };
 
 typedef struct MucTaskQueue {
@@ -120,6 +121,7 @@ typedef struct MucRuntime {
   size_t default_stack_bytes;
   size_t live_tasks;
   size_t running_tasks;
+  int root_lock_depth;
 } MucRuntime;
 
 static MucRuntime g_runtime;
@@ -180,6 +182,45 @@ static _Noreturn void runtime_abort(const char* message) {
   fflush(stderr);
   abort();
 }
+
+static int current_lock_depth(void) {
+  MucTask* task = current_task_tls();
+  if (task != NULL) return task->lock_depth;
+  if (is_main_thread_tls() && g_runtime.initialized) return g_runtime.root_lock_depth;
+  return 0;
+}
+
+static void check_no_yield_locked(void) {
+#ifdef MUC_TASK_DEBUG
+  if (current_lock_depth() > 0) {
+    runtime_abort("yield inside shared class lock");
+  }
+#endif
+}
+
+void muc_task_lock_enter(void) {
+  if (!g_runtime.initialized) return;
+  MucTask* task = current_task_tls();
+  if (task != NULL) {
+    ++task->lock_depth;
+    return;
+  }
+  if (is_main_thread_tls()) ++g_runtime.root_lock_depth;
+}
+
+void muc_task_lock_leave(void) {
+  if (!g_runtime.initialized) return;
+  MucTask* task = current_task_tls();
+  if (task != NULL) {
+    if (task->lock_depth > 0) --task->lock_depth;
+    return;
+  }
+  if (is_main_thread_tls() && g_runtime.root_lock_depth > 0) {
+    --g_runtime.root_lock_depth;
+  }
+}
+
+int muc_task_current_lock_depth(void) { return current_lock_depth(); }
 
 static size_t platform_page_size(void) {
 #if defined(_WIN32)
@@ -682,6 +723,7 @@ MucTaskStatus muc_task_join(MucTask* task, MucTaskException* out_exception) {
   if (!g_runtime.initialized) return MUC_TASK_ERR_INVALID_ARGUMENT;
   if (task == NULL) return MUC_TASK_ERR_INVALID_ARGUMENT;
   if (task == current_task_tls()) return MUC_TASK_ERR_BUSY;
+  check_no_yield_locked();
   if (out_exception != NULL) {
     out_exception->type_descriptor = NULL;
     out_exception->payload = NULL;
@@ -730,6 +772,7 @@ MucTaskStatus muc_task_join(MucTask* task, MucTaskException* out_exception) {
 
 void muc_task_yield(void) {
   if (!g_runtime.initialized) return;
+  check_no_yield_locked();
   MucTask* current = current_task_tls();
   if (current != NULL) {
     mutex_lock(&g_runtime.lock);
@@ -825,6 +868,7 @@ static void park_current_locked(MucTask** waiters) {
   if (self == NULL || tls_carrier == NULL) {
     runtime_abort("blocking synchronization called outside a task");
   }
+  check_no_yield_locked();
   self->state = MUC_TASK_BLOCKED;
   self->wait_next = *waiters;
   *waiters = self;
@@ -903,6 +947,7 @@ void muc_task_condvar_wait(MucTaskCondvar* condvar, MucTaskMutex* mutex) {
     mutex_unlock(&g_runtime.lock);
     runtime_abort("condvar wait outside a task");
   }
+  check_no_yield_locked();
   mutex->locked = 0;
   mutex->owner = 0;
   wake_one_locked(&mutex->waiters);

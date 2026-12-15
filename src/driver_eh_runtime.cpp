@@ -204,7 +204,7 @@ bool ensure_eh_runtime(const TargetInfo& target, const std::string& cc,
 
 bool ensure_sync_runtime(const TargetInfo& target, const std::string& cc,
                          std::vector<std::filesystem::path>& objects, std::string& error,
-                         bool with_task_runtime) {
+                         bool with_task_runtime, bool debug_assertions) {
   if (uses_msvc_linker(cc)) {
     error = "the shared-class gate runtime requires a GCC-compatible C compiler";
     return false;
@@ -215,7 +215,8 @@ bool ensure_sync_runtime(const TargetInfo& target, const std::string& cc,
                               runtime_src::kTaskSyncHeader
                         : std::string();
   const std::string key = std::string(runtime_src::kSyncHeader) +
-                          runtime_src::kSyncSource + task_part + target.triple + cc;
+                          runtime_src::kSyncSource + task_part + target.triple + cc +
+                          (debug_assertions ? "|debug" : "|release");
   std::ostringstream name;
   name << std::hex << fnv1a(key);
   std::error_code ec;
@@ -256,8 +257,9 @@ bool ensure_sync_runtime(const TargetInfo& target, const std::string& cc,
     const std::filesystem::path temporary = object.string() + ".tmp";
     const std::string pthread = windows ? "" : " -pthread";
     const std::string task_flag = with_task_runtime ? " -DMUC_TASK_RUNTIME=1" : "";
-    const std::string command = shell_quote(cc) + " -c -O2" + task_flag + " -I " +
-                                shell_quote(directory.string()) + pthread + " " +
+    const std::string debug_flag = debug_assertions ? " -DMUC_TASK_DEBUG=1" : "";
+    const std::string command = shell_quote(cc) + " -c -O2" + task_flag + debug_flag +
+                                " -I " + shell_quote(directory.string()) + pthread + " " +
                                 shell_quote(source.string()) + " -o " +
                                 shell_quote(temporary.string());
     if (run_command(command) != 0) {
@@ -284,7 +286,8 @@ bool ensure_sync_runtime(const TargetInfo& target, const std::string& cc,
 
 
 bool ensure_task_runtime(const TargetInfo& target, const std::string& cc,
-                         std::vector<std::filesystem::path>& objects, std::string& error) {
+                         std::vector<std::filesystem::path>& objects, std::string& error,
+                         bool debug_assertions) {
   if (uses_msvc_linker(cc)) {
     error = "the task runtime requires a GCC-compatible C compiler";
     return false;
@@ -300,7 +303,8 @@ bool ensure_task_runtime(const TargetInfo& target, const std::string& cc,
                           runtime_src::kTaskSyncHeader +
                           runtime_src::kTaskContextHeader +
                           runtime_src::kTaskSource +
-                          runtime_src::kTaskContextSource + target.triple + cc;
+                          runtime_src::kTaskContextSource + target.triple + cc +
+                          (debug_assertions ? "|debug" : "|release");
   std::ostringstream name;
   name << std::hex << fnv1a(key);
   std::error_code ec;
@@ -341,7 +345,8 @@ bool ensure_task_runtime(const TargetInfo& target, const std::string& cc,
     if (ready) return true;
     const std::filesystem::path temporary = object.string() + ".tmp";
     const std::string pthread = windows ? "" : " -pthread";
-    const std::string command = shell_quote(cc) + " -c -O2 -I " +
+    const std::string debug_flag = debug_assertions ? " -DMUC_TASK_DEBUG=1" : "";
+    const std::string command = shell_quote(cc) + " -c -O2" + debug_flag + " -I " +
                                 shell_quote(directory.string()) + pthread + " " +
                                 shell_quote(input.string()) + " -o " +
                                 shell_quote(temporary.string());
