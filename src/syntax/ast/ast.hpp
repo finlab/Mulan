@@ -81,6 +81,7 @@ enum class NodeKind : std::uint8_t {
   ThrowStmt,
   ParaStmt,
   ParaExpr,
+  ParaForExpr,
   LambdaExpr,
   New,
 
@@ -591,6 +592,7 @@ struct ForInStmt final : Stmt {
   bool by_reference = false;  // `for ref x in ...`
   bool is_const_ref = false;  // `for const ref x in ...`
   bool is_para = false;       // `para for x in ...`
+  Expr* para_value = nullptr; // expression-form value (`para for ... { ... expr }`)
   Expr* range_end = nullptr;  // `a..b` / `a..=b`; null for sequence iteration
   bool range_inclusive = false;
 };
@@ -605,6 +607,12 @@ struct ParaExpr final : Expr {
   ParaExpr(Span span, std::vector<Expr*> sections)
       : Expr(NodeKind::ParaExpr, span), sections(std::move(sections)) {}
   std::vector<Expr*> sections;
+};
+
+struct ParaForExpr final : Expr {
+  ParaForExpr(Span span, ForInStmt* loop)
+      : Expr(NodeKind::ParaForExpr, span), loop(loop) {}
+  ForInStmt* loop = nullptr;
 };
 
 struct BreakStmt final : Stmt {

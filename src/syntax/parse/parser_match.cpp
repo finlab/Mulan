@@ -27,7 +27,7 @@ namespace muc {
 
 using namespace parser_detail;
 
-ast::Stmt* Parser::parse_for_in_statement(bool is_para) {
+ast::Stmt* Parser::parse_for_in_statement(bool is_para, ast::Expr** para_value) {
   const Span start = peek().span;
   advance();  // 'for'
 
@@ -87,12 +87,18 @@ ast::Stmt* Parser::parse_for_in_statement(bool is_para) {
     advance();
     step = parse_expression();
   }
-  if (!at(TokenKind::LBrace)) {
-    error_expected("'{' after the for-in header");
-    skip_statement();
-    return nullptr;
+  ast::Expr* trailing_value = nullptr;
+  ast::BlockStmt* body = nullptr;
+  if (is_para) {
+    body = parse_para_for_body(&trailing_value);
+  } else {
+    if (!at(TokenKind::LBrace)) {
+      error_expected("'{' after the for-in header");
+      skip_statement();
+      return nullptr;
+    }
+    body = parse_block();
   }
-  ast::BlockStmt* body = parse_block();
   if (body == nullptr) return nullptr;
   auto* lowered = program_.make<ast::ForInStmt>(
       finish(start), index_name, value_name, iterable, step, body, by_reference, is_const_ref);
@@ -100,7 +106,71 @@ ast::Stmt* Parser::parse_for_in_statement(bool is_para) {
   lowered->range_inclusive = range_inclusive;
   lowered->by_move = by_move;
   lowered->is_para = is_para;
+  lowered->para_value = trailing_value;
+  if (para_value != nullptr) *para_value = trailing_value;
   return lowered;
+}
+
+ast::BlockStmt* Parser::parse_para_for_body(ast::Expr** para_value) {
+  const Span start = peek().span;
+  if (!expect(TokenKind::LBrace, "'{' after the para for header")) return nullptr;
+  auto* block = program_.make<ast::BlockStmt>(start);
+  while (!at(TokenKind::RBrace) && !at_end()) {
+    const std::size_t before = pos_;
+    bool statement_start = at(TokenKind::LBrace) || at_decl_statement();
+    if (at(TokenKind::Identifier) && token_text(peek()) == "lock" &&
+        peek(1).kind == TokenKind::LBrace) {
+      statement_start = true;
+    }
+    switch (peek().kind) {
+      case TokenKind::KwReturn:
+      case TokenKind::KwIf:
+      case TokenKind::KwWhile:
+      case TokenKind::KwFor:
+      case TokenKind::KwUnsafe:
+      case TokenKind::KwMatch:
+      case TokenKind::KwBreak:
+      case TokenKind::KwContinue:
+      case TokenKind::KwTry:
+      case TokenKind::KwThrow:
+      case TokenKind::KwPara:
+      case TokenKind::KwStatic:
+      case TokenKind::Hash:
+        statement_start = true;
+        break;
+      default: break;
+    }
+    if (statement_start) {
+      ast::Stmt* statement = parse_statement();
+      if (statement != nullptr) block->stmts.push_back(statement);
+      if (pos_ == before) advance();
+      continue;
+    }
+    ast::Stmt* statement = parse_expr_statement(false);
+    if (statement == nullptr) {
+      if (pos_ == before) advance();
+      continue;
+    }
+    if (match(TokenKind::Semicolon)) {
+      block->stmts.push_back(statement);
+      continue;
+    }
+    if (at(TokenKind::RBrace) && statement->kind == ast::NodeKind::ExprStmt) {
+      if (para_value != nullptr) {
+        *para_value = static_cast<ast::ExprStmt*>(statement)->expr;
+      }
+      break;
+    }
+    error(peek(), DiagId::ParseExpectedToken,
+          "expected ';' after an expression in a 'para for' body");
+    break;
+  }
+  if (!expect(TokenKind::RBrace, "'}'")) {
+    block->span = finish(start);
+    return block;
+  }
+  block->span = finish(start);
+  return block;
 }
 
 ast::Stmt* Parser::parse_match_statement() {

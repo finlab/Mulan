@@ -49,6 +49,7 @@ HirExprId HirBuilder::build_nonbinary_expression(const ast::Expr& expr, TypeId e
     case ast::NodeKind::Field: return build_field_expression(expr, expected);
     case ast::NodeKind::Index: return build_index_expression(expr, expected);
     case ast::NodeKind::ParaExpr: return build_para_expression(expr, expected);
+    case ast::NodeKind::ParaForExpr: return build_para_expression(expr, expected);
     case ast::NodeKind::Paren: return build_unary_expression(expr, expected);
     case ast::NodeKind::Unary: return build_unary_expression(expr, expected);
     case ast::NodeKind::Conditional: return build_conditional_expression(expr, expected);

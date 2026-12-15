@@ -411,6 +411,14 @@ ast::Expr* Parser::parse_lambda_expression() {
 ast::Expr* Parser::parse_para_expression() {
   const Span start = peek().span;
   advance();  // 'para'
+  if (at(TokenKind::KwFor)) {
+    ast::Expr* value = nullptr;
+    ast::Stmt* loop = parse_for_in_statement(/*is_para=*/true, &value);
+    if (loop == nullptr) return nullptr;
+    auto* loop_stmt = static_cast<ast::ForInStmt*>(loop);
+    loop_stmt->para_value = value;
+    return program_.make<ast::ParaForExpr>(finish(start), loop_stmt);
+  }
   if (!expect(TokenKind::LBrace, "'{' after 'para'")) return nullptr;
   std::vector<ast::Expr*> sections;
   while (!at(TokenKind::RBrace) && !at_end()) {
@@ -431,8 +439,11 @@ ast::Stmt* Parser::parse_para_statement() {
   const Span start = peek().span;
   advance();  // 'para'
   if (at(TokenKind::KwFor)) {
-    // `para for` still lowers to the sequential for-in loop until the task runtime lands.
-    return parse_for_in_statement(/*is_para=*/true);
+    ast::Stmt* loop = parse_for_in_statement(/*is_para=*/true);
+    if (loop != nullptr && static_cast<ast::ForInStmt*>(loop)->para_value != nullptr) {
+      (void)match(TokenKind::Semicolon);
+    }
+    return loop;
   }
   if (!expect(TokenKind::LBrace, "'{' after 'para'")) {
     skip_statement();

@@ -63,6 +63,11 @@ HirStmtId HirBuilder::build_for_in_cursor(const ast::ForInStmt& for_in,
                                           const hir::HirPlace& iterable,
                                           TypeId owner) {
   const Span span = for_in.span;
+  if (para_for_ctx_.has_value() && para_for_ctx_->value_form) {
+    error(for_in.iterable->span, DiagId::SemaUnsupported,
+          "'para for' expression over a custom cursor is not supported yet");
+    return {};
+  }
   const auto receiver = [&](TypeId type, const hir::HirPlace& place) {
     return types_.is_class(type)
                ? unit_.add_expr(type, span, hir::HirPlaceRead{place})
@@ -453,9 +458,25 @@ HirStmtId HirBuilder::build_for_in_container(const ast::ForInStmt& for_in,
   const HirExprId zero = integer(0, isize);
   const HirStmtId index_init = unit_.add_stmt(
       span, hir::HirAssign{hir::HirPlace{hidden_index, {}}, zero});
+  std::vector<HirStmtId> para_setup;
+  HirExprId step_stride = stride;
+  if (para_for_ctx_.has_value() && para_for_ctx_->value_form) {
+    HirExprId alloc_length;
+    LocalId stride_local;
+    para_setup = para_for_length_setup(0, false, hidden_length, stride,
+                                        for_in.step != nullptr, span, alloc_length,
+                                        stride_local);
+    if (stride_local.valid()) {
+      step_stride = unit_.add_expr(
+          isize, span, hir::HirPlaceRead{hir::HirPlace{stride_local, {}}});
+    }
+    const HirStmtId alloc_stmt = para_for_alloc_statement(alloc_length, span);
+    if (alloc_stmt.valid()) para_setup.push_back(alloc_stmt);
+  }
   hir::HirStmtGroup init_block;
   init_block.stmts.push_back(length_init);
   init_block.stmts.push_back(index_init);
+  for (HirStmtId stmt : para_setup) init_block.stmts.push_back(stmt);
   const HirStmtId init = unit_.add_stmt(span, std::move(init_block));
   const HirExprId condition = unit_.add_expr(
       types_.bool_type(), span,
@@ -463,7 +484,7 @@ HirStmtId HirBuilder::build_for_in_container(const ast::ForInStmt& for_in,
                      read(hidden_length, isize)});
   const HirExprId next_index = unit_.add_expr(
       isize, span,
-      hir::HirBinary{BinaryOp::Add, read(hidden_index, isize), stride});
+      hir::HirBinary{BinaryOp::Add, read(hidden_index, isize), step_stride});
   const HirStmtId step = unit_.add_stmt(
       span, hir::HirAssign{hir::HirPlace{hidden_index, {}}, next_index});
   hir::HirBlock outer;
@@ -580,6 +601,21 @@ HirStmtId HirBuilder::build_for_in_range(const ast::ForInStmt& for_in) {
     counter_local = add_local(interner_.intern(hidden_name + "n"),
                                types_.isize_type(), false, false, span);
     scope_[for_in.index_name] = index_local;
+  }
+  const bool para_value = para_for_ctx_.has_value() && para_for_ctx_->value_form;
+  HirExprId range_begin_source = begin;
+  HirExprId range_end_source = end;
+  LocalId range_begin_local;
+  LocalId range_end_local;
+  if (para_value) {
+    range_begin_local = add_local(interner_.intern(hidden_name + "begin"), value_type,
+                                  false, false, span, false);
+    range_end_local = add_local(interner_.intern(hidden_name + "end"), value_type,
+                                false, false, span, false);
+    begin = unit_.add_expr(
+        value_type, span, hir::HirPlaceRead{hir::HirPlace{range_begin_local, {}}});
+    end = unit_.add_expr(
+        value_type, span, hir::HirPlaceRead{hir::HirPlace{range_end_local, {}}});
   }
   hir::HirBlock body_block;
   body_block.stmts.push_back(unit_.add_stmt(
@@ -707,7 +743,70 @@ HirStmtId HirBuilder::build_for_in_range(const ast::ForInStmt& for_in) {
   }
   const HirStmtId stop = unit_.add_stmt(span, hir::HirBreak{});
   step = unit_.add_stmt(span, hir::HirIf{would_overflow, stop, step});
+  std::vector<HirStmtId> para_outer_setup;
+  if (para_value) {
+    const TypeId isize = types_.isize_type();
+    const TypeId ulong = types_.ulong_type();
+    const TypeId bool_type = types_.bool_type();
+    const auto read_value = [&](LocalId local) {
+      return unit_.add_expr(
+          value_type, span, hir::HirPlaceRead{hir::HirPlace{local, {}}});
+    };
+    const auto ulong_literal = [&](std::uint64_t value) {
+      return unit_.add_expr(ulong, span, hir::HirIntLiteral{value});
+    };
+    const auto isize_literal = [&](std::uint64_t value) {
+      return unit_.add_expr(isize, span, hir::HirIntLiteral{value});
+    };
+    para_outer_setup.push_back(unit_.add_stmt(
+        span, hir::HirAssign{hir::HirPlace{range_begin_local, {}}, range_begin_source}));
+    para_outer_setup.push_back(unit_.add_stmt(
+        span, hir::HirAssign{hir::HirPlace{range_end_local, {}}, range_end_source}));
+    const LocalId count_local = add_local(
+        interner_.intern(hidden_name + "count"), isize, false, false, span, false);
+    para_outer_setup.push_back(unit_.add_stmt(
+        span, hir::HirAssign{hir::HirPlace{count_local, {}}, isize_literal(0)}));
+    const BinaryOp compare =
+        reverse ? (for_in.range_inclusive ? BinaryOp::GreaterEqual : BinaryOp::Greater)
+                : (for_in.range_inclusive ? BinaryOp::LessEqual : BinaryOp::Less);
+    const HirExprId nonempty = unit_.add_expr(
+        bool_type, span,
+        hir::HirBinary{compare, read_value(range_begin_local), read_value(range_end_local)});
+    const HirExprId unsigned_begin = unit_.add_expr(
+        ulong, span, hir::HirCast{read_value(range_begin_local)});
+    const HirExprId unsigned_end = unit_.add_expr(
+        ulong, span, hir::HirCast{read_value(range_end_local)});
+    const HirExprId distance = unit_.add_expr(
+        ulong, span,
+        hir::HirBinary{BinaryOp::Subtract, reverse ? unsigned_begin : unsigned_end,
+                       reverse ? unsigned_end : unsigned_begin});
+    const std::uint64_t magnitude =
+        step_value < 0 ? std::uint64_t{0} - static_cast<std::uint64_t>(step_value)
+                       : static_cast<std::uint64_t>(step_value);
+    HirExprId numerator = distance;
+    if (!for_in.range_inclusive) {
+      numerator = unit_.add_expr(
+          ulong, span, hir::HirBinary{BinaryOp::Subtract, distance, ulong_literal(1)});
+    }
+    HirExprId count_unsigned = unit_.add_expr(
+        ulong, span,
+        hir::HirBinary{BinaryOp::Divide, numerator, ulong_literal(magnitude)});
+    count_unsigned = unit_.add_expr(
+        ulong, span,
+        hir::HirBinary{BinaryOp::Add, count_unsigned, ulong_literal(1)});
+    const HirExprId count_isize = unit_.add_expr(
+        isize, span, hir::HirCast{count_unsigned});
+    const HirStmtId set_count = unit_.add_stmt(
+        span, hir::HirAssign{hir::HirPlace{count_local, {}}, count_isize});
+    para_outer_setup.push_back(
+        unit_.add_stmt(span, hir::HirIf{nonempty, set_count, HirStmtId{}}));
+    const HirExprId alloc_length = unit_.add_expr(
+        isize, span, hir::HirPlaceRead{hir::HirPlace{count_local, {}}});
+    const HirStmtId alloc_stmt = para_for_alloc_statement(alloc_length, span);
+    if (alloc_stmt.valid()) para_outer_setup.push_back(alloc_stmt);
+  }
   hir::HirBlock outer;
+  for (HirStmtId stmt : para_outer_setup) outer.stmts.push_back(stmt);
   outer.stmts.push_back(unit_.add_stmt(
       span, hir::HirFor{init, condition, step, body}));
   return unit_.add_stmt(span, std::move(outer));
@@ -973,7 +1072,36 @@ HirStmtId HirBuilder::build_for_in(const ast::ForInStmt& for_in) {
   const HirStmtId index_init = unit_.add_stmt(
       span, hir::HirAssign{hir::HirPlace{hidden_index, {}}, integer(0, isize)});
   HirStmtId init = index_init;
-  if (dynamic) {
+  std::vector<HirStmtId> para_outer_setup;
+  HirExprId step_stride = stride;
+  if (para_for_ctx_.has_value() && para_for_ctx_->value_form) {
+    HirExprId alloc_length;
+    LocalId stride_local;
+    const std::vector<HirStmtId> setup =
+        dynamic ? para_for_length_setup(0, false, hidden_length, stride,
+                                         for_in.step != nullptr, span, alloc_length,
+                                         stride_local)
+                : para_for_length_setup(array.length, true, LocalId{}, stride,
+                                         for_in.step != nullptr, span, alloc_length,
+                                         stride_local);
+    if (stride_local.valid()) {
+      step_stride = unit_.add_expr(
+          isize, span, hir::HirPlaceRead{hir::HirPlace{stride_local, {}}});
+    }
+    const HirStmtId alloc_stmt = para_for_alloc_statement(alloc_length, span);
+    if (dynamic) {
+      hir::HirStmtGroup init_block;
+      init_block.stmts.push_back(source_init);
+      init_block.stmts.push_back(length_init);
+      init_block.stmts.push_back(index_init);
+      for (HirStmtId stmt : setup) init_block.stmts.push_back(stmt);
+      if (alloc_stmt.valid()) init_block.stmts.push_back(alloc_stmt);
+      init = unit_.add_stmt(span, std::move(init_block));
+    } else {
+      para_outer_setup = setup;
+      if (alloc_stmt.valid()) para_outer_setup.push_back(alloc_stmt);
+    }
+  } else if (dynamic) {
     hir::HirStmtGroup init_block;
     init_block.stmts.push_back(source_init);
     init_block.stmts.push_back(length_init);
@@ -986,7 +1114,7 @@ HirStmtId HirBuilder::build_for_in(const ast::ForInStmt& for_in) {
                                     dynamic ? read(hidden_length, isize)
                                             : integer(array.length, isize)});
   const HirExprId sum = unit_.add_expr(
-      isize, span, hir::HirBinary{BinaryOp::Add, read(hidden_index, isize), stride});
+      isize, span, hir::HirBinary{BinaryOp::Add, read(hidden_index, isize), step_stride});
   const HirStmtId step = unit_.add_stmt(
       span, hir::HirAssign{hir::HirPlace{hidden_index, {}}, sum});
 
@@ -1008,6 +1136,7 @@ HirStmtId HirBuilder::build_for_in(const ast::ForInStmt& for_in) {
     outer.stmts.push_back(unit_.add_stmt(
         span, hir::HirLocalDecl{value_local, zero_expr(value_type, span)}));
   }
+  for (HirStmtId stmt : para_outer_setup) outer.stmts.push_back(stmt);
   outer.stmts.push_back(unit_.add_stmt(span, hir::HirFor{init, condition, step, body}));
   return unit_.add_stmt(span, std::move(outer));
 }

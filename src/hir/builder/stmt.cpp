@@ -766,6 +766,11 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
     }
     case ast::NodeKind::ForInStmt: {
       const auto& for_in = static_cast<const ast::ForInStmt&>(statement);
+      if (for_in.is_para && for_in.para_value != nullptr) {
+        const HirExprId value =
+            build_parallel_para_for_expression(for_in, TypeId{}, statement.span);
+        return unit_.add_stmt(statement.span, hir::HirExprStmt{value});
+      }
       if (!for_in.is_para || !parallel_para_enabled()) return build_for_in(for_in);
       if (single_threaded_) {
         error(statement.span, DiagId::SemaUnsupported,
@@ -778,7 +783,10 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
       const LocalId list = add_local(
           interner_.intern("$para_for_list" + std::to_string(match_counter_++)),
           types_.pointer_to(types_.byte_type()), false, false, statement.span, false);
-      para_for_ctx_ = ParaForContext{list, &for_in, std::nullopt};
+      ParaForContext context;
+      context.list = list;
+      context.loop = &for_in;
+      para_for_ctx_ = std::move(context);
       const HirStmtId loop = build_for_in(for_in);
       para_for_ctx_.reset();
       if (!loop.valid()) return {};

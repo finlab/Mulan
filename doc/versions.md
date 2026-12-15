@@ -5769,6 +5769,34 @@ Lower `para` / `para for` to the M:N task runtime and embed the task runtime.
   task library wrappers and `TaskGroup` API, cooperative cancellation, `para for` value
   form, shared-class borrow-word atomicity/debug lock depth and L1 evidence.
 
+#### build 826 — 2026-12-16
+
+Support the expression (value) form of `para for`.
+
+- Parser/AST: added `ParaForExpr` and trailing-expression storage on `ForInStmt`;
+  `parse_para_for_body` accepts a final expression without `;` in a `para for` body, in
+  both expression position and statement position. A value-form `para for` statement is
+  evaluated and its result discarded; an ordinary statement form remains unchanged.
+- HIR: expression-form `para for` lifts the body and its trailing value expression in one
+  lexical scope, creates a zeroed dynamic array result `T[]`, and writes each element
+  through a captured per-iteration result pointer guarded by a parent position counter.
+  Result length is preallocated from the static/dynamic array length, container `length()`,
+  or range bounds (including inclusive/exclusive and positive/negative step counts).
+  Parallel targets spawn one task per element through the existing task list; targets
+  without the x86_64 Windows/System V backend invoke the lifted delegate synchronously.
+  Added `E_PARA_SECTION_TYPE` and `E_PARA_FOR_RESULT` diagnostics and rejected `para for
+  ref` in expression position.
+- Tests: new `para_for_expr` runtime case (static/dynamic/container/range/step/index/
+  empty/class/shared-class/exception/statement-position value forms), plus negative cases
+  `para_for_expr_void` and `para_for_expr_ref`; pending-EH build passes; aarch64 MIR
+  fallback verified. Full default/pending regression 1103/1103 each; CTest 335/335;
+  unit 628/628.
+- Performance / size evidence: programs without the new form emit identical code; the new
+  lowering uses the existing task runtime and adds no runtime ABI. No paired L1 benchmark
+  or linked-size comparison was run, so no "faster/smaller" claim is made.
+- Known limitation: value-form `para for` over a custom `next()/current()` cursor is
+  diagnosed as unsupported yet (statement form remains supported).
+
 ## Performance / size evidence
 
 - build 820: Only compile-time layout checks change; runtime codegen is unaffected (ZST
