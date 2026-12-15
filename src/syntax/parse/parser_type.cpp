@@ -391,7 +391,7 @@ bool Parser::generic_decl_ahead(std::size_t less_pos) const {
 bool Parser::at_decl_statement() const {
   const TokenKind kind = peek().kind;
   if (kind == TokenKind::KwConst || kind == TokenKind::KwAuto ||
-      kind == TokenKind::KwDynamic) {
+      kind == TokenKind::KwDynamic || kind == TokenKind::KwRef) {
     return true;
   }
   if (is_primitive_kind(kind) || kind == TokenKind::KwSelf) return true;

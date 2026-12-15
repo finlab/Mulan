@@ -202,6 +202,7 @@ HirExprId HirBuilder::build_unary_expression(const ast::Expr& expr, TypeId expec
             error(expr.span, DiagId::SemaUnsafeRequired,
                   "moving through a dynamic index requires an 'unsafe' block");
           }
+          check_local_borrow_move(*place, expr.span);
           if (!dynamic_place) mark_place_moved(place_key(*place));
           const bool handle_move = types_.is_class(moved_type) ||
                                    types_.is_interface_value(moved_type) ||

@@ -173,16 +173,32 @@ std::optional<std::int64_t> Parser::eval_int_constant(const ast::Expr& expr) con
 
 ast::Stmt* Parser::parse_decl_statement(bool consume_semicolon) {
   const Span start = peek().span;
-  const std::size_t const_start = pos_;
-  bool is_const = match(TokenKind::KwConst);
-  if (is_const && !at(TokenKind::KwAuto)) {
-    // Let the type carry the qualifier so `const T*` / `const T[]` qualify the
-    // pointee/element and the variable itself stays mutable.
-    pos_ = const_start;
-    is_const = false;
+  const std::size_t decl_start = pos_;
+  bool is_const = false;
+  bool is_ref = false;
+  if (match(TokenKind::KwRef)) {
+    is_ref = true;
+  } else if (at(TokenKind::KwConst) && peek(1).kind == TokenKind::KwRef) {
+    advance();
+    advance();
+    is_ref = true;
+    is_const = true;
+  } else {
+    is_const = match(TokenKind::KwConst);
+    if (is_const && !at(TokenKind::KwAuto)) {
+      // Let the type carry the qualifier so `const T*` / `const T[]` qualify the
+      // pointee/element and the variable itself stays mutable.
+      pos_ = decl_start;
+      is_const = false;
+    }
   }
 
   if (match(TokenKind::KwAuto)) {
+    if (is_ref) {
+      error(peek(), DiagId::ParseExpectedToken, "'auto' cannot be used with a ref binding");
+      skip_statement();
+      return nullptr;
+    }
     if (!at(TokenKind::Identifier)) {
       error(peek(), DiagId::ParseExpectedToken, "expected a variable name after 'auto'");
       skip_statement();
@@ -213,7 +229,7 @@ ast::Stmt* Parser::parse_decl_statement(bool consume_semicolon) {
   ast::Expr* init = nullptr;
   if (match(TokenKind::Equal)) init = parse_expression();
   auto* declaration = program_.make<ast::DeclStmt>(
-      finish(start), type, is_const, false, name, init);
+      finish(start), type, is_const, false, name, init, is_ref);
   while (match(TokenKind::Comma)) {
     if (!at(TokenKind::Identifier)) {
       error(peek(), DiagId::ParseExpectedToken, "expected a variable name");

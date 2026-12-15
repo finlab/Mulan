@@ -79,6 +79,11 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
         }
         // A moved-from local cannot be captured (it is no longer a value).
         check_moved_place(hir::HirPlace{*local, {}}, lambda.span);
+        if (!capture.is_this && current_->locals[local->value()].is_ref) {
+          error(lambda.span, DiagId::SemaUnsupported,
+                "a ref binding cannot be captured by a lambda");
+          continue;
+        }
         local_id = *local;
       }
       const TypeId type = current_->locals[local_id.value()].type;
@@ -198,6 +203,12 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
   pending_stmts_.clear();
   origins_.clear();
   moved_places_.clear();
+  auto saved_active_borrows = std::move(active_local_borrows_);
+  auto saved_ref_roots = std::move(local_ref_roots_);
+  const int saved_resolve_depth = resolve_place_depth_;
+  active_local_borrows_.clear();
+  local_ref_roots_.clear();
+  resolve_place_depth_ = 0;
   local_control_depth_.clear();
   control_depth_ = 0;
   move_barrier_depth_ = 0;
@@ -333,6 +344,9 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
   scope_ = std::move(saved_scope);
   origins_ = std::move(saved_origins);
   moved_places_ = std::move(saved_moved);
+  active_local_borrows_ = std::move(saved_active_borrows);
+  local_ref_roots_ = std::move(saved_ref_roots);
+  resolve_place_depth_ = saved_resolve_depth;
   local_control_depth_ = std::move(saved_depths);
   initialized_locals_ = std::move(saved_initialized);
   flow_terminated_ = saved_flow;
