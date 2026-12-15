@@ -125,6 +125,43 @@ DirectiveSpliceResult splice_impl(const TokenStream& tokens, const SourceManager
                                 : builtin->align;
       // The default resolver is the splice-only fallback (unit tests); production binds the
       // hir resolver, which also handles user aggregates.
+      if (!type.predicate.empty()) {
+        if (!builtin.has_value()) return std::nullopt;
+        bool has_dynamic_array = false;
+        for (const DirectiveTypeOp& op : type.ops) {
+          if (op.kind == DirectiveTypeOpKind::DynamicArray) has_dynamic_array = true;
+        }
+        const bool reference = type.is_dynamic || has_dynamic_array;
+        const bool pod = builtin->bits != 0 && !reference && !type.is_weak;
+        bool result = false;
+        const std::string& p = type.predicate;
+        if (p == "is_class") {
+          result = false;
+        } else if (p == "is_value") {
+          result = !reference;
+        } else if (p == "is_reference") {
+          result = reference;
+        } else if (p == "is_const") {
+          result = false;
+        } else if (p == "is_pod" || p == "packed_safe") {
+          result = pod;
+        } else if (p == "union_member_safe") {
+          result = builtin->bits != 0 && !reference && !type.is_weak;
+        } else if (p == "copyable" || p == "movable" || p == "has_default" ||
+                   p == "nothrow_moveable" || p == "nothrow_default" ||
+                   p == "nothrow_assignable") {
+          result = builtin->bits != 0;
+        } else if (p == "sendable" || p == "shareable" || p == "const_shareable") {
+          result = pod;
+        } else {
+          return std::nullopt;
+        }
+        DirectiveTypeLayout predicate_layout;
+        predicate_layout.bits = bits;
+        predicate_layout.align = align;
+        predicate_layout.predicate = result;
+        return predicate_layout;
+      }
       for (const DirectiveTypeOp& op : type.ops) {
         if (op.kind != DirectiveTypeOpKind::FixedArray) {
           bits = target.pointer_bits;

@@ -580,32 +580,68 @@ class Evaluator {
     return ref;
   }
 
+  [[nodiscard]] static bool is_predicate_name(std::string_view name) {
+    return name == "copyable" || name == "movable" || name == "nothrow_moveable" ||
+           name == "nothrow_default" || name == "nothrow_assignable" ||
+           name == "has_default" || name == "is_pod" || name == "packed_safe" ||
+           name == "union_member_safe" || name == "is_value" || name == "is_reference" ||
+           name == "is_class" || name == "is_const" || name == "sendable" ||
+           name == "shareable" || name == "const_shareable";
+  }
+
+  DirectiveValue parse_predicate(const Token& name_token) {
+    const std::string name(sources_.text(name_token.span));
+    if (!match(TokenKind::LParen)) {
+      fail(name_token.span, "expected '(' after predicate name");
+      return DirectiveValue{};
+    }
+    DirectiveTypeRef ref = parse_type_ref();
+    if (!ok_) return DirectiveValue{};
+    if (pending_greater_ != 0) {
+      fail(name_token.span, "unexpected '>>' in directive predicate type");
+      return DirectiveValue{};
+    }
+    if (!match(TokenKind::RParen)) {
+      fail(name_token.span, "expected ')' after predicate type");
+      return DirectiveValue{};
+    }
+    ref.predicate = name;
+    const auto result = resolve_type_layout(ref, name_token.span);
+    if (!result.has_value() || !result->predicate.has_value()) return DirectiveValue{};
+    DirectiveValue value;
+    value.kind = DirectiveValue::Kind::Bool;
+    value.boolean = *result->predicate;
+    return value;
+  }
+
   std::optional<DirectiveTypeLayout> resolve_type_layout(const DirectiveTypeRef& ref,
                                                           Span span) {
-    const bool has_ops = !ref.ops.empty();
-    const bool outer_is_pointer =
-        has_ops && (ref.ops.back().kind == DirectiveTypeOpKind::Pointer ||
-                    ref.ops.back().kind == DirectiveTypeOpKind::DynamicArray);
-    if ((ref.is_dynamic || ref.is_weak) && has_ops &&
-        ref.ops.back().kind == DirectiveTypeOpKind::FixedArray) {
-      fail(span, "a qualifier cannot be applied to a fixed array");
-      return std::nullopt;
-    }
-    if (ref.is_dynamic || ref.is_weak || outer_is_pointer) {
-      // Every pointer, weak reference, and array handle uses the target pointer
-      // representation; the pointee's layout does not affect its own width.
-      return DirectiveTypeLayout{static_cast<std::uint64_t>(target_.pointer_bits),
-                                 static_cast<std::uint32_t>(target_.pointer_align)};
-    }
-    if (!ref.is_dynamic && !ref.is_weak && !has_ops &&
-        (ref.name == "void" || ref.name == "null")) {
-      fail(span, "'" + ref.name + "' has no size");
-      return std::nullopt;
-    }
-    if (const auto builtin = builtin_layout(ref.name, target_.pointer_bits,
-                                            target_.pointer_align, true);
-        builtin.has_value() && !has_ops) {
-      return DirectiveTypeLayout{builtin->bits, builtin->align};
+    if (ref.predicate.empty()) {
+      const bool has_ops = !ref.ops.empty();
+      const bool outer_is_pointer =
+          has_ops && (ref.ops.back().kind == DirectiveTypeOpKind::Pointer ||
+                      ref.ops.back().kind == DirectiveTypeOpKind::DynamicArray);
+      if ((ref.is_dynamic || ref.is_weak) && has_ops &&
+          ref.ops.back().kind == DirectiveTypeOpKind::FixedArray) {
+        fail(span, "a qualifier cannot be applied to a fixed array");
+        return std::nullopt;
+      }
+      if (ref.is_dynamic || ref.is_weak || outer_is_pointer) {
+        // Every pointer, weak reference, and array handle uses the target pointer
+        // representation; the pointee's layout does not affect its own width.
+        return DirectiveTypeLayout{static_cast<std::uint64_t>(target_.pointer_bits),
+                                   static_cast<std::uint32_t>(target_.pointer_align)};
+      }
+      if (!ref.is_dynamic && !ref.is_weak && !has_ops &&
+          (ref.name == "void" || ref.name == "null")) {
+        fail(span, "'" + ref.name + "' has no size");
+        return std::nullopt;
+      }
+      if (const auto builtin = builtin_layout(ref.name, target_.pointer_bits,
+                                              target_.pointer_align, true);
+          builtin.has_value() && !has_ops) {
+        return DirectiveTypeLayout{builtin->bits, builtin->align};
+      }
     }
     if (!type_resolver_) {
       fail(span, "type '" + ref.name + "' is not available at directive evaluation");
@@ -741,6 +777,9 @@ class Evaluator {
       const std::string_view first_name = sources_.text(token.span);
       if ((first_name == "sizeof" || first_name == "alignof") && at(TokenKind::LParen)) {
         return parse_sizeof(token, first_name == "alignof");
+      }
+      if (is_predicate_name(first_name) && at(TokenKind::LParen)) {
+        return parse_predicate(token);
       }
       std::string qualified(first_name);
       std::size_t dot_count = 0;
