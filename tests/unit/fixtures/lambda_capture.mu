@@ -4,6 +4,6 @@ int apply(delegate (int) => int f, int x) {
 
 int main() {
     int base = 10;
-    auto add = [base](int x) => x + base;
+    auto add = lambda [base](int x) => x + base;
     return apply(add, 5) - 15;
 }

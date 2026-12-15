@@ -164,6 +164,23 @@ ast::StructDecl* Parser::parse_struct_decl(ast::Visibility visibility,
       }
     }
     ast::LayoutSpec member_layout;
+    bool member_is_implicit = false;
+    if (match(TokenKind::KwImplicit)) {
+      member_is_implicit = true;
+      if (member_is_static) {
+        error(peek(), DiagId::SemaUnsupported,
+              "a constructor cannot be static");
+        skip_statement();
+        continue;
+      }
+      if (!at(TokenKind::Identifier) || peek(1).kind != TokenKind::LParen ||
+          token_text(peek()) != interner_.view(name)) {
+        error(peek(), DiagId::SemaTypeMismatch,
+              "'implicit' applies only to a single-parameter constructor");
+        skip_statement();
+        continue;
+      }
+    }
     if (at(TokenKind::KwPacked) ||
         (at(TokenKind::Identifier) && token_text(peek()) == "align" &&
          peek(1).kind == TokenKind::LParen)) {
@@ -307,12 +324,24 @@ ast::StructDecl* Parser::parse_struct_decl(ast::Visibility visibility,
           finish(ctor_start), ast::Visibility::None, false, false, nullptr, name,
           std::move(params), body);
       ctor->is_constructor = true;
-      if (ctor->params.size() == 1) {
-        if (ctor->params[0].mode == ast::ParamMode::ConstRef ||
-            ctor->params[0].mode == ast::ParamMode::Ref) {
-          ctor->is_copy_constructor = true;
-        } else if (ctor->params[0].mode == ast::ParamMode::Move) {
-          ctor->is_move_constructor = true;
+      ctor->is_implicit = member_is_implicit;
+      if (ctor->params.size() == 1 && ctor->params[0].type != nullptr) {
+        const ast::TypeExpr* parameter_type = ctor->params[0].type;
+        bool names_owner = false;
+        if (parameter_type->kind == ast::NodeKind::NamedType) {
+          names_owner =
+              static_cast<const ast::NamedType*>(parameter_type)->name == name;
+        } else if (parameter_type->kind == ast::NodeKind::GenericType) {
+          names_owner =
+              static_cast<const ast::GenericType*>(parameter_type)->name == name;
+        }
+        if (names_owner) {
+          if (ctor->params[0].mode == ast::ParamMode::ConstRef ||
+              ctor->params[0].mode == ast::ParamMode::Ref) {
+            ctor->is_copy_constructor = true;
+          } else if (ctor->params[0].mode == ast::ParamMode::Move) {
+            ctor->is_move_constructor = true;
+          }
         }
       }
       ctor->is_noexcept = ctor_noexcept;

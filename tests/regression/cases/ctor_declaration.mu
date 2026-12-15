@@ -16,7 +16,7 @@ struct S {
 int main() {
     // SAFETY: the test driver only writes to stdout through C stdio.
     unsafe {
-        S a;
+        S a = S();
         printf(c"a.x=%d ctors=%d\n", a.x, ctors);
         S b = S();
         printf(c"b.x=%d ctors=%d\n", b.x, ctors);

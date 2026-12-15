@@ -7,7 +7,7 @@ void print_int(int v) {
     unsafe {
         if v == 0 { putchar(48); return; }
         if v < 0 { putchar(45); v = -v; }
-        int[20] digits = {};
+        int[20] digits = [];
         int i = 0;
         while v > 0 { digits[i] = v % 10; v /= 10; i += 1; }
         while i > 0 { i -= 1; putchar(48 + digits[i]); }
@@ -33,7 +33,7 @@ int main() {
     // SAFETY: the test driver only writes to stdout through C stdio.
     unsafe {
         // Aggregate init; omitted elements are zero-filled.
-        int[5] a = {1, 2, 3};
+        int[5] a = [1, 2, 3];
         print_int(a[0]); putchar(32);
         print_int(a[2]); putchar(32);
         print_int(a[3]); putchar(32);
@@ -60,7 +60,7 @@ int main() {
         print_int(a[1]); putchar(10);
 
         // Fill element by element, then read.
-        int[5] c = {};
+        int[5] c = [];
         for i in 0..5 {
             c[i] = (i * i) as int;
         }

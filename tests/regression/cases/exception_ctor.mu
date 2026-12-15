@@ -4,7 +4,7 @@ use cstd.stdio;
 
 unsafe int live;
 
-class Boom : Exception {
+const class Boom : Exception {
     Boom() { }
 }
 

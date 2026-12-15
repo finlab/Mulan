@@ -22,7 +22,7 @@ int main() {
         int cv = c as int;
         if cv == 5 { puts(c"enum ok"); }
 
-        int[4] arr = {1, 2, 3, 4};
+        int[4] arr = [1, 2, 3, 4];
         if sum_ptr(&arr[0], 4) == 10 { puts(c"array view ok"); }
 
         if sizeof(int) == 4 and alignof(int) == 4 { puts(c"sizeof ok"); }

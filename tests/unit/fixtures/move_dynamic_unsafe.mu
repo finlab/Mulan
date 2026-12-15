@@ -3,7 +3,7 @@ struct Box {
 }
 
 int main() {
-    Box[3] arr = {{1}, {2}, {3}};
+    Box[3] arr = [{1}, {2}, {3}];
     int i = 0;
     int j = 1;
     // SAFETY: the author guarantees i and j address different elements

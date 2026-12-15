@@ -51,14 +51,14 @@ nomove struct NM<T> {
 int main() {
     // SAFETY: the test driver only writes to stdout through C stdio.
     unsafe {
-        A<int> a = {};
+        A<int> a = A<int>();
         a.v = 1;
-        PK<int> p = {};
+        PK<int> p = PK<int>();
         p.b = 2;
         p.v = 3;
-        NC<int> c = {};
+        NC<int> c = NC<int>();
         c.v = 4;
-        NM<int> m = {};
+        NM<int> m = NM<int>();
         m.v = 5;
 
         if sizeof(A<int>) != 16 or alignof(A<int>) != 16 { puts(c"align"); return 1; }

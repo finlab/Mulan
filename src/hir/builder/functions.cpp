@@ -272,6 +272,10 @@ void HirBuilder::declare_functions() {
     lowered.name = function->name;
     lowered.return_type =
         function->return_type ? lower_type(*function->return_type) : types_.error_type();
+    if (types_.is_elements(lowered.return_type)) {
+      error(function->span, DiagId::SemaTypeMismatch,
+            "'Elements<T>' is a borrowed view and cannot be returned");
+    }
     if ((function->is_extern || function->is_export) &&
         types_.kind(lowered.return_type) == TypeKind::Array) {
       // C functions cannot return arrays by value (S17); Mulan-internal functions can.
@@ -503,6 +507,33 @@ void HirBuilder::declare_functions() {
           continue;
         }
       }
+      if (method->is_implicit) {
+        const TypeId owner_base = types_.unqualified(owner_type);
+        bool invalid = false;
+        if (!method->is_constructor) {
+          error(method->span, DiagId::SemaUnsupported,
+                "'implicit' applies only to constructors");
+          invalid = true;
+        } else if (copy_ctor || move_ctor) {
+          error(method->span, DiagId::SemaUnsupported,
+                "copy/move constructors cannot be declared 'implicit'");
+          invalid = true;
+        } else if (!types_.is_struct(owner_base) || types_.is_elements(owner_base)) {
+          error(method->span, DiagId::SemaUnsupported,
+                "'implicit' constructors are only supported on structs");
+          invalid = true;
+        } else if (method->params.size() != 1) {
+          error(method->span, DiagId::SemaArgumentCount,
+                "an 'implicit' constructor must take exactly one parameter");
+          invalid = true;
+        } else if (method->params[0].mode != ast::ParamMode::Value &&
+                   method->params[0].mode != ast::ParamMode::ConstRef) {
+          error(method->span, DiagId::SemaTypeMismatch,
+                "an 'implicit' constructor parameter must be by value or 'const ref'");
+          invalid = true;
+        }
+        if (invalid) continue;
+      }
       if (is_static && is_operator) {
         lower_static_operator(method, owner_type, entry.unit, {});
         continue;
@@ -657,6 +688,10 @@ void HirBuilder::declare_functions() {
         lowered.is_const_method = method->is_const_method;
         lowered.is_move_method = method->is_move_method;
         lowered.is_static_method = is_static;
+      }
+      if (types_.is_elements(lowered.return_type)) {
+        error(method->span, DiagId::SemaTypeMismatch,
+              "'Elements<T>' is a borrowed view and cannot be returned");
       }
       // Extension blocks are lowered through this same path; keep the flag so the `lock`
       // position check (S08.3.R06) can reject `extend T { ... }` methods.
@@ -862,8 +897,24 @@ void HirBuilder::declare_functions() {
 
       bool duplicate_constructor = false;
       if (method->is_constructor && !(copy_ctor || move_ctor)) {
+        const auto source_referent = [&](const hir::HirLocal& local) {
+          return local.is_ref && types_.is_pointer(local.type)
+                     ? types_.info(local.type).element
+                     : local.type;
+        };
         for (FuncId existing : ctor_lists_[owner_type.value()]) {
           const hir::HirFunction& other = unit_.function(existing);
+          if (method->is_implicit && other.is_implicit &&
+              lowered.params.size() == 2 && other.params.size() == 2) {
+            const TypeId mine =
+                source_referent(lowered.locals[lowered.params[1].value()]);
+            const TypeId theirs =
+                source_referent(other.locals[other.params[1].value()]);
+            if (types_.unqualified(mine) == types_.unqualified(theirs)) {
+              duplicate_constructor = true;
+              break;
+            }
+          }
           if (other.params.size() != lowered.params.size()) continue;
           bool same = true;
           for (std::size_t p = 0; p < lowered.params.size(); ++p) {
@@ -887,6 +938,7 @@ void HirBuilder::declare_functions() {
       lowered.is_destructor = method->is_destructor;
       lowered.method_owner = owner_type;
       lowered.is_constructor = method->is_constructor;
+      lowered.is_implicit = method->is_implicit;
       if (method->is_constructor) lowered.constructor_owner = owner_type;
       if (lowered.is_const_method && lowered.returns_ref &&
           !lowered.returns_const_ref) {

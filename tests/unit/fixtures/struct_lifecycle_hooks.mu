@@ -6,6 +6,13 @@ struct Tracked {
 
     ~Tracked() {}
 
+    Tracked(int* c, int* a, int* m, int* ma) {
+        copies = c;
+        assigns = a;
+        moves = m;
+        move_assigns = ma;
+    }
+
     Tracked(const ref Tracked other) {
         copies = other.copies;
         assigns = other.assigns;
@@ -56,7 +63,7 @@ int main() {
     int assigns = 0;
     int moves = 0;
     int move_assigns = 0;
-    Tracked source = {&copies, &assigns, &moves, &move_assigns};
+    Tracked source = Tracked(&copies, &assigns, &moves, &move_assigns);
     Tracked copy = source;
     copy = source;
     Tracked moved = move copy;

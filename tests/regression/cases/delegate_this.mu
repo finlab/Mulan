@@ -8,20 +8,20 @@ type Bump = delegate () => void;
 class Counter {
     int n;
     Counter(int start) { n = start; }
-    Get getter() { return [this] () => n; }
-    Bump bumper() { return [this] () => { n = n + 1; }; }
+    Get getter() { return lambda [this] () => n; }
+    Bump bumper() { return lambda [this] () => { n = n + 1; }; }
 }
 
 struct Pair {
     int a;
     int b;
-    Get sum() { return [this] () => a + b; }
+    Get sum() { return lambda [this] () => a + b; }
 }
 
 struct Accum {
     int total;
-    Bump add(int by) { return [ref this, by] () => { total = total + by; }; }
-    Get read() { return [ref this] () => total; }
+    Bump add(int by) { return lambda [ref this, by] () => { total = total + by; }; }
+    Get read() { return lambda [ref this] () => total; }
 }
 
 int main() {

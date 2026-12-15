@@ -8,7 +8,7 @@ struct Box<T> {
 }
 
 Box<T> make<T>() {
-    Box<T> b = {};
+    Box<T> b = Box<T>();
     return b;
 }
 
@@ -18,7 +18,7 @@ Box<T> wrap<T>() {
 }
 
 T[] make_arr<T>() {
-    return {};
+    return [];
 }
 
 T* make_ptr<T>(T* p) { return p; }

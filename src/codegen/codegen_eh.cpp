@@ -103,6 +103,7 @@ std::vector<TypeId> Generator::throwable_classes() const {
     // releases payloads through the non-atomic class hook, so a shared class must never
     // become a runtime throwable.
     if (types_.is_shared_class(concrete)) continue;
+    if (!types_.is_const_decl(concrete)) continue;
     if (!conforms_to(concrete, types_.error_interface_type()) &&
         !conforms_to(concrete, types_.exception_interface_type())) {
       continue;

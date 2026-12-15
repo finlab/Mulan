@@ -1,6 +1,6 @@
 unit exception_noexcept_escape;
 
-class Err : Exception {
+const class Err : Exception {
     Err() { }
 }
 

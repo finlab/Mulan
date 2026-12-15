@@ -100,7 +100,8 @@ public unsafe void free_object<T: is_value(T)>(T* pointer) {
 
 // Placement construction/destruction. These are compiler builtins: `construct_at`
 // constructs one value into raw storage (default form or moving the given value), and
-// `destroy_at` runs the destructor without releasing storage.
+// `destroy_at` runs the destructor without releasing storage. The default form zeroes the
+// storage before running the constructor so managed fields never release garbage.
 public builtin T* construct_at<T>(T* pointer);
 public builtin T* construct_at<T>(T* pointer, move T value);
 public builtin void destroy_at<T>(T* pointer);

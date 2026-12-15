@@ -1,6 +1,6 @@
 unit exception_break_in_catch;
 
-class Err : Exception {
+const class Err : Exception {
     Err() { }
 }
 

@@ -17,6 +17,6 @@ class IntBox : Getter {
 int main() {
     IntBox a = new IntBox(3);
     IntBox b = new IntBox(4);
-    Getter[2] gs = {a, b};
+    Getter[2] gs = [a, b];
     return gs[0].get() + gs[1].get() - 7;
 }

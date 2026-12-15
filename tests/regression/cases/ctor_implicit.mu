@@ -36,7 +36,7 @@ int main() {
     // SAFETY: the test uses stdout and its own counter.
     unsafe {
         // A declaration with no initializer uses the implicit default constructor.
-        Twice t;
+        Twice t = Twice();
         if t.a.x != 5 { puts(c"twice a"); return 1; }
         if t.b.x != 5 { puts(c"twice b"); return 2; }
 

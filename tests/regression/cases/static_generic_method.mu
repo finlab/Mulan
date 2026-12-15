@@ -18,6 +18,6 @@ int main() {
     long y = Box.make<long>(4);
     int z = Box.zero<int>();
     Pair<int> p = Pair<int>.of(5);
-    Pair<long> q = Pair<int>.map(6, (int v) => v as long);
+    Pair<long> q = Pair<int>.map(6, lambda (int v) => v as long);
     return (x - 3) + ((y as int) - 4) + z + (p.first - 5) + ((q.first as int) - 6);
 }

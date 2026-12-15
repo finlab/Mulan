@@ -37,14 +37,14 @@ HirExprId HirBuilder::coerce(HirExprId value, TypeId expected, Span span) {
   if (!value.valid() || !expected.valid()) return value;
   const TypeId actual = unit_.expr(value).type;
   HirExprId converted = value;
-  if (convert_to(converted, expected)) return converted;
+  if (convert_to(converted, expected, implicit_conversion_allowed())) return converted;
   error(span, DiagId::SemaTypeMismatch,
         "cannot convert '" + type_name(actual) + "' to '" + type_name(expected) + "'");
   return value;
 }
 
 HirExprId HirBuilder::build_expr(const ast::Expr& expr, TypeId expected,
-                                 bool want_ref_pointer) {
+                                 bool want_ref_pointer, bool allow_implicit) {
   ExprDepthGuard depth_guard(*this);
   if (expr_depth_ > max_nesting_) {
     if (!expr_depth_reported_) {
@@ -55,12 +55,17 @@ HirExprId HirBuilder::build_expr(const ast::Expr& expr, TypeId expected,
     }
     return make_error(expr.span);
   }
+  implicit_conversion_stack_.push_back(allow_implicit);
+  HirExprId result{};
   // Binary operators recurse down flat chains. Keep their frames independent of
   // the much larger general expression builder, including in unoptimized builds.
   if (expr.kind == ast::NodeKind::Binary) {
-    return build_binary_expression(static_cast<const ast::BinaryExpr&>(expr), expected);
+    result = build_binary_expression(static_cast<const ast::BinaryExpr&>(expr), expected);
+  } else {
+    result = build_nonbinary_expression(expr, expected, want_ref_pointer);
   }
-  return build_nonbinary_expression(expr, expected, want_ref_pointer);
+  implicit_conversion_stack_.pop_back();
+  return result;
 }
 
 HirExprId HirBuilder::build_binary_expression(const ast::BinaryExpr& binary, TypeId expected) {
@@ -304,13 +309,13 @@ HirExprId HirBuilder::build_binary_expression(const ast::BinaryExpr& binary, Typ
                   type_name(rhs_type) + "'");
         return finish(add(types_.error_type(), hir::HirBinary{binary.op, lhs, rhs}));
       }
-      convert_to(lhs, join);
-      convert_to(rhs, join);
+      convert_to(lhs, join, false);
+      convert_to(rhs, join, false);
       lhs_type = join;
       rhs_type = join;
-    } else if (convert_to(rhs, lhs_type)) {
+    } else if (convert_to(rhs, lhs_type, false)) {
       rhs_type = unit_.expr(rhs).type;
-    } else if (convert_to(lhs, rhs_type)) {
+    } else if (convert_to(lhs, rhs_type, false)) {
       lhs_type = unit_.expr(lhs).type;
     } else {
       error(binary.span, DiagId::SemaTypeMismatch,
@@ -329,7 +334,8 @@ HirExprId HirBuilder::build_binary_expression(const ast::BinaryExpr& binary, Typ
         types_.is_function_pointer(operand_type) ||
         types_.is_bool(operand_type) || types_.is_enum(operand_type) ||
         (identity_compare && (types_.is_class(operand_type) ||
-                             types_.is_interface_value(operand_type))) ||
+                             types_.is_interface_value(operand_type) ||
+                             types_.is_dynamic_array(operand_type))) ||
         types_.is_error(operand_type)) {
       type = types_.bool_type();
     } else {

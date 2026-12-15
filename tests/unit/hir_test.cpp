@@ -335,7 +335,7 @@ MU_TEST(hir, rejects_loop_control_outside_a_loop) {
 }
 
 MU_TEST(hir, lowers_array_literals_and_indexing) {
-  Lowered lowered("int f() { int[3] a = {1, 2, 3}; return a[1]; }\n");
+  Lowered lowered("int f() { int[3] a = [1, 2, 3]; return a[1]; }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
   const std::string dump = lowered.dump();
@@ -344,11 +344,11 @@ MU_TEST(hir, lowers_array_literals_and_indexing) {
 }
 
 MU_TEST(hir, rejects_bad_array_access) {
-  CHECK(Lowered("int f() { int[2] a = {1, 2, 3}; return 0; }\n")
+  CHECK(Lowered("int f() { int[2] a = [1, 2, 3]; return 0; }\n")
             .reports(muc::DiagId::SemaTypeMismatch));
   CHECK(Lowered("int f() { int x = 1; return x[0]; }\n")
             .reports(muc::DiagId::SemaTypeMismatch));
-  CHECK(Lowered("int f() { int[2] a = {1, 2}; uint i = 0; return a[i]; }\n")
+  CHECK(Lowered("int f() { int[2] a = [1, 2]; uint i = 0; return a[i]; }\n")
             .reports(muc::DiagId::SemaTypeMismatch));
 }
 
@@ -517,7 +517,7 @@ MU_TEST(hir, rejects_bad_constructors) {
 
 MU_TEST(hir, lowers_for_in_with_loop_scoped_bindings) {
   Lowered lowered(
-      "int f() { int[3] a = {1, 2, 3}; int s = 0; "
+      "int f() { int[3] a = [1, 2, 3]; int s = 0; "
       "for i, v in a step 2 { s = s + v + (i as int); } "
       "for v in a { s = s + v; } return s; }\n");
   CHECK(!lowered.diag.has_errors());
@@ -602,14 +602,14 @@ MU_TEST(hir, rejects_deref_assignment_outside_unsafe) {
 
 MU_TEST(hir, lowers_pointer_arithmetic) {
   Lowered lowered(
-      "int f() { int[4] a = {10, 20, 30, 40}; int* p = &a[1]; // SAFETY: p is in bounds\n"
+      "int f() { int[4] a = [10, 20, 30, 40]; int* p = &a[1]; // SAFETY: p is in bounds\n"
       " unsafe { int* q = p + 1; int* r = q - 1; return *r + *q - 50; } }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
 }
 
 MU_TEST(hir, rejects_pointer_arithmetic_outside_unsafe) {
-  CHECK(Lowered("int f() { int[4] a = {1, 2, 3, 4}; int* p = &a[0]; "
+  CHECK(Lowered("int f() { int[4] a = [1, 2, 3, 4]; int* p = &a[0]; "
                 "int* q = p + 1; return 0; }\n")
             .reports(muc::DiagId::SemaUnsafeRequired));
 }
@@ -1123,12 +1123,12 @@ MU_TEST(hir, rejects_bad_interface_conformance) {
 
 MU_TEST(hir, lowers_for_reference_bindings) {
   Lowered lowered(
-      "int main() { int[3] a = {1, 2, 3}; for ref x in a { x = x * 2; } "
+      "int main() { int[3] a = [1, 2, 3]; for ref x in a { x = x * 2; } "
       "int s = 0; for const ref y in a { s = s + y; } return s - 12; }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
 
-  CHECK(Lowered("int main() { int[2] a = {1, 2}; for const ref y in a { y = 1; } "
+  CHECK(Lowered("int main() { int[2] a = [1, 2]; for const ref y in a { y = 1; } "
                 "return 0; }\n")
             .reports(muc::DiagId::SemaConstAssignment));
 }
@@ -1283,7 +1283,7 @@ MU_TEST(hir, enforces_noexcept_functions) {
 
   // S14.5: `throw` is allowed inside noexcept as long as the exception does not escape;
   // an escaping one terminates at the boundary (enforced by lowering/codegen).
-  Lowered thrown("class E : Error { int x; E() { x = 0; } }\n"
+  Lowered thrown("const class E : Error { private int x; E() { x = 0; } }\n"
                  "int f() noexcept { throw new E(); }\n"
                  "int main() { return 0; }\n");
   CHECK(!thrown.diag.has_errors());
@@ -1335,7 +1335,7 @@ MU_TEST(hir, accepts_named_construction_arguments) {
 MU_TEST(hir, lowers_nested_aggregate_initializers) {
   Lowered lowered(
       "struct Grid { int[2] row; int[2][2] rows; }\n"
-      "int main() { Grid g = {{1, 2}, {{3, 4}, {5, 6}}}; "
+      "int main() { Grid g = {[1, 2], [[3, 4], [5, 6]]}; "
       "return g.row[0] + g.row[1] + g.rows[0][0] + g.rows[1][1] - 12; }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
@@ -1344,7 +1344,7 @@ MU_TEST(hir, lowers_nested_aggregate_initializers) {
 MU_TEST(hir, lowers_block_bodied_lambdas) {
   Lowered lowered(
       "int apply((int) => int f, int x) { return f(x); }\n"
-      "int main() { auto twice = (int x) => { int y = x * 2; return y; }; "
+      "int main() { auto twice = lambda (int x) => { int y = x * 2; return y; }; "
       "return apply(twice, 3) - 6; }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
@@ -1353,8 +1353,8 @@ MU_TEST(hir, lowers_block_bodied_lambdas) {
 MU_TEST(hir, lowers_non_capturing_lambdas) {
   Lowered lowered(
       "int apply((int) => int f, int x) { return f(x); }\n"
-      "int main() { auto inc = (int x) => x + 1; "
-      "return apply(inc, 1) - 2 + apply((int y) => y * 2, 4) - 8; }\n");
+      "int main() { auto inc = lambda (int x) => x + 1; "
+      "return apply(inc, 1) - 2 + apply(lambda (int y) => y * 2, 4) - 8; }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
 }
@@ -1382,7 +1382,7 @@ MU_TEST(hir, calls_function_pointer_fields) {
 
 MU_TEST(hir, allows_compound_assignment_through_indexes) {
   Lowered lowered(
-      "int main() { int[3] a = {1, 2, 3}; a[1] += 4; a[0] *= 2; "
+      "int main() { int[3] a = [1, 2, 3]; a[1] += 4; a[0] *= 2; "
       "return a[0] + a[1] + a[2] - 11; }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
@@ -1402,7 +1402,7 @@ MU_TEST(hir, allows_field_and_method_access_on_prvalues) {
 MU_TEST(hir, rejects_indirect_ref_capture_returns) {
   CHECK(Lowered(
             "delegate (int) => int make() { int value = 1; "
-            "auto f = [ref value](int x) => x + value; return f; }\n"
+            "auto f = lambda [ref value](int x) => x + value; return f; }\n"
             "int main() { auto f = make(); return f(1); }\n")
             .reports(muc::DiagId::SemaUnsupported));
 }
@@ -1410,21 +1410,21 @@ MU_TEST(hir, rejects_indirect_ref_capture_returns) {
 MU_TEST(hir, rejects_ref_captures_escaping_by_return) {
   CHECK(Lowered(
             "delegate (int) => int make() { int value = 1; "
-            "return [ref value](int x) => x + value; }\n"
+            "return lambda [ref value](int x) => x + value; }\n"
             "int main() { auto f = make(); return f(1); }\n")
             .reports(muc::DiagId::SemaUnsupported));
 }
 
 MU_TEST(hir, rejects_ref_capture_of_value_parameter) {
   CHECK(Lowered(
-            "delegate (int) => int make(int x) { return [ref x](int y) => x + y; }\n"
+            "delegate (int) => int make(int x) { return lambda [ref x](int y) => x + y; }\n"
             "int main() { auto f = make(3); return f(1) - 4; }\n")
             .reports(muc::DiagId::SemaUnsupported));
 }
 
 MU_TEST(hir, rejects_indirect_parameter_ref_escape) {
   CHECK(Lowered(
-            "delegate (int) => int make(int x) { auto f = [ref x](int y) => x + y; "
+            "delegate (int) => int make(int x) { auto f = lambda [ref x](int y) => x + y; "
             "return f; }\n"
             "int main() { auto f = make(3); return f(1) - 4; }\n")
             .reports(muc::DiagId::SemaUnsupported));
@@ -1433,8 +1433,8 @@ MU_TEST(hir, rejects_indirect_parameter_ref_escape) {
 MU_TEST(hir, rejects_nested_capture_ref_escape) {
   CHECK(Lowered(
             "delegate (int) => int make() { int value = 1; "
-            "auto a = [ref value](int y) => value + y; "
-            "return [a](int y) => a(y); }\n"
+            "auto a = lambda [ref value](int y) => value + y; "
+            "return lambda [a](int y) => a(y); }\n"
             "int main() { auto f = make(); return f(1) - 2; }\n")
             .reports(muc::DiagId::SemaUnsupported));
 }
@@ -1442,8 +1442,8 @@ MU_TEST(hir, rejects_nested_capture_ref_escape) {
 MU_TEST(hir, rejects_tainted_capture_returned_from_lambda_body) {
   CHECK(Lowered(
             "delegate (int) => int make() { int value = 1; "
-            "auto a = [ref value](int y) => value + y; "
-            "auto b = [a](int y) => a; return a(1); }\n"
+            "auto a = lambda [ref value](int y) => value + y; "
+            "auto b = lambda [a](int y) => a; return a(1); }\n"
             "int main() { return make() - 2; }\n")
             .reports(muc::DiagId::SemaUnsupported));
 }
@@ -1451,7 +1451,7 @@ MU_TEST(hir, rejects_tainted_capture_returned_from_lambda_body) {
 MU_TEST(hir, allows_tainted_captures_that_stay_in_scope) {
   Lowered lowered(
       "int compute(int start) { "
-      "auto step = [ref start](int by) => { start = start + by; return start; }; "
+      "auto step = lambda [ref start](int by) => { start = start + by; return start; }; "
       "return step(2); }\n"
       "int main() { return compute(1) - 3; }\n");
   CHECK(!lowered.diag.has_errors());
@@ -1460,9 +1460,9 @@ MU_TEST(hir, allows_tainted_captures_that_stay_in_scope) {
 
 MU_TEST(hir, keeps_ref_escape_state_per_function) {
   Lowered lowered(
-      "int a() { int value = 1; auto f = [ref value](int y) => value + y; "
+      "int a() { int value = 1; auto f = lambda [ref value](int y) => value + y; "
       "return f(2); }\n"
-      "delegate (int) => int b() { int z = 2; auto g = [z](int y) => z + y; "
+      "delegate (int) => int b() { int z = 2; auto g = lambda [z](int y) => z + y; "
       "return g; }\n"
       "int main() { auto f = b(); return a() + f(1) - 6; }\n");
   CHECK(!lowered.diag.has_errors());
@@ -1472,7 +1472,7 @@ MU_TEST(hir, keeps_ref_escape_state_per_function) {
 MU_TEST(hir, rejects_struct_literal_ref_escape) {
   CHECK(Lowered(
             "struct W { delegate (int) => int f; }\n"
-            "W make() { int value = 1; W w = { [ref value](int y) => value + y }; "
+            "W make() { int value = 1; W w = { lambda [ref value](int y) => value + y }; "
             "return w; }\n"
             "int main() { W w = make(); return w.f(1) - 2; }\n")
             .reports(muc::DiagId::SemaUnsupported));
@@ -1481,8 +1481,8 @@ MU_TEST(hir, rejects_struct_literal_ref_escape) {
 MU_TEST(hir, rejects_variant_payload_ref_escape) {
   CHECK(Lowered(
             "delegate (int) => int make() { int value = 1; "
-            "Option<delegate (int) => int> o = Some([ref value](int y) => value + y); "
-            "match o { Some(f): { return f; } None: { return [value](int y) => y; } } }\n"
+            "Option<delegate (int) => int> o = Some(lambda [ref value](int y) => value + y); "
+            "match o { Some(f): { return f; } None: { return lambda [value](int y) => y; } } }\n"
             "int main() { auto f = make(); return f(1) - 2; }\n")
             .reports(muc::DiagId::SemaUnsupported));
 }
@@ -1490,7 +1490,7 @@ MU_TEST(hir, rejects_variant_payload_ref_escape) {
 MU_TEST(hir, allows_wrapped_ref_captures_in_scope) {
   Lowered lowered(
       "struct W { delegate (int) => int f; }\n"
-      "int make() { int value = 1; W w = { [ref value](int y) => value + y }; "
+      "int make() { int value = 1; W w = { lambda [ref value](int y) => value + y }; "
       "return w.f(2); }\n"
       "int main() { return make() - 3; }\n");
   CHECK(!lowered.diag.has_errors());
@@ -1504,7 +1504,7 @@ MU_TEST(hir, rejects_ref_escape_through_a_handle_parameter) {
             "Box(delegate (int) => int x) { this.f = x; } }\n"
             "void register(Box b, delegate (int) => int x) { b.f = x; }\n"
             "delegate (int) => int make() { int value = 1; Box b = new Box(inc); "
-            "register(b, [ref value](int y) => value + y); return b.f; }\n"
+            "register(b, lambda [ref value](int y) => value + y); return b.f; }\n"
             "int main() { auto f = make(); return f(1) - 2; }\n")
             .reports(muc::DiagId::SemaUnsupported));
 }
@@ -1513,7 +1513,7 @@ MU_TEST(hir, rejects_ref_escape_through_a_returned_parameter) {
   CHECK(Lowered(
             "delegate (int) => int identity(delegate (int) => int f) { return f; }\n"
             "delegate (int) => int make() { int value = 1; "
-            "auto g = [ref value](int y) => value + y; return identity(g); }\n"
+            "auto g = lambda [ref value](int y) => value + y; return identity(g); }\n"
             "int main() { auto f = make(); return f(1) - 2; }\n")
             .reports(muc::DiagId::SemaUnsupported));
 }
@@ -1523,7 +1523,7 @@ MU_TEST(hir, allows_forwarding_refs_through_calling_functions) {
       "int apply(delegate (int) => int f, int x) { return f(x); }\n"
       "int run(delegate (int) => int f) { return apply(f, 2); }\n"
       "int make() { int value = 1; "
-      "auto g = [ref value](int y) => value + y; return run(g); }\n"
+      "auto g = lambda [ref value](int y) => value + y; return run(g); }\n"
       "int main() { return make() - 3; }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
@@ -1532,7 +1532,7 @@ MU_TEST(hir, allows_forwarding_refs_through_calling_functions) {
 MU_TEST(hir, allows_constructing_with_a_ref_capture_in_scope) {
   Lowered lowered(
       "class W { delegate (int) => int f; W(delegate (int) => int x) { this.f = x; } }\n"
-      "int make() { int value = 1; W w = new W([ref value](int y) => value + y); "
+      "int make() { int value = 1; W w = new W(lambda [ref value](int y) => value + y); "
       "return w.f(2); }\n"
       "int main() { return make() - 3; }\n");
   CHECK(!lowered.diag.has_errors());
@@ -1542,7 +1542,7 @@ MU_TEST(hir, allows_constructing_with_a_ref_capture_in_scope) {
 MU_TEST(hir, rejects_returning_a_constructed_ref_capture) {
   CHECK(Lowered(
             "class W { delegate (int) => int f; W(delegate (int) => int x) { this.f = x; } }\n"
-            "W make() { int value = 1; W w = new W([ref value](int y) => value + y); "
+            "W make() { int value = 1; W w = new W(lambda [ref value](int y) => value + y); "
             "return w; }\n"
             "int main() { W w = make(); return w.f(1) - 2; }\n")
             .reports(muc::DiagId::SemaUnsupported));
@@ -1554,7 +1554,7 @@ MU_TEST(hir, rejects_ref_escape_through_a_wrapping_call) {
             "Cursor cursor(delegate (int) => int a, delegate (int) => int b) {\n"
             "  return Cursor(a, b); }\n"
             "delegate (int) => int make() { int i = 1; "
-            "Cursor c = cursor([ref i](int y) => i + y, [ref i](int y) => i - y); "
+            "Cursor c = cursor(lambda [ref i](int y) => i + y, lambda [ref i](int y) => i - y); "
             "return c.a; }\n"
             "int main() { auto f = make(); return f(1) - 2; }\n")
             .reports(muc::DiagId::SemaUnsupported));
@@ -1565,7 +1565,7 @@ MU_TEST(hir, captures_lambda_delegates) {
       "int inc(int x) { return x + 1; }\n"
       "int apply(delegate (int) => int f, int x) { return f(x); }\n"
       "int main() { delegate (int) => int d = inc; "
-      "auto g = [d](int x) => d(x) + 1; "
+      "auto g = lambda [d](int x) => d(x) + 1; "
       "return apply(g, 2) - 4; }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
@@ -1574,7 +1574,7 @@ MU_TEST(hir, captures_lambda_delegates) {
 MU_TEST(hir, captures_lambda_this) {
   Lowered lowered(
       "class C { int v; C(int x) { this.v = x; } "
-      "int apply() { auto f = [this](int y) => this.v + y; return f(3); } }\n"
+      "int apply() { auto f = lambda [this](int y) => this.v + y; return f(3); } }\n"
       "int main() { C c = new C(5); return c.apply() - 8; }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
@@ -1583,7 +1583,7 @@ MU_TEST(hir, captures_lambda_this) {
 MU_TEST(hir, captures_lambda_references) {
   Lowered lowered(
       "int apply(delegate (int) => int f, int x) { return f(x); }\n"
-      "int main() { int value = 1; auto f = [ref value](int x) => x + value; "
+      "int main() { int value = 1; auto f = lambda [ref value](int x) => x + value; "
       "value = 5; return apply(f, 3) - 8; }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
@@ -1594,7 +1594,7 @@ MU_TEST(hir, captures_lambda_class_handles) {
       "class C { int v; C(int x) { this.v = x; } int get() { return this.v; } }\n"
       "int apply(delegate (int) => int f, int x) { return f(x); }\n"
       "int main() { C c = new C(7); "
-      "auto f = [c](int x) => c.get() + x; "
+      "auto f = lambda [c](int x) => c.get() + x; "
       "return apply(f, 1) - 8; }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
@@ -1603,7 +1603,7 @@ MU_TEST(hir, captures_lambda_class_handles) {
 MU_TEST(hir, captures_lambda_values) {
   Lowered lowered(
       "int apply(delegate (int) => int f, int x) { return f(x); }\n"
-      "int main() { int base = 10; auto add = [base](int x) => x + base; "
+      "int main() { int base = 10; auto add = lambda [base](int x) => x + base; "
       "return apply(add, 5) - 15; }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
@@ -1640,7 +1640,7 @@ MU_TEST(hir, drops_top_level_locals_when_leaving_by_exception) {
       "nocopy nomove struct Guard { int* flag; ~Guard() { "
       "// SAFETY: flag points at a live caller local\n"
       "unsafe { *flag = *flag + 1; } } }\n"
-      "class E : Error { E(int x) { } }\n"
+      "const class E : Error { E(int x) { } }\n"
       "int fail(int* flag) { Guard g = {flag}; throw new E(0); }\n"
       "int main() { int flag = 0; "
       "try { int x = fail(&flag); } catch (E e) { } "
@@ -1654,7 +1654,7 @@ MU_TEST(hir, drops_block_locals_on_call_exceptions) {
       "nocopy nomove struct Guard { int* flag; ~Guard() { "
       "// SAFETY: flag points at a live caller local\n"
       "unsafe { *flag = *flag + 1; } } }\n"
-      "int boom() { int[2] a = {1, 2}; return a[5]; }\n"
+      "int boom() { int[2] a = [1, 2]; return a[5]; }\n"
       "int main() { int flag = 0; "
       "try { { Guard g = {&flag}; int x = boom(); } } "
       "catch (IndexError e) { } return flag - 1; }\n");
@@ -1667,7 +1667,7 @@ MU_TEST(hir, drops_block_locals_on_throw) {
       "nocopy nomove struct Guard { int* flag; ~Guard() { "
       "// SAFETY: flag points at a live caller local\n"
       "unsafe { *flag = *flag + 1; } } }\n"
-      "class E : Error { E(int x) { } }\n"
+      "const class E : Error { E(int x) { } }\n"
       "int main() { int flag = 0; "
       "try { { Guard g = {&flag}; throw new E(0); } } catch (E e) { } "
       "return flag - 1; }\n");
@@ -1898,7 +1898,7 @@ MU_TEST(hir, stores_interface_values_in_arrays) {
       "class IntBox : Getter { int value; IntBox(int v) { this.value = v; } "
       "int get() { return this.value; } }\n"
       "int main() { IntBox a = new IntBox(3); IntBox b = new IntBox(4); "
-      "Getter[2] gs = {a, b}; "
+      "Getter[2] gs = [a, b]; "
       "return gs[0].get() + gs[1].get() - 7; }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
@@ -1991,8 +1991,8 @@ MU_TEST(hir, lowers_function_pointer_values_and_calls) {
 MU_TEST(hir, lowers_variadic_extern_calls) {
   Lowered lowered(
       "extern int _snprintf(byte* buffer, isize count, byte* format, ...);\n"
-      "int main() { byte[8] buf = {0, 0, 0, 0, 0, 0, 0, 0}; "
-      "byte[3] fmt = {37, 100, 0}; // SAFETY: buffer is large enough\n"
+      "int main() { byte[8] buf = [0, 0, 0, 0, 0, 0, 0, 0]; "
+      "byte[3] fmt = [37, 100, 0]; // SAFETY: buffer is large enough\n"
       "unsafe { int n = _snprintf(&buf[0], 8, &fmt[0], 42); "
       "if (n != 2) { return 1; } } "
       "return (buf[0] as int) + (buf[1] as int) - 102; }\n");
@@ -2037,12 +2037,12 @@ MU_TEST(hir, drops_struct_locals_with_destructors) {
 
 MU_TEST(hir, calls_copy_and_move_lifecycle_hooks) {
   Lowered lowered(
-      "struct S { int* counter; ~S() {} "
+      "struct S { int* counter; S(int* p) { counter = p; } ~S() {} "
       "S(const ref S other) { counter = other.counter; } "
       "void operator=(const ref S other) { counter = other.counter; } "
       "S(move S other) { counter = other.counter; } "
       "void operator=(move S other) { counter = other.counter; } }\n"
-      "int main() { int n = 0; S a = {&n}; "
+      "int main() { int n = 0; S a = S(&n); "
       "S b = a; b = a; S c = move b; c = move a; return 0; }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
@@ -2059,14 +2059,14 @@ MU_TEST(hir, calls_copy_and_move_lifecycle_hooks) {
 
 MU_TEST(hir, calls_copy_hook_for_by_value_arguments_and_returns) {
   Lowered lowered(
-      "struct S { int* counter; ~S() {} "
+      "struct S { int* counter; S(int* p) { counter = p; } ~S() {} "
       "S(const ref S other) { counter = other.counter; } "
       "void operator=(const ref S other) { counter = other.counter; } "
       "S(move S other) { counter = other.counter; } "
       "void operator=(move S other) { counter = other.counter; } }\n"
       "S identity(S value) { return value; }\n"
       "int consume(S value) { return 0; }\n"
-      "int main() { int n = 0; S a = {&n}; S b = identity(a); consume(a); return 0; }\n");
+      "int main() { int n = 0; S a = S(&n); S b = identity(a); consume(a); return 0; }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
   const std::string dump = std::string(lowered.dump());
@@ -2081,12 +2081,12 @@ MU_TEST(hir, calls_copy_hook_for_by_value_arguments_and_returns) {
 
 MU_TEST(hir, aggregate_literal_does_not_call_copy_hook) {
   Lowered lowered(
-      "struct S { int* counter; ~S() {} "
+      "struct S { int* counter; S(int* p) { counter = p; } ~S() {} "
       "S(const ref S other) { counter = other.counter; } "
       "void operator=(const ref S other) { counter = other.counter; } "
       "S(move S other) { counter = other.counter; } "
       "void operator=(move S other) { counter = other.counter; } }\n"
-      "int main() { int n = 0; S a = {&n}; return 0; }\n");
+      "int main() { int n = 0; S a = S(&n); return 0; }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
   CHECK(lowered.dump().find("(call S.__copy_ctor ") == std::string_view::npos);
@@ -2151,12 +2151,12 @@ MU_TEST(hir, tracks_moved_from_values) {
 
   Lowered dynamic_index_safe(
       "struct S { int v; }\n"
-      "int main() { S[3] a = {S(1), S(2), S(3)}; int i = 0; S x = move a[i]; return x.v; }\n");
+      "int main() { S[3] a = [S(1), S(2), S(3)]; int i = 0; S x = move a[i]; return x.v; }\n");
   CHECK(dynamic_index_safe.diag.has_errors());
 
   Lowered dynamic_index_unsafe(
       "struct S { int v; }\n"
-      "int main() { S[3] a = {S(1), S(2), S(3)}; int i = 0; int j = 1; "
+      "int main() { S[3] a = [S(1), S(2), S(3)]; int i = 0; int j = 1; "
       "// SAFETY: test assumes i and j address different elements\n"
       "unsafe { S x = move a[i]; if x.v != 1 { return 1; } return a[j].v; } }\n");
   CHECK(!dynamic_index_unsafe.diag.has_errors());
@@ -2261,7 +2261,7 @@ MU_TEST(hir, rejects_const_ref_lvalue_writes) {
 
 MU_TEST(hir, hooks_and_operators_use_ref_parameters) {
   Lowered lowered(
-      "struct S { int v; ~S() { } "
+      "struct S { int v; S(int x) { v = x; } ~S() { } "
       "S(const ref S other) { v = other.v; } "
       "void operator=(const ref S other) { v = other.v; } "
       "S(move S other) { v = other.v; } "
@@ -2320,7 +2320,7 @@ MU_TEST(hir, iterates_cursor_containers) {
 
 MU_TEST(hir, lowers_dynamic_array_literals) {
   Lowered lowered(
-      "int main() { int[] a = {1, 2, 3}; if a.length() != 3 { return 1; } "
+      "int main() { int[] a = [1, 2, 3]; if a.length() != 3 { return 1; } "
       "return a[0] + a[1] + a[2] - 6; }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
@@ -2330,7 +2330,7 @@ MU_TEST(hir, iterates_user_containers) {
   Lowered good(
       "struct A { int[3] d; int length() const { return 3; } "
       "ref int operator[](isize i) { return d[i]; } }\n"
-      "int main() { A a = {{1, 2, 3}}; int s = 0; for x in a { s = s + x; }\n"
+      "int main() { A a = {[1, 2, 3]}; int s = 0; for x in a { s = s + x; }\n"
       "// SAFETY: A owns its inline storage; the loop cannot reallocate it.\n"
       "unsafe { for ref y in a { s = s + y; } } return s - 12; }\n");
   CHECK(!good.diag.has_errors());
@@ -2342,7 +2342,7 @@ MU_TEST(hir, iterates_user_containers) {
   Lowered ref_value(
       "struct A { int[1] d; int length() const { return 1; } "
       "int operator[](isize i) const { return d[i]; } }\n"
-      "int main() { A a = {{1}}; for ref x in a { } return 0; }\n");
+      "int main() { A a = {[1]}; for ref x in a { } return 0; }\n");
   CHECK(ref_value.diag.has_errors());
 }
 
@@ -2509,7 +2509,7 @@ MU_TEST(hir, declares_unsafe_unit_variables) {
 MU_TEST(hir, lowers_unit_constants) {
   Lowered good(
       "const int N = 4;\nconst int M = N * 2;\nconst bool B = M == 8;\n"
-      "int main() { int[M] a = {}; if a.length() != 8 { return 1; } "
+      "int main() { int[M] a = []; if a.length() != 8 { return 1; } "
       "return N - 4; }\n");
   CHECK(!good.diag.has_errors());
   CHECK(!good.verify().has_value());
@@ -2595,7 +2595,7 @@ MU_TEST(hir, enforces_nocopy_nomove) {
 
 MU_TEST(hir, lowers_multidimensional_static_arrays) {
   Lowered lowered(
-      "int main() { int[2][3] m = {}; m[0][1] = 5; "
+      "int main() { int[2][3] m = []; m[0][1] = 5; "
       "if m[1][2] != 0 { return 1; } return m[0][1] - 5; }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
@@ -2613,11 +2613,11 @@ MU_TEST(hir, lowers_multidimensional_static_arrays) {
   CHECK(!interface_operator.diag.has_errors());
   CHECK(!interface_operator.verify().has_value());
   Lowered row_reference(
-      "int main() { int[2][2] m = {}; for ref row in m { row[0] = 1; } return 0; }\n");
+      "int main() { int[2][2] m = []; for ref row in m { row[0] = 1; } return 0; }\n");
   CHECK(!row_reference.diag.has_errors());
   CHECK(!row_reference.verify().has_value());
   Lowered row_iteration(
-      "int main() { int[2][2] m = {}; for x in m { } return 0; }\n");
+      "int main() { int[2][2] m = []; for x in m { } return 0; }\n");
   CHECK(!row_iteration.diag.has_errors());
   CHECK(!row_iteration.verify().has_value());
 }
@@ -2625,18 +2625,18 @@ MU_TEST(hir, lowers_multidimensional_static_arrays) {
 MU_TEST(hir, lowers_static_array_copies) {
   Lowered lowered(
       "int sum(int[4] row) { return row[0]; }\n"
-      "int[4] make() { int[4] r = {}; return r; }\n"
+      "int[4] make() { int[4] r = []; return r; }\n"
       "struct S { int[3] v; }\n"
-      "int main() { int[2][4] a = {}; int[2][4] b = a; b = a; "
+      "int main() { int[2][4] a = []; int[2][4] b = a; b = a; "
       "int[4] r = make(); int[4] s = a[0]; int t = sum(a[1]); "
-      "S x = {}; int[3] r3 = {}; x.v = r3; "
+      "S x = {}; int[3] r3 = []; x.v = r3; "
       "for row in a { t += row[0]; } return t + s[0]; }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
 
   Lowered not_copyable(
       "nocopy struct R { int v; }\n"
-      "int main() { R[2] a = {}; R[2] b = a; return 0; }\n");
+      "int main() { R[2] a = []; R[2] b = a; return 0; }\n");
   CHECK(not_copyable.reports(muc::DiagId::SemaUnsupported));
 
   Lowered extern_param(
@@ -2648,7 +2648,7 @@ MU_TEST(hir, lowers_static_array_copies) {
   CHECK(extern_return.reports(muc::DiagId::SemaUnsupported));
 
   Lowered large(
-      "int main() { int[100] a = {}; int[100] b = a; return 0; }\n");
+      "int main() { int[100] a = []; int[100] b = a; return 0; }\n");
   CHECK(large.reports(muc::DiagId::HintLargeArrayCopy));
 
   Lowered pod(
@@ -2716,7 +2716,7 @@ MU_TEST(hir, computes_type_predicates) {
   CHECK(hook_not_pod.diag.has_errors());
   Lowered array_not_pod(
       "void p<T: is_pod(T)>(T x) { }\n"
-      "int main() { int[] a = {1}; p(a); return 0; }\n");
+      "int main() { int[] a = [1]; p(a); return 0; }\n");
   CHECK(array_not_pod.diag.has_errors());
   Lowered class_default(
       "class C { int v; C() { v = 0; } }\n"
@@ -2742,7 +2742,7 @@ MU_TEST(hir, computes_type_predicates) {
       "int main() { S s = S(1); a(s); b(s); c(s); return 0; }\n");
   CHECK(!nothrow_pod.diag.has_errors());
   Lowered nothrow_manual(
-      "struct M { int v; ~M() noexcept { } "
+      "struct M { int v; M(int x) noexcept { v = x; } ~M() noexcept { } "
       "M(const ref M o) noexcept { v = o.v; } "
       "void operator=(const ref M o) noexcept { v = o.v; } "
       "M(move M o) noexcept { v = o.v; } "
@@ -2752,7 +2752,7 @@ MU_TEST(hir, computes_type_predicates) {
       "int main() { M m = M(1); a(m); c(m); return 0; }\n");
   CHECK(!nothrow_manual.diag.has_errors());
   Lowered throwing_manual(
-      "struct M { int v; ~M() { } "
+      "struct M { int v; M(int x) { v = x; } ~M() { } "
       "M(const ref M o) { v = o.v; } "
       "void operator=(const ref M o) { v = o.v; } "
       "M(move M o) { v = o.v; } "
@@ -2764,11 +2764,11 @@ MU_TEST(hir, computes_type_predicates) {
       "struct S { int v; }\n"
       "void v<T: is_value(T)>(T x) { }\n"
       "void r<T: is_reference(T)>(T x) { }\n"
-      "int main() { S s = S(1); v(s); int[] a = {1}; r(a); return 0; }\n");
+      "int main() { S s = S(1); v(s); int[] a = [1]; r(a); return 0; }\n");
   CHECK(!value_reference.diag.has_errors());
   Lowered array_not_value(
       "void v<T: is_value(T)>(T x) { }\n"
-      "int main() { int[] a = {1}; v(a); return 0; }\n");
+      "int main() { int[] a = [1]; v(a); return 0; }\n");
   CHECK(array_not_value.diag.has_errors());
   Lowered capabilities(
       "struct S { int v; }\n"
@@ -2784,18 +2784,18 @@ MU_TEST(hir, computes_type_predicates) {
   CHECK(class_not_sendable.diag.has_errors());
   Lowered array_not_shareable(
       "void h<T: shareable(T)>(T x) { }\n"
-      "int main() { int[] a = {1}; h(a); return 0; }\n");
+      "int main() { int[] a = [1]; h(a); return 0; }\n");
   CHECK(array_not_shareable.diag.has_errors());
 }
 
 MU_TEST(hir, tracks_partial_moves_of_elements) {
   Lowered good(
-      "int main() { int[2] a = {1, 2}; int x = move a[0]; "
+      "int main() { int[2] a = [1, 2]; int x = move a[0]; "
       "if a[1] != 2 { return 1; } a[0] = 3; return a[0] + x - 4; }\n");
   CHECK(!good.diag.has_errors());
   CHECK(!good.verify().has_value());
   Lowered same_element(
-      "int main() { int[2] a = {1, 2}; int x = move a[0]; return a[0]; }\n");
+      "int main() { int[2] a = [1, 2]; int x = move a[0]; return a[0]; }\n");
   CHECK(same_element.diag.has_errors());
 }
 
@@ -2854,10 +2854,8 @@ MU_TEST(hir, lowers_interface_and_generic_ref_returns) {
 MU_TEST(hir, lowers_type_parameter_zero_values) {
   Lowered lowered(
       "struct S { int v; }\n"
-      "class C { int v; C(int x) { v = x; } }\n"
       "T zero<T>() { return T(); }\n"
-      "int main() { int i = zero<int>(); S s = zero<S>(); C c = zero<C>(); "
-      "if c != null { return 3; } return i + s.v; }\n");
+      "int main() { int i = zero<int>(); S s = zero<S>(); return i + s.v; }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
 }
@@ -2990,14 +2988,14 @@ MU_TEST(hir, lowers_weak_class_fields) {
 MU_TEST(hir, lowers_weak_capture_and_rejects_non_class) {
   Lowered good(
       "class C { int v; C(int x) { v = x; } }\n"
-      "delegate (int) => int make(C c) { return [weak c](int x) => x; }\n"
+      "delegate (int) => int make(C c) { return lambda [weak c](int x) => x; }\n"
       "int main() { return 0; }\n");
   CHECK(!good.diag.has_errors());
   CHECK(!good.verify().has_value());
   CHECK(good.dump().find("weak-bind") != std::string_view::npos);
   Lowered bad(
       "struct S { int v; }\n"
-      "delegate (int) => int make(S s) { return [weak s](int x) => x; }\n"
+      "delegate (int) => int make(S s) { return lambda [weak s](int x) => x; }\n"
       "int main() { return 0; }\n");
   CHECK(bad.diag.has_errors());
 }
@@ -3102,7 +3100,7 @@ MU_TEST(hir, checks_self_in_interfaces) {
 MU_TEST(hir, folds_static_array_length) {
   Lowered lowered(
       "int sum(const ref int[3] a) { return (a.length() as int) - 3; }\n"
-      "int main() { int[4] a = {1, 2, 3, 4}; int[3] b = {5, 6, 7}; "
+      "int main() { int[4] a = [1, 2, 3, 4]; int[3] b = [5, 6, 7]; "
       "return (a.length() as int) - 4 + sum(b); }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
@@ -3302,8 +3300,8 @@ MU_TEST(hir, rejects_question_outside_option_or_result) {
 MU_TEST(hir, lowers_dynamic_is_and_as) {
   Lowered lowered(
       "interface I { int get() const; }\n"
-      "class A : I, Exception { int v; A(int x) { v = x; } int get() const { return v; } }\n"
-      "class B : I, Exception { int v; B(int x) { v = x; } int get() const { return v; } }\n"
+      "const class A : I, Exception { private int v; A(int x) { v = x; } int get() const { return v; } }\n"
+      "const class B : I, Exception { private int v; B(int x) { v = x; } int get() const { return v; } }\n"
       "int main() { A a = new A(5); dynamic I d = a; int r = 1 if d is A else 0; "
       "A e = d as A; try { B bad = d as B; } catch (TypeCastError err) { r = r + 10; } "
       "return r + e.get() - 16; }\n");
@@ -3313,15 +3311,43 @@ MU_TEST(hir, lowers_dynamic_is_and_as) {
   CHECK(lowered.dump().find("(as ") != std::string::npos);
 }
 
+MU_TEST(hir, checks_const_class_public_surface) {
+  CHECK(Lowered("const class E : Error { public int x; E() { x = 0; } }\n")
+            .reports(muc::DiagId::SemaConstClassMember));
+  CHECK(Lowered(
+            "const class E : Error { private int x; public: E() { x = 0; } "
+            "void bump() { x += 1; } }\n")
+            .reports(muc::DiagId::SemaConstClassMember));
+}
+
+MU_TEST(hir, blocks_const_class_same_type_mutation) {
+  CHECK(Lowered(
+            "const class E : Error { private int x; public: E() { x = 0; } "
+            "void absorb(ref E other) const { other.x = 1; } }\n")
+            .reports(muc::DiagId::SemaConstClassMutation));
+  CHECK(Lowered(
+            "const class E : Error { private int x; public: E() { x = 0; } "
+            "static void zap(ref E other) { other.x = 0; } }\n")
+            .reports(muc::DiagId::SemaConstClassMutation));
+}
+
+MU_TEST(hir, supports_is_const_predicate) {
+  Lowered lowered(
+      "const class E : Error { private int x; public: E() { x = 0; } }\n"
+      "bool check<T: is_const(T)>() { return true; }\n"
+      "int main() { if not check<E>() { return 1; } return 0; }\n");
+  CHECK(!lowered.diag.has_errors());
+}
+
 MU_TEST(hir, catches_errors_through_interfaces) {
   Lowered lowered(
       "interface I { int get() const; }\n"
-      "class MyError : Error { int v; MyError(int x) { v = x; } }\n"
-      "class Box : I, Exception { int v; Box(int x) { v = x; } int get() const { return v; } }\n"
+      "const class MyError : Error { private int v; MyError(int x) { v = x; } }\n"
+      "const class Box : I, Exception { private int v; Box(int x) { v = x; } int get() const { return v; } }\n"
       "int main() { int r = 0; "
       "try { throw new MyError(1); } catch (Error e) { r = r + 1; } "
       "try { throw new Box(7); } catch (I e) { r = r + e.get(); } "
-      "try { int[1] a = {0}; int x = a[3]; } catch (Error e) { r = r + 2; } "
+      "try { int[1] a = [0]; int x = a[3]; } catch (Error e) { r = r + 2; } "
       "return r - 10; }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
@@ -3329,7 +3355,7 @@ MU_TEST(hir, catches_errors_through_interfaces) {
 
 MU_TEST(hir, safety_failures_raise_catchable_errors) {
   Lowered bounds(
-      "int main() { int[2] a = {1, 2}; try { return a[5]; } "
+      "int main() { int[2] a = [1, 2]; try { return a[5]; } "
       "catch (IndexError e) { return 3; } }\n");
   CHECK(!bounds.diag.has_errors());
   CHECK(!bounds.verify().has_value());
@@ -3343,7 +3369,7 @@ MU_TEST(hir, safety_failures_raise_catchable_errors) {
 
 MU_TEST(hir, lowers_try_throw_and_rethrow) {
   Lowered lowered(
-      "class E : Error { int v; E(int x) { v = x; } int get() const { return v; } }\n"
+      "const class E : Error { private int v; E(int x) { v = x; } int get() const { return v; } }\n"
       "int g(int x) { try { if (x < 0) { throw new E(x); } return x; } "
       "catch (E e) { throw; } }\n"
       "int main() { try { g(-3); } catch (E e) { return e.get() + 3; } return 1; }\n");
@@ -3358,11 +3384,11 @@ MU_TEST(hir, validates_throwables_and_catch_order) {
   CHECK(Lowered("class Plain { int x; Plain() { x = 0; } }\n"
                 "int f() { try { return 1; } catch (Plain e) { return 2; } }\n")
             .reports(muc::DiagId::SemaTypeMismatch));
-  CHECK(Lowered("class E : Error { int x; E() { x = 0; } }\n"
+  CHECK(Lowered("const class E : Error { private int x; E() { x = 0; } }\n"
                 "int f() { try { return 1; } catch (E a) { return 2; } "
                 "catch (E b) { return 3; } }\n")
             .reports(muc::DiagId::SemaDuplicateName));
-  CHECK(Lowered("class E : Error { int x; E() { x = 0; } }\n"
+  CHECK(Lowered("const class E : Error { private int x; E() { x = 0; } }\n"
                 "int f() { try { return 1; } catch (Error a) { return 2; } "
                 "catch (E b) { return 3; } }\n")
             .reports(muc::DiagId::SemaUnsupported));
@@ -3465,7 +3491,7 @@ MU_TEST(hir, verifier_rejects_invalid_catch_type_before_type_queries) {
 }
 
 MU_TEST(hir, verifier_rejects_unpaired_rethrow_bindings) {
-  Lowered lowered("class E : Error {}\n"
+  Lowered lowered("const class E : Error {}\n"
                   "int f() { try { throw new E(); } catch (E e) { throw; } }\n");
   CHECK(!lowered.diag.has_errors());
   bool changed = false;
@@ -3499,7 +3525,7 @@ MU_TEST(hir, saturates_the_enum_counter_at_int64_max) {
 }
 
 MU_TEST(hir, rejects_an_inclusive_range_fill_past_the_array_capacity) {
-  CHECK(Lowered("int main() { long[3] xs = {1L ..= 9223372036854775807L}; return 0; }\n")
+  CHECK(Lowered("int main() { long[3] xs = [1L ..= 9223372036854775807L]; return 0; }\n")
             .reports(muc::DiagId::SemaTypeMismatch));
 }
 

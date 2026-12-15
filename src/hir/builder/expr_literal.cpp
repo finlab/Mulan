@@ -101,6 +101,8 @@ HirExprId HirBuilder::build_literal_expression(const ast::Expr& expr, TypeId exp
                                     (types_.is_pointer(expected) ||
                                      types_.is_function_pointer(expected) ||
                                      types_.is_delegate(expected) ||
+                                     types_.is_dynamic_array(expected) ||
+                                     types_.is_weak(expected) ||
                                      types_.is_interface_value(expected))
                                 ? expected
                                 : types_.null_type();

@@ -23,7 +23,7 @@ int main() {
     unsafe {
         show("hi");
 
-        int[] e = {};
+        int[] e = [];
         int n = 0;
         for v in e { n += 1; }
         if e.length() == 0 and n == 0 { puts(c"empty slice ok"); }

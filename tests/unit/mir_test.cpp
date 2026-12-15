@@ -255,7 +255,7 @@ MU_TEST(mir, lowers_for_with_break_and_continue) {
 }
 
 MU_TEST(mir, lowers_array_access_with_bounds_checks) {
-  LoweredMir lowered("int f() { int[3] a = {1, 2, 3}; return a[1]; }\n");
+  LoweredMir lowered("int f() { int[3] a = [1, 2, 3]; return a[1]; }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
 
@@ -373,7 +373,7 @@ MU_TEST(mir, lowers_dynamic_interface_dispatch) {
 
 MU_TEST(mir, lowers_safety_checks_to_raises) {
   LoweredMir lowered(
-      "int main() { int[2] a = {1, 2}; try { return a[5]; } "
+      "int main() { int[2] a = [1, 2]; try { return a[5]; } "
       "catch (IndexError e) { return 3; } }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
@@ -393,7 +393,7 @@ MU_TEST(mir, lowers_safety_checks_to_raises) {
 
 MU_TEST(mir, lowers_exceptions_to_pending_checks) {
   LoweredMir lowered(
-      "class E : Error { int v; E(int x) { v = x; } int get() const { return v; } }\n"
+      "const class E : Error { private int v; E(int x) { v = x; } int get() const { return v; } }\n"
       "int f(int x) { try { throw new E(x); } catch (E e) { return e.get(); } }\n"
       "int main() { return f(-2); }\n");
   CHECK(!lowered.diag.has_errors());
@@ -407,7 +407,7 @@ MU_TEST(mir, lowers_exceptions_to_pending_checks) {
 MU_TEST(mir, reference_counts_dynamic_interface_values) {
   LoweredMir lowered(
       "interface I { int get() const; }\n"
-      "class C : I, Exception { int v; C(int x) { v = x; } int get() const { return v; } }\n"
+      "const class C : I, Exception { private int v; C(int x) { v = x; } int get() const { return v; } }\n"
       "int helper() { C c = new C(1); dynamic I d = c; return d.get(); }\n"
       "int main() { return helper(); }\n");
   CHECK(!lowered.diag.has_errors());
@@ -420,7 +420,7 @@ MU_TEST(mir, reference_counts_dynamic_interface_values) {
 MU_TEST(mir, lowers_dynamic_is_and_as) {
   LoweredMir lowered(
       "interface I { int get() const; }\n"
-      "class A : I, Exception { int v; A(int x) { v = x; } int get() const { return v; } }\n"
+      "const class A : I, Exception { private int v; A(int x) { v = x; } int get() const { return v; } }\n"
       "int main() { A a = new A(5); dynamic I d = a; A e = d as A; "
       "return 1 if d is A else 0; }\n");
   CHECK(!lowered.diag.has_errors());
@@ -513,7 +513,7 @@ MU_TEST(mir, lowers_constructor_calls_with_a_this_pointer) {
 
 MU_TEST(mir, lowers_for_in_to_a_cfg) {
   LoweredMir lowered(
-      "int f() { int[3] a = {1, 2, 3}; int s = 0; for v in a { s = s + v; } return s; }\n");
+      "int f() { int[3] a = [1, 2, 3]; int s = 0; for v in a { s = s + v; } return s; }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
 
@@ -782,7 +782,7 @@ MU_TEST(mir, verifier_rejects_dynamic_call_interface_mismatch) {
 MU_TEST(mir, bounds_policy_controls_check_insertion) {
   const char* source =
       "int main() {\n"
-      "    int[2] a = {};\n"
+      "    int[2] a = [];\n"
       "    return a[1];\n"
       "}\n";
   LoweredMir with_checks(source);
@@ -833,7 +833,7 @@ MU_TEST(mir, null_policy_controls_check_insertion) {
 }
 
 MU_TEST(mir, verifier_requires_a_dominating_bounds_check) {
-  LoweredMir lowered("int f(int i) { int[3] a = {1, 2, 3}; return a[i]; }\n");
+  LoweredMir lowered("int f(int i) { int[3] a = [1, 2, 3]; return a[i]; }\n");
   CHECK(!lowered.diag.has_errors());
   bool removed = false;
   for (auto& block : lowered.unit.functions[0].blocks) {
@@ -898,7 +898,7 @@ MU_TEST(mir, verifier_exempts_unsafe_terminators_from_check_requirements) {
 }
 
 MU_TEST(mir, verifier_requires_the_bounds_check_to_guard_the_same_array) {
-  LoweredMir lowered("int f() { int[3] a = {1, 2, 3}; return a[1]; }\n");
+  LoweredMir lowered("int f() { int[3] a = [1, 2, 3]; return a[1]; }\n");
   CHECK(!lowered.diag.has_errors());
   bool changed = false;
   for (auto& block : lowered.unit.functions[0].blocks) {
@@ -920,7 +920,7 @@ MU_TEST(mir, verifier_requires_the_bounds_check_to_guard_the_same_array) {
 }
 
 MU_TEST(mir, verifier_requires_failure_blocks_to_raise_the_expected_error) {
-  LoweredMir lowered("int f() { int[3] a = {1, 2, 3}; return a[1]; }\n");
+  LoweredMir lowered("int f() { int[3] a = [1, 2, 3]; return a[1]; }\n");
   CHECK(!lowered.diag.has_errors());
   bool changed = false;
   for (auto& block : lowered.unit.functions[0].blocks) {
@@ -942,7 +942,7 @@ MU_TEST(mir, verifier_requires_failure_blocks_to_raise_the_expected_error) {
 }
 
 MU_TEST(mir, verifier_rejects_an_uninitialized_index_in_a_destination_place) {
-  LoweredMir lowered("int f() { int[3] a = {1, 2, 3}; return 0; }\n");
+  LoweredMir lowered("int f() { int[3] a = [1, 2, 3]; return 0; }\n");
   CHECK(!lowered.diag.has_errors());
   std::uint32_t index_local = ~0u;
   for (const auto& block : lowered.unit.functions[0].blocks) {
@@ -1106,7 +1106,7 @@ MU_TEST(mir, verifier_requires_unsafe_for_pointer_dereferences) {
 }
 
 MU_TEST(mir, verifier_rejects_unsafe_no_check_outside_unsafe) {
-  LoweredMir lowered("int f(int i) { int[3] a = {1, 2, 3}; return a[i]; }\n");
+  LoweredMir lowered("int f(int i) { int[3] a = [1, 2, 3]; return a[i]; }\n");
   CHECK(!lowered.diag.has_errors());
   bool changed = false;
   for (auto& block : lowered.unit.functions[0].blocks) {

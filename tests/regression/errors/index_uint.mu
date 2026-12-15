@@ -3,7 +3,7 @@
 unit index_uint;
 
 int main() {
-    int[2] a = {1, 2};
+    int[2] a = [1, 2];
     uint i = 0;
     return a[i];
 }

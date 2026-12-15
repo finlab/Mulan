@@ -326,6 +326,23 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
           assign.rvalue = mir::ZeroRvalue{expr.type};
           emit(mir::Stmt{expr.span, std::move(assign)});
           return copy_of(destination, expr.type);
+        } else if constexpr (std::is_same_v<T, hir::HirArrayData>) {
+          mir::Operand array = lower_expr(data.value);
+          if (null_checks_) {
+            mir::CheckNullStmt check;
+            check.pointer = array;
+            check.fail = emit_raise(types_.null_reference_error_type(), expr.span);
+            emit(mir::Stmt{expr.span, std::move(check)});
+          }
+          const MirLocalId destination = new_temp(expr.type);
+          mir::ArrayElementAddressStmt address;
+          address.array = std::move(array);
+          address.index = mir::Operand{types_.isize_type(), mir::IntConstant{0}};
+          address.element = types_.is_pointer(expr.type) ? types_.info(expr.type).element
+                                                         : types_.error_type();
+          address.destination = destination;
+          emit(mir::Stmt{expr.span, std::move(address)});
+          return copy_of(destination, expr.type);
         } else if constexpr (std::is_same_v<T, hir::HirAddressOf>) {
           TypeId place_type = types_.error_type();
           mir::Place place = lower_place(data.place, &place_type, expr.span);

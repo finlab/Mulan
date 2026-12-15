@@ -7100,7 +7100,98 @@ lambdas, f-string, enums, and driver diagnostics).
   regression 1059/1059; clean build with zero warnings.
 - Spec: conformance rule map notes the 0.1 f-string interpolation type set.
 
+#### build 815 — 2026-12-14
+
+Add `const class` / `const struct` and the `is_const(T)` predicate.
+
+- Parser/AST: `const` declaration modifier for class/struct (after layout
+  modifiers); `const shared class` and `promote` in a const aggregate are
+  rejected in 0.1.
+- Type table: declaration-level `is_const` flag; built-in error classes are marked
+  const; generic instances inherit the flag.
+- Sema: public instance fields and methods of a const aggregate must be const;
+  construction/lifecycle code may write `this` and call private non-const
+  helpers on `this`; const and static methods treat same-type objects as read-only
+  (field writes, mutable ref/move arguments, `for ref`/`for move`, non-const
+  method calls, and mutable ref returns are rejected); constructors may only
+  mutate `this`.
+- Exceptions: a concrete exception must be a `const class`; `AssertionError` and
+  the built-in error classes are const; `throw` accepts `const E` handles; the
+  pending-mode throw tag is unqualified so const handles match class catch tags.
+- Generic constraints: `is_const(T)` is available; it is declaration-level,
+  shallow, and not a sendable/shareable/thread-safety predicate.
+- Tests: `const_class_basic`, `const_struct_basic`, `const_struct_private`,
+  `const_class_*` negative cases, `throwable_not_const`, `is_const_false`, plus
+  HIR unit tests; CTest 335/335, unit 616/616, pending/unwind both green.
+- `std.string`: `String` is now `public const struct String`; private fields are
+  const with default initialization, and every factory/transform uses positional
+  aggregate construction instead of post-construction field writes.
+  `StringBuilder` remains non-const.
+- `std.mem.construct_at` default construction now zeroes raw storage before running
+  the constructor, so managed fields cannot release uninitialized garbage.
+- Docs: spec 00 decision 109, 03/07/08/09/10/11/13/14/16/19, grammar/glossary,
+  `lib_spec/errors.md`. `is_const` in `#if` remains a follow-up.
+
+#### build 816 — 2026-12-15
+
+Implement the initialization-syntax redesign (decisions 110–113).
+
+- Declarations: local bindings require `=` initialization (`T x = expr`, `auto x = expr`);
+  bare `T x;` and `T x(...)` direct-initialization declarations are rejected. `T(...)` and
+  `T()` remain expressions; `T()` is limited to named types, aliases, type parameters, and
+  built-in scalar names.
+- Default values: scalar zero/false/0.0, enum first member, pointer/function/delegate null,
+  struct field defaults (explicit > default member initializer > `Field()`), union zero bytes,
+  variant first alternative, static-array recursive default, `String()` empty, and
+  dynamic-array/class/interface `null`. User constructors (including copy/move and `implicit`)
+  suppress implicit `T()` and `{...}` aggregate initialization.
+- Array literals: `[...]` is self-typed with numeric join and recursive nested inference; `[]`
+  is contextual only. Static arrays fill missing elements with defaults (not the last value);
+  dynamic arrays allocate the exact length (non-null empty handle). Range fills support
+  `..`/`..=`, constant integer bounds, negative bounds, unsigned checks, nesting, mixing,
+  empty ranges, and an implementation expansion limit.
+- Aggregate `{...}` is restricted to struct/union, supporting named positional-free forms with
+  declaration-order evaluation, nested named fields, anonymous-union flattened names, and union
+  member selection. `T(name = ...)` named aggregate and constructor calls require full
+  coverage; ordinary calls reject named arguments.
+- `implicit` conversion constructors: hard keyword, struct-only, single by-value or
+  `const ref` parameter, source builtin conversion, exact > builtin > implicit ranking,
+  ambiguity/duplicate detection, once-only conversion, and the specified allowed/excluded
+  contexts. Constructor overload ranking now honors unsuffixed-literal adaptation.
+- `Elements<T>`: built-in read-only borrowed view with `for x`/`for const ref x`/`for i, x`,
+  `.length()`, checked read-only `e[i]`, conversions from static/const/dynamic arrays and
+  literals (including empty `[]` and range literals), invariant element type, no default/null,
+  assignment/swap rejection, and non-escape checks for fields, returns, lambda captures, generic
+  storage, arrays, and C ABI signatures.
+- Lambda syntax now requires the `lambda` hard keyword; old capture/call forms are rejected
+  and `delegate` remains the contextual function-type keyword.
+- Built-in `Elements` cannot be shadowed by user declarations (including type parameters,
+  fields, parameters, locals, and functions); array literals infer `[]` element types for
+  containers with an `implicit` `Elements<T>` constructor.
+- Tests: new runtime cases `init_syntax`, `init_order`, `implicit_ctor`, `implicit_ctor_extra`,
+  `elements_view`, `elements_more`, `lambda_expr`, and negative cases covering old syntax,
+  implicit conversion exclusions/duplicates, Elements escapes/shadowing, named coverage, and
+  range limits; unit tests migrated to the new rules. CTest 335/335, unit 616/616, regression
+  1077/1077; clean build zero warnings.
+- Docs: spec decision 110–113 updates across lexical/type/aggregate/expression/function/
+  aggregate/class/interface/generic/const/memory/errors/concurrency/FFI/conformance chapters,
+  grammar, glossary, interactions, rule map, and `discuss/2026-12-15-initialization-syntax.md`.
+
 ## Performance / size evidence
+
+- build 816: initialization syntax and semantics are front-end/HIR lowering changes; existing
+  migrated programs emit the same aggregate/constructor/array-element operations as before.
+  Array default fills and range expansion are compile-time, with a bounded expansion limit.
+  No L1 benchmark or linked-size comparison was run, so no "faster/smaller" claim is made.
+- build 815: `const class/struct` is a compile-time declaration and sema check;
+  the pending-mode throw tag is unqualified to the same class id used by catch
+  matching, and `String` factories/transformations now use aggregate
+  initialization (same stores, no post-construction writes). The default
+  `std.mem.construct_at` form zero-fills raw storage before running a default
+  constructor; this affects only placement construction / `new_object*` on
+  structs with constructors, not ordinary `new`, stack, or String literal paths.
+  Linked size is unchanged; no L1 benchmark was run, so no "faster/smaller" claim
+  is made.
 
 - build 814: Not affected. Emitted code is structurally the same tag checks and
   payload projections a hand-written nested match would produce; signed

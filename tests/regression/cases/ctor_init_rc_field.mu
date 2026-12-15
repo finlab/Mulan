@@ -22,7 +22,7 @@ struct CellHolder {
 
 Holder build() {
     int v = 21;
-    Get g = [v] () => v;
+    Get g = lambda [v] () => v;
     return Holder(g);
 }
 
@@ -31,7 +31,7 @@ int main() {
     unsafe {
         {
             int v = 7;
-            Get g = [v] () => v;
+            Get g = lambda [v] () => v;
             Holder h = Holder(g);
             if h.g() != 7 { printf(c"delegate\n"); return 1; }
         }
@@ -40,7 +40,7 @@ int main() {
         if h2.g() != 21 { printf(c"delegate outlived\n"); return 2; }
 
         int v3 = 42;
-        Holder h3 = Holder([v3] () => v3 + 1);
+        Holder h3 = Holder(lambda [v3] () => v3 + 1);
         if h3.g() != 43 { printf(c"owned delegate\n"); return 3; }
 
         CellHolder ch = CellHolder(new Cell(9));

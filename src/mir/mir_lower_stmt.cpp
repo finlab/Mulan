@@ -763,7 +763,7 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
           thrown.rethrow = data.rethrow;
           if (!data.rethrow) {
             thrown.value = lower_expr(data.value);
-            thrown.tag = thrown.value.type;
+            thrown.tag = types_.unqualified(thrown.value.type);
             // S14.1.R04.2: a null handle at the throw point raises NullReferenceError,
             // rather than entering the unwinder with nothing to catch.
             if (types_.is_class(thrown.value.type) ||

@@ -2,7 +2,7 @@ unit exception_maythrow;
 
 use cstd.stdio;
 
-class E : Exception {
+const class E : Exception {
     E() { }
 }
 

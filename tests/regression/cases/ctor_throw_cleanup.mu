@@ -6,7 +6,7 @@ unsafe int made;
 unsafe int destroyed;
 unsafe int hits;
 
-class Boom : Exception {
+const class Boom : Exception {
     Boom() { }
 }
 

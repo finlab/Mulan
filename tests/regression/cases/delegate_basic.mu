@@ -28,7 +28,7 @@ int main() {
         if add_op(2, 3) != 5 { puts(c"fn->delegate"); return 1; }
 
         // A non-capturing lambda converts the same way.
-        Op scale = (int a, int b) => a * b + 1;
+        Op scale = lambda (int a, int b) => a * b + 1;
         if scale(2, 3) != 7 { puts(c"lambda->delegate"); return 2; }
 
         // A delegate is a value: field, argument, return value.

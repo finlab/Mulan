@@ -34,12 +34,12 @@ struct Cur {
 
 int main() {
     int box_moves = 0;
-    Box box = {{{&box_moves}, {&box_moves}}};
+    Box box = {[Tracked(&box_moves), Tracked(&box_moves)]};
     for move x in box { }
     if box_moves != 2 { return 1; }
 
     int cursor_moves = 0;
-    Cur cur = {{{&cursor_moves}, {&cursor_moves}}, 0};
+    Cur cur = {[Tracked(&cursor_moves), Tracked(&cursor_moves)], 0};
     for move x in cur { }
     return cursor_moves - 2;
 }

@@ -21,10 +21,10 @@ class C {
 int main() {
     // SAFETY: the test driver only writes to stdout through C stdio.
     unsafe {
-        C[2] a = {};
+        C[2] a = [];
         a[0] = new C(1);
         a[1] = new C(2);
-        C[2] b = {};
+        C[2] b = [];
         for i in 0..2 { b[i] = a[i]; }
         a[0] = null;
         if b[0].get() != 1 { puts(c"array copy value fail"); return 1; }

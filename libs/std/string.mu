@@ -12,10 +12,16 @@ use std.mem;
 // `owner` empty means a static literal or a borrowed view; otherwise `data` points into
 // `owner` and copying the value retains the owner array (S13.4.R02.2/3).
 
-public struct String {
-    private char[] owner;
-    private char* data;
-    private isize len;
+public const struct String {
+    // A zero-length dynamic array handle without allocating an owner.
+    private static char[] empty_owner() {
+        char[] empty = [];
+        return empty;
+    }
+
+    private const char[] owner = String.empty_owner();
+    private const char* data = null;
+    private const isize len = 0;
 
     // Compiler literal contract: static bytes plus a length. The bytes must outlive the
     // program (a string literal or an immortal define), and are never written through.
@@ -24,39 +30,37 @@ public struct String {
     public static unsafe String __from_static(const char* bytes, isize count) {
         if count < 0 { throw IndexError(); }
         if count > 0 and bytes == null { throw NullReferenceError(); }
-        String value = {};
+        char[] empty = [];
         // SAFETY: the compiler guarantees an immortal, immutable buffer of `count` bytes.
-        unsafe { value.data = bytes as char*; }
-        value.len = count;
+        String value = { empty, bytes as char*, count };
         return value;
     }
 
     // Library-internal constructor for an owned byte buffer (formatting, builders).
     public static String __from_owned(char[] owner, isize count) {
         if count < 0 or count > owner.length() { throw IndexError(); }
-        String value = {};
-        value.owner = owner;
+        char* view = null;
         if count > 0 {
             // SAFETY: `owner` has at least `count` bytes; String never writes through it.
-            unsafe { value.data = &owner[0]; }
+            unsafe { view = &owner[0]; }
         }
-        value.len = count;
+        String value = { owner, view, count };
         return value;
     }
 
     // Copies a byte slice into a fresh owned buffer (UTF-8 is not validated).
     public static String from_bytes(const byte[] bytes) {
-        String value = {};
-        if bytes.length() == 0 { return value; }
+        if bytes.length() == 0 {
+            String value = {};
+            return value;
+        }
         // SAFETY: the fresh buffer is exactly `bytes.length()` bytes; every byte is copied.
         unsafe {
             char[] buffer = new char[bytes.length()];
             for i in 0..bytes.length() { buffer[i] = bytes[i] as char; }
-            value.owner = buffer;
-            value.data = &buffer[0];
-            value.len = bytes.length();
+            String value = { buffer, &buffer[0], bytes.length() };
+            return value;
         }
-        return value;
     }
 
     public isize length() const { return len; }
@@ -168,22 +172,18 @@ public struct String {
         isize take = count;
         if take < 0 { take = 0; }
         if take > remaining { take = remaining; }
-        String view = {};
-        view.owner = owner;
-        view.data = data;
+        char* view = data;
         if from > 0 {
             // SAFETY: `from + take <= len`, so the view stays inside the same buffer.
-            unsafe { view.data = data + from; }
+            unsafe { view = data + from; }
         }
-        view.len = take;
-        return view;
+        String result = { owner, view, take };
+        return result;
     }
 
     public String concat(String other) const {
-        String result = {};
         // SAFETY: the receiver stays alive for the call; `+` only reads it.
-        unsafe { result = *this + other; }
-        return result;
+        unsafe { return *this + other; }
     }
 
     // Removes leading/trailing ASCII whitespace; the result shares the owner.
@@ -204,7 +204,6 @@ public struct String {
     }
 
     public String to_ascii_lower() const {
-        String result = {};
         // SAFETY: the fresh buffer is exactly `len` bytes and every byte is filled below.
         unsafe {
             char[] buffer = new char[len];
@@ -216,11 +215,9 @@ public struct String {
                     buffer[i] = b as char;
                 }
             }
-            result.owner = buffer;
-            if len > 0 { result.data = &buffer[0]; }
-            result.len = len;
+            String result = { buffer, &buffer[0], len };
+            return result;
         }
-        return result;
     }
 
     // The first occurrence of `needle` in `count` bytes at `bytes`, at or after `from`,
@@ -288,7 +285,6 @@ public struct String {
 
     public static String operator+(String a, String b) {
         if a.len == 0 and b.len == 0 { return a; }
-        String result = {};
         // SAFETY: length addition is checked before allocating and copying either source.
         unsafe {
             if a.len < 0 { throw OutOfMemoryError(); }
@@ -300,11 +296,9 @@ public struct String {
             char[] buffer = new char[total];
             for i in 0..a.len { buffer[i] = a.data[i]; }
             for i in 0..b.len { buffer[i + a.len] = b.data[i]; }
-            result.owner = buffer;
-            result.data = &buffer[0];
-            result.len = total;
+            String result = { buffer, &buffer[0], total };
+            return result;
         }
-        return result;
     }
 
     public static bool operator==(String a, String b) {
@@ -357,7 +351,7 @@ public struct String {
     private static String __format_integer(ulong bits, int base, bool uppercase, isize width,
                                            bool zero_pad, bool left_align, bool is_unsigned) {
         if width > (0x7FFFFFFF - 64) { throw OutOfMemoryError(); }
-        char[48] format_buffer = {};
+        char[48] format_buffer = [];
         // SAFETY: the format buffer fits every emitted character; snprintf only writes bounds.
         unsafe {
             int at = 0;
@@ -366,7 +360,7 @@ public struct String {
             if left_align { format_buffer[at] = 45 as char; at += 1; }  // '-'
             if zero_pad { format_buffer[at] = 48 as char; at += 1; }    // '0'
             if width > 0 {
-                char[24] digits = {};
+                char[24] digits = [];
                 int digit_count = 0;
                 isize remaining = width;
                 while remaining > 0 {
@@ -409,10 +403,7 @@ public struct String {
             isize actual = written;
             if actual < 0 { actual = 0; }
             if actual >= size { actual = size - 1; }
-            String result = {};
-            result.owner = buffer;
-            result.data = &buffer[0];
-            result.len = actual;
+            String result = { buffer, &buffer[0], actual };
             return result;
         }
     }
@@ -428,7 +419,7 @@ public struct String {
         if width > (0x7FFFFFFF - 64) or precision > 0x7FFFFFFF - 64 {
             throw OutOfMemoryError();
         }
-        char[48] format_buffer = {};
+        char[48] format_buffer = [];
         // SAFETY: the format buffer fits every emitted character; snprintf only writes bounds.
         unsafe {
             int at = 0;
@@ -436,7 +427,7 @@ public struct String {
             at += 1;
             if left_align { format_buffer[at] = 45 as char; at += 1; }  // '-'
             if width > 0 {
-                char[24] digits = {};
+                char[24] digits = [];
                 int digit_count = 0;
                 isize remaining = width;
                 while remaining > 0 {
@@ -453,7 +444,7 @@ public struct String {
             if precision >= 0 {
                 format_buffer[at] = 46 as char;  // '.'
                 at += 1;
-                char[16] digits = {};
+                char[16] digits = [];
                 int digit_count = 0;
                 int remaining = precision;
                 if remaining == 0 {
@@ -482,10 +473,7 @@ public struct String {
             isize actual = written;
             if actual < 0 { actual = 0; }
             if actual >= size { actual = size - 1; }
-            String result = {};
-            result.owner = buffer;
-            result.data = &buffer[0];
-            result.len = actual;
+            String result = { buffer, &buffer[0], actual };
             return result;
         }
     }
@@ -493,7 +481,6 @@ public struct String {
     // Pads to `width` with `fill`; align 0 = left, 1 = right, 2 = center.
     public static String __pad(String value, isize width, char fill, int align) {
         if width <= value.len { return value; }
-        String result = {};
         // SAFETY: the fresh buffer is exactly `width` bytes; every byte is written below.
         unsafe {
             char[] buffer = new char[width];
@@ -506,9 +493,7 @@ public struct String {
                 offset = left_over / 2;
             }
             for i in 0..value.len { buffer[offset + i] = value.data[i]; }
-            result.owner = buffer;
-            result.data = &buffer[0];
-            result.len = width;
+            String result = { buffer, &buffer[0], width };
             return result;
         }
     }

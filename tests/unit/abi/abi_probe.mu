@@ -100,7 +100,7 @@ int main() {
         U u = c_make_u(41);
         if u.i != 41 { return 7; }
         if printf(c"%d\n", 42) <= 0 { return 8; }
-        int[4] data = {4, 1, 3, 2};
+        int[4] data = [4, 1, 3, 2];
         c_sort(&data[0], 4, cmp);
         if data[0] != 1 { return 9; }
         if data[3] != 4 { return 10; }

@@ -124,11 +124,22 @@ std::optional<TypeId> HirBuilder::guess_expr_type(const ast::Expr& expr) {
         }
         return std::nullopt;
       }
+      if (call.callee->kind == ast::NodeKind::TypeName) {
+        const auto& type_name = static_cast<const ast::TypeNameExpr&>(*call.callee);
+        return type_name.type != nullptr ? std::optional<TypeId>(lower_type(*type_name.type))
+                                         : std::nullopt;
+      }
       if (call.callee->kind != ast::NodeKind::Identifier) return std::nullopt;
       const auto& callee = static_cast<const ast::IdentifierExpr&>(*call.callee);
       if (const auto type = peek_type(interner_.view(callee.name));
           type.has_value()) {
         return type;
+      }
+      if (aliases_.contains(std::string(interner_.view(callee.name)))) {
+        const auto alias = find_alias(interner_.view(callee.name), expr.span);
+        if (alias.has_value()) {
+          return expand_alias(*alias, {}, {}, expr.span);
+        }
       }
       if (const auto functions = function_symbols_.find(callee.name);
           functions != function_symbols_.end() && !functions->second.empty()) {
@@ -291,7 +302,7 @@ std::optional<TypeId> HirBuilder::guess_expr_type(const ast::Expr& expr) {
       const std::size_t count = 1 + index.extra_indices.size();
       for (std::size_t i = 0; i < count; ++i) {
         if (!types_.is_pointer(*base) && !types_.is_dynamic_array(*base) &&
-            types_.kind(*base) != TypeKind::Array) {
+            types_.kind(*base) != TypeKind::Array && !types_.is_elements(*base)) {
           return std::nullopt;
         }
         base = types_.info(*base).element;
@@ -307,7 +318,12 @@ std::optional<FuncId> HirBuilder::select_constructor(
     const std::vector<InternedString>& names, bool any_named, Span span) {
   const std::size_t argc = args.size();
   const auto found = ctor_lists_.find(type.value());
-  if (found == ctor_lists_.end()) return std::nullopt;
+  if (found == ctor_lists_.end()) {
+    error(span, DiagId::SemaArgumentCount,
+          "no constructor of '" + std::string(types_.name(type)) + "' matches " +
+              std::to_string(argc) + " argument(s)");
+    return std::nullopt;
+  }
   std::vector<FuncId> matches;
   for (FuncId id : found->second) {
     const hir::HirFunction& function = unit_.function(id);
@@ -343,23 +359,44 @@ std::optional<FuncId> HirBuilder::select_constructor(
     if (ok) matches.push_back(id);
   }
   if (matches.size() > 1 && !any_named) {
-    std::vector<FuncId> typed;
+    const std::vector<CallArgumentInfo> arguments = classify_call_arguments(args);
+    std::vector<std::pair<FuncId, std::vector<std::pair<int, int>>>> viable;
     for (FuncId id : matches) {
-      const hir::HirFunction& function = unit_.function(id);
-      bool ok = true;
-      for (std::size_t i = 0; i < args.size() && ok; ++i) {
-        const auto argument_type = guess_expr_type(*args[i]);
-        if (!argument_type.has_value()) {
-          ok = false;
-          break;
-        }
-        const TypeId param = function.locals[function.params[i + 1].value()].type;
-        ok = types_.implicitly_convertible(*argument_type, param);
+      if (auto quality = rank_candidate(id, 1, arguments); quality.has_value()) {
+        viable.emplace_back(id, std::move(*quality));
       }
-      if (ok) typed.push_back(id);
     }
-    if (typed.size() == 1) return typed.front();
-    if (!typed.empty()) matches = std::move(typed);
+    if (viable.size() == 1) return viable.front().first;
+    if (!viable.empty()) {
+      const auto dominates = [](const auto& left, const auto& right) {
+        bool strictly_better = false;
+        const std::size_t common = std::min(left.size(), right.size());
+        for (std::size_t i = 0; i < common; ++i) {
+          if (left[i].first < right[i].first ||
+              (left[i].first == right[i].first && left[i].second < right[i].second)) {
+            return false;
+          }
+          if (left[i] != right[i]) strictly_better = true;
+        }
+        return strictly_better;
+      };
+      for (const auto& [id, quality] : viable) {
+        bool best = true;
+        for (const auto& [other_id, other_quality] : viable) {
+          if (other_id.value() == id.value()) continue;
+          if (!dominates(quality, other_quality)) {
+            best = false;
+            break;
+          }
+        }
+        if (best) return id;
+      }
+      error(span, DiagId::SemaArgumentCount,
+            "constructor call for '" + std::string(types_.name(type)) +
+                "' is ambiguous");
+      return std::nullopt;
+    }
+    matches.clear();
   }
   if (matches.size() == 1) return matches.front();
   if (matches.empty()) {

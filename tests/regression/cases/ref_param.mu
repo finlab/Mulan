@@ -42,7 +42,7 @@ int main() {
             puts(c"ref again ok");
         }
 
-        Point[2] arr = {{10, 20}, {30, 40}};
+        Point[2] arr = [{10, 20}, {30, 40}];
         bump(arr[1]);
         if arr[1].x == 31 and arr[1].y == 41 {
             puts(c"array elem ref ok");

@@ -1,5 +1,5 @@
 int main() {
-    int[5] a = {1, 2, 3, 4, 5};
+    int[5] a = [1, 2, 3, 4, 5];
     int s = 0;
     for v in a {
         s = s + v;

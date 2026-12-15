@@ -5,13 +5,13 @@ use cstd.stdio;
 type Get = delegate () => int;
 
 int by_value<T>(T v) {
-    Get g = [v] () => (v + 93) as int;
+    Get g = lambda [v] () => (v + 93) as int;
     return g();
 }
 
 int by_ref<T>(T start) {
     int acc = start as int;
-    Get g = [ref acc] () => acc + 1;
+    Get g = lambda [ref acc] () => acc + 1;
     acc = 10;
     return g();
 }

@@ -7,12 +7,12 @@ class Box {
 
 delegate (int) => int make_dead() {
     Box gone = new Box(9);
-    return [weak gone](int x) => gone.get(x);
+    return lambda [weak gone](int x) => gone.get(x);
 }
 
 int main() {
     Box live = new Box(7);
-    auto ok = [weak live](int x) => live.get(x);
+    auto ok = lambda [weak live](int x) => live.get(x);
     if ok(0) != 7 { return 1; }
 
     auto dead = make_dead();

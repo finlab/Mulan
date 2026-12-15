@@ -7,7 +7,7 @@ struct Box { int[3] v; }
 int main() {
     // SAFETY: the test driver only writes to stdout through C stdio.
     unsafe {
-        int[] s = {1, 2, 3};
+        int[] s = [1, 2, 3];
         for ref v in s { v *= 3; }
         if s[0] == 3 and s[2] == 9 { puts(c"dynarray ref ok"); }
 
@@ -29,7 +29,7 @@ int main() {
         byte small = big as byte;
         if small == 44 { puts(c"trunc ok"); }
 
-        int[3] arr = {1, 2, 3};
+        int[3] arr = [1, 2, 3];
         int* p0 = &arr[0];
         int* p2 = &arr[2];
         isize d = p2 - p0;

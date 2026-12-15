@@ -408,6 +408,10 @@ HirExprId HirBuilder::build_builtin_construct_at(const ast::CallExpr& call, Span
         }
         if (types_.is_struct(current)) {
           if (const auto ctor = default_constructor_for(current, span); ctor.has_value()) {
+            // Placement default construction starts from uninitialized storage. Zero it
+            // first so a constructor that assigns managed fields cannot release garbage
+            // through the field's old value (S13.3.R04).
+            zero_place(make_place(), current);
             const HirExprId address = unit_.add_expr(
                 types_.pointer_to(current), span, hir::HirAddressOf{make_place()});
             const HirExprId call = unit_.add_expr(

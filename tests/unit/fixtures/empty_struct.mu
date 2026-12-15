@@ -67,12 +67,12 @@ int main() {
     if predicate_ok<Empty>() == 1 { say(c"zst predicates ok"); }
 
     Guard guard = {};
-    CtorEmpty ce;
+    CtorEmpty ce = CtorEmpty();
 
     Holder h = {1, {}, 2};
     if h.x == 2 { say(c"holder init ok"); }
 
-    Empty[4] arr = {};
+    Empty[4] arr = [];
     if sizeof(arr) == 0 and &arr[0] == &arr[3] { say(c"static array ok"); }
     if sizeof(Empty4) == 0 { say(c"static array sizeof ok"); }
 

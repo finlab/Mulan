@@ -23,7 +23,7 @@ struct Box {
 int main() {
     // SAFETY: the test driver only writes to stdout through C stdio; pointers refer to live locals.
     unsafe {
-        Box b = {{1, 2}, 3, {4, 5, 6}};
+        Box b = {{1, 2}, 3, [4, 5, 6]};
         if b.p.x == 1 and b.p.y == 2 and b.n == 3 and b.v[2] == 6 {
             puts(c"struct ok");
         }
@@ -61,7 +61,7 @@ int main() {
             puts(c"array elem ok");
         }
 
-        Vec3 v3 = {9, 8, 7};
+        Vec3 v3 = [9, 8, 7];
         if v3[1] == 8 {
             puts(c"fixed array ok");
         }

@@ -5,7 +5,7 @@ use cstd.stdio;
 unsafe int outer_dtors;
 unsafe int inner_dtors;
 
-class Boom : Exception {
+const class Boom : Exception {
     Boom() { }
 }
 
@@ -31,6 +31,7 @@ nocopy struct Outer {
         // SAFETY: test counter.
         unsafe { outer_dtors += 1; }
     }
+    Outer() { }
     Outer(move Outer o) { tag = o.tag; }
     void operator=(move Outer o) { tag = o.tag; }
 }
@@ -39,12 +40,12 @@ int main() {
     // SAFETY: the test uses stdout and counters.
     unsafe {
         try {
-            Outer o = {};
+            Outer o = Outer();
         } catch (Boom e) {
             printf(c"brace inner=%d outer=%d\n", inner_dtors, outer_dtors);
         }
         try {
-            Outer o;
+            Outer o = Outer();
         } catch (Boom e) {
             printf(c"decl inner=%d outer=%d\n", inner_dtors, outer_dtors);
         }

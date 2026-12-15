@@ -17,8 +17,8 @@ struct S : Derived {
 
     S(int v) { value = v; }
 
-    static S create() { return {0}; }
-    static S from_name(int value) { return {value}; }
+    static S create() { return S(0); }
+    static S from_name(int value) { return S(value); }
 }
 
 T make<T: Derived>() {

@@ -42,14 +42,14 @@ int total<T: IIndex<int>>(T c) {
 int main() {
     // SAFETY: the test driver only writes to stdout through C stdio.
     unsafe {
-        Box<int> b = {};
+        Box<int> b = Box<int>();
         b.v = 5;
         if b.get() != 5 { puts(c"generic iface"); return 1; }
 
-        G<int> g = {};
+        G<int> g = G<int>();
         if g.twice() != 2 { puts(c"default"); return 2; }
 
-        Row<int> r = {};
+        Row<int> r = Row<int>();
         r.d = new int[3];
         r.d[0] = 1;
         r.d[1] = 2;

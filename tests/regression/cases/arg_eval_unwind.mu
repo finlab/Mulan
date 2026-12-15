@@ -15,7 +15,7 @@ class Res {
     }
 }
 
-class Err : Exception {
+const class Err : Exception {
     Err() { }
 }
 

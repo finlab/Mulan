@@ -1,10 +1,10 @@
 unit exception_handler_throw;
 
-class First : Exception {
+const class First : Exception {
     First() { }
 }
 
-class Second : Exception {
+const class Second : Exception {
     Second() { }
 }
 

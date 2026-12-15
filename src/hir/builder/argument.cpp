@@ -163,6 +163,10 @@ HirExprId HirBuilder::build_argument(const ast::Expr& argument,
     return make_error(span);
   }
   check_moved_place(*place, span);
+  if (parameter.mode == hir::ParamMode::Ref ||
+      parameter.mode == hir::ParamMode::Move) {
+    check_const_object_write(*place, span);
+  }
   // A ref/const-ref/move argument hands the callee the address of the place. A mutable
   // shared-class field, or the constructor's `this`, thereby escapes the lock discipline
   // (S08.3.R05: shareable requires no ref escape and no constructor publication).
@@ -182,8 +186,7 @@ HirExprId HirBuilder::build_argument(const ast::Expr& argument,
     initialized_locals_.insert(place->local.value());
   }
   const bool readonly_place =
-      types_.is_const(place_type(*place)) ||
-      current_->locals[place->local.value()].is_const;
+      types_.is_const(place_type(*place)) || place_is_const(*place);
   if (parameter.mode != hir::ParamMode::ConstRef && readonly_place) {
     error(span, DiagId::SemaConstAssignment,
           "a mutable ref argument cannot bind a const value");
@@ -227,7 +230,9 @@ std::optional<std::uint32_t> HirBuilder::place_alignment(
         break;
       }
       case hir::HirProjection::Kind::Index: {
-        if (types_.kind(type) != TypeKind::Array) return std::nullopt;
+        if (types_.kind(type) != TypeKind::Array && !types_.is_elements(type)) {
+          return std::nullopt;
+        }
         const TypeId element = types_.info(type).element;
         alignment = std::gcd(alignment, static_cast<std::uint64_t>(
                                             types_.info(element).align));

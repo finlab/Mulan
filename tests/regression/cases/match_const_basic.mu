@@ -17,7 +17,7 @@ void pi(int v) {
             putchar('-');
             v = -v;
         }
-        int[20] d = {};
+        int[20] d = [];
         int i = 0;
         while v > 0 {
             d[i] = v % 10;

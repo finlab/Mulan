@@ -10,7 +10,7 @@ nocopy nomove struct Guard {
 }
 
 int boom() {
-    int[2] a = {1, 2};
+    int[2] a = [1, 2];
     return a[5];
 }
 

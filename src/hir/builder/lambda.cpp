@@ -103,6 +103,11 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
               "capturing this type in a lambda is not implemented yet");
         continue;
       }
+      if (types_.is_elements(capture_type)) {
+        error(lambda.span, DiagId::SemaTypeMismatch,
+              "'Elements<T>' is a borrowed view and cannot be captured by a lambda");
+        continue;
+      }
       if (capture.is_this && !struct_this && !types_.is_class(capture_type)) {
         error(lambda.span, DiagId::SemaUnsupported,
               "only class or struct 'this' can be captured");
@@ -158,6 +163,7 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
     const TypeId type = param.type != nullptr ? lower_type(*param.type)
                                               : types_.error_type();
     if (!param.name.valid()) continue;
+    check_shadowing_identifier(param.name, param.span, "a parameter");
     if (param.mode == ast::ParamMode::Move) {
       error(param.span, DiagId::SemaUnsupported,
             "move parameters are not supported on lambdas");
@@ -311,6 +317,10 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
     block_id = unit_.add_stmt(lambda.span, std::move(block));
   }
 
+  if (types_.is_elements(types_.unqualified(return_type))) {
+    error(lambda.span, DiagId::SemaTypeMismatch,
+          "'Elements<T>' is a borrowed view and cannot be returned");
+  }
   unit_.function(id).return_type = return_type;
   unit_.function(id).body = block_id;
 

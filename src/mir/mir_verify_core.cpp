@@ -428,6 +428,7 @@ namespace mir_verify_detail {
                   !types_.is_class(data.pointer.type) &&
                   !types_.is_function_pointer(data.pointer.type) &&
                   !types_.is_delegate(data.pointer.type) &&
+                  !types_.is_dynamic_array(data.pointer.type) &&
                   !types_.is_interface_value(data.pointer.type)) {
                 fail("null check: operand is not a pointer or class handle");
               }

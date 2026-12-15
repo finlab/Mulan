@@ -4,7 +4,7 @@ unit issue261_addr_of_live;
 struct S { int v; }
 
 int main() {
-    int[2] a = {1, 2};
+    int[2] a = [1, 2];
     int* p = &a[0];
     S s = {3};
     int* q = &s.v;

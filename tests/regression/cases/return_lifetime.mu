@@ -59,7 +59,7 @@ type Get = delegate () => int;
 
 Get make_callback() {
     Env e = new Env(7);
-    Get d = [e] () => e.tag;
+    Get d = lambda [e] () => e.tag;
     return d;
 }
 

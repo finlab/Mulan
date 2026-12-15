@@ -50,7 +50,7 @@ struct PVec {
 int main() {
     // SAFETY: the test driver only writes to stdout through C stdio.
     unsafe {
-        int[4] a = {1, 2, 3, 4};
+        int[4] a = [1, 2, 3, 4];
         Vec v = {4, &a[0]};
 
         v[1] = 20;
@@ -79,7 +79,7 @@ int main() {
         s[2] = 7;
         if s.at(2) == 7 { puts(c"inline storage ref receiver ok"); }
 
-        P[2] arr = {{1, 2}, {3, 4}};
+        P[2] arr = [{1, 2}, {3, 4}];
         PVec pv = {2, &arr[0]};
         pv[1].x = 30;
         pv[0] = P(10, 20);

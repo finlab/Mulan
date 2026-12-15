@@ -4,6 +4,6 @@ type D = delegate () => int;
 
 int main() {
     int x = 1;
-    D d = [x, x] () => x;
+    D d = lambda [x, x] () => x;
     return d();
 }

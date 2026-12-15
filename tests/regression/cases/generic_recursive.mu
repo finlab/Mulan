@@ -41,8 +41,8 @@ int main() {
         // exercises recursive layouts.
         n.next = null;
 
-        A<int> a = {};
-        B<int> b = {};
+        A<int> a = A<int>();
+        B<int> b = B<int>();
         a.b = &b;
         b.a = &a;
         a.v = 3;

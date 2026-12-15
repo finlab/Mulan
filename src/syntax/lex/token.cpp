@@ -20,7 +20,7 @@ struct KeywordEntry {
 };
 
 // Keep in sync with the keyword table in spec/lang_spec/zh/01-lexical.md §3 (S01.3.R01).
-constexpr std::array<KeywordEntry, 67> kKeywords{{
+constexpr std::array<KeywordEntry, 69> kKeywords{{
     {"and", TokenKind::KwAnd},
     {"as", TokenKind::KwAs},
     {"auto", TokenKind::KwAuto},
@@ -45,12 +45,14 @@ constexpr std::array<KeywordEntry, 67> kKeywords{{
     {"float", TokenKind::KwFloat},
     {"for", TokenKind::KwFor},
     {"if", TokenKind::KwIf},
+    {"implicit", TokenKind::KwImplicit},
     {"in", TokenKind::KwIn},
     {"int", TokenKind::KwInt},
     {"interface", TokenKind::KwInterface},
     {"internal", TokenKind::KwInternal},
     {"is", TokenKind::KwIs},
     {"isize", TokenKind::KwIsize},
+    {"lambda", TokenKind::KwLambda},
     {"long", TokenKind::KwLong},
     {"match", TokenKind::KwMatch},
     {"move", TokenKind::KwMove},
@@ -137,12 +139,14 @@ std::string_view token_kind_name(TokenKind kind) noexcept {
     case TokenKind::KwFloat: return "'float'";
     case TokenKind::KwFor: return "'for'";
     case TokenKind::KwIf: return "'if'";
+    case TokenKind::KwImplicit: return "'implicit'";
     case TokenKind::KwIn: return "'in'";
     case TokenKind::KwInt: return "'int'";
     case TokenKind::KwInterface: return "'interface'";
     case TokenKind::KwInternal: return "'internal'";
     case TokenKind::KwIs: return "'is'";
     case TokenKind::KwIsize: return "'isize'";
+    case TokenKind::KwLambda: return "'lambda'";
     case TokenKind::KwLong: return "'long'";
     case TokenKind::KwMatch: return "'match'";
     case TokenKind::KwMove: return "'move'";

@@ -15,10 +15,10 @@ const isize N_P = sizeof(P);
 int main() {
     // SAFETY: the test driver only writes to stdout through C stdio.
     unsafe {
-        int[SIZE] a = {};
-        int[WIDE] b = {};
-        int[target_pointer_bits / 16] c = {};
-        int[N_P] g = {};
+        int[SIZE] a = [];
+        int[WIDE] b = [];
+        int[target_pointer_bits / 16] c = [];
+        int[N_P] g = [];
         g[0] = 1;
 
         if sizeof(a) != SIZE * sizeof(int) { puts(c"const bound failed"); return 1; }

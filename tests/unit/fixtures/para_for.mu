@@ -3,7 +3,7 @@ int touch(int x) {
 }
 
 int main() {
-    int[3] a = {1, 2, 3};
+    int[3] a = [1, 2, 3];
     para for x in a {
         int ignored = touch(x);
     }

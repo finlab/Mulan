@@ -69,7 +69,7 @@ int main() {
         h.name = "held";
         if h.name != "held" { return 23; }
         h = null;
-        char[8] buf = {};
+        char[8] buf = [];
         buf[0] = 'a';
         buf[1] = 'b';
         buf[2] = 'c';

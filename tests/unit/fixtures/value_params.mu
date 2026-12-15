@@ -11,10 +11,10 @@ struct Box {
 }
 
 int main() {
-    int[3] a = {1, 2, 3};
+    int[3] a = [1, 2, 3];
     if (sum3(a) != 12) { return 1; }
     if (sum3<3>(a) != 12) { return 2; }
-    Box b = {{1, 2, 3, 4}};
+    Box b = {[1, 2, 3, 4]};
     if (b.width<4>() != 16) { return 3; }
     return 0;
 }

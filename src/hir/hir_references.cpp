@@ -58,6 +58,7 @@ class Collector {
           } else if constexpr (std::is_same_v<T, hir::HirWeakUpgrade> ||
                                std::is_same_v<T, hir::HirWeakUpgradeOption> ||
                                std::is_same_v<T, hir::HirDynamicLength> ||
+                               std::is_same_v<T, hir::HirArrayData> ||
                                std::is_same_v<T, hir::HirDelegateIsNull> ||
                                std::is_same_v<T, hir::HirQuestion> ||
                                std::is_same_v<T, hir::HirDynamicUpcast> ||

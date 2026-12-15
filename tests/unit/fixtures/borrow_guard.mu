@@ -17,7 +17,7 @@ int first(Vec v) {
 
 void raise_inside(Vec v) {
     for const ref y in v {
-        int[] tiny = {1};
+        int[] tiny = [1];
         int bad = tiny[5];
     }
 }

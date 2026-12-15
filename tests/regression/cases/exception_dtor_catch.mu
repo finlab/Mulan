@@ -4,7 +4,7 @@ use cstd.stdio;
 
 unsafe int hits;
 
-class E : Exception {
+const class E : Exception {
     E() { }
 }
 

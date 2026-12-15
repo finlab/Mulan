@@ -120,6 +120,9 @@ FuncId HirBuilder::ensure_default_constructor(TypeId class_type, Span span,
       interner_.intern(std::string(types_.name(class_type)) + ".__ctor");
   lowered.return_type = types_.void_type();
   lowered.is_class_method = !types_.is_struct(class_type);
+  lowered.is_constructor = true;
+  lowered.constructor_owner = class_type;
+  lowered.is_synthesized_default = true;
   const LocalId this_local{0};
   const TypeId this_type = types_.is_class(class_type)
                                ? class_type
@@ -246,6 +249,10 @@ std::optional<FuncId> HirBuilder::default_constructor_for(TypeId type, Span span
       found != implicit_default_ctors_.end()) {
     return found->second;
   }
+  if (copy_ctor_ids_.contains(type.value()) || move_ctor_ids_.contains(type.value())) {
+    // A user copy/move constructor suppresses implicit default construction.
+    return std::nullopt;
+  }
   std::unordered_set<std::uint32_t> seen;
   if (!type_needs_default_construction(type, seen)) return std::nullopt;
   // A by-value cycle cannot be completed anyway; stop if a synthesis is already in flight.
@@ -257,7 +264,7 @@ std::optional<FuncId> HirBuilder::default_constructor_for(TypeId type, Span span
 
 void HirBuilder::declare_aliases() {
   static const std::unordered_set<std::string> reserved = {
-      "Option", "Result", "Weak", "String", "Error", "Exception", "Self",
+      "Elements", "Option", "Result", "Weak", "String", "Error", "Exception", "Self",
       "IndexError", "NullReferenceError", "TypeCastError", "BorrowConflictError",
       "WeakExpiredError", "InvalidOperationError", "ArithmeticError",
       "OutOfMemoryError", "ThreadStartError"};

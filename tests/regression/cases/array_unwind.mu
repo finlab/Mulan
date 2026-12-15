@@ -5,7 +5,7 @@ use cstd.stdio;
 unsafe int drops;
 unsafe int armed;
 
-class Boom : Exception {
+const class Boom : Exception {
     Boom() { }
 }
 

@@ -9,7 +9,7 @@ public struct SourceLocation {
     const isize column;
 }
 
-public class AssertionError : Error {
+public const class AssertionError : Error {
 public:
     const String message;
     const SourceLocation source;

@@ -178,23 +178,23 @@ bool HirBuilder::type_has_default(TypeId type,
                                   std::unordered_set<std::uint32_t>& seen) const {
   if (!types_.valid(type) || types_.is_error(type)) return true;
   if (types_.is_void(type)) return false;
+  if (types_.is_elements(type)) return false;
   if (!seen.insert(type.value()).second) return true;
   switch (types_.kind(type)) {
     case TypeKind::Struct: {
+      if (types_.info(type).is_elements) return false;
+      if (const auto ctors = ctor_lists_.find(type.value()); ctors != ctor_lists_.end()) {
+        for (FuncId ctor : ctors->second) {
+          if (unit_.function(ctor).params.size() == 1) return true;
+        }
+        return false;
+      }
       const bool manual = dtor_ids_.contains(type.value()) ||
                           copy_ctor_ids_.contains(type.value()) ||
                           move_ctor_ids_.contains(type.value()) ||
                           copy_assign_ids_.contains(type.value()) ||
                           move_assign_ids_.contains(type.value());
-      if (manual) {
-        const auto ctors = ctor_lists_.find(type.value());
-        if (ctors != ctor_lists_.end()) {
-          for (FuncId ctor : ctors->second) {
-            if (unit_.function(ctor).params.size() == 1) return true;
-          }
-        }
-        return false;
-      }
+      if (manual) return false;
       for (const StructField& field : types_.info(type).fields) {
         if (!type_has_default(field.type, seen)) return false;
       }
@@ -231,6 +231,7 @@ bool HirBuilder::type_is_pod(TypeId type,
   if (types_.is_const(type)) return type_is_pod(types_.unqualified(type), seen);
   if (types_.is_void(type)) return false;
   if (is_string_type(type)) return false;
+  if (types_.is_elements(type)) return false;
   if (!seen.insert(type.value()).second) return true;
   switch (types_.kind(type)) {
     case TypeKind::Struct: {
@@ -541,6 +542,7 @@ void HirBuilder::validate_para_captures() {
 
 bool HirBuilder::c_abi_compatible(TypeId type) const {
   if (is_string_type(type)) return false;  // S13.4.R02.7 / S17
+  if (types_.is_elements(type)) return false;
   if (types_.is_const(type)) return c_abi_compatible(types_.unqualified(type));
   switch (types_.kind(type)) {
     case TypeKind::Bool:
@@ -592,6 +594,7 @@ bool HirBuilder::type_sendable(TypeId type,
                                std::unordered_set<std::uint32_t>& seen) const {
   if (!types_.valid(type) || types_.is_error(type)) return true;
   if (types_.is_void(type)) return false;
+  if (types_.is_elements(type)) return false;
   if (types_.is_const(type)) {
     const TypeId base = types_.unqualified(type);
     if (types_.is_shared_class(base)) return shared_class_const_shareable(base);
@@ -631,6 +634,7 @@ bool HirBuilder::type_shareable(TypeId type,
                                 std::unordered_set<std::uint32_t>& seen) const {
   if (!types_.valid(type) || types_.is_error(type)) return true;
   if (types_.is_void(type)) return false;
+  if (types_.is_elements(type)) return false;
   if (types_.is_const(type)) {
     const TypeId base = types_.unqualified(type);
     if (types_.is_shared_class(base)) return shared_class_const_shareable(base);

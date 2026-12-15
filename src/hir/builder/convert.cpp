@@ -37,21 +37,138 @@ HirExprId HirBuilder::make_error(Span span) {
   return unit_.add_expr(types_.error_type(), span, hir::HirError{});
 }
 
+const ast::StructDecl* HirBuilder::find_struct_declaration(TypeId type) const {
+  for (const auto& [declared_type, declaration] : declared_structs_) {
+    if (declared_type == type) return declaration;
+  }
+  if (const auto found = generic_instance_decls_.find(type.value());
+      found != generic_instance_decls_.end()) {
+    return found->second;
+  }
+  return nullptr;
+}
+
 HirExprId HirBuilder::default_field_value(TypeId type, Span span) {
-  if (const auto ctor = default_constructor_for(type, span); ctor.has_value()) {
-    return unit_.add_expr(type, span, hir::HirConstruct{*ctor, {}});
-  }
-  if (types_.valid(type) && types_.kind(type) == TypeKind::Array) {
-    // Array elements receive the same default initialization as a struct field.
-    const auto& array = types_.info(type);
-    std::vector<HirExprId> elements;
-    elements.reserve(static_cast<std::size_t>(array.length));
-    for (std::uint64_t i = 0; i < array.length; ++i) {
-      elements.push_back(default_field_value(array.element, span));
+  return default_value(type, span);
+}
+
+HirExprId HirBuilder::build_default_member_initializer(
+    const ast::StructDecl* declaration, TypeId owner, const ast::FieldDecl& field,
+    TypeId field_type) {
+  const std::uint32_t saved_unit = current_unit_;
+  const TypeId saved_owner = current_method_owner_;
+  const auto saved_type_bindings = type_bindings_;
+  const auto saved_value_bindings = value_bindings_;
+  if (declaration != nullptr) {
+    for (std::size_t u = 0; u < programs_.size(); ++u) {
+      for (const ast::StructDecl* candidate : programs_[u]->structs) {
+        if (candidate == declaration) {
+          current_unit_ = static_cast<std::uint32_t>(u);
+          break;
+        }
+      }
     }
-    return unit_.add_expr(type, span, hir::HirArrayLiteral{std::move(elements)});
   }
-  return zero_expr(type, span);
+  const TypeId owner_base = types_.unqualified(owner);
+  if (owner_base.valid()) {
+    if (const auto bindings =
+            generic_instance_type_bindings_.find(owner_base.value());
+        bindings != generic_instance_type_bindings_.end()) {
+      for (const auto& [name, type] : bindings->second) type_bindings_[name] = type;
+    }
+    if (const auto bindings =
+            generic_instance_value_bindings_.find(owner_base.value());
+        bindings != generic_instance_value_bindings_.end()) {
+      for (const auto& [name, value] : bindings->second) value_bindings_[name] = value;
+    }
+  }
+  current_method_owner_ = owner_base;
+  const HirExprId value = build_expr(*field.default_init, field_type);
+  current_unit_ = saved_unit;
+  current_method_owner_ = saved_owner;
+  type_bindings_ = saved_type_bindings;
+  value_bindings_ = saved_value_bindings;
+  return value;
+}
+
+HirExprId HirBuilder::default_value(TypeId type, Span span) {
+  if (!types_.valid(type) || types_.is_error(type)) return make_error(span);
+  const TypeId base = types_.unqualified(type);
+  if (types_.is_elements(base)) {
+    error(span, DiagId::SemaTypeMismatch,
+          "'Elements<T>' is a read-only view and has no default value");
+    return make_error(span);
+  }
+  if (const auto ctor = default_constructor_for(base, span); ctor.has_value()) {
+    return unit_.add_expr(base, span, hir::HirConstruct{*ctor, {}});
+  }
+  switch (types_.kind(base)) {
+    case TypeKind::Enum: {
+      const auto& variants = types_.info(base).variants;
+      const std::uint64_t value =
+          variants.empty() ? 0 : static_cast<std::uint64_t>(variants.front().value);
+      return unit_.add_expr(base, span, hir::HirIntLiteral{value});
+    }
+    case TypeKind::Union: return zero_expr(base, span);
+    case TypeKind::Variant: {
+      std::unordered_set<std::uint32_t> seen;
+      if (!type_has_default(base, seen)) {
+        error(span, DiagId::SemaMissingInitializer,
+              "variant '" + type_name(base) + "' has no default value");
+        return make_error(span);
+      }
+      std::vector<HirExprId> args;
+      for (TypeId payload : types_.info(base).alternatives.front().payload) {
+        args.push_back(default_value(payload, span));
+      }
+      return unit_.add_expr(base, span, hir::HirVariantConstruct{0, std::move(args)});
+    }
+    case TypeKind::Array: {
+      const auto& array = types_.info(base);
+      if (array.length > kMaxExpandedArrayElements) {
+        error(span, DiagId::SemaTypeMismatch,
+              "array default initialization exceeds the element expansion limit");
+        return make_error(span);
+      }
+      std::vector<HirExprId> elements;
+      elements.reserve(static_cast<std::size_t>(array.length));
+      for (std::uint64_t i = 0; i < array.length; ++i) {
+        elements.push_back(default_value(array.element, span));
+      }
+      return unit_.add_expr(base, span, hir::HirArrayLiteral{std::move(elements)});
+    }
+    case TypeKind::Struct: {
+      if (has_user_constructor(base)) {
+        error(span, DiagId::SemaMissingInitializer,
+              "type '" + type_name(base) + "' has no default value");
+        return make_error(span);
+      }
+      if (dtor_ids_.contains(base.value())) return zero_expr(base, span);
+      const TypeInfo& info = types_.info(base);
+      const ast::StructDecl* declaration = find_struct_declaration(base);
+      std::vector<HirExprId> fields;
+      fields.reserve(info.fields.size());
+      for (std::size_t i = 0; i < info.fields.size(); ++i) {
+        const StructField& field = info.fields[i];
+        const ast::FieldDecl* field_decl = nullptr;
+        if (declaration != nullptr && i < declaration->fields.size()) {
+          field_decl = &declaration->fields[i];
+        }
+        if (field_decl != nullptr && field_decl->default_init != nullptr) {
+          fields.push_back(
+              build_default_member_initializer(declaration, base, *field_decl, field.type));
+        } else {
+          if (field.is_const) {
+            error(span, DiagId::SemaMissingInitializer,
+                  "const field '" + field.name + "' must be initialized");
+          }
+          fields.push_back(default_value(field.type, span));
+        }
+      }
+      return unit_.add_expr(base, span, hir::HirStructLiteral{std::move(fields)});
+    }
+    default: return zero_expr(base, span);
+  }
 }
 
 HirExprId HirBuilder::zero_expr(TypeId type, Span span) {
@@ -72,7 +189,210 @@ HirExprId HirBuilder::zero_expr(TypeId type, Span span) {
   return unit_.add_expr(type, span, hir::HirZero{});
 }
 
-bool HirBuilder::convert_to(HirExprId& value, TypeId expected) {
+bool HirBuilder::can_convert_to_elements(TypeId source, TypeId target) const {
+  if (!types_.valid(source) || !types_.valid(target)) return false;
+  const TypeId target_base = types_.unqualified(target);
+  if (!types_.is_elements(target_base)) return false;
+  const TypeId source_base = types_.unqualified(source);
+  TypeId source_element{};
+  if (types_.kind(source_base) == TypeKind::Array ||
+      types_.is_dynamic_array(source_base)) {
+    source_element = types_.info(source_base).element;
+  } else if (types_.is_elements(source_base)) {
+    source_element = types_.info(source_base).element;
+  } else {
+    return false;
+  }
+  const TypeId target_element = types_.info(target_base).element;
+  return types_.unqualified(source_element) == types_.unqualified(target_element);
+}
+
+HirExprId HirBuilder::build_elements_view_conversion(HirExprId value, TypeId target,
+                                                     Span span) {
+  const TypeId target_base = types_.unqualified(target);
+  const TypeId element = types_.info(target_base).element;
+  const TypeId pointer_type = types_.pointer_to(element);
+  const TypeId source_type = unit_.expr(value).type;
+  const TypeId source_base = types_.unqualified(source_type);
+  const TypeId isize = types_.isize_type();
+  const auto* existing_read = std::get_if<hir::HirPlaceRead>(&unit_.expr(value).data);
+  if (types_.kind(source_base) == TypeKind::Array) {
+    const std::uint64_t count = types_.info(source_base).length;
+    HirExprId data{};
+    if (existing_read != nullptr) {
+      hir::HirPlace place = existing_read->place;
+      if (count == 0) {
+        data = unit_.add_expr(pointer_type, span, hir::HirNullLiteral{});
+      } else {
+        const HirExprId zero_index =
+            unit_.add_expr(isize, span, hir::HirIntLiteral{0});
+        place.projections.push_back(
+            hir::HirProjection{hir::HirProjection::Kind::Index, zero_index, 0});
+        data = unit_.add_expr(pointer_type, span, hir::HirAddressOfRead{value, place});
+      }
+    } else {
+      const LocalId temp = add_local(
+          interner_.intern("$elemtemp" + std::to_string(match_counter_++)), source_type,
+          false, false, span, false);
+      pending_stmts_.push_back(unit_.add_stmt(span, hir::HirLocalDecl{temp, value}));
+      if (count == 0) {
+        data = unit_.add_expr(pointer_type, span, hir::HirNullLiteral{});
+      } else {
+        const HirExprId zero_index =
+            unit_.add_expr(isize, span, hir::HirIntLiteral{0});
+        hir::HirPlace place{
+            temp,
+            {hir::HirProjection{hir::HirProjection::Kind::Index, zero_index, 0}}};
+        data = unit_.add_expr(pointer_type, span, hir::HirAddressOf{place});
+      }
+    }
+    const HirExprId length =
+        unit_.add_expr(isize, span, hir::HirIntLiteral{count});
+    return unit_.add_expr(
+        target, span,
+        hir::HirStructLiteral{std::vector<HirExprId>{data, length}});
+  }
+  if (types_.is_dynamic_array(source_base)) {
+    hir::HirPlace place{};
+    HirExprId source_for_data{};
+    HirExprId source_for_length{};
+    if (existing_read != nullptr) {
+      place = existing_read->place;
+      source_for_data = value;
+      source_for_length = unit_.add_expr(source_type, span,
+                                         hir::HirPlaceRead{place});
+    } else {
+      const LocalId temp = add_local(
+          interner_.intern("$elemtemp" + std::to_string(match_counter_++)), source_type,
+          false, false, span, false);
+      pending_stmts_.push_back(unit_.add_stmt(span, hir::HirLocalDecl{temp, value}));
+      place = hir::HirPlace{temp, {}};
+      source_for_data = unit_.add_expr(source_type, span, hir::HirPlaceRead{place});
+      source_for_length = unit_.add_expr(source_type, span,
+                                         hir::HirPlaceRead{place});
+    }
+    const HirExprId data =
+        unit_.add_expr(pointer_type, span, hir::HirArrayData{source_for_data});
+    const HirExprId length =
+        unit_.add_expr(isize, span, hir::HirDynamicLength{source_for_length});
+    return unit_.add_expr(
+        target, span,
+        hir::HirStructLiteral{std::vector<HirExprId>{data, length}});
+  }
+  if (types_.is_elements(source_base)) return value;
+  error(span, DiagId::SemaTypeMismatch,
+        "cannot convert '" + type_name(source_type) + "' to '" + type_name(target) + "'");
+  return make_error(span);
+}
+
+bool HirBuilder::can_implicitly_convert(TypeId from, TypeId to) const {
+  if (!types_.valid(from) || !types_.valid(to)) return false;
+  if (from == to) return true;
+  if (types_.implicitly_convertible(from, to)) return true;
+  if (types_.is_elements(to) && can_convert_to_elements(from, to)) return true;
+  const TypeId target = types_.unqualified(to);
+  if (!types_.is_struct(target) || types_.is_elements(target)) return false;
+  const auto found = ctor_lists_.find(target.value());
+  if (found == ctor_lists_.end()) return false;
+  for (FuncId id : found->second) {
+    const hir::HirFunction& function = unit_.function(id);
+    if (!function.is_implicit || function.params.size() != 2) continue;
+    const hir::HirLocal& param = function.locals[function.params[1].value()];
+    const bool by_ref = param.mode == hir::ParamMode::ConstRef;
+    if (param.mode != hir::ParamMode::Value && !by_ref) continue;
+    const TypeId param_type =
+        by_ref && types_.is_pointer(param.type)
+            ? types_.info(param.type).element
+            : param.type;
+    if (types_.implicitly_convertible(from, param_type) ||
+        can_convert_to_elements(from, param_type) ||
+        types_.unqualified(from) == types_.unqualified(param_type)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool HirBuilder::try_implicit_conversion(HirExprId& value, TypeId expected, Span span) {
+  if (!value.valid() || !types_.valid(expected)) return false;
+  const TypeId source = unit_.expr(value).type;
+  const TypeId target = types_.unqualified(expected);
+  if (!types_.is_struct(target) || types_.is_elements(target)) return false;
+  const auto found = ctor_lists_.find(target.value());
+  if (found == ctor_lists_.end()) return false;
+  struct Candidate {
+    FuncId id;
+    int rank;
+  };
+  std::vector<Candidate> viable;
+  for (FuncId id : found->second) {
+    const hir::HirFunction& function = unit_.function(id);
+    if (!function.is_implicit || function.params.size() != 2) continue;
+    const hir::HirLocal& param = function.locals[function.params[1].value()];
+    const bool by_ref = param.mode == hir::ParamMode::ConstRef;
+    if (param.mode != hir::ParamMode::Value && !by_ref) continue;
+    const TypeId param_type =
+        by_ref && types_.is_pointer(param.type)
+            ? types_.info(param.type).element
+            : param.type;
+    int rank = -1;
+    if (types_.unqualified(source) == types_.unqualified(param_type)) {
+      rank = 0;
+    } else if (!by_ref && types_.implicitly_convertible(source, param_type)) {
+      rank = 1;
+    } else if (!by_ref && can_convert_to_elements(source, param_type)) {
+      rank = 1;
+    }
+    if (rank < 0) continue;
+    if (by_ref) {
+      if (rank != 0) continue;
+      if (!std::holds_alternative<hir::HirPlaceRead>(unit_.expr(value).data)) continue;
+    }
+    viable.push_back({id, rank});
+  }
+  if (viable.empty()) return false;
+  int best = viable.front().rank;
+  for (const Candidate& candidate : viable) best = std::min(best, candidate.rank);
+  std::vector<Candidate> top;
+  for (const Candidate& candidate : viable) {
+    if (candidate.rank == best) top.push_back(candidate);
+  }
+  if (top.size() > 1) {
+    error(span, DiagId::SemaDuplicateName,
+          "ambiguous implicit conversion to '" + type_name(target) + "'");
+    value = make_error(span);
+    return true;
+  }
+  const FuncId ctor = top.front().id;
+  const hir::HirFunction& function = unit_.function(ctor);
+  const hir::HirLocal& param = function.locals[function.params[1].value()];
+  const bool by_ref = param.mode == hir::ParamMode::ConstRef;
+  const TypeId param_type =
+      by_ref && types_.is_pointer(param.type) ? types_.info(param.type).element
+                                              : param.type;
+  HirExprId argument = value;
+  if (by_ref) {
+    const auto* read = std::get_if<hir::HirPlaceRead>(&unit_.expr(argument).data);
+    if (read == nullptr) return false;
+    const TypeId pointer_type = types_.pointer_to(param_type);
+    argument = unit_.add_expr(pointer_type, span,
+                              hir::HirAddressOfRead{argument, read->place});
+  } else {
+    if (unit_.expr(argument).type != param_type) {
+      if (can_convert_to_elements(unit_.expr(argument).type, param_type)) {
+        argument = build_elements_view_conversion(argument, param_type, span);
+      } else if (types_.implicitly_convertible(unit_.expr(argument).type, param_type)) {
+        argument = unit_.add_expr(param_type, span, hir::HirConvert{argument});
+      } else {
+        return false;
+      }
+    }
+  }
+  value = unit_.add_expr(target, span, hir::HirConstruct{ctor, {argument}});
+  return true;
+}
+
+bool HirBuilder::convert_to(HirExprId& value, TypeId expected, bool allow_implicit) {
   if (!value.valid() || !expected.valid()) return true;
   const TypeId actual = unit_.expr(value).type;
   if (actual == expected || types_.is_error(actual) || types_.is_error(expected)) return true;
@@ -166,9 +486,19 @@ bool HirBuilder::convert_to(HirExprId& value, TypeId expected) {
         expected, span, hir::HirMakeDelegate{value, function_value->function});
     return true;
   }
-  if (!types_.implicitly_convertible(actual, expected)) return false;
-  const Span span = unit_.expr(value).span;
-  value = unit_.add_expr(expected, span, hir::HirConvert{value});
-  return true;
+  if (types_.implicitly_convertible(actual, expected)) {
+    const Span span = unit_.expr(value).span;
+    value = unit_.add_expr(expected, span, hir::HirConvert{value});
+    return true;
+  }
+  if (types_.is_elements(expected) && can_convert_to_elements(actual, expected)) {
+    const Span span = unit_.expr(value).span;
+    value = build_elements_view_conversion(value, expected, span);
+    return true;
+  }
+  if (allow_implicit && try_implicit_conversion(value, expected, unit_.expr(value).span)) {
+    return true;
+  }
+  return false;
 }
 }  // namespace muc

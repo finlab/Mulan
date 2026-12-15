@@ -48,7 +48,7 @@ nocopy struct Pair2 {
 }
 
 Pair2 make_pair() {
-    Pair2 p = {};
+    Pair2 p = Pair2();
     p.a.r = new Res();
     p.b.r = new Res();
     return move p;

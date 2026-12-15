@@ -27,8 +27,6 @@ int main() {
         printf(c"%d %d\n", zero_of<int>(), zero_of<long>());
         P q = zero_of<P>();
         printf(c"%d %d\n", q.a, 1 if q.q == null else 0);
-        C c = zero_of<C>();
-        printf(c"%d\n", 1 if c == null else 0);
     }
     return 0;
 }

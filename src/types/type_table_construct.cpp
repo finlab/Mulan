@@ -109,6 +109,37 @@ TypeId TypeTable::dynamic_array_of(TypeId element) const {
   return id;
 }
 
+TypeId TypeTable::elements_type(TypeId element) const {
+  if (auto found = elements_types_.find(element.value()); found != elements_types_.end()) {
+    return found->second;
+  }
+  TypeInfo info;
+  info.kind = TypeKind::Struct;
+  info.is_elements = true;
+  info.element = element;
+  info.name = "Elements<" + std::string(types_[element.value()].name) + ">";
+  const std::vector<StructFieldSpec> fields{
+      {"$data", pointer_to(element), true, false, false},
+      {"$len", isize_type(), true, false, false}};
+  std::uint64_t bits = 0;
+  std::uint32_t align = 1;
+  info.layout_valid =
+      compute_struct_layout(*this, fields, false, 0, info.fields, bits, align);
+  if (info.layout_valid) {
+    info.bits = bits;
+    info.align = align;
+    info.is_complete = true;
+  } else {
+    info.fields.clear();
+    info.bits = 0;
+    info.is_complete = false;
+  }
+  const TypeId id{static_cast<std::uint32_t>(types_.size())};
+  types_.push_back(std::move(info));
+  elements_types_.emplace(element.value(), id);
+  return id;
+}
+
 TypeId TypeTable::struct_type(std::string name,
                               const std::vector<StructFieldSpec>& fields) const {
   return struct_type(name, name, fields);

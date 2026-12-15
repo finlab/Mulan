@@ -6,8 +6,8 @@ interface I {
     int code() const;
 }
 
-class MyErr : I, Error {
-    int v;
+const class MyErr : I, Error {
+    private int v;
 
     MyErr(int x) { v = x; }
     int code() const { return v; }

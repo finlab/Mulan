@@ -12,7 +12,7 @@ int main() {
         counter -= 2;
         if counter != 5 { return 3; }
 
-        int[2] a = {1, 2};
+        int[2] a = [1, 2];
         ptr = &a[0];
         ptr++;
         if ptr != &a[1] { return 4; }

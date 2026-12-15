@@ -6,7 +6,7 @@ class C {
     }
 
     int apply() {
-        auto f = [this](int y) => this.v + y;
+        auto f = lambda [this](int y) => this.v + y;
         return f(3);
     }
 }

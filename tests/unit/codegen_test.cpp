@@ -233,7 +233,7 @@ MU_TEST(codegen, lowers_explicit_casts) {
 
 MU_TEST(codegen, lowers_pointer_arithmetic) {
   Emitted emitted(
-      "int f() { int[4] a = {1, 2, 3, 4}; int* p = &a[1]; // SAFETY: in bounds\n"
+      "int f() { int[4] a = [1, 2, 3, 4]; int* p = &a[1]; // SAFETY: in bounds\n"
       " unsafe { return *(p + 1); } }\n");
   CHECK(emitted.result.ok);
   if (!emitted.result.ok) return;
@@ -293,8 +293,8 @@ MU_TEST(codegen, lowers_match_to_branches) {
 MU_TEST(codegen, declares_variadic_extern_functions) {
   Emitted emitted(
       "extern int _snprintf(byte* buffer, isize count, byte* format, ...);\n"
-      "int main() { byte[8] buf = {0, 0, 0, 0, 0, 0, 0, 0}; "
-      "byte[3] fmt = {37, 100, 0}; // SAFETY: buffer is large enough\n"
+      "int main() { byte[8] buf = [0, 0, 0, 0, 0, 0, 0, 0]; "
+      "byte[3] fmt = [37, 100, 0]; // SAFETY: buffer is large enough\n"
       "unsafe { return _snprintf(&buf[0], 8, &fmt[0], 42); } }\n");
   CHECK(emitted.result.ok);
   if (!emitted.result.ok) return;
@@ -396,7 +396,7 @@ MU_TEST(codegen, lowers_dynamic_upcasts) {
 MU_TEST(codegen, lowers_dynamic_is_and_as) {
   Emitted emitted(
       "interface I { int get() const; }\n"
-      "class A : I, Exception { int v; A(int x) { v = x; } int get() const { return v; } }\n"
+      "const class A : I, Exception { private int v; A(int x) { v = x; } int get() const { return v; } }\n"
       "int main() { A a = new A(5); dynamic I d = a; A e = d as A; "
       "return 1 if d is A else 0; }\n");
   CHECK(emitted.result.ok);
@@ -408,7 +408,7 @@ MU_TEST(codegen, lowers_dynamic_is_and_as) {
 MU_TEST(codegen, builds_interface_tables_for_interface_catch) {
   Emitted emitted(
       "interface I { int get() const; }\n"
-      "class C : I, Exception { int v; C(int x) { v = x; } int get() const { return v; } }\n"
+      "const class C : I, Exception { private int v; C(int x) { v = x; } int get() const { return v; } }\n"
       "int main() { try { throw new C(9); } catch (I e) { return e.get() - 9; } }\n");
   CHECK(emitted.result.ok);
   if (!emitted.result.ok) return;
@@ -418,7 +418,7 @@ MU_TEST(codegen, builds_interface_tables_for_interface_catch) {
 
 MU_TEST(codegen, lowers_exceptions_without_setjmp) {
   Emitted emitted(
-      "class E : Error { int v; E(int x) { v = x; } int get() const { return v; } }\n"
+      "const class E : Error { private int v; E(int x) { v = x; } int get() const { return v; } }\n"
       "int f(int x) { try { throw new E(x); } catch (E e) { return e.get(); } }\n"
       "int main() { return f(-2); }\n");
   CHECK(emitted.result.ok);
@@ -442,7 +442,7 @@ MU_TEST(codegen, lowers_dynamic_interface_dispatch) {
 MU_TEST(codegen, releases_dynamic_interface_values) {
   Emitted emitted(
       "interface I { int get() const; }\n"
-      "class C : I, Exception { int v; C(int x) { v = x; } int get() const { return v; } }\n"
+      "const class C : I, Exception { private int v; C(int x) { v = x; } int get() const { return v; } }\n"
       "int helper() { C c = new C(1); dynamic I d = c; return d.get(); }\n"
       "int main() { return helper(); }\n");
   CHECK(emitted.result.ok);
@@ -543,7 +543,7 @@ MU_TEST(codegen, lowers_variants) {
 
 MU_TEST(codegen, lowers_for_reference_bindings) {
   Emitted emitted(
-      "int main() { int[3] a = {1, 2, 3}; for ref x in a { x = x * 2; } "
+      "int main() { int[3] a = [1, 2, 3]; for ref x in a { x = x * 2; } "
       "return a[0] - 2; }\n");
   CHECK(emitted.result.ok);
   if (!emitted.result.ok) return;
@@ -623,7 +623,7 @@ MU_TEST(codegen, folds_sizeof_to_a_constant) {
 
 MU_TEST(codegen, safety_checks_raise_instead_of_aborting) {
   Emitted emitted(
-      "int main() { int[2] a = {1, 2}; try { return a[5]; } "
+      "int main() { int[2] a = [1, 2]; try { return a[5]; } "
       "catch (IndexError e) { return 3; } }\n");
   CHECK(emitted.result.ok);
   if (!emitted.result.ok) return;
@@ -632,7 +632,7 @@ MU_TEST(codegen, safety_checks_raise_instead_of_aborting) {
 }
 
 MU_TEST(codegen, lowers_array_access_and_bounds) {
-  Emitted emitted("int f() { int[3] a = {1, 2, 3}; return a[1]; }\n");
+  Emitted emitted("int f() { int[3] a = [1, 2, 3]; return a[1]; }\n");
   CHECK(emitted.result.ok);
   if (!emitted.result.ok) return;
   CHECK(emitted.result.ir.find("[3 x i32]") != std::string::npos);
@@ -717,7 +717,7 @@ MU_TEST(codegen, empty_struct_lowers_zero_sized_values) {
       "}\n"
       "int main() {\n"
       "    Empty e = {};\n"
-      "    Empty[4] a = {};\n"
+      "    Empty[4] a = [];\n"
       "    Holder h = {1, {}, 2};\n"
       "    Only c = new Only();\n"
       "    return (sizeof(Empty) as int) + (sizeof(Holder) as int) - 8 + h.x - 2\n"

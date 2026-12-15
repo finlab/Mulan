@@ -3,7 +3,7 @@
 unit index_long;
 
 int main() {
-    int[2] a = {1, 2};
+    int[2] a = [1, 2];
     long i = 0;
     if a[i] != 1 { return 1; }
     if a[1l] != 2 { return 2; }

@@ -6,7 +6,7 @@ use std.mem;
 unsafe int inner_full;
 unsafe int inner_partial;
 
-class Boom : Exception {
+const class Boom : Exception {
     Boom() { }
 }
 

@@ -21,7 +21,7 @@ class Counter {
         unsafe { live -= 1; }
     }
 
-    void install() { cb = [weak this] () => n; }
+    void install() { cb = lambda [weak this] () => n; }
 }
 
 int main() {

@@ -17,7 +17,7 @@ class R {
     }
 }
 
-class Boom : Exception { }
+const class Boom : Exception { }
 
 R take(move R a) {
     return move a;

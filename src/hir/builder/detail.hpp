@@ -21,6 +21,10 @@
 namespace muc {
 namespace hir_detail {
 
+// Implementation limit for compile-time array-literal expansion and recursive default
+// filling. Prevents range fills like `[0..1000000000]` from exhausting compiler memory.
+inline constexpr std::uint64_t kMaxExpandedArrayElements = 1'000'000;
+
 bool param_is_const(ast::ParamMode mode);
 
 // Returns the `move` expression at the root of `expr` (through parentheses), or null.

@@ -25,7 +25,7 @@ struct Boxed<T> {
 int main() {
     // SAFETY: the test driver only writes to stdout through C stdio.
     unsafe {
-        Plain a;
+        Plain a = Plain();
         if a.x != 7 { puts(c"struct declaration"); return 1; }
 
         Plain b = Plain();
@@ -34,7 +34,7 @@ int main() {
         NoCtor c = new NoCtor;
         if c.get() != 5 { puts(c"class default member initializer"); return 3; }
 
-        Boxed<int> g;
+        Boxed<int> g = Boxed<int>();
         if g.n != 2 { puts(c"generic instance default member initializer"); return 4; }
 
         puts(c"default ctor ok");

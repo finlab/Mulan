@@ -4,7 +4,7 @@ unit const_arr_member_write;
 struct P { public int x; }
 
 int main() {
-    const P[2] arr = { P(1), P(2) };
+    const P[2] arr = [ P(1), P(2) ];
     arr[0].x = 99;
     return 0;
 }

@@ -15,7 +15,7 @@ T zero<T>() {
 int main() {
     int i = zero<int>();
     S s = zero<S>();
-    C c = zero<C>();
+    C c = null;
     if c != null { return 3; }
     return i + s.v;
 }

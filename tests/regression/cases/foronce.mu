@@ -15,7 +15,7 @@ struct Row { int[3] v; }
 int main() {
     // SAFETY: the test driver only writes to stdout through C stdio and its own counter.
     unsafe {
-        Row[2] rows = {};
+        Row[2] rows = [];
         rows[0].v[0] = 9;
         int t = 0;
         Row r = rows[idx()];

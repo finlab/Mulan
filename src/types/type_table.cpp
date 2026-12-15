@@ -70,6 +70,12 @@ TypeTable::TypeTable(const TargetInfo& target)
   arithmetic_error_ = class_type("ArithmeticError", {});
   out_of_memory_error_ = class_type("OutOfMemoryError", {});
   thread_start_error_ = class_type("ThreadStartError", {});
+  // Language-provided error classes are the built-in const throwables (decision 109).
+  for (TypeId error : {index_error_, null_error_, type_cast_error_, borrow_conflict_error_,
+                       weak_error_, invalid_operation_error_, arithmetic_error_,
+                       out_of_memory_error_, thread_start_error_}) {
+    mark_const_decl(error);
+  }
 }
 
 std::optional<TypeId> TypeTable::named_type(std::string_view name) const {
@@ -251,7 +257,8 @@ bool TypeTable::implicitly_convertible(TypeId from, TypeId to) const {
     }
   }
   if (is_null(from) && (is_pointer(to) || is_function_pointer(to) || is_delegate(to) ||
-                        is_weak(to) || is_class(to) || is_interface_value(to))) {
+                        is_weak(to) || is_dynamic_array(to) || is_class(to) ||
+                        is_interface_value(to))) {
     return true;
   }
   if (is_class(from) && is_weak(to)) return info(to).element == from;

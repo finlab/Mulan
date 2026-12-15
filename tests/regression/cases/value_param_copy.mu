@@ -35,7 +35,7 @@ void mutate(Holder h) {
 int read_tag(Holder h) { return h.tag; }
 
 void clear_bag(Bag b) {
-    b.data = {};
+    b.data = [];
     b.tag = 9;
 }
 

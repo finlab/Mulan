@@ -107,6 +107,8 @@ add_library(muc_core STATIC
   src/hir/builder/operator.cpp
   src/hir/builder/comptime.cpp
   src/hir/builder/decl_type.cpp
+  src/hir/builder/aggregate_construct.cpp
+  src/hir/builder/reserved_names.cpp
   src/hir/builder/anonymous_union.cpp
   src/hir/builder/promote.cpp
   src/hir/builder/conformance.cpp
@@ -141,6 +143,7 @@ add_library(muc_core STATIC
   src/hir/builder/expr_name.cpp
   src/hir/builder/expr_ops.cpp
   src/hir/builder/expr_aggregate.cpp
+  src/hir/builder/array_literal.cpp
   src/hir/builder/expr_call.cpp
   src/hir/builder/expr_call_name.cpp
   src/hir/builder/nonbinary.cpp

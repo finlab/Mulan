@@ -47,9 +47,9 @@ int main() {
         return 1;
     }
     // Differential check against the HIR layout of the same array types.
-    P[2] p2 = {};
-    int[2][4] grid = {};
-    int*[2] ptrs = {};
+    P[2] p2 = [];
+    int[2][4] grid = [];
+    int*[2] ptrs = [];
     if sizeof(p2) as int != 32 {
         return 2;
     }

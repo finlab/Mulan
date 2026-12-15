@@ -83,6 +83,32 @@ HirExprId HirBuilder::build_call_expression(const ast::CallExpr& call, const ast
                 "named arguments are only allowed in struct/class/union construction");
         }
       }
+      if (call.callee != nullptr && call.callee->kind == ast::NodeKind::TypeName) {
+        const auto& type_name = static_cast<const ast::TypeNameExpr&>(*call.callee);
+        const TypeId type = type_name.type != nullptr ? lower_type(*type_name.type)
+                                                      : types_.error_type();
+        if (types_.is_error(type)) return make_error(expr.span);
+        if (types_.is_class(type)) {
+          error(expr.span, DiagId::SemaUnsupported,
+                "class '" + this->type_name(type) + "' cannot be constructed with '" +
+                    this->type_name(type) + "(...)'; use 'new " + this->type_name(type) + "'");
+          return make_error(expr.span);
+        }
+        if (!call.args.empty() || !call.arg_names.empty()) {
+          error(expr.span, DiagId::SemaArgumentCount,
+                "default construction of '" + this->type_name(type) +
+                    "' takes no arguments");
+          return make_error(expr.span);
+        }
+        const TypeId base = types_.unqualified(type);
+        if (types_.is_void(base) || types_.is_elements(base) ||
+            types_.is_dynamic_array(base) || types_.is_interface_value(base)) {
+          error(expr.span, DiagId::SemaTypeMismatch,
+                "'" + this->type_name(type) + "()' has no default construction");
+          return make_error(expr.span);
+        }
+        return finish(default_value(type, expr.span));
+      }
       if (call.callee != nullptr &&
           call.callee->kind != ast::NodeKind::Identifier &&
           call.callee->kind != ast::NodeKind::Field) {
@@ -975,6 +1001,18 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
           return finish(
               add(types_.isize_type(), hir::HirDynamicLength{value}));
         }
+        if (types_.is_elements(receiver_type) &&
+            interner_.view(member.field) == "length") {
+          if (!call.args.empty()) {
+            error(expr.span, DiagId::SemaArgumentCount,
+                  "'length()' takes no arguments");
+          }
+          hir::HirPlace len_place = *receiver;
+          len_place.projections.push_back(
+              hir::HirProjection{hir::HirProjection::Kind::Field, HirExprId{}, 1});
+          return finish(add(types_.isize_type(),
+                            hir::HirPlaceRead{len_place}));
+        }
         if (!types_.is_struct(receiver_type) && !types_.is_class(receiver_type) &&
             !types_.is_variant(receiver_type)) {
           error(expr.span, DiagId::SemaTypeMismatch,
@@ -1061,6 +1099,8 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
                     receiver_type, *generic_decl, member, receiver_place,
                     receiver_via_pointer, call, expr.span, generic_args,
                     call.type_args.empty() ? nullptr : &explicit_types)) {
+              check_const_object_call(receiver_type, receiver_place,
+                                      unit_.function(*instance).is_const_method, expr.span);
               const TypeId result = unit_.function(*instance).return_type;
               note_call_arguments(*instance, 0, generic_args, expr.span);
               HirExprId call =
@@ -1110,6 +1150,7 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
           error(expr.span, DiagId::SemaConstMethod,
                 "const method cannot call a non-const method on 'this'");
         }
+        check_const_object_call(receiver_type, *receiver, function.is_const_method, expr.span);
         if (!function.is_const_method && !function.is_move_method &&
             place_is_const(*receiver)) {
           // A `const` local, `const ref` parameter, or const view is readonly

@@ -15,7 +15,7 @@ int main() {
     unsafe {
         int x = 0;
         int* p = &x;
-        int[4] arr = {0, 0, 0, 0};
+        int[4] arr = [0, 0, 0, 0];
         S s = {};
 
         printf(c"%d %d %d %d\n", sizeof(int) as int, sizeof(x) as int, (sizeof *p) as int,

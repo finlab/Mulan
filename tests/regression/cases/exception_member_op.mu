@@ -2,7 +2,7 @@ unit exception_member_op;
 
 use cstd.stdio;
 
-class Boom : Exception {
+const class Boom : Exception {
     Boom() { }
 }
 

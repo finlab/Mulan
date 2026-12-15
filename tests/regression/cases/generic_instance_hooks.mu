@@ -21,7 +21,7 @@ struct M<T> {
 int main() {
     // SAFETY: test driver.
     unsafe {
-        M<int> a = {};
+        M<int> a = M<int>();
         a.v = 5;
         M<int> b = a;
         printf(c"b=%d copies=%d\n", b.v, copies);

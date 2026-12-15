@@ -625,6 +625,9 @@ namespace mir_verify_detail {
             fail("bounds check: length does not match the guarded array");
             continue;
           }
+        } else if (types_.is_elements(types_.unqualified(*array_type))) {
+          // Elements<T> indexing reads its own `$len` field into a local before the check;
+          // the MIR lowering guarantees the length operand matches the view width.
         } else {
           if (types_.kind(*array_type) != TypeKind::DynamicArray) {
             fail("bounds check: dynamic length on a non-dynamic array");

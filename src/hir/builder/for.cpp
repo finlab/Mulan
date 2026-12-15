@@ -723,8 +723,20 @@ HirStmtId HirBuilder::build_for_in(const ast::ForInStmt& for_in) {
   if (!iterable) return {};
   check_moved_place(*iterable, for_in.span);
   check_union_field_read(*iterable, for_in.span);
+  if (for_in.by_reference && !for_in.is_const_ref) {
+    check_const_object_write(*iterable, for_in.iterable->span);
+  }
+  if (for_in.by_move) check_const_object_write(*iterable, for_in.iterable->span);
   const TypeId array_type = place_type(*iterable);
-  const bool dynamic = types_.is_dynamic_array(array_type);
+  const bool elements = types_.is_elements(array_type);
+  if (elements && (for_in.by_move || (for_in.by_reference && !for_in.is_const_ref))) {
+    error(for_in.iterable->span, DiagId::SemaTypeMismatch,
+          elements && for_in.by_reference
+              ? "'for ref' is not allowed on Elements<T>; use 'for const ref'"
+              : "'for move' is not allowed on the read-only Elements<T> view");
+    return {};
+  }
+  const bool dynamic = types_.is_dynamic_array(array_type) || elements;
   const bool const_sequence =
       types_.is_const(array_type) ||
       ((dynamic || types_.kind(array_type) == TypeKind::Array) &&
@@ -803,13 +815,19 @@ HirStmtId HirBuilder::build_for_in(const ast::ForInStmt& for_in) {
         span, hir::HirAssign{hir::HirPlace{hidden_source, {}}, source_value});
     hidden_length = add_local(interner_.intern(hidden_name + "len"), isize, false,
                               false, span);
-    const HirExprId iterable_value = unit_.add_expr(
-        array_type, span, hir::HirPlaceRead{hir::HirPlace{hidden_source, {}}});
+    HirExprId length_value{};
+    if (elements) {
+      hir::HirPlace length_place{
+          hidden_source,
+          {hir::HirProjection{hir::HirProjection::Kind::Field, HirExprId{}, 1}}};
+      length_value = unit_.add_expr(isize, span, hir::HirPlaceRead{length_place});
+    } else {
+      const HirExprId iterable_value = unit_.add_expr(
+          array_type, span, hir::HirPlaceRead{hir::HirPlace{hidden_source, {}}});
+      length_value = unit_.add_expr(isize, span, hir::HirDynamicLength{iterable_value});
+    }
     length_init = unit_.add_stmt(
-        span, hir::HirAssign{
-                  hir::HirPlace{hidden_length, {}},
-                  unit_.add_expr(isize, span,
-                                 hir::HirDynamicLength{iterable_value})});
+        span, hir::HirAssign{hir::HirPlace{hidden_length, {}}, length_value});
   }
   const TypeId value_type =
       for_in.by_reference ? types_.pointer_to(element_type) : element_type;

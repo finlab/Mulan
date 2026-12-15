@@ -14,7 +14,7 @@ const ref int peek(const ref Vec v, isize i) {
 void bump(ref int x) { x += 1; }
 
 int main() {
-    int[2] a = {1, 2};
+    int[2] a = [1, 2];
     Vec v = {2, &a[0]};
     bump(peek(v, 0));
     return 0;
