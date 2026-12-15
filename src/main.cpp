@@ -426,11 +426,19 @@ int build_file(const char* path, const std::string& output, const std::string& c
       return kExitFailure;
     }
   }
+  if (result.uses_task_runtime) {
+    std::string runtime_error;
+    if (!ensure_task_runtime(front_end.target, cc, runtime_objects, runtime_error)) {
+      std::cerr << "muc: " << runtime_error << '\n';
+      return kExitFailure;
+    }
+  }
   if (result.uses_gate_runtime) {
     // The gate runtime is only needed by shared class lock/drop paths; linking it
     // unconditionally would require a GCC-compatible C compiler for every build.
     std::string runtime_error;
-    if (!ensure_sync_runtime(front_end.target, cc, runtime_objects, runtime_error)) {
+    if (!ensure_sync_runtime(front_end.target, cc, runtime_objects, runtime_error,
+                             result.uses_task_runtime)) {
       std::cerr << "muc: " << runtime_error << '\n';
       return kExitFailure;
     }
@@ -785,7 +793,14 @@ int run(int argc, char** argv) {
       std::cerr << "muc: " << error << '\n';
       return kExitFailure;
     }
-    if (!ensure_sync_runtime(target, cc, objects, error)) {
+    const bool task_runtime =
+        target.arch == muc::Arch::X86_64 &&
+        (target.os == muc::Os::Windows || target.os == muc::Os::Linux);
+    if (task_runtime && !ensure_task_runtime(target, cc, objects, error)) {
+      std::cerr << "muc: " << error << '\n';
+      return kExitFailure;
+    }
+    if (!ensure_sync_runtime(target, cc, objects, error, task_runtime)) {
       std::cerr << "muc: " << error << '\n';
       return kExitFailure;
     }

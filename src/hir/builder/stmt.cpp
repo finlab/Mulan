@@ -736,23 +736,21 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
     }
     case ast::NodeKind::BreakStmt: {
       flow_terminated_ = true;
-      if (loop_depth_ == 0) {
-        error(statement.span, DiagId::SemaLoopControl, "'break' outside a loop");
-      } else if (!para_loop_floors_.empty() &&
-                 loop_depth_ == para_loop_floors_.back()) {
+      if (!para_loop_floors_.empty() && loop_depth_ == para_loop_floors_.back()) {
         error(statement.span, DiagId::SemaParaControl,
               "'break' cannot leave a 'para' section");
+      } else if (loop_depth_ == 0) {
+        error(statement.span, DiagId::SemaLoopControl, "'break' outside a loop");
       }
       return unit_.add_stmt(statement.span, hir::HirBreak{});
     }
     case ast::NodeKind::ContinueStmt: {
       flow_terminated_ = true;
-      if (loop_depth_ == 0) {
-        error(statement.span, DiagId::SemaLoopControl, "'continue' outside a loop");
-      } else if (!para_loop_floors_.empty() &&
-                 loop_depth_ == para_loop_floors_.back()) {
+      if (!para_loop_floors_.empty() && loop_depth_ == para_loop_floors_.back()) {
         error(statement.span, DiagId::SemaParaControl,
               "'continue' cannot leave a 'para' section");
+      } else if (loop_depth_ == 0) {
+        error(statement.span, DiagId::SemaLoopControl, "'continue' outside a loop");
       }
       return unit_.add_stmt(statement.span, hir::HirContinue{});
     }
@@ -767,7 +765,30 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
       return result;
     }
     case ast::NodeKind::ForInStmt: {
-      return build_for_in(static_cast<const ast::ForInStmt&>(statement));
+      const auto& for_in = static_cast<const ast::ForInStmt&>(statement);
+      if (!for_in.is_para || !parallel_para_enabled()) return build_for_in(for_in);
+      if (single_threaded_) {
+        error(statement.span, DiagId::SemaUnsupported,
+              "'para for' is not available in single-threaded builds");
+      }
+      if (lock_depth_ > 0) {
+        error(statement.span, DiagId::SemaUnsupported,
+              "'para for' is not allowed inside 'lock'");
+      }
+      const LocalId list = add_local(
+          interner_.intern("$para_for_list" + std::to_string(match_counter_++)),
+          types_.pointer_to(types_.byte_type()), false, false, statement.span, false);
+      para_for_ctx_ = ParaForContext{list, &for_in, std::nullopt};
+      const HirStmtId loop = build_for_in(for_in);
+      para_for_ctx_.reset();
+      if (!loop.valid()) return {};
+      hir::HirBlock wrapper;
+      wrapper.stmts.push_back(
+          unit_.add_stmt(statement.span, hir::HirTaskListCreate{list}));
+      wrapper.stmts.push_back(loop);
+      wrapper.stmts.push_back(
+          unit_.add_stmt(statement.span, hir::HirTaskListJoin{list}));
+      return unit_.add_stmt(statement.span, std::move(wrapper));
     }
     case ast::NodeKind::ThrowStmt: {
       const auto& thrown = static_cast<const ast::ThrowStmt&>(statement);
@@ -834,6 +855,9 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
       if (single_threaded_) {
         error(statement.span, DiagId::SemaUnsupported,
               "'para' is not available in single-threaded builds");
+      }
+      if (parallel_para_enabled()) {
+        return build_parallel_para_statement(para, statement.span);
       }
       hir::HirPara lowered;
       for (const ast::BlockStmt* section : para.sections) {

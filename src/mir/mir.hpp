@@ -332,6 +332,62 @@ struct LockExitStmt {
   Operand value;
 };
 
+// Spawn a Mulan task from a capturing delegate value. `delegate` is a `() -> void`
+// delegate whose code word is called by the task runtime with its environment pointer;
+// `destination` receives the opaque task handle (`byte*`).
+struct TaskSpawnStmt {
+  Operand delegate;
+  MirLocalId destination;
+  BlockId oom_fail;
+};
+
+// Join a task handle. The runtime transfers any boundary exception record into the two
+// pointer destinations (null when none). The caller's MIR branches on payload != null.
+struct TaskJoinStmt {
+  Operand handle;
+  MirLocalId exception_type;
+  MirLocalId exception_payload;
+};
+
+// `payload != null` as a bool.
+struct TaskExceptionPresentStmt {
+  MirLocalId destination;
+  Operand payload;
+};
+
+// Catch-handler body of a task-entry function: retain the caught exception payload for the
+// task's boundary exception slot and store `{descriptor, payload}` on the current task.
+struct TaskBoundaryCaptureStmt {
+  Operand binding;  // dynamic interface catch binding
+};
+
+// Throw a transferred boundary exception record; the payload reference is already owned by
+// the caller and is handed to the exception runtime.
+struct TaskPendingRethrowStmt {
+  Operand type_descriptor;  // pointer slot encoding the concrete tag in pending mode
+  Operand payload;
+};
+struct TaskListCreateStmt {
+  MirLocalId destination;
+  BlockId oom_fail;
+};
+struct TaskListSpawnStmt {
+  Operand list;
+  Operand delegate;
+  BlockId oom_fail;
+};
+struct TaskListJoinStmt {
+  Operand list;
+  MirLocalId exception_type;
+  MirLocalId exception_payload;
+};
+
+struct ThrowTransferredStmt {
+  Operand type_descriptor;
+  Operand payload;
+  UnwindEdge unwind;
+};
+
 // Release a borrow guard: decrement the active-borrow word, then drop the owned handle.
 struct BorrowReleaseStmt {
   Operand value;
@@ -495,6 +551,10 @@ using StmtData = std::variant<AssignStmt, ClearStmt, CallStmt, CheckBoundsStmt, 
                               CheckEnumValueStmt,
                               WeakUpgradeStmt, BorrowAcquireStmt, BorrowReleaseStmt,
                               LockEnterStmt, LockExitStmt,
+                              TaskSpawnStmt, TaskJoinStmt, TaskExceptionPresentStmt,
+                              TaskBoundaryCaptureStmt, TaskPendingRethrowStmt,
+                              TaskListCreateStmt,
+                              TaskListSpawnStmt, TaskListJoinStmt, ThrowTransferredStmt,
                               BorrowCheckStmt, TagCheckStmt,
                               AllocateStmt, FreeObjectStmt, MakeDynamicStmt,
                               DynamicUpcastStmt, DynamicIsStmt,

@@ -413,9 +413,38 @@ struct HirTry {
   std::vector<HirCatch> catches;
 };
 
-// `para` sections; the runtime currently executes them sequentially (see uncertainty log).
+// Sequential bootstrap for `para` on targets without a task runtime backend yet.
 struct HirPara {
   std::vector<HirStmtId> sections;
+};
+
+// Spawn a lifted section as a runtime task from the parent delegate local.
+struct HirTaskSpawn {
+  LocalId delegate;
+  LocalId handle;
+};
+
+// Join a runtime task handle; rethrows a boundary exception record at the join point.
+struct HirTaskJoin {
+  LocalId handle;
+};
+
+// Catch-handler body of a lifted task section: transfer the caught exception payload into
+// the task boundary slot.
+struct HirTaskBoundaryCapture {
+  LocalId binding;  // dynamic interface catch binding
+};
+
+// Dynamic `para for` task list operations.
+struct HirTaskListCreate {
+  LocalId list;
+};
+struct HirTaskListSpawn {
+  LocalId list;
+  LocalId delegate;
+};
+struct HirTaskListJoin {
+  LocalId list;
 };
 
 // Acquire a borrow guard over a reference-storage value (class handle or dynamic array):
@@ -449,7 +478,9 @@ using HirStmtData =
     std::variant<HirBlock, HirReturn, HirExprStmt, HirLocalDecl, HirAssign, HirWeakBind,
                  HirIf, HirWhile,
                  HirFor, HirBreak, HirContinue, HirUnsafeBlock, HirLock, HirUnreachable, HirThrow,
-                 HirTry, HirExternStore, HirPara, HirStmtGroup, HirBorrowAcquire,
+                 HirTry, HirExternStore, HirPara, HirTaskSpawn, HirTaskJoin,
+                 HirTaskBoundaryCapture, HirTaskListCreate, HirTaskListSpawn,
+                 HirTaskListJoin, HirStmtGroup, HirBorrowAcquire,
                  HirTagCheck, HirRelease, HirZeroPlace>;
 
 struct HirStmt {

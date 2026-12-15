@@ -590,6 +590,7 @@ struct ForInStmt final : Stmt {
   bool by_move = false;       // `for move x in ...`
   bool by_reference = false;  // `for ref x in ...`
   bool is_const_ref = false;  // `for const ref x in ...`
+  bool is_para = false;       // `para for x in ...`
   Expr* range_end = nullptr;  // `a..b` / `a..=b`; null for sequence iteration
   bool range_inclusive = false;
 };

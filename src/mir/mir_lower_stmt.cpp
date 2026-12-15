@@ -806,6 +806,137 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
           for (HirStmtId section : data.sections) {
             lower_stmt(hir_.stmt(section));
           }
+        } else if constexpr (std::is_same_v<T, hir::HirTaskSpawn>) {
+          mir::TaskSpawnStmt spawn;
+          const TypeId delegate_type = function_->locals[data.delegate.value()].type;
+          spawn.delegate = mir::Operand{
+              delegate_type, mir::Place{MirLocalId{data.delegate.value()}, {}}};
+          spawn.destination = MirLocalId{data.handle.value()};
+          spawn.oom_fail =
+              emit_raise(types_.out_of_memory_error_type(), statement.span);
+          emit(mir::Stmt{statement.span, std::move(spawn)});
+        } else if constexpr (std::is_same_v<T, hir::HirTaskJoin>) {
+          const TypeId ptr_type = types_.pointer_to(types_.byte_type());
+          const TypeId handle_type = function_->locals[data.handle.value()].type;
+          const MirLocalId exception_type = new_temp(ptr_type);
+          const MirLocalId exception_payload = new_temp(ptr_type);
+          mir::TaskJoinStmt join;
+          join.handle = mir::Operand{
+              handle_type, mir::Place{MirLocalId{data.handle.value()}, {}}};
+          join.exception_type = exception_type;
+          join.exception_payload = exception_payload;
+          emit(mir::Stmt{statement.span, std::move(join)});
+          {
+            const MirLocalId present = new_temp(types_.bool_type());
+            mir::TaskExceptionPresentStmt check;
+            check.destination = present;
+            check.payload = mir::Operand{
+                ptr_type, mir::Place{exception_payload, {}}};
+            block(current_block_).stmts.push_back(
+                mir::Stmt{statement.span, std::move(check)});
+            const BlockId raise = new_block();
+            const BlockId cont = new_block();
+            mir::BranchTerminator branch;
+            branch.condition =
+                mir::Operand{types_.bool_type(), mir::Place{present, {}}};
+            branch.then_block = raise;
+            branch.else_block = cont;
+            set_terminator(std::move(branch));
+            current_block_ = raise;
+            if (unwind_exceptions_) {
+              mir::ThrowTransferredStmt thrown;
+              thrown.type_descriptor =
+                  mir::Operand{ptr_type, mir::Place{exception_type, {}}};
+              thrown.payload =
+                  mir::Operand{ptr_type, mir::Place{exception_payload, {}}};
+              emit(mir::Stmt{statement.span, std::move(thrown)});
+              emit_exception_check();
+            } else {
+              mir::TaskPendingRethrowStmt thrown;
+              thrown.type_descriptor =
+                  mir::Operand{ptr_type, mir::Place{exception_type, {}}};
+              thrown.payload =
+                  mir::Operand{ptr_type, mir::Place{exception_payload, {}}};
+              emit(mir::Stmt{statement.span, std::move(thrown)});
+              emit_exception_check();
+            }
+            set_terminator(mir::UnreachableTerminator{});
+            current_block_ = BlockId{};
+            current_block_ = cont;
+          }
+        } else if constexpr (std::is_same_v<T, hir::HirTaskListCreate>) {
+          mir::TaskListCreateStmt create;
+          create.destination = MirLocalId{data.list.value()};
+          create.oom_fail =
+              emit_raise(types_.out_of_memory_error_type(), statement.span);
+          emit(mir::Stmt{statement.span, std::move(create)});
+        } else if constexpr (std::is_same_v<T, hir::HirTaskListSpawn>) {
+          mir::TaskListSpawnStmt spawn;
+          const TypeId ptr_type = types_.pointer_to(types_.byte_type());
+          const TypeId list_type = function_->locals[data.list.value()].type;
+          const TypeId delegate_type = function_->locals[data.delegate.value()].type;
+          spawn.list = mir::Operand{
+              list_type, mir::Place{MirLocalId{data.list.value()}, {}}};
+          spawn.delegate = mir::Operand{
+              delegate_type, mir::Place{MirLocalId{data.delegate.value()}, {}}};
+          spawn.oom_fail =
+              emit_raise(types_.out_of_memory_error_type(), statement.span);
+          (void)ptr_type;
+          emit(mir::Stmt{statement.span, std::move(spawn)});
+        } else if constexpr (std::is_same_v<T, hir::HirTaskListJoin>) {
+          const TypeId ptr_type = types_.pointer_to(types_.byte_type());
+          const MirLocalId exception_type = new_temp(ptr_type);
+          const MirLocalId exception_payload = new_temp(ptr_type);
+          mir::TaskListJoinStmt join;
+          join.list = mir::Operand{function_->locals[data.list.value()].type,
+                                   mir::Place{MirLocalId{data.list.value()}, {}}};
+          join.exception_type = exception_type;
+          join.exception_payload = exception_payload;
+          emit(mir::Stmt{statement.span, std::move(join)});
+          {
+            const MirLocalId present = new_temp(types_.bool_type());
+            mir::TaskExceptionPresentStmt check;
+            check.destination = present;
+            check.payload = mir::Operand{
+                ptr_type, mir::Place{exception_payload, {}}};
+            block(current_block_).stmts.push_back(
+                mir::Stmt{statement.span, std::move(check)});
+            const BlockId raise = new_block();
+            const BlockId cont = new_block();
+            mir::BranchTerminator branch;
+            branch.condition =
+                mir::Operand{types_.bool_type(), mir::Place{present, {}}};
+            branch.then_block = raise;
+            branch.else_block = cont;
+            set_terminator(std::move(branch));
+            current_block_ = raise;
+            if (unwind_exceptions_) {
+              mir::ThrowTransferredStmt thrown;
+              thrown.type_descriptor =
+                  mir::Operand{ptr_type, mir::Place{exception_type, {}}};
+              thrown.payload =
+                  mir::Operand{ptr_type, mir::Place{exception_payload, {}}};
+              emit(mir::Stmt{statement.span, std::move(thrown)});
+              emit_exception_check();
+            } else {
+              mir::TaskPendingRethrowStmt thrown;
+              thrown.type_descriptor =
+                  mir::Operand{ptr_type, mir::Place{exception_type, {}}};
+              thrown.payload =
+                  mir::Operand{ptr_type, mir::Place{exception_payload, {}}};
+              emit(mir::Stmt{statement.span, std::move(thrown)});
+              emit_exception_check();
+            }
+            set_terminator(mir::UnreachableTerminator{});
+            current_block_ = BlockId{};
+            current_block_ = cont;
+          }
+        } else if constexpr (std::is_same_v<T, hir::HirTaskBoundaryCapture>) {
+          mir::TaskBoundaryCaptureStmt capture;
+          capture.binding = mir::Operand{
+              function_->locals[data.binding.value()].type,
+              mir::Place{MirLocalId{data.binding.value()}, {}}};
+          emit(mir::Stmt{statement.span, std::move(capture)});
         } else if constexpr (std::is_same_v<T, hir::HirTry>) {
           lower_try(data, statement.span);
         } else if constexpr (std::is_same_v<T, hir::HirUnreachable>) {

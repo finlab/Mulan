@@ -1,0 +1,550 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Zhang Guolong
+
+// owns:      parallel `para` / `para for` section lifting and task spawn/join lowering
+// not:       runtime scheduler or gate implementation
+// pass:      sema → hir
+// concept:   parallel expression lowering
+
+#include "hir/hir_builder.hpp"
+
+#include "base/string_interner.hpp"
+#include "hir/builder/detail.hpp"
+
+#include <algorithm>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+namespace muc {
+
+using namespace hir_detail;
+
+bool HirBuilder::parallel_para_enabled() const {
+  if (comptime_target_ == nullptr) return false;
+  return comptime_target_->arch == Arch::X86_64 &&
+         (comptime_target_->os == Os::Windows || comptime_target_->os == Os::Linux);
+}
+
+std::optional<HirBuilder::ParaLiftedSection> HirBuilder::lift_para_section(
+    const ast::BlockStmt* block, const ast::Expr* value, TypeId expected, Span span,
+    const std::vector<ParaExtraCapture>& extras) {
+  // Snapshot the outer function context before creating the lifted function (adding a
+  // function may reallocate the function table).
+  const FuncId saved_func = current_func_id_;
+  const LocalId saved_this = current_this_;
+  const TypeId saved_owner = current_method_owner_;
+  const bool saved_const_method = current_method_is_const_;
+  const bool saved_static_method = current_method_is_static_;
+  const bool saved_is_lambda = current_is_lambda_;
+  const bool saved_receiver_by_value = current_receiver_by_value_;
+  const int saved_lock_depth = lock_depth_;
+  auto saved_scope = std::move(scope_);
+  auto saved_scope_marks = std::move(scope_marks_);
+  auto saved_scope_declared = std::move(scope_declared_);
+  auto saved_pending = std::move(pending_stmts_);
+  auto saved_origins = std::move(origins_);
+  auto saved_moved = std::move(moved_places_);
+  auto saved_initialized = std::move(initialized_locals_);
+  const bool saved_flow = flow_terminated_;
+  auto saved_control_depths = std::move(local_control_depth_);
+  const std::uint32_t saved_control_depth = control_depth_;
+  const int saved_move_barrier = move_barrier_depth_;
+  const int saved_loop_depth = loop_depth_;
+  const int saved_para_depth = para_section_depth_;
+  auto saved_para_floors = std::move(para_loop_floors_);
+  auto saved_borrows = std::move(active_local_borrows_);
+  auto saved_ref_roots = std::move(local_ref_roots_);
+  const int saved_resolve_depth = resolve_place_depth_;
+  const int saved_exhaustive_try_depth = exhaustive_try_depth_;
+  const int saved_catch_depth = catch_depth_;
+  auto saved_catch_scopes = std::move(catch_scopes_);
+  const bool saved_allow_moved = allow_moved_place_;
+  const bool saved_function_unsafe = current_ != nullptr && current_->is_unsafe;
+  auto* const saved_active_captures = active_captures_;
+  const std::size_t saved_capture_boundary = capture_boundary_;
+  const bool saved_captured_this = captured_this_;
+  auto saved_para_for = std::move(para_for_ctx_);
+  para_for_ctx_.reset();
+
+  // Snapshot outer locals referenced from the visible scope and `this`.
+  struct OuterLocal {
+    InternedString name;
+    LocalId id;
+    TypeId type;
+    bool is_const = false;
+    bool is_ref = false;
+  };
+  const hir::HirFunction* outer_function = saved_func.valid()
+                                               ? &unit_.function(saved_func)
+                                               : current_;
+  std::vector<OuterLocal> outer_locals;
+  outer_locals.reserve(saved_scope.size() + 1);
+  for (const auto& [name, id] : saved_scope) {
+    if (outer_function == nullptr || id.value() >= outer_function->locals.size()) continue;
+    const hir::HirLocal& local = outer_function->locals[id.value()];
+    outer_locals.push_back({name, id, local.type, local.is_const, local.is_ref});
+  }
+  std::sort(outer_locals.begin(), outer_locals.end(),
+            [](const OuterLocal& a, const OuterLocal& b) {
+              return a.id.value() < b.id.value();
+            });
+  std::optional<OuterLocal> outer_this;
+  if (saved_this.valid() && outer_function != nullptr &&
+      saved_this.value() < outer_function->locals.size()) {
+    const hir::HirLocal& local = outer_function->locals[saved_this.value()];
+    outer_this = OuterLocal{local.name, saved_this, local.type, local.is_const, local.is_ref};
+  }
+
+  const std::string function_name =
+      "_mulan_para_" + std::to_string(match_counter_++);
+  hir::HirFunction lifted;
+  lifted.name = interner_.intern(function_name);
+  lifted.return_type = types_.void_type();
+  lifted.is_unsafe = saved_function_unsafe || unsafe_depth_ > 0;
+  const LocalId env_param{0};
+  lifted.locals.push_back({interner_.intern("$env"),
+                           types_.pointer_to(types_.byte_type()), true, false, span, false});
+  lifted.params.push_back(env_param);
+
+  const FuncId id = unit_.add_function(std::move(lifted));
+
+  scope_.clear();
+  scope_marks_.clear();
+  scope_declared_.clear();
+  pending_stmts_.clear();
+  origins_.clear();
+  moved_places_.clear();
+  initialized_locals_.clear();
+  flow_terminated_ = false;
+  local_control_depth_.clear();
+  control_depth_ = 0;
+  move_barrier_depth_ = 0;
+  loop_depth_ = 0;
+  para_section_depth_ = 1;
+  para_loop_floors_.clear();
+  para_loop_floors_.push_back(0);
+  lock_depth_ = 0;
+  active_local_borrows_.clear();
+  local_ref_roots_.clear();
+  resolve_place_depth_ = 0;
+  exhaustive_try_depth_ = 0;
+  catch_depth_ = 0;
+  catch_scopes_.clear();
+  allow_moved_place_ = false;
+  current_func_id_ = id;
+  current_ = &unit_.function(id);
+  current_this_ = LocalId{};
+  current_method_owner_ = saved_owner;
+  current_method_is_const_ = saved_const_method;
+  current_method_is_static_ = saved_static_method;
+  current_is_lambda_ = false;
+  current_receiver_by_value_ = false;
+  initialized_locals_.insert(env_param.value());
+
+  std::unordered_map<std::uint32_t, ParaCaptureSource> placeholder_sources;
+  const auto is_extra_name = [&](InternedString name) {
+    for (const ParaExtraCapture& extra : extras) {
+      if (extra.name == name) return true;
+    }
+    return false;
+  };
+  for (const OuterLocal& outer : outer_locals) {
+    if (outer.id == saved_this) continue;
+    if (is_extra_name(outer.name)) continue;
+    const LocalId placeholder = add_local(outer.name, outer.type, false, outer.is_const,
+                                          span, outer.is_ref);
+    placeholder_sources[placeholder.value()] =
+        ParaCaptureSource{ParaCaptureSource::Kind::Outer, outer.id};
+  }
+  for (std::size_t i = 0; i < extras.size(); ++i) {
+    const ParaExtraCapture& extra = extras[i];
+    const LocalId placeholder = add_local(extra.name, extra.type, false, extra.is_const,
+                                          span, extra.is_ref);
+    placeholder_sources[placeholder.value()] = ParaCaptureSource{
+        i == 0 ? ParaCaptureSource::Kind::LoopValue
+               : ParaCaptureSource::Kind::LoopIndex,
+        LocalId{}};
+  }
+  LocalId this_placeholder{};
+  if (outer_this.has_value()) {
+    this_placeholder = add_local(interner_.intern("$this"), outer_this->type, false,
+                                 outer_this->is_const, span, outer_this->is_ref);
+    placeholder_sources[this_placeholder.value()] =
+        ParaCaptureSource{ParaCaptureSource::Kind::Outer, outer_this->id};
+    current_this_ = this_placeholder;
+  }
+
+  std::unordered_set<std::uint32_t> captures;
+  active_captures_ = &captures;
+  capture_boundary_ = current_->locals.size();
+  captured_this_ = false;
+
+  HirStmtId section_stmt{};
+  HirExprId section_value{};
+  TypeId result_type{};
+  if (block != nullptr) {
+    section_stmt = build_block(*block);
+  } else if (value != nullptr) {
+    section_value = build_expr(*value, expected);
+    if (section_value.valid()) result_type = unit_.expr(section_value).type;
+  } else {
+    error(span, DiagId::SemaUnsupported, "empty 'para' section");
+  }
+  const auto pending_from_section = std::move(pending_stmts_);
+  pending_stmts_.clear();
+
+  const std::vector<std::uint32_t> captured_placeholders(captures.begin(), captures.end());
+  const bool captured_this = captured_this_;
+  // Record the capture types/names for the later shared/sendable validation pass.
+  check_para_captures(span);
+
+  std::vector<std::uint32_t> ordered = captured_placeholders;
+  std::sort(ordered.begin(), ordered.end());
+  if (captured_this && this_placeholder.valid()) {
+    if (std::find(ordered.begin(), ordered.end(), this_placeholder.value()) == ordered.end()) {
+      ordered.push_back(this_placeholder.value());
+    }
+  }
+
+  ParaLiftedSection result;
+  result.function = id;
+  result.result_type = result_type;
+  std::vector<LocalId> captured_locals;
+  captured_locals.reserve(ordered.size());
+  for (std::uint32_t value_id : ordered) {
+    const auto found = placeholder_sources.find(value_id);
+    if (found == placeholder_sources.end()) continue;
+    captured_locals.push_back(LocalId{value_id});
+    result.capture_sources.push_back(found->second);
+  }
+
+  if (value != nullptr && (types_.is_void(result_type) || types_.is_error(result_type))) {
+    error(span, DiagId::SemaVoidValue,
+          "each 'para' expression section must produce a value");
+  }
+
+  std::vector<StructFieldSpec> fields;
+  fields.push_back({"$rc", types_.long_type(), false});
+  fields.push_back({"$drop", types_.pointer_to(types_.byte_type()), false});
+  for (LocalId local : captured_locals) {
+    const hir::HirLocal& info = current_->locals[local.value()];
+    fields.push_back({std::string(interner_.view(info.name)), info.type, false});
+  }
+  LocalId result_local{};
+  if (value != nullptr) {
+    result_local = add_local(interner_.intern("$result"), types_.pointer_to(result_type),
+                             false, false, span, false);
+    fields.push_back({"$result", types_.pointer_to(result_type), false});
+    result.has_result_pointer = true;
+  }
+  const std::string env_name =
+      "_mulan_para_env_" + std::to_string(match_counter_++);
+  const TypeId env_type = types_.struct_type(env_name, env_name + " env", fields);
+  result.env_type = env_type;
+  unit_.function(id).locals[env_param.value()].type = types_.pointer_to(env_type);
+
+  std::vector<HirStmtId> prologue;
+  const auto env_field_read = [&](std::uint32_t field_index, TypeId field_type) {
+    hir::HirPlace env_place{
+        env_param,
+        {hir::HirProjection{hir::HirProjection::Kind::Deref, HirExprId{}, 0},
+         hir::HirProjection{hir::HirProjection::Kind::Field, HirExprId{}, field_index}}};
+    return unit_.add_expr(field_type, span, hir::HirPlaceRead{env_place});
+  };
+  for (std::size_t i = 0; i < captured_locals.size(); ++i) {
+    const LocalId local = captured_locals[i];
+    const TypeId type = current_->locals[local.value()].type;
+    const bool is_ref = current_->locals[local.value()].is_ref;
+    const HirExprId field_value =
+        env_field_read(static_cast<std::uint32_t>(i + 2), type);
+    if (is_ref) {
+      prologue.push_back(unit_.add_stmt(
+          span, hir::HirAssign{hir::HirPlace{local, {}}, field_value}));
+    } else {
+      prologue.push_back(unit_.add_stmt(
+          span, hir::HirLocalDecl{local, field_value}));
+    }
+  }
+  if (value != nullptr) {
+    const HirExprId result_pointer = env_field_read(
+        static_cast<std::uint32_t>(captured_locals.size() + 2),
+        types_.pointer_to(result_type));
+    prologue.push_back(unit_.add_stmt(
+        span, hir::HirLocalDecl{result_local, result_pointer}));
+  }
+
+  hir::HirBlock section_body;
+  if (block != nullptr && section_stmt.valid()) section_body.stmts.push_back(section_stmt);
+  for (HirStmtId pending : pending_from_section) section_body.stmts.push_back(pending);
+  if (value != nullptr) {
+    hir::HirPlace result_place{
+        result_local,
+        {hir::HirProjection{hir::HirProjection::Kind::Deref, HirExprId{}, 0, 0, true}}};
+    section_body.stmts.push_back(unit_.add_stmt(
+        span, hir::HirAssign{result_place, section_value}));
+  }
+  const HirStmtId section_block =
+      unit_.add_stmt(span, std::move(section_body));
+
+  HirStmtId wrapped = section_block;
+  if (comptime_build_ != nullptr &&
+      comptime_build_->exception_mode != ExceptionMode::None) {
+    std::vector<hir::HirCatch> catches;
+    const auto make_catch = [&](TypeId interface_type) {
+      const TypeId dynamic_type = types_.dynamic_interface_type(interface_type);
+      const LocalId binding = add_local(
+          interner_.intern("$para_exc_" + std::to_string(match_counter_++)),
+          dynamic_type, false, false, span, false);
+      const LocalId exception_value = add_local(
+          interner_.intern("$para_exc_value_" + std::to_string(match_counter_++)),
+          types_.pointer_to(types_.byte_type()), false, false, span, false);
+      const LocalId exception_tag = add_local(
+          interner_.intern("$para_exc_tag_" + std::to_string(match_counter_++)),
+          types_.ulong_type(), false, false, span, false);
+      const HirStmtId capture = unit_.add_stmt(
+          span, hir::HirTaskBoundaryCapture{binding});
+      return hir::HirCatch{interface_type, binding, capture, true,
+                           exception_value, exception_tag};
+    };
+    catches.push_back(make_catch(types_.error_interface_type()));
+    catches.push_back(make_catch(types_.exception_interface_type()));
+    wrapped = unit_.add_stmt(
+        span, hir::HirTry{section_block, std::move(catches)});
+  }
+
+  hir::HirBlock function_body;
+  function_body.stmts = std::move(prologue);
+  if (wrapped.valid()) function_body.stmts.push_back(wrapped);
+  unit_.function(id).body = unit_.add_stmt(span, std::move(function_body));
+  unit_.function(id).return_type = types_.void_type();
+
+  // Restore the enclosing function builder state.
+  current_func_id_ = saved_func;
+  current_ = saved_func.valid() ? &unit_.function(saved_func) : nullptr;
+  current_this_ = saved_this;
+  current_method_owner_ = saved_owner;
+  current_method_is_const_ = saved_const_method;
+  current_method_is_static_ = saved_static_method;
+  current_is_lambda_ = saved_is_lambda;
+  current_receiver_by_value_ = saved_receiver_by_value;
+  lock_depth_ = saved_lock_depth;
+  scope_ = std::move(saved_scope);
+  scope_marks_ = std::move(saved_scope_marks);
+  scope_declared_ = std::move(saved_scope_declared);
+  pending_stmts_ = std::move(saved_pending);
+  origins_ = std::move(saved_origins);
+  moved_places_ = std::move(saved_moved);
+  initialized_locals_ = std::move(saved_initialized);
+  flow_terminated_ = saved_flow;
+  local_control_depth_ = std::move(saved_control_depths);
+  control_depth_ = saved_control_depth;
+  move_barrier_depth_ = saved_move_barrier;
+  loop_depth_ = saved_loop_depth;
+  para_section_depth_ = saved_para_depth;
+  para_loop_floors_ = std::move(saved_para_floors);
+  active_local_borrows_ = std::move(saved_borrows);
+  local_ref_roots_ = std::move(saved_ref_roots);
+  resolve_place_depth_ = saved_resolve_depth;
+  exhaustive_try_depth_ = saved_exhaustive_try_depth;
+  catch_depth_ = saved_catch_depth;
+  catch_scopes_ = std::move(saved_catch_scopes);
+  allow_moved_place_ = saved_allow_moved;
+  active_captures_ = saved_active_captures;
+  capture_boundary_ = saved_capture_boundary;
+  captured_this_ = saved_captured_this;
+  para_for_ctx_ = std::move(saved_para_for);
+  return result;
+}
+
+std::vector<HirExprId> HirBuilder::para_capture_values(const ParaLiftedSection& section,
+                                                       Span span) {
+  std::vector<HirExprId> values;
+  values.reserve(section.capture_sources.size());
+  for (const ParaCaptureSource& source : section.capture_sources) {
+    if (source.kind != ParaCaptureSource::Kind::Outer) continue;
+    if (active_captures_ != nullptr &&
+        source.outer.value() < capture_boundary_) {
+      active_captures_->insert(source.outer.value());
+    }
+    const TypeId type = current_->locals[source.outer.value()].type;
+    values.push_back(unit_.add_expr(
+        type, span, hir::HirPlaceRead{hir::HirPlace{source.outer, {}}}));
+  }
+  return values;
+}
+
+LocalId HirBuilder::add_para_delegate(const ParaLiftedSection& section,
+                                      std::vector<HirExprId> captures, Span span) {
+  const TypeId delegate_type =
+      types_.delegate_type({}, types_.void_type(), false, false);
+  const LocalId delegate = add_local(
+      interner_.intern("$para_delegate" + std::to_string(match_counter_++)),
+      delegate_type, false, false, span, false);
+  const HirExprId make = unit_.add_expr(
+      delegate_type, span,
+      hir::HirMakeCapturingDelegate{section.function, section.env_type,
+                                    std::move(captures), false});
+  pending_stmts_.push_back(unit_.add_stmt(span, hir::HirLocalDecl{delegate, make}));
+  return delegate;
+}
+
+LocalId HirBuilder::add_para_handle(Span span) {
+  const TypeId pointer_type = types_.pointer_to(types_.byte_type());
+  const LocalId handle = add_local(
+      interner_.intern("$para_task" + std::to_string(match_counter_++)),
+      pointer_type, false, false, span, false);
+  pending_stmts_.push_back(unit_.add_stmt(
+      span, hir::HirLocalDecl{handle, zero_expr(pointer_type, span)}));
+  return handle;
+}
+
+HirStmtId HirBuilder::build_parallel_para_statement(const ast::ParaStmt& para, Span span) {
+  struct Item {
+    ParaLiftedSection section;
+    LocalId delegate;
+    LocalId handle;
+  };
+  std::vector<Item> items;
+  items.reserve(para.sections.size());
+  for (const ast::BlockStmt* block : para.sections) {
+    const auto lifted = lift_para_section(block, nullptr, TypeId{}, span);
+    if (!lifted.has_value()) return {};
+    const std::vector<HirExprId> captures = para_capture_values(*lifted, span);
+    const LocalId delegate = add_para_delegate(*lifted, captures, span);
+    const LocalId handle = add_para_handle(span);
+    items.push_back(Item{*lifted, delegate, handle});
+  }
+  hir::HirBlock body;
+  body.stmts = std::move(pending_stmts_);
+  pending_stmts_.clear();
+  for (const Item& item : items) {
+    body.stmts.push_back(unit_.add_stmt(
+        span, hir::HirTaskSpawn{item.delegate, item.handle}));
+  }
+  for (const Item& item : items) {
+    body.stmts.push_back(unit_.add_stmt(span, hir::HirTaskJoin{item.handle}));
+  }
+  return unit_.add_stmt(span, std::move(body));
+}
+
+HirExprId HirBuilder::build_parallel_para_expression(const ast::ParaExpr& para,
+                                                     TypeId expected, Span span) {
+  struct Item {
+    ParaLiftedSection section;
+    LocalId delegate;
+    LocalId handle;
+    LocalId result_slot;
+  };
+  std::vector<Item> items;
+  items.reserve(para.sections.size());
+  TypeId element{};
+  for (std::size_t i = 0; i < para.sections.size(); ++i) {
+    const ast::Expr* section_expr = para.sections[i];
+    const TypeId section_expected = i == 0 ? TypeId{} : element;
+    const auto lifted =
+        lift_para_section(nullptr, section_expr, section_expected, span);
+    if (!lifted.has_value()) return {};
+    if (i == 0) {
+      element = lifted->result_type;
+      if (types_.is_void(element) || types_.is_error(element)) {
+        if (!types_.is_error(element)) {
+          error(span, DiagId::SemaVoidValue,
+                "each 'para' expression section must produce a value");
+        }
+        return {};
+      }
+    }
+    // Allocate the parent-visible result slot, then extend the capture list with a pointer
+    // to it so the lifted section can store its value into the parent's storage.
+    const LocalId slot = add_local(
+        interner_.intern("$para_result" + std::to_string(match_counter_++)),
+        element, false, false, span, false);
+    pending_stmts_.push_back(unit_.add_stmt(
+        span, hir::HirLocalDecl{slot, zero_expr(element, span)}));
+    std::vector<HirExprId> captures = para_capture_values(*lifted, span);
+    captures.push_back(unit_.add_expr(
+        types_.pointer_to(element), span, hir::HirAddressOf{hir::HirPlace{slot, {}}}));
+    const LocalId delegate = add_para_delegate(*lifted, std::move(captures), span);
+    const LocalId handle = add_para_handle(span);
+    items.push_back(Item{*lifted, delegate, handle, slot});
+  }
+  for (const Item& item : items) {
+    pending_stmts_.push_back(
+        unit_.add_stmt(span, hir::HirTaskSpawn{item.delegate, item.handle}));
+  }
+  for (const Item& item : items) {
+    pending_stmts_.push_back(
+        unit_.add_stmt(span, hir::HirTaskJoin{item.handle}));
+  }
+  std::vector<HirExprId> values;
+  values.reserve(items.size());
+  for (const Item& item : items) {
+    values.push_back(unit_.add_expr(
+        element, span, hir::HirPlaceRead{hir::HirPlace{item.result_slot, {}}}));
+  }
+  const TypeId array_type = types_.array_of(element, items.size());
+  return coerce(unit_.add_expr(array_type, span, hir::HirArrayLiteral{std::move(values)}),
+                expected, span);
+}
+
+
+void HirBuilder::build_para_for_body(const ast::ForInStmt& for_in, LocalId value_local,
+                                     LocalId index_local, Span span,
+                                     hir::HirBlock& body_block) {
+  if (!para_for_ctx_.has_value()) return;
+  ParaForContext& context = *para_for_ctx_;
+  if (!context.lifted.has_value()) {
+    std::vector<ParaExtraCapture> extras;
+    const hir::HirLocal& value_info = current_->locals[value_local.value()];
+    extras.push_back(ParaExtraCapture{for_in.value_name, value_info.type,
+                                      value_info.is_const, value_info.is_ref});
+    if (index_local.valid()) {
+      const hir::HirLocal& index_info = current_->locals[index_local.value()];
+      extras.push_back(ParaExtraCapture{for_in.index_name, index_info.type,
+                                        index_info.is_const, index_info.is_ref});
+    }
+    context.lifted = lift_para_section(for_in.body, nullptr, TypeId{}, span, extras);
+    if (!context.lifted.has_value()) return;
+  }
+  const ParaLiftedSection& section = *context.lifted;
+  std::vector<HirExprId> captures;
+  captures.reserve(section.capture_sources.size());
+  for (const ParaCaptureSource& source : section.capture_sources) {
+    LocalId local = source.outer;
+    if (source.kind == ParaCaptureSource::Kind::LoopValue) {
+      local = value_local;
+    } else if (source.kind == ParaCaptureSource::Kind::LoopIndex) {
+      if (!index_local.valid()) {
+        error(span, DiagId::SemaUnsupported,
+              "'para for' body uses an index binding that is not declared");
+        return;
+      }
+      local = index_local;
+    }
+    if (active_captures_ != nullptr && local.value() < capture_boundary_) {
+      active_captures_->insert(local.value());
+    }
+    const TypeId type = current_->locals[local.value()].type;
+    captures.push_back(unit_.add_expr(
+        type, span, hir::HirPlaceRead{hir::HirPlace{local, {}}}));
+  }
+  const TypeId delegate_type =
+      types_.delegate_type({}, types_.void_type(), false, false);
+  const LocalId delegate = add_local(
+      interner_.intern("$para_for_delegate" + std::to_string(match_counter_++)),
+      delegate_type, false, false, span, false);
+  const HirExprId make = unit_.add_expr(
+      delegate_type, span,
+      hir::HirMakeCapturingDelegate{section.function, section.env_type,
+                                    std::move(captures), false});
+  body_block.stmts.push_back(unit_.add_stmt(span, hir::HirLocalDecl{delegate, make}));
+  body_block.stmts.push_back(unit_.add_stmt(
+      span, hir::HirTaskListSpawn{context.list, delegate}));
+}
+
+}  // namespace muc

@@ -182,6 +182,26 @@ namespace mir_verify_detail {
                   if (data.destination.valid()) {
                     out[data.destination.value()] = true;
                   }
+                } else if constexpr (std::is_same_v<T, mir::TaskSpawnStmt>) {
+                  if (data.destination.valid()) {
+                    out[data.destination.value()] = true;
+                  }
+                } else if constexpr (std::is_same_v<T, mir::TaskListCreateStmt>) {
+                  if (data.destination.valid()) out[data.destination.value()] = true;
+                } else if constexpr (std::is_same_v<T, mir::TaskListJoinStmt>) {
+                  if (data.exception_type.valid()) out[data.exception_type.value()] = true;
+                  if (data.exception_payload.valid()) out[data.exception_payload.value()] = true;
+                } else if constexpr (std::is_same_v<T, mir::TaskJoinStmt>) {
+                  if (data.exception_type.valid()) {
+                    out[data.exception_type.value()] = true;
+                  }
+                  if (data.exception_payload.valid()) {
+                    out[data.exception_payload.value()] = true;
+                  }
+                } else if constexpr (std::is_same_v<T, mir::TaskExceptionPresentStmt>) {
+                  if (data.destination.valid()) {
+                    out[data.destination.value()] = true;
+                  }
                 } else if constexpr (std::is_same_v<T, mir::AllocateStmt> ||
                                      std::is_same_v<T, mir::MakeDynamicStmt> ||
                                      std::is_same_v<T, mir::ExceptionPendingStmt> ||
@@ -423,6 +443,56 @@ namespace mir_verify_detail {
                                           initialized);
               } else if constexpr (std::is_same_v<T, mir::CheckEnumValueStmt>) {
                 check_operand_initialized(function, function_index, b, data.value,
+                                          initialized);
+              } else if constexpr (std::is_same_v<T, mir::TaskSpawnStmt>) {
+                check_operand_initialized(function, function_index, b, data.delegate,
+                                          initialized);
+                if (data.destination.valid()) {
+                  initialized[data.destination.value()] = true;
+                }
+              } else if constexpr (std::is_same_v<T, mir::TaskPendingRethrowStmt>) {
+                check_operand_initialized(function, function_index, b,
+                                          data.type_descriptor, initialized);
+                check_operand_initialized(function, function_index, b, data.payload,
+                                          initialized);
+              } else if constexpr (std::is_same_v<T, mir::TaskListCreateStmt>) {
+                if (data.destination.valid()) initialized[data.destination.value()] = true;
+              } else if constexpr (std::is_same_v<T, mir::TaskListSpawnStmt>) {
+                check_operand_initialized(function, function_index, b, data.list,
+                                          initialized);
+                check_operand_initialized(function, function_index, b, data.delegate,
+                                          initialized);
+              } else if constexpr (std::is_same_v<T, mir::TaskListJoinStmt>) {
+                check_operand_initialized(function, function_index, b, data.list,
+                                          initialized);
+                if (data.exception_type.valid()) {
+                  initialized[data.exception_type.value()] = true;
+                }
+                if (data.exception_payload.valid()) {
+                  initialized[data.exception_payload.value()] = true;
+                }
+              } else if constexpr (std::is_same_v<T, mir::TaskJoinStmt>) {
+                check_operand_initialized(function, function_index, b, data.handle,
+                                          initialized);
+                if (data.exception_type.valid()) {
+                  initialized[data.exception_type.value()] = true;
+                }
+                if (data.exception_payload.valid()) {
+                  initialized[data.exception_payload.value()] = true;
+                }
+              } else if constexpr (std::is_same_v<T, mir::TaskExceptionPresentStmt>) {
+                check_operand_initialized(function, function_index, b, data.payload,
+                                          initialized);
+                if (data.destination.valid()) {
+                  initialized[data.destination.value()] = true;
+                }
+              } else if constexpr (std::is_same_v<T, mir::TaskBoundaryCaptureStmt>) {
+                check_operand_initialized(function, function_index, b, data.binding,
+                                          initialized);
+              } else if constexpr (std::is_same_v<T, mir::ThrowTransferredStmt>) {
+                check_operand_initialized(function, function_index, b,
+                                          data.type_descriptor, initialized);
+                check_operand_initialized(function, function_index, b, data.payload,
                                           initialized);
               } else {
                 for (const mir::Operand& arg : data.args) {

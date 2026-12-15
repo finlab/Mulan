@@ -38,6 +38,7 @@ void set_unwind_edge(mir::StmtData& data, BlockId target) {
                       std::is_same_v<T, mir::DynamicCallStmt> ||
                       std::is_same_v<T, mir::IndirectCallStmt> ||
                       std::is_same_v<T, mir::ThrowStmt> ||
+                      std::is_same_v<T, mir::ThrowTransferredStmt> ||
                       std::is_same_v<T, mir::RaiseExceptionStmt>) {
           value.unwind.target = target;
           value.unwind.present = true;

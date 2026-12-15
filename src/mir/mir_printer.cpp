@@ -412,6 +412,30 @@ class Printer {
             line(3, "retain " + operand(function, data.value));
           } else if constexpr (std::is_same_v<T, mir::ReleaseStmt>) {
             line(3, "release " + operand(function, data.value));
+          } else if constexpr (std::is_same_v<T, mir::TaskSpawnStmt>) {
+            line(3, place(function, mir::Place{data.destination, {}}) +
+                        " = task-spawn " + operand(function, data.delegate));
+          } else if constexpr (std::is_same_v<T, mir::TaskJoinStmt>) {
+            line(3, "task-join " + operand(function, data.handle));
+          } else if constexpr (std::is_same_v<T, mir::TaskExceptionPresentStmt>) {
+            line(3, place(function, mir::Place{data.destination, {}}) +
+                        " = task-exception-present " + operand(function, data.payload));
+          } else if constexpr (std::is_same_v<T, mir::TaskBoundaryCaptureStmt>) {
+            line(3, "task-boundary-capture " + operand(function, data.binding));
+          } else if constexpr (std::is_same_v<T, mir::TaskPendingRethrowStmt>) {
+            line(3, "task-pending-rethrow " + operand(function, data.type_descriptor) +
+                        " " + operand(function, data.payload));
+          } else if constexpr (std::is_same_v<T, mir::TaskListCreateStmt>) {
+            line(3, place(function, mir::Place{data.destination, {}}) + " = task-list-create");
+          } else if constexpr (std::is_same_v<T, mir::TaskListSpawnStmt>) {
+            line(3, "task-list-spawn " + operand(function, data.list) + " <- " +
+                        operand(function, data.delegate));
+          } else if constexpr (std::is_same_v<T, mir::TaskListJoinStmt>) {
+            line(3, "task-list-join " + operand(function, data.list));
+          } else if constexpr (std::is_same_v<T, mir::ThrowTransferredStmt>) {
+            line(3, "throw-transferred " + operand(function, data.type_descriptor) +
+                        " " + operand(function, data.payload) +
+                        unwind_suffix(data.unwind));
           } else {
             std::string text = data.has_destination
                                    ? place(function, data.destination) + " = call "

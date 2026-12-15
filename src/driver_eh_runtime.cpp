@@ -203,14 +203,19 @@ bool ensure_eh_runtime(const TargetInfo& target, const std::string& cc,
 }
 
 bool ensure_sync_runtime(const TargetInfo& target, const std::string& cc,
-                         std::vector<std::filesystem::path>& objects, std::string& error) {
+                         std::vector<std::filesystem::path>& objects, std::string& error,
+                         bool with_task_runtime) {
   if (uses_msvc_linker(cc)) {
     error = "the shared-class gate runtime requires a GCC-compatible C compiler";
     return false;
   }
   const bool windows = target.os == Os::Windows;
+  const std::string task_part =
+      with_task_runtime ? std::string(runtime_src::kTaskHeader) +
+                              runtime_src::kTaskSyncHeader
+                        : std::string();
   const std::string key = std::string(runtime_src::kSyncHeader) +
-                          runtime_src::kSyncSource + target.triple + cc;
+                          runtime_src::kSyncSource + task_part + target.triple + cc;
   std::ostringstream name;
   name << std::hex << fnv1a(key);
   std::error_code ec;
@@ -232,6 +237,13 @@ bool ensure_sync_runtime(const TargetInfo& target, const std::string& cc,
   const std::filesystem::path source = directory / "muc_gate.c";
   if (!write_if_changed(header, runtime_src::kSyncHeader, error)) return false;
   if (!write_if_changed(source, runtime_src::kSyncSource, error)) return false;
+  if (with_task_runtime) {
+    if (!write_if_changed(directory / "muc_task.h", runtime_src::kTaskHeader, error) ||
+        !write_if_changed(directory / "muc_task_sync.h",
+                          runtime_src::kTaskSyncHeader, error)) {
+      return false;
+    }
+  }
 
   const std::filesystem::path object = directory / "muc_gate.o";
   std::error_code local;
@@ -243,7 +255,8 @@ bool ensure_sync_runtime(const TargetInfo& target, const std::string& cc,
   if (!object_ready) {
     const std::filesystem::path temporary = object.string() + ".tmp";
     const std::string pthread = windows ? "" : " -pthread";
-    const std::string command = shell_quote(cc) + " -c -O2 -I " +
+    const std::string task_flag = with_task_runtime ? " -DMUC_TASK_RUNTIME=1" : "";
+    const std::string command = shell_quote(cc) + " -c -O2" + task_flag + " -I " +
                                 shell_quote(directory.string()) + pthread + " " +
                                 shell_quote(source.string()) + " -o " +
                                 shell_quote(temporary.string());
@@ -266,6 +279,96 @@ bool ensure_sync_runtime(const TargetInfo& target, const std::string& cc,
     }
   }
   objects.push_back(object);
+  return true;
+}
+
+
+bool ensure_task_runtime(const TargetInfo& target, const std::string& cc,
+                         std::vector<std::filesystem::path>& objects, std::string& error) {
+  if (uses_msvc_linker(cc)) {
+    error = "the task runtime requires a GCC-compatible C compiler";
+    return false;
+  }
+  if (target.arch != Arch::X86_64 ||
+      (target.os != Os::Windows && target.os != Os::Linux)) {
+    error = "the task runtime backend is not implemented for target '" +
+            target.triple + "'";
+    return false;
+  }
+  const bool windows = target.os == Os::Windows;
+  const std::string key = std::string(runtime_src::kTaskHeader) +
+                          runtime_src::kTaskSyncHeader +
+                          runtime_src::kTaskContextHeader +
+                          runtime_src::kTaskSource +
+                          runtime_src::kTaskContextSource + target.triple + cc;
+  std::ostringstream name;
+  name << std::hex << fnv1a(key);
+  std::error_code ec;
+  const std::filesystem::path directory =
+      std::filesystem::temp_directory_path(ec) / "muc-task-runtime" / name.str();
+  if (ec) {
+    error = "cannot locate a temporary directory for the task runtime";
+    return false;
+  }
+  std::filesystem::create_directories(directory, ec);
+  if (ec) {
+    error = "cannot create the task runtime cache: " + directory.string();
+    return false;
+  }
+  CacheLock lock;
+  if (!lock.acquire(directory, error)) return false;
+
+  const std::filesystem::path source = directory / "muc_task.c";
+  const std::filesystem::path context = directory / "muc_context_x86_64.S";
+  if (!write_if_changed(directory / "muc_task.h", runtime_src::kTaskHeader, error) ||
+      !write_if_changed(directory / "muc_task_sync.h",
+                        runtime_src::kTaskSyncHeader, error) ||
+      !write_if_changed(directory / "muc_context.h", runtime_src::kTaskContextHeader,
+                        error) ||
+      !write_if_changed(source, runtime_src::kTaskSource, error) ||
+      !write_if_changed(context, runtime_src::kTaskContextSource, error)) {
+    return false;
+  }
+
+  const auto compile = [&](const std::filesystem::path& input,
+                           const std::filesystem::path& object) -> bool {
+    std::error_code local;
+    bool ready = false;
+    if (std::filesystem::is_regular_file(object, local) && !local) {
+      std::error_code size_error;
+      ready = std::filesystem::file_size(object, size_error) > 0 && !size_error;
+    }
+    if (ready) return true;
+    const std::filesystem::path temporary = object.string() + ".tmp";
+    const std::string pthread = windows ? "" : " -pthread";
+    const std::string command = shell_quote(cc) + " -c -O2 -I " +
+                                shell_quote(directory.string()) + pthread + " " +
+                                shell_quote(input.string()) + " -o " +
+                                shell_quote(temporary.string());
+    if (run_command(command) != 0) {
+      error = "cannot build the task runtime: " + command;
+      return false;
+    }
+    if (!std::filesystem::is_regular_file(temporary, local)) {
+      error = "task runtime compilation produced no object: " + temporary.string();
+      return false;
+    }
+    std::filesystem::rename(temporary, object, local);
+    if (local) {
+      std::error_code ignored;
+      std::filesystem::remove(temporary, ignored);
+      if (!std::filesystem::is_regular_file(object, ignored)) {
+        error = "cannot install the task runtime object: " + object.string();
+        return false;
+      }
+    }
+    return true;
+  };
+  const std::filesystem::path source_object = directory / "muc_task.o";
+  const std::filesystem::path context_object = directory / "muc_context_x86_64.o";
+  if (!compile(source, source_object) || !compile(context, context_object)) return false;
+  objects.push_back(source_object);
+  objects.push_back(context_object);
   return true;
 }
 

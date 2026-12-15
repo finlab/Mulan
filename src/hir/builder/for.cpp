@@ -205,7 +205,9 @@ HirStmtId HirBuilder::build_for_in_cursor(const ast::ForInStmt& for_in,
   ++loop_depth_;
   ++control_depth_;
   ++move_barrier_depth_;
-  if (for_in.body != nullptr) {
+  if (para_for_ctx_.has_value()) {
+    build_para_for_body(for_in, value_local, LocalId{}, span, body_block);
+  } else if (for_in.body != nullptr) {
     for (const ast::Stmt* statement : for_in.body->stmts) {
       const HirStmtId id = build_stmt(*statement);
       if (id.valid()) body_block.stmts.push_back(id);
@@ -422,7 +424,9 @@ HirStmtId HirBuilder::build_for_in_container(const ast::ForInStmt& for_in,
   ++loop_depth_;
   ++control_depth_;
   ++move_barrier_depth_;
-  if (for_in.body != nullptr) {
+  if (para_for_ctx_.has_value()) {
+    build_para_for_body(for_in, value_local, index_local, span, body_block);
+  } else if (for_in.body != nullptr) {
     for (const ast::Stmt* statement : for_in.body->stmts) {
       const HirStmtId id = build_stmt(*statement);
       if (id.valid()) body_block.stmts.push_back(id);
@@ -590,7 +594,9 @@ HirStmtId HirBuilder::build_for_in_range(const ast::ForInStmt& for_in) {
   ++loop_depth_;
   ++control_depth_;
   ++move_barrier_depth_;
-  if (for_in.body != nullptr) {
+  if (para_for_ctx_.has_value()) {
+    build_para_for_body(for_in, value_local, index_local, span, body_block);
+  } else if (for_in.body != nullptr) {
     for (const ast::Stmt* statement : for_in.body->stmts) {
       const HirStmtId id = build_stmt(*statement);
       if (id.valid()) body_block.stmts.push_back(id);
@@ -937,7 +943,9 @@ HirStmtId HirBuilder::build_for_in(const ast::ForInStmt& for_in) {
   ++loop_depth_;
   ++control_depth_;
   ++move_barrier_depth_;
-  if (for_in.body != nullptr) {
+  if (para_for_ctx_.has_value()) {
+    build_para_for_body(for_in, value_local, index_local, span, body_block);
+  } else if (for_in.body != nullptr) {
     for (const ast::Stmt* statement : for_in.body->stmts) {
       const HirStmtId id = build_stmt(*statement);
       if (id.valid()) body_block.stmts.push_back(id);

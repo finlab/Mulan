@@ -118,7 +118,7 @@ class Parser {
   ast::Stmt* parse_if_statement();
   ast::Stmt* parse_while_statement();
   ast::Stmt* parse_for_statement();
-  ast::Stmt* parse_for_in_statement();
+  ast::Stmt* parse_for_in_statement(bool is_para = false);
   ast::Stmt* parse_unsafe_statement();
   ast::Stmt* parse_lock_statement();
   ast::Stmt* parse_try_statement();

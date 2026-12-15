@@ -903,6 +903,43 @@ class HirBuilder {
     TypeId this_type;
   };
   std::vector<PendingParaCapture> pending_para_captures_;
+  struct ParaCaptureSource {
+    enum class Kind : std::uint8_t { Outer, LoopValue, LoopIndex } kind = Kind::Outer;
+    LocalId outer;
+  };
+  struct ParaLiftedSection {
+    FuncId function;
+    TypeId env_type;
+    TypeId result_type;  // valid for expression sections
+    std::vector<ParaCaptureSource> capture_sources;  // capture fields, in env field order
+    bool has_result_pointer = false;      // expression sections add a final T* env field
+  };
+  struct ParaExtraCapture {
+    InternedString name;
+    TypeId type;
+    bool is_const = false;
+    bool is_ref = false;
+  };
+  struct ParaForContext {
+    LocalId list;
+    const ast::ForInStmt* loop = nullptr;
+    std::optional<ParaLiftedSection> lifted;
+  };
+  std::optional<ParaForContext> para_for_ctx_;
+  [[nodiscard]] bool parallel_para_enabled() const;
+  [[nodiscard]] std::optional<ParaLiftedSection> lift_para_section(
+      const ast::BlockStmt* block, const ast::Expr* value, TypeId expected, Span span,
+      const std::vector<ParaExtraCapture>& extras = {});
+  void build_para_for_body(const ast::ForInStmt& for_in, LocalId value_local,
+                           LocalId index_local, Span span, hir::HirBlock& body_block);
+  [[nodiscard]] HirStmtId build_parallel_para_statement(const ast::ParaStmt& para, Span span);
+  [[nodiscard]] HirExprId build_parallel_para_expression(const ast::ParaExpr& para,
+                                                         TypeId expected, Span span);
+  [[nodiscard]] std::vector<HirExprId> para_capture_values(
+      const ParaLiftedSection& section, Span span);
+  LocalId add_para_delegate(const ParaLiftedSection& section,
+                            std::vector<HirExprId> captures, Span span);
+  LocalId add_para_handle(Span span);
   void validate_para_captures();
   // Records the captures of the current `para` section for validate_para_captures(), which
   // runs after shared class capabilities are final, and resets the tracking state.

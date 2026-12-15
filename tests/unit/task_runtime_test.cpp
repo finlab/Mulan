@@ -427,3 +427,36 @@ MU_TEST(task, gate_uses_task_identity_and_parks_tasks) {
   muc_rt_gate_destroy(probe.slot);
   muc_task_runtime_shutdown();
 }
+
+namespace {
+
+void release_counter_entry(void* argument) { (void)argument; }
+
+void release_counter_hook(void* argument) {
+  static_cast<std::atomic<int>*>(argument)->fetch_add(1);
+}
+
+}  // namespace
+
+MU_TEST(task, spawn_release_and_task_list) {
+  CHECK_EQ(init_multi(2), MUC_TASK_OK);
+  std::atomic<int> released{0};
+  MucTask* single = nullptr;
+  CHECK_EQ(muc_task_spawn_release(release_counter_entry, &released, release_counter_hook,
+                                  0, &single),
+           MUC_TASK_OK);
+  CHECK_EQ(muc_task_join(single, nullptr), MUC_TASK_OK);
+  CHECK_EQ(released.load(), 1);
+
+  MucTaskList* list = nullptr;
+  CHECK_EQ(muc_task_list_create(&list), MUC_TASK_OK);
+  CHECK(list != nullptr);
+  for (int i = 0; i < 3; ++i) {
+    CHECK_EQ(muc_task_list_spawn(list, release_counter_entry, &released,
+                                 release_counter_hook, 0),
+             MUC_TASK_OK);
+  }
+  CHECK_EQ(muc_task_list_join(list, nullptr), MUC_TASK_OK);
+  CHECK_EQ(released.load(), 4);
+  muc_task_runtime_shutdown();
+}

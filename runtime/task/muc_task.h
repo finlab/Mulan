@@ -15,7 +15,7 @@
 extern "C" {
 #endif
 
-#define MUC_TASK_RUNTIME_VERSION 2u
+#define MUC_TASK_RUNTIME_VERSION 3u
 #define MUC_TASK_DEFAULT_STACK_BYTES (256u * 1024u)
 #define MUC_TASK_MIN_STACK_BYTES (16u * 1024u)
 #define MUC_TASK_MAX_STACK_BYTES (1024u * 1024u * 1024u)
@@ -63,6 +63,21 @@ int muc_task_runtime_is_initialized(void);
 // the caller and must be joined exactly once.
 MucTaskStatus muc_task_spawn(MucTaskEntry entry, void* argument, size_t stack_bytes,
                              MucTask** out_task);
+
+// Spawns a task that owns `argument` through `release(argument)`: the release callback is
+// invoked once after the entry returns (used for capturing delegate environments).
+MucTaskStatus muc_task_spawn_release(MucTaskEntry entry, void* argument,
+                                     void (*release)(void*), size_t stack_bytes,
+                                     MucTask** out_task);
+
+// Growable list of spawned tasks for dynamic structured parallelism (`para for`).
+typedef struct MucTaskList MucTaskList;
+MucTaskStatus muc_task_list_create(MucTaskList** out_list);
+MucTaskStatus muc_task_list_spawn(MucTaskList* list, MucTaskEntry entry, void* argument,
+                                  void (*release)(void*), size_t stack_bytes);
+// Joins every task (transferring the first boundary exception to `out_exception` when
+// non-null) and releases the list.
+MucTaskStatus muc_task_list_join(MucTaskList* list, MucTaskException* out_exception);
 
 // Waits for `task` to finish and releases its stack and handle. On the main/root context
 // the caller participates as a carrier while waiting; inside a task the calling task is
