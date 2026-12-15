@@ -428,7 +428,8 @@ int build_file(const char* path, const std::string& output, const std::string& c
   }
   if (result.uses_task_runtime) {
     std::string runtime_error;
-    if (!ensure_task_runtime(front_end.target, cc, runtime_objects, runtime_error)) {
+    if (!ensure_task_runtime(front_end.target, cc, runtime_objects, runtime_error,
+                             front_end.build.debug_assertions)) {
       std::cerr << "muc: " << runtime_error << '\n';
       return kExitFailure;
     }
@@ -438,7 +439,8 @@ int build_file(const char* path, const std::string& output, const std::string& c
     // unconditionally would require a GCC-compatible C compiler for every build.
     std::string runtime_error;
     if (!ensure_sync_runtime(front_end.target, cc, runtime_objects, runtime_error,
-                             result.uses_task_runtime)) {
+                             result.uses_task_runtime,
+                             front_end.build.debug_assertions)) {
       std::cerr << "muc: " << runtime_error << '\n';
       return kExitFailure;
     }

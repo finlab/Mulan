@@ -5797,6 +5797,34 @@ Support the expression (value) form of `para for`.
 - Known limitation: value-form `para for` over a custom `next()/current()` cursor is
   diagnosed as unsupported yet (statement form remains supported).
 
+#### build 827 — 2026-12-16
+
+Complete shared-class runtime follow-ups: borrow-word atomicity and debug no-yield lock depth.
+
+- Task runtime (`runtime/task/muc_task.h`, `muc_task.c`): bump `MUC_TASK_RUNTIME_VERSION`
+  to 4; track a per-task/root shared-class `lock_depth` with `muc_task_lock_enter`,
+  `muc_task_lock_leave`, and `muc_task_current_lock_depth`. In `MUC_TASK_DEBUG` builds,
+  scheduling yield points (`muc_task_yield`, join blocking, sync park, condvar wait)
+  terminate when `lock_depth > 0`; release builds omit the check.
+- Shared-class gate (`runtime/sync/muc_gate.c`): the task-aware gate updates lock depth
+  around acquired `lock{}` sections only in `MUC_TASK_DEBUG` builds. The driver propagates
+  `debug_assertions` into message runtime compile flags and cache keys for the embedded
+  task and sync runtimes.
+- Codegen (`src/codegen/codegen_stmt.cpp`): `BorrowAcquireStmt`/`BorrowReleaseStmt` for
+  shared-class objects use atomic RMW add/sub (acq_rel) and `BorrowCheckStmt` uses an
+  acquire load; single-thread builds and non-shared/dynamic-array borrow words keep the
+  existing non-atomic path.
+- Tests: new codegen unit test verifies atomic shared-class borrow IR and the
+  single-thread plain path; new task runtime unit test covers lock-depth enter/leave
+  accounting (unit 630/630); new regression `shared_lock_no_yield` aborts in the debug
+  build with `muc: task runtime: yield inside shared class lock` and returns normally
+  under `--release`. CTest 335/335; default/pending regression 1104/1104 each.
+- Performance / size evidence: release builds emit no lock-depth calls in the gate and
+  no lock-depth checks in the task runtime; shared-class borrow acquire/release change
+  from a plain load/store to one atomic RMW (required for correctness, unchanged code
+  size class); no L1 benchmark or linked-size comparison was run, so no "faster/smaller"
+  claim is made.
+
 ## Performance / size evidence
 
 - build 820: Only compile-time layout checks change; runtime codegen is unaffected (ZST

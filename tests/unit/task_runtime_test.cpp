@@ -460,3 +460,16 @@ MU_TEST(task, spawn_release_and_task_list) {
   CHECK_EQ(released.load(), 4);
   muc_task_runtime_shutdown();
 }
+
+MU_TEST(task, lock_depth_tracks_current_context) {
+  CHECK_EQ(muc_task_current_lock_depth(), 0);
+  CHECK_EQ(init_single(), MUC_TASK_OK);
+  muc_task_lock_enter();
+  muc_task_lock_enter();
+  CHECK_EQ(muc_task_current_lock_depth(), 2);
+  muc_task_lock_leave();
+  CHECK_EQ(muc_task_current_lock_depth(), 1);
+  muc_task_lock_leave();
+  CHECK_EQ(muc_task_current_lock_depth(), 0);
+  muc_task_runtime_shutdown();
+}

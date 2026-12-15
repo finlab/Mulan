@@ -55,11 +55,12 @@ bool ensure_eh_runtime(const muc::TargetInfo& target, const std::string& cc,
 // Prepares the embedded sync runtime (shared-class gate) for a link.
 bool ensure_sync_runtime(const muc::TargetInfo& target, const std::string& cc,
                          std::vector<std::filesystem::path>& objects, std::string& error,
-                         bool with_task_runtime = false);
+                         bool with_task_runtime = false, bool debug_assertions = false);
 
 // Prepares the embedded task runtime (M:N scheduler + task-aware sync) for a link.
 bool ensure_task_runtime(const muc::TargetInfo& target, const std::string& cc,
-                         std::vector<std::filesystem::path>& objects, std::string& error);
+                         std::vector<std::filesystem::path>& objects, std::string& error,
+                         bool debug_assertions = false);
 
 // Runs `muc test`; returns the process exit code.
 int run_tests(const std::vector<std::string>& args,
