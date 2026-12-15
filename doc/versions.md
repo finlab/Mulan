@@ -5665,7 +5665,22 @@ Evaluate enum initializers in HIR manifest evaluation and enable `enum E : ulong
 - Tests: `issue268_enum_const_expr` extended with `sizeof` and qualified enum reference forms;
   new `enum_underlying_ulong` case plus negative `enum_underlying_ulong_next` and
   `enum_underlying_ulong_negative`; updated #268 error expectations. CTest 335/335, unit
-  618/618, regression 1097/1097.
+  618/618, regression 1096/1096.
+
+#### build 822 — 2026-12-15
+
+Complete nested variant patterns and nested `ref` bindings in guarded match (#281).
+
+- Guarded variant lowering (`build_variant_guarded_match`) now parses recursive payload
+  pattern trees, validates nested alternatives/base types, builds nested tag conditions,
+  binds nested by-value/ref payloads with full projection paths, and checks exhaustiveness
+  recursively across unguarded arm patterns (including partial nested coverage).
+- Ref-binding detection scans nested patterns, so guarded and unguarded nested `ref`/
+  `const ref` bindings project into the original addressable scrutinee; the unguarded path
+  no longer rejects nested ref bindings.
+- Tests: new `issue281_guarded_variant` runtime case covering guarded nested bindings,
+  three-level guarded patterns, guarded nested `ref` mutation, and unguarded nested ref
+  projections. CTest 335/335, unit 618/618, regression 1097/1097.
 
 ## Performance / size evidence
 

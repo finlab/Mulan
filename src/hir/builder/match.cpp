@@ -716,11 +716,23 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
   merge_origins(temp, expr_origins(scrutinee));
   bool has_ref_payload = false;
   if (variant_match) {
+    std::function<bool(const ast::Expr&)> contains_ref_binding =
+        [&](const ast::Expr& pattern) {
+          if (pattern.kind != ast::NodeKind::Call) return false;
+          const auto& call = static_cast<const ast::CallExpr&>(pattern);
+          for (const ast::Expr* argument : call.args) {
+            if (argument == nullptr) continue;
+            if (argument->kind == ast::NodeKind::BindingRefExpr) return true;
+            if (argument->kind == ast::NodeKind::Call &&
+                contains_ref_binding(*argument)) {
+              return true;
+            }
+          }
+          return false;
+        };
     for (const ast::MatchArmAst& arm : arm_list) {
-      if (arm.pattern == nullptr || arm.pattern->kind != ast::NodeKind::Call) continue;
-      const auto& call = static_cast<const ast::CallExpr&>(*arm.pattern);
-      for (const ast::Expr* argument : call.args) {
-        if (argument->kind == ast::NodeKind::BindingRefExpr) has_ref_payload = true;
+      if (arm.pattern != nullptr && contains_ref_binding(*arm.pattern)) {
+        has_ref_payload = true;
       }
     }
   }
@@ -991,11 +1003,6 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
       return;
     }
     const bool by_ref = pattern.kind == VariantPayloadPattern::Kind::RefBinding;
-    if (by_ref && depth > 0) {
-      error(span, DiagId::SemaUnsupported,
-            "nested variant ref bindings are not implemented yet");
-      return;
-    }
     std::unordered_set<std::uint32_t> capability_seen;
     if (moving_match) {
       if (!type_movable(payload_type, capability_seen)) {
