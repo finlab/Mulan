@@ -2,9 +2,10 @@ unit move_managed_arg;
 
 use cstd.stdio;
 
-// A by-value parameter of a managed struct (no destructor in its tree) is borrowed by
-// the callee, so a moved argument is materialized into an owned temporary: the transfer
-// must release exactly once and the source must not be freed twice.
+// A by-value parameter of a managed struct (no destructor in its tree) is owned by the
+// callee: the call site retains an lvalue or transfers a temporary, and the callee
+// releases it on exit. A moved argument is materialized into a temporary so the
+// transfer releases exactly once and the source is not freed twice.
 
 unsafe int live;
 
