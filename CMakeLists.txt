@@ -303,7 +303,10 @@ if(MUC_BUILD_TESTS)
     target_sources(muc_unit_tests PRIVATE
       tests/unit/task_runtime_test.cpp
       runtime/task/muc_task.c
-      runtime/task/muc_context_x86_64.S)
+      runtime/task/muc_context_x86_64.S
+      runtime/sync/muc_gate.c)
+    set_source_files_properties(runtime/sync/muc_gate.c PROPERTIES
+      COMPILE_DEFINITIONS MUC_TASK_RUNTIME=1)
   endif()
   if(WIN32)
     target_sources(muc_unit_tests PRIVATE runtime/eh/muc_eh_seh.c)
@@ -316,7 +319,8 @@ if(MUC_BUILD_TESTS)
   target_include_directories(muc_unit_tests PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit"
     "${CMAKE_CURRENT_SOURCE_DIR}/runtime/eh"
-    "${CMAKE_CURRENT_SOURCE_DIR}/runtime/task")
+    "${CMAKE_CURRENT_SOURCE_DIR}/runtime/task"
+    "${CMAKE_CURRENT_SOURCE_DIR}/runtime/sync")
   if(MINGW)
     target_link_options(muc_unit_tests PRIVATE -Wl,--stack,33554432)
   elseif(MSVC)

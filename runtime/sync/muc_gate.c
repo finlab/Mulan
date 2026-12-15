@@ -4,6 +4,11 @@
 #include <stdint.h>
 #include <stdlib.h>
 
+#ifdef MUC_TASK_RUNTIME
+#include "muc_task.h"
+#include "muc_task_sync.h"
+#endif
+
 #if defined(_WIN32)
 
 #ifndef _WIN32_WINNT
@@ -14,6 +19,93 @@
 #endif
 #include <windows.h>
 
+static uint64_t platform_thread_id(void) {
+  return (uint64_t)GetCurrentThreadId();
+}
+
+static void* gate_load_slot(void** slot) {
+  return InterlockedCompareExchangePointer((PVOID volatile*)slot, NULL, NULL);
+}
+
+static int gate_store_if_empty(void** slot, void* gate) {
+  return InterlockedCompareExchangePointer((PVOID volatile*)slot, gate, NULL) == NULL;
+}
+
+#else
+
+#include <pthread.h>
+
+static uint64_t platform_thread_id(void) {
+  return (uint64_t)(uintptr_t)pthread_self();
+}
+
+static void* gate_load_slot(void** slot) {
+  return __atomic_load_n(slot, __ATOMIC_ACQUIRE);
+}
+
+static int gate_store_if_empty(void** slot, void* gate) {
+  void* expected = NULL;
+  return __atomic_compare_exchange_n(slot, &expected, gate, 0, __ATOMIC_ACQ_REL,
+                                     __ATOMIC_ACQUIRE);
+}
+
+#endif
+
+#ifdef MUC_TASK_RUNTIME
+
+typedef struct MucGate {
+  MucTaskMutex mutex;
+  MucTaskCondvar cv;
+  uint64_t owner;
+  uint32_t depth;
+} MucGate;
+
+static void gate_ensure_task_runtime(void) {
+  if (!muc_task_runtime_is_initialized()) {
+    if (muc_task_runtime_init() != MUC_TASK_OK) abort();
+  }
+}
+
+static int gate_init(MucGate* gate) {
+  gate->owner = 0;
+  gate->depth = 0;
+  muc_task_mutex_init(&gate->mutex);
+  muc_task_condvar_init(&gate->cv);
+  return 1;
+}
+
+static void gate_destroy(MucGate* gate) { free(gate); }
+
+static void gate_lock(MucGate* gate, uint64_t owner) {
+  gate_ensure_task_runtime();
+  muc_task_mutex_lock(&gate->mutex);
+  while (gate->owner != 0 && gate->owner != owner) {
+    muc_task_condvar_wait(&gate->cv, &gate->mutex);
+  }
+  if (gate->owner == owner) {
+    ++gate->depth;
+  } else {
+    gate->owner = owner;
+    gate->depth = 1;
+  }
+  muc_task_mutex_unlock(&gate->mutex);
+}
+
+static void gate_unlock(MucGate* gate, uint64_t owner) {
+  gate_ensure_task_runtime();
+  muc_task_mutex_lock(&gate->mutex);
+  if (gate->owner == owner && gate->depth != 0) {
+    --gate->depth;
+    if (gate->depth == 0) {
+      gate->owner = 0;
+      muc_task_condvar_broadcast(&gate->cv);
+    }
+  }
+  muc_task_mutex_unlock(&gate->mutex);
+}
+
+#elif defined(_WIN32)
+
 typedef struct MucGate {
   SRWLOCK lock;
   CONDITION_VARIABLE cv;
@@ -21,11 +113,12 @@ typedef struct MucGate {
   uint32_t depth;
 } MucGate;
 
-static void gate_init(MucGate* gate) {
+static int gate_init(MucGate* gate) {
   InitializeSRWLock(&gate->lock);
   InitializeConditionVariable(&gate->cv);
   gate->owner = 0;
   gate->depth = 0;
+  return 1;
 }
 
 static void gate_destroy(MucGate* gate) {
@@ -59,21 +152,7 @@ static void gate_unlock(MucGate* gate, uint64_t owner) {
   ReleaseSRWLockExclusive(&gate->lock);
 }
 
-uint64_t muc_rt_task_current_id(void) {
-  return (uint64_t)GetCurrentThreadId();
-}
-
-static void* gate_load_slot(void** slot) {
-  return InterlockedCompareExchangePointer((PVOID volatile*)slot, NULL, NULL);
-}
-
-static int gate_store_if_empty(void** slot, void* gate) {
-  return InterlockedCompareExchangePointer((PVOID volatile*)slot, gate, NULL) == NULL;
-}
-
 #else
-
-#include <pthread.h>
 
 typedef struct MucGate {
   pthread_mutex_t lock;
@@ -125,21 +204,16 @@ static void gate_unlock(MucGate* gate, uint64_t owner) {
   pthread_mutex_unlock(&gate->lock);
 }
 
-uint64_t muc_rt_task_current_id(void) {
-  return (uint64_t)(uintptr_t)pthread_self();
-}
-
-static void* gate_load_slot(void** slot) {
-  return __atomic_load_n(slot, __ATOMIC_ACQUIRE);
-}
-
-static int gate_store_if_empty(void** slot, void* gate) {
-  void* expected = NULL;
-  return __atomic_compare_exchange_n(slot, &expected, gate, 0, __ATOMIC_ACQ_REL,
-                                     __ATOMIC_ACQUIRE);
-}
-
 #endif
+
+uint64_t muc_rt_task_current_id(void) {
+#ifdef MUC_TASK_RUNTIME
+  gate_ensure_task_runtime();
+  return muc_task_current_id();
+#else
+  return platform_thread_id();
+#endif
+}
 
 void* muc_rt_gate_acquire(void** slot) {
   if (slot == NULL) return NULL;
@@ -147,14 +221,10 @@ void* muc_rt_gate_acquire(void** slot) {
   if (gate == NULL) {
     MucGate* fresh = (MucGate*)malloc(sizeof(MucGate));
     if (fresh == NULL) return NULL;
-#if defined(_WIN32)
-    gate_init(fresh);
-#else
     if (!gate_init(fresh)) {
       free(fresh);
       return NULL;
     }
-#endif
     if (!gate_store_if_empty(slot, fresh)) {
       gate_destroy(fresh);
       gate = (MucGate*)gate_load_slot(slot);

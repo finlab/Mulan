@@ -1,18 +1,32 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Zhang Guolong
 
-// owns:      unit tests for the Phase 0 task runtime skeleton
-// not:       compiler `para` lowering or M:N scheduler (Phase 1)
+// owns:      unit tests for the Phase 1 M:N task runtime and sync primitives
+// not:       compiler `para` lowering or standard library wrappers (Phase 1+)
 // pass:      tests
 // concept:   task runtime
 
+#include <atomic>
 #include <cstdint>
 #include <vector>
 
 #include "muc_task.h"
+#include "muc_task_sync.h"
+#include "muc_gate.h"
+#include "muc_task.h"
 #include "test_framework.hpp"
 
 namespace {
+
+MucTaskStatus init_single(void) {
+  const MucTaskConfig config{1, 0};
+  return muc_task_runtime_init_config(&config);
+}
+
+MucTaskStatus init_multi(size_t carriers) {
+  const MucTaskConfig config{carriers, 0};
+  return muc_task_runtime_init_config(&config);
+}
 
 struct YieldOrder {
   std::vector<char> events;
@@ -45,6 +59,25 @@ struct StackProbe {
   size_t remaining = 0;
 };
 
+struct ParallelProbe {
+  std::atomic<int>* flag = nullptr;
+  int saw_other = 0;
+};
+
+struct SyncState {
+  MucTaskMutex mutex;
+  MucTaskCondvar condvar;
+  MucTaskSemaphore semaphore;
+  MucTaskBarrier barrier;
+  MucTaskOnce once;
+  MucTaskRwLock rwlock;
+  int ready = 0;
+  int consumed = 0;
+  int once_count = 0;
+  int shared_value = 0;
+  int read_value = 0;
+};
+
 void spawn_probe_entry(void* argument) {
   auto* probe = static_cast<SpawnProbe*>(argument);
   probe->seen_id = muc_task_current_id();
@@ -74,8 +107,7 @@ void nested_child_entry(void* argument) {
 void nested_parent_entry(void* argument) {
   auto* probe = static_cast<NestedProbe*>(argument);
   MucTask* child = nullptr;
-  probe->child_spawn =
-      muc_task_spawn(nested_child_entry, probe, 0, &child);
+  probe->child_spawn = muc_task_spawn(nested_child_entry, probe, 0, &child);
   if (probe->child_spawn == MUC_TASK_OK) {
     probe->child_join = muc_task_join(child, nullptr);
   }
@@ -94,8 +126,8 @@ void stack_probe_entry(void* argument) {
   void* low = nullptr;
   void* high = nullptr;
   probe->bounds_ok = muc_task_current_stack_bounds(&low, &high);
-  probe->low = static_cast<uintptr_t>(reinterpret_cast<std::uintptr_t>(low));
-  probe->high = static_cast<uintptr_t>(reinterpret_cast<std::uintptr_t>(high));
+  probe->low = reinterpret_cast<std::uintptr_t>(low);
+  probe->high = reinterpret_cast<std::uintptr_t>(high);
   volatile char marker = 0;
   const uintptr_t address = reinterpret_cast<uintptr_t>(&marker);
   probe->marker_inside = probe->low < address && address < probe->high;
@@ -103,10 +135,61 @@ void stack_probe_entry(void* argument) {
   muc_task_stack_check();
 }
 
+void parallel_spin_entry(void* argument) {
+  auto* probe = static_cast<ParallelProbe*>(argument);
+  probe->flag->store(1);
+  for (int i = 0; i < 200000000; ++i) {
+    if (probe->flag->load() == 2) {
+      probe->saw_other = 1;
+      return;
+    }
+  }
+}
+
+void parallel_signal_entry(void* argument) {
+  auto* probe = static_cast<ParallelProbe*>(argument);
+  probe->flag->store(2);
+}
+
+void once_body(void* argument) {
+  auto* state = static_cast<SyncState*>(argument);
+  state->once_count += 1;
+}
+
+void sync_producer_entry(void* argument) {
+  auto* state = static_cast<SyncState*>(argument);
+  muc_task_barrier_wait(&state->barrier);
+  muc_task_once_call(&state->once, once_body, state);
+  muc_task_rwlock_write_lock(&state->rwlock);
+  state->shared_value = 42;
+  muc_task_rwlock_write_unlock(&state->rwlock);
+  muc_task_mutex_lock(&state->mutex);
+  state->ready = 1;
+  muc_task_condvar_signal(&state->condvar);
+  muc_task_mutex_unlock(&state->mutex);
+  muc_task_semaphore_release(&state->semaphore);
+}
+
+void sync_consumer_entry(void* argument) {
+  auto* state = static_cast<SyncState*>(argument);
+  muc_task_barrier_wait(&state->barrier);
+  muc_task_once_call(&state->once, once_body, state);
+  muc_task_mutex_lock(&state->mutex);
+  while (state->ready == 0) {
+    muc_task_condvar_wait(&state->condvar, &state->mutex);
+  }
+  state->consumed = state->ready;
+  muc_task_mutex_unlock(&state->mutex);
+  muc_task_semaphore_acquire(&state->semaphore);
+  muc_task_rwlock_read_lock(&state->rwlock);
+  state->read_value = state->shared_value;
+  muc_task_rwlock_read_unlock(&state->rwlock);
+}
+
 }  // namespace
 
 MU_TEST(task, single_carrier_spawn_and_join) {
-  CHECK_EQ(muc_task_runtime_init(), MUC_TASK_OK);
+  CHECK_EQ(init_single(), MUC_TASK_OK);
   CHECK_EQ(muc_task_current(), nullptr);
   CHECK_EQ(muc_task_current_id(), 1u);
 
@@ -129,7 +212,7 @@ MU_TEST(task, single_carrier_spawn_and_join) {
 }
 
 MU_TEST(task, yield_round_robin_order) {
-  CHECK_EQ(muc_task_runtime_init(), MUC_TASK_OK);
+  CHECK_EQ(init_single(), MUC_TASK_OK);
   YieldOrder order;
   MucTask* a = nullptr;
   MucTask* b = nullptr;
@@ -143,7 +226,7 @@ MU_TEST(task, yield_round_robin_order) {
 }
 
 MU_TEST(task, nested_task_blocks_parent_until_join) {
-  CHECK_EQ(muc_task_runtime_init(), MUC_TASK_OK);
+  CHECK_EQ(init_multi(2), MUC_TASK_OK);
   NestedProbe probe;
   MucTask* parent = nullptr;
   CHECK_EQ(muc_task_spawn(nested_parent_entry, &probe, 0, &parent), MUC_TASK_OK);
@@ -156,7 +239,7 @@ MU_TEST(task, nested_task_blocks_parent_until_join) {
 }
 
 MU_TEST(task, boundary_exception_one_time_transfer) {
-  CHECK_EQ(muc_task_runtime_init(), MUC_TASK_OK);
+  CHECK_EQ(init_single(), MUC_TASK_OK);
   int descriptor_tag = 0;
   int payload_storage = 0;
   ExceptionProbe probe;
@@ -183,7 +266,7 @@ MU_TEST(task, boundary_exception_one_time_transfer) {
 }
 
 MU_TEST(task, stack_size_validation_and_bounds) {
-  CHECK_EQ(muc_task_runtime_init(), MUC_TASK_OK);
+  CHECK_EQ(init_single(), MUC_TASK_OK);
   MucTask* task = nullptr;
   CHECK_EQ(muc_task_spawn(stack_probe_entry, nullptr, 1, &task),
            MUC_TASK_ERR_STACK_SIZE);
@@ -218,7 +301,7 @@ MU_TEST(task, stack_size_validation_and_bounds) {
 }
 
 MU_TEST(task, spawned_ids_are_unique_and_monotonic) {
-  CHECK_EQ(muc_task_runtime_init(), MUC_TASK_OK);
+  CHECK_EQ(init_single(), MUC_TASK_OK);
   SpawnProbe first;
   SpawnProbe second;
   MucTask* first_task = nullptr;
@@ -230,5 +313,117 @@ MU_TEST(task, spawned_ids_are_unique_and_monotonic) {
   CHECK(first.seen_id >= 2u);
   CHECK(second.seen_id > first.seen_id);
   CHECK_EQ(muc_task_current_id(), 1u);
+  muc_task_runtime_shutdown();
+}
+
+MU_TEST(task, multiple_carriers_run_in_parallel) {
+  CHECK_EQ(init_multi(2), MUC_TASK_OK);
+  std::atomic<int> flag{0};
+  ParallelProbe spinner;
+  spinner.flag = &flag;
+  ParallelProbe signaler;
+  signaler.flag = &flag;
+  MucTask* spin_task = nullptr;
+  MucTask* signal_task = nullptr;
+  CHECK_EQ(muc_task_spawn(parallel_spin_entry, &spinner, 0, &spin_task), MUC_TASK_OK);
+  CHECK_EQ(muc_task_spawn(parallel_signal_entry, &signaler, 0, &signal_task),
+           MUC_TASK_OK);
+  CHECK_EQ(muc_task_join(spin_task, nullptr), MUC_TASK_OK);
+  CHECK_EQ(muc_task_join(signal_task, nullptr), MUC_TASK_OK);
+  CHECK_EQ(spinner.saw_other, 1);
+  muc_task_runtime_shutdown();
+}
+
+MU_TEST(task, sync_primitives_park_and_wake_on_multiple_carriers) {
+  CHECK_EQ(init_multi(2), MUC_TASK_OK);
+  SyncState state{};
+  muc_task_mutex_init(&state.mutex);
+  muc_task_condvar_init(&state.condvar);
+  muc_task_semaphore_init(&state.semaphore, 0);
+  muc_task_barrier_init(&state.barrier, 2);
+  muc_task_once_init(&state.once);
+  muc_task_rwlock_init(&state.rwlock);
+
+  MucTask* producer = nullptr;
+  MucTask* consumer = nullptr;
+  CHECK_EQ(muc_task_spawn(sync_producer_entry, &state, 0, &producer), MUC_TASK_OK);
+  CHECK_EQ(muc_task_spawn(sync_consumer_entry, &state, 0, &consumer), MUC_TASK_OK);
+  CHECK_EQ(muc_task_join(producer, nullptr), MUC_TASK_OK);
+  CHECK_EQ(muc_task_join(consumer, nullptr), MUC_TASK_OK);
+  CHECK_EQ(state.consumed, 1);
+  CHECK_EQ(state.once_count, 1);
+  CHECK_EQ(state.shared_value, 42);
+  CHECK_EQ(state.read_value, 42);
+  CHECK_EQ(state.semaphore.count, 0);
+  CHECK_EQ(state.mutex.locked, 0u);
+  CHECK_EQ(state.rwlock.readers, 0u);
+  CHECK_EQ(state.rwlock.writer_active, 0u);
+  muc_task_runtime_shutdown();
+}
+
+namespace {
+
+struct GateState {
+  int a_holds = 0;
+  int b_started = 0;
+  int b_entered = 0;
+  int errors = 0;
+  uint64_t main_id = 0;
+  uint64_t a_task_id = 0;
+};
+
+struct GateProbe {
+  void* slot = nullptr;
+  GateState* state = nullptr;
+};
+
+void gate_a_entry(void* argument) {
+  auto* probe = static_cast<GateProbe*>(argument);
+  GateState* state = probe->state;
+  state->a_task_id = muc_rt_task_current_id();
+  void* gate = muc_rt_gate_acquire(&probe->slot);
+  if (gate == nullptr) state->errors += 1;
+  void* nested = muc_rt_gate_acquire(&probe->slot);
+  if (nested != gate) state->errors += 1;
+  muc_rt_gate_release(nested);
+  state->a_holds = 1;
+  muc_task_yield();
+  while (state->b_started == 0) muc_task_yield();
+  if (state->b_entered != 0) state->errors += 1;
+  state->a_holds = 0;
+  muc_rt_gate_release(gate);
+}
+
+void gate_b_entry(void* argument) {
+  auto* probe = static_cast<GateProbe*>(argument);
+  GateState* state = probe->state;
+  state->b_started = 1;
+  void* gate = muc_rt_gate_acquire(&probe->slot);
+  if (state->a_holds != 0) state->errors += 1;
+  state->b_entered = 1;
+  muc_rt_gate_release(gate);
+}
+
+}  // namespace
+
+MU_TEST(task, gate_uses_task_identity_and_parks_tasks) {
+  CHECK_EQ(init_single(), MUC_TASK_OK);
+  GateState state{};
+  state.main_id = muc_rt_task_current_id();
+  GateProbe probe;
+  probe.state = &state;
+  MucTask* a_task = nullptr;
+  MucTask* b_task = nullptr;
+  CHECK_EQ(muc_task_spawn(gate_a_entry, &probe, 0, &a_task), MUC_TASK_OK);
+  CHECK_EQ(muc_task_spawn(gate_b_entry, &probe, 0, &b_task), MUC_TASK_OK);
+  CHECK_EQ(muc_task_join(a_task, nullptr), MUC_TASK_OK);
+  CHECK_EQ(muc_task_join(b_task, nullptr), MUC_TASK_OK);
+  CHECK_EQ(state.main_id, 1u);
+  CHECK(state.a_task_id >= 2u);
+  CHECK_EQ(state.b_started, 1);
+  CHECK_EQ(state.b_entered, 1);
+  CHECK_EQ(state.errors, 0);
+  CHECK(probe.slot != nullptr);
+  muc_rt_gate_destroy(probe.slot);
   muc_task_runtime_shutdown();
 }

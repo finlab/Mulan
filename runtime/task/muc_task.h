@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Zhang Guolong
 
-// owns:      public task/fiber runtime ABI (Phase 0 single-carrier skeleton)
+// owns:      public task/fiber runtime ABI (Phase 1 M:N cooperative scheduler)
 // not:       platform context switch or stack allocator internals (see muc_task.c)
 // pass:      runtime
 // concept:   task runtime
@@ -15,7 +15,7 @@
 extern "C" {
 #endif
 
-#define MUC_TASK_RUNTIME_VERSION 1u
+#define MUC_TASK_RUNTIME_VERSION 2u
 #define MUC_TASK_DEFAULT_STACK_BYTES (256u * 1024u)
 #define MUC_TASK_MIN_STACK_BYTES (16u * 1024u)
 #define MUC_TASK_MAX_STACK_BYTES (1024u * 1024u * 1024u)
@@ -41,31 +41,44 @@ typedef struct MucTaskException {
   void* payload;
 } MucTaskException;
 
-// Initializes the runtime on the calling carrier. Idempotent. `shutdown` requires that
-// every spawned task has been joined.
+// Runtime configuration. Zero fields select defaults:
+//   carrier_count: hardware concurrency (main/root context counts as one carrier; the
+//                  runtime starts carrier_count - 1 worker threads)
+//   default_stack_bytes: MUC_TASK_DEFAULT_STACK_BYTES
+typedef struct MucTaskConfig {
+  size_t carrier_count;
+  size_t default_stack_bytes;
+} MucTaskConfig;
+
+// Initializes the runtime on the calling (main) thread. Idempotent. `shutdown` requires
+// that every spawned task has been joined and runs on the initializing thread.
 MucTaskStatus muc_task_runtime_init(void);
+MucTaskStatus muc_task_runtime_init_config(const MucTaskConfig* config);
 void muc_task_runtime_shutdown(void);
 int muc_task_runtime_is_initialized(void);
 
-// Spawns a task onto the runnable queue. `stack_bytes == 0` selects the default stack
-// size; non-zero sizes are rounded up to the platform page size and must be in
-// [MUC_TASK_MIN_STACK_BYTES, MUC_TASK_MAX_STACK_BYTES]. The returned handle is owned by
+// Spawns a task onto the runnable queues. `stack_bytes == 0` selects the configured
+// default stack size; non-zero sizes are rounded up to the platform page size and must be
+// in [MUC_TASK_MIN_STACK_BYTES, MUC_TASK_MAX_STACK_BYTES]. The returned handle is owned by
 // the caller and must be joined exactly once.
 MucTaskStatus muc_task_spawn(MucTaskEntry entry, void* argument, size_t stack_bytes,
                              MucTask** out_task);
 
-// Waits for `task` to finish and releases its stack and handle. If `out_exception` is
-// non-null, any boundary exception record is transferred to it (one-time ownership).
-// Calling join on a task from itself is rejected.
+// Waits for `task` to finish and releases its stack and handle. On the main/root context
+// the caller participates as a carrier while waiting; inside a task the calling task is
+// parked and woken when `task` finishes. If `out_exception` is non-null, any boundary
+// exception record is transferred to it (one-time ownership). Joining self is rejected.
 MucTaskStatus muc_task_join(MucTask* task, MucTaskException* out_exception);
 
-// Cooperative yield on the current carrier's task. No-op on the root/main execution
-// context when no other task is ready.
+// Cooperative yield. On the main/root context outside join this runs one ready slice if
+// available.
 void muc_task_yield(void);
 
 MucTask* muc_task_current(void);
 // Stable task identity: the main/root context has id 1; spawned tasks start at 2.
 uint64_t muc_task_current_id(void);
+// Execution carrier identity of the current task (0 outside a runtime worker).
+uint64_t muc_task_current_carrier_id(void);
 
 // Records the current task's uncaught boundary exception. Compiler-generated task thunks
 // call this after catching uncaught Error/Exception at the task boundary. The payload
