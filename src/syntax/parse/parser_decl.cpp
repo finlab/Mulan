@@ -161,7 +161,8 @@ void Parser::parse_top_item() {
 
   const Token unsafe_token = peek();
   const bool is_unsafe = match(TokenKind::KwUnsafe);
-  if (at(TokenKind::KwConst) && peek(1).kind != TokenKind::KwRef) {
+  if (at(TokenKind::KwConst) && peek(1).kind != TokenKind::KwRef &&
+      peek(1).kind != TokenKind::KwClass && peek(1).kind != TokenKind::KwStruct) {
     // Distinguish a unit-level const declaration from a function whose return type is
     // const-qualified (`const int X = 5;` vs `const S* f() { ... }`).
     const std::size_t saved = pos_;
@@ -278,6 +279,17 @@ void Parser::parse_top_item() {
     return;
   }
 
+  bool is_const_decl = false;
+  if (at(TokenKind::KwConst) &&
+      (peek(1).kind == TokenKind::KwClass || peek(1).kind == TokenKind::KwStruct)) {
+    advance();
+    is_const_decl = true;
+    if (is_shared) {
+      error(peek(), DiagId::SemaUnsupported,
+            "'const shared class' is not supported in 0.1");
+    }
+  }
+
   // Capability modifiers are a struct-only mechanism (00 decision 11): a POD union/variant,
   // an enum/interface, or a function/global cannot declare nocopy/nomove.
   if ((is_nocopy || is_nomove) && !at(TokenKind::KwStruct)) {
@@ -294,6 +306,7 @@ void Parser::parse_top_item() {
     if (declaration != nullptr) {
       declaration->is_nocopy = is_nocopy;
       declaration->is_nomove = is_nomove;
+      declaration->is_const_decl = is_const_decl;
     }
     return;
   }
@@ -303,7 +316,10 @@ void Parser::parse_top_item() {
             "layout modifiers are not allowed on classes");
     }
     auto* declaration = parse_struct_decl(visibility, ast::LayoutSpec{}, true);
-    if (declaration != nullptr) declaration->is_shared = is_shared;
+    if (declaration != nullptr) {
+      declaration->is_shared = is_shared;
+      declaration->is_const_decl = is_const_decl;
+    }
     return;
   }
   if (at(TokenKind::KwEnum)) {

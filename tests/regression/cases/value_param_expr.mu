@@ -17,8 +17,8 @@ struct Buf {
 }
 
 int main() {
-    int[3] a = {1, 2, 3};
-    Buf b = {{1, 2, 3, 4}};
+    int[3] a = [1, 2, 3];
+    Buf b = {[1, 2, 3, 4]};
     // SAFETY: the test driver only writes to stdout through C stdio.
     unsafe { printf(c"%d %d\n", sum(a), b.width<4>()); }
     return 0;

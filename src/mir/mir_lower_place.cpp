@@ -54,6 +54,34 @@ mir::Place MirLowering::lower_place(const hir::HirPlace& place, TypeId* out_type
   for (std::size_t p = 0; p < place.projections.size(); ++p) {
     const hir::HirProjection& projection = place.projections[p];
     if (projection.kind == hir::HirProjection::Kind::Index &&
+        types_.is_elements(type)) {
+      const MirLocalId index = lower_dynamic_index(projection.index);
+      if (bounds_checks_) {
+        mir::Place len_place = lowered;
+        len_place.projections.push_back(
+            mir::Projection{mir::Projection::Kind::Field, MirLocalId{}, 1});
+        const MirLocalId length = new_temp(types_.isize_type());
+        mir::AssignStmt copy_length;
+        copy_length.place = mir::Place{length, {}};
+        copy_length.rvalue = mir::Operand{types_.isize_type(), len_place};
+        emit(mir::Stmt{span, std::move(copy_length)});
+        mir::CheckBoundsStmt check;
+        check.index = copy_of(index, types_.isize_type());
+        check.has_dynamic_length = true;
+        check.length_operand =
+            mir::Operand{types_.isize_type(), mir::Place{length, {}}};
+        check.array = lowered;
+        check.fail = emit_raise(types_.index_error_type(), span);
+        emit(mir::Stmt{span, std::move(check)});
+      }
+      lowered.projections.push_back(
+          mir::Projection{mir::Projection::Kind::Field, MirLocalId{}, 0});
+      type = types_.info(type).fields[0].type;
+      lowered.projections.push_back(
+          mir::Projection{mir::Projection::Kind::PtrIndex, index, 0});
+      lowered.projections.back().trusted = true;
+      type = types_.info(type).element;
+    } else if (projection.kind == hir::HirProjection::Kind::Index &&
         types_.kind(type) == TypeKind::DynamicArray) {
       // RC arrays are one-dimensional; a row is a static array element reached by the next
       // `[i]` (decision 2026-12-05).

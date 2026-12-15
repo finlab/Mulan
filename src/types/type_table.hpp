@@ -103,11 +103,13 @@ struct TypeInfo {
   std::uint32_t borrow_bits = 64;        // Class only: borrow count width (32 in 0.1)
   std::uint32_t gate_offset = 0;         // Shared class only: lazy gate slot offset
   bool is_shared = false;                // Shared class: atomic RC + gate slot
+  bool is_const_decl = false;            // `const class` / `const struct` (decision 109)
   bool is_complete = true;               // false while an aggregate placeholder awaits fields
   bool is_unsafe = false;                // FunctionPointer only
   bool is_noexcept = false;              // FunctionPointer only
   bool explicit_align = false;           // struct/union declared with align(N)
   bool layout_valid = true;              // false when aggregate layout exceeds stored limits
+  bool is_elements = false;              // built-in read-only `Elements<T>` view
 };
 
 class TypeTable {
@@ -153,6 +155,8 @@ class TypeTable {
   TypeId array_of(TypeId element, std::uint64_t length) const;
   // `T[]` is a one-dimensional reference-counted array; its element may be a static array.
   TypeId dynamic_array_of(TypeId element) const;
+  // Built-in read-only `Elements<T>` view: a two-word `{T*, isize}` struct-like value.
+  TypeId elements_type(TypeId element) const;
 
   // Registers an aggregate placeholder so self-referential pointer/weak/array fields can
   // resolve the enclosing type name before its layout exists. `complete_struct` /
@@ -230,6 +234,14 @@ class TypeTable {
   [[nodiscard]] bool is_const(TypeId id) const {
     return valid(id) && types_[id.value()].kind == TypeKind::Const;
   }
+  // Declaration-level readonly type (`const class` / `const struct`, decision 109).
+  // `info` resolves a const view, so `is_const_decl(const T)` follows T's declaration.
+  [[nodiscard]] bool is_const_decl(TypeId id) const {
+    return valid(id) && info(id).is_const_decl;
+  }
+  void mark_const_decl(TypeId id) const {
+    if (valid(id)) types_[id.value()].is_const_decl = true;
+  }
   [[nodiscard]] TypeId unqualified(TypeId id) const {
     return is_const(id) ? types_[id.value()].element : id;
   }
@@ -281,6 +293,11 @@ class TypeTable {
   }
   [[nodiscard]] bool is_enum(TypeId id) const { return kind(id) == TypeKind::Enum; }
   [[nodiscard]] bool is_null(TypeId id) const { return kind(id) == TypeKind::Null; }
+  [[nodiscard]] bool is_elements(TypeId id) const {
+    if (!valid(id)) return false;
+    const TypeId base = unqualified(id);
+    return valid(base) && types_[base.value()].is_elements;
+  }
 
   // Whether a value of this type transitively owns managed handles (class/interface/weak/
   // delegate/dynamic array) inside variant payloads, struct fields, or array elements.
@@ -316,6 +333,7 @@ class TypeTable {
   mutable std::deque<TypeInfo> types_;
   mutable std::unordered_map<std::uint32_t, TypeId> pointer_types_;
   mutable std::unordered_map<std::uint32_t, TypeId> dynamic_array_types_;
+  mutable std::unordered_map<std::uint32_t, TypeId> elements_types_;
   mutable std::unordered_map<std::uint64_t, TypeId> array_types_;
   mutable std::unordered_map<std::string, TypeId> callable_types_;
   mutable std::unordered_map<std::string, TypeId> named_types_;

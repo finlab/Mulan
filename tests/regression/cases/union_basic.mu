@@ -14,7 +14,7 @@ void print_int(int v) {
             putchar('-');
             v = -v;
         }
-        int[20] digits = {};
+        int[20] digits = [];
         int i = 0;
         while v > 0 {
             digits[i] = v % 10;
@@ -89,7 +89,7 @@ int main() {
         print_int(sizeof(Tagged) as int); nl();  // 12
 
         // ---- as array elements ----
-        Value[3] arr = {};
+        Value[3] arr = [];
         arr[0].i = 1;
         arr[1].i = 2;
         arr[2].i = 3;

@@ -4,7 +4,7 @@ use cstd.stdio;
 
 unsafe int live;
 
-class Err : Exception {
+const class Err : Exception {
     Err() { }
 }
 

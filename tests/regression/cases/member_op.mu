@@ -7,7 +7,7 @@ void print_int(int v) {
     unsafe {
         if v == 0 { putchar(48); return; }
         if v < 0 { putchar(45); v = -v; }
-        int[20] digits = {};
+        int[20] digits = [];
         int i = 0;
         while v > 0 { digits[i] = v % 10; v /= 10; i += 1; }
         while i > 0 { i -= 1; putchar(48 + digits[i]); }

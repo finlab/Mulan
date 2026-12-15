@@ -24,7 +24,7 @@ int main() {
         if c.twice() != 8 { puts(c"implicit call failed"); return 2; }
         if c.pick(1) != 5 { puts(c"pick failed"); return 3; }
 
-        Counter[2] arr = {};
+        Counter[2] arr = [];
         arr[1].add(7);
         if arr[1].get() != 7 { puts(c"array receiver failed"); return 4; }
 

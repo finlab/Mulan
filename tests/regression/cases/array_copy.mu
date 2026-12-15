@@ -65,7 +65,7 @@ int sum4(int[4] row) {
 }
 
 int[4] make4(int base) {
-    int[4] row = {};
+    int[4] row = [];
     for i in 0..4 {
         row[i] = base + i;
     }
@@ -73,7 +73,7 @@ int[4] make4(int base) {
 }
 
 E[2] make_hook() {
-    E[2] a = {};
+    E[2] a = [];
     a[0] = E(6);
     a[1] = E(7);
     return a;
@@ -90,21 +90,21 @@ int hook_cycle() {
     unsafe {
         int before = live;
         {
-            E[2] a = {};
+            E[2] a = [];
             a[0] = E(1);
             a[1] = E(2);
             int base = copies;
             E[2] b = a;
             if copies != base + 2 { return 1; }
             if b[0].v != 1 or b[1].v != 2 { return 2; }
-            E[2] c = {};
+            E[2] c = [];
             c = a;
             if c[0].v != 1 or c[1].v != 2 { return 3; }
             E[2] d = move b;
             if d[0].v != 1 or d[1].v != 2 { return 4; }
             E[2] e = make_hook();
             if e[0].v != 6 or e[1].v != 7 { return 6; }
-            E[2] p = {};
+            E[2] p = [];
             p[0] = E(8);
             p[1] = E(9);
             int live_before_pass = live;
@@ -123,7 +123,7 @@ int class_cycle() {
     unsafe {
         int before = live;
         {
-            C[2] a = {};
+            C[2] a = [];
             a[0] = new C(11);
             a[1] = new C(12);
             C[2] b = a;
@@ -140,11 +140,11 @@ int class_cycle() {
 int main() {
     // SAFETY: the test uses its own counters and stdout.
     unsafe {
-        int[2][3] a = {{1, 2, 3}, {4, 5, 6}};
+        int[2][3] a = [[1, 2, 3], [4, 5, 6]];
         int[2][3] b = a;
         if b[1][2] != 6 { puts(c"copy init"); return 1; }
 
-        int[2][3] c = {};
+        int[2][3] c = [];
         c = a;
         if c[0][1] != 2 { puts(c"copy assign"); return 2; }
 
@@ -174,7 +174,7 @@ int main() {
         h.v[0] = 7;
         int[3] hv = h.v;
         if hv[0] != 7 { puts(c"field copy"); return 7; }
-        int[3] hv2 = {9, 8, 7};
+        int[3] hv2 = [9, 8, 7];
         h.v = hv2;
         if h.v[2] != 7 { puts(c"field assign"); return 8; }
 

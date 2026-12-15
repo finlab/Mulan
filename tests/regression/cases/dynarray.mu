@@ -45,19 +45,19 @@ int main() {
         if (new byte[5]).length() != 5 { puts(c"temp len failed"); return 3; }
         if (new byte[2])[0] != 0 { puts(c"temp index failed"); return 4; }
 
-        int[] z = {};
+        int[] z = [];
         if z.length() != 0 { puts(c"zero slice failed"); return 5; }
         int n = 0;
         for v in z { n += 1; }
         if n != 0 { puts(c"empty for failed"); return 6; }
 
-        int[] q = {1, 2, 3};
+        int[] q = [1, 2, 3];
         if q.length() != 3 or q[2] != 3 { puts(c"aggregate failed"); return 7; }
 
         int[] t = q;
         t[0] = 9;
         if q[0] != 9 { puts(c"handle share failed"); return 10; }
-        int[] self = {4, 5};
+        int[] self = [4, 5];
         self = self;
         if self[1] != 5 { puts(c"self assign failed"); return 11; }
         if addlen(b, 1) != 5 { puts(c"param failed"); return 12; }

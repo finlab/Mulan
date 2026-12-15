@@ -1,5 +1,5 @@
-class E : Error {
-    int v;
+const class E : Error {
+    private int v;
 
     E(int x) { v = x; }
     int get() const { return v; }

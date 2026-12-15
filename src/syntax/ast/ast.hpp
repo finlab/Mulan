@@ -414,9 +414,12 @@ struct QuestionExpr final : Expr {
 };
 
 struct ArrayLiteralExpr final : Expr {
-  ArrayLiteralExpr(Span span, std::vector<Expr*> elements)
-      : Expr(NodeKind::ArrayLiteral, span), elements(std::move(elements)) {}
+  ArrayLiteralExpr(Span span, std::vector<Expr*> elements, bool bracketed = false)
+      : Expr(NodeKind::ArrayLiteral, span), elements(std::move(elements)),
+        bracketed(bracketed) {}
   std::vector<Expr*> elements;
+  // `[...]` array-literal syntax vs `{...}` aggregate initializer syntax.
+  bool bracketed = false;
 };
 
 // `{ name = value }`: selects a union member in an aggregate initializer (S03.4.R02.3).
@@ -759,6 +762,7 @@ struct StructDecl final : Node {
   LayoutSpec layout;
   bool is_class = false;
   bool is_shared = false;
+  bool is_const_decl = false;  // `const class` / `const struct` (decision 109)
   bool is_nocopy = false;
   bool is_nomove = false;
   std::vector<TypeExpr*> interfaces;
@@ -961,6 +965,7 @@ struct FuncDecl final : Node {
   Visibility visibility = Visibility::None;
   bool is_unsafe = false;
   bool is_constructor = false;
+  bool is_implicit = false;
   bool is_destructor = false;
   bool is_copy_constructor = false;
   bool is_move_constructor = false;

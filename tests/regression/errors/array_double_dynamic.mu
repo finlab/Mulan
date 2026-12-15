@@ -1,6 +1,6 @@
 unit array_double_dynamic;
 
 int main() {
-    int[][] a = {};
+    int[][] a = [];
     return 0;
 }

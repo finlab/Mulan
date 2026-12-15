@@ -14,7 +14,7 @@ Get make() {
     // SAFETY: the test driver only allocates the captured object.
     unsafe {
         C c = new C(1);
-        return [weak c] () => c.get();
+        return lambda [weak c] () => c.get();
     }
 }
 

@@ -24,7 +24,7 @@ int main() {
     if stage != 3 { return 3; }
 
     try {
-        int[1] a = {0};
+        int[1] a = [0];
         int x = a[5];
         stage = x;
     } catch (IndexError e) {

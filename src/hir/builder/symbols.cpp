@@ -33,6 +33,17 @@ namespace muc {
 
 using namespace hir_detail;
 
+bool HirBuilder::check_shadowing_identifier(InternedString name, Span span,
+                                            std::string_view kind) {
+  if (name.valid() && interner_.view(name) == "Elements") {
+    error(span, DiagId::SemaDuplicateName,
+          "'Elements' is a built-in identifier and cannot be declared as " +
+              std::string(kind));
+    return false;
+  }
+  return true;
+}
+
 void HirBuilder::declare_extern_vars() {
   
   for (std::size_t unit = 0; unit < programs_.size(); ++unit) {
@@ -305,6 +316,29 @@ std::vector<HirBuilder::CallArgumentInfo> HirBuilder::classify_call_arguments(
       info.type = *type;
       info.has_type = true;
     }
+    if (argument != nullptr) {
+      const ast::Expr* literal = argument;
+      while (literal != nullptr && literal->kind == ast::NodeKind::Paren) {
+        literal = static_cast<const ast::ParenExpr*>(literal)->inner;
+      }
+      bool negative = false;
+      if (literal != nullptr && literal->kind == ast::NodeKind::Unary &&
+          static_cast<const ast::UnaryExpr*>(literal)->op == ast::UnaryOp::Negate) {
+        negative = true;
+        literal = static_cast<const ast::UnaryExpr*>(literal)->operand;
+        while (literal != nullptr && literal->kind == ast::NodeKind::Paren) {
+          literal = static_cast<const ast::ParenExpr*>(literal)->inner;
+        }
+      }
+      if (literal != nullptr && literal->kind == ast::NodeKind::IntLiteral) {
+        const auto& value = static_cast<const ast::IntLiteral&>(*literal);
+        if (value.suffix == IntSuffix::None) {
+          info.unsuffixed_integer = true;
+          info.negative_literal = negative;
+          info.integer_magnitude = value.value;
+        }
+      }
+    }
     arguments.push_back(info);
   }
   return arguments;
@@ -341,22 +375,52 @@ std::optional<std::vector<std::pair<int, int>>> HirBuilder::rank_call_arguments(
   quality.reserve(arguments.size());
   for (std::size_t i = 0; i < arguments.size(); ++i) {
     const TypeId referent = parameters[i].type;
-    const bool exact = arguments[i].has_type &&
-                       types_.unqualified(arguments[i].type) ==
-                           types_.unqualified(referent);
+    bool literal_adapts = false;
+    if (arguments[i].unsuffixed_integer) {
+      const TypeId target = types_.unqualified(referent);
+      if (types_.is_integer(target)) {
+        if (arguments[i].negative_literal) {
+          if (types_.is_signed_integer(target)) {
+            const std::uint32_t bits = types_.info(target).bits;
+            const std::uint64_t magnitude =
+                bits >= 64 ? (std::uint64_t{1} << 63)
+                           : (std::uint64_t{1} << (bits - 1));
+            literal_adapts = arguments[i].integer_magnitude <= magnitude;
+          }
+        } else {
+          literal_adapts =
+              types_.integer_fits(target, arguments[i].integer_magnitude);
+        }
+      } else if (types_.kind(target) == TypeKind::Byte) {
+        literal_adapts = !arguments[i].negative_literal &&
+                         arguments[i].integer_magnitude <= 0xFFu;
+      }
+    }
+    const bool exact = literal_adapts ||
+                       (arguments[i].has_type &&
+                        types_.unqualified(arguments[i].type) ==
+                            types_.unqualified(referent));
     const bool pointer_binding =
         parameters[i].is_ref &&
         arguments[i].category != CallArgumentCategory::Prvalue;
+    int conversion_rank = 2;
     if (arguments[i].has_type && !exact) {
-      if (pointer_binding ||
-          !types_.implicitly_convertible(arguments[i].type, referent)) {
+      if (pointer_binding || types_.implicitly_convertible(arguments[i].type, referent)) {
+        if (!types_.implicitly_convertible(arguments[i].type, referent) || pointer_binding) {
+          return std::nullopt;
+        }
+        conversion_rank = 1;
+      } else if (!parameters[i].is_ref &&
+                 can_implicitly_convert(arguments[i].type, referent)) {
+        conversion_rank = 0;
+      } else {
         return std::nullopt;
       }
     }
     const std::optional<int> mode_rank =
         argument_mode_rank(arguments[i].category, parameters[i].mode);
     if (!mode_rank.has_value()) return std::nullopt;
-    quality.emplace_back(exact ? 1 : 0, *mode_rank);
+    quality.emplace_back(conversion_rank, *mode_rank);
   }
   return quality;
 }

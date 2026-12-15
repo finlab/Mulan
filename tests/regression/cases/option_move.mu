@@ -9,7 +9,7 @@ nocopy struct V {
 }
 
 V makev(int n) {
-    V v = {};
+    V v = V();
     v.n = n;
     v.a = new int[n];
     return move v;

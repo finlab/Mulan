@@ -2,7 +2,7 @@ struct S {
     int v;
 }
 
-class E : Error {
+const class E : Error {
     E() {}
 }
 

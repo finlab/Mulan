@@ -8,6 +8,6 @@ int run(delegate (int) => int f) {
 
 int main() {
     int value = 1;
-    auto g = [ref value](int y) => value + y;
+    auto g = lambda [ref value](int y) => value + y;
     return run(g) - 3;
 }

@@ -54,7 +54,7 @@ int main() {
         if live != 1 { puts(c"double make leaked"); return 1; }
 
         int p = 0;
-        int[2] arr = {1, 2};
+        int[2] arr = [1, 2];
         if arr[tick() - 5] == 1 { p = 1; }
         if calls != 5 { puts(c"index eval wrong"); return 1; }
         if p != 1 { puts(c"index value wrong"); return 1; }

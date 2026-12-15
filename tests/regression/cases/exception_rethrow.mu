@@ -2,9 +2,9 @@ unit exception_rethrow;
 
 use cstd.stdio;
 
-class BaseErr : Exception {
-    int code;
-    BaseErr(int c) { code = c; }
+const class BaseErr : Exception {
+    const int code;
+    BaseErr(int c) : code(c) { }
 }
 
 int main() {

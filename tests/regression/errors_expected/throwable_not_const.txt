@@ -1,0 +1,1 @@
+@error E_THROWABLE_NOT_CONST

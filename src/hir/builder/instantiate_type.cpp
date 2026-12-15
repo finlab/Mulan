@@ -126,6 +126,24 @@ TypeId HirBuilder::instantiate_generic_class(
   generic_instance_args_[instance.value()] = {
       std::string(interner_.view(declaration->name)), arguments};
   generic_instance_decls_[instance.value()] = declaration;
+  {
+    std::vector<std::pair<InternedString, TypeId>> type_bindings;
+    std::vector<std::pair<InternedString, std::int64_t>> value_bindings;
+    std::size_t type_index = 0;
+    std::size_t value_index = 0;
+    for (std::size_t i = 0; i < declaration->type_params.size(); ++i) {
+      const bool is_value =
+          i < declaration->value_params.size() && declaration->value_params[i];
+      if (is_value) {
+        value_bindings.emplace_back(declaration->type_params[i],
+                                    value_arguments[value_index++]);
+      } else {
+        type_bindings.emplace_back(declaration->type_params[i], arguments[type_index++]);
+      }
+    }
+    generic_instance_type_bindings_[instance.value()] = std::move(type_bindings);
+    generic_instance_value_bindings_[instance.value()] = std::move(value_bindings);
+  }
   std::vector<StructFieldSpec> fields;
   std::vector<PromotedField> promoted;
   for (const ast::FieldDecl& field : declaration->fields) {
@@ -147,6 +165,11 @@ TypeId HirBuilder::instantiate_generic_class(
                                               : types_.error_type();
     if (types_.is_void(field_type)) {
       error(field.span, DiagId::SemaVoidValue, "struct field cannot have type 'void'");
+      field_type = types_.error_type();
+    }
+    if (types_.is_elements(field_type)) {
+      error(field.span, DiagId::SemaTypeMismatch,
+            "'Elements<T>' is a borrowed view and cannot be stored in a field");
       field_type = types_.error_type();
     }
     if (!storage_type_complete(field_type)) {
@@ -182,6 +205,7 @@ TypeId HirBuilder::instantiate_generic_class(
     error(declaration->span, DiagId::SemaTypeMismatch,
           "generic class or struct layout exceeds the supported offset or size representation");
   }
+  if (declaration->is_const_decl) types_.mark_const_decl(instance);
   for (const ast::FuncDecl* method : declaration->methods) {
     const bool is_static = method->is_static_method;
     // S03.2.R01.6: a method and a field (including a promoted anonymous-union member)
@@ -633,6 +657,11 @@ TypeId HirBuilder::instantiate_generic_union(
     }
     if (types_.is_void(field_type)) {
       error(field.span, DiagId::SemaVoidValue, "union member cannot have type 'void'");
+      field_type = types_.error_type();
+    }
+    if (types_.is_elements(field_type)) {
+      error(field.span, DiagId::SemaTypeMismatch,
+            "'Elements<T>' is a borrowed view and cannot be stored in a field");
       field_type = types_.error_type();
     }
     if (!storage_type_complete(field_type)) {

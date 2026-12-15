@@ -2,7 +2,7 @@ unit ctor_catch_fields;
 
 use cstd.stdio;
 
-class Boom : Exception {
+const class Boom : Exception {
     Boom() { }
 }
 

@@ -2,7 +2,7 @@ unit exception_null_throw;
 
 use cstd.stdio;
 
-class Err : Exception {
+const class Err : Exception {
     Err() { }
 }
 

@@ -13,7 +13,7 @@ struct Vec {
 }
 
 int main() {
-    int[2] a = {1, 2};
+    int[2] a = [1, 2];
     Vec v = {2, &a[0]};
     for ref x in v {
         x = 0;

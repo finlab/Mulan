@@ -17,7 +17,7 @@ int main() {
         V.B: 0;
     };
     if r != 1 { return 1; }
-    V w = {};
+    V w = V();
     r = match w {
         V.A(s): s.x;
         V.B: 0;

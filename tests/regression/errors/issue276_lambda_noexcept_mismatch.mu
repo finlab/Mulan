@@ -4,6 +4,6 @@ unit issue276_lambda_noexcept_mismatch;
 type D = delegate (int) => int noexcept;
 
 int main() {
-    D d = (int x) => x + 1;
+    D d = lambda (int x) => x + 1;
     return d(1);
 }

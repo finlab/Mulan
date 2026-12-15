@@ -14,7 +14,7 @@ void print_int(int v) {
         putchar('-');
         v = -v;
     }
-    int[20] digits = {};
+    int[20] digits = [];
     int i = 0;
     while v > 0 {
         digits[i] = v % 10;
@@ -102,7 +102,7 @@ int main() {
     print_int(c.p.a as int); nl();  // 11 -7 90
 
     // ---------- fixed-size arrays still allow align(16) ----------
-    Al[2] st = {};
+    Al[2] st = [];
     st[0].x = 1;
     st[1].x = 2;
     print_int((((&st[0]) as usize) % 16) as int); putchar(' ');

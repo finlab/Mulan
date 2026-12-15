@@ -55,7 +55,7 @@ struct Outer {
 int main() {
     // SAFETY: the test driver owns the counters and reads its own values.
     unsafe {
-        Holder a;
+        Holder a = {};
         a.r = Res(7);
         a.tag = 1;
 
@@ -65,7 +65,7 @@ int main() {
         if b.r.v != 7 or b.tag != 1 { puts(c"copy value"); return 2; }
         if a.r.v != 7 { puts(c"copy source"); return 3; }
 
-        Holder c;
+        Holder c = {};
         c.r = Res(3);
         before = assigns;
         c = a;
@@ -77,7 +77,7 @@ int main() {
         if moves != before + 1 { puts(c"move ctor count"); return 6; }
         if d.r.v != 7 { puts(c"move value"); return 7; }
 
-        Holder e;
+        Holder e = {};
         e.r = Res(9);
         before = move_assigns;
         e = move c;

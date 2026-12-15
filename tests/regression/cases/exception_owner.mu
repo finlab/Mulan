@@ -4,7 +4,7 @@ use cstd.stdio;
 
 unsafe int live;
 
-class E : Exception {
+const class E : Exception {
     E() {
         // SAFETY: test counter.
         unsafe { live += 1; }

@@ -344,6 +344,7 @@ void Parser::check_unsafe_fn_safety_doc(const Token& unsafe_token) {
 
 ast::Expr* Parser::parse_lambda_expression() {
   const Span start = peek().span;
+  if (!expect(TokenKind::KwLambda, "'lambda' to start a lambda")) return nullptr;
   std::vector<ast::LambdaCapture> captures;
   if (match(TokenKind::LBracket)) {
     while (!at(TokenKind::RBracket) && !at_end()) {

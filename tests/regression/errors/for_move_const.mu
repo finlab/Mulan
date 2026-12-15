@@ -3,7 +3,7 @@
 unit for_move_const;
 
 int main() {
-    const int[2] a = {1, 2};
+    const int[2] a = [1, 2];
     for move x in a {
         int y = x;
     }

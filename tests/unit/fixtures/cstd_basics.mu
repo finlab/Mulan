@@ -8,7 +8,7 @@ int main() {
         int* buffer = malloc(64) as int*;
         if buffer == null { return 1; }
         memset(buffer as void*, 0, 64);
-        int[4] source = {1, 2, 3, 4};
+        int[4] source = [1, 2, 3, 4];
         memcpy(buffer as void*, (source as int*) as void*, 16);
         if buffer[2] != 3 { return 2; }
         if strlen(c"hello") != 5 { return 3; }

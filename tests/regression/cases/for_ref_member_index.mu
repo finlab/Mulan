@@ -12,14 +12,14 @@ struct Vec {
 int main() {
     // SAFETY: the test driver only writes to stdout through C stdio.
     unsafe {
-        Vec v = {{1, 2, 3}, 3};
+        Vec v = {[1, 2, 3], 3};
         for ref x in v { x += 10; }
         if v.data[0] != 11 or v.data[1] != 12 or v.data[2] != 13 {
             puts(c"struct member ref failed");
             return 1;
         }
 
-        Vec e = {{0, 0, 0}, 0};
+        Vec e = {[0, 0, 0], 0};
         int runs = 0;
         for ref z in e { runs += 1; }
         if runs != 0 or e.data[0] != 0 {

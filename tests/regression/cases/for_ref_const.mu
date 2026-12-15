@@ -6,7 +6,7 @@ use cstd.stdio;
 int main() {
     // SAFETY: the test driver only writes to stdout through C stdio.
     unsafe {
-        int[] base = {1, 2, 3};
+        int[] base = [1, 2, 3];
         const int[] rs = base;
         int sum = 0;
         for const ref v in rs { sum += v; }

@@ -68,7 +68,7 @@ HirStmtId HirBuilder::build_assignment(const ast::AssignStmt& assign) {
             (op == BinaryOp::Add || op == BinaryOp::Subtract) &&
             types_.is_integer(rhs_type);
         if (!pointer_arithmetic && lhs_type != rhs_type) {
-          if (convert_to(rhs, lhs_type)) {
+          if (convert_to(rhs, lhs_type, false)) {
           } else {
             error(assign.span, DiagId::SemaTypeMismatch,
                   "operand types do not match");
@@ -93,7 +93,7 @@ HirStmtId HirBuilder::build_assignment(const ast::AssignStmt& assign) {
           error(assign.span, DiagId::SemaUnsafeRequired,
                 "writing a global variable requires an 'unsafe' block");
         }
-        const HirExprId value = build_expr(*assign.value, external->type);
+        const HirExprId value = build_expr(*assign.value, external->type, false, false);
         const EscapeOrigins origins = expr_origins(value);
         if (origins.frame) {
           error(assign.span, DiagId::SemaUnsupported,
@@ -142,7 +142,13 @@ HirStmtId HirBuilder::build_assignment(const ast::AssignStmt& assign) {
     error(assign.span, DiagId::SemaConstMethod,
           "cannot modify fields in a const method");
   }
+  check_const_object_write(*place, assign.span);
   const TypeId target_type = place_type(*place);
+  if (types_.is_elements(target_type)) {
+    error(assign.span, DiagId::SemaConstAssignment,
+          "'Elements<T>' is a read-only view and cannot be assigned");
+    return {};
+  }
   if (types_.is_const(target_type) || place_is_const(*place)) {
     error(assign.span, DiagId::SemaConstAssignment,
           "cannot assign to a const value");
@@ -184,7 +190,7 @@ HirStmtId HirBuilder::build_assignment(const ast::AssignStmt& assign) {
       if (derived.has_value()) {
         HirExprId combined = *derived;
         if (types_.is_error(unit_.expr(combined).type)) return {};
-        if (!convert_to(combined, target_type)) {
+        if (!convert_to(combined, target_type, false)) {
           error(assign.span, DiagId::SemaTypeMismatch,
                 "operator '" + std::string(base_symbol) +
                     "' result cannot be assigned back to '" +
@@ -216,7 +222,7 @@ HirStmtId HirBuilder::build_assignment(const ast::AssignStmt& assign) {
             "pointer or construct a new value in place");
       return {};
     }
-    HirExprId value = build_expr(*assign.value, target_type);
+    HirExprId value = build_expr(*assign.value, target_type, false, false);
     if (const auto* move = std::get_if<hir::HirMove>(&unit_.expr(value).data);
         move != nullptr && same_place(move->place, *place)) {
       error(assign.span, DiagId::SemaUnsupported, "cannot move a value into itself");
@@ -342,7 +348,7 @@ HirStmtId HirBuilder::build_assignment(const ast::AssignStmt& assign) {
   } else if (lhs_type != rhs_type) {
     // Compound assignment reads `lhs op rhs` and stores back into the same place, so the
     // right side must be safely convertible to the left value type (no implicit widening).
-    if (convert_to(rhs, lhs_type)) {
+    if (convert_to(rhs, lhs_type, false)) {
       // rhs now has the local's type
     } else {
       error(assign.span, DiagId::SemaTypeMismatch,
@@ -363,7 +369,13 @@ HirStmtId HirBuilder::build_assignment(const ast::AssignStmt& assign) {
   const HirExprId combined = unit_.add_expr(
       types_.is_error(lhs_type) ? types_.error_type() : lhs_type, assign.span,
       hir::HirBinary{op, lhs, rhs});
-  const HirExprId value = coerce(combined, target_type, assign.span);
+  HirExprId value = combined;
+  if (!convert_to(value, target_type, false)) {
+    error(assign.span, DiagId::SemaTypeMismatch,
+          "cannot convert '" + type_name(unit_.expr(combined).type) + "' to '" +
+              type_name(target_type) + "'");
+    value = combined;
+  }
   return unit_.add_stmt(assign.span, hir::HirAssign{write_place, value});
 }
 }  // namespace muc

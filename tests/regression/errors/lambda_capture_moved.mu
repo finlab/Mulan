@@ -4,7 +4,7 @@ type Get = delegate () => int;
 int main() {
     B b = {};
     B c = move b;
-    Get f = [b]() => b.n;
+    Get f = lambda [b]() => b.n;
     return f();
 }
 

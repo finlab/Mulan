@@ -1,5 +1,5 @@
 int main() {
-    int[] xs = {1, 2, 3};
+    int[] xs = [1, 2, 3];
     for ref x in xs {
         x = x * 2;
     }

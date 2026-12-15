@@ -16,6 +16,6 @@ int apply(delegate (int) => int f, int x) {
 
 int main() {
     C c = new C(7);
-    auto f = [c](int x) => c.get() + x;
+    auto f = lambda [c](int x) => c.get() + x;
     return apply(f, 1) - 8;
 }

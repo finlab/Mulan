@@ -20,9 +20,9 @@ int main() {
     Byte b = 3;
     if (sizeof(Byte) != 1) { return 1; }
     Num n = 4;
-    Pair p = {1, 2};
-    Triple<int> t = {1, 2, 3};
-    Buffer<4> buf = {0, 0, 0, 0};
+    Pair p = [1, 2];
+    Triple<int> t = [1, 2, 3];
+    Buffer<4> buf = [0, 0, 0, 0];
     buf[3] = 9;
     P point = {10, 20};
     PNum other = {1, 1};

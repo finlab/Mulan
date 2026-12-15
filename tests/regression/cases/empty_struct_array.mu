@@ -10,7 +10,7 @@ void say(char* s) {
 }
 
 int main() {
-    Empty[4] a = {};
+    Empty[4] a = [];
     Empty[] d = new Empty[3];
     if sizeof(a) == 0 { say(c"static zst array ok"); }
     if d.length() == 3 { say(c"dynamic zst array ok"); }

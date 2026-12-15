@@ -22,7 +22,7 @@ int main() {
         }
         {
             int local = 4;
-            Fn f = [local] () => { return local * 2; };
+            Fn f = lambda [local] () => { return local * 2; };
             if f() != 8 { }
         }
     }

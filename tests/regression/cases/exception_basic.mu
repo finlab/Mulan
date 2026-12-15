@@ -2,10 +2,10 @@ unit exception_basic;
 
 use cstd.stdio;
 
-class MyError : Exception {
-    int code;
+const class MyError : Exception {
+    const int code;
 
-    MyError(int c) { code = c; }
+    MyError(int c) : code(c) { }
 }
 
 int f(int x) {

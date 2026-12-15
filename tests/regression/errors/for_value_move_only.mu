@@ -7,7 +7,7 @@ nocopy struct Res {
 }
 
 int main() {
-    Res[2] a = {};
+    Res[2] a = [];
     for x in a {
         int ignored = x.v;
     }

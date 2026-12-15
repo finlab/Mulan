@@ -38,14 +38,14 @@ int main() {
     // SAFETY: the test driver only writes to stdout through C stdio.
     unsafe {
         // Static rectangle: outermost bracket first, `grid[i]` is an `int[4]` row.
-        int[2][4] grid = {{1, 2, 3, 4}, {5, 6, 7, 8}};
+        int[2][4] grid = [[1, 2, 3, 4], [5, 6, 7, 8]];
         int[4]* first_row = grid as int[4]*;
         if first_row[0][3] != 4 { puts(c"row cast"); return 1; }
         int* flat = grid as int*;
         if flat[5] != 6 { puts(c"flat cast"); return 2; }
         int[2][4]* whole = &grid;
         if (*whole)[1][0] != 5 { puts(c"whole pointer"); return 3; }
-        int[4] copied = {};
+        int[4] copied = [];
         copy_static(copied, grid[1]);
         if copied[0] != 5 or copied[3] != 8 { puts(c"static copy"); return 16; }
 
@@ -66,7 +66,7 @@ int main() {
         int[][4] shared_rows = g;
         shared_rows[0][0] = 4;
         if g[0][0] != 4 { puts(c"rows share"); return 9; }
-        int[][4] empty = {};
+        int[][4] empty = [];
         if empty.length() != 0 { puts(c"rows empty"); return 10; }
 
         // Element construction and destruction run once per static leaf.

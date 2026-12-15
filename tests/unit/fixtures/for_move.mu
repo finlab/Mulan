@@ -25,12 +25,12 @@ struct Cur {
 }
 
 int main() {
-    C[2] a = {new C(1), new C(2)};
+    C[2] a = [new C(1), new C(2)];
     int sum = 0;
     for move x in a { sum = sum + x.get(); }
     if sum != 3 { return 1; }
 
-    Box b = {{new C(1), new C(2)}};
+    Box b = {[new C(1), new C(2)]};
     int boxsum = 0;
     for move x in b { boxsum = boxsum + x.get(); }
     if boxsum != 3 { return 3; }
@@ -42,7 +42,7 @@ int main() {
     for move x in cur { cursum = cursum + x.get(); }
     if cursum != 3 { return 4; }
 
-    int[2] values = {4, 5};
+    int[2] values = [4, 5];
     int total = 0;
     for move x in values { total = total + x; }
     if total != 9 { return 2; }

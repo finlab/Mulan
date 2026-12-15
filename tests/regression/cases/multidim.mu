@@ -24,7 +24,7 @@ int main() {
     // SAFETY: the test driver only writes to stdout through C stdio.
     unsafe {
         // Static rectangle with C row-major layout; the outermost bracket comes first.
-        int[2][3] a = {{1, 2, 3}, {4, 5, 6}};
+        int[2][3] a = [[1, 2, 3], [4, 5, 6]];
         if sizeof(a) / sizeof(a[0][0]) != 6 { puts(c"static sizeof"); return 1; }
         if sizeof(a[0][0]) != 4 { puts(c"static element"); return 2; }
         if a[0][1] != 2 { puts(c"static idx 0,1"); return 3; }
@@ -38,7 +38,7 @@ int main() {
         int[3]* row = a as int[3]*;
         if row[1][2] != 9 { puts(c"row pointer"); return 36; }
 
-        int[2][2][2] c3 = {};
+        int[2][2][2] c3 = [];
         c3[1][0][1] = 9;
         if c3[1][0][1] != 9 { puts(c"static 3d"); return 8; }
         if sizeof(c3[0][0]) / sizeof(c3[0][0][0]) != 2 { puts(c"static 3d dim"); return 9; }
@@ -56,7 +56,7 @@ int main() {
         int[][3] b2 = b;
         b2[0][0] = 5;
         if b[0][0] != 5 { puts(c"dyn share"); return 15; }
-        int[3] row_ptr_target = {};
+        int[3] row_ptr_target = [];
         int[3]* rowp = &b[1];
         row_ptr_target[0] = rowp[0][2];
         if row_ptr_target[0] != 7 { puts(c"dyn row pointer"); return 14; }
@@ -80,11 +80,11 @@ int main() {
 
         // Class references in a static rectangle: per-element RC.
         {
-            C[2][2] cs = {};
+            C[2][2] cs = [];
             cs[0][1] = new C(1);
             cs[1][0] = new C(2);
             if live != 2 { puts(c"static ref elems"); return 20; }
-            C[2][2] cs2 = {};
+            C[2][2] cs2 = [];
             for r in 0..2 { for c in 0..2 { cs2[r][c] = cs[r][c]; } }
             if live != 2 { puts(c"static ref copy"); return 21; }
             cs2[0][1] = new C(3);
@@ -108,11 +108,11 @@ int main() {
 
         // Struct with a dynamic-array field inside a static rectangle.
         {
-            S[2][2] ss = {};
+            S[2][2] ss = [];
             ss[0][0].b = new int[2];
             ss[0][0].b[1] = 5;
             if ss[0][0].b[1] != 5 { puts(c"rect struct field"); return 30; }
-            S[2][2] st = {};
+            S[2][2] st = [];
             for r in 0..2 { for c in 0..2 { st[r][c] = ss[r][c]; } }
             if st[0][0].b[1] != 5 { puts(c"rect struct copy"); return 31; }
         }

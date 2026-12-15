@@ -28,7 +28,7 @@ class Live {
 
 Get make(int v) {
     // By value: the environment is heap allocated, so the delegate outlives this call.
-    return [v] () => v * 2;
+    return lambda [v] () => v * 2;
 }
 
 int main() {
@@ -36,19 +36,19 @@ int main() {
     unsafe {
         // By value: the lambda sees its own copy.
         int x = 7;
-        Get g = [x] () => x;
+        Get g = lambda [x] () => x;
         x = 99;
         if g() != 7 { puts(c"copy"); return 1; }
 
         // By value of an RC value: the environment takes its own reference.
         String s = "hello";
-        Get slen = [s] () => s.length() as int;
+        Get slen = lambda [s] () => s.length() as int;
         s = "";
         if slen() != 5 { puts(c"string capture"); return 2; }
 
         // By reference: writes reach the captured variable.
         int total = 0;
-        Acc add = [ref total] (int v) => { total = total + v; };
+        Acc add = lambda [ref total] (int v) => { total = total + v; };
         add(1);
         add(4);
         if total != 5 { puts(c"write back"); return 3; }
@@ -56,7 +56,7 @@ int main() {
         // A ref capture of caller storage: the out-parameter pattern.
         int out = 0;
         {
-            Acc set = [ref out] (int v) => { out = v * 3; };
+            Acc set = lambda [ref out] (int v) => { out = v * 3; };
             set(5);
         }
         if out != 15 { puts(c"out param"); return 4; }
@@ -67,15 +67,15 @@ int main() {
 
         // Nested: the inner lambda captures the outer capture.
         int base = 5;
-        Get outer = [base] () => {
-            Get inner = [base] () => base + 1;
+        Get outer = lambda [base] () => {
+            Get inner = lambda [base] () => base + 1;
             return inner();
         };
         if outer() != 6 { puts(c"nested"); return 6; }
 
         // Capture by value of a class reference keeps the object alive.
         Live a = new Live();
-        Get id = [a] () => a.tag();
+        Get id = lambda [a] () => a.tag();
         a = null;
         if id() != 3 { puts(c"class capture"); return 7; }
         id = null;

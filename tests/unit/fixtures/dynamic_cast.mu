@@ -2,14 +2,14 @@ interface I {
     int get() const;
 }
 
-class A : I, Exception {
-    int v;
+const class A : I, Exception {
+    private int v;
     A(int x) { v = x; }
     int get() const { return v; }
 }
 
-class B : I, Exception {
-    int v;
+const class B : I, Exception {
+    private int v;
     B(int x) { v = x; }
     int get() const { return v; }
 }

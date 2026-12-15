@@ -23,11 +23,11 @@ int main() {
     String[] whole = lower.split("");
     if whole.length() != 1 or whole[0] != lower { return 8; }
 
-    byte[] raw = {104, 105};
+    byte[] raw = [104, 105];
     String from = String.from_bytes(raw);
     if from != "hi" { return 16; }
     if String.from_bytes(raw) != "hi" { return 18; }
-    byte[] none = {};
+    byte[] none = [];
     String empty = String.from_bytes(none);
     if empty != "" { return 17; }
 

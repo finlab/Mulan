@@ -23,7 +23,7 @@ struct S<T> : I<T> {
     S() { }
     T get() { return v; }
     S<T> make() {
-        S<T> x = {};
+        S<T> x = S<T>();
         x.v = v;
         return x;
     }
@@ -53,7 +53,7 @@ int main() {
         C<int> cm = c.make();
         if cm.get() != 4 { puts(c"class"); return 1; }
 
-        S<int> s = {};
+        S<int> s = S<int>();
         s.v = 5;
         S<int> sm = s.make();
         if sm.get() != 5 { puts(c"struct"); return 2; }

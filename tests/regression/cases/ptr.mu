@@ -18,7 +18,7 @@ void print_int(int v) {
             putchar(45);
             v = -v;
         }
-        int[20] digits = {};
+        int[20] digits = [];
         int i = 0;
         while v > 0 {
             digits[i] = v % 10;
@@ -77,7 +77,7 @@ int main() {
         print_int(x); putchar(32);
         print_int(y); putchar(10);
 
-        int[4] arr = {5, 6, 7, 8};
+        int[4] arr = [5, 6, 7, 8];
         int* p = &arr[0];
         print_int(p[2]); putchar(10);
         print_int(*(p + 3)); putchar(10);

@@ -3,7 +3,7 @@ int apply((int) => int f, int x) {
 }
 
 int main() {
-    auto twice = (int x) => {
+    auto twice = lambda (int x) => {
         int y = x * 2;
         return y;
     };

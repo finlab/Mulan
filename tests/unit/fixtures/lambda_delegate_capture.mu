@@ -8,6 +8,6 @@ int apply(delegate (int) => int f, int x) {
 
 int main() {
     delegate (int) => int d = inc;
-    auto g = [d](int x) => d(x) + 1;
+    auto g = lambda [d](int x) => d(x) + 1;
     return apply(g, 2) - 4;
 }

@@ -1,5 +1,5 @@
-class E : Error {
-    int x;
+const class E : Error {
+    private int x;
     E() { x = 0; }
 }
 

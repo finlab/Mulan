@@ -17,8 +17,8 @@ struct S : Derived<int> {
 
     S(int v) { value = v; }
 
-    static S operator+(const ref S left, int right) { return {left.value + right}; }
-    static S zero() { return {0}; }
+    static S operator+(const ref S left, int right) { return S(left.value + right); }
+    static S zero() { return S(0); }
 }
 
 T add_one<T: Derived<int>>(T value) {

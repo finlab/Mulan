@@ -24,7 +24,7 @@ int main() {
     value_only(s);
     send_only(s);
     share_only(s);
-    int[] a = {1, 2};
+    int[] a = [1, 2];
     reference_only(a);
     return 0;
 }

@@ -18,7 +18,7 @@ int main() {
         if sizeof(Cb) as int != 8 { puts(c"sizeof fn"); return 5; }
 
         // Expressions stay expressions: an element, an array, and a `<` comparison.
-        int[3] arr = { 1, 2, 3 };
+        int[3] arr = [ 1, 2, 3 ];
         int x = 3;
         int y = 4;
         if sizeof(arr[0]) as int != 4 { puts(c"sizeof elem"); return 6; }

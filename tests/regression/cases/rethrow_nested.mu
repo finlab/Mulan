@@ -4,11 +4,11 @@ use cstd.stdio;
 
 unsafe int hits;
 
-class A : Exception {
+const class A : Exception {
     A() { }
 }
 
-class B : Exception {
+const class B : Exception {
     B() { }
 }
 

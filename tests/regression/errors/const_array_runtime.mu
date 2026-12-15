@@ -3,6 +3,6 @@ unit const_array_runtime;
 
 int main() {
     int k = 4;
-    int[k] a = {};
+    int[k] a = [];
     return 0;
 }

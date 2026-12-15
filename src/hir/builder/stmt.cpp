@@ -140,26 +140,13 @@ HirStmtId HirBuilder::build_local_declaration(TypeId type, bool is_const,
   if (!init.valid()) {
     if (init_expr != nullptr) {
       init = build_expr(*init_expr, type);
-    } else if (types_.is_struct(type)) {
-      // S07.3.R01.4: a zero-argument constructor constructs the declaration itself
-      // (`S s;`); otherwise C++ implicit default construction applies when every field
-      // can be default-constructed.
-      std::optional<FuncId> ctor;
-      if (ctor_lists_.contains(type.value())) {
-        ctor = select_constructor(type, {}, {}, false, span);
-      }
-      if (!ctor.has_value()) ctor = default_constructor_for(type, span);
-      if (ctor.has_value()) {
-        init = unit_.add_expr(type, span, hir::HirConstruct{*ctor, {}});
-        has_initializer = true;
-      }
     }
     if (!init.valid()) {
-      // S07.3.R01: a local must be initialized at its declaration (or by a zero-argument
-      // constructor, handled above).
+      // S07.3.R01: every local must be initialized with `=`; there is no zero-argument
+      // constructor exception for bare declarations such as `S s;`.
       error(span, DiagId::SemaMissingInitializer,
             "local variable '" + name_text + "' must be initialized");
-      init = zero_expr(type, span);
+      init = default_value(type, span);
     }
   }
   if (types_.is_void(type)) {
@@ -277,6 +264,9 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
               }
             }
             rooted = ref_params == 1 && place->local == ref_param;
+          }
+          if (current_->returns_ref && !current_->returns_const_ref) {
+            check_const_object_write(*place, ret.span);
           }
           if (!rooted) {
             error(ret.span, DiagId::SemaUnsupported,
@@ -608,20 +598,26 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
       }
       const HirExprId value = build_expr(*thrown.value, TypeId{});
       const TypeId type = unit_.expr(value).type;
+      const TypeId base = types_.unqualified(type);
       if (!null_literal) {
-        if (!types_.is_class(type) && !types_.is_error(type) &&
-            !types_.is_dynamic_interface(type)) {
+        if (!types_.is_class(base) && !types_.is_error(base) &&
+            !types_.is_dynamic_interface(base)) {
           error(thrown.span, DiagId::SemaTypeMismatch,
                 "thrown values must be class handles or dynamic interface values");
-        } else if (types_.is_class(type) && !is_throwable(type)) {
-          error(thrown.span, DiagId::SemaTypeMismatch,
-                "thrown class must implement Error or Exception");
-        } else if (types_.is_shared_class(type)) {
+        } else if (types_.is_class(base) && types_.is_shared_class(base)) {
           // Exception objects keep the immutable class model (14 S14.1.R02); the exception
           // runtime releases the payload through the non-atomic class hook, so a shared
           // class payload would corrupt its atomic count and skip the gate/destructor.
           error(thrown.span, DiagId::SemaUnsupported,
                 "a shared class cannot be thrown in 0.1");
+        } else if (types_.is_class(base) &&
+                   !class_conforms(base, types_.error_interface_type()) &&
+                   !class_conforms(base, types_.exception_interface_type())) {
+          error(thrown.span, DiagId::SemaTypeMismatch,
+                "thrown class must implement Error or Exception");
+        } else if (types_.is_class(base) && !types_.is_const_decl(base)) {
+          error(thrown.span, DiagId::SemaThrowableNotConst,
+                "a concrete exception must be declared as a 'const class'");
         }
       }
       return unit_.add_stmt(thrown.span, hir::HirThrow{value, false, LocalId{}, LocalId{}});
@@ -687,6 +683,14 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
 
                 "catch requires a class or interface type");
 
+        } else if (types_.is_class(type) &&
+                   !class_conforms(type, types_.error_interface_type()) &&
+                   !class_conforms(type, types_.exception_interface_type())) {
+          error(clause.span, DiagId::SemaTypeMismatch,
+                "catch class must implement Error or Exception");
+        } else if (types_.is_class(type) && !types_.is_const_decl(type)) {
+          error(clause.span, DiagId::SemaThrowableNotConst,
+                "a catch class must be a 'const class' exception");
         } else if (types_.is_class(type) && !is_throwable(type)) {
 
           error(clause.span, DiagId::SemaTypeMismatch,

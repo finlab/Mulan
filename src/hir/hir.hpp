@@ -246,6 +246,11 @@ struct HirConstruct {
 // A zero value of the expression's type (used for omitted aggregate elements).
 struct HirZero {};
 
+// Data pointer of a dynamic array handle (`handle + 24`), used for `Elements<T>` views.
+struct HirArrayData {
+  HirExprId value;
+};
+
 struct HirAddressOf {
   HirPlace place;
 };
@@ -301,6 +306,7 @@ using HirExprData =
                  HirMakeDynamic,
                  HirFunctionValue, HirMakeCapturingDelegate, HirDynamicLength, HirNewArray, HirMakeDelegate, HirDelegateIsNull, HirDelegateEquals, HirGlobalAddress, HirIndirectCall, HirExternRead, HirQuestion,
                  HirDynamicUpcast, HirDynamicIs, HirDynamicCast, HirDynamicCall, HirZero,
+                 HirArrayData,
                  HirAddressOf,
                  HirDeref, HirUnary,
                  HirBinary,
@@ -496,6 +502,8 @@ struct HirFunction {
   bool is_extension = false;
   bool is_destructor = false;
   bool is_constructor = false;
+  bool is_implicit = false;            // `implicit T(S)` conversion constructor
+  bool is_synthesized_default = false; // compiler-synthesized zero-arg constructor
   TypeId constructor_owner;
   TypeId method_owner;
   bool is_operator = false;

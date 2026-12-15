@@ -1,6 +1,9 @@
 unit const_string;
 
+bool check<T: is_const(T)>() { return true; }
+
 int main() {
+    if not check<String>() { return 8; }
     const String s = "abc";
     String copy = s;
     if copy.length() != 3 { return 1; }

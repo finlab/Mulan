@@ -2,11 +2,11 @@ unit exception_nested;
 
 use cstd.stdio;
 
-class BaseErr : Exception {
+const class BaseErr : Exception {
     BaseErr() { }
 }
 
-class OtherErr : Exception {
+const class OtherErr : Exception {
     OtherErr() { }
 }
 

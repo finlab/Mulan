@@ -60,7 +60,7 @@ int main() {
         if s3 != 6 { puts(c"class index failed"); return 1; }
 
         // i for builtins: real index for arrays, offset from lo for ranges
-        int[3] a = {5, 6, 7};
+        int[3] a = [5, 6, 7];
         int bi = 0;
         for i in 0..a.length() { bi += (i as int) * a[i]; }
         if bi != 20 { puts(c"array index failed"); return 1; }

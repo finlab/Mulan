@@ -62,6 +62,11 @@ TypeId HirBuilder::build_anonymous_union_type(const ast::FieldDecl& declaration,
       error(member.span, DiagId::SemaVoidValue, "union member cannot have type 'void'");
       member_type = types_.error_type();
     }
+    if (types_.is_elements(member_type)) {
+      error(member.span, DiagId::SemaTypeMismatch,
+            "'Elements<T>' is a borrowed view and cannot be stored in a field");
+      member_type = types_.error_type();
+    }
     if (!storage_type_complete(member_type)) {
       error(member.span, DiagId::SemaTypeMismatch,
             "union member '" + member_name + "' has incomplete type '" +

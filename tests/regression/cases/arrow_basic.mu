@@ -27,8 +27,8 @@ int main() {
         q->b += 5;
         printf(c"%d %d\n", p.a, p.b);
 
-        Node n2 = Node(next = null, v = 7, arr = {4, 5, 6});
-        Node n1 = Node(next = &n2, v = 3, arr = {1, 2, 3});
+        Node n2 = Node(next = null, v = 7, arr = [4, 5, 6]);
+        Node n1 = Node(next = &n2, v = 3, arr = [1, 2, 3]);
         printf(c"%d %d %d\n", n1.next->v, n1.next->arr[1], (*n1.next).arr[2]);
 
         Node* np = &n1;

@@ -15,7 +15,7 @@ struct Tracked {
 
 int main() {
     int moves = 0;
-    Tracked[2] items = {{&moves}, {&moves}};
+    Tracked[2] items = [Tracked(&moves), Tracked(&moves)];
     for move x in items { }
     return moves - 2;
 }

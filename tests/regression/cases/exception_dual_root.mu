@@ -1,6 +1,6 @@
 unit exception_dual_root;
 
-class Boom : Exception {
+const class Boom : Exception {
     Boom() { }
 }
 

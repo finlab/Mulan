@@ -8,6 +8,6 @@ align(16) struct Wide {
 }
 
 int main() {
-    Wide[] ws = { Wide(1, 2), Wide(3, 4) };
+    Wide[] ws = [ Wide(1, 2), Wide(3, 4) ];
     return 0;
 }

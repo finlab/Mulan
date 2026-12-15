@@ -4,7 +4,7 @@ struct Wrapper {
 
 int compute() {
     int value = 1;
-    Wrapper w = { [ref value](int y) => value + y };
+    Wrapper w = { lambda [ref value](int y) => value + y };
     value = 2;
     return w.f(3);
 }

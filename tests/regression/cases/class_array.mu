@@ -21,7 +21,7 @@ class Grid {
 int main() {
     // SAFETY: the test driver only writes to stdout through C stdio.
     unsafe {
-        Cell[3] cells = {};
+        Cell[3] cells = [];
         Cell a = new Cell(1);
         Cell b = new Cell(2);
         cells[0] = a;

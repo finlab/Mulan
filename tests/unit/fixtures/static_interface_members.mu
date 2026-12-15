@@ -17,9 +17,9 @@ struct S : Factory<int>, Addable<int> {
 
     S(int v) { value = v; }
 
-    static S create(int value) { return {value}; }
+    static S create(int value) { return S(value); }
 
-    static S operator+(const ref S left, int right) { return {left.value + right}; }
+    static S operator+(const ref S left, int right) { return S(left.value + right); }
 }
 
 class C : Factory<int> {
@@ -37,7 +37,7 @@ struct E {
 
     E(int v) { value = v; }
 
-    static E create(int value) { return {value}; }
+    static E create(int value) { return E(value); }
 }
 
 extend E with Factory<int>;

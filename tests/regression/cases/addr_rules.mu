@@ -16,12 +16,12 @@ int main() {
         P a = {1, 2};
         int* px = &a.x;
         P* pa = &a;
-        int[3] arr = {3, 4, 5};
+        int[3] arr = [3, 4, 5];
         int* pe = &arr[1];
         int n = 6;
         int* pn = &n;
         int** pp = &pn;
-        Outer o = {{7, 8}, {9, 10, 11}};
+        Outer o = {{7, 8}, [9, 10, 11]};
         int* po = &o.p.y;
         int* pv = &o.v[2];
 

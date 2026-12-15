@@ -410,7 +410,7 @@ class Verifier {
       if (projection.kind == hir::HirProjection::Kind::Index) {
         if (!types_.valid(type) ||
             (types_.kind(type) != TypeKind::Array &&
-             !types_.is_dynamic_array(type))) {
+             !types_.is_dynamic_array(type) && !types_.is_elements(type))) {
           fail(std::string(where) + ": index projection on a non-array");
           return std::nullopt;
         }
@@ -518,6 +518,7 @@ class Verifier {
             if (!types_.is_null(expr.type) && !types_.is_pointer(expr.type) &&
                 !types_.is_function_pointer(expr.type) &&
                 !types_.is_delegate(expr.type) && !types_.is_class(expr.type) &&
+                !types_.is_dynamic_array(expr.type) &&
                 !types_.is_interface_value(expr.type) && !types_.is_weak(expr.type)) {
               fail("null literal: type is not null or a pointer");
             }
@@ -559,7 +560,17 @@ class Verifier {
             if (!place) return;
             verify_expr(function, data.value);
             if (!error_.empty()) return;
-            if (unit_.expr(data.value).type != *place ||
+            const TypeId value_type = unit_.expr(data.value).type;
+            bool value_matches = value_type == *place;
+            if (!value_matches && types_.valid(value_type)) {
+              const TypeId base = types_.unqualified(value_type);
+              if (types_.kind(base) == TypeKind::Array &&
+                  types_.unqualified(types_.info(base).element) ==
+                      types_.unqualified(*place)) {
+                value_matches = true;
+              }
+            }
+            if (!value_matches ||
                 (expr.type != types_.pointer_to(*place) &&
                  !(types_.is_pointer(expr.type) &&
                    types_.unqualified(types_.info(expr.type).element) ==
@@ -826,6 +837,17 @@ class Verifier {
             if (!types_.implicitly_convertible(unit_.expr(data.value).type,
                                                info.fields[data.member].type)) {
               fail("union literal: member type mismatch");
+            }
+          } else if constexpr (std::is_same_v<T, hir::HirArrayData>) {
+            verify_expr(function, data.value);
+            if (!error_.empty()) return;
+            if (!types_.is_dynamic_array(unit_.expr(data.value).type)) {
+              fail("array data: operand is not a dynamic array");
+            } else if (!types_.is_pointer(expr.type) ||
+                       types_.unqualified(types_.info(expr.type).element) !=
+                           types_.unqualified(
+                               types_.info(unit_.expr(data.value).type).element)) {
+              fail("array data: result is not a pointer to the element type");
             }
           } else if constexpr (std::is_same_v<T, hir::HirZero>) {
             if (!types_.valid(expr.type) || types_.is_void(expr.type)) {

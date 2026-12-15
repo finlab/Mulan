@@ -317,6 +317,8 @@ class Printer {
             return "(delegate-null " + expr(data.value) + ")" + suffix;
           } else if constexpr (std::is_same_v<T, hir::HirDynamicLength>) {
             return "(dyn-length " + expr(data.value) + ")" + suffix;
+          } else if constexpr (std::is_same_v<T, hir::HirArrayData>) {
+            return "(array-data " + expr(data.value) + ")" + suffix;
           } else if constexpr (std::is_same_v<T, hir::HirMakeCapturingDelegate>) {
             std::string text = "(capture-delegate";
             for (HirExprId value : data.captures) text += " " + expr(value);

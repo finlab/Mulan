@@ -102,7 +102,7 @@ void HirBuilder::note_shared_ref_escape(const hir::HirPlace& place, Span span) {
       case hir::HirProjection::Kind::Index:
       case hir::HirProjection::Kind::PtrIndex:
         if (types_.is_pointer(type) || types_.kind(type) == TypeKind::Array ||
-            types_.is_dynamic_array(type)) {
+            types_.is_dynamic_array(type) || types_.is_elements(type)) {
           type = types_.unqualified(types_.info(type).element);
         }
         break;

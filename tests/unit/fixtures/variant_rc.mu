@@ -78,7 +78,7 @@ void payload_static_array(int* live) {
     {
         C a = new C(live, 1);
         C b = new C(live, 2);
-        C[2] arr = {a, b};
+        C[2] arr = [a, b];
     }
 }
 

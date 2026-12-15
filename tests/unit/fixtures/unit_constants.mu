@@ -12,7 +12,7 @@ const int B_OFFSET = offsetof(Pair, b);
 const byte* NULL_PTR = null;
 
 int main() {
-    int[M] values = {};
+    int[M] values = [];
     if values.length() != 8 { return 1; }
     if FLAG == false { return 2; }
     if GREETING.length() != 2 { return 3; }

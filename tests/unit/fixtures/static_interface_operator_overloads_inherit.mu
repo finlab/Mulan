@@ -17,11 +17,11 @@ struct S : Derived<int> {
 
     S(int v) { value = v; }
 
-    static S operator+(const ref S left, int right) { return {left.value + right}; }
+    static S operator+(const ref S left, int right) { return S(left.value + right); }
     static S operator+(const ref S left, const ref S right) {
-        return {left.value + right.value};
+        return S(left.value + right.value);
     }
-    static S zero() { return {0}; }
+    static S zero() { return S(0); }
 }
 
 T add_value<T: Derived<int>>(T value, int amount) {
@@ -33,8 +33,8 @@ T add_self<T: Derived<int>>(T left, T right) {
 }
 
 int main() {
-    S a = {1};
-    S b = {2};
+    S a = S(1);
+    S b = S(2);
     S c = add_value<S>(a, 3);
     S d = add_self<S>(a, b);
     S e = S.zero();

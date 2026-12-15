@@ -36,6 +36,10 @@ using namespace hir_detail;
 void HirBuilder::synthesize_default_constructors() {
   for (const auto& [type, declaration] : declared_structs_) {
     if (ctor_lists_.contains(type.value())) continue;
+    if (copy_ctor_ids_.contains(type.value()) || move_ctor_ids_.contains(type.value())) {
+      // Any user constructor, including copy/move, suppresses the implicit default.
+      continue;
+    }
     bool has_default = false;
     bool missing_const = false;
     for (const ast::FieldDecl& field : declaration->fields) {
@@ -287,6 +291,7 @@ bool HirBuilder::loop_has_break(HirStmtId id) const {
 
 LocalId HirBuilder::add_local(InternedString name, TypeId type, bool is_param, bool is_const,
                               Span span, bool is_ref) {
+  check_shadowing_identifier(name, span, "a local variable");
   const LocalId id{static_cast<std::uint32_t>(current_->locals.size())};
   current_->locals.push_back({name, type, is_param, is_const, span, is_ref});
   scope_[name] = id;

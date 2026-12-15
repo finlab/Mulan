@@ -184,7 +184,8 @@ HirBuilder::ConstraintOutcome HirBuilder::evaluate_constraint(
                                                             : ConstraintOutcome::Unsatisfied;
     if (name == "is_value") {
       const bool ok = !types_.is_class(subject) && !types_.is_interface_value(subject) &&
-                      !types_.is_dynamic_array(subject) && !types_.is_void(subject);
+                      !types_.is_dynamic_array(subject) && !types_.is_void(subject) &&
+                      !types_.is_elements(subject);
       return ok ? ConstraintOutcome::Satisfied : ConstraintOutcome::Unsatisfied;
     }
     if (name == "is_reference") {
@@ -196,6 +197,7 @@ HirBuilder::ConstraintOutcome HirBuilder::evaluate_constraint(
       return value ? ConstraintOutcome::Satisfied : ConstraintOutcome::Unsatisfied;
     };
     if (name == "is_pod") return predicate(type_is_pod(subject, seen));
+    if (name == "is_const") return predicate(types_.is_const_decl(subject));
     if (name == "packed_safe") return predicate(packed_safe(subject));
     if (name == "union_member_safe") return predicate(union_member_safe(subject));
     if (name == "copyable") return predicate(type_copyable(subject, seen));

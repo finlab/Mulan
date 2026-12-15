@@ -14,7 +14,7 @@ void print_int(int v) {
         putchar('-');
         v = -v;
     }
-    int[20] digits = {};
+    int[20] digits = [];
     int i = 0;
     while v > 0 {
         digits[i] = v % 10;
@@ -128,10 +128,10 @@ int main() {
     print_int(q.w.b); nl();  // 8 1 2 99
 
     // ---------- Array element stride ----------
-    W[3] ws = {};
+    W[3] ws = [];
     print_int((((&ws[1]) as usize) - ((&ws[0]) as usize)) as int); putchar(' ');
     print_int((3 * (sizeof(W) as int)) as int); putchar(' ');
-    V[2] vs = {};
+    V[2] vs = [];
     vs[0].x = 10;
     vs[1].x = 20;
     print_int((((&vs[1]) as usize) - ((&vs[0]) as usize)) as int); putchar(' ');

@@ -41,7 +41,7 @@ TypeId HirBuilder::place_type(const hir::HirPlace& place) {
   for (const hir::HirProjection& projection : place.projections) {
     if (projection.kind == hir::HirProjection::Kind::Index) {
       if (types_.kind(type) != TypeKind::Array &&
-          !types_.is_dynamic_array(type)) {
+          !types_.is_dynamic_array(type) && !types_.is_elements(type)) {
         return types_.error_type();
       }
       type = types_.info(type).element;
@@ -90,11 +90,13 @@ bool HirBuilder::place_is_const(const hir::HirPlace& place) {
   for (const hir::HirProjection& projection : place.projections) {
     switch (projection.kind) {
       case hir::HirProjection::Kind::Index: {
-        if (types_.kind(type) != TypeKind::Array && !types_.is_dynamic_array(type)) {
+        const bool element_view = types_.is_elements(type);
+        if (types_.kind(type) != TypeKind::Array && !types_.is_dynamic_array(type) &&
+            !element_view) {
           return is_const;
         }
         type = types_.info(type).element;
-        is_const = is_const || types_.is_const(type);
+        is_const = is_const || element_view || types_.is_const(type);
         break;
       }
       case hir::HirProjection::Kind::Deref: {
@@ -147,6 +149,105 @@ bool HirBuilder::place_is_const(const hir::HirPlace& place) {
     }
   }
   return is_const;
+}
+
+bool HirBuilder::is_const_object_type(TypeId type) const {
+  return types_.is_const_decl(types_.unqualified(type));
+}
+
+bool HirBuilder::is_this_object_place(const hir::HirPlace& place) const {
+  if (!current_this_.valid() || place.local != current_this_) return false;
+  for (const hir::HirProjection& projection : place.projections) {
+    if (projection.kind != hir::HirProjection::Kind::Deref) return false;
+  }
+  return true;
+}
+
+bool HirBuilder::place_writes_const_object(const hir::HirPlace& place,
+                                           hir::HirPlace* object) const {
+  if (!place.local.valid() || place.local.value() >= current_->locals.size()) {
+    return false;
+  }
+  TypeId type = current_->locals[place.local.value()].type;
+  hir::HirPlace prefix{place.local, {}};
+  for (const hir::HirProjection& projection : place.projections) {
+    switch (projection.kind) {
+      case hir::HirProjection::Kind::Field: {
+        const TypeKind kind = types_.kind(type);
+        if (kind != TypeKind::Struct && kind != TypeKind::Union &&
+            kind != TypeKind::Class) {
+          return false;
+        }
+        if (is_const_object_type(type)) {
+          if (object != nullptr) *object = prefix;
+          return true;
+        }
+        const TypeInfo& info = types_.info(type);
+        if (projection.field >= info.fields.size()) return false;
+        type = info.fields[projection.field].type;
+        break;
+      }
+      case hir::HirProjection::Kind::Index:
+        if (types_.kind(type) != TypeKind::Array && !types_.is_dynamic_array(type) &&
+            !types_.is_elements(type)) {
+          return false;
+        }
+        type = types_.info(type).element;
+        break;
+      case hir::HirProjection::Kind::Deref:
+        if (types_.is_class(type)) break;  // class handle deref keeps the handle type
+        if (!types_.is_pointer(type)) return false;
+        type = types_.info(type).element;
+        break;
+      case hir::HirProjection::Kind::PtrIndex:
+        if (!types_.is_pointer(type)) return false;
+        type = types_.info(type).element;
+        break;
+      case hir::HirProjection::Kind::VariantTag:
+        type = types_.int_type();
+        break;
+      case hir::HirProjection::Kind::VariantPayload: {
+        if (types_.kind(type) != TypeKind::Variant) return false;
+        const TypeInfo& info = types_.info(type);
+        if (projection.field >= info.alternatives.size() ||
+            projection.payload_index >=
+                info.alternatives[projection.field].payload.size()) {
+          return false;
+        }
+        type = info.alternatives[projection.field].payload[projection.payload_index];
+        break;
+      }
+    }
+    prefix.projections.push_back(projection);
+  }
+  return false;
+}
+
+void HirBuilder::check_const_object_write(const hir::HirPlace& place, Span span) {
+  if (unsafe_depth_ > 0) return;
+  hir::HirPlace object;
+  if (!place_writes_const_object(place, &object)) return;
+  const bool mutable_this =
+      !current_method_is_const_ && !current_method_is_static_ && is_this_object_place(object);
+  if (mutable_this) return;
+  // The existing const-method check owns the diagnostic for writes through `this`.
+  if (current_method_is_const_ && is_this_object_place(object)) return;
+  error(span, DiagId::SemaConstClassMutation,
+        "a const class/struct instance is read-only after construction; only 'this' may be "
+        "written from its constructor or lifecycle code");
+}
+
+void HirBuilder::check_const_object_call(TypeId receiver_type, const hir::HirPlace& receiver,
+                                         bool callee_is_const, Span span) {
+  if (unsafe_depth_ > 0 || callee_is_const) return;
+  if (!is_const_object_type(receiver_type)) return;
+  const bool mutable_this =
+      !current_method_is_const_ && !current_method_is_static_ && is_this_object_place(receiver);
+  if (mutable_this) return;
+  // The existing const-method check owns the diagnostic for calls through `this`.
+  if (current_method_is_const_ && is_this_object_place(receiver)) return;
+  error(span, DiagId::SemaConstClassMutation,
+        "cannot call a non-const method on a const class/struct instance after construction");
 }
 
 HirExprId HirBuilder::build_index(const ast::Expr& index, Span span) {
@@ -570,6 +671,7 @@ std::optional<hir::HirPlace> HirBuilder::resolve_place(const ast::Expr& target) 
       if (types_.is_error(base_type) ||
           (!types_.is_dynamic_array(base_type) &&
            types_.kind(base_type) != TypeKind::Array &&
+           !types_.is_elements(base_type) &&
            !types_.is_pointer(base_type))) {
         error(target.span, DiagId::SemaTypeMismatch,
               "indexing a value that is neither an array nor a pointer");
@@ -599,7 +701,7 @@ std::optional<hir::HirPlace> HirBuilder::resolve_place(const ast::Expr& target) 
         return false;
       }
       if (types_.kind(current) == TypeKind::Array ||
-          types_.is_dynamic_array(current)) {
+          types_.is_dynamic_array(current) || types_.is_elements(current)) {
         place->projections.push_back(hir::HirProjection{
             hir::HirProjection::Kind::Index, build_index(subscript, target.span), 0});
         return true;

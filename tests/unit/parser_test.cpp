@@ -275,7 +275,7 @@ MU_TEST(parser, parses_while_and_assignment) {
 }
 
 MU_TEST(parser, parses_array_literals_and_indexing) {
-  Parsed parsed("int f() { int[3] a = {1, 2, 3}; return a[0]; }\n");
+  Parsed parsed("int f() { int[3] a = [1, 2, 3]; return a[0]; }\n");
   CHECK(!parsed.diag.has_errors());
   const muc::ast::BlockStmt* body = parsed.program.functions[0]->body;
   const auto* decl = static_cast<const muc::ast::DeclStmt*>(body->stmts[0]);
@@ -290,7 +290,7 @@ MU_TEST(parser, parses_array_literals_and_indexing) {
 
 MU_TEST(parser, parses_for_in_statements) {
   Parsed parsed(
-      "int f() { int[3] a = {1, 2, 3}; int s = 0; for i, v in a step 2 { s = s + v; } "
+      "int f() { int[3] a = [1, 2, 3]; int s = 0; for i, v in a step 2 { s = s + v; } "
       "return s; }\n");
   CHECK(!parsed.diag.has_errors());
   const auto* loop = static_cast<const muc::ast::ForInStmt*>(
@@ -301,7 +301,7 @@ MU_TEST(parser, parses_for_in_statements) {
   CHECK(loop->step != nullptr);
 
   Parsed by_ref(
-      "int f() { int[3] a = {1, 2, 3}; for ref v in a { } "
+      "int f() { int[3] a = [1, 2, 3]; for ref v in a { } "
       "for const ref w in a { } return 0; }\n");
   CHECK(!by_ref.diag.has_errors());
   const auto* ref_loop = static_cast<const muc::ast::ForInStmt*>(
@@ -418,7 +418,7 @@ MU_TEST(parser, parses_lifecycle_hooks) {
 MU_TEST(parser, parses_weak_capture) {
   Parsed parsed(
       "class C { int v; C(int x) { v = x; } }\n"
-      "int main() { C c = new C(1); auto f = [weak c](int x) => x; return 0; }\n");
+      "int main() { C c = new C(1); auto f = lambda [weak c](int x) => x; return 0; }\n");
   CHECK(!parsed.diag.has_errors());
 }
 
@@ -520,21 +520,21 @@ MU_TEST(parser, parses_new_expressions) {
 
 MU_TEST(parser, parses_block_lambdas) {
   Parsed parsed(
-      "int main() { auto twice = (int x) => { int y = x * 2; return y; }; "
+      "int main() { auto twice = lambda (int x) => { int y = x * 2; return y; }; "
       "return twice(1); }\n");
   CHECK(!parsed.diag.has_errors());
 }
 
 MU_TEST(parser, parses_non_capturing_lambdas) {
   Parsed parsed(
-      "int main() { auto inc = (int x) => x + 1; "
-      "auto f = apply((int y) => y * 2); return inc(1); }\n");
+      "int main() { auto inc = lambda (int x) => x + 1; "
+      "auto f = apply(lambda (int y) => y * 2); return inc(1); }\n");
   CHECK(!parsed.diag.has_errors());
 }
 
 MU_TEST(parser, parses_para_for) {
   Parsed parsed(
-      "int main() { int[3] a = {1, 2, 3}; "
+      "int main() { int[3] a = [1, 2, 3]; "
       "para for x in a { int y = x; } return 0; }\n");
   CHECK(!parsed.diag.has_errors());
 }
@@ -631,7 +631,7 @@ MU_TEST(parser, parses_extern_declarations) {
 
 MU_TEST(parser, parses_try_and_throw) {
   Parsed parsed(
-      "class E : Error { int v; E() { v = 0; } }\n"
+      "const class E : Error { private int v; E() { v = 0; } }\n"
       "int f() { try { throw new E(); } catch (E e) { throw; } return 0; }\n"
       "int main() { try { return f(); } catch (E e) { return 1; } }\n");
   CHECK(!parsed.diag.has_errors());
@@ -943,7 +943,7 @@ MU_TEST(parser, static_calls_can_stand_alone_without_binding_a_result) {
 
 MU_TEST(parser, qualified_array_type_starts_a_local_declaration) {
   Parsed parsed("unit pkg; struct Item { int x; } struct Holder { int[1] Item; } "
-                "int f(Holder obj) { pkg.Item[] items = {}; obj.Item[0] = 1; return 0; }");
+                "int f(Holder obj) { pkg.Item[] items = []; obj.Item[0] = 1; return 0; }");
   CHECK(!parsed.diag.has_errors());
   CHECK(statement_at(parsed.program.functions[0]->body, 0)->kind ==
         muc::ast::NodeKind::DeclStmt);

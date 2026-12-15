@@ -23,10 +23,10 @@ int main() {
     // SAFETY: the test driver only writes to stdout through C stdio.
     unsafe {
         {
-            S[2] a = {};
+            S[2] a = [];
             if a[0].x != 7 or a[1].x != 7 { puts(c"array ctor"); return 1; }
             if live != 2 { puts(c"array live"); return 2; }
-            S[2][2] grid = {};
+            S[2][2] grid = [];
             if grid[1][1].x != 7 { puts(c"grid ctor"); return 3; }
             if live != 6 { puts(c"grid live"); return 4; }
         }

@@ -66,6 +66,7 @@ hir::HirUnit HirBuilder::build() {
   // up front so `current_` and other element references stay valid while building.
   unit_.functions.reserve(static_cast<std::size_t>(programs_.size()) * 512 + 1024);
   record_builtin_extensions();
+  check_reserved_declarations();
   declare_aliases();
   declare_enums();
   declare_union_names();

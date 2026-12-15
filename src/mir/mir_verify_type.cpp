@@ -190,6 +190,7 @@ namespace mir_verify_detail {
             if (!types_.is_null(operand.type) && !types_.is_pointer(operand.type) &&
                 !types_.is_function_pointer(operand.type) &&
                 !types_.is_delegate(operand.type) && !types_.is_class(operand.type) &&
+                !types_.is_dynamic_array(operand.type) &&
                 !types_.is_interface_value(operand.type) &&
                 !types_.is_weak(operand.type)) {
               return fail(std::string(where) + ": null constant with a non-pointer type");

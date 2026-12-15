@@ -184,6 +184,9 @@ class HirBuilder {
   [[nodiscard]] HirStmtId build_stmt_impl(const ast::Stmt& stmt);
   // Statements emitted while lowering an expression (rvalue materialization).
   std::vector<HirStmtId> pending_stmts_;
+  // Whether the expression root currently being lowered allows `implicit` conversion on its
+  // final expected-type coercion (assignments and operator operands suppress it).
+  std::vector<bool> implicit_conversion_stack_;
   [[nodiscard]] HirStmtId build_assignment(const ast::AssignStmt& assign);
   // Compound assignments read and write one place; materialize each index once and return a
   // write-only copy whose projections reference distinct read nodes.
@@ -225,7 +228,8 @@ class HirBuilder {
   // Whether `statement` contains a `break` bound to the enclosing loop (not a nested loop).
   [[nodiscard]] bool loop_has_break(HirStmtId statement) const;
   [[nodiscard]] HirExprId build_expr(const ast::Expr& expr, TypeId expected,
-                                    bool want_ref_pointer = false);
+                                    bool want_ref_pointer = false,
+                                    bool allow_implicit = true);
   [[nodiscard]] HirExprId build_binary_expression(const ast::BinaryExpr& binary, TypeId expected);
   [[nodiscard]] HirExprId build_nonbinary_expression(const ast::Expr& expr, TypeId expected,
                                                     bool want_ref_pointer);
@@ -247,6 +251,15 @@ class HirBuilder {
   [[nodiscard]] HirExprId build_new_expression(const ast::Expr& expr, TypeId expected);
   [[nodiscard]] HirExprId build_array_literal_expression(const ast::Expr& expr,
                                                          TypeId expected);
+  [[nodiscard]] HirExprId build_bracketed_array_literal(const ast::ArrayLiteralExpr& literal,
+                                                        TypeId expected, Span span);
+  [[nodiscard]] HirExprId build_struct_brace_literal(TypeId type,
+                                                      const ast::ArrayLiteralExpr& literal,
+                                                      Span span);
+  [[nodiscard]] HirExprId build_union_brace_literal(TypeId type,
+                                                     const ast::ArrayLiteralExpr& literal,
+                                                     Span span);
+  [[nodiscard]] bool has_user_constructor(TypeId type) const;
   // `U()`, `U(expr)`, or `U(name = expr)`: a value-type construction for a union.
   [[nodiscard]] HirExprId build_union_construction(TypeId type, const ast::CallExpr& call,
                                                    Span span);
@@ -362,12 +375,34 @@ class HirBuilder {
   [[nodiscard]] HirStmtId build_variant_assignment(const hir::HirPlace& destination,
                                                    HirExprId value, bool moving, Span span);
   // Wraps `value` in an implicit conversion when allowed; false means the types do not unify.
-  bool convert_to(HirExprId& value, TypeId expected);
+  bool convert_to(HirExprId& value, TypeId expected, bool allow_implicit = true);
+  [[nodiscard]] bool implicit_conversion_allowed() const {
+    return implicit_conversion_stack_.empty() || implicit_conversion_stack_.back();
+  }
+  [[nodiscard]] bool can_convert_to_elements(TypeId source, TypeId target) const;
+  [[nodiscard]] HirExprId build_elements_view_conversion(HirExprId value, TypeId target,
+                                                         Span span);
+  [[nodiscard]] bool can_implicitly_convert(TypeId from, TypeId to) const;
+  bool try_implicit_conversion(HirExprId& value, TypeId expected, Span span);
   [[nodiscard]] HirExprId make_error(Span span);
   [[nodiscard]] HirExprId zero_expr(TypeId type, Span span);
   // The value used where an initializer omits a field: construct it when its type has a
-  // zero-argument constructor, otherwise zero it (C++ default member construction).
+  // zero-argument constructor, otherwise use the type's default value.
   [[nodiscard]] HirExprId default_field_value(TypeId type, Span span);
+  // The language default value of a type (S07.3.R03): scalar zero, enum first member,
+  // pointer/function/delegate null, union zero bytes, variant first alternative, static
+  // array recursive default, struct default constructor or field defaults.
+  [[nodiscard]] HirExprId default_value(TypeId type, Span span);
+  // Evaluates a const field's default member initializer in the declaring unit/owner context.
+  [[nodiscard]] HirExprId build_default_member_initializer(
+      const ast::StructDecl* declaration, TypeId owner, const ast::FieldDecl& field,
+      TypeId field_type);
+  [[nodiscard]] const ast::StructDecl* find_struct_declaration(TypeId type) const;
+  // Built-in identifiers (S01.3.R02) cannot be declared as user symbols. Emits a diagnostic
+  // and returns false when `name` shadows one.
+  bool check_shadowing_identifier(InternedString name, Span span,
+                                  std::string_view kind);
+  void check_reserved_declarations();
 
   TypeId lower_type(const ast::TypeExpr& type);
   TypeId lower_type_impl(const ast::TypeExpr& type);
@@ -375,6 +410,14 @@ class HirBuilder {
   // Whether the projected place is a const view, following the root local and the
   // field/index/class-deref path without changing `place_type` (11 S11.1.R01.3).
   [[nodiscard]] bool place_is_const(const hir::HirPlace& place);
+  // Declaration-level readonly class/struct (`const class` / `const struct`, decision 109).
+  [[nodiscard]] bool is_const_object_type(TypeId type) const;
+  [[nodiscard]] bool is_this_object_place(const hir::HirPlace& place) const;
+  [[nodiscard]] bool place_writes_const_object(const hir::HirPlace& place,
+                                               hir::HirPlace* object) const;
+  void check_const_object_write(const hir::HirPlace& place, Span span);
+  void check_const_object_call(TypeId receiver_type, const hir::HirPlace& receiver,
+                               bool callee_is_const, Span span);
   [[nodiscard]] std::optional<hir::HirPlace> resolve_place(const ast::Expr& target);
   [[nodiscard]] std::optional<hir::HirPlace> build_global_place(
       const ast::Expr& target, Span span);
@@ -411,6 +454,9 @@ class HirBuilder {
     CallArgumentCategory category = CallArgumentCategory::Prvalue;
     TypeId type = {};
     bool has_type = false;
+    bool unsuffixed_integer = false;
+    bool negative_literal = false;
+    std::uint64_t integer_magnitude = 0;
   };
   // Parameter shape an overload candidate presents for one argument. `type` is the
   // referent for `ref`/`const ref`/`move` parameters, never the lowered pointer.
@@ -730,6 +776,8 @@ class HirBuilder {
   std::size_t validated_packed_checks_ = 0;
   void complete_union_body(const PendingUnion& entry);
   void complete_struct_body(const PendingAggregate& entry);
+  // Checks the public instance surface of a `const class` / `const struct` (decision 109).
+  void check_const_decl(const ast::StructDecl& declaration);
   struct PendingVariant {
     const ast::VariantDecl* declaration = nullptr;
     std::uint32_t unit = 0;
@@ -1169,6 +1217,12 @@ class HirBuilder {
   std::unordered_map<std::uint32_t, GenericInstanceArgs> generic_instance_args_;
   // Declaration of each instantiated generic type, for default member initializers.
   std::unordered_map<std::uint32_t, const ast::StructDecl*> generic_instance_decls_;
+  // Type/value parameter bindings of generic instances, used when evaluating default member
+  // initializers outside the instantiation pass.
+  std::unordered_map<std::uint32_t, std::vector<std::pair<InternedString, TypeId>>>
+      generic_instance_type_bindings_;
+  std::unordered_map<std::uint32_t, std::vector<std::pair<InternedString, std::int64_t>>>
+      generic_instance_value_bindings_;
   struct GenericFuncDecl {
     const ast::FuncDecl* declaration = nullptr;
     std::uint32_t unit = 0;

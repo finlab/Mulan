@@ -95,6 +95,11 @@ TypeId HirBuilder::lower_type_impl(const ast::TypeExpr& type) {
         return types_.error_type();
       }
       TypeId base = types_.error_type();
+      if (name == "Elements") {
+        error(type.span, DiagId::SemaTypeMismatch,
+              "'Elements<T>' requires exactly one type argument");
+        return types_.error_type();
+      }
       if (name == "Self") {
         if (!allow_self_in_types_) {
           error(type.span, DiagId::SemaUnsupported,
@@ -181,6 +186,15 @@ TypeId HirBuilder::lower_type_impl(const ast::TypeExpr& type) {
           lowered_arg = types_.error_type();
         }
         arguments.push_back(lowered_arg);
+      }
+      if (!qualified_unit.has_value() && name == "Elements") {
+        if (generic.args.size() != 1 || generic.args[0] == nullptr) {
+          error(type.span, DiagId::SemaArgumentCount,
+                "'Elements<T>' requires exactly one type argument");
+          return types_.error_type();
+        }
+        if (types_.is_error(arguments[0])) return types_.error_type();
+        return types_.elements_type(arguments[0]);
       }
       // Maps explicit arguments to the declaration's type/value parameter kinds
       // (`<N: isize>` value parameters, S10.3.R10). Shared by generic structs and unions.
@@ -437,6 +451,11 @@ TypeId HirBuilder::lower_type_impl(const ast::TypeExpr& type) {
       const TypeId return_type = function.return_type != nullptr
                                      ? lower_type(*function.return_type)
                                      : types_.error_type();
+      if (types_.is_elements(types_.unqualified(return_type))) {
+        error(type.span, DiagId::SemaTypeMismatch,
+              "'Elements<T>' is a borrowed view and cannot be returned");
+        return types_.error_type();
+      }
       if (function.is_delegate) {
         return types_.delegate_type(params, return_type, function.is_unsafe,
                                     function.is_noexcept);
@@ -456,6 +475,11 @@ TypeId HirBuilder::lower_type_impl(const ast::TypeExpr& type) {
       if (types_.is_error(element)) return element;
       if (types_.is_void(element)) {
         error(type.span, DiagId::SemaVoidValue, "array element cannot have type 'void'");
+        return types_.error_type();
+      }
+      if (types_.is_elements(element)) {
+        error(type.span, DiagId::SemaTypeMismatch,
+              "'Elements<T>' is a borrowed view and cannot be stored in an array");
         return types_.error_type();
       }
       if (array.length == nullptr) {

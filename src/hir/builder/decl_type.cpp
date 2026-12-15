@@ -160,6 +160,7 @@ bool HirBuilder::union_member_safe(TypeId type) const {
 bool HirBuilder::packed_safe_impl(TypeId type, bool allow_explicit_align) const {
   if (!types_.valid(type)) return false;
   type = types_.unqualified(type);
+  if (types_.is_elements(type)) return false;
   switch (types_.kind(type)) {
     case TypeKind::Error:
     case TypeKind::Void:
@@ -264,6 +265,9 @@ std::optional<std::uint32_t> HirBuilder::variant_alt(TypeId type,
 
 bool HirBuilder::is_throwable(TypeId type) const {
   if (!types_.is_class(type)) return false;
+  // Decision 109: concrete exceptions are `const class`; built-in error classes are marked
+  // const by the type table. A non-const class may still conform, but cannot be thrown.
+  if (!types_.is_const_decl(type)) return false;
   return class_conforms(type, types_.error_interface_type()) ||
          class_conforms(type, types_.exception_interface_type());
 }
@@ -325,6 +329,11 @@ void HirBuilder::declare_union_names() {
     for (const ast::UnionDecl* declaration : programs_[unit]->unions) {
       const std::string name(interner_.view(declaration->name));
       const ast::Visibility visibility = effective_visibility(declaration->visibility);
+      if (name == "Elements") {
+        error(declaration->span, DiagId::SemaDuplicateName,
+              "'Elements' is a built-in type name and cannot be redeclared");
+        continue;
+      }
       if (!declaration->type_params.empty()) {
         if (generic_decls_.contains(name) || generic_variant_decls_.contains(name) ||
             generic_union_decls_.contains(name)) {
@@ -391,6 +400,11 @@ void HirBuilder::complete_union_body(const PendingUnion& entry) {
     }
     if (types_.is_void(type)) {
       error(field.span, DiagId::SemaVoidValue, "union member cannot have type 'void'");
+      type = types_.error_type();
+    }
+    if (types_.is_elements(type)) {
+      error(field.span, DiagId::SemaTypeMismatch,
+            "'Elements<T>' is a borrowed view and cannot be stored in a field");
       type = types_.error_type();
     }
     if (!storage_type_complete(type)) {
@@ -490,6 +504,11 @@ void HirBuilder::complete_variant_body(const PendingVariant& entry) {
       TypeId type = payload != nullptr ? lower_type(*payload) : types_.error_type();
       if (types_.is_void(type)) {
         error(alt.span, DiagId::SemaVoidValue, "variant payload cannot have type 'void'");
+        type = types_.error_type();
+      }
+      if (types_.is_elements(type)) {
+        error(alt.span, DiagId::SemaTypeMismatch,
+              "'Elements<T>' is a borrowed view and cannot be a variant payload");
         type = types_.error_type();
       }
       if (!storage_type_complete(type)) {
@@ -712,6 +731,7 @@ void HirBuilder::declare_struct_names() {
   for (std::size_t unit = 0; unit < programs_.size(); ++unit) {
     current_unit_ = static_cast<std::uint32_t>(unit);
     for (const ast::StructDecl* declaration : programs_[unit]->structs) {
+      check_const_decl(*declaration);
       const std::string name(interner_.view(declaration->name));
       const ast::Visibility visibility = effective_visibility(declaration->visibility);
       if (!declaration->type_params.empty()) {
@@ -758,6 +778,42 @@ void HirBuilder::declare_struct_names() {
   }
 }
 
+void HirBuilder::check_const_decl(const ast::StructDecl& declaration) {
+  if (!declaration.is_const_decl) return;
+  if (declaration.is_shared) {
+    error(declaration.span, DiagId::SemaConstClassMember,
+          "'const shared class' is not supported in 0.1");
+    return;
+  }
+  if (!declaration.promotes.empty()) {
+    error(declaration.span, DiagId::SemaConstClassMember,
+          "'promote' is not allowed in a const class/struct in 0.1; it exposes a "
+          "potentially mutable public surface");
+  }
+  for (const ast::FieldDecl& field : declaration.fields) {
+    if (!field.is_private && !field.is_const) {
+      error(field.span, DiagId::SemaConstClassMember,
+            "a public instance field of a const " +
+                std::string(declaration.is_class ? "class" : "struct") +
+                " must be 'const'");
+    }
+  }
+  for (const ast::FuncDecl* method : declaration.methods) {
+    if (method == nullptr || method->is_private || method->is_static_method) continue;
+    const bool lifecycle =
+        method->is_constructor || method->is_destructor || method->is_copy_constructor ||
+        method->is_move_constructor || method->is_copy_assignment ||
+        method->is_move_assignment;
+    if (!lifecycle && !method->is_const_method) {
+      error(method->span, DiagId::SemaConstClassMember,
+            "a public instance method of a const " +
+                std::string(declaration.is_class ? "class" : "struct") +
+                " must be declared 'const' (constructors, destructors, and lifecycle "
+                "hooks are exempt)");
+    }
+  }
+}
+
 void HirBuilder::complete_struct_body(const PendingAggregate& entry) {
   const ast::StructDecl* declaration = entry.declaration;
   current_unit_ = entry.unit;
@@ -789,8 +845,17 @@ void HirBuilder::complete_struct_body(const PendingAggregate& entry) {
       continue;
     }
     TypeId type = field.type != nullptr ? lower_type(*field.type) : types_.error_type();
+    if (field.default_init != nullptr && !field.is_const) {
+      error(field.span, DiagId::SemaUnsupported,
+            "a default member initializer is only allowed on const fields");
+    }
     if (types_.is_void(type)) {
       error(field.span, DiagId::SemaVoidValue, "struct field cannot have type 'void'");
+      type = types_.error_type();
+    }
+    if (types_.is_elements(type)) {
+      error(field.span, DiagId::SemaTypeMismatch,
+            "'Elements<T>' is a borrowed view and cannot be stored in a field");
       type = types_.error_type();
     }
     if (types_.is_weak(type) && !declaration->is_class) {
@@ -841,6 +906,7 @@ void HirBuilder::complete_struct_body(const PendingAggregate& entry) {
     error(declaration->span, DiagId::SemaTypeMismatch,
           "class or struct layout exceeds the supported offset or size representation");
   }
+  if (declaration->is_const_decl) types_.mark_const_decl(entry.type);
   declared_structs_.emplace_back(entry.type, declaration);
 }
 

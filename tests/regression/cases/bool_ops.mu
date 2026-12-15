@@ -16,7 +16,7 @@ void print_int(int v) {
             putchar('-');
             v = -v;
         }
-        int[20] digits = {};
+        int[20] digits = [];
         int i = 0;
         while v > 0 {
             digits[i] = v % 10;

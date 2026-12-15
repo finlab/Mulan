@@ -9,7 +9,7 @@ nocopy nomove struct Guard {
     }
 }
 
-class E : Error {
+const class E : Error {
     E(int x) {}
 }
 

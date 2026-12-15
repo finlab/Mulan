@@ -315,9 +315,6 @@ ast::Expr* Parser::parse_postfix() {
 
 ast::Expr* Parser::parse_primary() {
   const Token& token = peek();
-  if (token.kind == TokenKind::LBracket && lambda_ahead()) {
-    return parse_lambda_expression();
-  }
   switch (token.kind) {
     case TokenKind::IntegerLiteral:
       advance();
@@ -339,6 +336,33 @@ ast::Expr* Parser::parse_primary() {
                                                token.block_string);
     case TokenKind::KwPara:
       return parse_para_expression();
+    case TokenKind::KwLambda:
+      return parse_lambda_expression();
+    case TokenKind::KwBool:
+    case TokenKind::KwByte:
+    case TokenKind::KwChar:
+    case TokenKind::KwShort:
+    case TokenKind::KwUShort:
+    case TokenKind::KwInt:
+    case TokenKind::KwUInt:
+    case TokenKind::KwLong:
+    case TokenKind::KwULong:
+    case TokenKind::KwFloat:
+    case TokenKind::KwDouble:
+    case TokenKind::KwUsize:
+    case TokenKind::KwIsize: {
+      // `T()` default construction for builtin scalar type names. The type name is only
+      // valid as the callee of a construction expression; reject bare uses like `int + 1`.
+      if (peek(1).kind != TokenKind::LParen) {
+        error(token, DiagId::ParseUnexpectedToken,
+              "expected an expression, found " + std::string(token_kind_name(token.kind)));
+        return nullptr;
+      }
+      const Span start = token.span;
+      ast::TypeExpr* type = parse_type();
+      if (type == nullptr) return nullptr;
+      return program_.make<ast::TypeNameExpr>(finish(start), type);
+    }
     case TokenKind::KwNew: {
       const Span start = peek().span;
       advance();
@@ -520,13 +544,42 @@ ast::Expr* Parser::parse_primary() {
       return program_.make<ast::IdentifierExpr>(token.span, name);
     }
     case TokenKind::LParen: {
-      if (lambda_ahead()) return parse_lambda_expression();
       const Span start = token.span;
       advance();
       ast::Expr* inner = parse_expression();
       if (!expect(TokenKind::RParen, "')'")) return nullptr;
       if (inner == nullptr) return nullptr;
       return program_.make<ast::ParenExpr>(finish(start), inner);
+    }
+    case TokenKind::LBracket: {
+      const Span start = token.span;
+      advance();
+      std::vector<ast::Expr*> elements;
+      if (!at(TokenKind::RBracket)) {
+        do {
+          ast::Expr* element = nullptr;
+          if (at(TokenKind::Identifier) && peek(1).kind == TokenKind::Equal) {
+            error(peek(), DiagId::SemaTypeMismatch,
+                  "named initializers are only allowed in struct/union '{...}' initializers");
+            element = parse_expression();
+            if (element == nullptr) break;
+          } else {
+            element = parse_expression();
+          }
+          if (element == nullptr) break;
+          if (at(TokenKind::DotDot) || at(TokenKind::DotDotEqual)) {
+            const bool inclusive = at(TokenKind::DotDotEqual);
+            advance();
+            ast::Expr* range_end = parse_or();
+            if (range_end == nullptr) break;
+            element = program_.make<ast::RangePatternExpr>(
+                element->span, element, range_end, inclusive);
+          }
+          elements.push_back(element);
+        } while (match(TokenKind::Comma) && !at(TokenKind::RBracket));
+      }
+      if (!expect(TokenKind::RBracket, "']'")) return nullptr;
+      return program_.make<ast::ArrayLiteralExpr>(finish(start), std::move(elements), true);
     }
     case TokenKind::LBrace: {
       const Span start = token.span;
@@ -548,18 +601,15 @@ ast::Expr* Parser::parse_primary() {
           }
           if (element == nullptr) break;
           if (at(TokenKind::DotDot) || at(TokenKind::DotDotEqual)) {
-            const bool inclusive = at(TokenKind::DotDotEqual);
-            advance();
-            ast::Expr* range_end = parse_or();
-            if (range_end == nullptr) break;
-            element = program_.make<ast::RangePatternExpr>(
-                element->span, element, range_end, inclusive);
+            error(peek(), DiagId::SemaTypeMismatch,
+                  "range fill ('..') is only allowed in '[...]' array literals");
+            break;
           }
           elements.push_back(element);
         } while (match(TokenKind::Comma) && !at(TokenKind::RBrace));
       }
       if (!expect(TokenKind::RBrace, "'}'")) return nullptr;
-      return program_.make<ast::ArrayLiteralExpr>(finish(start), std::move(elements));
+      return program_.make<ast::ArrayLiteralExpr>(finish(start), std::move(elements), false);
     }
     case TokenKind::PlusPlus:
     case TokenKind::MinusMinus:

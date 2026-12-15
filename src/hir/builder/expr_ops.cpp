@@ -143,7 +143,11 @@ HirExprId HirBuilder::build_unary_expression(const ast::Expr& expr, TypeId expec
           note_shared_ref_escape(*place, expr.span);
           const TypeId place_type_ = place_type(*place);
           if (types_.is_error(place_type_)) return make_error(expr.span);
-          return finish(add(types_.pointer_to(place_type_), hir::HirAddressOf{*place}));
+          const TypeId pointed_type =
+              place_is_const(*place) && !types_.is_const(place_type_)
+                  ? types_.const_type(place_type_)
+                  : place_type_;
+          return finish(add(types_.pointer_to(pointed_type), hir::HirAddressOf{*place}));
         }
         if (unary.op == UnaryOp::Deref) {
           const HirExprId pointer = build_expr(*unary.operand, TypeId{});
@@ -171,6 +175,7 @@ HirExprId HirBuilder::build_unary_expression(const ast::Expr& expr, TypeId expec
           check_para_place_use(*place, expr.span, "move");
           note_shared_ref_escape(*place, expr.span);
           check_union_field_read(*place, expr.span);
+          check_const_object_write(*place, expr.span);
           const TypeId moved_type = place_type(*place);
           if (types_.is_error(moved_type)) return make_error(expr.span);
           if (types_.is_const(moved_type) || place_is_const(*place)) {

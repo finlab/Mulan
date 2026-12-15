@@ -2,8 +2,8 @@ unit exception_uncaught;
 
 use cstd.stdio;
 
-class MyError : Exception {
-    public int code;
+const class MyError : Exception {
+    private int code;
     MyError(int c) { code = c; }
 }
 
