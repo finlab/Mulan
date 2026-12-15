@@ -5707,6 +5707,33 @@ Phase 0 fiber/task runtime skeleton: single-carrier scheduler, stacks, context s
   clean build zero warnings. x86_64 Windows/System V only; arm64/macOS tests are gated until
   the Phase 3 backends land.
 
+#### build 824 — 2026-12-15
+
+Task runtime Phase 1 runtime core: M:N cooperative carriers, task-aware sync, gate task id.
+
+- Scheduler (`runtime/task/muc_task.c`): configurable carrier count (default hardware
+  concurrency; main carrier + worker carriers), intrusive per-carrier ready queues plus a
+  global injection queue and cross-carrier work stealing, park/unpark, migration of
+  suspended tasks between carriers without copying/moving stacks, condition-variable sleep
+  for idle carriers, and deadlock detection on the main join loop. `MucTaskConfig` also sets
+  the default stack size. `muc_task_current_carrier_id()` added for diagnostics.
+- Cross-thread handoff uses `running_on` + state under the scheduler lock; every context
+  switch returns through the current carrier root context, and task TLS reads go through
+  non-inlined accessors so a task migrated after a switch never uses a cached TLS block from
+  its previous carrier.
+- Task-aware sync primitives (`runtime/task/muc_task_sync.h`): mutex, condvar (atomically
+  releasing/reacquiring the mutex), semaphore, barrier, once, rwlock. Blocking operations
+  park the current task instead of blocking the carrier.
+- Shared-class gate (`runtime/sync/muc_gate.c`): optional `MUC_TASK_RUNTIME` path uses
+  task identity (`muc_task_current_id`) as gate owner and task-aware mutex/condvar for
+  contention; the existing OS-based fallback remains when the task runtime is not linked.
+- Tests: task runtime suite now has 9 cases (M:N parallel execution, multi-carrier sync
+  park/wake, task-aware gate recursion/contention), 627/627 unit tests pass. Standalone
+  `bench/task_runtime_bench.c` measured 100k parked tasks with 4 carriers and 16 KiB stacks:
+  486 ms total (sanity run, Windows x64 host).
+- Note: compiler `para`/`para for` lowering still uses the sequential bootstrap in this
+  build; the parallel lowering is the next Phase 1 step.
+
 ## Performance / size evidence
 
 - build 820: Only compile-time layout checks change; runtime codegen is unaffected (ZST
