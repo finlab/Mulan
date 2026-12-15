@@ -194,7 +194,8 @@ class HirBuilder {
   [[nodiscard]] HirStmtId build_local_declaration(TypeId type, bool is_const,
                                                   InternedString name,
                                                   const ast::Expr* init_expr, Span span,
-                                                  HirExprId prebuilt_init = {});
+                                                  HirExprId prebuilt_init = {},
+                                                  bool is_ref = false);
   void check_local_initialized(LocalId local, Span span);
   void check_const_field_write(const hir::HirPlace& place, Span span);
   [[nodiscard]] std::vector<HirStmtId> build_member_initializers(
@@ -419,6 +420,21 @@ class HirBuilder {
   void check_const_object_call(TypeId receiver_type, const hir::HirPlace& receiver,
                                bool callee_is_const, Span span);
   [[nodiscard]] std::optional<hir::HirPlace> resolve_place(const ast::Expr& target);
+  [[nodiscard]] std::optional<hir::HirPlace> resolve_place_impl(const ast::Expr& target);
+  // Local `ref`/`const ref` bindings: the root place stays frozen for the binding's
+  // lexical scope (root stability/alias exclusion; no NLL in 0.1).
+  struct LocalBorrow {
+    LocalId ref_local;
+    LocalId root_local;
+    bool is_const = false;
+  };
+  [[nodiscard]] LocalId effective_ref_root(LocalId local) const;
+  void check_local_borrow_access(const hir::HirPlace& place, Span span, bool write);
+  void check_local_borrow_move(const hir::HirPlace& place, Span span);
+  void check_local_borrow_borrow(LocalId root, bool is_const, Span span);
+  [[nodiscard]] std::optional<LocalId> ref_call_root(const ast::Expr& init,
+                                                      const hir::HirExpr& pointer,
+                                                      Span span);
   [[nodiscard]] std::optional<hir::HirPlace> build_global_place(
       const ast::Expr& target, Span span);
   // `a.b.Name`: the innermost field chain flattened to [base, f1, ...] (S15.3.R03).
@@ -917,6 +933,9 @@ class HirBuilder {
   const std::map<std::string, std::string>* comptime_defines_ = nullptr;
   std::unordered_map<std::string, TypeId> comptime_enum_types_;
   std::unordered_set<std::string> moved_places_;
+  std::vector<LocalBorrow> active_local_borrows_;
+  std::unordered_map<std::uint32_t, LocalId> local_ref_roots_;
+  int resolve_place_depth_ = 0;
   std::unordered_map<std::uint32_t, std::uint32_t> local_control_depth_;
   std::uint32_t control_depth_ = 0;
   int move_barrier_depth_ = 0;

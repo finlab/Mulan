@@ -134,6 +134,7 @@ HirStmtId HirBuilder::build_assignment(const ast::AssignStmt& assign) {
     return {};
   }
   check_para_place_use(*place, assign.span, "assign to");
+  check_local_borrow_access(*place, assign.span, true);
   if (assign.op != ast::AssignOp::Assign) {
     check_moved_place(*place, assign.span);
     check_union_field_read(*place, assign.span);

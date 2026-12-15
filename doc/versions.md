@@ -5597,7 +5597,30 @@ Transfer whole-local managed values out of returning functions.
   by-value managed struct parameter keeps the copy path because it is borrowed from the
   caller.
 
+#### build 818 — 2026-12-15
+
+Add restricted local `ref`/`const ref` bindings (decision 115; C1 prerequisite).
+
+- Syntax/AST/parser: `ref T r = init;` / `const ref T r = init;` local declarations
+  (`auto` rejected; optional comma declarators); AST `DeclStmt` carries `is_ref`.
+- HIR: root tracking for local ref bindings with lexical-scope root freeze: root cannot be
+  moved/dropped/reassigned/mutably written/reborrowed while a binding is active; direct reads
+  only with const bindings; method calls on the root conflict with active bindings; multiple
+  const ref bindings allowed; alias bindings rejected. Initializers must be a named place or
+  a direct ref-returning call with a named root; temporaries and const/non-const mismatches are
+  rejected. Class/dynamic-array roots acquire a hidden borrow guard for the binding scope.
+  Ref bindings cannot be lambda-captured, returned as ref, moved, stored, or sent across tasks;
+  passing to `ref`/`const ref` parameters is allowed as a call-scoped reborrow.
+- Tests: new `local_ref` runtime case and negative `local_ref_temporary`, `local_ref_const`,
+  `local_ref_conflict`, `local_ref_capture`, `local_ref_move`; removed obsolete `ref_var_decl`
+  must-fail. CTest 335/335, unit 618/618, regression 1092/1092.
+
 ## Performance / size evidence
+
+- build 818: Local ref bindings lower to existing pointer-local plus address/deref MIR; non-ref
+  code is unchanged (HIR-only borrow checks). Class/dynamic-array roots add one hidden borrow
+  guard acquire/release per binding scope only when such a local ref is declared. No L1
+  benchmark or linked-size comparison was run, so no "faster/smaller" claim is made.
 
 - Baseline: build 761 / host Windows x86_64 / `--release` / MSYS2 mingw64 g++ + LLVM 23.
 - Workload: `bench/return_elision.mu` (30,000,000 iterations, checksum 165000000 in

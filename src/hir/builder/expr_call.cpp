@@ -768,6 +768,9 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
           if (!receiver.has_value()) receiver = materialize_place(*member.base);
           if (!receiver) return make_error(expr.span);
           check_moved_place(*receiver, expr.span);
+          // A method call may mutate the receiver (or read it); a direct call on a borrowed
+          // root is a conflict, while calls through the ref binding itself are allowed.
+          check_local_borrow_access(*receiver, expr.span, true);
           receiver_type = place_type(*receiver);
         }
         check_union_field_read(*receiver, expr.span);

@@ -179,6 +179,24 @@ HirExprId HirBuilder::build_argument(const ast::Expr& argument,
     check_para_place_use(*place, span,
                          parameter.mode == hir::ParamMode::Move ? "move from" : "borrow");
   }
+  {
+    bool through_active_ref = false;
+    for (const LocalBorrow& borrow : active_local_borrows_) {
+      if (borrow.ref_local == place->local) {
+        through_active_ref = true;
+        break;
+      }
+    }
+    if (!through_active_ref) {
+      if (parameter.mode == hir::ParamMode::Ref ||
+          parameter.mode == hir::ParamMode::ConstRef) {
+        check_local_borrow_borrow(effective_ref_root(place->local),
+                                  parameter.mode == hir::ParamMode::ConstRef, span);
+      } else if (parameter.mode == hir::ParamMode::Move) {
+        check_local_borrow_move(*place, span);
+      }
+    }
+  }
   if ((parameter.mode == hir::ParamMode::Ref ||
        parameter.mode == hir::ParamMode::Move) &&
       place->projections.empty()) {
@@ -204,6 +222,7 @@ HirExprId HirBuilder::build_argument(const ast::Expr& argument,
       error(span, DiagId::SemaUnsafeRequired,
             "moving through a dynamic index requires an 'unsafe' block");
     }
+    check_local_borrow_move(*place, span);
     if (!dynamic_place) mark_place_moved(place_key(*place));
   }
   return unit_.add_expr(parameter.type, span, hir::HirAddressOf{*place});

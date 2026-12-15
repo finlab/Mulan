@@ -150,6 +150,9 @@ void HirBuilder::build_function_body(const BodyEntry& entry) {
   // Local ids are per function, so origins must not survive into the next body.
   origins_.clear();
   moved_places_.clear();
+  active_local_borrows_.clear();
+  local_ref_roots_.clear();
+  resolve_place_depth_ = 0;
   initialized_locals_.clear();
   flow_terminated_ = false;
   for (LocalId param : current_->params) initialized_locals_.insert(param.value());
@@ -415,6 +418,77 @@ void HirBuilder::check_moved_place(const hir::HirPlace& place, Span span) {
   const hir::HirLocal& local = current_->locals[place.local.value()];
   error(span, DiagId::SemaUnsupported,
         "use of moved value '" + std::string(interner_.view(local.name)) + "'");
+}
+
+LocalId HirBuilder::effective_ref_root(LocalId local) const {
+  LocalId current = local;
+  for (int hops = 0; hops < 64; ++hops) {
+    const auto found = local_ref_roots_.find(current.value());
+    if (found == local_ref_roots_.end() || found->second == current) break;
+    current = found->second;
+  }
+  return current;
+}
+
+void HirBuilder::check_local_borrow_access(const hir::HirPlace& place, Span span,
+                                           bool write) {
+  if (current_ == nullptr || !place.local.valid() ||
+      place.local.value() >= current_->locals.size()) {
+    return;
+  }
+  // Access through a ref binding itself is the intended use of that binding.
+  for (const LocalBorrow& borrow : active_local_borrows_) {
+    if (borrow.ref_local == place.local) return;
+  }
+  const LocalId root = effective_ref_root(place.local);
+  for (const LocalBorrow& borrow : active_local_borrows_) {
+    if (borrow.root_local != root) continue;
+    if (!write && borrow.is_const) continue;  // shared read alongside a const borrow
+    const std::string root_name(
+        interner_.view(current_->locals[root.value()].name));
+    const std::string ref_name(
+        interner_.view(current_->locals[borrow.ref_local.value()].name));
+    error(span, DiagId::SemaUnsupported,
+          write ? "cannot modify '" + root_name + "' while it is borrowed by '" + ref_name + "'"
+                : "cannot use '" + root_name + "' while it is mutably borrowed by '" +
+                      ref_name + "'");
+    return;
+  }
+}
+
+void HirBuilder::check_local_borrow_move(const hir::HirPlace& place, Span span) {
+  if (current_ == nullptr || !place.local.valid() ||
+      place.local.value() >= current_->locals.size()) {
+    return;
+  }
+  const LocalId root = effective_ref_root(place.local);
+  for (const LocalBorrow& borrow : active_local_borrows_) {
+    if (borrow.root_local != root) continue;
+    const std::string root_name(
+        interner_.view(current_->locals[root.value()].name));
+    const std::string ref_name(
+        interner_.view(current_->locals[borrow.ref_local.value()].name));
+    error(span, DiagId::SemaUnsupported,
+          "cannot move '" + root_name + "' while it is borrowed by '" + ref_name + "'");
+    return;
+  }
+}
+
+void HirBuilder::check_local_borrow_borrow(LocalId root, bool is_const, Span span) {
+  if (current_ == nullptr || !root.valid() || root.value() >= current_->locals.size()) {
+    return;
+  }
+  for (const LocalBorrow& borrow : active_local_borrows_) {
+    if (borrow.root_local != root) continue;
+    if (is_const && borrow.is_const) continue;
+    const std::string root_name(
+        interner_.view(current_->locals[root.value()].name));
+    const std::string ref_name(
+        interner_.view(current_->locals[borrow.ref_local.value()].name));
+    error(span, DiagId::SemaUnsupported,
+          "cannot borrow '" + root_name + "' while it is borrowed by '" + ref_name + "'");
+    return;
+  }
 }
 
 void HirBuilder::check_ref_params_reinitialized(Span span) {

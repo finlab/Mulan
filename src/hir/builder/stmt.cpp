@@ -37,11 +37,13 @@ HirStmtId HirBuilder::build_block(const ast::BlockStmt& block) {
   auto saved_scope = scope_;
   scope_marks_.push_back(static_cast<std::uint32_t>(current_->locals.size()));
   scope_declared_.push_back({});
+  const std::size_t saved_borrows = active_local_borrows_.size();
   hir::HirBlock lowered;
   for (const ast::Stmt* statement : block.stmts) {
     const HirStmtId id = build_stmt(*statement);
     if (id.valid()) lowered.stmts.push_back(id);
   }
+  active_local_borrows_.resize(saved_borrows);
   scope_marks_.pop_back();
   scope_declared_.pop_back();
   scope_ = std::move(saved_scope);
@@ -126,7 +128,7 @@ void HirBuilder::check_const_field_write(const hir::HirPlace& place, Span span) 
 HirStmtId HirBuilder::build_local_declaration(TypeId type, bool is_const,
                                             InternedString name,
                                             const ast::Expr* init_expr, Span span,
-                                            HirExprId prebuilt_init) {
+                                            HirExprId prebuilt_init, bool is_ref) {
   const std::string name_text(interner_.view(name));
   if (const auto existing = find_local(name); existing.has_value()) {
     // Shadowing an outer binding is legal; reusing a name in the same scope is not.
@@ -134,6 +136,137 @@ HirStmtId HirBuilder::build_local_declaration(TypeId type, bool is_const,
       error(span, DiagId::SemaDuplicateName,
             "duplicate local variable '" + name_text + "'");
     }
+  }
+  if (is_ref) {
+    const TypeId pointer_type = types_.pointer_to(type);
+    if (types_.is_void(type)) {
+      error(span, DiagId::SemaVoidValue, "a ref binding cannot refer to 'void'");
+      type = types_.error_type();
+    }
+    HirExprId pointer_init;
+    LocalId root{};
+    if (init_expr == nullptr && !prebuilt_init.valid()) {
+      error(span, DiagId::SemaMissingInitializer,
+            "ref binding '" + name_text + "' must be initialized");
+    } else if (prebuilt_init.valid()) {
+      pointer_init = prebuilt_init;
+    } else if (place_capable_expr(*init_expr)) {
+      const std::optional<hir::HirPlace> place = resolve_place(*init_expr);
+      if (!place.has_value()) {
+        error(span, DiagId::SemaTypeMismatch,
+              "a ref binding initializer must be an addressable place or a ref-returning call");
+      } else {
+        const TypeId referent = place_type(*place);
+        if (!types_.is_error(referent) &&
+            types_.unqualified(referent) != types_.unqualified(type)) {
+          error(span, DiagId::SemaTypeMismatch,
+                "ref binding type does not match the bound place");
+        } else if (!is_const && (place_is_const(*place) || types_.is_const(referent))) {
+          error(span, DiagId::SemaConstAssignment,
+                "cannot bind a mutable ref to a readonly location");
+        } else if (!types_.is_error(referent)) {
+          require_aligned_place(*place, types_.unqualified(type), span, "ref binding");
+          root = effective_ref_root(place->local);
+          const std::string root_name(
+              interner_.view(current_->locals[root.value()].name));
+          if (!root_name.empty() && root_name.front() == '$') {
+            error(span, DiagId::SemaUnsupported,
+                  "a ref binding must name a local place, not a temporary");
+            root = LocalId{};
+          } else {
+            check_local_borrow_borrow(root, is_const, span);
+          }
+        }
+        pointer_init = unit_.add_expr(pointer_type, span, hir::HirAddressOf{*place});
+      }
+    } else if (init_expr->kind == ast::NodeKind::Call) {
+      pointer_init = build_expr(*init_expr, TypeId{}, /*want_ref_pointer=*/true);
+      if (pointer_init.valid()) {
+        const TypeId pointer_expr_type = unit_.expr(pointer_init).type;
+        if (!types_.is_pointer(pointer_expr_type)) {
+          error(span, DiagId::SemaTypeMismatch,
+                "a ref binding initializer must be an addressable place or a ref-returning call");
+        } else {
+          const TypeId referent = types_.info(pointer_expr_type).element;
+          if (!types_.is_error(referent) &&
+              types_.unqualified(referent) != types_.unqualified(type)) {
+            error(span, DiagId::SemaTypeMismatch,
+                  "ref binding type does not match the ref-returning call result");
+          }
+          const hir::HirExpr& pointer_expr = unit_.expr(pointer_init);
+          if (const auto* call = std::get_if<hir::HirCall>(&pointer_expr.data)) {
+            const hir::HirFunction& function = unit_.function(call->callee);
+            if (!function.returns_ref) {
+              error(span, DiagId::SemaTypeMismatch,
+                    "the call does not return a ref");
+            } else if (!is_const && function.returns_const_ref) {
+              error(span, DiagId::SemaConstAssignment,
+                    "cannot bind a mutable ref to a const ref result");
+            }
+          } else {
+            error(span, DiagId::SemaUnsupported,
+                  "local ref bindings require a direct ref-returning call");
+          }
+          const std::optional<LocalId> call_root =
+              ref_call_root(*init_expr, pointer_expr, span);
+          if (!call_root.has_value()) {
+            error(span, DiagId::SemaUnsupported,
+                  "a ref binding requires a named root place");
+          } else {
+            root = *call_root;
+            const std::string root_name(
+                interner_.view(current_->locals[root.value()].name));
+            if (!root_name.empty() && root_name.front() == '$') {
+              error(span, DiagId::SemaUnsupported,
+                    "a ref binding must name a local place, not a temporary");
+              root = LocalId{};
+            } else {
+              check_local_borrow_borrow(root, is_const, span);
+            }
+          }
+        }
+      }
+    } else {
+      error(span, DiagId::SemaTypeMismatch,
+            "a ref binding initializer must be an addressable place or a ref-returning call");
+    }
+    if (!pointer_init.valid()) pointer_init = zero_expr(pointer_type, span);
+    std::vector<HirStmtId> grouped;
+    HirExprId ref_init_expr = pointer_init;
+    if (root.valid()) {
+      const TypeId root_type = types_.unqualified(current_->locals[root.value()].type);
+      if (!types_.is_error(root_type) &&
+          (types_.is_class(root_type) || types_.is_dynamic_array(root_type))) {
+        // Evaluate the initializer (which may call a method on the root) before taking the
+        // borrow guard, then keep the pointer in a hidden temporary for the binding.
+        const LocalId pointer_temp = add_local(
+            interner_.intern("$refptr" + std::to_string(match_counter_++)), pointer_type,
+            false, false, span, false);
+        grouped.push_back(unit_.add_stmt(
+            span, hir::HirLocalDecl{pointer_temp, pointer_init}));
+        ref_init_expr = unit_.add_expr(
+            pointer_type, span, hir::HirPlaceRead{hir::HirPlace{pointer_temp, {}}});
+        const LocalId guard = add_local(
+            interner_.intern("$borrow" + std::to_string(match_counter_++)), root_type,
+            false, false, span, false);
+        const HirStmtId declare = unit_.add_stmt(
+            span, hir::HirLocalDecl{guard, zero_expr(root_type, span)});
+        const HirStmtId acquire = unit_.add_stmt(
+            span, hir::HirBorrowAcquire{guard, hir::HirPlace{root, {}}});
+        grouped.push_back(declare);
+        grouped.push_back(acquire);
+      }
+    }
+    const LocalId local = add_local(name, pointer_type, false, is_const, span, true);
+    if (root.valid()) {
+      local_ref_roots_[local.value()] = root;
+      active_local_borrows_.push_back({local, root, is_const});
+    }
+    const HirStmtId declaration =
+        unit_.add_stmt(span, hir::HirLocalDecl{local, ref_init_expr});
+    if (grouped.empty()) return declaration;
+    grouped.push_back(declaration);
+    return unit_.add_stmt(span, hir::HirStmtGroup{std::move(grouped)});
   }
   HirExprId init = prebuilt_init;
   bool has_initializer = init.valid() || init_expr != nullptr;
@@ -204,6 +337,75 @@ HirStmtId HirBuilder::build_local_declaration(TypeId type, bool is_const,
     }
   }
   return unit_.add_stmt(span, hir::HirLocalDecl{local, init});
+}
+
+std::optional<LocalId> HirBuilder::ref_call_root(const ast::Expr& init,
+                                                 const hir::HirExpr& pointer,
+                                                 Span span) {
+  (void)span;
+  auto root_of = [&](const ast::Expr& expr, auto&& self) -> std::optional<LocalId> {
+    switch (expr.kind) {
+      case ast::NodeKind::Paren:
+        return self(*static_cast<const ast::ParenExpr&>(expr).inner, self);
+      case ast::NodeKind::Identifier: {
+        const auto& identifier = static_cast<const ast::IdentifierExpr&>(expr);
+        const auto local = find_local(identifier.name);
+        if (!local.has_value()) return std::nullopt;
+        return effective_ref_root(*local);
+      }
+      case ast::NodeKind::This:
+        if (!current_this_.valid()) return std::nullopt;
+        return effective_ref_root(current_this_);
+      case ast::NodeKind::Field: {
+        const auto& field = static_cast<const ast::FieldExpr&>(expr);
+        if (field.base == nullptr) return std::nullopt;
+        return self(*field.base, self);
+      }
+      case ast::NodeKind::Index: {
+        const auto& index = static_cast<const ast::IndexExpr&>(expr);
+        if (index.base == nullptr) return std::nullopt;
+        return self(*index.base, self);
+      }
+      case ast::NodeKind::Unary: {
+        const auto& unary = static_cast<const ast::UnaryExpr&>(expr);
+        if (unary.op != UnaryOp::Deref || unary.operand == nullptr) return std::nullopt;
+        return self(*unary.operand, self);
+      }
+      default: return std::nullopt;
+    }
+  };
+  if (init.kind == ast::NodeKind::Call) {
+    const auto& call_expr = static_cast<const ast::CallExpr&>(init);
+    if (call_expr.callee != nullptr && call_expr.callee->kind == ast::NodeKind::Field) {
+      const auto& member = static_cast<const ast::FieldExpr&>(*call_expr.callee);
+      if (member.base != nullptr) {
+        if (auto receiver_root = root_of(*member.base, root_of)) return receiver_root;
+      }
+    }
+  }
+  const auto* call = std::get_if<hir::HirCall>(&pointer.data);
+  if (call == nullptr) return std::nullopt;
+  const hir::HirFunction& function = unit_.function(call->callee);
+  if (!function.returns_ref) return std::nullopt;
+  int ref_params = 0;
+  std::size_t ref_index = 0;
+  for (std::size_t i = 0; i < function.params.size(); ++i) {
+    const hir::HirLocal& parameter = function.locals[function.params[i].value()];
+    if (parameter.mode == hir::ParamMode::Ref ||
+        parameter.mode == hir::ParamMode::ConstRef) {
+      ++ref_params;
+      ref_index = i;
+    }
+  }
+  if (ref_params != 1 || ref_index >= call->args.size()) return std::nullopt;
+  const hir::HirExpr& argument = unit_.expr(call->args[ref_index]);
+  if (const auto* address = std::get_if<hir::HirAddressOf>(&argument.data)) {
+    return effective_ref_root(address->place.local);
+  }
+  if (const auto* address = std::get_if<hir::HirAddressOfRead>(&argument.data)) {
+    return effective_ref_root(address->place.local);
+  }
+  return std::nullopt;
 }
 
 HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
@@ -321,6 +523,7 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
                          type_movable(source_type, move_seen)) {
                 if (const auto place = resolve_place(*ret.value);
                     place.has_value() && place->projections.empty()) {
+                  check_local_borrow_move(*place, ret.span);
                   mark_place_moved(place_key(*place));
                   raw = unit_.add_expr(source_type, ret.value->span,
                                        hir::HirPlaceRead{*place});
@@ -932,11 +1135,11 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
           decl.type != nullptr ? lower_type(*decl.type) : types_.error_type();
       std::vector<HirStmtId> declarations;
       const HirStmtId first = build_local_declaration(
-          type, decl.is_const, decl.name, decl.init, decl.span);
+          type, decl.is_const, decl.name, decl.init, decl.span, {}, decl.is_ref);
       if (first.valid()) declarations.push_back(first);
       for (const auto& [extra_name, extra_init] : decl.extra_declarators) {
         const HirStmtId extra = build_local_declaration(
-            type, decl.is_const, extra_name, extra_init, decl.span);
+            type, decl.is_const, extra_name, extra_init, decl.span, {}, decl.is_ref);
         if (extra.valid()) declarations.push_back(extra);
       }
       if (declarations.size() == 1) return declarations.front();

@@ -513,6 +513,16 @@ std::optional<hir::HirPlace> HirBuilder::build_global_place(
 }
 
 std::optional<hir::HirPlace> HirBuilder::resolve_place(const ast::Expr& target) {
+  ++resolve_place_depth_;
+  std::optional<hir::HirPlace> place = resolve_place_impl(target);
+  --resolve_place_depth_;
+  if (resolve_place_depth_ == 0 && place.has_value()) {
+    check_local_borrow_access(*place, target.span, false);
+  }
+  return place;
+}
+
+std::optional<hir::HirPlace> HirBuilder::resolve_place_impl(const ast::Expr& target) {
   if (target.kind == ast::NodeKind::Paren) {
     return resolve_place(*static_cast<const ast::ParenExpr&>(target).inner);
   }

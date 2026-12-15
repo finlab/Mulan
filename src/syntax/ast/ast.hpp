@@ -477,18 +477,20 @@ struct ExprStmt final : Stmt {
 
 struct DeclStmt final : Stmt {
   DeclStmt(Span span, TypeExpr* type, bool is_const, bool is_auto, InternedString name,
-           Expr* init)
+           Expr* init, bool is_ref = false)
       : Stmt(NodeKind::DeclStmt, span),
         type(type),
         is_const(is_const),
         is_auto(is_auto),
         name(name),
-        init(init) {}
+        init(init),
+        is_ref(is_ref) {}
   TypeExpr* type = nullptr;  // nullptr when `is_auto`
   bool is_const = false;
   bool is_auto = false;
   InternedString name;
   Expr* init = nullptr;
+  bool is_ref = false;  // `ref T` / `const ref T` local binding
   std::vector<std::pair<InternedString, Expr*>> extra_declarators;
 };
 
