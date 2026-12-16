@@ -275,6 +275,29 @@ static MUC_NORETURN void report_uncaught(struct muc_exception* exception) {
   abort();
 }
 
+#ifdef _WIN32
+#include <windows.h>
+static LONG WINAPI muc_uncaught_seh_filter(EXCEPTION_POINTERS* info) {
+  if (info != NULL && info->ExceptionRecord != NULL &&
+      g_current_exception != NULL) {
+    const DWORD code = info->ExceptionRecord->ExceptionCode;
+    // STATUS_GCC_THROW / STATUS_GCC_UNWIND / the MinGW SEH top-level status.
+    if (code == 0x20474343u || code == 0x21474343u || code == 0xC00000FFu) {
+      report_uncaught(g_current_exception);
+    }
+  }
+  return EXCEPTION_CONTINUE_SEARCH;
+}
+
+static void install_uncaught_filter(void) {
+  static int installed = 0;
+  if (!installed) {
+    installed = 1;
+    SetUnhandledExceptionFilter(muc_uncaught_seh_filter);
+  }
+}
+#endif
+
 MUC_NORETURN void muc_rt_uncaught(void) {
   report_uncaught(g_current_exception);
 }
@@ -296,6 +319,9 @@ void muc_rt_throw_msg(const muc_type_descriptor* type, void* payload,
   exception->magic = MUC_EXCEPTION_MAGIC;
   set_exception_message(exception, message, message_len);
   g_current_exception = exception;
+#ifdef _WIN32
+  install_uncaught_filter();
+#endif
   _Unwind_Reason_Code code = _Unwind_RaiseException(&exception->unwind);
   (void)code;
   report_uncaught(exception);
@@ -330,6 +356,9 @@ void muc_rt_throw_oom(const muc_type_descriptor* type, void* payload) {
   exception->message_len = 13;
   exception->message_owned = 0;
   g_current_exception = exception;
+#ifdef _WIN32
+  install_uncaught_filter();
+#endif
   _Unwind_Reason_Code code = _Unwind_RaiseException(&exception->unwind);
   (void)code;
   report_uncaught(exception);
@@ -338,6 +367,10 @@ void muc_rt_throw_oom(const muc_type_descriptor* type, void* payload) {
 MUC_NORETURN void muc_rt_rethrow(void* pointer) {
   struct muc_exception* exception = as_exception(pointer);
   if (exception == NULL) muc_rt_terminate();
+  g_current_exception = exception;
+#ifdef _WIN32
+  install_uncaught_filter();
+#endif
   exception->rethrown = 1;
   // Rethrow, not resume: an enclosing try in the same function may catch it, which matches
   // the language rule that `throw;` is not caught by the clause it came from.
@@ -350,6 +383,10 @@ MUC_NORETURN void muc_rt_resume(void* pointer) {
   // The unwinder hands any exception class to a cleanup landing pad; resume it even when it
   // is foreign (C++ code linked into the program) so cleanup-only frames stay transparent.
   if (pointer == NULL) muc_rt_terminate();
+  g_current_exception = as_exception(pointer);
+#ifdef _WIN32
+  install_uncaught_filter();
+#endif
   _Unwind_Resume((struct _Unwind_Exception*)pointer);
   abort();
 }
