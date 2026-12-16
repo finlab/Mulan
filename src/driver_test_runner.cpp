@@ -21,8 +21,11 @@
 #include <thread>
 #include <vector>
 
-#ifndef _WIN32
+#ifdef _WIN32
+#include <process.h>
+#else
 #include <sys/wait.h>
+#include <unistd.h>
 #endif
 
 namespace muc {
@@ -267,8 +270,14 @@ int run_tests(const std::vector<std::string>& args,
   }
 
   const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+#ifdef _WIN32
+  const long process_id = static_cast<long>(_getpid());
+#else
+  const long process_id = static_cast<long>(getpid());
+#endif
   const std::filesystem::path temp =
-      std::filesystem::temp_directory_path(ec) / ("muc-test-" + std::to_string(stamp));
+      std::filesystem::temp_directory_path(ec) /
+      ("muc-test-" + std::to_string(stamp) + "-" + std::to_string(process_id));
   std::filesystem::create_directories(temp, ec);
   if (ec) {
     std::cerr << "muc: cannot create the test output directory: " << ec.message() << '\n';

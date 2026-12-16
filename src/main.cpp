@@ -25,8 +25,11 @@
 #include <utility>
 #include <vector>
 
-#ifndef _WIN32
+#ifdef _WIN32
+#include <process.h>
+#else
 #include <sys/wait.h>
+#include <unistd.h>
 #endif
 
 #include "driver_internal.hpp"
@@ -479,8 +482,14 @@ int build_file(const char* path, const std::string& output, const std::string& c
   }
   static std::atomic<unsigned long long> build_object_counter{0};
   const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+#ifdef _WIN32
+  const long process_id = static_cast<long>(_getpid());
+#else
+  const long process_id = static_cast<long>(getpid());
+#endif
   const std::filesystem::path object_path =
       temp_dir / ("muc-build-" + std::to_string(stamp) + "-" +
+                  std::to_string(process_id) + "-" +
                   std::to_string(build_object_counter.fetch_add(1)) + ".o");
   struct TempObjectFile {
     std::filesystem::path path;
