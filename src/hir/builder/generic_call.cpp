@@ -526,6 +526,19 @@ std::optional<FuncId> HirBuilder::resolve_generic_call(
     args.push_back(build_expr(*call.args[i], expected));
   }
 
+  {
+    std::unordered_map<InternedString, TypeId> inferred;
+    for (const auto& [parameter, type] : type_bindings_) {
+      if (std::find(declaration->type_params.begin(), declaration->type_params.end(),
+                    parameter) != declaration->type_params.end()) {
+        inferred.emplace(parameter, type);
+      }
+    }
+    infer_constraint_bindings(*declaration, inferred);
+    for (const auto& [parameter, type] : inferred) {
+      if (!type_bindings_.contains(parameter)) type_bindings_[parameter] = type;
+    }
+  }
   infer_argument = std::string::npos;
   const bool exact_arity = call.args.size() == declaration->params.size();
   bool inference_failed = !exact_arity;

@@ -161,6 +161,17 @@ class Generator {
   llvm::Function* tag_descriptor_function();
   // i64 tag -> whether it names a throwable class. Pending mode.
   llvm::Function* throwable_tag_predicate();
+  // i64 tag -> the class name string literal (or "exception").
+  llvm::Function* tag_name_function();
+  // Builds a runtime message (buffer, length) from a printf-style format and integer args.
+  std::pair<llvm::Value*, llvm::Value*> build_message(
+      llvm::IRBuilder<>& builder, const std::string& format,
+      const std::vector<mir::Operand>& args);
+  // Reads a class object's `message` field (String or const char*) when present.
+  std::pair<llvm::Value*, llvm::Value*> exception_message_from_object(
+      llvm::IRBuilder<>& builder, TypeId class_type, llvm::Value* payload);
+  // (tag, payload) -> (message pointer, length); used for dynamic interface throws.
+  llvm::Function* tag_message_function();
   // Win64 C ABI coercion for by-value aggregates (S17.1.R03/S17.2.R01): clang performs this
   // in its frontend because LLVM's backend lowers raw aggregate IR element-wise (an 8-byte
   // struct would go into two i32 registers instead of one). Sizes up to 8 bytes pass as an
@@ -264,6 +275,8 @@ class Generator {
   llvm::GlobalVariable* exc_value_ = nullptr;
   llvm::GlobalVariable* exc_tag_ = nullptr;
   llvm::GlobalVariable* exc_pending_ = nullptr;
+  llvm::GlobalVariable* exc_message_ = nullptr;
+  llvm::GlobalVariable* exc_message_len_ = nullptr;
   llvm::Function* retain_hook_ = nullptr;
   llvm::Function* retain_shared_hook_ = nullptr;
   llvm::Function* release_hook_ = nullptr;
@@ -297,6 +310,7 @@ class Generator {
   llvm::Function* personality_ = nullptr;
   llvm::GlobalVariable* catch_all_typeinfo_ = nullptr;
   llvm::Function* eh_throw_ = nullptr;
+  llvm::Function* eh_throw_msg_ = nullptr;
   llvm::Function* eh_throw_oom_ = nullptr;
   llvm::Function* eh_rethrow_ = nullptr;
   llvm::Function* eh_resume_ = nullptr;
@@ -310,6 +324,9 @@ class Generator {
   llvm::GlobalVariable* oom_payload_ = nullptr;
   llvm::Function* tag_descriptor_fn_ = nullptr;
   llvm::Function* throwable_tag_fn_ = nullptr;
+  llvm::Function* tag_name_fn_ = nullptr;
+  llvm::Function* tag_message_fn_ = nullptr;
+  std::uint32_t message_buffer_counter_ = 0;
   std::unordered_map<std::uint32_t, llvm::Constant*> type_descriptors_;
 };
 

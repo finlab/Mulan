@@ -188,10 +188,61 @@ std::optional<TypeId> HirBuilder::guess_expr_type(const ast::Expr& expr) {
               }
               type_bindings_[named.name] = *argument;
             }
-            if (ok && !type_bindings_.empty()) {
-              const TypeId result = lower_type(*declaration->return_type);
-              type_bindings_ = saved;
-              return result;
+            if (ok) {
+              std::unordered_map<InternedString, TypeId> inferred;
+              for (const auto& [parameter, type] : type_bindings_) {
+                if (std::find(declaration->type_params.begin(),
+                              declaration->type_params.end(),
+                              parameter) != declaration->type_params.end()) {
+                  inferred.emplace(parameter, type);
+                }
+              }
+              infer_constraint_bindings(*declaration, inferred);
+              for (const auto& [parameter, type] : inferred) {
+                if (!type_bindings_.contains(parameter)) type_bindings_[parameter] = type;
+              }
+              const std::function<bool(const ast::TypeExpr*)> unbound =
+                  [&](const ast::TypeExpr* type) -> bool {
+                if (type == nullptr) return false;
+                if (type->kind == ast::NodeKind::NamedType) {
+                  const auto& named = static_cast<const ast::NamedType&>(*type);
+                  for (std::size_t i = 0; i < declaration->type_params.size(); ++i) {
+                    if (declaration->type_params[i] != named.name) continue;
+                    if (i < declaration->value_params.size() &&
+                        declaration->value_params[i]) {
+                      return false;
+                    }
+                    return !type_bindings_.contains(named.name);
+                  }
+                  return false;
+                }
+                if (type->kind == ast::NodeKind::GenericType) {
+                  for (const ast::TypeExpr* argument :
+                       static_cast<const ast::GenericType&>(*type).args) {
+                    if (unbound(argument)) return true;
+                  }
+                  return false;
+                }
+                if (type->kind == ast::NodeKind::PointerType) {
+                  return unbound(static_cast<const ast::PointerType&>(*type).element);
+                }
+                if (type->kind == ast::NodeKind::ArrayType) {
+                  return unbound(static_cast<const ast::ArrayType&>(*type).element);
+                }
+                if (type->kind == ast::NodeKind::FunctionType) {
+                  const auto& function = static_cast<const ast::FunctionType&>(*type);
+                  for (const ast::TypeExpr* parameter : function.params) {
+                    if (unbound(parameter)) return true;
+                  }
+                  return unbound(function.return_type);
+                }
+                return false;
+              };
+              if (!type_bindings_.empty() && !unbound(declaration->return_type)) {
+                const TypeId result = lower_type(*declaration->return_type);
+                type_bindings_ = saved;
+                return result;
+              }
             }
             type_bindings_ = saved;
           }

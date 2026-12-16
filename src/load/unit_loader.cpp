@@ -210,6 +210,12 @@ class Loader {
           interner_.view(static_cast<const ast::NamedType&>(*type).name);
       if (name == "bool") {
         value.is_bool = true;
+      } else if (name == "float") {
+        value.is_float = true;
+        value.bits = 32;
+      } else if (name == "double") {
+        value.is_float = true;
+        value.bits = 64;
       } else if (name == "int") {
         value.bits = 32;
       } else if (name == "uint") {
@@ -246,7 +252,7 @@ class Loader {
     };
     // C-style integer promotion: byte/char/short/ushort operands become int before use.
     const auto promote = [](UnitConstValue value) {
-      if (value.is_bool) return value;
+      if (value.is_bool || value.is_float) return value;
       const int_ops::Promoted promoted_value =
           int_ops::promote(value.integer, value.bits, value.is_unsigned);
       value.integer = promoted_value.value;
@@ -277,6 +283,16 @@ class Loader {
         value.integer = static_cast<std::int64_t>(literal.value);
         return value;
       }
+      if (expr.kind == NodeKind::FloatLiteral) {
+        const auto& literal = static_cast<const FloatLiteral&>(expr);
+        UnitConstValue value;
+        value.is_float = true;
+        value.bits = literal.is_float32 ? 32 : 64;
+        value.floating = literal.is_float32
+                             ? static_cast<double>(static_cast<float>(literal.value))
+                             : literal.value;
+        return value;
+      }
       if (expr.kind == NodeKind::BoolLiteral) {
         UnitConstValue value;
         value.is_bool = true;
@@ -297,13 +313,21 @@ class Loader {
         const auto operand = self(self, *unary.operand);
         if (!operand.has_value()) return std::nullopt;
         UnitConstValue value = *operand;
-        if (!value.is_bool) value = promote(value);
+        if (!value.is_bool && !value.is_float) value = promote(value);
         if (unary.op == UnaryOp::LogicalNot) {
           if (!value.is_bool) return std::nullopt;
           value.boolean = !value.boolean;
           return value;
         }
         if (value.is_bool) return std::nullopt;
+        if (value.is_float) {
+          if (unary.op != UnaryOp::Negate) return std::nullopt;
+          value.floating = -value.floating;
+          if (value.bits == 32) {
+            value.floating = static_cast<double>(static_cast<float>(value.floating));
+          }
+          return value;
+        }
         if (unary.op == UnaryOp::Negate) {
           if (value.is_unsigned) {
             value.integer = static_cast<std::int64_t>(
@@ -327,8 +351,54 @@ class Loader {
         auto lhs = self(self, *binary.lhs);
         auto rhs = self(self, *binary.rhs);
         if (!lhs.has_value() || !rhs.has_value()) return std::nullopt;
-        if (!lhs->is_bool) *lhs = promote(*lhs);
-        if (!rhs->is_bool) *rhs = promote(*rhs);
+        if (!lhs->is_bool && !lhs->is_float) *lhs = promote(*lhs);
+        if (!rhs->is_bool && !rhs->is_float) *rhs = promote(*rhs);
+        if (lhs->is_float || rhs->is_float) {
+          const auto as_double = [](const UnitConstValue& operand) -> std::optional<double> {
+            if (operand.is_float) return operand.floating;
+            if (operand.is_bool || operand.is_enum) return std::nullopt;
+            return static_cast<double>(operand.integer);
+          };
+          const auto left = as_double(*lhs);
+          const auto right = as_double(*rhs);
+          if (!left.has_value() || !right.has_value()) return std::nullopt;
+          UnitConstValue value;
+          switch (binary.op) {
+            case BinaryOp::Add:
+            case BinaryOp::Subtract:
+            case BinaryOp::Multiply:
+            case BinaryOp::Divide: {
+              if (binary.op == BinaryOp::Divide && *right == 0.0) return std::nullopt;
+              double raw = 0.0;
+              if (binary.op == BinaryOp::Add) raw = *left + *right;
+              if (binary.op == BinaryOp::Subtract) raw = *left - *right;
+              if (binary.op == BinaryOp::Multiply) raw = *left * *right;
+              if (binary.op == BinaryOp::Divide) raw = *left / *right;
+              value.is_float = true;
+              value.bits = std::max(lhs->bits, rhs->bits);
+              value.floating = value.bits == 32
+                                   ? static_cast<double>(static_cast<float>(raw))
+                                   : raw;
+              return value;
+            }
+            case BinaryOp::Equal:
+            case BinaryOp::NotEqual:
+            case BinaryOp::Less:
+            case BinaryOp::LessEqual:
+            case BinaryOp::Greater:
+            case BinaryOp::GreaterEqual: {
+              value.is_bool = true;
+              if (binary.op == BinaryOp::Equal) value.boolean = *left == *right;
+              if (binary.op == BinaryOp::NotEqual) value.boolean = *left != *right;
+              if (binary.op == BinaryOp::Less) value.boolean = *left < *right;
+              if (binary.op == BinaryOp::LessEqual) value.boolean = *left <= *right;
+              if (binary.op == BinaryOp::Greater) value.boolean = *left > *right;
+              if (binary.op == BinaryOp::GreaterEqual) value.boolean = *left >= *right;
+              return value;
+            }
+            default: return std::nullopt;
+          }
+        }
         // Imported constant evaluation carries the operand's boolean payload separately
         // from its integer bits; mixing the two would fabricate a value from the default.
         const bool boolean_binary =
@@ -513,8 +583,18 @@ class Loader {
         // Do not reinterpret an ill-typed integer initializer as false.
         if (!value.is_bool) continue;
         value.is_bool = true;
+      } else if (shape.is_float) {
+        if (value.is_bool || value.is_enum) continue;
+        if (!value.is_float) {
+          value.is_float = true;
+          value.floating = static_cast<double>(value.integer);
+        }
+        value.bits = shape.bits;
+        if (shape.bits == 32) {
+          value.floating = static_cast<double>(static_cast<float>(value.floating));
+        }
       } else {
-        if (value.is_bool) continue;
+        if (value.is_bool || value.is_float || value.is_enum) continue;
         const bool source_unsigned = value.is_unsigned;
         value.bits = shape.bits;
         value.is_unsigned = shape.is_unsigned;
@@ -547,6 +627,31 @@ class Loader {
       table[name] = value;
       if (declaration->visibility == ast::Visibility::Public) {
         exported.push_back(name);
+      }
+    }
+    for (const ast::EnumDecl* declaration : program.enums) {
+      if (declaration->visibility != ast::Visibility::Public) continue;
+      const std::string enum_name(interner_.view(declaration->name));
+      const std::string enum_type = program.unit_name.empty()
+                                        ? enum_name
+                                        : program.unit_name + "." + enum_name;
+      std::int64_t next_value = 0;
+      for (const ast::EnumVariantDecl& variant : declaration->variants) {
+        const std::int64_t member_value =
+            variant.has_value ? variant.value : next_value;
+        next_value = member_value + 1;
+        if (!variant.name.valid()) continue;
+        const std::string member(interner_.view(variant.name));
+        UnitConstValue value;
+        value.is_enum = true;
+        value.enum_type = enum_type;
+        value.enum_member = member;
+        value.integer = member_value;
+        const std::string qualified = enum_name + "." + member;
+        table[qualified] = value;
+        table[member] = value;
+        exported.push_back(qualified);
+        exported.push_back(member);
       }
     }
     UnitConstTable result;

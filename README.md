@@ -9,7 +9,8 @@ tag for reference only and is not built.
 
 ## Status
 
-**Version 0.0.1, build 701 — pre-release.** The language and standard-library
+**Pre-release.** See [`VERSION`](./VERSION) for the current version and build number
+(history in [`doc/versions.md`](./doc/versions.md)). The language and standard-library
 specifications are still being finalized, and neither source nor binary compatibility is
 promised yet.
 

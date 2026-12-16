@@ -317,6 +317,10 @@ struct WeakUpgradeStmt {
 struct RaiseExceptionStmt {
   TypeId tag;
   UnwindEdge unwind;
+  // Optional runtime diagnostic: printf-style format plus integer operands (all formatted
+  // as signed 64-bit decimal). Empty format prints only the dynamic type at the top level.
+  std::string message;
+  std::vector<Operand> message_args;
 };
 
 // Acquire a borrow guard: retain the owner handle, increment its active-borrow word, and

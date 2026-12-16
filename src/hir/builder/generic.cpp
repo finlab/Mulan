@@ -228,6 +228,81 @@ HirBuilder::ConstraintOutcome HirBuilder::evaluate_constraint(
   return argument == target ? ConstraintOutcome::Satisfied : ConstraintOutcome::Unsatisfied;
 }
 
+void HirBuilder::infer_constraint_bindings(
+    const ast::FuncDecl& declaration,
+    std::unordered_map<InternedString, TypeId>& bindings) const {
+  const auto type_param = [&](const ast::TypeExpr* type) -> std::optional<InternedString> {
+    if (type == nullptr || type->kind != ast::NodeKind::NamedType) return std::nullopt;
+    const auto& named = static_cast<const ast::NamedType&>(*type);
+    for (std::size_t i = 0; i < declaration.type_params.size(); ++i) {
+      if (declaration.type_params[i] != named.name) continue;
+      if (i < declaration.value_params.size() && declaration.value_params[i]) {
+        return std::nullopt;
+      }
+      return named.name;
+    }
+    return std::nullopt;
+  };
+  bool progress = true;
+  while (progress) {
+    progress = false;
+    for (std::size_t i = 0; i < declaration.type_params.size(); ++i) {
+      if (i < declaration.value_params.size() && declaration.value_params[i]) continue;
+      if (i >= declaration.type_constraints.size() ||
+          declaration.type_constraints[i] == nullptr) {
+        continue;
+      }
+      const auto owner_bound = bindings.find(declaration.type_params[i]);
+      if (owner_bound == bindings.end()) continue;
+      const TypeId owner = types_.unqualified(owner_bound->second);
+      const std::function<void(const ast::ConstraintExpr&)> visit =
+          [&](const ast::ConstraintExpr& constraint) {
+            if (constraint.kind == ast::ConstraintExpr::Kind::And) {
+              if (constraint.lhs != nullptr) visit(*constraint.lhs);
+              if (constraint.rhs != nullptr) visit(*constraint.rhs);
+              return;
+            }
+            if (constraint.kind != ast::ConstraintExpr::Kind::Atom ||
+                constraint.atom == nullptr ||
+                constraint.atom->kind != ast::NodeKind::GenericType) {
+              return;
+            }
+            const auto& generic_type =
+                static_cast<const ast::GenericType&>(*constraint.atom);
+            std::string_view name = interner_.view(generic_type.name);
+            if (const std::size_t dot = name.rfind('.');
+                dot != std::string_view::npos) {
+              name = name.substr(dot + 1);
+            }
+            const auto match_interface = [&](TypeId interface_type) {
+              if (!types_.is_interface(interface_type)) return;
+              const auto instance = generic_instance_args_.find(interface_type.value());
+              if (instance == generic_instance_args_.end() ||
+                  instance->second.name != name) {
+                return;
+              }
+              const std::size_t count =
+                  std::min(generic_type.args.size(), instance->second.type_arguments.size());
+              for (std::size_t k = 0; k < count; ++k) {
+                const auto parameter = type_param(generic_type.args[k]);
+                if (!parameter.has_value() || bindings.contains(*parameter)) continue;
+                bindings.emplace(*parameter, instance->second.type_arguments[k]);
+                progress = true;
+              }
+            };
+            if (types_.is_interface(owner)) match_interface(owner);
+            if (const auto conformed = class_interfaces_.find(owner.value());
+                conformed != class_interfaces_.end()) {
+              for (TypeId interface_type : conformed->second) {
+                match_interface(interface_type);
+              }
+            }
+          };
+      visit(*declaration.type_constraints[i]);
+    }
+  }
+}
+
 std::optional<std::vector<std::pair<int, int>>> HirBuilder::generic_candidate_quality(
     const ast::FuncDecl& declaration, std::uint32_t unit,
     const std::vector<std::pair<InternedString, TypeId>>& owner_bindings,
@@ -376,6 +451,7 @@ std::optional<std::vector<std::pair<int, int>>> HirBuilder::generic_candidate_qu
       return std::nullopt;
     }
   }
+  infer_constraint_bindings(declaration, bindings);
   const std::uint32_t saved_unit = current_unit_;
   current_unit_ = unit;
   bool viable = true;

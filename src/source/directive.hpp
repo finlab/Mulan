@@ -31,6 +31,11 @@ struct UnitConstValue {
   bool boolean = false;
   int bits = 64;
   bool is_unsigned = false;
+  bool is_float = false;
+  double floating = 0.0;
+  bool is_enum = false;
+  std::string enum_type;
+  std::string enum_member;
 };
 using UnitConstTable = std::map<std::string, UnitConstValue>;
 // Unit name (as written in `use`) -> its exported constants.

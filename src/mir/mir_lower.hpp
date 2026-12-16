@@ -165,7 +165,9 @@ class MirLowering {
   void emit_unwind_edge(MirLocalId free_on_failure = {});
   [[nodiscard]] BlockId ensure_unwind();
   void lower_try(const hir::HirTry& try_stmt, Span span);
-  [[nodiscard]] BlockId emit_raise(TypeId tag, Span span);
+  [[nodiscard]] BlockId emit_raise(TypeId tag, Span span,
+                                   std::string message = {},
+                                   std::vector<mir::Operand> message_args = {});
 
   [[noreturn]] static void internal(const char* message);
   // Classifies why an unsafe statement is unsafe (audit metadata; see mir::UnsafeKind).

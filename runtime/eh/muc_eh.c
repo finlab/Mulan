@@ -25,7 +25,36 @@ struct muc_exception {
   int rethrown;
   // Reserved-pool slot for allocation-free throws (>= 0), or -1 when malloc-owned.
   int pool_slot;
+  const char* message;
+  long long message_len;
+  int message_owned;
 };
+
+static struct muc_exception* g_current_exception = NULL;
+
+static void free_exception_message(struct muc_exception* exception) {
+  if (exception->message_owned && exception->message != NULL) {
+    free((void*)exception->message);
+  }
+  exception->message = NULL;
+  exception->message_len = 0;
+  exception->message_owned = 0;
+}
+
+static void set_exception_message(struct muc_exception* exception, const char* message,
+                                  long long message_len) {
+  free_exception_message(exception);
+  if (message == NULL) return;
+  if (message_len < 0) message_len = (long long)strlen(message);
+  if (message_len <= 0) return;
+  char* copy = (char*)malloc((size_t)message_len + 1);
+  if (copy == NULL) return;
+  memcpy(copy, message, (size_t)message_len);
+  copy[message_len] = '\0';
+  exception->message = copy;
+  exception->message_len = message_len;
+  exception->message_owned = 1;
+}
 
 // Preallocated records for OutOfMemoryError. The pool is a fixed static array so raising
 // an allocation failure never needs malloc; slots are claimed atomically and returned by
@@ -222,6 +251,7 @@ static void muc_exception_cleanup(_Unwind_Reason_Code reason,
   if (exception->magic != MUC_EXCEPTION_MAGIC) return;
   exception->magic = 0;
   if (exception->payload != NULL) muc_rt_release(exception->payload);
+  free_exception_message(exception);
   release_exception_record(exception);
 }
 
@@ -231,14 +261,26 @@ MUC_NORETURN void muc_rt_terminate(void) {
   abort();
 }
 
-MUC_NORETURN void muc_rt_uncaught(void) {
-  printf("uncaught exception\n");
+static MUC_NORETURN void report_uncaught(struct muc_exception* exception) {
+  if (exception != NULL && exception->type != NULL && exception->type->name != NULL) {
+    printf("uncaught %s", exception->type->name);
+    if (exception->message != NULL && exception->message_len > 0) {
+      printf(": %.*s", (int)exception->message_len, exception->message);
+    }
+    printf("\n");
+  } else {
+    printf("uncaught exception\n");
+  }
   fflush(stdout);
   abort();
 }
 
-void muc_rt_throw(const muc_type_descriptor* type, void* payload) {
-  // Phase 3/4 replace these with constructed NullReferenceError/TypeCastError objects.
+MUC_NORETURN void muc_rt_uncaught(void) {
+  report_uncaught(g_current_exception);
+}
+
+void muc_rt_throw_msg(const muc_type_descriptor* type, void* payload,
+                      const char* message, long long message_len) {
   if (type == NULL || type->magic != MUC_TYPE_DESCRIPTOR_MAGIC ||
       (type->flags & MUC_TYPE_THROWABLE) == 0 || payload == NULL) {
     muc_rt_terminate();
@@ -252,9 +294,15 @@ void muc_rt_throw(const muc_type_descriptor* type, void* payload) {
   exception->type = type;
   exception->payload = payload;
   exception->magic = MUC_EXCEPTION_MAGIC;
+  set_exception_message(exception, message, message_len);
+  g_current_exception = exception;
   _Unwind_Reason_Code code = _Unwind_RaiseException(&exception->unwind);
   (void)code;
-  muc_rt_uncaught();
+  report_uncaught(exception);
+}
+
+void muc_rt_throw(const muc_type_descriptor* type, void* payload) {
+  muc_rt_throw_msg(type, payload, NULL, 0);
 }
 
 void muc_rt_throw_oom(const muc_type_descriptor* type, void* payload) {
@@ -278,9 +326,13 @@ void muc_rt_throw_oom(const muc_type_descriptor* type, void* payload) {
   exception->type = type;
   exception->payload = payload;
   exception->magic = MUC_EXCEPTION_MAGIC;
+  exception->message = "out of memory";
+  exception->message_len = 13;
+  exception->message_owned = 0;
+  g_current_exception = exception;
   _Unwind_Reason_Code code = _Unwind_RaiseException(&exception->unwind);
   (void)code;
-  muc_rt_uncaught();
+  report_uncaught(exception);
 }
 
 MUC_NORETURN void muc_rt_rethrow(void* pointer) {
@@ -323,6 +375,7 @@ void muc_rt_end_catch(void* pointer) {
   if (exception->rethrown) return;
   exception->magic = 0;
   if (exception->payload != NULL) muc_rt_release(exception->payload);
+  free_exception_message(exception);
   release_exception_record(exception);
 }
 

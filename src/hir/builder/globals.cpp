@@ -77,6 +77,95 @@ void HirBuilder::declare_global_vars() {
   }
 }
 
+void HirBuilder::predeclare_manifest_consts() {
+  const auto simple_scalar_name = [](std::string_view name) {
+    return name == "bool" || name == "int" || name == "uint" || name == "long" ||
+           name == "ulong" || name == "short" || name == "ushort" || name == "byte" ||
+           name == "char" || name == "isize" || name == "usize" || name == "float" ||
+           name == "double";
+  };
+  const std::function<bool(const ast::Expr&)> simple_initializer =
+      [&](const ast::Expr& expr) -> bool {
+    switch (expr.kind) {
+      case ast::NodeKind::IntLiteral:
+      case ast::NodeKind::FloatLiteral:
+      case ast::NodeKind::BoolLiteral:
+      case ast::NodeKind::CharLiteral:
+      case ast::NodeKind::Identifier: return true;
+      case ast::NodeKind::Paren:
+        return simple_initializer(*static_cast<const ast::ParenExpr&>(expr).inner);
+      case ast::NodeKind::Unary:
+        return simple_initializer(*static_cast<const ast::UnaryExpr&>(expr).operand);
+      case ast::NodeKind::Binary: {
+        const auto& binary = static_cast<const ast::BinaryExpr&>(expr);
+        return simple_initializer(*binary.lhs) && simple_initializer(*binary.rhs);
+      }
+      default: return false;
+    }
+  };
+  for (std::size_t unit_index = 0; unit_index < programs_.size(); ++unit_index) {
+    current_unit_ = static_cast<std::uint32_t>(unit_index);
+    for (const ast::GlobalConstDecl* declaration : programs_[unit_index]->global_consts) {
+      if (declaration->type == nullptr || declaration->init == nullptr) continue;
+      if (declaration->type->kind != ast::NodeKind::NamedType) continue;
+      const auto& named = static_cast<const ast::NamedType&>(*declaration->type);
+      if (named.is_const || named.is_weak || named.is_dynamic) continue;
+      if (!simple_scalar_name(interner_.view(named.name))) continue;
+      if (!simple_initializer(*declaration->init)) continue;
+      const TypeId type = lower_type(*declaration->type);
+      if (types_.is_error(type)) continue;
+      const bool integer = types_.is_integer(type);
+      const bool floating = types_.is_float(type);
+      const bool boolean = types_.is_bool(type);
+      if (!integer && !floating && !boolean) continue;
+      manifest_error_reported_ = false;
+      auto value = eval_manifest(*declaration->init);
+      if (!value.has_value()) continue;
+      if (boolean) {
+        if (value->kind != ManifestConstant::Kind::Bool) continue;
+      } else if (floating) {
+        if (value->kind == ManifestConstant::Kind::Bool ||
+            value->kind == ManifestConstant::Kind::String ||
+            value->kind == ManifestConstant::Kind::Function ||
+            value->kind == ManifestConstant::Kind::Null) {
+          continue;
+        }
+        if (value->kind == ManifestConstant::Kind::Integer) {
+          value->floating = static_cast<double>(value->integer);
+          value->kind = ManifestConstant::Kind::Float;
+        }
+      } else {
+        if (value->kind != ManifestConstant::Kind::Integer) continue;
+        const std::uint64_t bits = types_.info(type).bits;
+        const bool signed_integer = types_.is_signed_integer(type);
+        bool fits = true;
+        if (bits < 64) {
+          if (signed_integer) {
+            const std::int64_t min = -(std::int64_t{1} << (bits - 1));
+            const std::int64_t max = (std::int64_t{1} << (bits - 1)) - 1;
+            fits = value->integer >= min && value->integer <= max;
+          } else {
+            fits = value->integer >= 0 &&
+                   static_cast<std::uint64_t>(value->integer) <
+                       (std::uint64_t{1} << bits);
+          }
+        }
+        if (!fits) continue;
+      }
+      auto& symbols = manifest_symbols_[declaration->name];
+      bool duplicate = false;
+      for (const ManifestSymbol& symbol : symbols) {
+        if (symbol.unit == current_unit_) duplicate = true;
+      }
+      if (duplicate) continue;
+      value->type = type;
+      symbols.push_back({*value, current_unit_,
+                         effective_visibility(declaration->visibility)});
+      predeclared_consts_.insert(declaration);
+    }
+  }
+}
+
 void HirBuilder::declare_global_consts() {
   for (std::size_t unit_index = 0; unit_index < programs_.size(); ++unit_index) {
     current_unit_ = static_cast<std::uint32_t>(unit_index);
@@ -136,6 +225,7 @@ void HirBuilder::declare_global_consts() {
     for (const auto& entry : by_name) visit(entry.first);
     for (const ast::GlobalConstDecl* declaration : programs_[unit_index]->global_consts) {
       if (cyclic.contains(declaration->name.value())) continue;
+      if (predeclared_consts_.contains(declaration)) continue;
       if (manifest_symbols_.contains(declaration->name)) {
         bool duplicate = false;
         for (const ManifestSymbol& symbol : manifest_symbols_[declaration->name]) {

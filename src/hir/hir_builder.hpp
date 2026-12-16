@@ -121,6 +121,10 @@ class HirBuilder {
   void declare_export_vars();
   void declare_global_vars();
   void declare_global_consts();
+  // Registers simple built-in scalar manifest constants before aggregate field/global types
+  // are lowered, so `const int N = ...; struct S { int[N] a; }` works; complex constants
+  // (including sizeof/offsetof/imported values) are processed by declare_global_consts.
+  void predeclare_manifest_consts();
   void declare_struct_bodies();
   // An `extern` declaration matches an already-declared extern with the same C signature;
   // duplicate bindings across units share one symbol instead of conflicting.
@@ -601,6 +605,7 @@ class HirBuilder {
     ast::Visibility visibility = ast::Visibility::None;
   };
   std::unordered_map<InternedString, std::vector<ManifestSymbol>> manifest_symbols_;
+  std::unordered_set<const ast::GlobalConstDecl*> predeclared_consts_;
   // Set when eval_manifest reported a specific constant-expression error, so callers do not
   // add a generic "must be a compile-time constant" diagnostic on top.
   bool manifest_error_reported_ = false;
@@ -1366,6 +1371,11 @@ class HirBuilder {
   [[nodiscard]] ConstraintOutcome evaluate_constraint(
       TypeId argument, const ast::ConstraintExpr& constraint,
       InternedString* unknown_predicate = nullptr);
+  // Binds unbound sibling type parameters from nominal conformance evidence of an
+  // already-bound parameter (for example `T: IIter<U>` + `T = It`, `It : IIter<int>`).
+  void infer_constraint_bindings(
+      const ast::FuncDecl& declaration,
+      std::unordered_map<InternedString, TypeId>& bindings) const;
   // Silent quality filter for same-name generic candidates: binds type parameters from
   // argument types and explicit type arguments, rejecting candidates that cannot bind the
   // value categories or violate a fully-bound constraint. Unbound parameters or unknown
