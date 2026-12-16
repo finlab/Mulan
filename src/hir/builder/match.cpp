@@ -393,12 +393,15 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
       const HirStmtId body =
           type_pattern_arm ? HirStmtId{}
                            : (build_match_arm_body(*arm, result_local, result_type));
-      if (arm->pattern == nullptr) {
+      if (arm->pattern == nullptr && arm->guard == nullptr) {
         tail = body;
         continue;
       }
       HirExprId condition;
-      if (arm->pattern->kind == ast::NodeKind::RangePatternExpr) {
+      if (arm->pattern == nullptr) {
+        condition = unit_.add_expr(types_.bool_type(), arm->span,
+                                   hir::HirBoolLiteral{true});
+      } else if (arm->pattern->kind == ast::NodeKind::RangePatternExpr) {
         const auto& range = static_cast<const ast::RangePatternExpr&>(*arm->pattern);
         const HirExprId begin = build_expr(*range.begin, type);
         const HirExprId end = build_expr(*range.end, type);

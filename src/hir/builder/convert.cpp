@@ -91,6 +91,24 @@ HirExprId HirBuilder::build_default_member_initializer(
   return value;
 }
 
+bool HirBuilder::static_array_element_count(TypeId type, std::uint64_t limit,
+                                            std::uint64_t& total) const {
+  std::uint64_t product = 1;
+  TypeId current = types_.unqualified(type);
+  while (types_.valid(current) && types_.kind(current) == TypeKind::Array) {
+    const std::uint64_t length = types_.info(current).length;
+    if (length == 0) {
+      total = 0;
+      return true;
+    }
+    if (product > limit / length) return false;
+    product *= length;
+    current = types_.unqualified(types_.info(current).element);
+  }
+  total = product;
+  return true;
+}
+
 HirExprId HirBuilder::default_value(TypeId type, Span span) {
   if (!types_.valid(type) || types_.is_error(type)) return make_error(span);
   const TypeId base = types_.unqualified(type);
@@ -125,7 +143,9 @@ HirExprId HirBuilder::default_value(TypeId type, Span span) {
     }
     case TypeKind::Array: {
       const auto& array = types_.info(base);
-      if (array.length > kMaxExpandedArrayElements) {
+      std::uint64_t total_elements = 0;
+      if (!static_array_element_count(base, kMaxExpandedArrayElements,
+                                      total_elements)) {
         error(span, DiagId::SemaTypeMismatch,
               "array default initialization exceeds the element expansion limit");
         return make_error(span);
