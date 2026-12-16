@@ -282,6 +282,8 @@ HirExprId HirBuilder::build_binary_expression(const ast::BinaryExpr& binary, Typ
     // go through an explicit conversion so the sign extension happens; retyping the raw
     // pattern would reinterpret it as a large positive number.
     const TypeId source = node.type;
+    // Only unsuffixed integer literals adapt to a sibling operand; a suffixed `1u` keeps uint.
+    if (types_.is_integer(source) && !types_.is_signed_integer(source)) return;
     if (types_.is_integer(source) && types_.is_signed_integer(source)) {
       const int source_bits = static_cast<int>(types_.info(source).bits);
       if (source_bits < 64 &&

@@ -63,6 +63,17 @@ HirStmtId HirBuilder::build_for_in_cursor(const ast::ForInStmt& for_in,
                                           const hir::HirPlace& iterable,
                                           TypeId owner) {
   const Span span = for_in.span;
+  if (for_in.step != nullptr) {
+    const auto step_value = eval_manifest(*for_in.step);
+    const bool unit_step = step_value.has_value() &&
+                           step_value->kind == ManifestConstant::Kind::Integer &&
+                           step_value->integer == 1;
+    if (!unit_step) {
+      error(for_in.step->span, DiagId::SemaUnsupported,
+            "cursor iteration does not support a 'step'");
+      return {};
+    }
+  }
   if (para_for_ctx_.has_value() && para_for_ctx_->value_form) {
     // A cursor has no precomputable length; lower its value form sequentially and append
     // each produced element to a growing result array.
@@ -150,10 +161,19 @@ HirStmtId HirBuilder::build_for_in_cursor(const ast::ForInStmt& for_in,
   }
   const TypeId value_type =
       for_in.by_reference ? types_.pointer_to(element) : element;
+  if (for_in.by_move && types_.is_variant(element)) {
+    std::unordered_set<std::uint32_t> variant_seen;
+    if (!type_movable(element, variant_seen)) {
+      error(span, DiagId::SemaUnsupported,
+            "for move requires a movable variant element");
+      return {};
+    }
+  }
   const std::optional<FuncId> hooked_move =
       for_in.by_move && types_.is_struct(element) ? hook_for(element, true, true)
                                                   : std::nullopt;
-  if (for_in.by_move && types_.is_struct(element) && !hooked_move.has_value()) {
+  if (for_in.by_move && types_.is_struct(element) && !hooked_move.has_value() &&
+      member_hooks_needed(element, true, true)) {
     error(span, DiagId::SemaUnsupported,
           "for move over a hook-bearing struct requires a move assignment");
   }
@@ -174,7 +194,8 @@ HirStmtId HirBuilder::build_for_in_cursor(const ast::ForInStmt& for_in,
                              types_.is_interface_value(element) ||
                              types_.is_delegate(element) ||
                              types_.is_dynamic_array(element) ||
-                             types_.is_weak(element);
+                             types_.is_weak(element) ||
+                             types_.is_variant(element);
     const LocalId pointer_local = add_local(
         interner_.intern("$move_cur" + std::to_string(match_counter_++)),
         current_fn.return_type, false, false, span, false);
@@ -334,6 +355,18 @@ HirStmtId HirBuilder::build_for_in_container(const ast::ForInStmt& for_in,
       add_local(interner_.intern(hidden_name), isize, false, false, span);
   const LocalId hidden_length =
       add_local(interner_.intern(hidden_name + "len"), isize, false, false, span);
+  const bool snapshot_receiver =
+      types_.is_class(owner) || !for_in.by_reference;
+  LocalId hidden_receiver{};
+  HirStmtId receiver_init{};
+  if (snapshot_receiver) {
+    hidden_receiver =
+        add_local(interner_.intern(hidden_name + "recv"), owner, false, false, span);
+    const HirExprId receiver_snapshot =
+        unit_.add_expr(owner, span, hir::HirPlaceRead{iterable});
+    receiver_init = unit_.add_stmt(
+        span, hir::HirAssign{hir::HirPlace{hidden_receiver, {}}, receiver_snapshot});
+  }
   const LocalId value_local = add_local(for_in.value_name, value_type, false,
                                         for_in.is_const_ref, span,
                                         for_in.by_reference);
@@ -346,10 +379,12 @@ HirStmtId HirBuilder::build_for_in_container(const ast::ForInStmt& for_in,
   }
 
   const auto receiver = [&]() {
+    const hir::HirPlace receiver_place =
+        snapshot_receiver ? hir::HirPlace{hidden_receiver, {}} : iterable;
     return types_.is_class(owner)
-               ? unit_.add_expr(owner, span, hir::HirPlaceRead{iterable})
+               ? unit_.add_expr(owner, span, hir::HirPlaceRead{receiver_place})
                : unit_.add_expr(types_.pointer_to(owner), span,
-                                hir::HirAddressOf{iterable});
+                                hir::HirAddressOf{receiver_place});
   };
   const hir::HirFunction& length_fn = unit_.function(*length_method);
   const TypeId length_result = length_fn.return_type;
@@ -374,11 +409,20 @@ HirStmtId HirBuilder::build_for_in_container(const ast::ForInStmt& for_in,
   note_call_arguments(index_ops.front(), 0, index_args, span);
   HirExprId element_value = unit_.add_expr(
       index_return, span, hir::HirCall{index_ops.front(), std::move(index_args)});
+  if (for_in.by_move && types_.is_variant(element)) {
+    std::unordered_set<std::uint32_t> variant_seen;
+    if (!type_movable(element, variant_seen)) {
+      error(span, DiagId::SemaUnsupported,
+            "for move requires a movable variant element");
+      return {};
+    }
+  }
   const std::optional<FuncId> hooked_move =
       for_in.by_move && types_.is_struct(element)
           ? hook_for(element, true, true)
           : std::nullopt;
-  if (for_in.by_move && types_.is_struct(element) && !hooked_move.has_value()) {
+  if (for_in.by_move && types_.is_struct(element) && !hooked_move.has_value() &&
+      member_hooks_needed(element, true, true)) {
     error(span, DiagId::SemaUnsupported,
           "for move over a hook-bearing struct requires a move assignment");
   }
@@ -388,7 +432,8 @@ HirStmtId HirBuilder::build_for_in_container(const ast::ForInStmt& for_in,
                              types_.is_interface_value(element) ||
                              types_.is_delegate(element) ||
                              types_.is_dynamic_array(element) ||
-                             types_.is_weak(element);
+                             types_.is_weak(element) ||
+                             types_.is_variant(element);
     const LocalId pointer_local = add_local(
         interner_.intern("$move_elem" + std::to_string(match_counter_++)),
         index_return, false, false, span, false);
@@ -475,6 +520,7 @@ HirStmtId HirBuilder::build_for_in_container(const ast::ForInStmt& for_in,
     if (alloc_stmt.valid()) para_setup.push_back(alloc_stmt);
   }
   hir::HirStmtGroup init_block;
+  if (receiver_init.valid()) init_block.stmts.push_back(receiver_init);
   init_block.stmts.push_back(length_init);
   init_block.stmts.push_back(index_init);
   for (HirStmtId stmt : para_setup) init_block.stmts.push_back(stmt);
@@ -939,11 +985,20 @@ HirStmtId HirBuilder::build_for_in(const ast::ForInStmt& for_in) {
       for_in.by_reference ? types_.pointer_to(element_type) : element_type;
   const bool aggregate_element =
       types_.is_struct(element_type) || types_.kind(element_type) == TypeKind::Array;
+  if (for_in.by_move && types_.is_variant(element_type)) {
+    std::unordered_set<std::uint32_t> variant_seen;
+    if (!type_movable(element_type, variant_seen)) {
+      error(span, DiagId::SemaUnsupported,
+            "for move requires a movable variant element");
+      return {};
+    }
+  }
   const std::optional<FuncId> hooked_move =
       for_in.by_move && aggregate_element
           ? hook_for(element_type, true, true)
           : std::nullopt;
-  if (for_in.by_move && aggregate_element && !hooked_move.has_value()) {
+  if (for_in.by_move && aggregate_element && !hooked_move.has_value() &&
+      member_hooks_needed(element_type, true, true)) {
     error(span, DiagId::SemaUnsupported,
           "for move over a hook-bearing aggregate requires a move assignment");
   }
@@ -995,6 +1050,7 @@ HirStmtId HirBuilder::build_for_in(const ast::ForInStmt& for_in) {
                              types_.is_delegate(element_type) ||
                              types_.is_dynamic_array(element_type) ||
                              types_.is_weak(element_type) ||
+                             types_.is_variant(element_type) ||
                              types_.kind(element_type) == TypeKind::Array;
     if (aggregate_element && hook_for(element_type, true, false).has_value()) {
       error(span, DiagId::SemaUnsupported,
@@ -1034,6 +1090,15 @@ HirStmtId HirBuilder::build_for_in(const ast::ForInStmt& for_in) {
     } else {
       body_block.stmts.push_back(unit_.add_stmt(
           span, hir::HirAssign{hir::HirPlace{value_local, {}}, element_value}));
+      if (for_in.by_move && aggregate_element && !hooked_move.has_value() &&
+          !member_hooks_needed(element_type, true, true)) {
+        hir::HirPlace zero_place =
+            dynamic ? hir::HirPlace{hidden_source, {}} : *iterable;
+        zero_place.projections.push_back(hir::HirProjection{
+            hir::HirProjection::Kind::Index, read(hidden_index, isize), 0});
+        body_block.stmts.push_back(unit_.add_stmt(
+            span, hir::HirAssign{zero_place, zero_expr(element_type, span)}));
+      }
     }
   }
   if (index_local.valid()) {

@@ -41,7 +41,16 @@ std::optional<TypeId> HirBuilder::guess_expr_type(const ast::Expr& expr) {
         case IntSuffix::U: return types_.uint_type();
         case IntSuffix::L: return types_.long_type();
         case IntSuffix::UL: return types_.ulong_type();
-        default: return types_.int_type();
+        default:
+          if (literal.value <=
+              static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max())) {
+            return types_.int_type();
+          }
+          if (literal.value <=
+              static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
+            return types_.long_type();
+          }
+          return types_.int_type();
       }
     }
     case ast::NodeKind::FloatLiteral:
@@ -50,7 +59,13 @@ std::optional<TypeId> HirBuilder::guess_expr_type(const ast::Expr& expr) {
                  : types_.double_type();
     case ast::NodeKind::BoolLiteral: return types_.bool_type();
     case ast::NodeKind::CharLiteral: return types_.char_type();
-    case ast::NodeKind::StringLiteral: return string_type_;
+    case ast::NodeKind::StringLiteral: {
+      const auto& literal = static_cast<const ast::StringLiteral&>(expr);
+      if (literal.prefix == StringPrefix::C) {
+        return types_.pointer_to(types_.char_type());
+      }
+      return string_type_;
+    }
     case ast::NodeKind::NullLiteral: return types_.null_type();
     case ast::NodeKind::Paren:
       return guess_expr_type(*static_cast<const ast::ParenExpr&>(expr).inner);
@@ -248,6 +263,14 @@ std::optional<TypeId> HirBuilder::guess_expr_type(const ast::Expr& expr) {
     }
     case ast::NodeKind::Unary: {
       const auto& unary = static_cast<const ast::UnaryExpr&>(expr);
+      if (unary.op == UnaryOp::Negate && unary.operand != nullptr &&
+          unary.operand->kind == ast::NodeKind::IntLiteral) {
+        const auto& literal = static_cast<const ast::IntLiteral&>(*unary.operand);
+        if (literal.suffix == IntSuffix::None) {
+          if (literal.value <= 0x80000000ull) return types_.int_type();
+          return types_.long_type();
+        }
+      }
       const auto operand = guess_expr_type(*unary.operand);
       if (!operand.has_value()) return std::nullopt;
       if (unary.op == UnaryOp::Deref) {
@@ -295,6 +318,70 @@ std::optional<TypeId> HirBuilder::guess_expr_type(const ast::Expr& expr) {
     }
     case ast::NodeKind::SizeofType:
     case ast::NodeKind::SizeofExpr: return types_.isize_type();
+    case ast::NodeKind::ArrayLiteral: {
+      const auto& array = static_cast<const ast::ArrayLiteralExpr&>(expr);
+      if (!array.bracketed || array.elements.empty()) return std::nullopt;
+      TypeId element{};
+      std::uint64_t count = 0;
+      const auto join = [&](TypeId type) -> bool {
+        if (!types_.valid(type) || types_.is_error(type)) return false;
+        if (!element.valid()) {
+          element = type;
+          return true;
+        }
+        if (element == type) return true;
+        if (types_.const_compatible(element, type)) {
+          element = types_.unqualified(element);
+          return true;
+        }
+        if (types_.is_numeric(element) && types_.is_numeric(type)) {
+          const TypeId merged = types_.common_numeric_type(element, type);
+          if (!merged.valid()) return false;
+          element = merged;
+          return true;
+        }
+        return false;
+      };
+      for (const ast::Expr* item : array.elements) {
+        if (item == nullptr) continue;
+        if (item->kind == ast::NodeKind::NamedInit) return std::nullopt;
+        if (item->kind == ast::NodeKind::RangePatternExpr) {
+          const auto& range = static_cast<const ast::RangePatternExpr&>(*item);
+          const auto first = eval_manifest(*range.begin);
+          const auto last = eval_manifest(*range.end);
+          if (!first.has_value() || !last.has_value() ||
+              first->kind != ManifestConstant::Kind::Integer ||
+              last->kind != ManifestConstant::Kind::Integer) {
+            return std::nullopt;
+          }
+          const std::int64_t low = std::min(first->integer, last->integer);
+          const std::int64_t high = std::max(first->integer, last->integer);
+          if (range.inclusive && low > high) return std::nullopt;
+          std::uint64_t span_count = 0;
+          if (low <= high) {
+            const std::uint64_t distance =
+                static_cast<std::uint64_t>(high) - static_cast<std::uint64_t>(low);
+            if (range.inclusive && distance == std::numeric_limits<std::uint64_t>::max()) {
+              return std::nullopt;
+            }
+            span_count = range.inclusive ? distance + 1 : distance;
+          }
+          if (span_count > 1000000ull || count > 1000000ull - span_count) return std::nullopt;
+          count += span_count;
+          const bool fits_int = low >= std::numeric_limits<std::int32_t>::min() &&
+                                high <= std::numeric_limits<std::int32_t>::max();
+          if (!join(fits_int ? types_.int_type() : types_.long_type())) return std::nullopt;
+          continue;
+        }
+        if (count >= 1000000ull) return std::nullopt;
+        const auto guessed = guess_expr_type(*item);
+        if (!guessed.has_value()) return std::nullopt;
+        if (!join(*guessed)) return std::nullopt;
+        ++count;
+      }
+      if (!element.valid() || count == 0) return std::nullopt;
+      return types_.array_of(element, count);
+    }
     case ast::NodeKind::Index: {
       const auto& index = static_cast<const ast::IndexExpr&>(expr);
       auto base = guess_expr_type(*index.base);

@@ -180,6 +180,9 @@ class Verifier {
             operand(data.value);
           } else if constexpr (std::is_same_v<T, mir::NewArrayStmt>) {
             operand(data.length);
+          } else if constexpr (std::is_same_v<T, mir::SetArrayLengthStmt>) {
+            operand(data.array);
+            operand(data.length);
           } else if constexpr (std::is_same_v<T, mir::ArrayElementAddressStmt>) {
             operand(data.array);
             operand(data.index);

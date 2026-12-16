@@ -174,6 +174,12 @@ struct NewArrayStmt {
   BlockId arithmetic_fail;
   BlockId oom_fail;
 };
+// Overwrites a dynamic array header's recorded element count; construction uses it to
+// expose only the constructed prefix when a leaf constructor unwinds.
+struct SetArrayLengthStmt {
+  Operand array;
+  Operand length;
+};
 // Address of one flat element inside a dynamic array's data area (`handle + 24 + i *
 // sizeof(leaf)`), used to construct leaf elements in place.
 struct ArrayElementAddressStmt {
@@ -564,6 +570,7 @@ using StmtData = std::variant<AssignStmt, ClearStmt, CallStmt, CheckBoundsStmt, 
                               DelegateEqualsStmt,
                               DynamicLengthStmt,
                               NewArrayStmt,
+                              SetArrayLengthStmt,
                               ArrayElementAddressStmt,
                               MakeCapturingDelegateStmt,
                               MakeDelegateStmt,

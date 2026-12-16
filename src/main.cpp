@@ -132,6 +132,7 @@ std::string escape_for_dump(std::string_view text) {
       case '\r': out += "\\r"; break;
       case '\t': out += "\\t"; break;
       case '\\': out += "\\\\"; break;
+      case '"': out += "\\\""; break;
       default:
         if (static_cast<unsigned char>(ch) < 0x20) {
           static constexpr char kHex[] = "0123456789abcdef";
@@ -344,9 +345,7 @@ int run_front_end(const char* path, OutputMode mode,
       const muc::UnitSource& entry = front_end.units[front_end.entry_index];
       const muc::ast::Program& program = entry.program;
       for (const muc::ast::FuncDecl* function : program.functions) {
-        if (function == nullptr || function->is_unsafe || !function->params.empty()) {
-          continue;
-        }
+        if (function == nullptr || function->is_unsafe) continue;
         const std::string_view name = front_end.interner.view(function->name);
         if (!name.starts_with("test_")) continue;
         const bool visible =
@@ -354,6 +353,10 @@ int run_front_end(const char* path, OutputMode mode,
             (function->visibility == muc::ast::Visibility::None &&
              program.unit_visibility == muc::ast::Visibility::Public);
         if (!visible) continue;
+        if (!function->params.empty()) {
+          std::cerr << "muc: test function '" << name << "' must take no parameters\n";
+          return kExitFailure;
+        }
         const char* kind = nullptr;
         if (function->return_type == nullptr) {
           kind = "void";
@@ -392,6 +395,31 @@ int run_front_end(const char* path, OutputMode mode,
   return kExitOk;
 }
 
+// Windows paths are case-insensitive; compare a folded key on that host only.
+std::string normalized_path_key(const std::filesystem::path& path) {
+  std::error_code ec;
+  std::filesystem::path absolute = std::filesystem::absolute(path, ec);
+  if (ec) absolute = path;
+  std::filesystem::path canonical = std::filesystem::weakly_canonical(absolute, ec);
+  if (ec) canonical = absolute.lexically_normal();
+  std::string key = canonical.string();
+#ifdef _WIN32
+  std::transform(key.begin(), key.end(), key.begin(), [](unsigned char ch) {
+    return static_cast<char>(std::tolower(ch));
+  });
+#endif
+  return key;
+}
+
+std::optional<std::filesystem::path> matching_loaded_source(
+    const FrontEnd& front_end, const std::string& output) {
+  const std::string output_key = normalized_path_key(output);
+  for (const muc::UnitSource& unit : front_end.units) {
+    if (normalized_path_key(unit.path) == output_key) return unit.path;
+  }
+  return std::nullopt;
+}
+
 int build_file(const char* path, const std::string& output, const std::string& cc, bool run,
                const std::map<std::string, std::string>& defines) {
   FrontEnd front_end;
@@ -406,7 +434,63 @@ int build_file(const char* path, const std::string& output, const std::string& c
   }
   if (!front_end.run(path)) return kExitFailure;
 
-  const std::string object_path = output + ".o";
+  {
+    const muc::UnitSource& entry_unit = front_end.units[front_end.entry_index];
+    const bool has_main =
+        std::any_of(entry_unit.program.functions.begin(), entry_unit.program.functions.end(),
+                    [&](const muc::ast::FuncDecl* function) {
+                      return function != nullptr && !function->is_extern &&
+                             front_end.interner.view(function->name) == "main";
+                    });
+    if (!has_main) {
+      std::cerr << "muc: no entry point 'main' found in entry file '" << path << "'\n";
+      return kExitFailure;
+    }
+  }
+
+  if (const auto source = matching_loaded_source(front_end, output); source.has_value()) {
+    std::cerr << "muc: output file '" << output << "' is the same as source file '"
+              << source->string() << "'\n";
+    return kExitFailure;
+  }
+  {
+    std::error_code ec;
+    std::filesystem::path parent = std::filesystem::path(output).parent_path();
+    if (parent.empty()) parent = ".";
+    if (!std::filesystem::exists(parent, ec)) {
+      std::cerr << "muc: cannot write output file '" << output << "': directory '"
+                << parent.string() << "' does not exist\n";
+      return kExitFailure;
+    }
+    if (!std::filesystem::is_directory(parent, ec)) {
+      std::cerr << "muc: cannot write output file '" << output << "': '" << parent.string()
+                << "' is not a directory\n";
+      return kExitFailure;
+    }
+  }
+
+  // The intermediate object is private to this build; writing `<output>.o` would
+  // overwrite (and then delete) a user object file.
+  std::error_code temp_ec;
+  const std::filesystem::path temp_dir = std::filesystem::temp_directory_path(temp_ec);
+  if (temp_ec) {
+    std::cerr << "muc: cannot locate the temporary directory: " << temp_ec.message() << '\n';
+    return kExitFailure;
+  }
+  static std::atomic<unsigned long long> build_object_counter{0};
+  const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+  const std::filesystem::path object_path =
+      temp_dir / ("muc-build-" + std::to_string(stamp) + "-" +
+                  std::to_string(build_object_counter.fetch_add(1)) + ".o");
+  struct TempObjectFile {
+    std::filesystem::path path;
+    ~TempObjectFile() {
+      if (path.empty()) return;
+      std::error_code ec;
+      std::filesystem::remove(path, ec);
+    }
+  } temp_object{object_path};
+
   const bool mingw_windows =
       front_end.target.os == muc::Os::Windows && !uses_msvc_linker(cc);
   const muc::CodegenResult result = muc::codegen_llvm(
@@ -447,7 +531,7 @@ int build_file(const char* path, const std::string& output, const std::string& c
   }
 
   std::string link_command =
-      shell_quote(cc) + " " + shell_quote(object_path) + " -o " + shell_quote(output);
+      shell_quote(cc) + " " + shell_quote(object_path.string()) + " -o " + shell_quote(output);
   for (const std::filesystem::path& runtime_object : runtime_objects) {
     link_command += " " + shell_quote(runtime_object.string());
   }
@@ -456,6 +540,13 @@ int build_file(const char* path, const std::string& output, const std::string& c
   if (front_end.build.debug_info && !uses_msvc_linker(cc)) link_command += " -g";
   if (front_end.target.os == muc::Os::Linux) link_command += " -lm -pthread";
   if (run_command(link_command) != 0) {
+    // Preserve the long-standing debugging/object-inspection contract: a failed standalone
+    // link leaves the object at <output>.o, but never clobbers an existing user file.
+    const std::filesystem::path legacy_object = output + ".o";
+    std::error_code object_ec;
+    if (!std::filesystem::exists(legacy_object, object_ec)) {
+      std::filesystem::copy_file(object_path, legacy_object, object_ec);
+    }
     std::cerr << "muc: linking failed: " << link_command << '\n';
     return kExitFailure;
   }
@@ -473,6 +564,7 @@ int build_file(const char* path, const std::string& output, const std::string& c
   }
   std::error_code ignored;
   std::filesystem::remove(object_path, ignored);
+  temp_object.path.clear();
 
   std::cout << "ok: " << output << '\n';
   if (!run) return kExitOk;
@@ -548,8 +640,8 @@ bool valid_define_name(std::string_view name) {
   }
   for (char ch : name.substr(1)) {
     const auto byte = static_cast<unsigned char>(ch);
-    if (!(byte == '_' || byte == '.' || byte == '-' || (byte >= 'a' && byte <= 'z') ||
-          (byte >= 'A' && byte <= 'Z') || (byte >= '0' && byte <= '9'))) {
+    if (!(byte == '_' || (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') ||
+          (byte >= '0' && byte <= '9'))) {
       return false;
     }
   }

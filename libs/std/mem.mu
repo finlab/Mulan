@@ -233,6 +233,7 @@ public void delete_object_array<T: is_value(T)>(T* pointer, isize n) {
 // Element-wise fill: every element is assigned through the language, so a managed element
 // is retained/released exactly like a hand-written `dst[i] = value`.
 public void fill<T>(T[] dst, T value) {
+    if dst == null { return; }
     for i in 0..dst.length() {
         dst[i] = value;
     }
@@ -240,7 +241,8 @@ public void fill<T>(T[] dst, T value) {
 
 // Element-wise copy from `src` into `dst`. A destination shorter than the source raises
 // `IndexError` at the first out-of-range index (S02.2.R04.6).
-public void copy<T>(T[] dst, T[] src) {
+public void copy<T>(T[] dst, const T[] src) {
+    if src == null { return; }
     for i in 0..src.length() {
         dst[i] = src[i];
     }

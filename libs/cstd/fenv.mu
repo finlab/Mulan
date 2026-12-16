@@ -5,17 +5,17 @@ use std.comptime;
 use cstd.defs;
 
 public const int FE_TONEAREST = 0;
-extern int feclearexcept(int p0);
-extern int fegetenv(fenv_t* p0);
-extern int fegetexceptflag(fexcept_t* p0, int p1);
-extern int fegetround();
-extern int feholdexcept(fenv_t* p0);
-extern int feraiseexcept(int p0);
-extern int fesetenv(fenv_t* p0);
-extern int fesetexceptflag(fexcept_t* p0, int p1);
-extern int fesetround(int p0);
-extern int fetestexcept(int p0);
-extern int feupdateenv(fenv_t* p0);
+public extern int feclearexcept(int p0);
+public extern int fegetenv(fenv_t* p0);
+public extern int fegetexceptflag(fexcept_t* p0, int p1);
+public extern int fegetround();
+public extern int feholdexcept(fenv_t* p0);
+public extern int feraiseexcept(int p0);
+public extern int fesetenv(fenv_t* p0);
+public extern int fesetexceptflag(fexcept_t* p0, int p1);
+public extern int fesetround(int p0);
+public extern int fetestexcept(int p0);
+public extern int feupdateenv(fenv_t* p0);
 
 #if target_os == TargetOS.Windows and target_arch == TargetArch.X86_64 {
     // generated constants from <fenv.h>

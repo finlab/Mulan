@@ -1,5 +1,5 @@
 // Darwin exposes errno through __error(), not as a data symbol.
-    extern int* __error();
+    public extern int* __error();
 
     /// # Safety
     /// Returns the thread's errno slot for libSystem; assignment follows C rules.

@@ -433,6 +433,7 @@ void HirBuilder::declare_functions() {
       const ast::FuncDecl* method;
       std::uint32_t unit;
       bool is_extension;
+      ast::Visibility extension_visibility = ast::Visibility::None;
     };
     std::vector<MethodEntry> method_entries;
     for (const ast::StructDecl* declaration : programs_[unit]->structs) {
@@ -445,14 +446,15 @@ void HirBuilder::declare_functions() {
       }
       if (!owner.has_value()) continue;
       for (const ast::FuncDecl* method : declaration->methods) {
-        method_entries.push_back({*owner, method, current_unit_, false});
+        method_entries.push_back({*owner, method, current_unit_, false,
+                                  ast::Visibility::None});
       }
     }
     for (const auto& [owner_value, methods] : extension_methods_) {
       for (const ExtensionMethod& method : methods) {
         if (method.unit != static_cast<std::uint32_t>(unit)) continue;
-        method_entries.push_back(
-            {TypeId{owner_value}, method.declaration, method.unit, true});
+        method_entries.push_back({TypeId{owner_value}, method.declaration, method.unit,
+                                  true, method.visibility});
       }
     }
 
@@ -951,6 +953,7 @@ void HirBuilder::declare_functions() {
       const bool defaults_ok = validate_default_arguments(
           method->params, defaults_allowed, method->span);
       const FuncId id = unit_.add_function(std::move(apply_returns_ref(lowered)));
+      if (entry.is_extension) record_extension_function(id, method);
       if (defaults_ok && defaults_allowed) {
         store_default_arguments(id, method->params, is_static ? 0 : 1);
       }

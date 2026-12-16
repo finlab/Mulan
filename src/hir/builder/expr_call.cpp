@@ -136,7 +136,10 @@ HirExprId HirBuilder::build_call_expression(const ast::CallExpr& call, const ast
           const TypeId expected = i < signature.fields.size()
                                       ? signature.fields[i].type
                                       : types_.error_type();
-          args.push_back(build_expr(*call.args[i], expected));
+          const hir::HirLocal parameter{InternedString{}, expected, true, false,
+                                        expr.span, false, hir::ParamMode::Value};
+          args.push_back(materialize_copy(
+              build_argument(*call.args[i], parameter, expr.span), expr.span));
         }
         note_unknown_call_arguments(args, expr.span);
         return finish(add(signature.element,
@@ -335,8 +338,16 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
                   i < param_modes.size() ? param_modes[i] : hir::ParamMode::Value;
               const hir::HirLocal parameter{InternedString{}, expected_arg, true, false,
                                             expr.span, false, mode};
-              args.push_back(materialize_copy(
-                  build_argument(*call.args[i], parameter, expr.span), expr.span));
+              const HirExprId arg = materialize_copy(
+                  build_argument(*call.args[i], parameter, expr.span), expr.span);
+              if (function.is_variadic && i >= param_types.size()) {
+                const TypeId arg_type = unit_.expr(arg).type;
+                if (!types_.is_error(arg_type) && !c_abi_compatible(arg_type)) {
+                  error(call.args[i]->span, DiagId::SemaTypeMismatch,
+                        "variadic argument type is not C-compatible");
+                }
+              }
+              args.push_back(arg);
             }
             const TypeId call_result = function.return_type;
             const bool call_returns_ref = function.returns_ref;
@@ -851,7 +862,10 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
               const TypeId expected_arg =
                   a < signature.fields.size() ? signature.fields[a].type
                                               : types_.error_type();
-              args.push_back(build_expr(*call.args[a], expected_arg));
+              const hir::HirLocal parameter{InternedString{}, expected_arg, true, false,
+                                            expr.span, false, hir::ParamMode::Value};
+              args.push_back(materialize_copy(
+                  build_argument(*call.args[a], parameter, expr.span), expr.span));
             }
             check_union_field_read(callee_place, expr.span);
             const HirExprId callee_value = unit_.add_expr(
@@ -980,7 +994,7 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
               error(expr.span, DiagId::SemaUnsafeRequired,
                     "dynamic ref-returning calls require an 'unsafe' block");
             }
-            call = read_ref_result(call, expr.span);
+            if (!want_ref_pointer) call = read_ref_result(call, expr.span);
           }
           return finish(call);
         }
@@ -1162,6 +1176,10 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
           error(expr.span, DiagId::SemaConstMethod,
                 "cannot call a non-const method on a const receiver");
         }
+        const bool const_receiver_move =
+            function.is_move_method &&
+            (types_.is_const(receiver_type) ||
+             (receiver.has_value() && place_is_const(*receiver)));
         if (function.is_move_method) {
           const auto prepared = prepare_move_receiver(
               *member.base, receiver_type, expr.span, via_pointer, receiver);
@@ -1235,6 +1253,15 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
         fill_default_arguments(callee, args, expr.span);
         note_call_arguments(callee, 0, args, expr.span);
         HirExprId call_expr = add(function.return_type, hir::HirCall{callee, std::move(args)});
+        if (const_receiver_move && types_.valid(function.return_type) &&
+            !types_.is_void(function.return_type) &&
+            !types_.is_error(function.return_type) &&
+            !types_.is_const(function.return_type)) {
+          // A copy of a const receiver keeps the const view: consuming methods such as
+          // Option<C>.unwrap() yield a const result instead of a mutable alias.
+          const TypeId view = types_.const_type(function.return_type);
+          call_expr = add(view, hir::HirConvert{call_expr});
+        }
         if (unit_.function(callee).returns_ref && !want_ref_pointer) {
           call_expr = read_ref_result(call_expr, expr.span);
         }

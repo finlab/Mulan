@@ -242,7 +242,16 @@ mir::Operand MirLowering::lower_expr_new_array(const hir::HirExpr& expr,
   // declaration that transfers it clears the slot first.
   function_->locals[destination.value()].block_scoped = true;
   statement_temps_.push_back(destination);
+  const auto emit_set_length = [&](mir::Operand length_operand) {
+    mir::SetArrayLengthStmt set;
+    set.array = mir::Operand{expr.type, mir::Place{destination, {}}};
+    set.length = std::move(length_operand);
+    emit(mir::Stmt{expr.span, std::move(set)});
+  };
   if (data.leaf_ctor.valid() && element_count.type.valid()) {
+    // While leaf constructors run, expose only the constructed prefix: an unwinding array
+    // temporary then drops exactly the elements that completed.
+    emit_set_length(mir::Operand{types_.isize_type(), mir::IntConstant{0}});
     // Construct every leaf (`outer length × static element count`) in place.
     const MirLocalId total = new_temp(types_.isize_type());
     mir::AssignStmt total_init;
@@ -309,8 +318,12 @@ mir::Operand MirLowering::lower_expr_new_array(const hir::HirExpr& expr,
     store_index.rvalue =
         mir::Operand{types_.isize_type(), mir::Place{next, {}}};
     emit(mir::Stmt{expr.span, std::move(store_index)});
+    if (data.static_count == 1) {
+      emit_set_length(mir::Operand{types_.isize_type(), mir::Place{next, {}}});
+    }
     set_terminator(mir::GotoTerminator{header});
     current_block_ = done;
+    emit_set_length(element_count);
   }
   return copy_of(destination, expr.type);
 }

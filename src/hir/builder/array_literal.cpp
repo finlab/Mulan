@@ -229,10 +229,7 @@ HirExprId HirBuilder::build_bracketed_array_literal(const ast::ArrayLiteralExpr&
               "range fill value does not fit in unsigned element type");
         return make_error(where);
       }
-      const std::uint64_t magnitude =
-          negative ? static_cast<std::uint64_t>(-(value + 1)) + 1
-                   : static_cast<std::uint64_t>(value);
-      if (!types_.integer_fits(element_type, magnitude)) {
+      if (!types_.integer_value_fits(element_type, value)) {
         error(where, DiagId::SemaTypeMismatch,
               "range fill value does not fit in element type");
         return make_error(where);
@@ -248,6 +245,18 @@ HirExprId HirBuilder::build_bracketed_array_literal(const ast::ArrayLiteralExpr&
       if (!types_.integer_value_fits(types_.enum_underlying(element_type), value)) {
         error(where, DiagId::SemaTypeMismatch,
               "range fill value does not fit in element type");
+        return make_error(where);
+      }
+      bool declared = false;
+      for (const EnumVariant& variant : types_.info(element_type).variants) {
+        if (variant.value == value) {
+          declared = true;
+          break;
+        }
+      }
+      if (!declared) {
+        error(where, DiagId::SemaTypeMismatch,
+              "range fill value is not a declared enum member");
         return make_error(where);
       }
       return unit_.add_expr(element_type, where,
@@ -273,6 +282,10 @@ HirExprId HirBuilder::build_bracketed_array_literal(const ast::ArrayLiteralExpr&
     if (has_limit && out.size() + count > limit) {
       error(range.span, DiagId::SemaTypeMismatch,
             "range fill exceeds the array literal length");
+      return false;
+    }
+    if (out.size() + count > kMaxExpandedArrayElements) {
+      error(range.span, DiagId::SemaTypeMismatch, "array literal is too large");
       return false;
     }
     std::int64_t value = begin;
@@ -307,6 +320,11 @@ HirExprId HirBuilder::build_bracketed_array_literal(const ast::ArrayLiteralExpr&
       if (has_limit && out.size() >= target_length) {
         error(element->span, DiagId::SemaTypeMismatch,
               "array literal has too many elements for '" + type_name(expected) + "'");
+        ok = false;
+        continue;
+      }
+      if (out.size() >= kMaxExpandedArrayElements) {
+        error(element->span, DiagId::SemaTypeMismatch, "array literal is too large");
         ok = false;
         continue;
       }
@@ -357,7 +375,9 @@ HirExprId HirBuilder::build_bracketed_array_literal(const ast::ArrayLiteralExpr&
 
   if (expect_static) {
     const TypeInfo& array = types_.info(expected_base);
-    if (array.length > kMaxExpandedArrayElements) {
+    std::uint64_t total_elements = 0;
+    if (!static_array_element_count(expected_base, kMaxExpandedArrayElements,
+                                    total_elements)) {
       error(span, DiagId::SemaTypeMismatch,
             "array initializer exceeds the element expansion limit");
       return make_error(span);
@@ -422,8 +442,13 @@ HirExprId HirBuilder::build_bracketed_array_literal(const ast::ArrayLiteralExpr&
         const hir::HirFunction& function = unit_.function(id);
         if (!function.is_implicit || function.params.size() != 2) continue;
         const hir::HirLocal& param = function.locals[function.params[1].value()];
-        if (param.mode != hir::ParamMode::Value) continue;
-        const TypeId param_base = types_.unqualified(param.type);
+        if (param.mode != hir::ParamMode::Value && param.mode != hir::ParamMode::ConstRef) {
+          continue;
+        }
+        TypeId param_base = types_.unqualified(param.type);
+        if (param.mode == hir::ParamMode::ConstRef && types_.is_pointer(param_base)) {
+          param_base = types_.unqualified(types_.info(param_base).element);
+        }
         if (!types_.is_elements(param_base)) continue;
         const TypeId candidate = types_.info(param_base).element;
         if (!element_type.valid()) {

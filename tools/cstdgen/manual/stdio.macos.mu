@@ -1,9 +1,9 @@
 // Darwin exposes stdin/stdout/stderr as __stdinp/__stdoutp/__stderrp data
     // symbols; the C headers wrap them in macros.  Keep a function spelling so the
     // API matches the Windows arm.
-    extern FILE* __stdinp;
-    extern FILE* __stdoutp;
-    extern FILE* __stderrp;
+    public extern FILE* __stdinp;
+    public extern FILE* __stdoutp;
+    public extern FILE* __stderrp;
 
     /// # Safety
     /// Returns the process-wide C stream handle; the caller follows C stdio rules.
