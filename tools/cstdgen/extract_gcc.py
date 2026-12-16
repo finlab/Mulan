@@ -78,7 +78,9 @@ def strip_qualifiers(text: str) -> str:
     # Apple nullability qualifiers appear in clang qualType spellings.
     for qualifier in ("_Nonnull", "_Nullable", "_Null_unspecified", "__nonnull", "__nullable"):
         text = text.replace(qualifier, " ")
-    text = re.sub(r"\b(const|volatile)\b", " ", text)
+    # Keep const in the C signature: cstd bindings expose read-only inputs so
+    # const-correct callers can pass `const T*` values (C ABI ignores qualifiers).
+    text = re.sub(r"\bvolatile\b", " ", text)
     text = re.sub(r"\b(struct|union|enum)\s+", "", text)
     text = re.sub(r"\s+", " ", text)
     return text.strip()
@@ -131,7 +133,7 @@ PRIMITIVES = {
     "__darwin_wctrans_t": "wctrans_t",
     "__p_sig_fn_t": "signal_handler",
     "__sighandler_t": "signal_handler",
-    "__compar_fn_t": "(void*, void*) => int",
+    "__compar_fn_t": "(const void*, const void*) => int",
     "float": "float",
     "double": "double",
     "_Bool": "bool",
@@ -183,10 +185,18 @@ def map_type(text: str, os_name: str) -> str:
         params = map_type_list(fn.group(2), os_name)
         return "(" + ", ".join(params) + ") => " + return_type
 
-    if text.endswith("*"):
-        return map_type(text[:-1].rstrip(), os_name) + "*"
+    pointer = re.match(r"^(.*?)\*\s*(?:const\s*)*$", text)
+    if pointer and pointer.group(1).strip():
+        return map_type(pointer.group(1), os_name) + "*"
 
     lowered = text.strip()
+    leading_const = False
+    while lowered.startswith("const "):
+        leading_const = True
+        lowered = lowered[len("const ") :].strip()
+    while lowered.endswith(" const"):
+        leading_const = True
+        lowered = lowered[: -len(" const")].strip()
     if lowered in UNSUPPORTED or "long double" in lowered or "_Complex" in lowered:
         raise UnsupportedType(lowered)
     # macOS clang canonicalizes size_t to unsigned long in qualType; keep the
@@ -198,19 +208,24 @@ def map_type(text: str, os_name: str) -> str:
     ):
         return "size_t"
     if lowered in PRIMITIVES:
-        return PRIMITIVES[lowered]
-    if lowered in LONG_TYPES:
+        result = PRIMITIVES[lowered]
+    elif lowered in LONG_TYPES:
         # C long is 32-bit on Windows and 64-bit on the POSIX targets.  Mulan's
         # `long` is always 64-bit, so spell the Windows variant as `int`/`uint`
         # rather than inventing a parallel `c_long` vocabulary.
         if os_name == "windows":
-            return "int" if LONG_TYPES[lowered] == "long" else "uint"
-        return LONG_TYPES[lowered]
+            result = "int" if LONG_TYPES[lowered] == "long" else "uint"
+        else:
+            result = LONG_TYPES[lowered]
     # Unknown typedef: keep the name so the generated unit fails loudly at
     # compile time instead of silently using a wrong width.
-    if re.fullmatch(r"[A-Za-z_]\w*", lowered):
-        return lowered
-    raise UnsupportedType(lowered)
+    elif re.fullmatch(r"[A-Za-z_]\w*", lowered):
+        result = lowered
+    else:
+        raise UnsupportedType(lowered)
+    if leading_const:
+        return "const " + result
+    return result
 
 
 def map_parameters(text: str, os_name: str) -> list[str]:

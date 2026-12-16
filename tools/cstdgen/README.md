@@ -56,6 +56,13 @@ extensions belong in `cstd.win32` / `cstd.posix` later, not in `cstd.*`.
 - C `long` is 32-bit on Windows and 64-bit on the POSIX targets. Mulan's
   `long` is always 64-bit, so the extractor spells Windows `long` as
   `int`/`uint`. No parallel `c_long` vocabulary is introduced.
+- `const` is preserved on pointee/base types: C `const char *` / `const wchar_t *`
+  become `const char*` / `const wchar_t*` in both parameters and return types, so
+  const-correct callers can pass read-only pointers under the language's
+  add-const-only pointer conversion rule. `volatile`, `restrict` and clang
+  nullability qualifiers are still stripped; pointer-level `const` (for example
+  `char * const`) is not expressible as a separate Mulan pointer qualifier and is
+  dropped. Both the gcc and clang extractors implement this rule.
 - `wchar_t`, `wint_t`, `time_t`, `clock_t`, `fpos_t`, `FILE`, `tm`, `lconv`,
   `div_t`/`ldiv_t`/`lldiv_t`, `mbstate_t`, `wctype_t`, `wctrans_t`, `fenv_t`,
   `fexcept_t`, `sig_atomic_t`, `imaxdiv_t` live in the generated `cstd.defs`;

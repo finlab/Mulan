@@ -5,7 +5,7 @@ use std.comptime;
 use cstd.defs;
 
 public extern lconv* localeconv();
-public extern char* setlocale(int p0, char* p1);
+public extern char* setlocale(int p0, const char* p1);
 
 #if target_os == TargetOS.Windows and target_arch == TargetArch.X86_64 {
     // generated constants from <locale.h>

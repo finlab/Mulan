@@ -92,7 +92,7 @@ def extract(unit_name: str, unit: dict, os_name: str, clang: str, extra: list[st
                     # clang canonicalizes the C `unsigned long` return to
                     # `unsigned long`, which the macOS mapping turns into size_t;
                     # these two return C unsigned long, not size_t.
-                    param0 = "char* p0" if name == "strtoul" else "wchar_t* p0"
+                    param0 = "const char* p0" if name == "strtoul" else "const wchar_t* p0"
                     param1 = "char** p1" if name == "strtoul" else "wchar_t** p1"
                     functions[name] = {
                         "name": name,
