@@ -179,8 +179,13 @@ MU_TEST(parser, accepts_function_declarations_without_a_body) {
 }
 
 MU_TEST(parser, reports_missing_semicolon) {
-  Parsed parsed("int main() { return 1 }\n");
+  Parsed parsed("int main() { int a = 1 return a; }\n");
   CHECK(parsed.reports(muc::DiagId::ParseExpectedToken));
+}
+
+MU_TEST(parser, allows_missing_final_semicolon_before_brace) {
+  Parsed parsed("int main() { int a = 1; { a = 2 } return a - 2 }\n");
+  CHECK(!parsed.diag.has_errors());
 }
 
 MU_TEST(parser, parses_extend_declarations) {

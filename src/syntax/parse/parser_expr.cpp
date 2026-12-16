@@ -336,6 +336,14 @@ ast::Expr* Parser::parse_primary() {
                                                token.block_string);
     case TokenKind::KwPara:
       return parse_para_expression();
+    case TokenKind::KwUnsafe: {
+      error(token, DiagId::UnsafeValueContext,
+            "an unsafe value block is only allowed as a local declaration initializer, "
+            "a simple '=' assignment RHS, or a return operand");
+      advance();
+      if (at(TokenKind::LBrace)) (void)parse_block();
+      return nullptr;
+    }
     case TokenKind::KwLambda:
       return parse_lambda_expression();
     case TokenKind::KwBool:

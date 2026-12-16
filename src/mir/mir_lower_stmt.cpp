@@ -75,45 +75,45 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
         using T = std::decay_t<decltype(data)>;
         if constexpr (std::is_same_v<T, hir::HirBlock>) {
           std::vector<LocalId> declared;
-          for (HirStmtId child : data.stmts) {
-            if (const auto* decl =
-                    std::get_if<hir::HirLocalDecl>(&hir_.stmt(child).data)) {
-              if (decl->local.valid()) declared.push_back(decl->local);
+          std::unordered_set<std::uint32_t> declared_seen;
+          const auto declare_local = [&](LocalId local) {
+            if (!local.valid() || local.value() >= function_->locals.size()) return;
+            if (declared_seen.insert(local.value()).second) declared.push_back(local);
+          };
+          std::function<void(HirStmtId, bool)> collect_declared = [&](HirStmtId child,
+                                                                      bool inside_group) {
+            const auto& child_data = hir_.stmt(child).data;
+            if (const auto* decl = std::get_if<hir::HirLocalDecl>(&child_data)) {
+              if (inside_group && decl->local.valid() &&
+                  decl->local.value() < function_->locals.size()) {
+                // `$tmp*` locals are scoped and dropped by the group itself.
+                const InternedString name = function_->locals[decl->local.value()].name;
+                if (name.valid() && interner_.view(name).rfind("$tmp", 0) == 0) return;
+              }
+              declare_local(decl->local);
+              return;
             }
-            if (const auto* group =
-                    std::get_if<hir::HirStmtGroup>(&hir_.stmt(child).data)) {
-              for (HirStmtId member : group->stmts) {
-                if (const auto* decl =
-                        std::get_if<hir::HirLocalDecl>(&hir_.stmt(member).data)) {
-                  if (!decl->local.valid() ||
-                      decl->local.value() >= function_->locals.size()) {
-                    continue;
-                  }
-                  // `$tmp*` locals are scoped and dropped by the group itself.
+            if (const auto* group = std::get_if<hir::HirStmtGroup>(&child_data)) {
+              for (HirStmtId member : group->stmts) collect_declared(member, true);
+              return;
+            }
+            if (!inside_group) {
+              if (const auto* assign = std::get_if<hir::HirAssign>(&child_data)) {
+                // A whole-local assignment to a `$tmp*` materialization local (a method
+                // receiver, for example) scopes that local to this block so its drop
+                // runs at block exit.
+                if (assign->place.projections.empty() && assign->place.local.valid() &&
+                    assign->place.local.value() < function_->locals.size()) {
                   const InternedString name =
-                      function_->locals[decl->local.value()].name;
+                      function_->locals[assign->place.local.value()].name;
                   if (name.valid() && interner_.view(name).rfind("$tmp", 0) == 0) {
-                    continue;
+                    declare_local(assign->place.local);
                   }
-                  declared.push_back(decl->local);
                 }
               }
             }
-            if (const auto* assign =
-                    std::get_if<hir::HirAssign>(&hir_.stmt(child).data)) {
-              // A whole-local assignment to a `$tmp*` materialization local (a method
-              // receiver, for example) scopes that local to this block so its drop
-              // runs at block exit.
-              if (assign->place.projections.empty() && assign->place.local.valid() &&
-                  assign->place.local.value() < function_->locals.size()) {
-                const InternedString name =
-                    function_->locals[assign->place.local.value()].name;
-                if (name.valid() && interner_.view(name).rfind("$tmp", 0) == 0) {
-                  declared.push_back(assign->place.local);
-                }
-              }
-            }
-          }
+          };
+          for (HirStmtId child : data.stmts) collect_declared(child, false);
           for (LocalId scoped : declared) {
             if (!scoped.valid() || scoped.value() >= function_->locals.size()) continue;
             const bool top = scoped.value() < top_level_locals_.size() &&

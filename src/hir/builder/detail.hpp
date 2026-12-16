@@ -30,6 +30,21 @@ bool param_is_const(ast::ParamMode mode);
 // Returns the `move` expression at the root of `expr` (through parentheses), or null.
 const ast::Expr* unwrap_move_expr(const ast::Expr* expr);
 
+// Returns the value expression of a match arm (single ExprStmt arm or the final ExprStmt
+// of a block arm), or null when the arm does not end in an expression statement.
+inline const ast::Expr* match_arm_value_expr(const ast::MatchArmAst& arm) {
+  if (arm.single != nullptr) {
+    if (arm.single->kind != ast::NodeKind::ExprStmt) return nullptr;
+    return static_cast<const ast::ExprStmt*>(arm.single)->expr;
+  }
+  if (arm.body != nullptr && !arm.body->stmts.empty()) {
+    const ast::Stmt* last = arm.body->stmts.back();
+    if (last->kind != ast::NodeKind::ExprStmt) return nullptr;
+    return static_cast<const ast::ExprStmt*>(last)->expr;
+  }
+  return nullptr;
+}
+
 // Counts nested generic type expansions so a non-terminating expansion (`Deep<Box<T>>`)
 // reports a diagnostic instead of overflowing the C++ stack (S10.5.R03.4).
 class InstantiationDepthGuard {

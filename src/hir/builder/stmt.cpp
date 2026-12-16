@@ -817,7 +817,9 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
       bool all_arms_terminate = !match_statement.arms.empty();
       for (const ast::MatchArmAst& arm : match_statement.arms) {
         if (arm.pattern == nullptr) has_else = true;
-        if (!branch_returns(arm.body, branch_returns)) all_arms_terminate = false;
+        const ast::Stmt* arm_body =
+            arm.body != nullptr ? static_cast<const ast::Stmt*>(arm.body) : arm.single;
+        if (!branch_returns(arm_body, branch_returns)) all_arms_terminate = false;
       }
       flow_terminated_ = saved_term || (has_else && all_arms_terminate);
       return result;

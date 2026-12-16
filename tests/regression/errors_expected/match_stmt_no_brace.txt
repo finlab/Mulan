@@ -1,1 +1,0 @@
-@error E_PARSE_EXPECTED_TOKEN
