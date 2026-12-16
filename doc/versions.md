@@ -5850,6 +5850,32 @@ Support generic `shared class` declarations and deferred shared-capability const
   code. No L1 benchmark or linked-size comparison was run, so no "faster/smaller" claim is
   made.
 
+#### build 829 — 2026-12-16
+
+Support the value form of `para for` over custom `next()/current()` cursors.
+
+- HIR (`src/hir/builder/para.cpp`, `for.cpp`): cursor value form lowers sequentially
+  (the cursor has no precomputable length), runs the lifted body through the delegate
+  synchronously, and maintains a growing `T[]` result: each iteration allocates
+  `T[position + 1]`, moves existing elements, appends the current item, releases the old
+  array, and stores the new handle. Empty cursors return an empty dynamic array; cursor
+  exceptions propagate to the enclosing try/catch without task-boundary capture.
+- Task-boundary capture is now omitted for sequential (non-parallel) `para` lowering so
+  synchronous delegate calls propagate exceptions normally; task spawns still capture
+  boundary exceptions.
+- MIR (`src/mir/mir_lower_expr.cpp`): register the indirect-call callee temp in
+  `statement_temps_` so an unwind edge from a throwing delegate call releases the
+  call-only environment reference (fixes a leaked delegate env on unwinding calls).
+- Tests: new runtime `para_for_cursor_expr` (iterator cursor, empty cursor, class-handle
+  results, exception cleanup) passes in default/pending EH and verifies MIR for
+  aarch64; CTest 335/335; unit 630/630; default regression 1107/1107; pending regression
+  1107/1107.
+- Performance / size evidence: only cursor value-form lowering changes at compile time;
+  existing array/range/container value forms and statement forms are unchanged. Cursor
+  append moves the previous elements each iteration (O(n²) copies) and runs sequentially;
+  a result-collector ABI for parallel cursor value form is a later optimization. No L1
+  benchmark or linked-size comparison was run.
+
 ## Performance / size evidence
 
 - build 820: Only compile-time layout checks change; runtime codegen is unaffected (ZST

@@ -927,6 +927,7 @@ class HirBuilder {
     std::optional<ParaLiftedSection> lifted;
     bool value_form = false;
     bool parallel = true;
+    bool append_result = false;
     LocalId result_local;
     LocalId position_local;
     TypeId element_type;
@@ -937,7 +938,8 @@ class HirBuilder {
   [[nodiscard]] bool parallel_para_enabled() const;
   [[nodiscard]] std::optional<ParaLiftedSection> lift_para_section(
       const ast::BlockStmt* block, const ast::Expr* value, TypeId expected, Span span,
-      const std::vector<ParaExtraCapture>& extras = {}, bool para_for_result = false);
+      const std::vector<ParaExtraCapture>& extras = {}, bool para_for_result = false,
+      bool task_boundary = true);
   void build_para_for_body(const ast::ForInStmt& for_in, LocalId value_local,
                            LocalId index_local, Span span, hir::HirBlock& body_block);
   [[nodiscard]] HirStmtId build_parallel_para_statement(const ast::ParaStmt& para, Span span);

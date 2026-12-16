@@ -32,7 +32,8 @@ bool HirBuilder::parallel_para_enabled() const {
 
 std::optional<HirBuilder::ParaLiftedSection> HirBuilder::lift_para_section(
     const ast::BlockStmt* block, const ast::Expr* value, TypeId expected, Span span,
-    const std::vector<ParaExtraCapture>& extras, bool para_for_result) {
+    const std::vector<ParaExtraCapture>& extras, bool para_for_result,
+    bool task_boundary) {
   // Snapshot the outer function context before creating the lifted function (adding a
   // function may reallocate the function table).
   const FuncId saved_func = current_func_id_;
@@ -313,7 +314,7 @@ std::optional<HirBuilder::ParaLiftedSection> HirBuilder::lift_para_section(
       unit_.add_stmt(span, std::move(section_body));
 
   HirStmtId wrapped = section_block;
-  if (comptime_build_ != nullptr &&
+  if (task_boundary && comptime_build_ != nullptr &&
       comptime_build_->exception_mode != ExceptionMode::None) {
     std::vector<hir::HirCatch> catches;
     const auto make_catch = [&](TypeId interface_type) {
@@ -635,12 +636,13 @@ HirExprId HirBuilder::build_parallel_para_for_expression(const ast::ForInStmt& l
   if (para_for_ctx_.has_value()) finished = std::move(*para_for_ctx_);
   para_for_ctx_ = std::move(saved_context);
   if (!loop_stmt.valid() || !finished.result_local.valid()) return make_error(span);
+  const bool uses_task_list = finished.parallel;
   hir::HirBlock wrapper;
-  if (parallel) {
+  if (uses_task_list) {
     wrapper.stmts.push_back(unit_.add_stmt(span, hir::HirTaskListCreate{list}));
   }
   wrapper.stmts.push_back(loop_stmt);
-  if (parallel) {
+  if (uses_task_list) {
     wrapper.stmts.push_back(unit_.add_stmt(span, hir::HirTaskListJoin{list}));
   }
   pending_stmts_.push_back(unit_.add_stmt(span, std::move(wrapper)));
@@ -673,7 +675,8 @@ void HirBuilder::build_para_for_body(const ast::ForInStmt& for_in, LocalId value
         return;
       }
       context.lifted = lift_para_section(for_in.body, for_in.para_value,
-                                         context.expected_element, span, extras, true);
+                                         context.expected_element, span, extras, true,
+                                         context.parallel);
       if (!context.lifted.has_value()) return;
       const TypeId element = context.lifted->result_type;
       if (types_.is_void(element) || types_.is_error(element)) {
@@ -697,8 +700,17 @@ void HirBuilder::build_para_for_body(const ast::ForInStmt& for_in, LocalId value
       pending_stmts_.push_back(unit_.add_stmt(
           span, hir::HirLocalDecl{context.position_local,
                                   zero_expr(types_.isize_type(), span)}));
+      if (context.append_result) {
+        const TypeId isize = types_.isize_type();
+        const HirExprId empty_length = unit_.add_expr(
+            isize, span, hir::HirIntLiteral{0});
+        const HirExprId empty_array = make_para_for_new_array(empty_length, span);
+        pending_stmts_.push_back(unit_.add_stmt(
+            span, hir::HirAssign{hir::HirPlace{context.result_local, {}}, empty_array}));
+      }
     } else {
-      context.lifted = lift_para_section(for_in.body, nullptr, TypeId{}, span, extras);
+      context.lifted = lift_para_section(for_in.body, nullptr, TypeId{}, span, extras,
+                                         false, context.parallel);
       if (!context.lifted.has_value()) return;
     }
   }
@@ -724,16 +736,28 @@ void HirBuilder::build_para_for_body(const ast::ForInStmt& for_in, LocalId value
     captures.push_back(unit_.add_expr(
         type, span, hir::HirPlaceRead{hir::HirPlace{local, {}}}));
   }
+  LocalId item_local;
   if (context.value_form) {
     if (!context.result_local.valid()) return;
-    const TypeId isize = types_.isize_type();
-    const HirExprId position = unit_.add_expr(
-        isize, span, hir::HirPlaceRead{hir::HirPlace{context.position_local, {}}});
-    const hir::HirPlace element_place{
-        context.result_local,
-        {hir::HirProjection{hir::HirProjection::Kind::Index, position, 0}}};
-    captures.push_back(unit_.add_expr(
-        types_.pointer_to(context.element_type), span, hir::HirAddressOf{element_place}));
+    if (context.append_result) {
+      item_local = add_local(
+          interner_.intern("$para_for_item" + std::to_string(match_counter_++)),
+          context.element_type, false, false, span, false);
+      body_block.stmts.push_back(unit_.add_stmt(
+          span, hir::HirLocalDecl{item_local, zero_expr(context.element_type, span)}));
+      captures.push_back(unit_.add_expr(
+          types_.pointer_to(context.element_type), span,
+          hir::HirAddressOf{hir::HirPlace{item_local, {}}}));
+    } else {
+      const TypeId isize = types_.isize_type();
+      const HirExprId position = unit_.add_expr(
+          isize, span, hir::HirPlaceRead{hir::HirPlace{context.position_local, {}}});
+      const hir::HirPlace element_place{
+          context.result_local,
+          {hir::HirProjection{hir::HirProjection::Kind::Index, position, 0}}};
+      captures.push_back(unit_.add_expr(
+          types_.pointer_to(context.element_type), span, hir::HirAddressOf{element_place}));
+    }
   }
   const TypeId delegate_type =
       types_.delegate_type({}, types_.void_type(), false, false);
@@ -754,6 +778,76 @@ void HirBuilder::build_para_for_body(const ast::ForInStmt& for_in, LocalId value
     const HirExprId call = unit_.add_expr(
         types_.void_type(), span, hir::HirIndirectCall{callee, {}});
     body_block.stmts.push_back(unit_.add_stmt(span, hir::HirExprStmt{call}));
+    if (context.append_result) {
+      const TypeId isize = types_.isize_type();
+      const TypeId element = context.element_type;
+      const TypeId array_type = context.result_type;
+      const auto read_position = [&]() {
+        return unit_.add_expr(
+            isize, span, hir::HirPlaceRead{hir::HirPlace{context.position_local, {}}});
+      };
+      const auto read_isize = [&](LocalId local) {
+        return unit_.add_expr(
+            isize, span, hir::HirPlaceRead{hir::HirPlace{local, {}}});
+      };
+      const auto isize_literal = [&](std::uint64_t value) {
+        return unit_.add_expr(isize, span, hir::HirIntLiteral{value});
+      };
+      const LocalId grown = add_local(
+          interner_.intern("$para_for_grown" + std::to_string(match_counter_++)),
+          array_type, false, false, span, false);
+      body_block.stmts.push_back(unit_.add_stmt(
+          span, hir::HirLocalDecl{grown, zero_expr(array_type, span)}));
+      const HirExprId new_length = unit_.add_expr(
+          isize, span,
+          hir::HirBinary{BinaryOp::Add, read_position(), isize_literal(1)});
+      const HirExprId grown_value = make_para_for_new_array(new_length, span);
+      body_block.stmts.push_back(unit_.add_stmt(
+          span, hir::HirAssign{hir::HirPlace{grown, {}}, grown_value}));
+      // Move existing elements into the new array, then append this iteration's value.
+      const LocalId copy_index = add_local(
+          interner_.intern("$para_for_copy" + std::to_string(match_counter_++)),
+          isize, false, false, span, false);
+      const HirStmtId copy_init = unit_.add_stmt(
+          span, hir::HirAssign{hir::HirPlace{copy_index, {}}, isize_literal(0)});
+      const HirExprId copy_condition = unit_.add_expr(
+          types_.bool_type(), span,
+          hir::HirBinary{BinaryOp::Less, read_isize(copy_index), read_position()});
+      const HirExprId copy_next = unit_.add_expr(
+          isize, span,
+          hir::HirBinary{BinaryOp::Add, read_isize(copy_index), isize_literal(1)});
+      const HirStmtId copy_step = unit_.add_stmt(
+          span, hir::HirAssign{hir::HirPlace{copy_index, {}}, copy_next});
+      const HirExprId destination_index = read_isize(copy_index);
+      const HirExprId source_index = read_isize(copy_index);
+      const hir::HirPlace copy_destination{
+          grown, {hir::HirProjection{hir::HirProjection::Kind::Index,
+                                     destination_index, 0}}};
+      const hir::HirPlace copy_source{
+          context.result_local, {hir::HirProjection{hir::HirProjection::Kind::Index,
+                                                    source_index, 0}}};
+      const HirExprId moved_element =
+          unit_.add_expr(element, span, hir::HirMove{copy_source});
+      hir::HirBlock copy_body;
+      copy_body.stmts.push_back(unit_.add_stmt(
+          span, hir::HirAssign{copy_destination, moved_element}));
+      const HirStmtId copy_body_stmt = unit_.add_stmt(span, std::move(copy_body));
+      body_block.stmts.push_back(unit_.add_stmt(
+          span, hir::HirFor{copy_init, copy_condition, copy_step, copy_body_stmt}));
+      const HirExprId append_index = read_position();
+      const hir::HirPlace append_place{
+          grown, {hir::HirProjection{hir::HirProjection::Kind::Index, append_index, 0}}};
+      const HirExprId appended =
+          unit_.add_expr(element, span, hir::HirMove{hir::HirPlace{item_local, {}}});
+      body_block.stmts.push_back(unit_.add_stmt(
+          span, hir::HirAssign{append_place, appended}));
+      body_block.stmts.push_back(unit_.add_stmt(
+          span, hir::HirRelease{hir::HirPlace{context.result_local, {}}}));
+      const HirExprId moved_array = unit_.add_expr(
+          array_type, span, hir::HirMove{hir::HirPlace{grown, {}}});
+      body_block.stmts.push_back(unit_.add_stmt(
+          span, hir::HirAssign{hir::HirPlace{context.result_local, {}}, moved_array}));
+    }
   }
   if (context.value_form) {
     const TypeId isize = types_.isize_type();
