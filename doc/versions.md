@@ -5893,6 +5893,29 @@ Reserve a per-execution-context task-local slot in the Phase 1 runtime.
   record and root context; get/set are single pointer accesses with no locking and are
   not called by existing programs. No L1 benchmark or linked-size comparison was run.
 
+#### build 837 — 2026-12-17
+
+Fix review-batch issues for const interface views, dual-view subscripts, class `is`/match
+bindings, generic array inference, interface hierarchy conflicts, and instance generic
+methods.
+
+- `const I` / `const dynamic I` interface calls now reject non-const methods with
+  `E_SEMA_CONST_METHOD`; const receivers indexing only a mutable `operator[]` report
+  `E_SEMA_CONST_METHOD` instead of a verifier ICE.
+- `operator[]` allows const/mutable dual views and selects the view by receiver constness;
+  other operators keep duplicate-signature rejection.
+- Class-target `is` bindings (`if c is C x`) are accepted with null/test semantics matching
+  plain `is`; class/interface match statements whose arms all return with an `else` are
+  recognized as returning on all paths.
+- Generic `T[]` inference rejects static-array arguments with a source
+  `E_SEMA_TYPE_MISMATCH` instead of producing a verifier ICE.
+- Multi-inheritance interfaces with conflicting inherited non-virtual or mixed
+  virtual/non-virtual methods report `E_IFACE_MULTI_UNRESOLVED` /
+  `E_IFACE_MIXED_REQUIRES_OVERRIDE` even without a child declaration.
+- Generic class instance methods may declare method-level type parameters (S10.3.R05),
+  registered like static generic methods with outer type bindings.
+- Tests: unit 632/632, regression 1158/1158, CTest 340/340.
+
 #### build 836 — 2026-12-16
 
 Fix reopened regression issues in uncaught diagnostics, directive constants, declaration-order

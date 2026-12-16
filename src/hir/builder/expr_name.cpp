@@ -374,23 +374,63 @@ HirExprId HirBuilder::build_index_expression(const ast::Expr& expr, TypeId expec
                                                 types_.isize_type());
           const std::vector<FuncId> found =
               matching_operators_multi(owner, interner_.intern("[]"), index_types);
+          const bool receiver_const =
+              types_.is_const(place.has_value() ? place_type(*place)
+                                                : unit_.expr(base_value).type) ||
+              (place.has_value() && place_is_const(*place));
+          FuncId selected{};
           if (found.size() == 1) {
-            HirExprId call = build_operator_call_multi(
-                found.front(), place, base_value, index_values, expr.span);
-            if (unit_.function(found.front()).returns_ref) {
-              call = read_ref_result(call, expr.span);
+            selected = found.front();
+            if (receiver_const && !unit_.function(selected).is_const_method) {
+              error(expr.span, DiagId::SemaConstMethod,
+                    "const view cannot call a non-const operator[]");
+              return make_error(expr.span);
             }
-            return finish(call);
-          }
-          if (found.size() > 1) {
-            error(expr.span, DiagId::SemaTypeMismatch,
-                  "call to operator '[]' is ambiguous");
+          } else if (found.size() > 1) {
+            for (FuncId candidate : found) {
+              if (!receiver_const && !unit_.function(candidate).is_const_method) {
+                if (selected.valid()) { selected = FuncId{}; break; }
+                selected = candidate;
+              }
+            }
+            if (receiver_const) {
+              for (FuncId candidate : found) {
+                if (unit_.function(candidate).is_const_method) {
+                  if (selected.valid()) { selected = FuncId{}; break; }
+                  selected = candidate;
+                }
+              }
+              if (!selected.valid()) {
+                error(expr.span, DiagId::SemaConstMethod,
+                      "const view cannot call a non-const operator[]");
+                return make_error(expr.span);
+              }
+            }
+            if (!selected.valid()) {
+              for (FuncId candidate : found) {
+                if (unit_.function(candidate).is_const_method) {
+                  if (selected.valid()) { selected = FuncId{}; break; }
+                  selected = candidate;
+                }
+              }
+            }
+            if (!selected.valid()) {
+              error(expr.span, DiagId::SemaTypeMismatch,
+                    "call to operator '[]' is ambiguous");
+              return make_error(expr.span);
+            }
           } else {
             error(expr.span, DiagId::SemaTypeMismatch,
                   "no matching operator '[]' for '" +
                       std::string(types_.name(owner)) + "'");
+            return make_error(expr.span);
           }
-          return make_error(expr.span);
+          HirExprId call = build_operator_call_multi(
+              selected, place, base_value, index_values, expr.span);
+          if (unit_.function(selected).returns_ref) {
+            call = read_ref_result(call, expr.span);
+          }
+          return finish(call);
         }
         std::optional<hir::HirPlace> place = resolve_place(expr);
         if (!place) return make_error(expr.span);

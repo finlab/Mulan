@@ -991,6 +991,14 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
             }
             return make_error(expr.span);
           }
+          if (!signature->is_const &&
+              (types_.is_const(receiver_type) ||
+               (receiver.has_value() && place_is_const(*receiver)))) {
+            error(expr.span, DiagId::SemaConstMethod,
+                  "const interface view cannot call non-const method '" +
+                      std::string(interner_.view(member.field)) + "'");
+            return make_error(expr.span);
+          }
           if (call.args.size() != signature->params.size()) {
             error(expr.span, DiagId::SemaArgumentCount,
                   "method '" + std::string(interner_.view(member.field)) + "' expects " +

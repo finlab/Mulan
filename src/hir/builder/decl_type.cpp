@@ -801,6 +801,49 @@ void HirBuilder::validate_interface_hierarchy() {
                 "' has a circular inheritance chain");
       continue;
     }
+    // Multi-inheritance conflicts among inherited methods remain errors even when the
+    // child interface declares no method of its own (S09.4.R13.5/.7).
+    {
+      std::vector<const InterfaceSig*> inherited_methods;
+      for (TypeId super : supers) {
+        const std::vector<InterfaceSig>* signatures = interface_signatures(super);
+        if (signatures == nullptr) continue;
+        for (const InterfaceSig& signature : *signatures) {
+          if (signature.is_static) continue;
+          if (std::find(inherited_methods.begin(), inherited_methods.end(),
+                        &signature) != inherited_methods.end()) {
+            continue;
+          }
+          inherited_methods.push_back(&signature);
+        }
+      }
+      for (std::size_t i = 0; i < inherited_methods.size(); ++i) {
+        int non_virtual = 0;
+        int virtual_count = 0;
+        std::vector<const ast::InterfaceMethodDecl*> seen_decls;
+        for (std::size_t j = 0; j < inherited_methods.size(); ++j) {
+          const InterfaceSig* other = inherited_methods[j];
+          if (!same_interface_signature(*inherited_methods[i], *other)) continue;
+          if (std::find(seen_decls.begin(), seen_decls.end(), other->declaration) !=
+              seen_decls.end()) {
+            continue;
+          }
+          seen_decls.push_back(other->declaration);
+          if (other->is_virtual) ++virtual_count;
+          else ++non_virtual;
+        }
+        if (non_virtual >= 2) {
+          error(declaration->span, DiagId::IfaceMultiUnresolved,
+                "conflicting non-virtual interface methods require explicit resolution");
+          break;
+        }
+        if (non_virtual >= 1 && virtual_count >= 1) {
+          error(declaration->span, DiagId::IfaceMixedRequiresOverride,
+                "mixed virtual/non-virtual inherited methods require 'override'");
+          break;
+        }
+      }
+    }
     const std::vector<InterfaceSig>* own_signatures = interface_signatures(interface_type);
     const auto signature_of =
         [&](const ast::InterfaceMethodDecl& method) -> const InterfaceSig* {

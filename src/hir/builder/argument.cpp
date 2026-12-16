@@ -684,13 +684,29 @@ std::optional<hir::HirPlace> HirBuilder::resolve_ref_assignment_place(
     const std::vector<TypeId> index_types(index_values.size(), types_.isize_type());
     const std::vector<FuncId> found =
         matching_operators_multi(owner, interner_.intern("[]"), index_types);
-    if (found.size() != 1) {
+    const bool receiver_const =
+        types_.is_const(receiver.has_value() ? place_type(*receiver)
+                                             : unit_.expr(base_value).type) ||
+        (receiver.has_value() && place_is_const(*receiver));
+    FuncId selected{};
+    if (found.size() == 1) {
+      selected = found.front();
+    } else if (found.size() > 1) {
+      for (FuncId candidate : found) {
+        const bool is_const = unit_.function(candidate).is_const_method;
+        if (is_const == receiver_const) {
+          if (selected.valid()) { selected = FuncId{}; break; }
+          selected = candidate;
+        }
+      }
+    }
+    if (!selected.valid()) {
       error(span, DiagId::SemaTypeMismatch,
             found.empty() ? "no matching operator '[]' for assignment"
                           : "call to operator '[]' is ambiguous");
       return std::nullopt;
     }
-    const hir::HirFunction& function = unit_.function(found.front());
+    const hir::HirFunction& function = unit_.function(selected);
     if (!function.returns_ref) {
       if (is_string_type(owner)) {
         error(span, DiagId::SemaConstAssignment,
@@ -706,7 +722,7 @@ std::optional<hir::HirPlace> HirBuilder::resolve_ref_assignment_place(
             "cannot assign through a const ref operator[]");
       return std::nullopt;
     }
-    const HirExprId pointer = build_operator_call_multi(found.front(), receiver, base_value,
+    const HirExprId pointer = build_operator_call_multi(selected, receiver, base_value,
                                                         index_values, span);
     const TypeId pointer_type = unit_.expr(pointer).type;
     if (!types_.is_pointer(pointer_type)) {

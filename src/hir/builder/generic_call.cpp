@@ -271,9 +271,13 @@ std::optional<FuncId> HirBuilder::resolve_generic_call(
       return;
     }
     if (pattern->kind == ast::NodeKind::ArrayType) {
-      if (types_.kind(actual) == TypeKind::Array || types_.is_dynamic_array(actual)) {
-        self(self, static_cast<const ast::ArrayType&>(*pattern).element,
-             types_.info(actual).element);
+      const auto& array_pattern = static_cast<const ast::ArrayType&>(*pattern);
+      const bool pattern_dynamic = array_pattern.length == nullptr;
+      const bool matches =
+          pattern_dynamic ? types_.is_dynamic_array(actual)
+                          : types_.kind(actual) == TypeKind::Array;
+      if (matches) {
+        self(self, array_pattern.element, types_.info(actual).element);
       } else {
         record_shape_failure(pattern, actual);
       }

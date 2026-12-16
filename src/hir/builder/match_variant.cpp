@@ -711,7 +711,9 @@ HirStmtId HirBuilder::build_is_pattern_if(const ast::IfStmt& statement) {
   const TypeId target_interface =
       types_.is_dynamic_interface(target_base) ? types_.info(target_base).element
                                                : target_base;
-  if (types_.is_interface_value(from) &&
+  const bool class_to_class =
+      types_.is_class(types_.unqualified(from)) && types_.is_class(target_base);
+  if ((types_.is_interface_value(from) || class_to_class) &&
       (types_.is_class(target_base) || types_.is_interface(target_interface))) {
     // The value feeds both the test and the binding: materialize it once.
     const LocalId temp = add_local(
@@ -723,9 +725,30 @@ HirStmtId HirBuilder::build_is_pattern_if(const ast::IfStmt& statement) {
       return unit_.add_expr(from, statement.condition->span,
                             hir::HirPlaceRead{hir::HirPlace{temp, {}}});
     };
-    const HirExprId condition =
-        unit_.add_expr(types_.bool_type(), statement.condition->span,
-                       hir::HirDynamicIs{read_value(), target_interface});
+    HirExprId condition{};
+    if (class_to_class) {
+      if (types_.unqualified(from) == target_base) {
+        const HirExprId null_value = unit_.add_expr(
+            from, statement.condition->span, hir::HirNullLiteral{});
+        condition = unit_.add_expr(
+            types_.bool_type(), statement.condition->span,
+            hir::HirBinary{BinaryOp::NotEqual, read_value(), null_value});
+      } else {
+        const HirExprId null_value = unit_.add_expr(
+            from, statement.condition->span, hir::HirNullLiteral{});
+        const HirExprId non_null = unit_.add_expr(
+            types_.bool_type(), statement.condition->span,
+            hir::HirBinary{BinaryOp::NotEqual, read_value(), null_value});
+        const HirExprId false_value = unit_.add_expr(
+            types_.bool_type(), statement.condition->span, hir::HirBoolLiteral{false});
+        condition = unit_.add_expr(
+            types_.bool_type(), statement.condition->span,
+            hir::HirBinary{BinaryOp::LogicalAnd, non_null, false_value});
+      }
+    } else {
+      condition = unit_.add_expr(types_.bool_type(), statement.condition->span,
+                                 hir::HirDynamicIs{read_value(), target_interface});
+    }
     hir::HirBlock then_block;
     const auto saved_scope = scope_;
     LocalId bound_local{};
@@ -740,11 +763,21 @@ HirStmtId HirBuilder::build_is_pattern_if(const ast::IfStmt& statement) {
       scope_[is_expr.bindings.front()] = local;
       HirExprId bound{};
       if (types_.is_class(target_base)) {
-        bound = unit_.add_expr(target_base, statement.condition->span,
-                               hir::HirDynamicCast{read_value(), target_base});
-        if (types_.is_const(bound_type)) {
-          bound = unit_.add_expr(bound_type, statement.condition->span,
-                                 hir::HirConvert{bound});
+        if (class_to_class && types_.unqualified(from) == target_base) {
+          bound = read_value();
+          if (types_.is_const(bound_type) && !types_.is_const(from)) {
+            bound = unit_.add_expr(bound_type, statement.condition->span,
+                                   hir::HirConvert{bound});
+          }
+        } else if (class_to_class) {
+          bound = zero_expr(target_base, statement.condition->span);
+        } else {
+          bound = unit_.add_expr(target_base, statement.condition->span,
+                                 hir::HirDynamicCast{read_value(), target_base});
+          if (types_.is_const(bound_type)) {
+            bound = unit_.add_expr(bound_type, statement.condition->span,
+                                   hir::HirConvert{bound});
+          }
         }
       } else {
         bound = read_value();  // an interface view is the same value

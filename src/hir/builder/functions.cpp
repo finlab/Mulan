@@ -889,6 +889,9 @@ void HirBuilder::declare_functions() {
         for (FuncId existing : operator_ids_[key]) {
           const hir::HirFunction& other = unit_.function(existing);
           if (other.params.size() != lowered.params.size()) continue;
+          if (op_symbol == "[]" && lowered.is_const_method != other.is_const_method) {
+            continue;  // S11.3.R01.3: const/mutable dual view protocol
+          }
           bool same = true;
           for (std::size_t p = 1; p < lowered.params.size(); ++p) {
             const hir::HirLocal& mine = lowered.locals[lowered.params[p].value()];
