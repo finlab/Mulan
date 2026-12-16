@@ -389,8 +389,9 @@ int run_tests(const std::vector<std::string>& args,
                   shell_quote(output.string()) + " --run" + flags;
       } else if (job.private_unit) {
         // A private unit cannot be named by `use`; append the harness entry point to a
-        // copy of the unit so the test runs in the unit's own visibility scope.
-        const std::filesystem::path unit_dir = temp / stem;
+        // copy of the unit so the test runs in the unit's own visibility scope. Keep the
+        // directory distinct from the case binary: POSIX has no `.exe` suffix.
+        const std::filesystem::path unit_dir = temp / (stem + "-src");
         std::error_code dir_ec;
         std::filesystem::create_directories(unit_dir, dir_ec);
         const std::filesystem::path harness = unit_dir / job.entry.filename();
