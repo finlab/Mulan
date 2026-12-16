@@ -187,6 +187,26 @@ public const struct String {
     }
 
     // Removes leading/trailing ASCII whitespace; the result shares the owner.
+    public static String __repeat(const String s, isize count) {
+        if count <= 0 or s.len == 0 { return ""; }
+        const isize maximum = 0x7FFFFFFFFFFFFFFF as isize;
+        if s.len > maximum / count { throw OutOfMemoryError(); }
+        const isize total = s.len * count;
+        // SAFETY: the fresh buffer holds `total` bytes and every byte is filled below.
+        unsafe {
+            char[] buffer = new char[total];
+            isize at = 0;
+            for i in 0..count {
+                for j in 0..s.len {
+                    buffer[at + j] = s.data[j];
+                }
+                at += s.len;
+            }
+            String result = { buffer, &buffer[0], total };
+            return result;
+        }
+    }
+
     public String trim() const {
         isize begin = 0;
         isize end = len;
@@ -204,6 +224,10 @@ public const struct String {
     }
 
     public String to_ascii_lower() const {
+        if len == 0 {
+            String empty = {};
+            return empty;
+        }
         // SAFETY: the fresh buffer is exactly `len` bytes and every byte is filled below.
         unsafe {
             char[] buffer = new char[len];
@@ -410,13 +434,13 @@ public const struct String {
 
     // `format` is 'f', 'e', or 'g'; `precision` -1 means the C default.
     public static String __format_float(double value, char format, int precision,
-                                        isize width, bool left_align) {
+                                        isize width, bool zero_pad, bool left_align) {
         if format != 'f' and format != 'F' and format != 'e' and format != 'E' and
            format != 'g' and format != 'G' {
             throw InvalidOperationError();
         }
         if precision < -1 { throw InvalidOperationError(); }
-        if width > (0x7FFFFFFF - 64) or precision > 0x7FFFFFFF - 64 {
+        if width > (0x7FFFFFFF - 1024) or precision > 0x7FFFFFFF - 1024 {
             throw OutOfMemoryError();
         }
         char[48] format_buffer = [];
@@ -426,6 +450,7 @@ public const struct String {
             format_buffer[at] = 37 as char;  // '%'
             at += 1;
             if left_align { format_buffer[at] = 45 as char; at += 1; }  // '-'
+            if zero_pad { format_buffer[at] = 48 as char; at += 1; }    // '0'
             if width > 0 {
                 char[24] digits = [];
                 int digit_count = 0;
@@ -466,8 +491,9 @@ public const struct String {
             at += 1;
             format_buffer[at] = 0 as char;
 
-            isize size = width + 64;
-            if size < 64 { size = 64; }
+            isize extra = 0;
+            if precision > 0 { extra = precision; }
+            isize size = width + extra + 512;
             char[] buffer = new char[size];
             int written = snprintf(&buffer[0], size as usize, &format_buffer[0], value);
             isize actual = written;
@@ -548,13 +574,7 @@ public bool contains(String s, String needle) {
 }
 
 public String repeat(String s, isize count) {
-    String result = "";
-    isize i = 0;
-    while i < count {
-        result = result.concat(s);
-        i = i + 1;
-    }
-    return result;
+    return String.__repeat(s, count);
 }
 
 // Amortized append-only byte builder; `to_string` copies the used prefix.
@@ -562,8 +582,55 @@ public struct StringBuilder {
     private char[] buffer;
     private isize used;
 
+    public StringBuilder() {
+        buffer = [];
+        used = 0;
+    }
+
+    public StringBuilder(const ref StringBuilder other) {
+        buffer = [];
+        used = other.used;
+        if used > 0 {
+            // SAFETY: other.buffer holds used initialized bytes and the fresh buffer matches.
+            unsafe {
+                buffer = new char[used];
+                for i in 0..used { buffer[i] = other.buffer[i]; }
+            }
+        }
+    }
+
+    public StringBuilder(move StringBuilder other) {
+        buffer = other.buffer;
+        used = other.used;
+        other.buffer = [];
+        other.used = 0;
+    }
+
+    public void operator=(const ref StringBuilder other) {
+        isize copied = other.used;
+        char[] fresh = [];
+        if copied > 0 {
+            // SAFETY: copy the source prefix before replacing this builder's buffer.
+            unsafe {
+                fresh = new char[copied];
+                for i in 0..copied { fresh[i] = other.buffer[i]; }
+            }
+        }
+        buffer = fresh;
+        used = copied;
+    }
+
+    public void operator=(move StringBuilder other) {
+        buffer = other.buffer;
+        used = other.used;
+        other.buffer = [];
+        other.used = 0;
+    }
+
+    ~StringBuilder() { }
+
     public static StringBuilder with_capacity(isize capacity) {
-        StringBuilder builder = {};
+        StringBuilder builder = StringBuilder();
         if capacity > 0 {
             // SAFETY: the fresh buffer is owned by the builder and never read unwritten.
             unsafe { builder.buffer = new char[capacity]; }
