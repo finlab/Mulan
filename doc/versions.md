@@ -5914,6 +5914,8 @@ methods.
   `E_IFACE_MIXED_REQUIRES_OVERRIDE` even without a child declaration.
 - Generic class instance methods may declare method-level type parameters (S10.3.R05),
   registered like static generic methods with outer type bindings.
+- Interface `is` binding: if-condition temporaries are released before entering branches,
+  removing the 16-byte per-call leak on early `return`/`break`/`throw` from the binding scope.
 - Tests: unit 632/632, regression 1158/1158, CTest 340/340.
 
 #### build 836 — 2026-12-16

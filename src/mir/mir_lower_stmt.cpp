@@ -684,7 +684,18 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
           upgrade.fail = emit_raise(types_.weak_error_type(), statement.span, "weak reference expired");
           emit(mir::Stmt{statement.span, std::move(upgrade)});
         } else if constexpr (std::is_same_v<T, hir::HirIf>) {
+          const std::size_t condition_temp_mark = statement_temps_.size();
           mir::Operand condition = lower_expr(data.condition);
+          // Condition temporaries (for example the interface value materialized by
+          // `is` binding) must be released before entering the branches so early
+          // `return`/`break`/`throw` paths cannot leak them.
+          const MirLocalId condition_value = new_temp(types_.bool_type());
+          mir::AssignStmt save_condition;
+          save_condition.place = mir::Place{condition_value, {}};
+          save_condition.rvalue = std::move(condition);
+          emit(mir::Stmt{statement.span, std::move(save_condition)});
+          emit_statement_temp_releases(condition_temp_mark, statement.span);
+          condition = copy_of(condition_value, types_.bool_type());
           const BlockId then_block = new_block();
           const bool has_else = data.else_branch.valid();
           const BlockId else_block = has_else ? new_block() : BlockId{};
