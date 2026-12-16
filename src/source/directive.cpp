@@ -314,9 +314,19 @@ DirectiveSpliceResult splice_impl(const TokenStream& tokens, const SourceManager
     std::size_t i = begin + 1;
     while (i < end) {
       std::size_t dots = 0;
-      while (i < end && out.tokens[i].kind == TokenKind::Dot) {
-        ++dots;
-        ++i;
+      while (i < end) {
+        if (out.tokens[i].kind == TokenKind::Dot) {
+          ++dots;
+          ++i;
+        } else if (out.tokens[i].kind == TokenKind::DotDot) {
+          dots += 2;
+          ++i;
+        } else if (out.tokens[i].kind == TokenKind::Ellipsis) {
+          dots += 3;
+          ++i;
+        } else {
+          break;
+        }
       }
       if (i >= end || out.tokens[i].kind != TokenKind::Identifier) break;
       std::string name(sources.text(out.tokens[i].span));

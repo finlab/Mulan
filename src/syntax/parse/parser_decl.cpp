@@ -113,10 +113,16 @@ void Parser::parse_top_item() {
   if (at(TokenKind::KwUnit) || at(TokenKind::KwUse)) {
     const bool is_use = at(TokenKind::KwUse);
     advance();
-    if (is_use) {
-      while (match(TokenKind::Dot)) {  // `use .relative;` / `use ..parent;`
+    const auto skip_relative_dots = [&]() {
+      // Leading dots may lex as `.` / `..` / `...` tokens: `.x`, `..x`, `...x`.
+      while (true) {
+        if (match(TokenKind::Dot)) continue;
+        if (match(TokenKind::DotDot)) continue;
+        if (match(TokenKind::Ellipsis)) continue;
+        break;
       }
-    }
+    };
+    if (is_use) skip_relative_dots();
     std::string name;
     // `unit;` / `public unit;` omit the name (it defaults to the file stem, S15.3.R01.3).
     if (is_use || !at(TokenKind::Semicolon)) {
@@ -146,8 +152,7 @@ void Parser::parse_top_item() {
       // `use a.b, c.d, ...;` — a comma list with an accepted trailing comma (S15.3.R02.1).
       while (match(TokenKind::Comma)) {
         if (at(TokenKind::Semicolon)) break;
-        while (match(TokenKind::Dot)) {  // `use .relative;`-style relative entry
-        }
+        skip_relative_dots();
         if (!at(TokenKind::Identifier)) {
           error(peek(), DiagId::ParseExpectedToken,
                 "expected a unit name after ','");

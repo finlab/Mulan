@@ -59,6 +59,19 @@ HirBuilder::HirBuilder(std::vector<const ast::Program*> programs,
       unit_by_name_.emplace(programs_[i]->unit_name, static_cast<std::uint32_t>(i));
     }
   }
+  // Relative imports (`use .b` / `use ..b`) are commonly referenced by the imported
+  // unit's short stem (`b.Value`); expose the last segment as a fallback qualifier when it
+  // is unambiguous and not already a full unit name.
+  for (std::size_t i = 0; i < programs_.size(); ++i) {
+    const std::string& full = programs_[i]->unit_name;
+    if (full.empty()) continue;
+    const std::size_t dot = full.rfind('.');
+    if (dot == std::string::npos) continue;
+    const std::string short_name = full.substr(dot + 1);
+    if (!short_name.empty() && !unit_by_name_.contains(short_name)) {
+      unit_by_name_.emplace(short_name, static_cast<std::uint32_t>(i));
+    }
+  }
 }
 
 hir::HirUnit HirBuilder::build() {
