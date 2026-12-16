@@ -211,6 +211,8 @@ namespace mir_verify_detail {
                   }
                 } else if constexpr (std::is_same_v<T, mir::AllocateStmt> ||
                                      std::is_same_v<T, mir::MakeDynamicStmt> ||
+                                     std::is_same_v<T, mir::DynamicLengthStmt> ||
+                                     std::is_same_v<T, mir::ArrayElementAddressStmt> ||
                                      std::is_same_v<T, mir::ExceptionPendingStmt> ||
                                      std::is_same_v<T, mir::CatchMatchStmt> ||
                                      std::is_same_v<T, mir::CatchBindStmt> ||
@@ -327,7 +329,10 @@ namespace mir_verify_detail {
                   initialized[data.destination.value()] = true;
                 }
               } else if constexpr (std::is_same_v<T, mir::RaiseExceptionStmt>) {
-                // No local effects; the failure block branches to a handler.
+                for (const mir::Operand& argument : data.message_args) {
+                  check_operand_initialized(function, function_index, b, argument,
+                                            initialized);
+                }
               } else if constexpr (std::is_same_v<T, mir::ExceptionPendingStmt>) {
                 if (data.destination.valid()) initialized[data.destination.value()] = true;
               } else if constexpr (std::is_same_v<T, mir::SetExceptionPendingStmt> ||

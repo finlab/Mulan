@@ -81,6 +81,8 @@ TypeId HirBuilder::instantiate_interface(const ast::InterfaceDecl* declaration,
   }
   const TypeId interface_type = types_.interface_type(instance_key, display);
   interface_instances_[instance_key] = interface_type;
+  generic_instance_args_[interface_type.value()] = {
+      std::string(interner_.view(declaration->name)), arguments};
 
   std::vector<InterfaceSig> signatures;
   std::vector<TypeId> supers;

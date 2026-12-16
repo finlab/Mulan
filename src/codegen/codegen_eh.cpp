@@ -53,6 +53,8 @@ void Generator::create_eh_runtime() {
     return function;
   };
   eh_throw_ = declare("muc_rt_throw", llvm::Type::getVoidTy(context_), {ptr, ptr}, true);
+  eh_throw_msg_ = declare("muc_rt_throw_msg", llvm::Type::getVoidTy(context_),
+                          {ptr, ptr, ptr, i64}, true);
   eh_throw_oom_ =
       declare("muc_rt_throw_oom", llvm::Type::getVoidTy(context_), {ptr, ptr}, true);
   eh_rethrow_ = declare("muc_rt_rethrow", llvm::Type::getVoidTy(context_), {ptr}, true);
@@ -170,6 +172,180 @@ llvm::Function* Generator::throwable_tag_predicate() {
   }
   builder.CreateRet(result);
   return throwable_tag_fn_;
+}
+
+llvm::Function* Generator::tag_name_function() {
+  if (tag_name_fn_ != nullptr) return tag_name_fn_;
+  llvm::Type* i64 = llvm::Type::getInt64Ty(context_);
+  llvm::Type* ptr = llvm::PointerType::getUnqual(context_);
+  tag_name_fn_ = llvm::Function::Create(
+      llvm::FunctionType::get(ptr, {i64}, false), llvm::GlobalValue::InternalLinkage,
+      "__muc_name_for_tag", module_.get());
+  llvm::IRBuilder<> builder(
+      llvm::BasicBlock::Create(context_, "entry", tag_name_fn_));
+  llvm::Value* tag = tag_name_fn_->getArg(0);
+  llvm::BasicBlock* current = builder.GetInsertBlock();
+  const auto make_next = [&]() {
+    return llvm::BasicBlock::Create(context_, "name.next", tag_name_fn_);
+  };
+  for (TypeId concrete : throwable_classes()) {
+    llvm::BasicBlock* hit = llvm::BasicBlock::Create(context_, "name.hit",
+                                                    tag_name_fn_);
+    llvm::BasicBlock* next = make_next();
+    builder.SetInsertPoint(current);
+    builder.CreateCondBr(
+        builder.CreateICmpEQ(tag, llvm::ConstantInt::get(
+                                      i64, static_cast<std::uint64_t>(concrete.value()))),
+        hit, next);
+    builder.SetInsertPoint(hit);
+    builder.CreateRet(string_literal(types_.name(concrete)));
+    current = next;
+  }
+  builder.SetInsertPoint(current);
+  builder.CreateRet(string_literal("exception"));
+  return tag_name_fn_;
+}
+
+std::pair<llvm::Value*, llvm::Value*> Generator::build_message(
+    llvm::IRBuilder<>& builder, const std::string& format,
+    const std::vector<mir::Operand>& args) {
+  llvm::Type* i64 = llvm::Type::getInt64Ty(context_);
+  llvm::Type* ptr = llvm::PointerType::getUnqual(context_);
+  if (format.empty() && args.empty()) {
+    return {llvm::ConstantPointerNull::get(llvm::cast<llvm::PointerType>(ptr)),
+            llvm::ConstantInt::get(i64, 0)};
+  }
+  if (args.empty()) {
+    return {string_literal(format),
+            llvm::ConstantInt::get(i64, static_cast<std::uint64_t>(format.size()))};
+  }
+  constexpr std::uint64_t kBufferSize = 512;
+  llvm::Value* buffer = nullptr;
+  if (unit_.unwind_exceptions) {
+    buffer = builder.CreateAlloca(llvm::ArrayType::get(llvm::Type::getInt8Ty(context_),
+                                                       kBufferSize),
+                                  nullptr, "muc.msg");
+  } else {
+    auto* global = new llvm::GlobalVariable(
+        *module_, llvm::ArrayType::get(llvm::Type::getInt8Ty(context_), kBufferSize),
+        false, llvm::GlobalValue::InternalLinkage,
+        llvm::ConstantAggregateZero::get(
+            llvm::ArrayType::get(llvm::Type::getInt8Ty(context_), kBufferSize)),
+        "__muc_msg_" + std::to_string(message_buffer_counter_++));
+    buffer = global;
+  }
+  llvm::FunctionCallee snprintf_fn = module_->getOrInsertFunction(
+      "snprintf",
+      llvm::FunctionType::get(llvm::Type::getInt32Ty(context_),
+                              {ptr, i64, ptr}, true));
+  std::vector<llvm::Value*> call_args{
+      buffer, llvm::ConstantInt::get(i64, static_cast<std::uint64_t>(kBufferSize)),
+      string_literal(format)};
+  for (const mir::Operand& argument : args) {
+    llvm::Value* value = operand(builder, argument);
+    const bool signed_value =
+        types_.is_integer(argument.type) && types_.is_signed_integer(argument.type);
+    value = signed_value ? builder.CreateSExtOrTrunc(value, i64)
+                         : builder.CreateZExtOrTrunc(value, i64);
+    call_args.push_back(value);
+  }
+  llvm::Value* written = builder.CreateCall(snprintf_fn, call_args);
+  llvm::Value* length = builder.CreateSExtOrTrunc(written, i64);
+  length = builder.CreateSelect(
+      builder.CreateICmpSLT(length, llvm::ConstantInt::get(i64, 0)),
+      llvm::ConstantInt::get(i64, 0), length);
+  length = builder.CreateSelect(
+      builder.CreateICmpSGT(length, llvm::ConstantInt::get(i64, kBufferSize - 1)),
+      llvm::ConstantInt::get(i64, kBufferSize - 1), length);
+  return {buffer, length};
+}
+
+std::pair<llvm::Value*, llvm::Value*> Generator::exception_message_from_object(
+    llvm::IRBuilder<>& builder, TypeId class_type, llvm::Value* payload) {
+  llvm::Type* i64 = llvm::Type::getInt64Ty(context_);
+  llvm::Type* ptr = llvm::PointerType::getUnqual(context_);
+  llvm::Value* no_ptr = llvm::ConstantPointerNull::get(llvm::cast<llvm::PointerType>(ptr));
+  llvm::Value* zero = llvm::ConstantInt::get(i64, 0);
+  const TypeId base = types_.unqualified(class_type);
+  if (!types_.is_class(base)) return {no_ptr, zero};
+  const TypeInfo& info = types_.info(base);
+  for (std::size_t i = 0; i < info.fields.size(); ++i) {
+    if (info.fields[i].name != "message") continue;
+    const TypeId field_type = types_.unqualified(info.fields[i].type);
+    llvm::Value* field_addr =
+        object_address(builder, base, payload, static_cast<std::uint32_t>(i));
+    if (types_.is_pointer(field_type) &&
+        types_.unqualified(types_.info(field_type).element) == types_.char_type()) {
+      llvm::Value* data = builder.CreateLoad(ptr, field_addr);
+      return {data, llvm::ConstantInt::get(i64, static_cast<std::uint64_t>(-1))};
+    }
+    std::string_view name = types_.name(field_type);
+    const std::size_t dot = name.rfind('.');
+    if (dot != std::string_view::npos) name = name.substr(dot + 1);
+    if (!types_.is_struct(field_type) || name != "String") continue;
+    const TypeInfo& str = types_.info(field_type);
+    int data_index = -1;
+    int len_index = -1;
+    for (std::size_t j = 0; j < str.fields.size(); ++j) {
+      if (str.fields[j].name == "data") data_index = static_cast<int>(j);
+      if (str.fields[j].name == "len") len_index = static_cast<int>(j);
+    }
+    if (data_index < 0 || len_index < 0) return {no_ptr, zero};
+    llvm::Value* data_addr =
+        struct_field_address(builder, field_type, field_addr,
+                             static_cast<std::uint32_t>(data_index), false);
+    llvm::Value* len_addr =
+        struct_field_address(builder, field_type, field_addr,
+                             static_cast<std::uint32_t>(len_index), false);
+    llvm::Value* data = builder.CreateLoad(ptr, data_addr);
+    llvm::Value* len_value = builder.CreateLoad(type(str.fields[len_index].type), len_addr);
+    llvm::Value* len = types_.is_signed_integer(str.fields[len_index].type)
+                           ? builder.CreateSExtOrTrunc(len_value, i64)
+                           : builder.CreateZExtOrTrunc(len_value, i64);
+    return {data, len};
+  }
+  return {no_ptr, zero};
+}
+
+llvm::Function* Generator::tag_message_function() {
+  if (tag_message_fn_ != nullptr) return tag_message_fn_;
+  llvm::Type* i64 = llvm::Type::getInt64Ty(context_);
+  llvm::Type* ptr = llvm::PointerType::getUnqual(context_);
+  llvm::StructType* pair_type =
+      llvm::StructType::get(context_, {ptr, i64});
+  tag_message_fn_ = llvm::Function::Create(
+      llvm::FunctionType::get(pair_type, {i64, ptr}, false),
+      llvm::GlobalValue::InternalLinkage, "__muc_message_for_tag", module_.get());
+  llvm::IRBuilder<> builder(
+      llvm::BasicBlock::Create(context_, "entry", tag_message_fn_));
+  llvm::Value* tag = tag_message_fn_->getArg(0);
+  llvm::Value* payload = tag_message_fn_->getArg(1);
+  llvm::BasicBlock* current = builder.GetInsertBlock();
+  for (TypeId concrete : throwable_classes()) {
+    llvm::BasicBlock* hit = llvm::BasicBlock::Create(context_, "msg.hit",
+                                                    tag_message_fn_);
+    llvm::BasicBlock* next = llvm::BasicBlock::Create(context_, "msg.next",
+                                                     tag_message_fn_);
+    builder.SetInsertPoint(current);
+    builder.CreateCondBr(
+        builder.CreateICmpEQ(tag, llvm::ConstantInt::get(
+                                      i64, static_cast<std::uint64_t>(concrete.value()))),
+        hit, next);
+    builder.SetInsertPoint(hit);
+    auto [message, length] = exception_message_from_object(builder, concrete, payload);
+    llvm::Value* pair = llvm::UndefValue::get(pair_type);
+    pair = builder.CreateInsertValue(pair, message, {0});
+    pair = builder.CreateInsertValue(pair, length, {1});
+    builder.CreateRet(pair);
+    current = next;
+  }
+  builder.SetInsertPoint(current);
+  llvm::Value* empty = llvm::UndefValue::get(pair_type);
+  empty = builder.CreateInsertValue(
+      empty, llvm::ConstantPointerNull::get(llvm::cast<llvm::PointerType>(ptr)), {0});
+  empty = builder.CreateInsertValue(empty, llvm::ConstantInt::get(i64, 0), {1});
+  builder.CreateRet(empty);
+  return tag_message_fn_;
 }
 
 llvm::Constant* Generator::type_descriptor(TypeId id) {

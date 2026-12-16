@@ -689,6 +689,13 @@ namespace codegen_detail {
         *module_, llvm::Type::getInt8Ty(context_), false,
         llvm::GlobalValue::InternalLinkage,
         llvm::ConstantInt::get(llvm::Type::getInt8Ty(context_), 0), "muc_exc_pending");
+    exc_message_ = new llvm::GlobalVariable(
+        *module_, ptr, false, llvm::GlobalValue::InternalLinkage,
+        llvm::ConstantPointerNull::get(llvm::cast<llvm::PointerType>(ptr)),
+        "muc_exc_message");
+    exc_message_len_ = new llvm::GlobalVariable(
+        *module_, i64, false, llvm::GlobalValue::InternalLinkage,
+        llvm::ConstantInt::get(i64, 0), "muc_exc_message_len");
 
     copy_hook_ = llvm::Function::Create(
         llvm::FunctionType::get(llvm::Type::getVoidTy(context_),

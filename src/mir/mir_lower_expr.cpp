@@ -223,7 +223,8 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
           cast.receiver = receiver;
           cast.concrete = data.concrete;
           cast.destination = destination;
-          cast.fail = emit_raise(types_.type_cast_error_type(), expr.span);
+          cast.fail = emit_raise(types_.type_cast_error_type(), expr.span,
+                                 "type cast failed");
           emit(mir::Stmt{expr.span, std::move(cast)});
           return copy_of(destination, expr.type);
         } else if constexpr (std::is_same_v<T, hir::HirDynamicCall>) {
@@ -239,7 +240,7 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
           if (null_checks_) {
             mir::CheckNullStmt null_check;
             null_check.pointer = copy_of(receiver, receiver_value.type);
-            null_check.fail = emit_raise(types_.null_reference_error_type(), expr.span);
+            null_check.fail = emit_raise(types_.null_reference_error_type(), expr.span, "null reference");
             emit(mir::Stmt{expr.span, std::move(null_check)});
           }
 
@@ -331,7 +332,7 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
           if (null_checks_) {
             mir::CheckNullStmt check;
             check.pointer = array;
-            check.fail = emit_raise(types_.null_reference_error_type(), expr.span);
+            check.fail = emit_raise(types_.null_reference_error_type(), expr.span, "null reference");
             emit(mir::Stmt{expr.span, std::move(check)});
           }
           const MirLocalId destination = new_temp(expr.type);
@@ -378,7 +379,7 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
           if (null_checks_) {
             mir::CheckNullStmt check;
             check.pointer = copy_of(pointer_local, pointer_type);
-            check.fail = emit_raise(types_.null_reference_error_type(), expr.span);
+            check.fail = emit_raise(types_.null_reference_error_type(), expr.span, "null reference");
             emit(mir::Stmt{expr.span, std::move(check)});
           }
 
@@ -397,7 +398,8 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
             check.op = BinaryOp::Subtract;
             check.lhs = mir::Operand{expr.type, mir::IntConstant{0}};
             check.rhs = operand;
-            check.fail = emit_raise(types_.arithmetic_error_type(), expr.span);
+            check.fail = emit_raise(types_.arithmetic_error_type(), expr.span,
+                                    "signed integer overflow in negation");
             emit(mir::Stmt{expr.span, std::move(check)});
           }
           const MirLocalId destination = new_temp(expr.type);
@@ -432,7 +434,7 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
           if (null_checks_) {
             mir::CheckNullStmt check;
             check.pointer = array;
-            check.fail = emit_raise(types_.null_reference_error_type(), expr.span);
+            check.fail = emit_raise(types_.null_reference_error_type(), expr.span, "null reference");
             emit(mir::Stmt{expr.span, std::move(check)});
           }
           const MirLocalId destination = new_temp(types_.isize_type());
@@ -509,7 +511,7 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
                types_.is_delegate(callee_type))) {
             mir::CheckNullStmt check;
             check.pointer = mir::Operand{callee_type, mir::Place{callee, {}}};
-            check.fail = emit_raise(types_.null_reference_error_type(), expr.span);
+            check.fail = emit_raise(types_.null_reference_error_type(), expr.span, "null reference");
             emit(mir::Stmt{expr.span, std::move(check)});
           }
 
@@ -671,7 +673,8 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
             mir::CheckFloatToIntStmt check;
             check.value = operand;
             check.to = expr.type;
-            check.fail = emit_raise(types_.arithmetic_error_type(), expr.span);
+            check.fail = emit_raise(types_.arithmetic_error_type(), expr.span,
+                                    "float-to-integer conversion out of range");
             emit(mir::Stmt{expr.span, std::move(check)});
           }
           if (types_.is_enum(expr.type) && types_.is_integer(hir_.expr(data.value).type)) {
@@ -679,7 +682,8 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
             mir::CheckEnumValueStmt check;
             check.value = operand;
             check.enum_type = expr.type;
-            check.fail = emit_raise(types_.type_cast_error_type(), expr.span);
+            check.fail = emit_raise(types_.type_cast_error_type(), expr.span,
+                                    "integer value does not name an enum variant");
             emit(mir::Stmt{expr.span, std::move(check)});
           }
           const MirLocalId destination = new_temp(expr.type);

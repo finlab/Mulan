@@ -48,7 +48,10 @@ mir::Place MirLowering::lower_place(const hir::HirPlace& place, TypeId* out_type
     check.length_operand =
         mir::Operand{types_.isize_type(), mir::Place{dimension, {}}};
     check.array = lowered;
-    check.fail = emit_raise(types_.index_error_type(), span);
+    check.fail = emit_raise(
+        types_.index_error_type(), span,
+        "index %lld out of bounds for length %lld",
+        {check.index, check.length_operand});
     emit(mir::Stmt{span, std::move(check)});
   };
   for (std::size_t p = 0; p < place.projections.size(); ++p) {
@@ -71,7 +74,10 @@ mir::Place MirLowering::lower_place(const hir::HirPlace& place, TypeId* out_type
         check.length_operand =
             mir::Operand{types_.isize_type(), mir::Place{length, {}}};
         check.array = lowered;
-        check.fail = emit_raise(types_.index_error_type(), span);
+        check.fail = emit_raise(
+            types_.index_error_type(), span,
+            "index %lld out of bounds for length %lld",
+            {check.index, check.length_operand});
         emit(mir::Stmt{span, std::move(check)});
       }
       lowered.projections.push_back(
@@ -88,7 +94,8 @@ mir::Place MirLowering::lower_place(const hir::HirPlace& place, TypeId* out_type
       if (null_checks_) {
         mir::CheckNullStmt check;
         check.pointer = mir::Operand{type, lowered};
-        check.fail = emit_raise(types_.null_reference_error_type(), span);
+        check.fail = emit_raise(types_.null_reference_error_type(), span,
+                                "null reference");
         emit(mir::Stmt{span, std::move(check)});
       }
       const MirLocalId index = lower_dynamic_index(projection.index);
@@ -111,7 +118,11 @@ mir::Place MirLowering::lower_place(const hir::HirPlace& place, TypeId* out_type
         check.index = copy_of(index, types_.isize_type());
         check.length = length;
         check.array = lowered;
-        check.fail = emit_raise(types_.index_error_type(), span);
+        check.fail = emit_raise(
+            types_.index_error_type(), span,
+            "index %lld out of bounds for length %lld",
+            {check.index,
+             mir::Operand{types_.isize_type(), mir::IntConstant{length}}});
         emit(mir::Stmt{span, std::move(check)});
       }
 
@@ -134,7 +145,8 @@ mir::Place MirLowering::lower_place(const hir::HirPlace& place, TypeId* out_type
       if (null_checks_ && !receiver_only) {
         mir::CheckNullStmt null_check;
         null_check.pointer = mir::Operand{type, lowered};
-        null_check.fail = emit_raise(types_.null_reference_error_type(), span);
+        null_check.fail = emit_raise(types_.null_reference_error_type(), span,
+                                     "null reference");
         emit(mir::Stmt{span, std::move(null_check)});
       }
 

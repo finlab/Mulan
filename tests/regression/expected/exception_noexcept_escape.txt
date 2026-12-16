@@ -1,2 +1,2 @@
 @exit abort
-uncaught exception
+uncaught Err

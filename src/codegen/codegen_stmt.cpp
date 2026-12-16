@@ -358,9 +358,16 @@ namespace codegen_detail {
               llvm::Value* payload = oom_raise
                                          ? oom_payload_object()
                                          : emit_exception_object(builder, data.tag);
-              llvm::Function* throw_fn = oom_raise ? eh_throw_oom_ : eh_throw_;
-              builder.CreateInvoke(throw_fn, invoke_normal_, invoke_unwind_,
-                                   {type_descriptor(data.tag), payload});
+              if (oom_raise) {
+                builder.CreateInvoke(eh_throw_oom_, invoke_normal_, invoke_unwind_,
+                                     {type_descriptor(data.tag), payload});
+              } else {
+                auto [message, message_len] =
+                    build_message(builder, data.message, data.message_args);
+                builder.CreateInvoke(
+                    eh_throw_msg_, invoke_normal_, invoke_unwind_,
+                    {type_descriptor(data.tag), payload, message, message_len});
+              }
               return;
             }
             builder.CreateStore(
@@ -371,6 +378,12 @@ namespace codegen_detail {
                 llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_),
                                        static_cast<std::uint64_t>(data.tag.value())),
                 exc_tag_);
+            {
+              auto [message, message_len] =
+                  build_message(builder, data.message, data.message_args);
+              builder.CreateStore(message, exc_message_);
+              builder.CreateStore(message_len, exc_message_len_);
+            }
             builder.CreateStore(
                 llvm::ConstantInt::get(llvm::Type::getInt8Ty(context_), 1),
                 exc_pending_);
@@ -629,9 +642,34 @@ namespace codegen_detail {
                                          current_llvm_function_);
             builder.CreateCondBr(raised, report, done);
             builder.SetInsertPoint(report);
-            builder.CreateCall(printf_, {string_literal("uncaught exception\n")});
-            // abort() need not flush stdio. Preserve the diagnostic when stdout is a pipe.
             auto* ptr = llvm::PointerType::getUnqual(context_);
+            llvm::Value* tag = builder.CreateLoad(llvm::Type::getInt64Ty(context_), exc_tag_);
+            llvm::Value* type_name =
+                builder.CreateCall(tag_name_function(), {tag});
+            builder.CreateCall(printf_, {string_literal("uncaught %s"), type_name});
+            llvm::Value* message =
+                builder.CreateLoad(ptr, exc_message_);
+            llvm::Value* message_len =
+                builder.CreateLoad(llvm::Type::getInt64Ty(context_), exc_message_len_);
+            llvm::Value* has_message = builder.CreateAnd(
+                builder.CreateICmpNE(message,
+                                     llvm::ConstantPointerNull::get(
+                                         llvm::cast<llvm::PointerType>(ptr))),
+                builder.CreateICmpSGT(
+                    message_len, llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_), 0)));
+            llvm::BasicBlock* with_message =
+                llvm::BasicBlock::Create(context_, "uncaught.msg", current_llvm_function_);
+            llvm::BasicBlock* after_message =
+                llvm::BasicBlock::Create(context_, "uncaught.after", current_llvm_function_);
+            builder.CreateCondBr(has_message, with_message, after_message);
+            builder.SetInsertPoint(with_message);
+            llvm::Value* length32 = builder.CreateTrunc(
+                message_len, llvm::Type::getInt32Ty(context_));
+            builder.CreateCall(printf_, {string_literal(": %.*s"), length32, message});
+            builder.CreateBr(after_message);
+            builder.SetInsertPoint(after_message);
+            builder.CreateCall(printf_, {string_literal("\n")});
+            // abort() need not flush stdio. Preserve the diagnostic when stdout is a pipe.
             auto flush = module_->getOrInsertFunction(
                 "fflush", llvm::FunctionType::get(llvm::Type::getInt32Ty(context_), {ptr}, false));
             builder.CreateCall(flush, {llvm::ConstantPointerNull::get(ptr)});
@@ -667,21 +705,34 @@ namespace codegen_detail {
                   builder.CreateCondBr(missing, type_cast, real);
                   builder.SetInsertPoint(real);
                   emit_retain_dynamic(builder, payload, payload_itable);
-                  builder.CreateInvoke(eh_throw_, invoke_normal_, invoke_unwind_,
-                                       {descriptor, payload});
+                  llvm::Value* dynamic_message =
+                      builder.CreateCall(tag_message_function(), {tag, payload});
+                  builder.CreateInvoke(
+                      eh_throw_msg_, invoke_normal_, invoke_unwind_,
+                      {descriptor, payload,
+                       builder.CreateExtractValue(dynamic_message, {0}),
+                       builder.CreateExtractValue(dynamic_message, {1})});
                   builder.SetInsertPoint(type_cast);
                   llvm::Value* object = emit_exception_object(
                       builder, types_.type_cast_error_type());
+                  const char* const not_throwable = "dynamic value is not throwable";
                   builder.CreateInvoke(
-                      eh_throw_, invoke_normal_, invoke_unwind_,
-                      {type_descriptor(types_.type_cast_error_type()), object});
+                      eh_throw_msg_, invoke_normal_, invoke_unwind_,
+                      {type_descriptor(types_.type_cast_error_type()), object,
+                       string_literal(not_throwable),
+                       llvm::ConstantInt::get(
+                           llvm::Type::getInt64Ty(context_),
+                           static_cast<std::uint64_t>(std::strlen(not_throwable)))});
                   builder.SetInsertPoint(invoke_normal_);
                 } else if (types_.is_class(thrown_type)) {
                   llvm::Value* payload = operand(builder, data.value);
+                  auto [message, message_len] =
+                      exception_message_from_object(builder, thrown_type, payload);
                   // The runtime takes one reference for the exception object.
                   emit_retain_handle(builder, thrown_type, payload);
-                  builder.CreateInvoke(eh_throw_, invoke_normal_, invoke_unwind_,
-                                       {type_descriptor(thrown_type), payload});
+                  builder.CreateInvoke(
+                      eh_throw_msg_, invoke_normal_, invoke_unwind_,
+                      {type_descriptor(thrown_type), payload, message, message_len});
                 } else {
                   fail("throw: value is not a class handle or dynamic interface");
                   builder.CreateUnreachable();
@@ -722,6 +773,14 @@ namespace codegen_detail {
                 emit_retain_dynamic(builder, payload, payload_itable);
                 builder.CreateStore(payload, exc_value_);
                 builder.CreateStore(tag, exc_tag_);
+                {
+                  llvm::Value* dynamic_message =
+                      builder.CreateCall(tag_message_function(), {tag, payload});
+                  builder.CreateStore(builder.CreateExtractValue(dynamic_message, {0}),
+                                      exc_message_);
+                  builder.CreateStore(builder.CreateExtractValue(dynamic_message, {1}),
+                                      exc_message_len_);
+                }
                 builder.CreateBr(done);
                 builder.SetInsertPoint(type_cast);
                 builder.CreateStore(
@@ -733,16 +792,29 @@ namespace codegen_detail {
                         i64, static_cast<std::uint64_t>(
                                  types_.type_cast_error_type().value())),
                     exc_tag_);
+                {
+                  const char* const not_throwable = "dynamic value is not throwable";
+                  builder.CreateStore(string_literal(not_throwable), exc_message_);
+                  builder.CreateStore(
+                      llvm::ConstantInt::get(
+                          i64, static_cast<std::uint64_t>(std::strlen(not_throwable))),
+                      exc_message_len_);
+                }
                 builder.CreateBr(done);
                 builder.SetInsertPoint(done);
               } else {
                 llvm::Value* value = operand(builder, data.value);
-                emit_retain_handle(builder, types_.unqualified(data.value.type), value);
+                const TypeId concrete_type = types_.unqualified(data.value.type);
+                auto [message, message_len] =
+                    exception_message_from_object(builder, concrete_type, value);
+                emit_retain_handle(builder, concrete_type, value);
                 builder.CreateStore(value, exc_value_);
                 builder.CreateStore(
                     llvm::ConstantInt::get(i64,
                                            static_cast<std::uint64_t>(data.tag.value())),
                     exc_tag_);
+                builder.CreateStore(message, exc_message_);
+                builder.CreateStore(message_len, exc_message_len_);
               }
             } else {
               // The runtime takes a fresh reference for the propagated exception; the catch

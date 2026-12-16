@@ -1,0 +1,2 @@
+@exit abort
+uncaught MyError: boom

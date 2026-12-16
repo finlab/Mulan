@@ -312,11 +312,16 @@ BlockId MirLowering::ensure_unwind() {
   return function_unwind_;
 }
 
-BlockId MirLowering::emit_raise(TypeId tag, Span span) {
+BlockId MirLowering::emit_raise(TypeId tag, Span span, std::string message,
+                                std::vector<mir::Operand> message_args) {
   const BlockId fail = new_block();
   const BlockId saved = current_block_;
   current_block_ = fail;
-  emit(mir::Stmt{span, mir::RaiseExceptionStmt{tag, {}}});
+  mir::RaiseExceptionStmt raise{};
+  raise.tag = tag;
+  raise.message = std::move(message);
+  raise.message_args = std::move(message_args);
+  emit(mir::Stmt{span, std::move(raise)});
   if (unwind_exceptions_) {
     // The raise unwinds like a throwing call; its landing pad runs the scope cleanups.
     emit_exception_check();

@@ -139,7 +139,7 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
           enter.destination = guard;
           enter.value = mir::Operand{
               object_type, mir::Place{MirLocalId{data.object.value()}, {}}};
-          enter.oom_fail = emit_raise(types_.out_of_memory_error_type(), statement.span);
+          enter.oom_fail = emit_raise(types_.out_of_memory_error_type(), statement.span, "out of memory");
           emit(mir::Stmt{statement.span, std::move(enter)});
           if (data.body.valid()) lower_stmt(hir_.stmt(data.body));
           emit_scope_drops(block_scopes_.size() - 1, statement.span);
@@ -151,7 +151,7 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
           mir::TagCheckStmt check;
           check.value = mir::Operand{variant_type, std::move(variant)};
           check.alternative = data.alternative;
-          check.fail = emit_raise(types_.borrow_conflict_error_type(), statement.span);
+          check.fail = emit_raise(types_.borrow_conflict_error_type(), statement.span, "borrow conflict");
           emit(mir::Stmt{statement.span, std::move(check)});
         } else if constexpr (std::is_same_v<T, hir::HirRelease>) {
           TypeId place_type = types_.error_type();
@@ -604,7 +604,7 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
           if (types_.is_dynamic_array(place_type)) {
             mir::BorrowCheckStmt check;
             check.value = mir::Operand{place_type, place};
-            check.fail = emit_raise(types_.borrow_conflict_error_type(), statement.span);
+            check.fail = emit_raise(types_.borrow_conflict_error_type(), statement.span, "borrow conflict");
             emit(mir::Stmt{statement.span, std::move(check)});
           }
           const auto* move = std::get_if<hir::HirMove>(&value_expr.data);
@@ -681,7 +681,7 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
           mir::WeakUpgradeStmt upgrade;
           upgrade.destination = MirLocalId{data.local.value()};
           upgrade.weak = lower_expr(data.value);
-          upgrade.fail = emit_raise(types_.weak_error_type(), statement.span);
+          upgrade.fail = emit_raise(types_.weak_error_type(), statement.span, "weak reference expired");
           emit(mir::Stmt{statement.span, std::move(upgrade)});
         } else if constexpr (std::is_same_v<T, hir::HirIf>) {
           mir::Operand condition = lower_expr(data.condition);
@@ -798,7 +798,7 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
               mir::CheckNullStmt null_check;
               null_check.pointer = thrown.value;
               null_check.fail =
-                  emit_raise(types_.null_reference_error_type(), statement.span);
+                  emit_raise(types_.null_reference_error_type(), statement.span, "null reference");
               emit(mir::Stmt{statement.span, std::move(null_check)});
             }
           } else if (data.value_binding.valid() && data.tag_binding.valid()) {
@@ -840,7 +840,7 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
               delegate_type, mir::Place{MirLocalId{data.delegate.value()}, {}}};
           spawn.destination = MirLocalId{data.handle.value()};
           spawn.oom_fail =
-              emit_raise(types_.out_of_memory_error_type(), statement.span);
+              emit_raise(types_.out_of_memory_error_type(), statement.span, "out of memory");
           emit(mir::Stmt{statement.span, std::move(spawn)});
         } else if constexpr (std::is_same_v<T, hir::HirTaskJoin>) {
           const TypeId ptr_type = types_.pointer_to(types_.byte_type());
@@ -895,7 +895,7 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
           mir::TaskListCreateStmt create;
           create.destination = MirLocalId{data.list.value()};
           create.oom_fail =
-              emit_raise(types_.out_of_memory_error_type(), statement.span);
+              emit_raise(types_.out_of_memory_error_type(), statement.span, "out of memory");
           emit(mir::Stmt{statement.span, std::move(create)});
         } else if constexpr (std::is_same_v<T, hir::HirTaskListSpawn>) {
           mir::TaskListSpawnStmt spawn;
@@ -907,7 +907,7 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
           spawn.delegate = mir::Operand{
               delegate_type, mir::Place{MirLocalId{data.delegate.value()}, {}}};
           spawn.oom_fail =
-              emit_raise(types_.out_of_memory_error_type(), statement.span);
+              emit_raise(types_.out_of_memory_error_type(), statement.span, "out of memory");
           (void)ptr_type;
           emit(mir::Stmt{statement.span, std::move(spawn)});
         } else if constexpr (std::is_same_v<T, hir::HirTaskListJoin>) {

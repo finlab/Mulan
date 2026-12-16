@@ -5893,6 +5893,33 @@ Reserve a per-execution-context task-local slot in the Phase 1 runtime.
   record and root context; get/set are single pointer accesses with no locking and are
   not called by existing programs. No L1 benchmark or linked-size comparison was run.
 
+#### build 836 — 2026-12-16
+
+Fix reopened regression issues in uncaught diagnostics, directive constants, declaration-order
+bounds, and sibling-bound inference.
+
+- Uncaught exception diagnostics: `RaiseExceptionStmt` carries an optional format/message and
+  integer operands; bounds checks report `index N out of bounds for length M`, arithmetic checks
+  report the failed operation, and thrown classes with a `message` field (`String` or
+  `const char*`) expose it. Unwind runtime (`muc_rt_throw_msg`, `MUC_RUNTIME_VERSION` 4) and
+  pending-lowering state both print `uncaught <type>[: <message>]`; `AssertionError` reports
+  `assertion failed at <file>:<line>:<column>`. Regressions: `uncaught_bounds_message`,
+  `uncaught_arithmetic_message`, `uncaught_user_message`; existing uncaught expectations updated.
+- Directive manifest constants: same-unit recording and cross-unit loader export support
+  `float`/`double` constants and public enum members (`Color.Red` and `Red`, unit-qualified
+  `dep.Color.Red`/`dep.Red`); directive arithmetic handles floating operands. Regressions:
+  `if_float_const`, `if_enum_member`, `if_enum_xunit`.
+- Declaration-order array bounds: `predeclare_manifest_consts` registers simple built-in scalar
+  manifest constants before struct bodies and unit variables lower, so `const int N = ...;`
+  can size struct fields and unit-level arrays. Regression: `const_bound_decl`.
+- Generic sibling constraints: `infer_constraint_bindings` binds unbound sibling parameters from
+  nominal conformance evidence (e.g. `T: IIter<U>` with `It : IIter<int>`) for free functions,
+  methods, and type-guessing; generic interface instances record their name/type arguments, and
+  `guess_expr_type` no longer lowers return types with unbound parameters. Regression:
+  `generic_sibling_bound_param`.
+- README: version/build line now references `VERSION` instead of a hand-written stale number.
+- Tests: unit 632/632, regression 1154/1154, CTest 340/340.
+
 #### build 835 — 2026-12-16
 
 Fix static-array default-construction unwind cleanup and generic duplicate-method checks.

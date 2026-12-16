@@ -43,7 +43,7 @@ struct Frame {
   std::size_t forced_ordinal = 0;
 };
 
-enum class TypeKindish { Other, Int, Bool };
+enum class TypeKindish { Other, Int, Bool, Float };
 
 bool all_active(const std::vector<Frame>& stack) {
   for (const Frame& frame : stack) {
@@ -224,6 +224,8 @@ DirectiveSpliceResult splice_impl(const TokenStream& tokens, const SourceManager
       case TokenKind::KwIsize: declared = TypeKindish::Int; bits = 64; break;
       case TokenKind::KwUsize: declared = TypeKindish::Int; bits = 64; is_unsigned = true; break;
       case TokenKind::KwBool: declared = TypeKindish::Bool; break;
+      case TokenKind::KwFloat: declared = TypeKindish::Float; bits = 32; break;
+      case TokenKind::KwDouble: declared = TypeKindish::Float; bits = 64; break;
       default: return;
     }
     DirectiveValue value;
@@ -235,6 +237,16 @@ DirectiveSpliceResult splice_impl(const TokenStream& tokens, const SourceManager
     }
     if (declared == TypeKindish::Bool) {
       if (value.kind != DirectiveValue::Kind::Bool) return;
+    } else if (declared == TypeKindish::Float) {
+      if (value.kind == DirectiveValue::Kind::Int) {
+        value.kind = DirectiveValue::Kind::Float;
+        value.floating = static_cast<double>(value.integer);
+      }
+      if (value.kind != DirectiveValue::Kind::Float) return;
+      value.bits = bits;
+      if (bits == 32) {
+        value.floating = static_cast<double>(static_cast<float>(value.floating));
+      }
     } else {
       if (value.kind != DirectiveValue::Kind::Int) return;
       value.bits = bits;
@@ -242,6 +254,54 @@ DirectiveSpliceResult splice_impl(const TokenStream& tokens, const SourceManager
       value.integer = int_ops::wrap_integer(value.integer, bits, is_unsigned);
     }
     user_consts[name] = value;
+  };
+  // Records a top-level `enum Name { A, B, ... }` so `#if Color.A` and bare `A` work.
+  const auto record_user_enum = [&](std::size_t begin, std::size_t end) {
+    std::size_t i = begin;
+    while (i < end && (out.tokens[i].kind == TokenKind::KwPublic ||
+                       out.tokens[i].kind == TokenKind::KwPrivate ||
+                       out.tokens[i].kind == TokenKind::KwInternal ||
+                       out.tokens[i].kind == TokenKind::KwExport)) {
+      ++i;
+    }
+    if (i >= end || out.tokens[i].kind != TokenKind::KwEnum) return;
+    ++i;
+    if (i >= end || out.tokens[i].kind != TokenKind::Identifier) return;
+    const std::string enum_name(sources.text(out.tokens[i].span));
+    ++i;
+    while (i < end && out.tokens[i].kind != TokenKind::LBrace) ++i;
+    if (i >= end) return;
+    ++i;
+    while (i < end && out.tokens[i].kind != TokenKind::RBrace) {
+      if (out.tokens[i].kind != TokenKind::Identifier) {
+        ++i;
+        continue;
+      }
+      const std::string member(sources.text(out.tokens[i].span));
+      ++i;
+      DirectiveValue value;
+      value.kind = DirectiveValue::Kind::Enum;
+      value.enum_type = enum_name;
+      value.text = member;
+      user_consts[enum_name + "." + member] = value;
+      user_consts[member] = value;
+      int depth = 0;
+      while (i < end) {
+        const TokenKind kind = out.tokens[i].kind;
+        if (kind == TokenKind::LParen || kind == TokenKind::LBracket ||
+            kind == TokenKind::LBrace) {
+          ++depth;
+        } else if (kind == TokenKind::RParen || kind == TokenKind::RBracket ||
+                   kind == TokenKind::RBrace) {
+          if (depth == 0) break;
+          --depth;
+        } else if (kind == TokenKind::Comma && depth == 0) {
+          ++i;
+          break;
+        }
+        ++i;
+      }
+    }
   };
   // `use a.b, c;` makes the constants of those units visible to later conditions.
   const auto note_use_units = [&](std::size_t begin, std::size_t end) {
@@ -295,8 +355,9 @@ DirectiveSpliceResult splice_impl(const TokenStream& tokens, const SourceManager
       ++content_depth;
     } else if (token.kind == TokenKind::RBrace) {
       if (content_depth > 0 && --content_depth == 0) {
-        statement_begin = out.tokens.size();
+        record_user_enum(statement_begin, out.tokens.size());
         top_level_end = out.tokens.size();
+        statement_begin = out.tokens.size();
       }
     } else if (token.kind == TokenKind::Semicolon && content_depth == 0) {
       top_level_end = out.tokens.size();

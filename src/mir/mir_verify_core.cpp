@@ -550,6 +550,9 @@ namespace mir_verify_detail {
               if (!types_.is_class(data.tag)) {
                 fail("raise: tag is not a class");
               }
+              for (const mir::Operand& argument : data.message_args) {
+                if (!check_operand(function, argument, "raise message argument")) return;
+              }
               if (!check_unwind_edge(function, data.unwind, "raise")) return;
             } else if constexpr (std::is_same_v<T, mir::FreeObjectStmt>) {
               if (!check_operand(function, data.value, "free object")) return;

@@ -55,7 +55,15 @@ enum class TypeKindish { Other, Int, Bool };
 
 DirectiveValue unit_const_value(const UnitConstValue& constant) {
   DirectiveValue value;
-  if (constant.is_bool) {
+  if (constant.is_enum) {
+    value.kind = DirectiveValue::Kind::Enum;
+    value.enum_type = constant.enum_type;
+    value.text = constant.enum_member;
+  } else if (constant.is_float) {
+    value.kind = DirectiveValue::Kind::Float;
+    value.floating = constant.floating;
+    value.bits = constant.bits;
+  } else if (constant.is_bool) {
     value.kind = DirectiveValue::Kind::Bool;
     value.boolean = constant.boolean;
   } else {
@@ -277,9 +285,31 @@ class Evaluator {
       const TokenKind kind = peek().kind;
       const Span span = advance().span;
       DirectiveValue rhs = parse_multiplicative();
-      if (lhs.kind != DirectiveValue::Kind::Int || rhs.kind != DirectiveValue::Kind::Int) {
-        fail(span, "arithmetic requires integer operands");
+      const bool lhs_numeric = lhs.kind == DirectiveValue::Kind::Int ||
+                               lhs.kind == DirectiveValue::Kind::Float;
+      const bool rhs_numeric = rhs.kind == DirectiveValue::Kind::Int ||
+                               rhs.kind == DirectiveValue::Kind::Float;
+      if (!lhs_numeric || !rhs_numeric) {
+        fail(span, "arithmetic requires numeric operands");
         return DirectiveValue{};
+      }
+      if (lhs.kind == DirectiveValue::Kind::Float ||
+          rhs.kind == DirectiveValue::Kind::Float) {
+        const double l = lhs.kind == DirectiveValue::Kind::Float
+                             ? lhs.floating
+                             : static_cast<double>(lhs.integer);
+        const double r = rhs.kind == DirectiveValue::Kind::Float
+                             ? rhs.floating
+                             : static_cast<double>(rhs.integer);
+        DirectiveValue result;
+        result.kind = DirectiveValue::Kind::Float;
+        result.bits = std::max(lhs.bits, rhs.bits);
+        const double raw = kind == TokenKind::Plus ? l + r : l - r;
+        result.floating = result.bits == 32
+                              ? static_cast<double>(static_cast<float>(raw))
+                              : raw;
+        lhs = result;
+        continue;
       }
       lhs = promoted(lhs);
       rhs = promoted(rhs);
@@ -301,9 +331,39 @@ class Evaluator {
       const TokenKind kind = peek().kind;
       const Span span = advance().span;
       DirectiveValue rhs = parse_unary();
-      if (lhs.kind != DirectiveValue::Kind::Int || rhs.kind != DirectiveValue::Kind::Int) {
-        fail(span, "arithmetic requires integer operands");
+      const bool lhs_numeric = lhs.kind == DirectiveValue::Kind::Int ||
+                               lhs.kind == DirectiveValue::Kind::Float;
+      const bool rhs_numeric = rhs.kind == DirectiveValue::Kind::Int ||
+                               rhs.kind == DirectiveValue::Kind::Float;
+      if (!lhs_numeric || !rhs_numeric) {
+        fail(span, "arithmetic requires numeric operands");
         return DirectiveValue{};
+      }
+      if (lhs.kind == DirectiveValue::Kind::Float ||
+          rhs.kind == DirectiveValue::Kind::Float) {
+        if (kind == TokenKind::Percent) {
+          fail(span, "remainder requires integer operands");
+          return DirectiveValue{};
+        }
+        const double l = lhs.kind == DirectiveValue::Kind::Float
+                             ? lhs.floating
+                             : static_cast<double>(lhs.integer);
+        const double r = rhs.kind == DirectiveValue::Kind::Float
+                             ? rhs.floating
+                             : static_cast<double>(rhs.integer);
+        if (kind == TokenKind::Slash && r == 0.0) {
+          fail(span, "division by zero in directive condition");
+          return DirectiveValue{};
+        }
+        DirectiveValue result;
+        result.kind = DirectiveValue::Kind::Float;
+        result.bits = std::max(lhs.bits, rhs.bits);
+        const double raw = kind == TokenKind::Star ? l * r : l / r;
+        result.floating = result.bits == 32
+                              ? static_cast<double>(static_cast<float>(raw))
+                              : raw;
+        lhs = result;
+        continue;
       }
       lhs = promoted(lhs);
       rhs = promoted(rhs);
@@ -765,6 +825,7 @@ class Evaluator {
       value.kind = DirectiveValue::Kind::Float;
       value.floating = token.is_float32 ? static_cast<double>(static_cast<float>(token.float_value))
                                         : token.float_value;
+      value.bits = token.is_float32 ? 32 : 64;
       return value;
     }
     if (token.kind == TokenKind::KwTrue || token.kind == TokenKind::KwFalse) {
@@ -792,17 +853,21 @@ class Evaluator {
       }
       if (dot_count > 0) {
         // A unit-qualified constant: `unit.name.CONST` (unit names may contain dots).
-        const std::size_t last = qualified.rfind('.');
-        const std::string unit_name = qualified.substr(0, last);
-        const std::string constant_name = qualified.substr(last + 1);
-        if (active_units_.contains(unit_name)) {
+        // Try every active unit prefix so dotted unit names and `unit.Enum.Member` work.
+        for (const std::string& unit_name : active_units_) {
+          const std::string prefix = unit_name + ".";
+          if (qualified.compare(0, prefix.size(), prefix) != 0) continue;
           const auto unit = unit_consts_.find(unit_name);
-          if (unit != unit_consts_.end()) {
-            const auto constant = unit->second.find(constant_name);
-            if (constant != unit->second.end()) {
-              return unit_const_value(constant->second);
-            }
+          if (unit == unit_consts_.end()) continue;
+          const auto constant =
+              unit->second.find(qualified.substr(prefix.size()));
+          if (constant != unit->second.end()) {
+            return unit_const_value(constant->second);
           }
+        }
+        if (const auto direct = user_consts_.find(qualified);
+            direct != user_consts_.end()) {
+          return direct->second;
         }
         if (dot_count == 1) {
           DirectiveValue value;

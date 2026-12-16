@@ -76,6 +76,7 @@ hir::HirUnit HirBuilder::build() {
   declare_interfaces();
   collect_signature_closure();
   check_type_name_conflicts();
+  predeclare_manifest_consts();
   declare_struct_bodies();
 
   declare_extensions();
