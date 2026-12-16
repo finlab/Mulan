@@ -22,15 +22,15 @@ public extend Result<T, E> {
     // `(move value).unwrap()` at the call site.
     T unwrap_or(T fallback) move {
         match move this {
-            Ok(item): { return move item; }
+            Ok(item): { return item; }
             Err(_): { }
         }
-        return move fallback;
+        return fallback;
     }
 
     T unwrap() move {
         match move this {
-            Ok(item): { return move item; }
+            Ok(item): { return item; }
             Err(_): { throw InvalidOperationError(); }
         }
         throw InvalidOperationError();
@@ -38,8 +38,8 @@ public extend Result<T, E> {
 
     Result<U, E> map<U>((T) => U f) move {
         match move this {
-            Ok(item): { return Ok(f(move item)); }
-            Err(error): { return Err(move error); }
+            Ok(item): { return Ok(f(item)); }
+            Err(error): { return Err(error); }
         }
     }
 }

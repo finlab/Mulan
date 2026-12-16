@@ -22,15 +22,15 @@ public extend Option<T> {
     // `(move value).unwrap()` at the call site.
     T unwrap_or(T fallback) move {
         match move this {
-            Some(item): { return move item; }
+            Some(item): { return item; }
             None: { }
         }
-        return move fallback;
+        return fallback;
     }
 
     T unwrap() move {
         match move this {
-            Some(item): { return move item; }
+            Some(item): { return item; }
             None: { throw InvalidOperationError(); }
         }
         throw InvalidOperationError();
@@ -38,7 +38,7 @@ public extend Option<T> {
 
     Option<U> map<U>((T) => U f) move {
         match move this {
-            Some(item): { return Some(f(move item)); }
+            Some(item): { return Some(f(item)); }
             None: { return None; }
         }
     }

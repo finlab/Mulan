@@ -1162,6 +1162,10 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
           error(expr.span, DiagId::SemaConstMethod,
                 "cannot call a non-const method on a const receiver");
         }
+        const bool const_receiver_move =
+            function.is_move_method &&
+            (types_.is_const(receiver_type) ||
+             (receiver.has_value() && place_is_const(*receiver)));
         if (function.is_move_method) {
           const auto prepared = prepare_move_receiver(
               *member.base, receiver_type, expr.span, via_pointer, receiver);
@@ -1235,6 +1239,15 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
         fill_default_arguments(callee, args, expr.span);
         note_call_arguments(callee, 0, args, expr.span);
         HirExprId call_expr = add(function.return_type, hir::HirCall{callee, std::move(args)});
+        if (const_receiver_move && types_.valid(function.return_type) &&
+            !types_.is_void(function.return_type) &&
+            !types_.is_error(function.return_type) &&
+            !types_.is_const(function.return_type)) {
+          // A copy of a const receiver keeps the const view: consuming methods such as
+          // Option<C>.unwrap() yield a const result instead of a mutable alias.
+          const TypeId view = types_.const_type(function.return_type);
+          call_expr = add(view, hir::HirConvert{call_expr});
+        }
         if (unit_.function(callee).returns_ref && !want_ref_pointer) {
           call_expr = read_ref_result(call_expr, expr.span);
         }

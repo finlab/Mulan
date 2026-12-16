@@ -315,11 +315,19 @@ std::vector<ast::Param> Parser::parse_params(bool* variadic) {
       advance();
       advance();
       param.mode = ast::ParamMode::ConstRef;
-    } else if (match(TokenKind::KwConst)) {
-      param.mode = ast::ParamMode::Const;
     }
+    const bool leading_const =
+        param.mode == ast::ParamMode::Value && at(TokenKind::KwConst);
 
     param.type = parse_type();
+    // A leading top-level `const T` parameter is the readonly parameter mode (ignored in
+    // the signature); `const T*` / `const T[]` keep the qualifier on the pointee/element,
+    // and a trailing `const` qualifies the type itself.
+    if (leading_const && param.type != nullptr &&
+        param.mode == ast::ParamMode::Value && param.type->is_const) {
+      param.mode = ast::ParamMode::Const;
+      param.type->is_const = false;
+    }
     if (param.type == nullptr) {
       // Skip to the end of the parameter list so parsing can continue.
       while (!at_end() && !at(TokenKind::RParen) && !at(TokenKind::Comma)) advance();

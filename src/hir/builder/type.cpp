@@ -438,6 +438,15 @@ TypeId HirBuilder::lower_type_impl(const ast::TypeExpr& type) {
     }
     case ast::NodeKind::FunctionType: {
       const auto& function = static_cast<const ast::FunctionType&>(type);
+      // Top-level const on value parameters/returns is not part of the function
+      // signature (S11.4.R01.1/R01.4); class/interface handle views keep their qualifier.
+      const auto signature_type = [&](TypeId lowered) {
+        if (types_.is_const(lowered) && !types_.is_class(lowered) &&
+            !types_.is_interface_value(lowered)) {
+          return types_.unqualified(lowered);
+        }
+        return lowered;
+      };
       std::vector<TypeId> params;
       for (const ast::TypeExpr* param : function.params) {
         TypeId lowered_param = param != nullptr ? lower_type(*param) : types_.error_type();
@@ -446,11 +455,12 @@ TypeId HirBuilder::lower_type_impl(const ast::TypeExpr& type) {
                 "function pointer parameter cannot be 'void'");
           lowered_param = types_.error_type();
         }
-        params.push_back(lowered_param);
+        params.push_back(signature_type(lowered_param));
       }
-      const TypeId return_type = function.return_type != nullptr
-                                     ? lower_type(*function.return_type)
-                                     : types_.error_type();
+      TypeId return_type = function.return_type != nullptr
+                               ? lower_type(*function.return_type)
+                               : types_.error_type();
+      return_type = signature_type(return_type);
       if (types_.is_elements(types_.unqualified(return_type))) {
         error(type.span, DiagId::SemaTypeMismatch,
               "'Elements<T>' is a borrowed view and cannot be returned");
