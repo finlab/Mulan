@@ -504,6 +504,7 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
       return built;
     };
     bool saw_else = false;
+    bool all_nullable_arms_return = true;
     std::vector<TypeId> seen_class_patterns;
     for (const ast::MatchArmAst& arm : arm_list) {
       if (saw_else && arm.pattern != nullptr) {
@@ -518,6 +519,7 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
         HirExprId condition = with_guard(arm.guard, not_done());
         const HirStmtId body =
             build_isolated_nullable_arm(arm);
+        if (!always_returns(body)) all_nullable_arms_return = false;
         hir::HirBlock wrapped;
         if (body.valid()) wrapped.stmts.push_back(body);
         wrapped.stmts.push_back(mark_done());
@@ -543,6 +545,7 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
         condition = with_guard(arm.guard, condition);
         const HirStmtId body =
             build_isolated_nullable_arm(arm);
+        if (!always_returns(body)) all_nullable_arms_return = false;
         hir::HirBlock wrapped;
         if (body.valid()) wrapped.stmts.push_back(body);
         wrapped.stmts.push_back(mark_done());
@@ -660,6 +663,7 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
       }
       const HirStmtId body =
           build_isolated_nullable_arm(arm);
+      if (!always_returns(body)) all_nullable_arms_return = false;
       if (arm.guard != nullptr) {
         const HirExprId guard = build_expr(*arm.guard, types_.bool_type());
         if (unit_.expr(guard).type != types_.bool_type()) {
@@ -754,6 +758,9 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
     }
     hir::HirBlock nullable_block;
     nullable_block.stmts = std::move(nullable_stmts);
+    if (saw_else && all_nullable_arms_return) {
+      nullable_block.stmts.push_back(unit_.add_stmt(span, hir::HirUnreachable{}));
+    }
     return unit_.add_stmt(span, std::move(nullable_block));
   }
   if (!types_.is_error(type) && !types_.is_integer(type) && !types_.is_bool(type) &&

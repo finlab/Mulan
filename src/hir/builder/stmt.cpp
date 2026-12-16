@@ -801,7 +801,25 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
       const HirStmtId result =
           build_match(match_statement.scrutinee, match_statement.arms, match_statement.span);
       initialized_locals_ = std::move(saved_init);
-      flow_terminated_ = saved_term;
+      const auto branch_returns = [&](const ast::Stmt* stmt, const auto& self) -> bool {
+        if (stmt == nullptr) return false;
+        if (stmt->kind == ast::NodeKind::Return ||
+            stmt->kind == ast::NodeKind::ThrowStmt) {
+          return true;
+        }
+        if (stmt->kind == ast::NodeKind::Block) {
+          const auto& block = static_cast<const ast::BlockStmt&>(*stmt);
+          return !block.stmts.empty() && self(block.stmts.back(), self);
+        }
+        return false;
+      };
+      bool has_else = false;
+      bool all_arms_terminate = !match_statement.arms.empty();
+      for (const ast::MatchArmAst& arm : match_statement.arms) {
+        if (arm.pattern == nullptr) has_else = true;
+        if (!branch_returns(arm.body, branch_returns)) all_arms_terminate = false;
+      }
+      flow_terminated_ = saved_term || (has_else && all_arms_terminate);
       return result;
     }
     case ast::NodeKind::ForInStmt: {

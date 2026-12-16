@@ -275,8 +275,23 @@ TypeId HirBuilder::instantiate_generic_class(
             key, GenericMethodDecl{method, generic.unit, instance, false, bindings, 0});
         continue;
       }
-      error(method->span, DiagId::SemaUnsupported,
-            "methods of a generic type cannot declare their own type parameters yet");
+      const std::uint64_t key = method_key(instance, method->name);
+      if (const auto existing = generic_methods_.find(key);
+          existing != generic_methods_.end()) {
+        if (same_generic_signature(*existing->second.declaration, *method)) {
+          error(method->span, DiagId::SemaDuplicateName,
+                "duplicate generic method '" +
+                    std::string(interner_.view(method->name)) + "'");
+          continue;
+        }
+        const std::uint32_t ordinal = static_cast<std::uint32_t>(
+            extra_generic_methods_[key].size()) + 1;
+        extra_generic_methods_[key].push_back(
+            GenericMethodDecl{method, generic.unit, instance, false, bindings, ordinal});
+        continue;
+      }
+      generic_methods_.emplace(
+          key, GenericMethodDecl{method, generic.unit, instance, false, bindings, 0});
       continue;
     }
     if (is_static && method->is_operator) {
