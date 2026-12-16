@@ -335,8 +335,16 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
                   i < param_modes.size() ? param_modes[i] : hir::ParamMode::Value;
               const hir::HirLocal parameter{InternedString{}, expected_arg, true, false,
                                             expr.span, false, mode};
-              args.push_back(materialize_copy(
-                  build_argument(*call.args[i], parameter, expr.span), expr.span));
+              const HirExprId arg = materialize_copy(
+                  build_argument(*call.args[i], parameter, expr.span), expr.span);
+              if (function.is_variadic && i >= param_types.size()) {
+                const TypeId arg_type = unit_.expr(arg).type;
+                if (!types_.is_error(arg_type) && !c_abi_compatible(arg_type)) {
+                  error(call.args[i]->span, DiagId::SemaTypeMismatch,
+                        "variadic argument type is not C-compatible");
+                }
+              }
+              args.push_back(arg);
             }
             const TypeId call_result = function.return_type;
             const bool call_returns_ref = function.returns_ref;
@@ -980,7 +988,7 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
               error(expr.span, DiagId::SemaUnsafeRequired,
                     "dynamic ref-returning calls require an 'unsafe' block");
             }
-            call = read_ref_result(call, expr.span);
+            if (!want_ref_pointer) call = read_ref_result(call, expr.span);
           }
           return finish(call);
         }

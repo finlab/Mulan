@@ -229,10 +229,7 @@ HirExprId HirBuilder::build_bracketed_array_literal(const ast::ArrayLiteralExpr&
               "range fill value does not fit in unsigned element type");
         return make_error(where);
       }
-      const std::uint64_t magnitude =
-          negative ? static_cast<std::uint64_t>(-(value + 1)) + 1
-                   : static_cast<std::uint64_t>(value);
-      if (!types_.integer_fits(element_type, magnitude)) {
+      if (!types_.integer_value_fits(element_type, value)) {
         error(where, DiagId::SemaTypeMismatch,
               "range fill value does not fit in element type");
         return make_error(where);
@@ -433,8 +430,13 @@ HirExprId HirBuilder::build_bracketed_array_literal(const ast::ArrayLiteralExpr&
         const hir::HirFunction& function = unit_.function(id);
         if (!function.is_implicit || function.params.size() != 2) continue;
         const hir::HirLocal& param = function.locals[function.params[1].value()];
-        if (param.mode != hir::ParamMode::Value) continue;
-        const TypeId param_base = types_.unqualified(param.type);
+        if (param.mode != hir::ParamMode::Value && param.mode != hir::ParamMode::ConstRef) {
+          continue;
+        }
+        TypeId param_base = types_.unqualified(param.type);
+        if (param.mode == hir::ParamMode::ConstRef && types_.is_pointer(param_base)) {
+          param_base = types_.unqualified(types_.info(param_base).element);
+        }
         if (!types_.is_elements(param_base)) continue;
         const TypeId candidate = types_.info(param_base).element;
         if (!element_type.valid()) {

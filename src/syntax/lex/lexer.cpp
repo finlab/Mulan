@@ -10,6 +10,7 @@
 
 #include <cerrno>
 #include <cstdint>
+#include <cmath>
 #include <cstdlib>
 #include <optional>
 #include <string>
@@ -422,7 +423,10 @@ void Lexer::lex_number() {
     char* end = nullptr;
     errno = 0;
     const double value = std::strtod(cleaned.c_str(), &end);
-    if (errno == ERANGE || end != cleaned.c_str() + cleaned.size()) {
+    // ERANGE also flags subnormal results; only true overflow/underflow is invalid.
+    const bool range_error =
+        errno == ERANGE && (value == 0.0 || std::isinf(value));
+    if (range_error || end != cleaned.c_str() + cleaned.size()) {
       report(DiagId::LexInvalidNumber, begin, numeric_end, "invalid float literal");
     } else {
       token.float_value = value;

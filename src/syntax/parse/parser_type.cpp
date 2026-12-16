@@ -389,6 +389,27 @@ bool Parser::generic_decl_ahead(std::size_t less_pos) const {
     }
     ++i;
   }
+  // Skip declarator suffixes (`*`, `[N]`, `[]`, `const`) before the variable name.
+  while (true) {
+    const TokenKind kind = peek(i).kind;
+    if (kind == TokenKind::Star || kind == TokenKind::KwConst) {
+      ++i;
+      continue;
+    }
+    if (kind == TokenKind::LBracket) {
+      std::size_t depth = 1;
+      ++i;
+      while (depth != 0) {
+        const TokenKind next = peek(i).kind;
+        if (next == TokenKind::EndOfFile || next == TokenKind::Semicolon) return false;
+        if (next == TokenKind::LBracket) ++depth;
+        if (next == TokenKind::RBracket) --depth;
+        ++i;
+      }
+      continue;
+    }
+    break;
+  }
   if (peek(i).kind != TokenKind::Identifier) return false;
   const TokenKind after = peek(i + 1).kind;
   return after == TokenKind::Equal || after == TokenKind::Semicolon ||
