@@ -820,19 +820,109 @@ HirStmtId HirBuilder::build_is_pattern_if(const ast::IfStmt& statement) {
 HirStmtId HirBuilder::build_match_arm_body(const ast::MatchArmAst& arm,
                                            LocalId result_local, TypeId result_type) {
   if (!result_local.valid()) {
-    return arm.body != nullptr ? build_block(*arm.body) : HirStmtId{};
+    if (arm.body != nullptr) return build_block(*arm.body);
+    if (arm.single == nullptr) return HirStmtId{};
+    auto saved_scope = scope_;
+    const std::size_t saved_borrows = active_local_borrows_.size();
+    scope_marks_.push_back(static_cast<std::uint32_t>(current_->locals.size()));
+    scope_declared_.push_back({});
+    const HirStmtId body = build_stmt(*arm.single);
+    active_local_borrows_.resize(saved_borrows);
+    scope_marks_.pop_back();
+    scope_declared_.pop_back();
+    scope_ = std::move(saved_scope);
+    hir::HirBlock block;
+    if (body.valid()) block.stmts.push_back(body);
+    return unit_.add_stmt(arm.span, std::move(block));
   }
-  if (arm.value == nullptr) return HirStmtId{};
+  if (arm.body != nullptr) {
+    if (arm.body->stmts.empty() ||
+        arm.body->stmts.back()->kind != ast::NodeKind::ExprStmt) {
+      error(arm.body->span, DiagId::MatchArmNoValue,
+            "match expression arm must end with a non-void expression statement");
+      return HirStmtId{};
+    }
+    const ast::Stmt* last = arm.body->stmts.back();
+    const ast::Expr* tail_expr = static_cast<const ast::ExprStmt*>(last)->expr;
+    if (tail_expr == nullptr) {
+      error(last->span, DiagId::MatchArmNoValue,
+            "match expression arm must end with a non-void expression statement");
+      return HirStmtId{};
+    }
+    std::vector<HirStmtId> saved_pending = std::move(pending_stmts_);
+    pending_stmts_.clear();
+    auto saved_scope = scope_;
+    const std::size_t saved_borrows = active_local_borrows_.size();
+    scope_marks_.push_back(static_cast<std::uint32_t>(current_->locals.size()));
+    scope_declared_.push_back({});
+    hir::HirBlock block;
+    for (std::size_t i = 0; i + 1 < arm.body->stmts.size(); ++i) {
+      const HirStmtId id = build_stmt(*arm.body->stmts[i]);
+      if (id.valid()) block.stmts.push_back(id);
+    }
+    pending_stmts_.clear();
+    HirExprId value = build_expr(*tail_expr, result_type);
+    std::vector<HirStmtId> local_pending = std::move(pending_stmts_);
+    pending_stmts_.clear();
+    active_local_borrows_.resize(saved_borrows);
+    scope_marks_.pop_back();
+    scope_declared_.pop_back();
+    scope_ = std::move(saved_scope);
+    pending_stmts_ = std::move(saved_pending);
+    if (!value.valid()) return HirStmtId{};
+    TypeId value_type = unit_.expr(value).type;
+    if (types_.is_void(value_type) || types_.is_error(value_type)) {
+      if (!types_.is_error(value_type)) {
+        error(last->span, DiagId::MatchArmNoValue,
+              "match expression arm must end with a non-void expression statement");
+      }
+      return HirStmtId{};
+    }
+    if (result_type.valid() && value_type != result_type) {
+      value = coerce(value, result_type, last->span);
+      if (!value.valid() || types_.is_error(unit_.expr(value).type)) return HirStmtId{};
+    }
+    for (HirStmtId pending : local_pending) block.stmts.push_back(pending);
+    if (!emit_value_into_local(result_local, result_type, value, last->span, block.stmts)) {
+      return HirStmtId{};
+    }
+    return unit_.add_stmt(arm.body->span, std::move(block));
+  }
+  if (arm.single == nullptr) return HirStmtId{};
+  if (arm.single->kind != ast::NodeKind::ExprStmt) {
+    error(arm.single->span, DiagId::MatchArmNoValue,
+          "match expression arm must be a non-void expression statement or a block");
+    return HirStmtId{};
+  }
+  const auto* single_expr = static_cast<const ast::ExprStmt*>(arm.single);
+  if (single_expr->expr == nullptr) {
+    error(arm.single->span, DiagId::MatchArmNoValue,
+          "match expression arm must be a non-void expression statement or a block");
+    return HirStmtId{};
+  }
   std::vector<HirStmtId> saved_pending = std::move(pending_stmts_);
   pending_stmts_.clear();
-  HirExprId value = build_expr(*arm.value, result_type);
+  HirExprId value = build_expr(*single_expr->expr, result_type);
   std::vector<HirStmtId> local_pending = std::move(pending_stmts_);
   pending_stmts_ = std::move(saved_pending);
   if (!value.valid()) return HirStmtId{};
+  TypeId value_type = unit_.expr(value).type;
+  if (types_.is_void(value_type) || types_.is_error(value_type)) {
+    if (!types_.is_error(value_type)) {
+      error(arm.single->span, DiagId::MatchArmNoValue,
+            "match expression arm must end with a non-void expression statement");
+    }
+    return HirStmtId{};
+  }
+  if (result_type.valid() && value_type != result_type) {
+    value = coerce(value, result_type, arm.single->span);
+    if (!value.valid() || types_.is_error(unit_.expr(value).type)) return HirStmtId{};
+  }
   hir::HirBlock block;
   block.stmts = std::move(local_pending);
-  block.stmts.push_back(unit_.add_stmt(
-      arm.span, hir::HirAssign{hir::HirPlace{result_local, {}}, value}));
+  if (!emit_value_into_local(result_local, result_type, value, arm.span, block.stmts)) {
+    return HirStmtId{};
+  }
   return unit_.add_stmt(arm.span, std::move(block));
 }
 
@@ -842,8 +932,9 @@ HirExprId HirBuilder::build_match_expression(const ast::MatchExpr& expr,
   if (!result_type.valid() || types_.is_error(result_type) || types_.is_void(result_type)) {
     result_type = TypeId{};
     for (const ast::MatchArmAst& arm : expr.arms) {
-      if (arm.value == nullptr) continue;
-      if (const auto type = guess_expr_type(*arm.value); type.has_value()) {
+      const ast::Expr* arm_value = match_arm_value_expr(arm);
+      if (arm_value == nullptr) continue;
+      if (const auto type = guess_expr_type(*arm_value); type.has_value()) {
         result_type = *type;
         break;
       }
@@ -854,6 +945,7 @@ HirExprId HirBuilder::build_match_expression(const ast::MatchExpr& expr,
           "cannot infer the type of a match expression");
     return make_error(expr.span);
   }
+  if (!types_.is_error(result_type)) result_type = types_.unqualified(result_type);
   const LocalId result = add_local(
       interner_.intern("$match" + std::to_string(match_counter_++)), result_type,
       false, false, expr.span, false);
@@ -863,7 +955,9 @@ HirExprId HirBuilder::build_match_expression(const ast::MatchExpr& expr,
       build_match(expr.scrutinee, expr.arms, expr.span, result, result_type);
   if (!match_statement.valid()) return make_error(expr.span);
   pending_stmts_.push_back(match_statement);
-  return unit_.add_expr(result_type, expr.span,
-                        hir::HirPlaceRead{hir::HirPlace{result, {}}});
+  const HirExprId result_read = unit_.add_expr(
+      result_type, expr.span, hir::HirPlaceRead{hir::HirPlace{result, {}}});
+  move_exprs_.insert(result_read.value());
+  return result_read;
 }
 }  // namespace muc

@@ -346,17 +346,24 @@ std::vector<ast::Param> Parser::parse_params(bool* variadic) {
   return params;
 }
 
-ast::BlockStmt* Parser::parse_block() {
+ast::BlockStmt* Parser::parse_block(bool value_block) {
   const Span start = peek().span;
   if (!expect(TokenKind::LBrace, "'{'")) return nullptr;
 
   auto* block = program_.make<ast::BlockStmt>(start);
+  const bool saved_elision = allow_trailing_semicolon_elision_;
+  const bool saved_value_context = value_block_context_;
+  value_block_context_ = value_block;
   while (!at(TokenKind::RBrace) && !at_end()) {
     const std::size_t before = pos_;
+    allow_trailing_semicolon_elision_ = true;
     ast::Stmt* statement = parse_statement();
+    allow_trailing_semicolon_elision_ = saved_elision;
     if (statement != nullptr) block->stmts.push_back(statement);
     if (pos_ == before) advance();
   }
+  allow_trailing_semicolon_elision_ = saved_elision;
+  value_block_context_ = saved_value_context;
   if (!expect(TokenKind::RBrace, "'}'")) {
     block->span = finish(start);
     return block;

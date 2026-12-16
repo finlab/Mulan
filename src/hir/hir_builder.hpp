@@ -212,6 +212,21 @@ class HirBuilder {
                                                LocalId result_local, TypeId result_type);
   [[nodiscard]] HirExprId build_match_expression(const ast::MatchExpr& expr,
                                                  TypeId expected = TypeId{});
+  // Builds a value-form block (05 S05.1.R04): preceding statements run in the block scope,
+  // the final non-void expression statement yields the block value.
+  [[nodiscard]] HirExprId build_value_block_expr(const ast::BlockStmt* block, TypeId expected,
+                                                 Span span, DiagId missing_diag,
+                                                 std::string_view missing_message);
+  [[nodiscard]] HirExprId build_value_block_parts(const ast::BlockStmt* block,
+                                                  const ast::Expr* tail_expr, TypeId expected,
+                                                  Span span, DiagId missing_diag,
+                                                  std::string_view missing_message);
+  // Moves/copies/constructs `value` into an already-declared destination local (used by
+  // value-form blocks to preserve copy/move hook semantics).
+  bool emit_value_into_local(LocalId destination, TypeId type, HirExprId value, Span span,
+                             std::vector<HirStmtId>& out);
+  [[nodiscard]] HirExprId build_unsafe_value_expression(const ast::UnsafeValueExpr& expr,
+                                                        TypeId expected, Span span);
   [[nodiscard]] HirStmtId build_variant_guarded_match(
       const ast::Expr* scrutinee_expr, const std::vector<ast::MatchArmAst>& arms, Span span,
       HirExprId scrutinee, TypeId type, LocalId result_local, TypeId result_type);

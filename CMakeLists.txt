@@ -137,6 +137,7 @@ add_library(muc_core STATIC
   src/hir/builder/for.cpp
   src/hir/builder/match.cpp
   src/hir/builder/match_variant.cpp
+  src/hir/builder/value_block.cpp
   src/hir/builder/expr_type.cpp
   src/hir/builder/escape.cpp
   src/hir/builder/lambda.cpp

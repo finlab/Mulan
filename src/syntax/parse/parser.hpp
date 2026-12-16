@@ -109,7 +109,7 @@ class Parser {
   [[nodiscard]] bool at_primitive_type() const;
 
   // statements
-  ast::BlockStmt* parse_block();
+  ast::BlockStmt* parse_block(bool value_block = false);
   ast::Stmt* parse_statement();
   ast::Stmt* parse_return_statement();
   ast::Stmt* parse_decl_statement(bool consume_semicolon = true);
@@ -127,6 +127,10 @@ class Parser {
   ast::Stmt* parse_throw_statement();
   ast::Stmt* parse_para_statement();
   ast::Expr* parse_para_expression();
+  ast::Expr* parse_value_expression();
+  ast::Expr* parse_unsafe_value_expression();
+  [[nodiscard]] bool expect_statement_semicolon();
+  [[nodiscard]] bool parse_match_arm_body(ast::MatchArmAst& arm, bool expression_context);
   [[nodiscard]] bool lambda_ahead() const;
   ast::Expr* parse_lambda_expression();
   ast::Stmt* parse_match_statement();
@@ -136,6 +140,8 @@ class Parser {
   [[nodiscard]] bool has_safety_doc_before(const Token& token) const;
   void check_unsafe_fn_safety_doc(const Token& unsafe_token);
   [[nodiscard]] bool at_decl_statement() const;
+  [[nodiscard]] bool para_postfix_expression_ahead() const;
+  [[nodiscard]] bool keyword_construct_ends_block() const;
   [[nodiscard]] bool generic_decl_ahead(std::size_t less_pos) const;
   std::vector<ast::Param> parse_params(bool* variadic = nullptr);
   ast::ConstraintExpr* parse_constraint();
@@ -169,6 +175,14 @@ class Parser {
   std::size_t pos_ = 0;
   int pending_greater_ = 0;
   std::size_t previous_ = 0;
+  // True while parsing statements directly inside a `{ ... }` block: the final simple
+  // statement before `}` may omit its semicolon (05 S05.1.R04).
+  bool allow_trailing_semicolon_elision_ = false;
+  // True while parsing the body of an expression-position value block; a final statement
+  // that starts with `match`/`para` is parsed as its expression form.
+  bool value_block_context_ = false;
+  // Nesting depth of `unsafe` blocks; a value-form unsafe block is only legal at depth 0.
+  std::size_t unsafe_block_depth_ = 0;
   ast::Program program_;
   // User type names declared so far; used to tell `P* q` (declaration) from `a * b`.
   std::unordered_set<std::string> declared_types_;

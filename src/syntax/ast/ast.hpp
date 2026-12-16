@@ -60,6 +60,7 @@ enum class NodeKind : std::uint8_t {
   SizeofType,
   SizeofExpr,
   MatchExpr,
+  UnsafeValueExpr,
   Offsetof,
 
   Block,
@@ -534,8 +535,8 @@ struct MatchArmAst {
   Span span;
   Expr* pattern = nullptr;  // nullptr for '_'
   Expr* guard = nullptr;
-  BlockStmt* body = nullptr;
-  Expr* value = nullptr;  // expression-form arm value (`pattern: expr;`)
+  BlockStmt* body = nullptr;  // block arm
+  Stmt* single = nullptr;     // single-statement arm (may be ExprStmt for value arms)
 };
 
 // `match expr { ... }` in expression position; each arm yields a value.
@@ -563,6 +564,19 @@ struct UnsafeStmt final : Stmt {
   UnsafeStmt(Span span, BlockStmt* body, bool has_safety_comment,
              bool safety_comment_empty = false)
       : Stmt(NodeKind::UnsafeStmt, span),
+        body(body),
+        has_safety_comment(has_safety_comment),
+        safety_comment_empty(safety_comment_empty) {}
+  BlockStmt* body = nullptr;
+  bool has_safety_comment = false;
+  bool safety_comment_empty = false;
+};
+
+// Value form of `unsafe { ... }` in a whitelisted position (05 S05.6.R02.6).
+struct UnsafeValueExpr final : Expr {
+  UnsafeValueExpr(Span span, BlockStmt* body, bool has_safety_comment,
+                  bool safety_comment_empty = false)
+      : Expr(NodeKind::UnsafeValueExpr, span),
         body(body),
         has_safety_comment(has_safety_comment),
         safety_comment_empty(safety_comment_empty) {}
@@ -603,10 +617,16 @@ struct ParaStmt final : Stmt {
   std::vector<BlockStmt*> sections;
 };
 
+struct ParaSectionAst {
+  Span span;
+  BlockStmt* body = nullptr;  // statements before the final value statement
+  Expr* value = nullptr;      // final value expression (null when missing)
+};
+
 struct ParaExpr final : Expr {
-  ParaExpr(Span span, std::vector<Expr*> sections)
+  ParaExpr(Span span, std::vector<ParaSectionAst> sections)
       : Expr(NodeKind::ParaExpr, span), sections(std::move(sections)) {}
-  std::vector<Expr*> sections;
+  std::vector<ParaSectionAst> sections;
 };
 
 struct ParaForExpr final : Expr {

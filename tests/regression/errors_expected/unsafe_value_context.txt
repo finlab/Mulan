@@ -1,0 +1,1 @@
+@error E_UNSAFE_VALUE_CONTEXT

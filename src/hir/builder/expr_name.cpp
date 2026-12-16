@@ -468,9 +468,12 @@ HirExprId HirBuilder::build_para_expression(const ast::Expr& expr, TypeId expect
         active_captures_ = &first_captures;
         capture_boundary_ = current_->locals.size();
         captured_this_ = false;
-        const HirExprId first = build_expr(*para.sections[0], TypeId{});
+        const HirExprId first = build_value_block_parts(
+            para.sections[0].body, para.sections[0].value, TypeId{}, expr.span,
+            DiagId::SemaParaSectionType,
+            "each 'para' expression section must end with a non-void expression statement");
         check_para_captures(expr.span);
-        const TypeId element = unit_.expr(first).type;
+        const TypeId element = types_.unqualified(unit_.expr(first).type);
         if (types_.is_void(element) || types_.is_error(element)) {
           error(expr.span, DiagId::SemaParaSectionType,
                 "each 'para' expression section must produce a value");
@@ -483,7 +486,10 @@ HirExprId HirBuilder::build_para_expression(const ast::Expr& expr, TypeId expect
           active_captures_ = &captures;
           capture_boundary_ = current_->locals.size();
           captured_this_ = false;
-          values.push_back(build_expr(*para.sections[i], element));
+          values.push_back(build_value_block_parts(
+              para.sections[i].body, para.sections[i].value, element, expr.span,
+              DiagId::SemaParaSectionType,
+              "each 'para' expression section must end with a non-void expression statement"));
           check_para_captures(expr.span);
         }
         const TypeId array_type = types_.array_of(element, para.sections.size());

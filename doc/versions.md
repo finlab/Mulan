@@ -5893,6 +5893,39 @@ Reserve a per-execution-context task-local slot in the Phase 1 runtime.
   record and root context; get/set are single pointer accesses with no locking and are
   not called by existing programs. No L1 benchmark or linked-size comparison was run.
 
+#### build 839 — 2026-12-17
+
+Implement unified block value rules and `unsafe` value blocks (decision 131).
+
+- Parser: the final simple statement directly before `}` may omit its trailing `;` in every
+  block (non-final statements still require `;`; standalone `;` remains an error); `match`
+  statement and expression arms share block-or-single-statement syntax, with `:` followed by
+  `{` always a block arm; `para` expression sections and `para for` expression bodies parse as
+  blocks and take the final value statement; `unsafe { ... }` parses in value-form expression
+  context only at the whitelisted positions (local declaration initializer, simple `=`
+  assignment RHS, `return` operand), rejecting nested/subexpression/parenthesized uses with
+  `E_UNSAFE_VALUE_CONTEXT`.
+- AST/HIR/MIR: `UnsafeValueExpr`, unified `MatchArmAst` (`body`/`single`), `ParaSectionAst`;
+  value-block lowering keeps the block's lexical scope, evaluates the final value statement
+  before drops, and preserves copy/move hook semantics; match block and single-statement arms
+  yield values through the same path; `para` sections evaluate preceding statements and the
+  tail value in one scope; nested `match`/`para` expressions are accepted as final value
+  statements; MIR block-scope collection now walks nested statement groups (so value-block
+  result declarations and hook-initialized locals are dropped at the right scope exit).
+- Diagnostics: `E_MATCH_ARM_NO_VALUE`, `E_UNSAFE_VALUE_CONTEXT`, `E_UNSAFE_VALUE_MISSING`;
+  updated `E_PARA_SECTION_TYPE` / `E_PARA_FOR_RESULT` checks and messages.
+- Tests: new positive regression cases `value_blocks`, `value_blocks_more`,
+  `value_blocks_extra`, `value_blocks_string`, `value_blocks_dtor`, `value_blocks_tail`;
+  obsolete parse-error fixtures `match_mixed_forms` / `match_stmt_no_brace` moved to positive
+  cases; new negative cases for unsafe value missing/context/nested, match arm missing value,
+  `para` section/`para for` missing value, and non-final missing semicolon; parser unit test
+  updated. Unit 633/633, regression 1175/1175, CTest 340/340.
+- Performance/size: not affected for existing programs — value-form blocks lower to the same
+  HIR statements and MIR operations as the equivalent inline code, unified `match` arm parsing
+  preserves the existing HIR for previously valid forms, and no runtime, stdlib, layout, or C
+  ABI path changed. No L1 benchmark or linked-size comparison was run, so no faster/smaller
+  claim is made.
+
 #### build 838 — 2026-12-17
 
 Fix struct default member initializers to share the class initialization model.

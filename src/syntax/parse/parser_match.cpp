@@ -90,7 +90,7 @@ ast::Stmt* Parser::parse_for_in_statement(bool is_para, ast::Expr** para_value) 
   ast::Expr* trailing_value = nullptr;
   ast::BlockStmt* body = nullptr;
   if (is_para) {
-    body = parse_para_for_body(&trailing_value);
+    body = parse_para_for_body(para_value != nullptr ? &trailing_value : nullptr);
   } else {
     if (!at(TokenKind::LBrace)) {
       error_expected("'{' after the for-in header");
@@ -112,65 +112,31 @@ ast::Stmt* Parser::parse_for_in_statement(bool is_para, ast::Expr** para_value) 
 }
 
 ast::BlockStmt* Parser::parse_para_for_body(ast::Expr** para_value) {
-  const Span start = peek().span;
-  if (!expect(TokenKind::LBrace, "'{' after the para for header")) return nullptr;
-  auto* block = program_.make<ast::BlockStmt>(start);
-  while (!at(TokenKind::RBrace) && !at_end()) {
-    const std::size_t before = pos_;
-    bool statement_start = at(TokenKind::LBrace) || at_decl_statement();
-    if (at(TokenKind::Identifier) && token_text(peek()) == "lock" &&
-        peek(1).kind == TokenKind::LBrace) {
-      statement_start = true;
-    }
-    switch (peek().kind) {
-      case TokenKind::KwReturn:
-      case TokenKind::KwIf:
-      case TokenKind::KwWhile:
-      case TokenKind::KwFor:
-      case TokenKind::KwUnsafe:
-      case TokenKind::KwMatch:
-      case TokenKind::KwBreak:
-      case TokenKind::KwContinue:
-      case TokenKind::KwTry:
-      case TokenKind::KwThrow:
-      case TokenKind::KwPara:
-      case TokenKind::KwStatic:
-      case TokenKind::Hash:
-        statement_start = true;
-        break;
-      default: break;
-    }
-    if (statement_start) {
-      ast::Stmt* statement = parse_statement();
-      if (statement != nullptr) block->stmts.push_back(statement);
-      if (pos_ == before) advance();
-      continue;
-    }
-    ast::Stmt* statement = parse_expr_statement(false);
-    if (statement == nullptr) {
-      if (pos_ == before) advance();
-      continue;
-    }
-    if (match(TokenKind::Semicolon)) {
-      block->stmts.push_back(statement);
-      continue;
-    }
-    if (at(TokenKind::RBrace) && statement->kind == ast::NodeKind::ExprStmt) {
-      if (para_value != nullptr) {
-        *para_value = static_cast<ast::ExprStmt*>(statement)->expr;
-      }
-      break;
-    }
-    error(peek(), DiagId::ParseExpectedToken,
-          "expected ';' after an expression in a 'para for' body");
-    break;
+  if (!at(TokenKind::LBrace)) {
+    error_expected("'{' after the para for header");
+    skip_statement();
+    return nullptr;
   }
-  if (!expect(TokenKind::RBrace, "'}'")) {
-    block->span = finish(start);
-    return block;
+  ast::BlockStmt* block = parse_block(para_value != nullptr);
+  if (block == nullptr) return nullptr;
+  if (para_value != nullptr && !block->stmts.empty() &&
+      block->stmts.back()->kind == ast::NodeKind::ExprStmt) {
+    *para_value = static_cast<ast::ExprStmt*>(block->stmts.back())->expr;
+    block->stmts.pop_back();
   }
-  block->span = finish(start);
   return block;
+}
+
+bool Parser::parse_match_arm_body(ast::MatchArmAst& arm, bool expression_context) {
+  if (at(TokenKind::LBrace)) {
+    arm.body = parse_block(expression_context);
+    return arm.body != nullptr;
+  }
+  const bool saved_elision = allow_trailing_semicolon_elision_;
+  allow_trailing_semicolon_elision_ = false;
+  arm.single = parse_statement();
+  allow_trailing_semicolon_elision_ = saved_elision;
+  return arm.single != nullptr;
 }
 
 ast::Stmt* Parser::parse_match_statement() {
@@ -248,12 +214,10 @@ ast::Stmt* Parser::parse_match_statement() {
       skip_statement();
       continue;
     }
-    if (!at(TokenKind::LBrace)) {
-      error_expected("'{' for a match arm");
+    if (!parse_match_arm_body(arm, false)) {
       skip_statement();
       continue;
     }
-    arm.body = parse_block();
     arms.push_back(arm);
   }
   if (!expect(TokenKind::RBrace, "'}'")) {
@@ -336,12 +300,7 @@ ast::Expr* Parser::parse_match_expression() {
       skip_statement();
       continue;
     }
-    arm.value = parse_expression();
-    if (arm.value == nullptr) {
-      skip_statement();
-      continue;
-    }
-    if (!expect(TokenKind::Semicolon, "';'")) {
+    if (!parse_match_arm_body(arm, true)) {
       skip_statement();
       continue;
     }

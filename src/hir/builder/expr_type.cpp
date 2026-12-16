@@ -362,8 +362,9 @@ std::optional<TypeId> HirBuilder::guess_expr_type(const ast::Expr& expr) {
     case ast::NodeKind::MatchExpr: {
       const auto& match_expr = static_cast<const ast::MatchExpr&>(expr);
       for (const ast::MatchArmAst& arm : match_expr.arms) {
-        if (arm.value == nullptr) continue;
-        if (const auto type = guess_expr_type(*arm.value); type.has_value()) return type;
+        const ast::Expr* arm_value = match_arm_value_expr(arm);
+        if (arm_value == nullptr) continue;
+        if (const auto type = guess_expr_type(*arm_value); type.has_value()) return type;
       }
       return std::nullopt;
     }

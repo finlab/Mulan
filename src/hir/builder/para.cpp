@@ -186,6 +186,7 @@ std::optional<HirBuilder::ParaLiftedSection> HirBuilder::lift_para_section(
   captured_this_ = false;
 
   HirStmtId section_stmt{};
+  std::vector<HirStmtId> section_prefix;
   HirExprId section_value{};
   TypeId result_type{};
   if (block != nullptr && value != nullptr) {
@@ -193,12 +194,10 @@ std::optional<HirBuilder::ParaLiftedSection> HirBuilder::lift_para_section(
     const std::size_t saved_block_borrows = active_local_borrows_.size();
     scope_marks_.push_back(static_cast<std::uint32_t>(current_->locals.size()));
     scope_declared_.push_back({});
-    hir::HirBlock statements;
     for (const ast::Stmt* statement : block->stmts) {
       const HirStmtId lowered = build_stmt(*statement);
-      if (lowered.valid()) statements.stmts.push_back(lowered);
+      if (lowered.valid()) section_prefix.push_back(lowered);
     }
-    section_stmt = unit_.add_stmt(block->span, std::move(statements));
     section_value = build_expr(*value, expected);
     if (section_value.valid()) result_type = unit_.expr(section_value).type;
     active_local_borrows_.resize(saved_block_borrows);
@@ -212,6 +211,13 @@ std::optional<HirBuilder::ParaLiftedSection> HirBuilder::lift_para_section(
     if (section_value.valid()) result_type = unit_.expr(section_value).type;
   } else {
     error(span, DiagId::SemaUnsupported, "empty 'para' section");
+  }
+  if (section_value.valid()) {
+    const TypeId raw = unit_.expr(section_value).type;
+    result_type = types_.unqualified(raw);
+    if (result_type != raw && !types_.is_error(result_type)) {
+      section_value = coerce(section_value, result_type, span);
+    }
   }
   const auto pending_from_section = std::move(pending_stmts_);
   pending_stmts_.clear();
@@ -301,7 +307,11 @@ std::optional<HirBuilder::ParaLiftedSection> HirBuilder::lift_para_section(
   }
 
   hir::HirBlock section_body;
-  if (block != nullptr && section_stmt.valid()) section_body.stmts.push_back(section_stmt);
+  if (block != nullptr && value != nullptr) {
+    for (HirStmtId prefix : section_prefix) section_body.stmts.push_back(prefix);
+  } else if (section_stmt.valid()) {
+    section_body.stmts.push_back(section_stmt);
+  }
   for (HirStmtId pending : pending_from_section) section_body.stmts.push_back(pending);
   if (value != nullptr) {
     hir::HirPlace result_place{
@@ -466,16 +476,23 @@ HirExprId HirBuilder::build_parallel_para_expression(const ast::ParaExpr& para,
   items.reserve(para.sections.size());
   TypeId element{};
   for (std::size_t i = 0; i < para.sections.size(); ++i) {
-    const ast::Expr* section_expr = para.sections[i];
+    const ast::ParaSectionAst& section = para.sections[i];
+    const ast::BlockStmt* section_body = section.body;
+    const ast::Expr* section_expr = section.value;
+    if (section_expr == nullptr) {
+      error(section.span, DiagId::SemaParaSectionType,
+            "each 'para' expression section must end with a non-void expression statement");
+      return {};
+    }
     const TypeId section_expected = i == 0 ? TypeId{} : element;
     const auto lifted =
-        lift_para_section(nullptr, section_expr, section_expected, span);
+        lift_para_section(section_body, section_expr, section_expected, span);
     if (!lifted.has_value()) return {};
     if (i == 0) {
       element = lifted->result_type;
       if (types_.is_void(element) || types_.is_error(element)) {
         if (!types_.is_error(element)) {
-          error(span, DiagId::SemaParaSectionType,
+          error(section.span, DiagId::SemaParaSectionType,
                 "each 'para' expression section must produce a value");
         }
         return {};

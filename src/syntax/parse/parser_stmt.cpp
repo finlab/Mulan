@@ -31,7 +31,13 @@ ast::Stmt* Parser::parse_statement() {
   NestingGuard guard(*this);
   if (!guard.ok()) return nullptr;
   switch (peek().kind) {
-    case TokenKind::LBrace: return parse_block();
+    case TokenKind::LBrace: {
+      const bool saved_elision = allow_trailing_semicolon_elision_;
+      allow_trailing_semicolon_elision_ = false;
+      ast::BlockStmt* block = parse_block();
+      allow_trailing_semicolon_elision_ = saved_elision;
+      return block;
+    }
     case TokenKind::Semicolon: {
       const Token& token = advance();
       // A standalone `;` is not a statement (05 S05.1.R01.2); `for` header clauses are
@@ -46,22 +52,31 @@ ast::Stmt* Parser::parse_statement() {
       return peek(1).kind == TokenKind::LParen ? parse_for_statement()
                                                : parse_for_in_statement();
     case TokenKind::KwUnsafe: return parse_unsafe_statement();
-    case TokenKind::KwMatch: return parse_match_statement();
+    case TokenKind::KwMatch:
+      if (value_block_context_ && keyword_construct_ends_block()) {
+        return parse_expr_statement();
+      }
+      return parse_match_statement();
     case TokenKind::KwBreak: {
       const Span start = peek().span;
       advance();
-      if (!expect(TokenKind::Semicolon, "';'")) return nullptr;
+      if (!expect_statement_semicolon()) return nullptr;
       return program_.make<ast::BreakStmt>(finish(start));
     }
     case TokenKind::KwContinue: {
       const Span start = peek().span;
       advance();
-      if (!expect(TokenKind::Semicolon, "';'")) return nullptr;
+      if (!expect_statement_semicolon()) return nullptr;
       return program_.make<ast::ContinueStmt>(finish(start));
     }
     case TokenKind::KwTry: return parse_try_statement();
     case TokenKind::KwThrow: return parse_throw_statement();
-    case TokenKind::KwPara: return parse_para_statement();
+    case TokenKind::KwPara:
+      if (para_postfix_expression_ahead() ||
+          (value_block_context_ && keyword_construct_ends_block())) {
+        return parse_expr_statement();
+      }
+      return parse_para_statement();
     case TokenKind::KwStatic:
       error(peek(), DiagId::SemaUnsupported,
             "'static' has been removed: local variables do not need it");
@@ -91,12 +106,119 @@ ast::Stmt* Parser::parse_statement() {
   return parse_expr_statement();
 }
 
+bool Parser::expect_statement_semicolon() {
+  if (match(TokenKind::Semicolon)) return true;
+  if (allow_trailing_semicolon_elision_ && at(TokenKind::RBrace)) return true;
+  return expect(TokenKind::Semicolon, "';'");
+}
+
+bool Parser::para_postfix_expression_ahead() const {
+  if (peek().kind != TokenKind::KwPara) return false;
+  if (peek(1).kind != TokenKind::LBrace) return false;
+  int depth = 0;
+  bool started = false;
+  std::size_t after = tokens_.tokens.size();
+  for (std::size_t i = pos_ + 1; i < tokens_.tokens.size(); ++i) {
+    const TokenKind kind = tokens_.tokens[i].kind;
+    if (kind == TokenKind::LBrace) {
+      ++depth;
+      started = true;
+    } else if (kind == TokenKind::RBrace) {
+      --depth;
+      if (started && depth == 0) {
+        after = i + 1;
+        break;
+      }
+    } else if (kind == TokenKind::EndOfFile) {
+      return false;
+    }
+  }
+  if (after >= tokens_.tokens.size()) return false;
+  switch (tokens_.tokens[after].kind) {
+    case TokenKind::LBracket:
+    case TokenKind::Dot:
+    case TokenKind::Arrow:
+    case TokenKind::LParen:
+    case TokenKind::KwAs:
+    case TokenKind::Question:
+      return true;
+    default:
+      return false;
+  }
+}
+
+bool Parser::keyword_construct_ends_block() const {
+  std::size_t open = tokens_.tokens.size();
+  for (std::size_t i = pos_; i < tokens_.tokens.size(); ++i) {
+    const TokenKind kind = tokens_.tokens[i].kind;
+    if (kind == TokenKind::LBrace) {
+      open = i;
+      break;
+    }
+    if (kind == TokenKind::Semicolon || kind == TokenKind::RBrace ||
+        kind == TokenKind::EndOfFile) {
+      return false;
+    }
+  }
+  if (open == tokens_.tokens.size()) return false;
+  int depth = 0;
+  std::size_t after = tokens_.tokens.size();
+  for (std::size_t i = open; i < tokens_.tokens.size(); ++i) {
+    const TokenKind kind = tokens_.tokens[i].kind;
+    if (kind == TokenKind::LBrace) {
+      ++depth;
+    } else if (kind == TokenKind::RBrace) {
+      --depth;
+      if (depth == 0) {
+        after = i + 1;
+        break;
+      }
+    } else if (kind == TokenKind::EndOfFile) {
+      return false;
+    }
+  }
+  if (after >= tokens_.tokens.size()) return false;
+  if (tokens_.tokens[after].kind == TokenKind::RBrace) return true;
+  return tokens_.tokens[after].kind == TokenKind::Semicolon &&
+         after + 1 < tokens_.tokens.size() &&
+         tokens_.tokens[after + 1].kind == TokenKind::RBrace;
+}
+
+ast::Expr* Parser::parse_value_expression() {
+  if (!at(TokenKind::KwUnsafe)) return parse_expression();
+  if (unsafe_block_depth_ > 0) {
+    error(peek(), DiagId::UnsafeValueContext,
+          "an unsafe value block cannot be nested inside another unsafe block");
+  }
+  return parse_unsafe_value_expression();
+}
+
+ast::Expr* Parser::parse_unsafe_value_expression() {
+  const Span start = peek().span;
+  const SafetyComment safety = safety_comment_before(peek());
+  advance();  // 'unsafe'
+  if (!at(TokenKind::LBrace)) {
+    error_expected("'{' after 'unsafe'");
+    return nullptr;
+  }
+  ++unsafe_block_depth_;
+  ast::BlockStmt* body = parse_block(/*value_block=*/true);
+  --unsafe_block_depth_;
+  if (body == nullptr) return nullptr;
+  return program_.make<ast::UnsafeValueExpr>(finish(start), body,
+                                             safety != SafetyComment::None,
+                                             safety == SafetyComment::Empty);
+}
+
 ast::Stmt* Parser::parse_return_statement() {
   const Span start = peek().span;
   advance();  // 'return'
   ast::Expr* value = nullptr;
-  if (!at(TokenKind::Semicolon) && !at_end()) value = parse_expression();
-  if (!expect(TokenKind::Semicolon, "';'")) return nullptr;
+  const bool at_elided_end = allow_trailing_semicolon_elision_ && at(TokenKind::RBrace);
+  if (!at(TokenKind::Semicolon) && !at_elided_end && !at_end()) {
+    value = parse_value_expression();
+  }
+  if (!expect_statement_semicolon()) return nullptr;
   return program_.make<ast::ReturnStmt>(finish(start), value);
 }
 
@@ -210,12 +332,12 @@ ast::Stmt* Parser::parse_decl_statement(bool consume_semicolon) {
     }
     const InternedString name = intern(advance());
     ast::Expr* init = nullptr;
-    if (match(TokenKind::Equal)) init = parse_expression();
+    if (match(TokenKind::Equal)) init = parse_value_expression();
     if (at(TokenKind::Comma)) {
       error(peek(), DiagId::SemaUnsupported,
             "'auto' declarations cannot declare multiple variables");
     }
-    if (consume_semicolon && !expect(TokenKind::Semicolon, "';'")) return nullptr;
+    if (consume_semicolon && !expect_statement_semicolon()) return nullptr;
     return program_.make<ast::DeclStmt>(finish(start), nullptr, is_const, true, name, init);
   }
 
@@ -231,7 +353,9 @@ ast::Stmt* Parser::parse_decl_statement(bool consume_semicolon) {
   }
   const InternedString name = intern(advance());
   ast::Expr* init = nullptr;
-  if (match(TokenKind::Equal)) init = parse_expression();
+  if (match(TokenKind::Equal)) {
+    init = is_ref ? parse_expression() : parse_value_expression();
+  }
   auto* declaration = program_.make<ast::DeclStmt>(
       finish(start), type, is_const, false, name, init, is_ref);
   while (match(TokenKind::Comma)) {
@@ -242,14 +366,14 @@ ast::Stmt* Parser::parse_decl_statement(bool consume_semicolon) {
     const InternedString extra_name = intern(advance());
     ast::Expr* extra_init = nullptr;
     if (match(TokenKind::Equal)) {
-      extra_init = parse_expression();
+      extra_init = is_ref ? parse_expression() : parse_value_expression();
     } else {
       error(peek(), DiagId::SemaMissingInitializer,
             "each declaration in a declaration list needs an initializer");
     }
     declaration->extra_declarators.emplace_back(extra_name, extra_init);
   }
-  if (consume_semicolon && !expect(TokenKind::Semicolon, "';'")) return nullptr;
+  if (consume_semicolon && !expect_statement_semicolon()) return nullptr;
   return declaration;
 }
 
@@ -269,7 +393,7 @@ ast::Stmt* Parser::parse_expr_statement(bool consume_semicolon) {
       skip_statement();
       return nullptr;
     }
-    if (consume_semicolon && !expect(TokenKind::Semicolon, "';'")) return nullptr;
+    if (consume_semicolon && !expect_statement_semicolon()) return nullptr;
     return make_increment(target, finish(start), increment);
   }
   ast::Expr* expr = parse_expression();
@@ -279,21 +403,22 @@ ast::Stmt* Parser::parse_expr_statement(bool consume_semicolon) {
   }
   if (const auto op = assign_op(peek().kind)) {
     advance();
-    ast::Expr* value = parse_expression();
+    ast::Expr* value =
+        *op == ast::AssignOp::Assign ? parse_value_expression() : parse_expression();
     if (value == nullptr) {
       skip_statement();
       return nullptr;
     }
-    if (consume_semicolon && !expect(TokenKind::Semicolon, "';'")) return nullptr;
+    if (consume_semicolon && !expect_statement_semicolon()) return nullptr;
     return program_.make<ast::AssignStmt>(finish(start), expr, *op, value);
   }
   if (at(TokenKind::PlusPlus) || at(TokenKind::MinusMinus)) {
     const bool increment = at(TokenKind::PlusPlus);
     advance();
-    if (consume_semicolon && !expect(TokenKind::Semicolon, "';'")) return nullptr;
+    if (consume_semicolon && !expect_statement_semicolon()) return nullptr;
     return make_increment(expr, finish(start), increment);
   }
-  if (consume_semicolon && !expect(TokenKind::Semicolon, "';'")) return nullptr;
+  if (consume_semicolon && !expect_statement_semicolon()) return nullptr;
   return program_.make<ast::ExprStmt>(finish(start), expr);
 }
 
@@ -420,13 +545,24 @@ ast::Expr* Parser::parse_para_expression() {
     return program_.make<ast::ParaForExpr>(finish(start), loop_stmt);
   }
   if (!expect(TokenKind::LBrace, "'{' after 'para'")) return nullptr;
-  std::vector<ast::Expr*> sections;
+  std::vector<ast::ParaSectionAst> sections;
   while (!at(TokenKind::RBrace) && !at_end()) {
-    if (!expect(TokenKind::LBrace, "'{' to open a para section")) return nullptr;
-    ast::Expr* value = parse_expression();
-    if (value == nullptr) return nullptr;
-    sections.push_back(value);
-    if (!expect(TokenKind::RBrace, "'}' to close a para section")) return nullptr;
+    if (!at(TokenKind::LBrace)) {
+      error(peek(), DiagId::ParseExpectedToken, "expected a para section block");
+      skip_statement();
+      continue;
+    }
+    ast::BlockStmt* block = parse_block(/*value_block=*/true);
+    if (block == nullptr) return nullptr;
+    ast::ParaSectionAst section;
+    section.span = block->span;
+    section.body = block;
+    if (!block->stmts.empty() &&
+        block->stmts.back()->kind == ast::NodeKind::ExprStmt) {
+      section.value = static_cast<ast::ExprStmt*>(block->stmts.back())->expr;
+      block->stmts.pop_back();
+    }
+    sections.push_back(section);
   }
   if (!expect(TokenKind::RBrace, "'}' after para sections")) return nullptr;
   if (sections.empty()) {
@@ -440,9 +576,7 @@ ast::Stmt* Parser::parse_para_statement() {
   advance();  // 'para'
   if (at(TokenKind::KwFor)) {
     ast::Stmt* loop = parse_for_in_statement(/*is_para=*/true);
-    if (loop != nullptr && static_cast<ast::ForInStmt*>(loop)->para_value != nullptr) {
-      (void)match(TokenKind::Semicolon);
-    }
+    if (loop != nullptr) (void)match(TokenKind::Semicolon);
     return loop;
   }
   if (!expect(TokenKind::LBrace, "'{' after 'para'")) {
@@ -522,11 +656,12 @@ ast::Stmt* Parser::parse_try_statement() {
 ast::Stmt* Parser::parse_throw_statement() {
   const Span start = peek().span;
   advance();  // 'throw'
-  if (match(TokenKind::Semicolon)) {
+  const bool at_elided_end = allow_trailing_semicolon_elision_ && at(TokenKind::RBrace);
+  if (match(TokenKind::Semicolon) || at_elided_end) {
     return program_.make<ast::ThrowStmt>(finish(start), nullptr, true);
   }
   ast::Expr* value = parse_expression();
-  if (!expect(TokenKind::Semicolon, "';'")) return nullptr;
+  if (!expect_statement_semicolon()) return nullptr;
   return program_.make<ast::ThrowStmt>(finish(start), value, false);
 }
 
@@ -552,7 +687,9 @@ ast::Stmt* Parser::parse_unsafe_statement() {
     skip_statement();
     return nullptr;
   }
+  ++unsafe_block_depth_;
   ast::BlockStmt* body = parse_block();
+  --unsafe_block_depth_;
   if (body == nullptr) return nullptr;
   return program_.make<ast::UnsafeStmt>(finish(start), body, safety != SafetyComment::None,
                                        safety == SafetyComment::Empty);

@@ -5,5 +5,5 @@ int f(int x) {
         else: return 0;
     }
 }
-int main() { return f(1); }
+int main() { if f(1) != 1 { return 1; } return 0; }
 
