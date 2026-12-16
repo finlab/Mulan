@@ -582,8 +582,17 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
           }
           std::vector<HirExprId> args;
           args.reserve(call.args.size() + 1);
-          args.push_back(unit_.add_expr(param_types[0], expr.span,
-                                        hir::HirPlaceRead{hir::HirPlace{current_this_, {}}}));
+          const TypeId this_local_type =
+              current_->locals[current_this_.value()].type;
+          HirExprId this_value = unit_.add_expr(
+              this_local_type, expr.span,
+              hir::HirPlaceRead{hir::HirPlace{current_this_, {}}});
+          if (!convert_to(this_value, param_types[0])) {
+            error(expr.span, DiagId::SemaTypeMismatch,
+                  "cannot pass 'this' to method '" +
+                      std::string(interner_.view(callee_name)) + "'");
+          }
+          args.push_back(this_value);
           for (std::size_t i = 0; i < call.args.size(); ++i) {
             const TypeId expected_arg =
                 i + 1 < param_types.size() ? param_types[i + 1] : types_.error_type();
