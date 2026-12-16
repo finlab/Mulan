@@ -353,8 +353,13 @@ namespace codegen_detail {
                 builder.CreateUnreachable();
                 return;
               }
-              llvm::Value* payload = emit_exception_object(builder, data.tag);
-              builder.CreateInvoke(eh_throw_, invoke_normal_, invoke_unwind_,
+              const bool oom_raise =
+                  types_.unqualified(data.tag) == types_.out_of_memory_error_type();
+              llvm::Value* payload = oom_raise
+                                         ? oom_payload_object()
+                                         : emit_exception_object(builder, data.tag);
+              llvm::Function* throw_fn = oom_raise ? eh_throw_oom_ : eh_throw_;
+              builder.CreateInvoke(throw_fn, invoke_normal_, invoke_unwind_,
                                    {type_descriptor(data.tag), payload});
               return;
             }
@@ -1126,6 +1131,12 @@ namespace codegen_detail {
                 llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_),
                                        data.bytes),
                 std::max<std::uint64_t>(8, types_.info(object_type).object_align));
+            if (data.oom_fail.valid()) {
+              llvm::Value* failed = builder.CreateICmpEQ(
+                  raw, llvm::ConstantPointerNull::get(
+                           llvm::PointerType::getUnqual(context_)));
+              branch_on_failure(builder, failed, data.oom_fail);
+            }
             // Header word 0 holds [strong:u32|weak:u32] (normal) or [strong:u32|borrow:u32]
             // (shared); word 1 holds [borrow:u32|flags:u32] or the gate slot. Both words must
             // be initialized before the object can be published.

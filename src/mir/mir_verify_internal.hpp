@@ -229,6 +229,8 @@ class Verifier {
           } else if constexpr (std::is_same_v<T, mir::NewArrayStmt>) {
             fn(data.arithmetic_fail);
             fn(data.oom_fail);
+          } else if constexpr (std::is_same_v<T, mir::AllocateStmt>) {
+            fn(data.oom_fail);
           }
         },
         statement.data);

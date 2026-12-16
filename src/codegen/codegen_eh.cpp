@@ -17,6 +17,7 @@
 #include <llvm/IR/DerivedTypes.h>
 #include <llvm/IR/Function.h>
 #include <llvm/IR/GlobalVariable.h>
+#include <llvm/Support/Alignment.h>
 
 namespace muc {
 namespace codegen_detail {
@@ -52,6 +53,8 @@ void Generator::create_eh_runtime() {
     return function;
   };
   eh_throw_ = declare("muc_rt_throw", llvm::Type::getVoidTy(context_), {ptr, ptr}, true);
+  eh_throw_oom_ =
+      declare("muc_rt_throw_oom", llvm::Type::getVoidTy(context_), {ptr, ptr}, true);
   eh_rethrow_ = declare("muc_rt_rethrow", llvm::Type::getVoidTy(context_), {ptr}, true);
   eh_resume_ = declare("muc_rt_resume", llvm::Type::getVoidTy(context_), {ptr}, true);
   eh_terminate_ = declare("muc_rt_terminate", llvm::Type::getVoidTy(context_), {}, true);
@@ -257,6 +260,41 @@ llvm::Value* Generator::emit_exception_object(llvm::IRBuilder<>& builder,
   builder.CreateStore(llvm::ConstantInt::get(i64, 0),
                       builder.CreateGEP(i64, raw, llvm::ConstantInt::get(i64, 1)));
   return raw;
+}
+
+llvm::Value* Generator::is_static_object(llvm::IRBuilder<>& builder,
+                                         llvm::Value* pointer) {
+  llvm::Type* i32 = llvm::Type::getInt32Ty(context_);
+  llvm::Value* flags_address =
+      builder.CreateGEP(llvm::Type::getInt8Ty(context_), pointer,
+                        llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_), 12));
+  llvm::Value* flags = builder.CreateLoad(i32, flags_address);
+  return builder.CreateICmpNE(
+      builder.CreateAnd(flags, llvm::ConstantInt::get(i32, kStaticObjectFlag)),
+      llvm::ConstantInt::get(i32, 0));
+}
+
+llvm::Value* Generator::oom_payload_object() {
+  if (oom_payload_ != nullptr) return oom_payload_;
+  const TypeId oom = types_.out_of_memory_error_type();
+  const TypeInfo& info = types_.info(oom);
+  const std::uint64_t bytes =
+      std::max<std::uint64_t>(16, (info.object_bits + 7) / 8);
+  llvm::Type* i8 = llvm::Type::getInt8Ty(context_);
+  llvm::ArrayType* type = llvm::ArrayType::get(i8, bytes);
+  std::vector<llvm::Constant*> initial;
+  initial.reserve(bytes);
+  for (std::uint64_t i = 0; i < bytes; ++i) {
+    std::uint8_t byte = 0;
+    if (i == 0) byte = 1;  // strong = 1 (immortal; RC hooks skip static objects)
+    if (i == 12) byte = static_cast<std::uint8_t>(kStaticObjectFlag);
+    initial.push_back(llvm::ConstantInt::get(i8, byte));
+  }
+  oom_payload_ = new llvm::GlobalVariable(
+      *module_, type, true, llvm::GlobalValue::InternalLinkage,
+      llvm::ConstantArray::get(type, initial), "__muc_oom_object");
+  oom_payload_->setAlignment(llvm::Align(8));
+  return oom_payload_;
 }
 
 }  // namespace codegen_detail

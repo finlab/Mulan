@@ -147,6 +147,12 @@ class Generator {
   llvm::Constant* type_descriptor(TypeId id);
   // Allocates a zeroed class object with its refcount set; used for safety-error payloads.
   llvm::Value* emit_exception_object(llvm::IRBuilder<>& builder, TypeId class_type);
+  // True when the class header flags word carries the static/immortal object bit.
+  // Such objects (the preallocated OutOfMemoryError payload) are never retained or freed.
+  static constexpr std::uint32_t kStaticObjectFlag = 1u << 0;
+  llvm::Value* is_static_object(llvm::IRBuilder<>& builder, llvm::Value* pointer);
+  // The module-global preallocated OutOfMemoryError payload (no allocation on OOM).
+  llvm::Value* oom_payload_object();
   // True when `concrete` conforms (transitively) to `interface_type` in this unit.
   [[nodiscard]] bool conforms_to(TypeId concrete, TypeId interface_type) const;
   // Class tags that conform to Error or Exception (deduplicated).
@@ -291,6 +297,7 @@ class Generator {
   llvm::Function* personality_ = nullptr;
   llvm::GlobalVariable* catch_all_typeinfo_ = nullptr;
   llvm::Function* eh_throw_ = nullptr;
+  llvm::Function* eh_throw_oom_ = nullptr;
   llvm::Function* eh_rethrow_ = nullptr;
   llvm::Function* eh_resume_ = nullptr;
   llvm::Function* eh_terminate_ = nullptr;
@@ -300,6 +307,7 @@ class Generator {
   llvm::Function* eh_matches_ = nullptr;
   llvm::Function* eh_exception_type_ = nullptr;
   llvm::StructType* eh_descriptor_type_ = nullptr;
+  llvm::GlobalVariable* oom_payload_ = nullptr;
   llvm::Function* tag_descriptor_fn_ = nullptr;
   llvm::Function* throwable_tag_fn_ = nullptr;
   std::unordered_map<std::uint32_t, llvm::Constant*> type_descriptors_;

@@ -570,6 +570,8 @@ namespace mir_verify_detail {
               if (data.bytes < (types_.info(type).object_bits + 7) / 8) {
                 fail("allocate: size is smaller than the object layout");
               }
+              check_fail_block(function, data.oom_fail,
+                               types_.out_of_memory_error_type(), "allocate");
             } else if constexpr (std::is_same_v<T, mir::MakeDynamicStmt>) {
               if (!data.destination.valid() ||
                   data.destination.value() >= function.locals.size()) {

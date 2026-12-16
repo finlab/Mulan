@@ -303,8 +303,12 @@ class Printer {
             }
             line(3, text);
           } else if constexpr (std::is_same_v<T, mir::AllocateStmt>) {
-            line(3, place(function, mir::Place{data.destination, {}}) + " = alloc " +
-                        std::to_string(data.bytes));
+            std::string text = place(function, mir::Place{data.destination, {}}) +
+                               " = alloc " + std::to_string(data.bytes);
+            if (data.oom_fail.valid()) {
+              text += " else bb" + std::to_string(data.oom_fail.value());
+            }
+            line(3, text);
           } else if constexpr (std::is_same_v<T, mir::FreeObjectStmt>) {
             line(3, "free_object " + operand(function, data.value));
           } else if constexpr (std::is_same_v<T, mir::MakeDynamicStmt>) {

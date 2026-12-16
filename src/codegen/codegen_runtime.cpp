@@ -426,6 +426,11 @@ namespace codegen_detail {
                                    llvm::PointerType::getUnqual(context_)));
       builder.CreateCondBr(null, done, body);
       builder.SetInsertPoint(body);
+      llvm::BasicBlock* mutable_body =
+          llvm::BasicBlock::Create(context_, "retain.body", retain_hook_);
+      builder.CreateCondBr(is_static_object(builder, retain_hook_->getArg(0)), done,
+                           mutable_body);
+      builder.SetInsertPoint(mutable_body);
       const auto [strong, weak] = load_rc_counts(builder, retain_hook_->getArg(0));
       builder.CreateCondBr(
           builder.CreateICmpEQ(strong, llvm::ConstantInt::get(
@@ -507,6 +512,10 @@ namespace codegen_detail {
                        llvm::PointerType::getUnqual(context_)));
       builder.CreateCondBr(null, done, body);
       builder.SetInsertPoint(body);
+      llvm::BasicBlock* mutable_body =
+          llvm::BasicBlock::Create(context_, "release.body", release_hook_);
+      builder.CreateCondBr(is_static_object(builder, pointer), done, mutable_body);
+      builder.SetInsertPoint(mutable_body);
       const auto [strong, weak] = load_rc_counts(builder, pointer);
       builder.CreateCondBr(
           builder.CreateICmpEQ(strong, llvm::ConstantInt::get(

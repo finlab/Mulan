@@ -136,11 +136,14 @@ mir::Operand MirLowering::lower_expr_construct(const hir::HirExpr& expr,
     // A constructed object used as a temporary is released at the end of the
     // statement; storing it elsewhere leaves a retained reference.
     function_->locals[destination.value()].block_scoped = true;
-    statement_temps_.push_back(destination);
     mir::AllocateStmt allocate;
     allocate.destination = destination;
     allocate.bytes = (types_.info(expr.type).object_bits + 7) / 8;
+    allocate.oom_fail = emit_raise(types_.out_of_memory_error_type(), expr.span);
     emit(mir::Stmt{expr.span, std::move(allocate)});
+    // The allocation succeeded: from here the temporary owns the object and must be
+    // released on any later unwind. Failure above must not release the unowned slot.
+    statement_temps_.push_back(destination);
 
     constructing_temps_.push_back(destination);
     args.insert(args.begin(), copy_of(destination, expr.type));
