@@ -170,6 +170,10 @@ namespace codegen_detail {
       builder.CreateUnreachable();
       builder.SetInsertPoint(after_sub);
     } else {
+      llvm::BasicBlock* decrement =
+          llvm::BasicBlock::Create(context_, "rc.decrement", function);
+      builder.CreateCondBr(is_static_object(builder, object), done, decrement);
+      builder.SetInsertPoint(decrement);
       llvm::Value* strong = nullptr;
       std::tie(strong, weak) = load_rc_counts(builder, object);
       next = builder.CreateSub(

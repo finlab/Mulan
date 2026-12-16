@@ -98,6 +98,13 @@ namespace mir_verify_detail {
                   BlockId{static_cast<std::uint32_t>(b)});
             }
           }
+        } else if (const auto* object_alloc =
+                       std::get_if<mir::AllocateStmt>(&statement.data)) {
+          if (object_alloc->oom_fail.valid() &&
+              object_alloc->oom_fail.value() < blocks) {
+            predecessors[object_alloc->oom_fail.value()].push_back(
+                BlockId{static_cast<std::uint32_t>(b)});
+          }
         }
       }
       if (!block.terminator) continue;
@@ -553,6 +560,8 @@ namespace mir_verify_detail {
               if (data.throwing) apply(data.fail);
             } else if constexpr (std::is_same_v<T, mir::NewArrayStmt>) {
               apply(data.arithmetic_fail);
+              apply(data.oom_fail);
+            } else if constexpr (std::is_same_v<T, mir::AllocateStmt>) {
               apply(data.oom_fail);
             }
           },

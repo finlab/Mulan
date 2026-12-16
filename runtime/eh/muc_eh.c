@@ -23,7 +23,18 @@ struct muc_exception {
   // `throw;` transfers the object to the new search; the old handler's end-catch must not
   // free it. The next begin-catch clears the mark and owns the reference again.
   int rethrown;
+  // Reserved-pool slot for allocation-free throws (>= 0), or -1 when malloc-owned.
+  int pool_slot;
 };
+
+// Preallocated records for OutOfMemoryError. The pool is a fixed static array so raising
+// an allocation failure never needs malloc; slots are claimed atomically and returned by
+// end-catch or the unwinder cleanup. Running out means OOM while unwinding (terminate).
+#define MUC_OOM_POOL_SIZE 8
+static struct {
+  int in_use;
+  struct muc_exception exception;
+} g_oom_pool[MUC_OOM_POOL_SIZE];
 
 // The object references are module runtime hooks (muc_rt_retain/release), so the exception
 // runtime owns one reference without knowing the RC layout.
@@ -193,6 +204,17 @@ static struct muc_exception* as_exception(void* pointer) {
   return exception;
 }
 
+static void release_exception_record(struct muc_exception* exception) {
+  const int slot = exception->pool_slot;
+  exception->pool_slot = -1;
+  if (slot >= 0 && slot < MUC_OOM_POOL_SIZE) {
+    exception->magic = 0;
+    __atomic_store_n(&g_oom_pool[slot].in_use, 0, __ATOMIC_RELEASE);
+    return;
+  }
+  free(exception);
+}
+
 static void muc_exception_cleanup(_Unwind_Reason_Code reason,
                                   struct _Unwind_Exception* unwind) {
   (void)reason;
@@ -200,7 +222,7 @@ static void muc_exception_cleanup(_Unwind_Reason_Code reason,
   if (exception->magic != MUC_EXCEPTION_MAGIC) return;
   exception->magic = 0;
   if (exception->payload != NULL) muc_rt_release(exception->payload);
-  free(exception);
+  release_exception_record(exception);
 }
 
 MUC_NORETURN void muc_rt_terminate(void) {
@@ -224,6 +246,33 @@ void muc_rt_throw(const muc_type_descriptor* type, void* payload) {
   struct muc_exception* exception = (struct muc_exception*)malloc(sizeof(*exception));
   if (exception == NULL) muc_rt_terminate();
   memset(exception, 0, sizeof(*exception));
+  exception->pool_slot = -1;
+  exception->unwind.exception_class = MUC_EXCEPTION_CLASS;
+  exception->unwind.exception_cleanup = muc_exception_cleanup;
+  exception->type = type;
+  exception->payload = payload;
+  exception->magic = MUC_EXCEPTION_MAGIC;
+  _Unwind_Reason_Code code = _Unwind_RaiseException(&exception->unwind);
+  (void)code;
+  muc_rt_uncaught();
+}
+
+void muc_rt_throw_oom(const muc_type_descriptor* type, void* payload) {
+  if (type == NULL || type->magic != MUC_TYPE_DESCRIPTOR_MAGIC ||
+      (type->flags & MUC_TYPE_THROWABLE) == 0 || payload == NULL) {
+    muc_rt_terminate();
+  }
+  int slot = -1;
+  for (int index = 0; index < MUC_OOM_POOL_SIZE; ++index) {
+    if (__atomic_exchange_n(&g_oom_pool[index].in_use, 1, __ATOMIC_ACQ_REL) == 0) {
+      slot = index;
+      break;
+    }
+  }
+  if (slot < 0) muc_rt_terminate();
+  struct muc_exception* exception = &g_oom_pool[slot].exception;
+  memset(exception, 0, sizeof(*exception));
+  exception->pool_slot = slot;
   exception->unwind.exception_class = MUC_EXCEPTION_CLASS;
   exception->unwind.exception_cleanup = muc_exception_cleanup;
   exception->type = type;
@@ -274,7 +323,7 @@ void muc_rt_end_catch(void* pointer) {
   if (exception->rethrown) return;
   exception->magic = 0;
   if (exception->payload != NULL) muc_rt_release(exception->payload);
-  free(exception);
+  release_exception_record(exception);
 }
 
 int muc_rt_exception_matches(void* pointer, const muc_type_descriptor* type) {

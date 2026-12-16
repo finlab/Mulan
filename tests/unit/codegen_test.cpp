@@ -38,7 +38,8 @@ struct Emitted {
   explicit Emitted(std::string text, muc::TargetInfo requested_target = muc::host_target(),
                    std::filesystem::path output_path = {},
                    muc::OptLevel opt = muc::OptLevel::O0, bool debug_info = false,
-                   bool single_thread = false, bool debug_allocator = false)
+                   bool single_thread = false, bool debug_allocator = false,
+                   bool unwind_exceptions = false)
       : target(std::move(requested_target)), types(target) {
     if (muctest::needs_string_prelude(text)) {
       text = std::string(muctest::kStringPrelude) + text;
@@ -49,7 +50,9 @@ struct Emitted {
     muc::ast::Program program = parser.parse_program();
     muc::HirBuilder hir_builder(program, sources, interner, types, diag);
     muc::hir::HirUnit hir = hir_builder.build();
-    muc::mir::MirUnit mir = muc::MirLowering(hir, types, interner).lower();
+    muc::mir::MirUnit mir =
+        muc::MirLowering(hir, types, interner, true, true, true, true, unwind_exceptions)
+            .lower();
     result = muc::codegen_llvm(mir, types, target, interner, sources, output_path, opt,
                                debug_info, false, single_thread, debug_allocator);
   }
@@ -460,6 +463,31 @@ MU_TEST(codegen, lowers_classes) {
   CHECK(emitted.result.ir.find("call ptr @muc_rt_alloc") != std::string::npos);
   CHECK(emitted.result.ir.find("call ptr @muc_rt_alloc(i64 24, i64 8)") !=
         std::string::npos);
+}
+
+MU_TEST(codegen, oom_raise_uses_static_payload_and_null_check) {
+  Emitted emitted(
+      "class C { int x; C(int v) { x = v; } }\n"
+      "int f() { C c = new C(5); return c.x; }\n"
+      "int main() { return f() - 5; }\n",
+      muc::host_target(), {}, muc::OptLevel::O0, false, false, false,
+      /*unwind_exceptions=*/true);
+  CHECK(!emitted.diag.has_errors());
+  CHECK(emitted.result.ok);
+  if (!emitted.result.ok) return;
+  const std::string& ir = emitted.result.ir;
+  // `new` checks the allocator result and branches to the OOM path.
+  CHECK(ir.find("icmp eq ptr") != std::string::npos);
+  CHECK(ir.find("check.ok") != std::string::npos);
+  // The OOM payload is a static immortal object; raising it allocates nothing.
+  CHECK(ir.find("@__muc_oom_object = internal constant") != std::string::npos);
+  CHECK(ir.find("@muc_rt_throw_oom") != std::string::npos ||
+        ir.find("void @muc_rt_throw_oom") != std::string::npos);
+  CHECK(ir.find("muc_rt_throw_oom(ptr @__muc_type_") != std::string::npos);
+  CHECK(ir.find("ptr @__muc_oom_object") != std::string::npos);
+  // Static objects carry the header flag bit and the RC hooks skip them.
+  CHECK(ir.find("and i32") != std::string::npos);
+  CHECK(ir.find("i64 12") != std::string::npos);
 }
 
 MU_TEST(codegen, emits_class_reference_counting_hooks) {

@@ -416,10 +416,11 @@ struct TagCheckStmt {
 };
 
 // Allocates a class object: refcount header is initialized to one; the handle is stored in
-// `destination`.
+// `destination`. A failed allocation raises OutOfMemoryError through `oom_fail`.
 struct AllocateStmt {
   MirLocalId destination;
   std::uint32_t bytes = 0;
+  BlockId oom_fail;
 };
 // Frees a class object without running its destructor: a constructor that threw leaves an
 // unconstructed object whose memory the allocating `new` still owns (S07.3.R02).

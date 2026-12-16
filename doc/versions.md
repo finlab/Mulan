@@ -5893,6 +5893,27 @@ Reserve a per-execution-context task-local slot in the Phase 1 runtime.
   record and root context; get/set are single pointer accesses with no locking and are
   not called by existing programs. No L1 benchmark or linked-size comparison was run.
 
+#### build 831 — 2026-12-16
+
+Allocation-failure path raises `OutOfMemoryError` without allocating (14 S14.3.R02.4).
+
+- MIR/lowering: `AllocateStmt` carries an `oom_fail` block (checked by the verifier and
+  initialization/borrow analyses); `new C(...)` lowers an `OutOfMemoryError` raise for a
+  null `muc_rt_alloc` result, with the unowned destination temp not yet released by cleanup.
+- Exception codegen/runtime: compiler-generated `OutOfMemoryError` raises use a module
+  static immortal payload object (`__muc_oom_object`, class header flags bit 0 = static)
+  and `muc_rt_throw_oom`, whose exception record comes from an 8-slot preallocated pool
+  instead of `malloc`. `muc_rt_retain`/`muc_rt_release`/class drop skip static objects;
+  `MUC_RUNTIME_VERSION` is bumped to 3. The pending-EH path is unchanged.
+- Tests: new codegen unit test checks the `new` null branch, the static OOM payload, and
+  `muc_rt_throw_oom`; new regression `oom_preallocated` triggers repeated and rethrown
+  allocation failures and verifies `catch (OutOfMemoryError)`/`catch (Error)` in both
+  unwind and pending modes. CTest 340/340, unit 632/632; clean build zero warnings.
+- Performance / size evidence: the `new` success path adds one null compare and branch;
+  existing allocations, object layout, and exception records are unchanged. The static
+  OOM object is one 16-byte constant per module and the pool is static runtime storage.
+  No L1 benchmark or linked-size comparison was run, so no "faster/smaller" claim is made.
+
 ## Performance / size evidence
 
 - build 820: Only compile-time layout checks change; runtime codegen is unaffected (ZST
