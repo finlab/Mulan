@@ -9,9 +9,9 @@ public struct Pair {
 
 long helper(Pair p) { return p.a * 10 + p.b; }
 
-export long take(Pair p) noexcept { return helper(p) + 1; }
+public export long take(Pair p) noexcept { return helper(p) + 1; }
 
-export Pair make(long a, long b) noexcept {
+public export Pair make(long a, long b) noexcept {
     Pair r = {a, b};
     return r;
 }

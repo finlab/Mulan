@@ -834,7 +834,7 @@ void HirBuilder::check_conformance() {
                   method_private_.emplace(key, false);
                 }
                 bodies_.push_back({id, nullptr, required.declaration->body, owner_type,
-                                   this_local, required.is_const, current_unit_, {}, {}, false, {}});
+                                   this_local, required.is_const, found_decl.second, {}, {}, false, {}});
               }
               continue;
             }

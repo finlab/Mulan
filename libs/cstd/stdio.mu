@@ -10,43 +10,43 @@ public const int SEEK_SET = 0;
 public const int SEEK_CUR = 1;
 public const int SEEK_END = 2;
 public const int _IOFBF = 0;
-extern void clearerr(FILE* p0);
-extern int fclose(FILE* p0);
-extern int feof(FILE* p0);
-extern int ferror(FILE* p0);
-extern int fflush(FILE* p0);
-extern int fgetc(FILE* p0);
-extern int fgetpos(FILE* p0, fpos_t* p1);
-extern char* fgets(char* p0, int p1, FILE* p2);
-extern FILE* fopen(char* p0, char* p1);
-extern int fprintf(FILE* p0, char* p1, ...);
-extern int fputc(int p0, FILE* p1);
-extern int fputs(char* p0, FILE* p1);
-extern size_t fread(void* p0, size_t p1, size_t p2, FILE* p3);
-extern FILE* freopen(char* p0, char* p1, FILE* p2);
-extern int fscanf(FILE* p0, char* p1, ...);
-extern int fsetpos(FILE* p0, fpos_t* p1);
-extern size_t fwrite(void* p0, size_t p1, size_t p2, FILE* p3);
-extern int getc(FILE* p0);
-extern int getchar();
-extern char* gets(char* p0);
-extern void perror(char* p0);
-extern int printf(char* p0, ...);
-extern int putc(int p0, FILE* p1);
-extern int putchar(int p0);
-extern int puts(char* p0);
-extern int remove(char* p0);
-extern int rename(char* p0, char* p1);
-extern void rewind(FILE* p0);
-extern int scanf(char* p0, ...);
-extern void setbuf(FILE* p0, char* p1);
-extern int setvbuf(FILE* p0, char* p1, int p2, size_t p3);
-extern int snprintf(char* p0, size_t p1, char* p2, ...);
-extern int sprintf(char* p0, char* p1, ...);
-extern int sscanf(char* p0, char* p1, ...);
-extern FILE* tmpfile();
-extern char* tmpnam(char* p0);
-extern int ungetc(int p0, FILE* p1);
+public extern void clearerr(FILE* p0);
+public extern int fclose(FILE* p0);
+public extern int feof(FILE* p0);
+public extern int ferror(FILE* p0);
+public extern int fflush(FILE* p0);
+public extern int fgetc(FILE* p0);
+public extern int fgetpos(FILE* p0, fpos_t* p1);
+public extern char* fgets(char* p0, int p1, FILE* p2);
+public extern FILE* fopen(char* p0, char* p1);
+public extern int fprintf(FILE* p0, char* p1, ...);
+public extern int fputc(int p0, FILE* p1);
+public extern int fputs(char* p0, FILE* p1);
+public extern size_t fread(void* p0, size_t p1, size_t p2, FILE* p3);
+public extern FILE* freopen(char* p0, char* p1, FILE* p2);
+public extern int fscanf(FILE* p0, char* p1, ...);
+public extern int fsetpos(FILE* p0, fpos_t* p1);
+public extern size_t fwrite(void* p0, size_t p1, size_t p2, FILE* p3);
+public extern int getc(FILE* p0);
+public extern int getchar();
+public extern char* gets(char* p0);
+public extern void perror(char* p0);
+public extern int printf(char* p0, ...);
+public extern int putc(int p0, FILE* p1);
+public extern int putchar(int p0);
+public extern int puts(char* p0);
+public extern int remove(char* p0);
+public extern int rename(char* p0, char* p1);
+public extern void rewind(FILE* p0);
+public extern int scanf(char* p0, ...);
+public extern void setbuf(FILE* p0, char* p1);
+public extern int setvbuf(FILE* p0, char* p1, int p2, size_t p3);
+public extern int snprintf(char* p0, size_t p1, char* p2, ...);
+public extern int sprintf(char* p0, char* p1, ...);
+public extern int sscanf(char* p0, char* p1, ...);
+public extern FILE* tmpfile();
+public extern char* tmpnam(char* p0);
+public extern int ungetc(int p0, FILE* p1);
 
 #if target_os == TargetOS.Windows and target_arch == TargetArch.X86_64 {
     public const int BUFSIZ = 512;
@@ -56,11 +56,11 @@ extern int ungetc(int p0, FILE* p1);
     public const int L_tmpnam = 260;
     public const int _IOLBF = 64;
     public const int _IONBF = 4;
-    extern int fseek(FILE* p0, int p1, int p2);
-    extern int ftell(FILE* p0);
+    public extern int fseek(FILE* p0, int p1, int p2);
+    public extern int ftell(FILE* p0);
     // UCRT turns stdin/stdout/stderr into accessor macros over __acrt_iob_func;
     // there is no data symbol to bind.  Keep the C spelling as a function.
-    extern FILE* __acrt_iob_func(uint index);
+    public extern FILE* __acrt_iob_func(uint index);
     /// # Safety
     /// Returns the process-wide C stream handle; the caller follows C stdio rules.
     public unsafe FILE* stdin() {
@@ -88,12 +88,12 @@ extern int ungetc(int p0, FILE* p1);
     public const int L_tmpnam = 20;
     public const int _IOLBF = 1;
     public const int _IONBF = 2;
-    extern int fseek(FILE* p0, long p1, int p2);
-    extern long ftell(FILE* p0);
+    public extern int fseek(FILE* p0, long p1, int p2);
+    public extern long ftell(FILE* p0);
     // glibc exposes stdin/stdout/stderr as data symbols; bind them directly.
-    extern FILE* stdin;
-    extern FILE* stdout;
-    extern FILE* stderr;
+    public extern FILE* stdin;
+    public extern FILE* stdout;
+    public extern FILE* stderr;
 }
 #elif target_os == TargetOS.MacOS and target_arch == TargetArch.AArch64 {
     public const int BUFSIZ = 1024;
@@ -103,14 +103,14 @@ extern int ungetc(int p0, FILE* p1);
     public const int L_tmpnam = 1024;
     public const int _IOLBF = 1;
     public const int _IONBF = 2;
-    extern int fseek(FILE* p0, long p1, int p2);
-    extern long ftell(FILE* p0);
+    public extern int fseek(FILE* p0, long p1, int p2);
+    public extern long ftell(FILE* p0);
     // Darwin exposes stdin/stdout/stderr as __stdinp/__stdoutp/__stderrp data
         // symbols; the C headers wrap them in macros.  Keep a function spelling so the
     // API matches the Windows arm.
-    extern FILE* __stdinp;
-    extern FILE* __stdoutp;
-    extern FILE* __stderrp;
+    public extern FILE* __stdinp;
+    public extern FILE* __stdoutp;
+    public extern FILE* __stderrp;
     /// # Safety
     /// Returns the process-wide C stream handle; the caller follows C stdio rules.
     public unsafe FILE* stdin() {

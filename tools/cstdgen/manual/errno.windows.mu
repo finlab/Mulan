@@ -1,5 +1,5 @@
 // UCRT exposes errno through the accessor _errno(), not as a data symbol.
-    extern int* _errno();
+    public extern int* _errno();
 
     /// # Safety
     /// Returns the thread's errno slot for this CRT; assignment follows C rules.

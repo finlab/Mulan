@@ -222,7 +222,7 @@ void Parser::parse_top_item() {
       std::vector<ast::FuncDecl*> methods = parse_extend_methods();
       program_.extends.push_back(program_.make<ast::ExtendDecl>(
           finish(peek().span), target, std::vector<ast::TypeExpr*>{},
-          std::move(methods)));
+          std::move(methods), visibility));
       return;
     }
     if (!(at(TokenKind::Identifier) && token_text(peek()) == "with")) {
@@ -246,7 +246,9 @@ void Parser::parse_top_item() {
       return;
     }
     program_.extends.push_back(
-        program_.make<ast::ExtendDecl>(finish(peek().span), target, std::move(interfaces)));
+        program_.make<ast::ExtendDecl>(finish(peek().span), target,
+                                       std::move(interfaces), std::vector<ast::FuncDecl*>{},
+                                       visibility));
     return;
   }
 

@@ -9,8 +9,8 @@ public const int SIGILL = 4;
 public const int SIGINT = 2;
 public const int SIGSEGV = 11;
 public const int SIGTERM = 15;
-extern int raise(int p0);
-extern signal_handler signal(int p0, signal_handler p1);
+public extern int raise(int p0);
+public extern signal_handler signal(int p0, signal_handler p1);
 
 #if target_os == TargetOS.Windows and target_arch == TargetArch.X86_64 {
     // generated constants from <signal.h>
