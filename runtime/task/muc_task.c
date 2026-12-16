@@ -81,6 +81,7 @@ struct MucTask {
   const void* exception_type;
   void* exception_payload;
   int lock_depth;
+  void* local;
 };
 
 typedef struct MucTaskQueue {
@@ -122,6 +123,7 @@ typedef struct MucRuntime {
   size_t live_tasks;
   size_t running_tasks;
   int root_lock_depth;
+  void* root_local;
 } MucRuntime;
 
 static MucRuntime g_runtime;
@@ -221,6 +223,24 @@ void muc_task_lock_leave(void) {
 }
 
 int muc_task_current_lock_depth(void) { return current_lock_depth(); }
+
+void* muc_task_local_get(void) {
+  if (!g_runtime.initialized) return NULL;
+  MucTask* task = current_task_tls();
+  if (task != NULL) return task->local;
+  if (is_main_thread_tls()) return g_runtime.root_local;
+  return NULL;
+}
+
+void muc_task_local_set(void* value) {
+  if (!g_runtime.initialized) return;
+  MucTask* task = current_task_tls();
+  if (task != NULL) {
+    task->local = value;
+    return;
+  }
+  if (is_main_thread_tls()) g_runtime.root_local = value;
+}
 
 static size_t platform_page_size(void) {
 #if defined(_WIN32)

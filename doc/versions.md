@@ -5876,6 +5876,23 @@ Support the value form of `para for` over custom `next()/current()` cursors.
   a result-collector ABI for parallel cursor value form is a later optimization. No L1
   benchmark or linked-size comparison was run.
 
+#### build 830 — 2026-12-16
+
+Reserve a per-execution-context task-local slot in the Phase 1 runtime.
+
+- Task runtime (`runtime/task/muc_task.h`, `muc_task.c`): bump
+  `MUC_TASK_RUNTIME_VERSION` to 5; add `muc_task_local_get`/`muc_task_local_set`
+  backed by a `void*` slot in `MucTask` and the root/main runtime context. Spawned
+  tasks start with null (no inheritance), values follow the task across carrier
+  migration, and the root/main slot is independent of child tasks. Language-level
+  task-local semantics, destructors, and inheritance remain pending per 16 S16.5.R02.
+- Tests: task runtime unit suite adds a migration/yield/child-isolation local-slot case
+  (unit 631/631); CTest 335/335; default/pending regression 1107/1107 each; Mulan
+  build includes no standard-library or compiler changes.
+- Performance / size evidence: one pointer field is added to the opaque runtime task
+  record and root context; get/set are single pointer accesses with no locking and are
+  not called by existing programs. No L1 benchmark or linked-size comparison was run.
+
 ## Performance / size evidence
 
 - build 820: Only compile-time layout checks change; runtime codegen is unaffected (ZST
