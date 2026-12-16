@@ -276,11 +276,18 @@ HirExprId HirBuilder::build_index(const ast::Expr& index, Span span) {
 
 std::optional<hir::HirPlace> HirBuilder::materialize_place(const ast::Expr& target) {
   if (place_capable_expr(target)) {
+    const std::size_t errors_before = diag_.error_count();
     if (auto place = resolve_place(target); place.has_value()) return place;
+    if (diag_.error_count() > errors_before) return std::nullopt;
   }
   HirExprId value = build_expr(target, TypeId{});
   const TypeId type = unit_.expr(value).type;
-  if (types_.is_error(type) || types_.is_void(type)) return std::nullopt;
+  if (types_.is_void(type)) {
+    error(target.span, DiagId::SemaVoidValue,
+          "cannot use a 'void' value as a member base or place");
+    return std::nullopt;
+  }
+  if (types_.is_error(type)) return std::nullopt;
   const LocalId temp =
       add_local(interner_.intern("$tmp"), type, false, false, target.span, false);
   merge_origins(temp, expr_origins(value));

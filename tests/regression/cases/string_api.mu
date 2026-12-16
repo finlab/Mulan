@@ -60,7 +60,7 @@ int main() {
     if not rejected { return 22; }
 
     rejected = false;
-    try { String invalid_format = String.__format_float(1.0, 'n', -1, 0, false); }
+    try { String invalid_format = String.__format_float(1.0, 'n', -1, 0, false, false); }
     catch (InvalidOperationError e) { rejected = true; }
     if not rejected { return 23; }
 
@@ -74,7 +74,7 @@ int main() {
     rejected = false;
     try {
         String too_precise = String.__format_float(
-            1.0, 'f', 0x7FFFFFFF, 0, false);
+            1.0, 'f', 0x7FFFFFFF, 0, false, false);
     } catch (OutOfMemoryError e) { rejected = true; }
     if not rejected { return 25; }
     StringBuilder builder = StringBuilder.with_capacity(4);

@@ -194,16 +194,17 @@ bool HirBuilder::can_see(std::uint32_t unit, ast::Visibility visibility) const {
 bool HirBuilder::can_see_from(std::uint32_t consumer, std::uint32_t unit,
                               ast::Visibility visibility) const {
   if (unit == consumer) return true;
-  if (visibility == ast::Visibility::Private) return false;
+  const ast::Visibility effective =
+      visibility == ast::Visibility::None ? ast::Visibility::Internal : visibility;
+  if (effective == ast::Visibility::Private) return false;
   // Unit gate (S15.3.R01.4): private units gate everything; internal units gate other
   // libraries; effective visibility = min(declaration, unit gate, library).
   const ast::Program& target = *programs_[unit];
   if (target.unit_visibility == ast::Visibility::Private) return false;
-  if (target.unit_visibility == ast::Visibility::Internal &&
-      unit_library(target.unit_name) !=
-          unit_library(programs_[consumer]->unit_name)) {
-    return false;
-  }
+  const bool same_library =
+      unit_library(target.unit_name) == unit_library(programs_[consumer]->unit_name);
+  if (target.unit_visibility == ast::Visibility::Internal && !same_library) return false;
+  if (effective == ast::Visibility::Internal && !same_library) return false;
   for (std::size_t used : uses_[consumer]) {
     if (used == unit) return true;
   }

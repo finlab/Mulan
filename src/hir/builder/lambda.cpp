@@ -130,6 +130,15 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
               "weak captures of a shared class are not supported in 0.1");
         continue;
       }
+      if (!is_ref && !is_weak) {
+        std::unordered_set<std::uint32_t> copy_seen;
+        if (!type_copyable(capture_type, copy_seen)) {
+          error(lambda.span, DiagId::SemaUnsupported,
+                "cannot capture a non-copyable value by value: '" +
+                    std::string(interner_.view(capture_name)) + "'");
+          continue;
+        }
+      }
       const TypeId field_type =
           is_ref ? types_.pointer_to(capture_type) : capture_type;
       // Every ref capture stores an address; a by-value capture of a value that already
@@ -150,6 +159,11 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
     }
     env_type = types_.struct_type("_mulan_lambda_env_" + name, name + " env",
                                   fields);
+  }
+  TypeId return_hint = types_.error_type();
+  if (expected.valid() && !types_.is_error(expected) &&
+      (types_.is_delegate(expected) || types_.is_function_pointer(expected))) {
+    return_hint = types_.info(expected).element;
   }
   hir::HirFunction lowered;
   lowered.name = interner_.intern(name);
@@ -178,6 +192,9 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
     lowered.params.push_back(local);
   }
   const FuncId id = unit_.add_function(std::move(apply_returns_ref(lowered)));
+  if (return_hint.valid() && !types_.is_error(return_hint)) {
+    unit_.function(id).return_type = return_hint;
+  }
 
   hir::HirFunction* saved_current = current_;
   const FuncId saved_func = current_func_id_;
@@ -310,7 +327,7 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
       }
     }
   } else {
-    const HirExprId body = build_expr(*lambda.body, TypeId{});
+    const HirExprId body = build_expr(*lambda.body, return_hint);
     const EscapeOrigins returned = expr_origins(body);
     if (returned.frame) {
       error(lambda.span, DiagId::SemaUnsupported,

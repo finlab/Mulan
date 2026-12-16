@@ -170,9 +170,11 @@ HirExprId HirBuilder::build_struct_aggregate_construction(TypeId struct_type,
         ok = false;
         continue;
       }
+      const std::uint32_t outer = promoted->path.front();
       if (promoted->is_private && current_method_owner_ != base) {
         error(call.args[i]->span, DiagId::SemaPrivateAccess,
               "field '" + std::string(name) + "' of '" + info.name + "' is private");
+        if (outer < seen.size()) seen[outer] = true;
         ok = false;
         continue;
       }
@@ -183,7 +185,6 @@ HirExprId HirBuilder::build_struct_aggregate_construction(TypeId struct_type,
         ok = false;
         continue;
       }
-      const std::uint32_t outer = promoted->path.front();
       if (outer >= seen.size() || seen[outer]) {
         if (outer < seen.size()) {
           error(call.args[i]->span, DiagId::SemaArgumentCount,

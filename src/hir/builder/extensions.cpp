@@ -33,6 +33,31 @@ namespace muc {
 
 using namespace hir_detail;
 
+ast::Visibility HirBuilder::extension_decl_visibility_of(
+    const ast::FuncDecl* declaration) const {
+  const auto found = extension_decl_visibility_.find(declaration);
+  return found != extension_decl_visibility_.end() ? found->second
+                                                   : ast::Visibility::Internal;
+}
+
+bool HirBuilder::extension_func_visible(FuncId id, std::uint32_t unit) const {
+  const auto found = extension_func_visibility_.find(id.value());
+  const ast::Visibility visibility =
+      found != extension_func_visibility_.end() ? found->second
+                                                : ast::Visibility::Public;
+  return can_see(unit, visibility);
+}
+
+void HirBuilder::record_extension_visibility(const ast::FuncDecl* declaration,
+                                             ast::Visibility visibility) {
+  extension_decl_visibility_[declaration] = visibility;
+}
+
+void HirBuilder::record_extension_function(FuncId id,
+                                           const ast::FuncDecl* declaration) {
+  extension_func_visibility_[id.value()] = extension_decl_visibility_of(declaration);
+}
+
 void HirBuilder::record_builtin_extensions() {
   for (std::size_t unit = 0; unit < programs_.size(); ++unit) {
     current_unit_ = static_cast<std::uint32_t>(unit);
@@ -83,9 +108,12 @@ void HirBuilder::record_builtin_extensions() {
         continue;
       }
       auto& list = builtin_extensions_[target_name];
+      const ast::Visibility visibility = effective_visibility(declaration->visibility);
       for (const ast::FuncDecl* method : declaration->methods) {
+        record_extension_visibility(method, visibility);
         list.push_back({method, static_cast<std::uint32_t>(unit), params,
-                        declaration->target->span, has_target_unit, target_unit});
+                        declaration->target->span, has_target_unit, target_unit,
+                        visibility});
       }
     }
   }
@@ -240,7 +268,14 @@ std::optional<FuncId> HirBuilder::default_constructor_for(TypeId type, Span span
     for (FuncId id : found->second) {
       if (implicit_ctor_ids_.contains(id.value())) continue;
       any_user = true;
-      if (unit_.function(id).params.size() == 1) return id;
+      if (unit_.function(id).params.size() == 1) {
+        if (ctor_private_by_id_[id.value()] &&
+            current_method_owner_ != types_.unqualified(type)) {
+          error(span, DiagId::SemaPrivateAccess,
+                "constructor of '" + type_name(type) + "' is private");
+        }
+        return id;
+      }
     }
     // User constructors that all require arguments suppress the implicit default constructor.
     if (any_user) return std::nullopt;
@@ -438,8 +473,10 @@ void HirBuilder::declare_extensions() {
           continue;
         }
         auto& methods = extension_methods_[target.value()];
+        const ast::Visibility visibility = effective_visibility(declaration->visibility);
         for (const ast::FuncDecl* method : declaration->methods) {
-          methods.push_back({method, static_cast<std::uint32_t>(unit)});
+          record_extension_visibility(method, visibility);
+          methods.push_back({method, static_cast<std::uint32_t>(unit), visibility});
         }
         continue;
       }
@@ -626,6 +663,7 @@ void HirBuilder::declare_builtin_extension_methods(std::string_view base_name,
             "a const method must return a const ref, not a mutable ref");
     }
     const FuncId id = unit_.add_function(std::move(apply_returns_ref(lowered)));
+    record_extension_function(id, method);
     if (current_func_id_.valid()) current_ = &unit_.function(current_func_id_);
     if (method_ids_.contains(key)) {
       extra_extension_methods_[key].push_back({id, extension.unit});

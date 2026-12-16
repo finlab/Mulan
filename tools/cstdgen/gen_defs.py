@@ -142,7 +142,7 @@ def emit_defs(data: dict) -> str:
 
     for name in ("fpos_t", "mbstate_t", "fenv_t", "fexcept_t", "jmp_buf"):
         size, align = data["aggregates"][name]
-        lines.append("align(%d) struct %s { public byte[%d] data; }" % (align, name, size))
+        lines.append("public align(%d) struct %s { public byte[%d] data; }" % (align, name, size))
 
     lines.append("public struct FILE { public byte opaque; }")
     lines.append("")
@@ -150,7 +150,7 @@ def emit_defs(data: dict) -> str:
     tm_size, tm_align = data["sizes"]["tm"]
     tm_fields = ["tm_sec", "tm_min", "tm_hour", "tm_mday", "tm_mon", "tm_year",
                  "tm_wday", "tm_yday", "tm_isdst"]
-    lines.append("align(%d) struct tm {" % tm_align)
+    lines.append("public align(%d) struct tm {" % tm_align)
     cursor = 0
     for index, field in enumerate(tm_fields):
         offset = data["offsets"][("tm", field)]
@@ -169,7 +169,7 @@ def emit_defs(data: dict) -> str:
                       "mon_grouping", "positive_sign", "negative_sign"]
     char_fields = ["int_frac_digits", "frac_digits", "p_cs_precedes", "p_sep_by_space",
                    "n_cs_precedes", "n_sep_by_space", "p_sign_posn", "n_sign_posn"]
-    lines.append("align(%d) struct lconv {" % lconv_align)
+    lines.append("public align(%d) struct lconv {" % lconv_align)
     cursor = 0
     field_index = 0
     for field in pointer_fields + char_fields:

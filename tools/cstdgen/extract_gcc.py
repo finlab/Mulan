@@ -319,7 +319,7 @@ def emit_mu(result: dict) -> str:
             lines.append(line)
     for function in result["functions"]:
         params = ", ".join(function["params"])
-        lines.append("    extern %s %s(%s);" % (function["return"], function["name"], params))
+        lines.append("    public extern %s %s(%s);" % (function["return"], function["name"], params))
     manual = HERE / "manual" / ("%s.%s.mu" % (result["unit"], os_name))
     if manual.exists():
         for line in manual.read_text(encoding="utf-8").splitlines():

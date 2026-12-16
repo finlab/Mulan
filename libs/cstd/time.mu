@@ -4,15 +4,15 @@ public unit;
 use std.comptime;
 use cstd.defs;
 
-extern char* asctime(tm* p0);
-extern clock_t clock();
-extern char* ctime(time_t* p0);
-extern double difftime(time_t p0, time_t p1);
-extern tm* gmtime(time_t* p0);
-extern tm* localtime(time_t* p0);
-extern time_t mktime(tm* p0);
-extern size_t strftime(char* p0, size_t p1, char* p2, tm* p3);
-extern time_t time(time_t* p0);
+public extern char* asctime(tm* p0);
+public extern clock_t clock();
+public extern char* ctime(time_t* p0);
+public extern double difftime(time_t p0, time_t p1);
+public extern tm* gmtime(time_t* p0);
+public extern tm* localtime(time_t* p0);
+public extern time_t mktime(tm* p0);
+public extern size_t strftime(char* p0, size_t p1, char* p2, tm* p3);
+public extern time_t time(time_t* p0);
 
 #if target_os == TargetOS.Windows and target_arch == TargetArch.X86_64 {
     // generated constants from <time.h>

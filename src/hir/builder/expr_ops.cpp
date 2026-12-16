@@ -358,10 +358,12 @@ HirExprId HirBuilder::build_is_expression(const ast::Expr& expr, TypeId expected
         }
         const TypeId target = is_expr.type != nullptr ? lower_type(*is_expr.type)
                                                       : types_.error_type();
+        const TypeId from_base = types_.unqualified(from);
+        const TypeId target_base = types_.unqualified(target);
         if (types_.is_interface_value(from) && types_.is_class(target)) {
           const TypeId source_interface =
-              types_.is_dynamic_interface(from) ? types_.info(from).element : from;
-          if (!class_conforms(target, source_interface)) {
+              types_.is_dynamic_interface(from) ? types_.info(from).element : from_base;
+          if (!class_conforms(target_base, source_interface)) {
             const HirExprId null_value =
                 unit_.add_expr(from, expr.span, hir::HirNullLiteral{});
             const HirExprId comparison = unit_.add_expr(
@@ -373,18 +375,18 @@ HirExprId HirBuilder::build_is_expression(const ast::Expr& expr, TypeId expected
                               hir::HirBinary{BinaryOp::LogicalAnd, comparison,
                                             false_value}));
           }
-          return finish(add(types_.bool_type(), hir::HirDynamicIs{value, target}));
+          return finish(add(types_.bool_type(), hir::HirDynamicIs{value, target_base}));
         }
         if (types_.is_interface_value(from) && types_.is_interface(target)) {
-          return finish(add(types_.bool_type(), hir::HirDynamicIs{value, target}));
+          return finish(add(types_.bool_type(), hir::HirDynamicIs{value, target_base}));
         }
         if (types_.is_class(from) && (types_.is_class(target) ||
                                       types_.is_interface(target))) {
           bool possible = true;
           if (types_.is_class(target)) {
-            possible = target == from;
+            possible = target_base == from_base;
           } else {
-            possible = class_conforms(from, target);
+            possible = class_conforms(from_base, target_base);
           }
           if (!possible) {
             const HirExprId null_value =
@@ -419,26 +421,44 @@ HirExprId HirBuilder::build_cast_expression(const ast::Expr& expr, TypeId expect
         const TypeId target = cast.type != nullptr ? lower_type(*cast.type) : types_.error_type();
         HirExprId value = build_expr(*cast.value, TypeId{});
         const TypeId from = unit_.expr(value).type;
+        const TypeId from_base = types_.unqualified(from);
+        const TypeId target_base = types_.unqualified(target);
+        const bool removes_const = types_.is_const(from) && !types_.is_const(target);
+        const auto require_unsafe_for_const_removal = [&]() {
+          if (removes_const && unsafe_depth_ == 0) {
+            error(expr.span, DiagId::SemaUnsafeRequired,
+                  "removing const from a class or interface handle requires an 'unsafe' block");
+          }
+        };
         if (types_.is_interface_value(from) && types_.is_class(target)) {
           const TypeId source_interface =
-              types_.is_dynamic_interface(from) ? types_.info(from).element : from;
-          if (!class_conforms(target, source_interface)) {
+              types_.is_dynamic_interface(from) ? types_.info(from).element : from_base;
+          if (!class_conforms(target_base, source_interface)) {
             error(expr.span, DiagId::SemaTypeMismatch,
                   "'" + type_name(target) + "' does not conform to the interface");
           }
+          require_unsafe_for_const_removal();
           return finish(add(target, hir::HirDynamicCast{value, target}));
         }
-        if (types_.is_interface_value(from) && types_.is_interface(target)) {
-          return finish(add(types_.dynamic_interface_type(target),
-                            hir::HirDynamicCast{value, target}));
+        if (types_.is_interface_value(from) && types_.is_interface_value(target)) {
+          require_unsafe_for_const_removal();
+          const TypeId target_interface =
+              types_.is_dynamic_interface(target_base)
+                  ? types_.info(target_base).element
+                  : target_base;
+          const TypeId dynamic_target = types_.dynamic_interface_type(target_interface);
+          const TypeId result_type = types_.is_const(target)
+                                         ? types_.const_type(dynamic_target)
+                                         : dynamic_target;
+          return finish(add(result_type, hir::HirDynamicCast{value, target_interface}));
         }
         if (types_.is_class(from) && types_.is_class(target)) {
-          if (types_.unqualified(from) == types_.unqualified(target)) {
+          if (from_base == target_base) {
             // Classes have no inheritance, so only the const view can differ. Removing
             // const is the unsafe direction (11 S11.6.R01); adding it is an implicit
             // view widening.
             if (from == target) return finish(value);
-            if (types_.is_const(from) && !types_.is_const(target)) {
+            if (removes_const) {
               if (unsafe_depth_ == 0) {
                 error(expr.span, DiagId::SemaUnsafeRequired,
                       "removing const from a class handle requires an 'unsafe' block");
@@ -452,13 +472,22 @@ HirExprId HirBuilder::build_cast_expression(const ast::Expr& expr, TypeId expect
                 "classes have no inheritance; this downcast cannot succeed");
           return make_error(expr.span);
         }
-        if (types_.is_class(from) && types_.is_interface(target)) {
-          if (!class_conforms(from, target)) {
+        if (types_.is_class(from) && types_.is_interface_value(target)) {
+          const TypeId target_interface =
+              types_.is_dynamic_interface(target_base)
+                  ? types_.info(target_base).element
+                  : target_base;
+          if (!class_conforms(from_base, target_interface)) {
             error(expr.span, DiagId::SemaTypeMismatch,
                   "'" + type_name(from) + "' does not conform to the interface");
             return make_error(expr.span);
           }
-          if (!convert_to(value, target)) {
+          require_unsafe_for_const_removal();
+          const TypeId dynamic_target = types_.dynamic_interface_type(target_interface);
+          const TypeId result_type = types_.is_const(target)
+                                         ? types_.const_type(dynamic_target)
+                                         : dynamic_target;
+          if (!convert_to(value, result_type)) {
             return make_error(expr.span);
           }
           return finish(value);

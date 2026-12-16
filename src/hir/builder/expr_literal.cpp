@@ -306,6 +306,63 @@ HirExprId HirBuilder::build_string_expression(const ast::Expr& expr, TypeId expe
           return unit_.add_expr(function.return_type, span,
                                 hir::HirCall{callee, std::move(args)});
         };
+        // Parses a decimal width/precision; rejects values above INT_MAX instead of letting
+        // std::stoi throw an internal error.
+        const auto parse_format_int = [&](std::size_t& pos, const std::string& spec,
+                                          int& value, Span span) -> bool {
+          const std::size_t begin = pos;
+          std::uint64_t parsed = 0;
+          bool overflow = false;
+          while (pos < spec.size() && spec[pos] >= '0' && spec[pos] <= '9') {
+            if (!overflow) {
+              parsed = parsed * 10 + static_cast<unsigned>(spec[pos] - '0');
+              if (parsed > 0x7FFFFFFFu) overflow = true;
+            }
+            ++pos;
+          }
+          if (pos == begin) return false;
+          if (overflow) {
+            error(span, DiagId::SemaUnsupported,
+                  "f-string format width or precision is too large");
+            value = 0;
+            return true;
+          }
+          value = static_cast<int>(parsed);
+          return true;
+        };
+        const auto pad_formatted = [&](HirExprId value, const std::string& spec,
+                                       Span span) -> HirExprId {
+          if (spec.empty()) return value;
+          char fill = ' ';
+          int align = 1;
+          std::size_t pos = 0;
+          if (spec.size() >= 2 &&
+              (spec[1] == '<' || spec[1] == '>' || spec[1] == '^')) {
+            fill = spec[0];
+            align = spec[1] == '<' ? 0 : (spec[1] == '^' ? 2 : 1);
+            pos = 2;
+          } else if (spec[0] == '<' || spec[0] == '>' || spec[0] == '^') {
+            align = spec[0] == '<' ? 0 : (spec[0] == '^' ? 2 : 1);
+            pos = 1;
+          }
+          int width = 0;
+          (void)parse_format_int(pos, spec, width, span);
+          if (pos != spec.size()) {
+            error(span, DiagId::SemaUnsupported,
+                  "unsupported f-string format specifier '" + spec + "'");
+            return make_error(span);
+          }
+          if (width <= 0) return value;
+          return call_string_helper(
+              string_pad_, span,
+              {value,
+               unit_.add_expr(types_.isize_type(), span,
+                              hir::HirIntLiteral{static_cast<std::uint64_t>(width)}),
+               unit_.add_expr(types_.char_type(), span,
+                              hir::HirCharLiteral{static_cast<std::uint8_t>(fill)}),
+               unit_.add_expr(types_.int_type(), span,
+                              hir::HirIntLiteral{static_cast<std::uint64_t>(align)})});
+        };
         HirExprId result{};
         bool first = true;
         for (const ast::FStringPart& part : fstring.parts) {
@@ -320,6 +377,7 @@ HirExprId HirBuilder::build_string_expression(const ast::Expr& expr, TypeId expe
             const TypeId type = types_.unqualified(raw_type);
             if (is_string_type(type)) {
               if (raw_type != string_type_) convert_to(piece, string_type_);
+              piece = pad_formatted(piece, part.format, part.expression->span);
             } else if (types_.is_integer(type) || types_.is_enum(type)) {
               // An enum formats through its underlying integer type (03 S03.3.R02).
               const TypeId format_type =
@@ -355,13 +413,7 @@ HirExprId HirBuilder::build_string_expression(const ast::Expr& expr, TypeId expe
                   zero_pad = true;
                   ++pos;
                 }
-                const std::size_t digits = pos;
-                while (pos < spec.size() && spec[pos] >= '0' && spec[pos] <= '9') {
-                  ++pos;
-                }
-                if (pos > digits) {
-                  width = std::stoi(spec.substr(digits, pos - digits));
-                }
+                (void)parse_format_int(pos, spec, width, part.expression->span);
                 if (pos < spec.size()) {
                   const char last = spec[pos];
                   if (pos + 1 == spec.size() && (last == 'x' || last == 'X')) {
@@ -375,7 +427,8 @@ HirExprId HirBuilder::build_string_expression(const ast::Expr& expr, TypeId expe
                   }
                 }
               }
-              const bool padded = center || custom_pad;
+              const bool padded = center || custom_pad || (zero_pad && left_align);
+              const char pad_fill = (zero_pad && left_align) ? '0' : fill;
               // Hex/octal print the two's-complement bits of the source width; widening a
               // signed value straight to `ulong` would sign-extend it and defeat `08x`.
               TypeId format_signed_type = format_type;
@@ -406,7 +459,7 @@ HirExprId HirBuilder::build_string_expression(const ast::Expr& expr, TypeId expe
                                   hir::HirIntLiteral{static_cast<std::uint64_t>(
                                       padded ? 0 : width)}),
                    unit_.add_expr(types_.bool_type(), part.expression->span,
-                                  hir::HirBoolLiteral{zero_pad}),
+                                  hir::HirBoolLiteral{zero_pad && !left_align}),
                    unit_.add_expr(types_.bool_type(), part.expression->span,
                                   hir::HirBoolLiteral{left_align})});
               if (padded) {
@@ -416,7 +469,7 @@ HirExprId HirBuilder::build_string_expression(const ast::Expr& expr, TypeId expe
                      unit_.add_expr(types_.isize_type(), part.expression->span,
                                     hir::HirIntLiteral{static_cast<std::uint64_t>(width)}),
                      unit_.add_expr(types_.char_type(), part.expression->span,
-                                    hir::HirCharLiteral{static_cast<std::uint8_t>(fill)}),
+                                    hir::HirCharLiteral{static_cast<std::uint8_t>(pad_fill)}),
                      unit_.add_expr(types_.int_type(), part.expression->span,
                                     hir::HirIntLiteral{center ? 2u : (left_align ? 0u : 1u)})});
               }
@@ -424,6 +477,7 @@ HirExprId HirBuilder::build_string_expression(const ast::Expr& expr, TypeId expe
               char format = 'f';
               int width = 0;
               int precision = -1;
+              bool zero_pad = false;
               bool left_align = false;
               bool center = false;
               char fill = ' ';
@@ -447,24 +501,16 @@ HirExprId HirBuilder::build_string_expression(const ast::Expr& expr, TypeId expe
                   center = true;
                   pos = 1;
                 }
-                const std::size_t digits = pos;
-                while (pos < spec.size() && spec[pos] >= '0' && spec[pos] <= '9') {
+                if (pos < spec.size() && spec[pos] == '0') {
+                  zero_pad = true;
                   ++pos;
                 }
-                if (pos > digits) {
-                  width = std::stoi(spec.substr(digits, pos - digits));
-                }
+                (void)parse_format_int(pos, spec, width, part.expression->span);
                 if (pos < spec.size() && spec[pos] == '.') {
                   ++pos;
-                  const std::size_t frac = pos;
-                  while (pos < spec.size() && spec[pos] >= '0' && spec[pos] <= '9') {
-                    ++pos;
-                  }
-                  if (pos == frac) {
+                  if (!parse_format_int(pos, spec, precision, part.expression->span)) {
                     error(part.expression->span, DiagId::SemaUnsupported,
                           "missing precision after '.'");
-                  } else {
-                    precision = std::stoi(spec.substr(frac, pos - frac));
                   }
                 }
                 if (pos < spec.size() && pos + 1 == spec.size() &&
@@ -475,7 +521,8 @@ HirExprId HirBuilder::build_string_expression(const ast::Expr& expr, TypeId expe
                         "unsupported f-string format specifier '" + spec + "'");
                 }
               }
-              const bool padded = center || custom_pad;
+              const bool padded = center || custom_pad || (zero_pad && left_align);
+              const char pad_fill = (zero_pad && left_align) ? '0' : fill;
               piece = call_string_helper(
                   string_format_float_, part.expression->span,
                   {piece,
@@ -487,6 +534,8 @@ HirExprId HirBuilder::build_string_expression(const ast::Expr& expr, TypeId expe
                                   hir::HirIntLiteral{static_cast<std::uint64_t>(
                                       padded ? 0 : width)}),
                    unit_.add_expr(types_.bool_type(), part.expression->span,
+                                  hir::HirBoolLiteral{zero_pad && !left_align}),
+                   unit_.add_expr(types_.bool_type(), part.expression->span,
                                   hir::HirBoolLiteral{left_align})});
               if (padded) {
                 piece = call_string_helper(
@@ -495,7 +544,7 @@ HirExprId HirBuilder::build_string_expression(const ast::Expr& expr, TypeId expe
                      unit_.add_expr(types_.isize_type(), part.expression->span,
                                     hir::HirIntLiteral{static_cast<std::uint64_t>(width)}),
                      unit_.add_expr(types_.char_type(), part.expression->span,
-                                    hir::HirCharLiteral{static_cast<std::uint8_t>(fill)}),
+                                    hir::HirCharLiteral{static_cast<std::uint8_t>(pad_fill)}),
                      unit_.add_expr(types_.int_type(), part.expression->span,
                                     hir::HirIntLiteral{center ? 2u : (left_align ? 0u : 1u)})});
               }
@@ -504,6 +553,7 @@ HirExprId HirBuilder::build_string_expression(const ast::Expr& expr, TypeId expe
               const HirExprId no = build_string_literal("false", part.expression->span);
               piece = unit_.add_expr(string_type_, part.expression->span,
                                      hir::HirConditional{piece, yes, no});
+              piece = pad_formatted(piece, part.format, part.expression->span);
             } else {
               error(part.expression->span, DiagId::SemaUnsupported,
                     "f-string interpolation supports String, integers, bool, and enum "

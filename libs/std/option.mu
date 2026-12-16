@@ -5,7 +5,7 @@ public unit;
 
 // std.option — helpers over the builtin `Option<T>` variant.
 
-extend Option<T> {
+public extend Option<T> {
     bool is_some() const {
         match this {
             Some(_): { return true; }
@@ -22,25 +22,23 @@ extend Option<T> {
     // `(move value).unwrap()` at the call site.
     T unwrap_or(T fallback) move {
         match move this {
-            Some(item): { return move item; }
+            Some(item): { return item; }
             None: { }
         }
-        return move fallback;
+        return fallback;
     }
 
     T unwrap() move {
         match move this {
-            Some(item): { return move item; }
+            Some(item): { return item; }
             None: { throw InvalidOperationError(); }
         }
         throw InvalidOperationError();
     }
 
     Option<U> map<U>((T) => U f) move {
-        match move this {
-            Some(item): { return Some(f(move item)); }
-            None: { return None; }
-        }
+        if not this.is_some() { return None; }
+        return Some(f((move this).unwrap()));
     }
 }
 

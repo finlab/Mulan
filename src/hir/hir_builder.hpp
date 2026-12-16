@@ -453,6 +453,10 @@ class HirBuilder {
   [[nodiscard]] HirExprId build_index(const ast::Expr& index, Span span);
   LocalId add_local(InternedString name, TypeId type, bool is_param, bool is_const, Span span,
                     bool is_ref = false);
+  // Total leaf elements of a (possibly nested) static array type; false when the product
+  // exceeds `limit`.
+  [[nodiscard]] bool static_array_element_count(TypeId type, std::uint64_t limit,
+                                                std::uint64_t& total) const;
   [[nodiscard]] std::optional<LocalId> find_local(InternedString name) const;
   [[nodiscard]] std::optional<FuncId> find_function(InternedString name);
   // Resolves an overloaded free-function call from the argument list. `handled` is false
@@ -542,6 +546,10 @@ class HirBuilder {
                                   std::unordered_set<std::uint32_t>& seen) const;
   [[nodiscard]] bool type_has_default(TypeId type,
                                       std::unordered_set<std::uint32_t>& seen) const;
+  // Zero/default value availability for variant defaults (class/interface/weak null views
+  // included, unlike the has_default predicate for `new T`).
+  [[nodiscard]] bool type_has_default_value(TypeId type,
+                                            std::unordered_set<std::uint32_t>& seen) const;
   [[nodiscard]] bool type_is_pod(TypeId type,
                                  std::unordered_set<std::uint32_t>& seen) const;
   // Whether the all-zero byte representation is a valid value of `type` (used for the
@@ -1243,6 +1251,7 @@ class HirBuilder {
   struct ExtensionMethod {
     const ast::FuncDecl* declaration = nullptr;
     std::uint32_t unit = 0;
+    ast::Visibility visibility = ast::Visibility::None;
   };
   std::unordered_map<std::uint32_t, std::vector<ExtensionMethod>> extension_methods_;
   struct BuiltinExtension {
@@ -1253,9 +1262,20 @@ class HirBuilder {
     // Set for a unit-qualified target (`extend a.b.G<T>`): the named unit must own G.
     bool has_target_unit = false;
     std::uint32_t target_unit = 0;
+    ast::Visibility visibility = ast::Visibility::None;
   };
   std::unordered_map<std::string, std::vector<BuiltinExtension>> builtin_extensions_;
   std::unordered_set<std::uint32_t> builtin_extensions_ready_;
+  // Effective visibility of extension declarations: keyed by the AST method declaration
+  // and by the lowered function id for the dispatch-time visibility check.
+  std::unordered_map<const ast::FuncDecl*, ast::Visibility> extension_decl_visibility_;
+  std::unordered_map<std::uint32_t, ast::Visibility> extension_func_visibility_;
+  [[nodiscard]] ast::Visibility extension_decl_visibility_of(
+      const ast::FuncDecl* declaration) const;
+  [[nodiscard]] bool extension_func_visible(FuncId id, std::uint32_t unit) const;
+  void record_extension_visibility(const ast::FuncDecl* declaration,
+                                   ast::Visibility visibility);
+  void record_extension_function(FuncId id, const ast::FuncDecl* declaration);
   // Declaring unit of each extension method; extension methods are visible only when that
   // unit is directly used (S15.3.R02) and never satisfy members/conformance. A key holds one
   // primary method here; same-named extensions from other units live in the extra tables.

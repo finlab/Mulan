@@ -4,35 +4,35 @@ public unit;
 use std.comptime;
 use cstd.defs;
 
-extern int iswalpha(wint_t p0);
-extern int iswblank(wint_t p0);
-extern int iswcntrl(wint_t p0);
-extern int iswctype(wint_t p0, wctype_t p1);
-extern int iswdigit(wint_t p0);
-extern int iswgraph(wint_t p0);
-extern int iswlower(wint_t p0);
-extern int iswprint(wint_t p0);
-extern int iswpunct(wint_t p0);
-extern int iswspace(wint_t p0);
-extern int iswupper(wint_t p0);
-extern int iswxdigit(wint_t p0);
-extern wint_t towctrans(wint_t p0, wctrans_t p1);
-extern wint_t towlower(wint_t p0);
-extern wint_t towupper(wint_t p0);
-extern wctrans_t wctrans(char* p0);
-extern wctype_t wctype(char* p0);
+public extern int iswalpha(wint_t p0);
+public extern int iswblank(wint_t p0);
+public extern int iswcntrl(wint_t p0);
+public extern int iswctype(wint_t p0, wctype_t p1);
+public extern int iswdigit(wint_t p0);
+public extern int iswgraph(wint_t p0);
+public extern int iswlower(wint_t p0);
+public extern int iswprint(wint_t p0);
+public extern int iswpunct(wint_t p0);
+public extern int iswspace(wint_t p0);
+public extern int iswupper(wint_t p0);
+public extern int iswxdigit(wint_t p0);
+public extern wint_t towctrans(wint_t p0, wctrans_t p1);
+public extern wint_t towlower(wint_t p0);
+public extern wint_t towupper(wint_t p0);
+public extern wctrans_t wctrans(char* p0);
+public extern wctype_t wctype(char* p0);
 
 #if target_os == TargetOS.Windows and target_arch == TargetArch.X86_64 {
-    extern int iswalnum(wint_t p0);
+    public extern int iswalnum(wint_t p0);
 }
 #elif target_os == TargetOS.Linux {
-    extern int iswalnum(wint_t p0);
+    public extern int iswalnum(wint_t p0);
 }
 #elif target_os == TargetOS.MacOS and target_arch == TargetArch.AArch64 {
     // Darwin declares the isw* and tow* families as macros over __istype, so the
         // clang AST has no FunctionDecl.  The C99 functions are still exported by
     // libSystem; declare the missing ones explicitly.
-    extern int iswalnum(wint_t p0);
+    public extern int iswalnum(wint_t p0);
 }
 #else {
     #error "cstd.wctype: no arm for this target"

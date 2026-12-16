@@ -11,7 +11,7 @@ public const int ERANGE = 34;
 #if target_os == TargetOS.Windows and target_arch == TargetArch.X86_64 {
     public const int EILSEQ = 42;
     // UCRT exposes errno through the accessor _errno(), not as a data symbol.
-    extern int* _errno();
+    public extern int* _errno();
     /// # Safety
     /// Returns the thread's errno slot for this CRT; assignment follows C rules.
     public unsafe int* errno_ptr() {
@@ -22,7 +22,7 @@ public const int ERANGE = 34;
 #elif target_os == TargetOS.Linux {
     public const int EILSEQ = 84;
     // glibc exposes errno through __errno_location(), not as a data symbol.
-    extern int* __errno_location();
+    public extern int* __errno_location();
     /// # Safety
     /// Returns the thread's errno slot for glibc; assignment follows C rules.
     public unsafe int* errno_ptr() {
@@ -33,7 +33,7 @@ public const int ERANGE = 34;
 #elif target_os == TargetOS.MacOS and target_arch == TargetArch.AArch64 {
     public const int EILSEQ = 92;
     // Darwin exposes errno through __error(), not as a data symbol.
-    extern int* __error();
+    public extern int* __error();
     /// # Safety
     /// Returns the thread's errno slot for libSystem; assignment follows C rules.
     public unsafe int* errno_ptr() {

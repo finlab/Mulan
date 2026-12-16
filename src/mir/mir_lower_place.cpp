@@ -85,6 +85,12 @@ mir::Place MirLowering::lower_place(const hir::HirPlace& place, TypeId* out_type
         types_.kind(type) == TypeKind::DynamicArray) {
       // RC arrays are one-dimensional; a row is a static array element reached by the next
       // `[i]` (decision 2026-12-05).
+      if (null_checks_) {
+        mir::CheckNullStmt check;
+        check.pointer = mir::Operand{type, lowered};
+        check.fail = emit_raise(types_.null_reference_error_type(), span);
+        emit(mir::Stmt{span, std::move(check)});
+      }
       const MirLocalId index = lower_dynamic_index(projection.index);
       if (bounds_checks_) check_dimension(index);
       lowered.projections.push_back(

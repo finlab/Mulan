@@ -315,11 +315,19 @@ std::vector<ast::Param> Parser::parse_params(bool* variadic) {
       advance();
       advance();
       param.mode = ast::ParamMode::ConstRef;
-    } else if (match(TokenKind::KwConst)) {
-      param.mode = ast::ParamMode::Const;
     }
+    const bool leading_const =
+        param.mode == ast::ParamMode::Value && at(TokenKind::KwConst);
 
     param.type = parse_type();
+    // A leading top-level `const T` parameter is the readonly parameter mode (ignored in
+    // the signature); `const T*` / `const T[]` keep the qualifier on the pointee/element,
+    // and a trailing `const` qualifies the type itself.
+    if (leading_const && param.type != nullptr &&
+        param.mode == ast::ParamMode::Value && param.type->is_const) {
+      param.mode = ast::ParamMode::Const;
+      param.type->is_const = false;
+    }
     if (param.type == nullptr) {
       // Skip to the end of the parameter list so parsing can continue.
       while (!at_end() && !at(TokenKind::RParen) && !at(TokenKind::Comma)) advance();
@@ -380,6 +388,27 @@ bool Parser::generic_decl_ahead(std::size_t less_pos) const {
       }
     }
     ++i;
+  }
+  // Skip declarator suffixes (`*`, `[N]`, `[]`, `const`) before the variable name.
+  while (true) {
+    const TokenKind kind = peek(i).kind;
+    if (kind == TokenKind::Star || kind == TokenKind::KwConst) {
+      ++i;
+      continue;
+    }
+    if (kind == TokenKind::LBracket) {
+      std::size_t depth = 1;
+      ++i;
+      while (depth != 0) {
+        const TokenKind next = peek(i).kind;
+        if (next == TokenKind::EndOfFile || next == TokenKind::Semicolon) return false;
+        if (next == TokenKind::LBracket) ++depth;
+        if (next == TokenKind::RBracket) --depth;
+        ++i;
+      }
+      continue;
+    }
+    break;
   }
   if (peek(i).kind != TokenKind::Identifier) return false;
   const TokenKind after = peek(i + 1).kind;

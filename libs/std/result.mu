@@ -5,7 +5,7 @@ public unit;
 
 // std.result — helpers over the builtin `Result<T, E>` variant.
 
-extend Result<T, E> {
+public extend Result<T, E> {
     bool is_ok() const {
         match this {
             Ok(_): { return true; }
@@ -22,25 +22,29 @@ extend Result<T, E> {
     // `(move value).unwrap()` at the call site.
     T unwrap_or(T fallback) move {
         match move this {
-            Ok(item): { return move item; }
+            Ok(item): { return item; }
             Err(_): { }
         }
-        return move fallback;
+        return fallback;
     }
 
     T unwrap() move {
         match move this {
-            Ok(item): { return move item; }
+            Ok(item): { return item; }
             Err(_): { throw InvalidOperationError(); }
         }
         throw InvalidOperationError();
     }
 
     Result<U, E> map<U>((T) => U f) move {
-        match move this {
-            Ok(item): { return Ok(f(move item)); }
-            Err(error): { return Err(move error); }
+        if not this.is_ok() {
+            match move this {
+                Ok(_): { throw InvalidOperationError(); }
+                Err(error): { return Err(error); }
+            }
+            throw InvalidOperationError();
         }
+        return Ok(f((move this).unwrap()));
     }
 }
 

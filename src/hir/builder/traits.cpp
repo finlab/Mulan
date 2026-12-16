@@ -216,12 +216,54 @@ bool HirBuilder::type_has_default(TypeId type,
       const auto& alternatives = types_.info(type).alternatives;
       if (alternatives.empty()) return true;
       for (TypeId payload : alternatives.front().payload) {
-        if (!type_has_default(payload, seen)) return false;
+        if (!type_has_default_value(payload, seen)) return false;
       }
       return true;
     }
     case TypeKind::Array: return type_has_default(types_.info(type).element, seen);
     default: return true;
+  }
+}
+
+bool HirBuilder::type_has_default_value(TypeId type,
+                                        std::unordered_set<std::uint32_t>& seen) const {
+  if (!types_.valid(type) || types_.is_error(type)) return true;
+  if (types_.is_void(type)) return false;
+  if (types_.is_elements(type)) return false;
+  if (types_.is_const(type)) {
+    return type_has_default_value(types_.unqualified(type), seen);
+  }
+  if (!seen.insert(type.value()).second) return true;
+  switch (types_.kind(type)) {
+    case TypeKind::Class:
+    case TypeKind::Interface:
+    case TypeKind::DynamicInterface:
+    case TypeKind::Weak: return true;
+    case TypeKind::Struct: {
+      if (types_.info(type).is_elements) return false;
+      if (const auto ctors = ctor_lists_.find(type.value());
+          ctors != ctor_lists_.end()) {
+        for (FuncId ctor : ctors->second) {
+          if (unit_.function(ctor).params.size() == 1) return true;
+        }
+        return false;
+      }
+      for (const StructField& field : types_.info(type).fields) {
+        if (!type_has_default_value(field.type, seen)) return false;
+      }
+      return true;
+    }
+    case TypeKind::Variant: {
+      const auto& alternatives = types_.info(type).alternatives;
+      if (alternatives.empty()) return true;
+      for (TypeId payload : alternatives.front().payload) {
+        if (!type_has_default_value(payload, seen)) return false;
+      }
+      return true;
+    }
+    case TypeKind::Array:
+      return type_has_default_value(types_.info(type).element, seen);
+    default: return type_has_default(type, seen);
   }
 }
 
