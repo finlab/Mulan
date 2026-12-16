@@ -606,6 +606,11 @@ if(MUC_BUILD_TESTS)
   add_test(NAME cli_config_define_validation
     COMMAND "${CMAKE_COMMAND}" "-DMUC=$<TARGET_FILE:muc>"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/run_cli_config.cmake")
+  add_test(NAME cli_test_runner_behavior
+    COMMAND "${CMAKE_COMMAND}" "-DMUC=$<TARGET_FILE:muc>"
+            "-DCC=${CMAKE_C_COMPILER}"
+            "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/cli_test_runner"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/run_cli_test_runner.cmake")
 
   add_test(NAME cli_muc_test
     COMMAND muc test "${CMAKE_CURRENT_SOURCE_DIR}/tests/muc_test" -j 2
