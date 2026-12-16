@@ -599,7 +599,7 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
           mir::CallStmt call;
           call.callee = data.factory;
           call.args.push_back(mir::Operand{
-              types_.pointer_to(types_.char_type()),
+              types_.pointer_to(types_.const_type(types_.char_type())),
               mir::CStringConstant{data.value}});
           call.args.push_back(mir::Operand{types_.isize_type(),
                                            mir::IntConstant{text.size()}});

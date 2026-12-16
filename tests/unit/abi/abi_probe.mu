@@ -29,7 +29,7 @@ union U5 {
 extern int c_add(int a, int b);
 extern long c_labs(long v);
 extern double c_half(double v);
-extern usize c_len(char* s);
+extern usize c_len(const char* s);
 extern int c_p_sum(P p);
 extern Color c_next(Color c);
 extern SmallColor c_small_next(SmallColor c);
@@ -41,7 +41,7 @@ extern int c_read_u3(U3 u);
 extern U5 c_make_u5(int i);
 extern int c_read_u5(U5 u);
 extern int c_call_mulan_odd();
-extern int printf(char* fmt, ...);
+extern int printf(const char* fmt, ...);
 extern void c_sort(int* data, usize n, (void*, void*) => int cmp);
 extern int c_read_export();
 extern int c_big_sum(Big b);

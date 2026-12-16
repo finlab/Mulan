@@ -13,7 +13,7 @@ union Only {
     Empty e;
 }
 
-void say(char* s) {
+void say(const char* s) {
     // SAFETY: test output only; s is a static cstring literal.
     unsafe { puts(s); }
 }

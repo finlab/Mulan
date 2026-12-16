@@ -765,8 +765,9 @@ class Verifier {
           } else if constexpr (std::is_same_v<T, hir::HirCStringLiteral>) {
             if (!types_.is_pointer(expr.type) ||
                 types_.unqualified(types_.info(expr.type).element) !=
-                    types_.char_type()) {
-              fail("C string literal: type is not char*");
+                    types_.char_type() ||
+                !types_.is_const(types_.info(expr.type).element)) {
+              fail("C string literal: type is not const char*");
             }
           } else if constexpr (std::is_same_v<T, hir::HirQuestion>) {
             verify_expr(function, data.value);
