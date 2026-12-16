@@ -19,8 +19,8 @@ public extern int iswxdigit(wint_t p0);
 public extern wint_t towctrans(wint_t p0, wctrans_t p1);
 public extern wint_t towlower(wint_t p0);
 public extern wint_t towupper(wint_t p0);
-public extern wctrans_t wctrans(char* p0);
-public extern wctype_t wctype(char* p0);
+public extern wctrans_t wctrans(const char* p0);
+public extern wctype_t wctype(const char* p0);
 
 #if target_os == TargetOS.Windows and target_arch == TargetArch.X86_64 {
     public extern int iswalnum(wint_t p0);

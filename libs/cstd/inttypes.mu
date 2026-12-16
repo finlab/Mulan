@@ -7,7 +7,7 @@ use cstd.stdint;
 
 public extern intmax_t imaxabs(intmax_t p0);
 public extern imaxdiv_t imaxdiv(intmax_t p0, intmax_t p1);
-public extern intmax_t strtoimax(char* p0, char** p1, int p2);
-public extern uintmax_t strtoumax(char* p0, char** p1, int p2);
-public extern intmax_t wcstoimax(wchar_t* p0, wchar_t** p1, int p2);
-public extern uintmax_t wcstoumax(wchar_t* p0, wchar_t** p1, int p2);
+public extern intmax_t strtoimax(const char* p0, char** p1, int p2);
+public extern uintmax_t strtoumax(const char* p0, char** p1, int p2);
+public extern intmax_t wcstoimax(const wchar_t* p0, wchar_t** p1, int p2);
+public extern uintmax_t wcstoumax(const wchar_t* p0, wchar_t** p1, int p2);

@@ -5893,6 +5893,25 @@ Reserve a per-execution-context task-local slot in the Phase 1 runtime.
   record and root context; get/set are single pointer accesses with no locking and are
   not called by existing programs. No L1 benchmark or linked-size comparison was run.
 
+#### build 833 — 2026-12-16
+
+Preserve C `const` qualifiers in generated `cstd` bindings.
+
+- `tools/cstdgen/extract_gcc.py`: keep `const` when normalizing C types (strip only
+  `volatile`/`restrict`/nullability qualifiers); map leading/trailing base `const` to the
+  Mulan `const T` base type so `const char *` / `const wchar_t *` become `const char*` /
+  `const wchar_t*` in parameters and returns; update the `__compar_fn_t` typedef mapping to
+  `(const void*, const void*) => int`. `extract_clang.py` updates the Darwin `strtoul` /
+  `wcstoul` special signatures to const inputs.
+- `tools/cstdgen/README.md`: document the const preservation rule (and that pointer-level
+  const is dropped because Mulan has no separate pointer qualifier).
+- Regenerate `libs/cstd`: all 16 units across Windows, Linux, and macOS arms now expose
+  const-correct read-only inputs and returns, so `const char*` callers no longer hit
+  `E_SEMA_TYPE_MISMATCH` on `fopen`/`printf`/`strlen`/`strchr`/etc.; `char*` and `c"..."`
+  callers still convert by the add-const pointer rule.
+- Tests: add regression case `cstd_const_args`; `check_drift.py` passes for Windows and
+  Linux; cstd smoke check/run passes; CTest 340/340; regression 1141/1141.
+
 #### build 832 — 2026-12-16
 
 Register and emit the complete spec-19 diagnostic catalog.
