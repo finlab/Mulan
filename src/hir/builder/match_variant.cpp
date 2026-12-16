@@ -390,8 +390,23 @@ HirStmtId HirBuilder::build_variant_guarded_match(
     return true;
   };
 
+  const auto guarded_moved_initial = moved_places_;
+  std::vector<std::unordered_set<std::string>> guarded_arm_moved;
+  const auto build_isolated_guarded_arm = [&](const ast::MatchArmAst& arm) {
+    moved_places_ = guarded_moved_initial;
+    const HirStmtId built = build_match_arm_body(arm, result_local, result_type);
+    guarded_arm_moved.push_back(moved_places_);
+    moved_places_ = guarded_moved_initial;
+    return built;
+  };
+  std::vector<bool> alternative_unguarded(types_.info(base_type).alternatives.size(),
+                                          false);
   std::vector<std::size_t> unguarded_roots;
   for (const ast::MatchArmAst& arm : arms) {
+    if (wildcard_unguarded) {
+      error(arm.span, DiagId::SemaDuplicateName,
+            "match pattern is unreachable after a wildcard arm");
+    }
     if (arm.pattern == nullptr) {
       if (arm.guard == nullptr) wildcard_unguarded = true;
       HirExprId condition = not_done();
@@ -399,7 +414,7 @@ HirStmtId HirBuilder::build_variant_guarded_match(
         condition = with_and(condition, build_expr(*arm.guard, types_.bool_type()));
       }
       const HirStmtId body =
-          build_match_arm_body(arm, result_local, result_type);
+          build_isolated_guarded_arm(arm);
       hir::HirBlock wrapped;
       if (body.valid()) wrapped.stmts.push_back(body);
       wrapped.stmts.push_back(mark_done());
@@ -413,6 +428,22 @@ HirStmtId HirBuilder::build_variant_guarded_match(
     if (!root_index.has_value()) continue;
     const GuardedPatternNode& root = pattern_nodes[*root_index];
     const std::uint32_t alternative = root.alternative;
+    if (alternative < alternative_unguarded.size() &&
+        alternative_unguarded[alternative]) {
+      error(arm.span, DiagId::SemaDuplicateName,
+            "match pattern is unreachable after an arm covering the alternative");
+    }
+    bool has_nested_payload = false;
+    for (const GuardedPayloadPattern& payload : root.payload) {
+      if (payload.kind == GuardedPayloadPattern::Kind::Nested) {
+        has_nested_payload = true;
+        break;
+      }
+    }
+    if (arm.guard == nullptr && !has_nested_payload &&
+        alternative < alternative_unguarded.size()) {
+      alternative_unguarded[alternative] = true;
+    }
     const TypeInfo& top_info = types_.info(base_type);
     const std::vector<TypeId> top_payload = top_info.alternatives[alternative].payload;
     const HirExprId tag = unit_.add_expr(
@@ -453,7 +484,7 @@ HirStmtId HirBuilder::build_variant_guarded_match(
       continue;
     }
     const HirStmtId body =
-        build_match_arm_body(arm, result_local, result_type);
+        build_isolated_guarded_arm(arm);
     hir::HirBlock wrapped;
     wrapped.stmts = std::move(initializers);
     if (arm.guard != nullptr) {
@@ -508,6 +539,9 @@ HirStmtId HirBuilder::build_variant_guarded_match(
       error(span, DiagId::SemaNonExhaustive,
             "match on '" + top_info.name + "' is missing: " + missing);
     }
+  }
+  for (const auto& arm_moved_set : guarded_arm_moved) {
+    moved_places_.insert(arm_moved_set.begin(), arm_moved_set.end());
   }
   hir::HirBlock block;
   block.stmts = std::move(stmts);

@@ -1,12 +1,11 @@
 unit issue280_variant_default_missing;
 
-class C {
-public:
+struct NoDefault {
     int v;
-    C(int x) { v = x; }
+    NoDefault(int x) { v = x; }
 }
 
-variant V { A C; B; }
+variant V { A NoDefault; B; }
 
 int main() {
     V v = V();

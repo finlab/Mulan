@@ -183,14 +183,18 @@ void HirBuilder::ensure_enum_variants(TypeId type) {
       const auto constant = eval_manifest(*variant.value_expr);
       bool failed = false;
       if (!constant.has_value() || constant->kind != ManifestConstant::Kind::Integer) {
+        const Span diag_span =
+            variant.value_expr != nullptr ? variant.value_expr->span : variant.span;
         if (!manifest_error_reported_) {
           manifest_error_reported_ = true;
-          error(variant.span, DiagId::SemaNotConstant,
+          error(diag_span, DiagId::SemaNotConstant,
                 "enum value must be an integer constant expression");
         }
         failed = true;
       } else if (!fits_underlying(*constant, value)) {
-        error(variant.span, DiagId::SemaLiteralRange,
+        const Span diag_span =
+            variant.value_expr != nullptr ? variant.value_expr->span : variant.span;
+        error(diag_span, DiagId::SemaLiteralRange,
               "enum value is outside the '" + underlying_name + "' range");
         failed = true;
       }
