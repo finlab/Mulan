@@ -573,7 +573,7 @@ std::optional<std::size_t> HirBuilder::choose_interface_signature(
     }
     if (best) return index;
   }
-  error(span, DiagId::SemaDuplicateName,
+  error(span, DiagId::IfaceAmbiguousCall,
         "ambiguous call to overloaded interface method '" + std::string(what) + "'");
   return std::nullopt;
 }

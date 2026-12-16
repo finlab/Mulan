@@ -79,7 +79,7 @@ HirExprId HirBuilder::build_call_expression(const ast::CallExpr& call, const ast
           }
         }
         if (!construction) {
-          error(expr.span, DiagId::SemaArgumentCount,
+          error(expr.span, DiagId::NamedArgNonCtor,
                 "named arguments are only allowed in struct/class/union construction");
         }
       }
@@ -89,7 +89,7 @@ HirExprId HirBuilder::build_call_expression(const ast::CallExpr& call, const ast
                                                       : types_.error_type();
         if (types_.is_error(type)) return make_error(expr.span);
         if (types_.is_class(type)) {
-          error(expr.span, DiagId::SemaUnsupported,
+          error(expr.span, DiagId::ClassCtorSyntax,
                 "class '" + this->type_name(type) + "' cannot be constructed with '" +
                     this->type_name(type) + "(...)'; use 'new " + this->type_name(type) + "'");
           return make_error(expr.span);
@@ -418,6 +418,43 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
               }
               if (signature == nullptr || signature->declaration == nullptr ||
                   signature->declaration->body == nullptr) {
+                const InterfaceSig* explicit_sig = nullptr;
+                if (signatures != nullptr) {
+                  for (const InterfaceSig& candidate : *signatures) {
+                    if (!candidate.is_static && !candidate.is_operator &&
+                        candidate.name == member.field) {
+                      explicit_sig = &candidate;
+                      break;
+                    }
+                  }
+                }
+                if (explicit_sig != nullptr) {
+                  if (call.args.empty() || call.args[0] == nullptr) {
+                    error(expr.span, DiagId::IfaceExplicitCallTarget,
+                          "explicit interface call '" +
+                              std::string(types_.name(*owner)) + "." +
+                              std::string(interner_.view(member.field)) +
+                              "' requires a receiver argument");
+                    return make_error(expr.span);
+                  }
+                  const HirExprId receiver = build_expr(*call.args[0], TypeId{});
+                  TypeId receiver_type = types_.unqualified(unit_.expr(receiver).type);
+                  if (types_.is_dynamic_interface(receiver_type)) {
+                    receiver_type = types_.unqualified(types_.info(receiver_type).element);
+                  }
+                  if (!class_conforms(receiver_type, *owner)) {
+                    error(expr.span, DiagId::IfaceExplicitCallTarget,
+                          "receiver of explicit interface call '" +
+                              std::string(types_.name(*owner)) + "." +
+                              std::string(interner_.view(member.field)) +
+                              "' does not satisfy interface '" +
+                              std::string(types_.name(*owner)) + "'");
+                    return make_error(expr.span);
+                  }
+                  error(expr.span, DiagId::SemaUnsupported,
+                        "explicit interface method calls are not implemented yet");
+                  return make_error(expr.span);
+                }
                 error(expr.span, DiagId::SemaUnknownName,
                       "interface '" + std::string(types_.name(*owner)) +
                           "' has no static default method '" +
@@ -991,7 +1028,7 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
                                                                 std::move(args)});
           if (signature->returns_ref) {
             if (unsafe_depth_ == 0) {
-              error(expr.span, DiagId::SemaUnsafeRequired,
+              error(expr.span, DiagId::DynamicRefSafe,
                     "dynamic ref-returning calls require an 'unsafe' block");
             }
             if (!want_ref_pointer) call = read_ref_result(call, expr.span);

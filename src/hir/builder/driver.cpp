@@ -350,6 +350,118 @@ void HirBuilder::collect_signature_closure() {
                effective_visibility(found->second.declaration->visibility));
       }
     }
+
+    const auto rank = [](ast::Visibility visibility) {
+      const ast::Visibility effective = effective_visibility(visibility);
+      if (effective == ast::Visibility::Private) return 0;
+      if (effective == ast::Visibility::Internal) return 1;
+      return 2;
+    };
+    const auto check_leak = [&](const ast::TypeExpr* type, ast::Visibility decl_visibility,
+                                Span span) {
+      const int decl_rank = rank(decl_visibility);
+      if (decl_rank <= 0 || type == nullptr) return;
+      std::vector<std::string> type_names;
+      collect_type(type, type_names, collect_type);
+      for (const std::string& name : type_names) {
+        if (name.empty() || name.find('.') != std::string::npos ||
+            named_builtin_type(name).has_value()) {
+          continue;
+        }
+        bool found_symbol = false;
+        bool lower_visible = false;
+        bool any_visible_ok = false;
+        const auto consider = [&](std::uint32_t provider, ast::Visibility visibility) {
+          if (provider != unit && !can_see_from(unit, provider, visibility)) return;
+          found_symbol = true;
+          if (rank(visibility) < decl_rank) lower_visible = true;
+          if (rank(visibility) >= decl_rank) any_visible_ok = true;
+        };
+        if (const auto found = aliases_.find(name); found != aliases_.end()) {
+          for (const AliasSymbol& symbol : found->second) {
+            consider(symbol.unit, symbol.visibility);
+          }
+        }
+        if (const auto found = type_symbols_.find(interner_.intern(name));
+            found != type_symbols_.end()) {
+          for (const TypeSymbol& symbol : found->second) {
+            consider(symbol.unit, symbol.visibility);
+          }
+        }
+        if (!found_symbol) {
+          if (const auto found = generic_decls_.find(name); found != generic_decls_.end()) {
+            consider(found->second.unit,
+                     effective_visibility(found->second.declaration->visibility));
+          } else if (const auto found = generic_interfaces_.find(name);
+                     found != generic_interfaces_.end()) {
+            consider(found->second.second,
+                     effective_visibility(found->second.first->visibility));
+          } else if (const auto found = generic_variant_decls_.find(name);
+                     found != generic_variant_decls_.end()) {
+            consider(found->second.unit,
+                     effective_visibility(found->second.declaration->visibility));
+          } else if (const auto found = generic_union_decls_.find(name);
+                     found != generic_union_decls_.end()) {
+            consider(found->second.unit,
+                     effective_visibility(found->second.declaration->visibility));
+          }
+        }
+        if (found_symbol && lower_visible && !any_visible_ok) {
+          const bool is_public =
+              effective_visibility(decl_visibility) == ast::Visibility::Public;
+          error(span, DiagId::SignatureVisibilityLeak,
+                "type '" + name + "' is less visible than this " +
+                    (is_public ? "public" : "internal") + " declaration");
+          return;
+        }
+      }
+    };
+    for (const ast::FuncDecl* function : program.functions) {
+      if (effective_visibility(function->visibility) == ast::Visibility::Private) continue;
+      check_leak(function->return_type, function->visibility, function->span);
+      for (const ast::Param& param : function->params) {
+        check_leak(param.type, function->visibility, param.span);
+      }
+    }
+    for (const ast::StructDecl* declaration : program.structs) {
+      if (effective_visibility(declaration->visibility) == ast::Visibility::Private) continue;
+      for (const ast::FieldDecl& field : declaration->fields) {
+        if (!field.is_private) {
+          check_leak(field.type, declaration->visibility, field.span);
+        }
+      }
+      for (const ast::FuncDecl* method : declaration->methods) {
+        if (effective_visibility(method->visibility) == ast::Visibility::Private) continue;
+        check_leak(method->return_type, declaration->visibility, method->span);
+        for (const ast::Param& param : method->params) {
+          check_leak(param.type, declaration->visibility, param.span);
+        }
+      }
+    }
+    for (const ast::InterfaceDecl* declaration : program.interfaces) {
+      if (effective_visibility(declaration->visibility) == ast::Visibility::Private) continue;
+      for (const ast::InterfaceMethodDecl& method : declaration->methods) {
+        check_leak(method.return_type, declaration->visibility, method.span);
+        for (const ast::Param& param : method.params) {
+          check_leak(param.type, declaration->visibility, param.span);
+        }
+      }
+    }
+    for (const ast::TypeAliasDecl* declaration : program.type_aliases) {
+      check_leak(declaration->target, declaration->visibility, declaration->span);
+    }
+    for (const ast::ExternVarDecl* declaration : program.extern_vars) {
+      check_leak(declaration->type, declaration->visibility, declaration->span);
+    }
+    for (const ast::ExportVarDecl* declaration : program.export_vars) {
+      check_leak(declaration->type, declaration->visibility, declaration->span);
+    }
+    for (const ast::GlobalVarDecl* declaration : program.global_vars) {
+      check_leak(declaration->type, declaration->visibility, declaration->span);
+    }
+    for (const ast::GlobalConstDecl* declaration : program.global_consts) {
+      check_leak(declaration->type, declaration->visibility, declaration->span);
+    }
   }
 }
 

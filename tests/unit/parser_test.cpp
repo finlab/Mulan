@@ -688,7 +688,7 @@ MU_TEST(parser, parses_layout_modifiers) {
   CHECK_EQ(parsed.program.unions[0]->layout.align, 8u);
 
   Parsed bad("align(4) enum E { A }\nint main() { return 0; }\n");
-  CHECK(bad.reports(muc::DiagId::SemaUnsupported));
+  CHECK(bad.reports(muc::DiagId::LayoutTarget));
 }
 
 MU_TEST(parser, parses_union_declarations) {

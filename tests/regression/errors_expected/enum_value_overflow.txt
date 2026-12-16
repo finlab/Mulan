@@ -1,1 +1,1 @@
-@error E_SEMA_LITERAL_RANGE
+@error E_ENUM_VALUE

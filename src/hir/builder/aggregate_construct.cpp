@@ -145,7 +145,7 @@ HirExprId HirBuilder::build_struct_aggregate_construction(TypeId struct_type,
       }
       if (slot.has_value()) {
         if (seen[*slot]) {
-          error(call.args[i]->span, DiagId::SemaArgumentCount,
+          error(call.args[i]->span, DiagId::NamedArgMismatch,
                 "'" + std::string(info.name) + "' has no unique field named '" +
                     std::string(name) + "'");
           ok = false;
@@ -164,7 +164,7 @@ HirExprId HirBuilder::build_struct_aggregate_construction(TypeId struct_type,
       }
       const auto promoted = find_promoted_field(base, name);
       if (!promoted.has_value() || promoted->path.empty()) {
-        error(call.args[i]->span, DiagId::SemaArgumentCount,
+        error(call.args[i]->span, DiagId::NamedArgMismatch,
               "'" + std::string(info.name) + "' has no unique field named '" +
                   std::string(name) + "'");
         ok = false;
@@ -187,7 +187,7 @@ HirExprId HirBuilder::build_struct_aggregate_construction(TypeId struct_type,
       }
       if (outer >= seen.size() || seen[outer]) {
         if (outer < seen.size()) {
-          error(call.args[i]->span, DiagId::SemaArgumentCount,
+          error(call.args[i]->span, DiagId::NamedArgMismatch,
                 "anonymous union containing '" + std::string(name) +
                     "' is already initialized");
         }
@@ -203,7 +203,7 @@ HirExprId HirBuilder::build_struct_aggregate_construction(TypeId struct_type,
     for (std::size_t f = 0; f < info.fields.size(); ++f) {
       if (seen[f]) continue;
       const bool anon = info.fields[f].name.rfind("$anon$", 0) == 0;
-      error(span, DiagId::SemaArgumentCount,
+      error(span, DiagId::NamedArgMismatch,
             "missing named initializer for " +
                 std::string(anon ? "an anonymous union" : "field '" + info.fields[f].name + "'"));
       ok = false;

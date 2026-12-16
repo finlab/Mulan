@@ -151,7 +151,7 @@ void HirBuilder::note_unknown_call_arguments(const std::vector<HirExprId>& args,
   for (HirExprId arg : args) {
     const EscapeOrigins origins = expr_origins(arg);
     if (origins.frame) {
-      error(span, DiagId::SemaUnsupported,
+      error(span, DiagId::BorrowEscape,
             "a ref capture of a function-local cannot escape through a call");
     }
     note_escape(origins);
@@ -191,7 +191,7 @@ void HirBuilder::resolve_param_escapes() {
       continue;
     }
     if (escaping[pending.callee][pending.param]) {
-      error(pending.span, DiagId::SemaUnsupported,
+      error(pending.span, DiagId::BorrowEscape,
             "a ref capture of a function-local cannot escape through this call");
     }
   }

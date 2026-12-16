@@ -119,7 +119,7 @@ HirExprId HirBuilder::build_bracketed_array_literal(const ast::ArrayLiteralExpr&
       const TypeId join = types_.common_numeric_type(left, right);
       if (join.valid()) return join;
     }
-    error(where, DiagId::SemaTypeMismatch,
+    error(where, DiagId::NoCommonType,
           "array literal elements have incompatible types '" + type_name(left) +
               "' and '" + type_name(right) + "'");
     return types_.error_type();

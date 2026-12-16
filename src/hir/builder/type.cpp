@@ -75,11 +75,16 @@ TypeId HirBuilder::lower_type_impl(const ast::TypeExpr& type) {
                 "unit '" + unit_name + "' is not imported; add 'use " + unit_name + ";'");
           return types_.error_type();
         }
+        bool hidden_internal = false;
         const auto found = type_symbols_.find(interner_.intern(type_name));
         if (found != type_symbols_.end()) {
           for (const TypeSymbol& symbol : found->second) {
             if (symbol.unit != unit->second) continue;
             if (symbol.visibility == ast::Visibility::Private) continue;
+            if (!can_see(symbol.unit, symbol.visibility)) {
+              hidden_internal = true;
+              continue;
+            }
             return symbol.type;
           }
         }
@@ -87,14 +92,29 @@ TypeId HirBuilder::lower_type_impl(const ast::TypeExpr& type) {
           for (const AliasSymbol& symbol : alias->second) {
             if (symbol.unit != unit->second) continue;
             if (symbol.visibility == ast::Visibility::Private) continue;
+            if (!can_see(symbol.unit, symbol.visibility)) {
+              hidden_internal = true;
+              continue;
+            }
             return expand_alias(symbol, {}, {}, type.span);
           }
+        }
+        if (hidden_internal) {
+          error(type.span, DiagId::InternalCrossLibrary,
+                "internal type '" + type_name + "' of unit '" + unit_name +
+                    "' is not accessible across libraries");
+          return types_.error_type();
         }
         error(type.span, DiagId::SemaUnknownName,
               "unit '" + unit_name + "' has no type '" + type_name + "'");
         return types_.error_type();
       }
       TypeId base = types_.error_type();
+      if (name == "Throwable") {
+        error(type.span, DiagId::ThrowableRemoved,
+              "the 'Throwable' interface has been removed; use 'Error' or 'Exception'");
+        return types_.error_type();
+      }
       if (name == "Elements") {
         error(type.span, DiagId::SemaTypeMismatch,
               "'Elements<T>' requires exactly one type argument");

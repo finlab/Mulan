@@ -1,1 +1,1 @@
-@error E_SEMA_UNSUPPORTED
+@error E_REF_RETURN_NO_ROOT

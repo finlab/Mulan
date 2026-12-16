@@ -440,7 +440,7 @@ std::optional<hir::HirPlace> HirBuilder::build_global_place(
   }
   if (!external.has_value()) return std::nullopt;
   if (unsafe_depth_ == 0) {
-    error(span, DiagId::SemaUnsafeRequired,
+    error(span, DiagId::UnsafeUnitVarAccess,
           "accessing a global variable's members requires an 'unsafe' block");
   }
   const TypeId base_type = *external;
@@ -632,7 +632,7 @@ std::optional<hir::HirPlace> HirBuilder::resolve_place_impl(const ast::Expr& tar
     // The synthesized `*p` of an `unsafe promote` pointer receiver is safe by the author
     // assertion (03 S03.2.R03.13); the expression builder applies the same exemption.
     if (unsafe_depth_ == 0 && !unary.is_promoted_deref) {
-      error(target.span, DiagId::SemaUnsafeRequired,
+      error(target.span, DiagId::PointerExplosionUnsafe,
             "dereferencing a pointer requires an 'unsafe' block");
     }
     // `*this` is the receiver value: `this.field`/`this[i]` already dereference the
@@ -725,7 +725,7 @@ std::optional<hir::HirPlace> HirBuilder::resolve_place_impl(const ast::Expr& tar
       }
       if (types_.is_pointer(current)) {
         if (unsafe_depth_ == 0) {
-          error(target.span, DiagId::SemaUnsafeRequired,
+          error(target.span, DiagId::PointerExplosionUnsafe,
                 "indexing a pointer requires an 'unsafe' block");
         }
         place->projections.push_back(hir::HirProjection{
@@ -785,7 +785,7 @@ std::optional<hir::HirPlace> HirBuilder::resolve_place_impl(const ast::Expr& tar
       // `->` dereferences a raw pointer. The method receiver (`this->…`) is the one safe
       // pointer here; every other pointer dereference needs an `unsafe` block.
       if (field.base->kind != ast::NodeKind::This && unsafe_depth_ == 0) {
-        error(target.span, DiagId::SemaUnsafeRequired,
+        error(target.span, DiagId::PointerExplosionUnsafe,
               "dereferencing a pointer with '->' requires an 'unsafe' block");
       }
       struct_type = types_.info(pointer_type).element;

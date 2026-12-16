@@ -405,8 +405,18 @@ void HirBuilder::check_conformance() {
         const TypeId interface_type = lower_type(*interface_expr);
         if (types_.is_error(interface_type)) continue;
         if (!types_.is_interface(interface_type)) {
-          error(interface_expr->span, DiagId::SemaTypeMismatch,
-                "'" + type_name(interface_type) + "' is not an interface");
+          if (declaration->is_class) {
+            if (types_.is_class(interface_type)) {
+              error(interface_expr->span, DiagId::ClassInherit,
+                    "class inheritance is not supported; classes only implement interfaces");
+            } else {
+              error(interface_expr->span, DiagId::ClassBase,
+                    "a class declaration cannot name a base class; ':' accepts interfaces only");
+            }
+          } else {
+            error(interface_expr->span, DiagId::SemaTypeMismatch,
+                  "'" + type_name(interface_type) + "' is not an interface");
+          }
           continue;
         }
         if (!seen.insert(interface_type.value()).second) {
@@ -606,7 +616,7 @@ void HirBuilder::check_conformance() {
                 }
                 if (same) {
                   if (method->is_private) {
-                    error(method->span, DiagId::SemaPrivateAccess,
+                    error(method->span, DiagId::IfaceImplVisibility,
                           "static interface member '" +
                               std::string(interner_.view(required.name)) +
                               "' must be public");
@@ -638,7 +648,7 @@ void HirBuilder::check_conformance() {
               }
               if (same) {
                 if (method->is_private) {
-                  error(method->span, DiagId::SemaPrivateAccess,
+                  error(method->span, DiagId::IfaceImplVisibility,
                         "static interface member '" +
                             std::string(interner_.view(required.name)) +
                             "' must be public");
@@ -886,10 +896,25 @@ void HirBuilder::check_conformance() {
                   "implementation of interface method '" +
                       std::string(interner_.view(required.name)) +
                       "' has a mismatched signature");
+          } else if (implementation->is_private) {
+            error(implementation->span, DiagId::IfaceImplVisibility,
+                  "implementation of interface method '" +
+                      std::string(interner_.view(required.name)) +
+                      "' must be public");
           }
         }
       }
       if (!conformed.empty()) {
+        const bool conforms_error =
+            std::find(conformed.begin(), conformed.end(),
+                      types_.error_interface_type()) != conformed.end();
+        const bool conforms_exception =
+            std::find(conformed.begin(), conformed.end(),
+                      types_.exception_interface_type()) != conformed.end();
+        if (conforms_error && conforms_exception) {
+          error(declaration->span, DiagId::ThrowableBothRoots,
+                "a class cannot implement both Error and Exception");
+        }
         // Sealed interfaces require implementers in the same library (S09.3.R01.6).
         for (TypeId iface : conformed) {
           if (!sealed_interfaces_.contains(iface.value())) continue;
@@ -901,7 +926,7 @@ void HirBuilder::check_conformance() {
           const std::string implementer_library =
               unit_library(programs_[current_unit_]->unit_name);
           if (interface_library != implementer_library) {
-            error(declaration->span, DiagId::SemaUnsupported,
+            error(declaration->span, DiagId::SealedIfaceEvidence,
                   "implementers of the sealed interface '" +
                       std::string(types_.name(iface)) +
                       "' must be in the same library");

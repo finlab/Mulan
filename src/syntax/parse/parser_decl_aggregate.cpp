@@ -100,6 +100,12 @@ ast::StructDecl* Parser::parse_struct_decl(ast::Visibility visibility,
       advance();
       continue;
     }
+    if (at(TokenKind::KwInternal)) {
+      error(peek(), DiagId::MemberInternal,
+            "member-level 'internal' is not supported; use 'private' or an internal type");
+      skip_statement();
+      continue;
+    }
     // Member-level visibility prefix (`private int x;`, `public int f() {}`, S06/07).
     bool member_private = section_private;
     if ((at(TokenKind::KwPublic) || at(TokenKind::KwPrivate)) &&
@@ -189,7 +195,7 @@ ast::StructDecl* Parser::parse_struct_decl(ast::Visibility visibility,
         continue;
       }
       if (!at(TokenKind::KwUnion)) {
-        error(peek(), DiagId::SemaUnsupported,
+        error(peek(), DiagId::LayoutTarget,
               "layout modifiers on a member apply only to an anonymous union");
         continue;
       }
@@ -541,7 +547,7 @@ ast::StructDecl* Parser::parse_struct_decl(ast::Visibility visibility,
               "a static method cannot have a move receiver");
       }
       if (!at(TokenKind::LBrace)) {
-        error_expected("'{' for a method body");
+        error(peek(), DiagId::StructBodyless, "class/struct methods must have a body");
         skip_statement();
         continue;
       }

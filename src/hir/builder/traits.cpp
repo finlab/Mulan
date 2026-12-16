@@ -555,7 +555,13 @@ void HirBuilder::validate_para_captures() {
         } else {
           message += " must be sendable";
         }
-        error(pending.span, DiagId::SemaUnsupported, message);
+        const std::string type_label = type_name(base);
+        if (type_label.size() >= 5 &&
+            type_label.compare(type_label.size() - 5, 5, "Guard") == 0) {
+          error(pending.span, DiagId::SyncGuardEscape, message);
+        } else {
+          error(pending.span, DiagId::ThreadCaptureNotSendable, message);
+        }
       }
       std::unordered_set<std::uint32_t> seen;
       if (!type_copyable(type, seen)) {
@@ -567,14 +573,15 @@ void HirBuilder::validate_para_captures() {
     if (pending.captured_this) {
       const TypeId base = types_.unqualified(pending.this_type);
       if (!types_.is_shared_class(base)) {
-        error(pending.span, DiagId::SemaUnsupported, "'para' cannot capture 'this'");
+        error(pending.span, DiagId::ThreadCaptureNotSendable,
+              "'para' cannot capture 'this'");
       } else if (types_.is_const(pending.this_type) &&
                  !shared_class_const_shareable(base)) {
-        error(pending.span, DiagId::SemaUnsupported,
+        error(pending.span, DiagId::ThreadCaptureNotSendable,
               "'para' cannot capture a const 'this' that is not const_shareable");
       } else if (!types_.is_const(pending.this_type) &&
                  !shared_class_shareable(base)) {
-        error(pending.span, DiagId::SemaUnsupported,
+        error(pending.span, DiagId::ThreadCaptureNotSendable,
               "'para' cannot capture a 'this' that is not shareable");
       }
     }

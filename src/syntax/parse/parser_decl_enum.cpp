@@ -33,7 +33,7 @@ ast::VariantDecl* Parser::parse_variant_decl(ast::Visibility visibility,
   const Span start = peek().span;
   advance();  // 'variant'
   if (layout.packed || layout.align_expr != nullptr) {
-    error(peek(), DiagId::SemaUnsupported,
+    error(peek(), DiagId::LayoutTarget,
           "layout modifiers are not allowed on variants");
   }
   if (!at(TokenKind::Identifier)) {
@@ -201,7 +201,7 @@ bool Parser::parse_union_member_list(std::vector<ast::FieldDecl>& fields, bool i
         continue;
       }
       if (!at(TokenKind::KwUnion)) {
-        error(peek(), DiagId::SemaUnsupported,
+        error(peek(), DiagId::LayoutTarget,
               "layout modifiers on a member apply only to an anonymous union");
         continue;
       }

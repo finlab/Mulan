@@ -11,6 +11,7 @@
 #include "base/integer_ops.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <limits>
 #include <optional>
 #include <set>
@@ -31,7 +32,13 @@ namespace {
 std::string canonical_key(const std::filesystem::path& path) {
   std::error_code ec;
   const auto canonical = std::filesystem::weakly_canonical(path, ec);
-  return ec ? path.lexically_normal().string() : canonical.string();
+  std::string key = ec ? path.lexically_normal().string() : canonical.string();
+#ifdef _WIN32
+  for (char& ch : key) {
+    if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+  }
+#endif
+  return key;
 }
 
 std::filesystem::path use_to_relative_path(const std::string& name) {
@@ -91,23 +98,81 @@ class Loader {
 
  private:
   void report(Span span, std::string message) {
-    Diagnostic diagnostic = make_diagnostic(DiagId::DirectiveError, std::move(message));
+    report(DiagId::DirectiveError, span, std::move(message));
+  }
+  void report(DiagId id, Span span, std::string message) {
+    Diagnostic diagnostic = make_diagnostic(id, std::move(message));
     diagnostic.primary = span;
     diag_.report(std::move(diagnostic));
   }
 
   [[nodiscard]] std::optional<std::filesystem::path> resolve_use(
-      const std::string& use, const std::filesystem::path& from_dir) const {
+      const std::string& use, const std::filesystem::path& from_dir,
+      bool* out_duplicate = nullptr, bool* out_relative_escape = nullptr) const {
+    if (out_duplicate != nullptr) *out_duplicate = false;
+    if (out_relative_escape != nullptr) *out_relative_escape = false;
+    std::size_t dots = 0;
+    while (dots < use.size() && use[dots] == '.') ++dots;
+    const std::string plain = use.substr(dots);
+    if (plain.empty()) return std::nullopt;
     std::error_code ec;
-    const std::filesystem::path relative = use_to_relative_path(use);
+    const std::filesystem::path relative = use_to_relative_path(plain);
+    if (dots > 0) {
+      std::filesystem::path base = from_dir;
+      const std::size_t levels = dots - 1;
+      // Find the search root containing this unit to detect escaping its library root.
+      std::filesystem::path containing_root;
+      for (const std::filesystem::path& root : roots_) {
+        const auto below = std::filesystem::relative(from_dir, root, ec);
+        if (!ec && !below.empty() && below.string().rfind("..", 0) != 0) {
+          containing_root = root;
+          break;
+        }
+      }
+      if (!containing_root.empty()) {
+        const auto rel = std::filesystem::relative(from_dir, containing_root, ec);
+        std::size_t depth = 0;
+        if (!ec) {
+          for (const auto& part : rel) {
+            if (!part.empty() && part.string() != ".") ++depth;
+          }
+        }
+        const std::size_t allowed_up = depth > 0 ? depth - 1 : 0;
+        if (levels > allowed_up) {
+          if (out_relative_escape != nullptr) *out_relative_escape = true;
+          return std::nullopt;
+        }
+      }
+      for (std::size_t i = 0; i < levels; ++i) base = base.parent_path();
+      const std::filesystem::path candidate = base / relative;
+      if (std::filesystem::is_regular_file(candidate, ec)) return candidate;
+      return std::nullopt;
+    }
+    // Full unit names resolve against the search roots first; a single bare name is
+    // accepted as a legacy relative lookup in the current/entry directory.
+    std::vector<std::filesystem::path> matches;
+    std::unordered_set<std::string> seen_roots;
+    for (const std::filesystem::path& root : roots_) {
+      if (!seen_roots.insert(canonical_key(root)).second) continue;
+      const std::filesystem::path rooted = root / relative;
+      if (std::filesystem::is_regular_file(rooted, ec)) {
+        const std::string key = canonical_key(rooted);
+        bool duplicate = false;
+        for (const auto& existing : matches) {
+          if (canonical_key(existing) == key) duplicate = true;
+        }
+        if (!duplicate) matches.push_back(rooted);
+      }
+    }
+    if (matches.size() > 1) {
+      if (out_duplicate != nullptr) *out_duplicate = true;
+      return matches.front();
+    }
+    if (!matches.empty()) return matches.front();
     std::filesystem::path candidate = from_dir / relative;
     if (std::filesystem::is_regular_file(candidate, ec)) return candidate;
     candidate = entry_dir_ / relative;
     if (std::filesystem::is_regular_file(candidate, ec)) return candidate;
-    for (const std::filesystem::path& root : roots_) {
-      const std::filesystem::path rooted = root / relative;
-      if (std::filesystem::is_regular_file(rooted, ec)) return rooted;
-    }
     return std::nullopt;
   }
 
@@ -548,19 +613,43 @@ class Loader {
       }
     }
 
-    const auto on_use = [&](std::string_view name) {
-      if (name == "std.comptime") return;
-      const std::string use(name);
-      const auto resolved = resolve_use(use, from_dir);
+    const auto on_use = [&](std::string_view raw_name) {
+      if (raw_name == "std.comptime" || raw_name == ".std.comptime") return;
+      std::string use(raw_name);
+      std::size_t dot_prefix = 0;
+      while (dot_prefix < use.size() && use[dot_prefix] == '.') ++dot_prefix;
+      const std::string plain = use.substr(dot_prefix);
+      if (plain.find('/') != std::string::npos ||
+          plain.find('\\') != std::string::npos ||
+          plain.find('/') != std::string::npos ||
+          (plain.size() >= 3 && plain.ends_with(".mu")) ||
+          plain.find("..") != std::string::npos) {
+        report(DiagId::UseFilesystemPath, sources_.full_span(file),
+               "use syntax must be a unit name, not a filesystem path: '" + use + "'");
+        return;
+      }
+      bool duplicate = false;
+      bool escaped = false;
+      const auto resolved = resolve_use(plain, from_dir, &duplicate, &escaped);
+      if (escaped) {
+        report(DiagId::UseRelativeEscape, sources_.full_span(file),
+               "relative use escapes its library root: '" + use + "'");
+        return;
+      }
+      if (duplicate) {
+        report(DiagId::UnitDuplicate, sources_.full_span(file),
+               "unit '" + plain + "' exists in multiple search roots");
+        return;
+      }
       if (!resolved) {
-        report(sources_.full_span(file), "cannot resolve use '" + use + "'");
+        report(sources_.full_span(file), "cannot resolve use '" + plain + "'");
         return;
       }
       if (const auto index = load(*resolved, false)) {
         used_units.push_back(*index);
-        if (unit_consts.contains(use)) return;
+        if (unit_consts.contains(plain)) return;
         const auto& program = units_[*index].program;
-        unit_consts.emplace(use, collect_unit_consts(program));
+        unit_consts.emplace(plain, collect_unit_consts(program));
         collect_type_names(program, imported_types);
       }
     };
@@ -630,11 +719,48 @@ class Loader {
     std::error_code relative_ec;
     std::filesystem::path name_path =
         std::filesystem::relative(path, entry_dir_, relative_ec);
+    bool under_search_root = false;
+    bool root_is_entry_dir = false;
     for (const std::filesystem::path& root : roots_) {
+      relative_ec.clear();
       if (const auto below = std::filesystem::relative(path, root, relative_ec);
           !relative_ec && !below.empty() && below.string().rfind("..", 0) != 0) {
         name_path = below;
+        under_search_root = true;
+        root_is_entry_dir = canonical_key(root) == canonical_key(entry_dir_);
         break;
+      }
+    }
+    {
+      std::vector<std::string> segments;
+      for (const auto& segment : name_path) {
+        const std::string part = segment.string();
+        if (!part.empty()) segments.push_back(part);
+      }
+      if (entry && under_search_root && !root_is_entry_dir && segments.size() <= 1) {
+        report(DiagId::UnitFileOutsideLibrary, sources_.full_span(file),
+               "unit file must be inside a library directory");
+        return std::nullopt;
+      }
+      for (std::size_t i = 0; i < segments.size(); ++i) {
+        std::string part = segments[i];
+        const bool is_file = i + 1 == segments.size();
+        if (is_file && part.ends_with(".mu")) part.resize(part.size() - 3);
+        if (part.find('.') != std::string::npos) {
+          report(DiagId::FlatUnitFile, sources_.full_span(file),
+                 "dotted unit file/directory names are not allowed: '" + part + "'");
+          return std::nullopt;
+        }
+        bool valid = !part.empty() &&
+                     (std::isalpha(static_cast<unsigned char>(part[0])) || part[0] == '_');
+        for (std::size_t c = 1; valid && c < part.size(); ++c) {
+          valid = std::isalnum(static_cast<unsigned char>(part[c])) || part[c] == '_';
+        }
+        if (!valid) {
+          report(DiagId::UnitNameInvalid, sources_.full_span(file),
+                 "unit path segment is not a valid identifier: '" + part + "'");
+          return std::nullopt;
+        }
       }
     }
     std::string full_name;
@@ -651,7 +777,7 @@ class Loader {
       }
       if (!program.unit_name.empty() && program.unit_name != stem) {
         diag_.report(make_diagnostic(
-            DiagId::DirectiveError,
+            DiagId::UnitHeaderNameMismatch,
             "unit name '" + program.unit_name + "' does not match file stem '" + stem + "'"));
         return std::nullopt;
       }
@@ -667,13 +793,14 @@ class Loader {
       // the same library.
       const UnitSource& target = units_[dependency];
       if (target.program.unit_visibility == ast::Visibility::Private) {
-        report(sources_.full_span(file), "unit '" + target.unit_name + "' is private");
+        report(DiagId::UnitVisibilityUse, sources_.full_span(file),
+               "unit '" + target.unit_name + "' is private");
         deps_ok = false;
         continue;
       }
       if (target.program.unit_visibility == ast::Visibility::Internal &&
           library_of(target.unit_name) != library_of(full_name)) {
-        report(sources_.full_span(file),
+        report(DiagId::UnitVisibilityUse, sources_.full_span(file),
                "unit '" + target.unit_name + "' is internal to library '" +
                    library_of(target.unit_name) + "'");
         deps_ok = false;

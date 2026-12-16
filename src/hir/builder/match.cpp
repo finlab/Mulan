@@ -366,7 +366,7 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
                 "'match' on bool is missing true or false");
         }
       } else {
-        error(span, DiagId::SemaNonExhaustive,
+        error(span, DiagId::MatchOpenNoElse,
               "'match' requires a '_' arm unless the scrutinee is an enum or variant");
       }
     }
@@ -690,7 +690,7 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
       const TypeId iface =
           types_.is_dynamic_interface(type) ? types_.info(type).element : type;
       if (!sealed_interfaces_.contains(iface.value())) {
-        error(span, DiagId::SemaNonExhaustive,
+        error(span, DiagId::MatchOpenNoElse,
               "'match' requires a '_' arm unless the scrutinee is an enum, variant, or "
               "sealed interface");
       } else {
@@ -728,15 +728,15 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
           }
         }
         if (family_open) {
-          error(span, DiagId::SemaNonExhaustive,
+          error(span, DiagId::MatchSealedInexhaustive,
                 "the sealed family of '" + std::string(types_.name(iface)) +
                     "' has non-public implementers; add a '_' arm");
         } else if (!missing.empty()) {
-          error(span, DiagId::SemaNonExhaustive,
+          error(span, DiagId::MatchSealedInexhaustive,
                 "match on sealed '" + std::string(types_.name(iface)) +
                     "' is missing: " + missing);
         } else if (!saw_unguarded_null) {
-          error(span, DiagId::SemaNonExhaustive,
+          error(span, DiagId::MatchNullMissing,
                 "match on sealed '" + std::string(types_.name(iface)) +
                     "' is missing 'null'");
         }
@@ -745,7 +745,7 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
     if (types_.is_class(type) && !saw_else && !saw_unguarded_null) {
       // A class type pattern only covers non-null values (05 S05.2.R04.6); `null` needs
       // its own arm or a fallback.
-      error(span, DiagId::SemaNonExhaustive,
+      error(span, DiagId::MatchNullMissing,
             "match on '" + std::string(types_.name(types_.unqualified(type))) +
                 "' is missing 'null'");
     }
@@ -1328,7 +1328,7 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
               "'match' on bool is missing true or false");
       }
     } else if (!types_.is_error(type)) {
-      error(span, DiagId::SemaNonExhaustive,
+      error(span, DiagId::MatchOpenNoElse,
             "'match' requires a '_' arm unless the scrutinee is an enum or variant");
     }
   }

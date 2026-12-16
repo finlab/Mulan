@@ -41,13 +41,13 @@ void HirBuilder::declare_global_vars() {
       const TypeId type = lower_type(*declaration->type);
       if (types_.is_error(type)) continue;
       if (!declaration->is_unsafe) {
-        error(declaration->span, DiagId::SemaUnsupported,
+        error(declaration->span, DiagId::UnsafeUnitVarMissing,
               "unit-level variables must be declared unsafe");
         continue;
       }
       std::unordered_set<std::uint32_t> seen;
       if (!type_is_pod(type, seen)) {
-        error(declaration->span, DiagId::SemaTypeMismatch,
+        error(declaration->span, DiagId::UnsafeUnitVarType,
               "an unsafe unit variable must have a POD type");
         continue;
       }
@@ -272,7 +272,7 @@ bool HirBuilder::validate_default_arguments(
   for (const ast::Param& param : params) {
     if (param.default_value == nullptr) {
       if (saw_default) {
-        error(param.span, DiagId::SemaTypeMismatch,
+        error(param.span, DiagId::DefaultParamNonTrailing,
               "default arguments must be trailing parameters");
         ok = false;
       }
@@ -280,17 +280,17 @@ bool HirBuilder::validate_default_arguments(
     }
     saw_default = true;
     if (!allowed) {
-      error(param.span, DiagId::SemaUnsupported,
+      error(param.span, DiagId::DefaultParamContext,
             "default arguments are not allowed here");
       ok = false;
     }
     if (param.mode != ast::ParamMode::Value && param.mode != ast::ParamMode::Const) {
-      error(param.span, DiagId::SemaTypeMismatch,
+      error(param.span, DiagId::DefaultParamKind,
             "only by-value parameters may have default arguments");
       ok = false;
     }
     if (!eval_manifest(*param.default_value).has_value()) {
-      error(param.default_value->span, DiagId::SemaNotConstant,
+      error(param.default_value->span, DiagId::DefaultParamNonConst,
             "a default argument must be a compile-time constant");
       ok = false;
     }

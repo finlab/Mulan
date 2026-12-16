@@ -110,7 +110,7 @@ HirExprId HirBuilder::build_new_expression(const ast::Expr& expr, TypeId expecte
           any_positional = any_positional || !named_arg;
         }
         if (any_named && any_positional) {
-          error(expr.span, DiagId::SemaArgumentCount,
+          error(expr.span, DiagId::NamedArgMismatch,
                 "named arguments cannot be mixed with positional arguments");
         }
         if (!ctor_lists_.contains(class_type.value()) &&
@@ -161,7 +161,7 @@ HirExprId HirBuilder::build_new_expression(const ast::Expr& expr, TypeId expecte
           }
           if (std::find(seen.begin(), seen.end(), false) != seen.end() ||
               args.size() != new_expr.args.size()) {
-            error(expr.span, DiagId::SemaArgumentCount,
+            error(expr.span, DiagId::NamedArgMismatch,
                   "constructor named arguments must cover every parameter");
             named_ok = false;
           }

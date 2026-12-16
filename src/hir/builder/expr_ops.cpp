@@ -160,7 +160,7 @@ HirExprId HirBuilder::build_unary_expression(const ast::Expr& expr, TypeId expec
           }
           if (unsafe_depth_ == 0 && !unary.is_promoted_deref &&
               !types_.is_error(pointer_type)) {
-            error(expr.span, DiagId::SemaUnsafeRequired,
+            error(expr.span, DiagId::PointerExplosionUnsafe,
                   "dereferencing a pointer requires an 'unsafe' block");
           }
           return finish(add(type, hir::HirDeref{pointer}));
@@ -308,7 +308,7 @@ HirExprId HirBuilder::build_conditional_expression(const ast::Expr& expr, TypeId
         } else if (convert_to(then_expr, else_type)) {
           type = else_type;
         } else {
-          error(expr.span, DiagId::SemaTypeMismatch,
+          error(expr.span, DiagId::NoCommonType,
                 "'?:' branches have no common type: '" + type_name(then_type) + "' and '" +
                     type_name(else_type) + "'");
         }
@@ -527,11 +527,31 @@ HirExprId HirBuilder::build_question_expression(const ast::Expr& expr, TypeId ex
         const auto source_ok = variant_alt(source, "Ok");
         const auto target_some = variant_alt(result, "Some");
         const auto target_ok = variant_alt(result, "Ok");
-        if (source_some.has_value() && target_some.has_value()) {
-          return finish(add(types_.info(source).alternatives[*source_some].payload[0],
-                            hir::HirQuestion{value, true}));
+        if (source_some.has_value()) {
+          if (target_some.has_value()) {
+            return finish(add(types_.info(source).alternatives[*source_some].payload[0],
+                              hir::HirQuestion{value, true}));
+          }
+          if (target_ok.has_value()) {
+            error(expr.span, DiagId::QuestionOptionInResult,
+                  "Option '?' cannot be used in a function returning Result");
+            return make_error(expr.span);
+          }
+          error(expr.span, DiagId::QuestionOutsideResultFn,
+                "'?' requires the enclosing function to return Option or Result");
+          return make_error(expr.span);
         }
-        if (source_ok.has_value() && target_ok.has_value()) {
+        if (source_ok.has_value()) {
+          if (!target_ok.has_value()) {
+            if (target_some.has_value()) {
+              error(expr.span, DiagId::QuestionResultInOption,
+                    "Result '?' cannot be used in a function returning Option");
+            } else {
+              error(expr.span, DiagId::QuestionOutsideResultFn,
+                    "'?' requires the enclosing function to return Option or Result");
+            }
+            return make_error(expr.span);
+          }
           const TypeInfo& source_info = types_.info(source);
           const TypeInfo& result_info = types_.info(result);
           if (source_info.alternatives.size() != 2 ||
@@ -540,14 +560,15 @@ HirExprId HirBuilder::build_question_expression(const ast::Expr& expr, TypeId ex
               result_info.alternatives[1].payload.empty() ||
               source_info.alternatives[1].payload[0] !=
                   result_info.alternatives[1].payload[0]) {
-            error(expr.span, DiagId::SemaTypeMismatch,
+            error(expr.span, DiagId::QuestionErrorMismatch,
                   "'?' requires the function to return Result with the same error type");
+            return make_error(expr.span);
           }
           return finish(add(source_info.alternatives[*source_ok].payload[0],
                             hir::HirQuestion{value, false}));
         }
-        error(expr.span, DiagId::SemaTypeMismatch,
-              "'?' requires Option or Result values with a compatible return type");
+        error(expr.span, DiagId::QuestionOnNonResult,
+              "'?' requires an Option or Result value");
         return make_error(expr.span);
   }
   return make_error(expr.span);

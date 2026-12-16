@@ -117,7 +117,8 @@ TypeId HirBuilder::instantiate_generic_class(
       ++type_index;
     }
   }
-  check_type_constraints(type_param_names, type_constraints, arguments, span);
+  check_type_constraints(type_param_names, type_constraints, arguments, span,
+                         interner_.view(declaration->name));
   // Register an incomplete instance before lowering fields so a pointer, class handle, or
   // dynamic array element can refer to the instance being defined.
   const TypeId instance =

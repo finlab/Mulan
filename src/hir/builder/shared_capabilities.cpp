@@ -196,7 +196,7 @@ void HirBuilder::finalize_shared_classes() {
           const_shared ? shared_class_const_shareable(check.type)
                        : type_sendable(check.type, seen);
       if (!sendable_ok) {
-        error(check.span, DiagId::SemaUnsupported,
+        error(check.span, DiagId::ShareMutableNotSync,
               "public fields of a shared class must be sendable");
         continue;
       }
@@ -205,7 +205,7 @@ void HirBuilder::finalize_shared_classes() {
           const_shared ? shared_class_const_shareable(check.type)
                        : type_shareable(check.type, seen);
       if (!shareable_ok) {
-        error(check.span, DiagId::SemaUnsupported,
+        error(check.span, DiagId::ShareMutableNotSync,
               "public fields of a shared class must be shareable");
       }
     }

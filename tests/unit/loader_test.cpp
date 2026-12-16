@@ -123,10 +123,10 @@ MU_TEST(loader, rejects_an_entry_with_a_mismatched_unit_header) {
 
 MU_TEST(loader, directories_do_not_shadow_modules_in_later_search_roots) {
   TempDir dir;
-  std::filesystem::create_directories(dir.path / "dep.mu");
-  std::filesystem::create_directories(dir.path / "libs");
-  dir.write("libs/dep.mu", "public unit dep;\n");
-  dir.write("main.mu", "use dep;\n");
+  std::filesystem::create_directories(dir.path / "pkg" / "dep.mu");
+  std::filesystem::create_directories(dir.path / "libs" / "pkg");
+  dir.write("libs/pkg/dep.mu", "public unit;\n");
+  dir.write("main.mu", "use pkg.dep;\n");
   muc::SourceManager sources;
   muc::StringInterner interner;
   muc::DiagnosticSink diag;
@@ -134,7 +134,7 @@ MU_TEST(loader, directories_do_not_shadow_modules_in_later_search_roots) {
                                       muc::host_target(), {}, {}, diag, {dir.path / "libs"});
   CHECK(loaded.ok);
   CHECK(!diag.has_errors());
-  CHECK_EQ(loaded.units.front().path, dir.path / "libs/dep.mu");
+  CHECK_EQ(loaded.units.front().path, dir.path / "libs/pkg/dep.mu");
 }
 
 MU_TEST(loader, inactive_imports_do_not_load_files_or_their_diagnostics) {

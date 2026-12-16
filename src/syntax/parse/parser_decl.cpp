@@ -33,7 +33,7 @@ bool Parser::parse_layout_modifiers(ast::LayoutSpec& layout) {
           peek(1).kind == TokenKind::LParen)) {
     if (match(TokenKind::KwPacked)) {
       if (layout.packed) {
-        error(peek(), DiagId::SemaDuplicateName, "duplicate 'packed' layout modifier");
+        error(peek(), DiagId::LayoutDuplicate, "duplicate 'packed' layout modifier");
       }
       layout.packed = true;
     } else {
@@ -41,12 +41,12 @@ bool Parser::parse_layout_modifiers(ast::LayoutSpec& layout) {
       advance();  // 'align'
       advance();  // '('
       if (layout.align_expr != nullptr) {
-        error(align_token, DiagId::SemaDuplicateName,
+        error(align_token, DiagId::LayoutDuplicate,
               "duplicate 'align(N)' layout modifier");
       }
       ast::Expr* expr = parse_expression();
       if (expr == nullptr || !expect(TokenKind::RParen, "')'")) {
-        error(align_token, DiagId::ParseExpectedToken,
+        error(align_token, DiagId::AlignConst,
               "'align' requires a positive integer constant");
         return false;
       }
@@ -76,6 +76,30 @@ void Parser::parse_top_item() {
     parse_type_alias(visibility);
     return;
   }
+  // Legacy class modifiers (S08.2.R05.2) are migration errors; `sealed`/`open`
+  // before `interface` remain interface modifiers.
+  {
+    const bool legacy_kw = at(TokenKind::KwFinal) || at(TokenKind::KwOverride) ||
+                           at(TokenKind::KwVirtual);
+    const bool legacy_word =
+        at(TokenKind::Identifier) &&
+        (token_text(peek()) == "abstract" || token_text(peek()) == "sealed" ||
+         token_text(peek()) == "open") &&
+        peek(1).kind == TokenKind::KwClass;
+    if (legacy_kw && (peek(1).kind == TokenKind::KwClass ||
+                      peek(1).kind == TokenKind::KwStruct)) {
+      error(peek(), DiagId::ClassLegacyModifier,
+            "legacy class modifiers are not supported in 0.1");
+      advance();
+      return;
+    }
+    if (legacy_word) {
+      error(peek(), DiagId::ClassLegacyModifier,
+            "legacy class modifiers are not supported in 0.1");
+      advance();
+      return;
+    }
+  }
   // Contextual `sealed` / `open` before `interface` (S09.3.R01.2); `open` is the default.
   if (at(TokenKind::Identifier) && peek(1).kind == TokenKind::KwInterface) {
     const std::string_view modifier = token_text(peek());
@@ -89,7 +113,10 @@ void Parser::parse_top_item() {
   if (at(TokenKind::KwUnit) || at(TokenKind::KwUse)) {
     const bool is_use = at(TokenKind::KwUse);
     advance();
-    if (is_use) match(TokenKind::Dot);  // `use .relative;`
+    if (is_use) {
+      while (match(TokenKind::Dot)) {  // `use .relative;` / `use ..parent;`
+      }
+    }
     std::string name;
     // `unit;` / `public unit;` omit the name (it defaults to the file stem, S15.3.R01.3).
     if (is_use || !at(TokenKind::Semicolon)) {
@@ -119,7 +146,8 @@ void Parser::parse_top_item() {
       // `use a.b, c.d, ...;` — a comma list with an accepted trailing comma (S15.3.R02.1).
       while (match(TokenKind::Comma)) {
         if (at(TokenKind::Semicolon)) break;
-        match(TokenKind::Dot);  // `use .relative;`-style relative entry
+        while (match(TokenKind::Dot)) {  // `use .relative;`-style relative entry
+        }
         if (!at(TokenKind::Identifier)) {
           error(peek(), DiagId::ParseExpectedToken,
                 "expected a unit name after ','");
@@ -314,7 +342,7 @@ void Parser::parse_top_item() {
   }
   if (at(TokenKind::KwClass)) {
     if (layout.packed || layout.align_expr != nullptr) {
-      error(peek(), DiagId::SemaUnsupported,
+      error(peek(), DiagId::LayoutTarget,
             "layout modifiers are not allowed on classes");
     }
     auto* declaration = parse_struct_decl(visibility, ast::LayoutSpec{}, true);
@@ -326,7 +354,7 @@ void Parser::parse_top_item() {
   }
   if (at(TokenKind::KwEnum)) {
     if (layout.packed || layout.align_expr != nullptr) {
-      error(peek(), DiagId::SemaUnsupported,
+      error(peek(), DiagId::LayoutTarget,
             "layout modifiers are not allowed on enums");
     }
     parse_enum_decl(visibility);
@@ -342,14 +370,14 @@ void Parser::parse_top_item() {
   }
   if (at(TokenKind::KwInterface)) {
     if (layout.packed || layout.align_expr != nullptr) {
-      error(peek(), DiagId::SemaUnsupported,
+      error(peek(), DiagId::LayoutTarget,
             "layout modifiers are not allowed on interfaces");
     }
     parse_interface_decl(visibility);
     return;
   }
   if (layout.packed || layout.align_expr != nullptr) {
-    error(peek(), DiagId::SemaUnsupported,
+    error(peek(), DiagId::LayoutTarget,
           "layout modifiers apply only to struct or union declarations");
     skip_top_item();
     return;
@@ -407,7 +435,7 @@ void Parser::parse_top_item() {
       const InternedString name = intern(advance());
       if (match(TokenKind::Semicolon)) {
         if (!is_unsafe) {
-          error(name_token, DiagId::SemaUnsupported,
+          error(name_token, DiagId::UnsafeUnitVarMissing,
                 "unit-level variables must be declared unsafe");
         }
         program_.global_vars.push_back(program_.make<ast::GlobalVarDecl>(
@@ -415,7 +443,7 @@ void Parser::parse_top_item() {
         return;
       }
       if (match(TokenKind::Equal)) {
-        error(name_token, DiagId::SemaUnsupported,
+        error(name_token, DiagId::UnsafeUnitVarInit,
               "an unsafe unit variable is zero-initialized and cannot have an initializer");
         (void)parse_expression();
         (void)expect(TokenKind::Semicolon, "';'");

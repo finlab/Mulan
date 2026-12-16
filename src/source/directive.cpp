@@ -70,6 +70,13 @@ std::string directive_message(const TokenStream& tokens, const SourceManager& so
   return {};
 }
 
+bool has_string_literal(const TokenStream& tokens, std::size_t begin, std::size_t end) {
+  for (std::size_t i = begin; i < end; ++i) {
+    if (tokens.tokens[i].kind == TokenKind::StringLiteral) return true;
+  }
+  return false;
+}
+
 }  // namespace
 
 namespace {
@@ -246,7 +253,11 @@ DirectiveSpliceResult splice_impl(const TokenStream& tokens, const SourceManager
     if (begin >= end || out.tokens[begin].kind != TokenKind::KwUse) return;
     std::size_t i = begin + 1;
     while (i < end) {
-      if (out.tokens[i].kind == TokenKind::Dot) ++i;
+      std::size_t dots = 0;
+      while (i < end && out.tokens[i].kind == TokenKind::Dot) {
+        ++dots;
+        ++i;
+      }
       if (i >= end || out.tokens[i].kind != TokenKind::Identifier) break;
       std::string name(sources.text(out.tokens[i].span));
       ++i;
@@ -257,7 +268,11 @@ DirectiveSpliceResult splice_impl(const TokenStream& tokens, const SourceManager
         i += 2;
       }
       if (name == "std.comptime") comptime_visible = true;
-      if (on_use) on_use(name);
+      if (on_use) {
+        std::string raw(dots, '.');
+        raw += name;
+        on_use(raw);
+      }
       active_units.insert(std::move(name));
       while (i < end && out.tokens[i].kind != TokenKind::Comma &&
              out.tokens[i].kind != TokenKind::Semicolon) {
@@ -524,14 +539,18 @@ DirectiveSpliceResult splice_impl(const TokenStream& tokens, const SourceManager
 
     if (text == "error" || text == "warning" || text == "hint") {
       if (all_active_now()) {
-        std::string message = directive_message(tokens, sources, body, end);
-        if (message.empty()) message = std::string("#") + std::string(text);
-        if (text == "error") {
-          report(diag, DiagId::DirectiveError, name_span, message);
-        } else if (text == "warning") {
-          report(diag, DiagId::WarningDirective, name_span, message);
+        if (!has_string_literal(tokens, body, end)) {
+          report(diag, DiagId::DirectiveMessage, name_span,
+                 "diagnostic directive message must be a string literal");
         } else {
-          report(diag, DiagId::HintDirective, name_span, message);
+          std::string message = directive_message(tokens, sources, body, end);
+          if (text == "error") {
+            report(diag, DiagId::DirectiveError, name_span, message);
+          } else if (text == "warning") {
+            report(diag, DiagId::WarnDirectiveWarning, name_span, message);
+          } else {
+            report(diag, DiagId::NoteDirectiveHint, name_span, message);
+          }
         }
       }
       index = end;
@@ -555,9 +574,14 @@ DirectiveSpliceResult splice_impl(const TokenStream& tokens, const SourceManager
           if (value.kind != DirectiveValue::Kind::Bool) {
             report(diag, DiagId::DirectiveError, name_span, "'#assert' condition must be bool");
           } else if (!value.boolean) {
-            std::string message = directive_message(tokens, sources, colon + 1, end);
-            if (message.empty()) message = "#assert failed";
-            report(diag, DiagId::AssertFailed, name_span, message);
+            if (colon + 1 < end && !has_string_literal(tokens, colon + 1, end)) {
+              report(diag, DiagId::DirectiveMessage, name_span,
+                     "#assert message must be a string literal");
+            } else {
+              std::string message = directive_message(tokens, sources, colon + 1, end);
+              if (message.empty()) message = "#assert failed";
+              report(diag, DiagId::AssertFalse, name_span, message);
+            }
           }
         }
       }
