@@ -128,7 +128,7 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
         if (types_.is_class(struct_type) &&
             !builtin_error_class(interner_.view(callee_name)).has_value()) {
           // S04.1.R02.1: class objects are created only with `new C` / `new C(...)`.
-          error(expr.span, DiagId::SemaUnsupported,
+          error(expr.span, DiagId::ClassCtorSyntax,
                 "class '" + type_name(struct_type) +
                     "' cannot be constructed with '" + type_name(struct_type) +
                     "(...)'; use 'new " + type_name(struct_type) + "'");
@@ -151,7 +151,7 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
           any_positional = any_positional || !named_arg;
         }
         if (any_named && any_positional) {
-          error(expr.span, DiagId::SemaArgumentCount,
+          error(expr.span, DiagId::NamedArgMismatch,
                 "named arguments cannot be mixed with positional arguments");
         }
         if (has_ctor) {
@@ -200,7 +200,7 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
             }
             if (std::find(seen.begin(), seen.end(), false) != seen.end() ||
                 call.args.size() != args.size()) {
-              error(expr.span, DiagId::SemaArgumentCount,
+              error(expr.span, DiagId::NamedArgMismatch,
                     "constructor named arguments must cover every parameter");
               named_ok = false;
             }
@@ -348,7 +348,7 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
             any_positional = any_positional || !named_arg;
           }
           if (any_named && any_positional) {
-            error(expr.span, DiagId::SemaArgumentCount,
+            error(expr.span, DiagId::NamedArgMismatch,
                   "named arguments cannot be mixed with positional arguments");
           }
           const bool user_ctor = has_user_constructor(instance);
@@ -406,7 +406,7 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
               if (seen[p]) continue;
               const hir::HirLocal& parameter =
                   constructor.locals[constructor.params[p + 1].value()];
-              error(expr.span, DiagId::SemaArgumentCount,
+              error(expr.span, DiagId::NamedArgMismatch,
                     "missing named initializer for parameter '" +
                         std::string(interner_.view(parameter.name)) + "'");
               named_ok = false;
@@ -468,7 +468,7 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
               any_positional = any_positional || !named_arg;
             }
             if (any_named && any_positional) {
-              error(expr.span, DiagId::SemaArgumentCount,
+              error(expr.span, DiagId::NamedArgMismatch,
                     "named arguments cannot be mixed with positional arguments");
             }
             if (types_.is_variant(instance)) {
@@ -555,7 +555,7 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
                 }
                 if (call.args.size() != args.size() ||
                     std::find(seen.begin(), seen.end(), false) != seen.end()) {
-                  error(expr.span, DiagId::SemaArgumentCount,
+                  error(expr.span, DiagId::NamedArgMismatch,
                         "constructor named arguments must cover every parameter");
                   named_ok = false;
                 }
@@ -798,7 +798,7 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
               any_positional = any_positional || !named_arg;
             }
             if (any_named && any_positional) {
-              error(expr.span, DiagId::SemaArgumentCount,
+              error(expr.span, DiagId::NamedArgMismatch,
                     "named arguments cannot be mixed with positional arguments");
             }
             if (!has_user_constructor(struct_type)) {
@@ -847,7 +847,7 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
               }
               if (std::find(seen.begin(), seen.end(), false) != seen.end() ||
                   call.args.size() != args.size()) {
-                error(expr.span, DiagId::SemaArgumentCount,
+                error(expr.span, DiagId::NamedArgMismatch,
                       "constructor named arguments must cover every parameter");
                 named_ok = false;
               }

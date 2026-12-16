@@ -289,7 +289,7 @@ void HirBuilder::require_aligned_place(const hir::HirPlace& place, TypeId refere
   if (!types_.valid(type)) return;
   const std::optional<std::uint32_t> alignment = place_alignment(place);
   if (!alignment.has_value() || *alignment >= types_.info(type).align) return;
-  error(span, DiagId::SemaUnsafeRequired,
+  error(span, DiagId::PackedRef,
         std::string("a ") + what +
             " is not aligned for its type; bind it inside an 'unsafe' block");
 }
@@ -640,7 +640,7 @@ std::optional<hir::HirPlace> HirBuilder::resolve_ref_assignment_place(
         return std::nullopt;
       }
       if (unsafe_depth_ == 0) {
-        error(span, DiagId::SemaUnsafeRequired,
+        error(span, DiagId::DynamicRefSafe,
               "dynamic ref-returning subscript requires an 'unsafe' block");
         return std::nullopt;
       }

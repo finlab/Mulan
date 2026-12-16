@@ -528,7 +528,8 @@ class HirBuilder {
       TypeId expected = TypeId{});
   void check_type_constraints(const std::vector<InternedString>& params,
                               const std::vector<ast::ConstraintExpr*>& constraints,
-                              const std::vector<TypeId>& arguments, Span span);
+                              const std::vector<TypeId>& arguments, Span span,
+                              std::string_view wrapper_name = {});
   void check_deferred_constraints();
   [[nodiscard]] bool type_copyable(TypeId type,
                                    std::unordered_set<std::uint32_t>& seen) const;

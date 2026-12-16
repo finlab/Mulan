@@ -53,7 +53,7 @@ HirStmtId HirBuilder::build_assignment(const ast::AssignStmt& assign) {
       if (const auto external = find_extern_var(identifier.name, assign.span);
           external.has_value()) {
         if (unsafe_depth_ == 0) {
-          error(assign.span, DiagId::SemaUnsafeRequired,
+          error(assign.span, DiagId::UnsafeUnitVarAccess,
                 "writing a global variable requires an 'unsafe' block");
         }
         const TypeId type = external->type;
@@ -67,6 +67,10 @@ HirStmtId HirBuilder::build_assignment(const ast::AssignStmt& assign) {
             types_.is_pointer(lhs_type) &&
             (op == BinaryOp::Add || op == BinaryOp::Subtract) &&
             types_.is_integer(rhs_type);
+        if (pointer_arithmetic && unsafe_depth_ == 0) {
+          error(assign.span, DiagId::PointerExplosionUnsafe,
+                "pointer arithmetic requires an 'unsafe' block");
+        }
         if (!pointer_arithmetic && lhs_type != rhs_type) {
           if (convert_to(rhs, lhs_type, false)) {
           } else {
@@ -90,13 +94,13 @@ HirStmtId HirBuilder::build_assignment(const ast::AssignStmt& assign) {
       if (const auto external = find_extern_var(identifier.name, assign.span);
           external.has_value()) {
         if (unsafe_depth_ == 0) {
-          error(assign.span, DiagId::SemaUnsafeRequired,
+          error(assign.span, DiagId::UnsafeUnitVarAccess,
                 "writing a global variable requires an 'unsafe' block");
         }
         const HirExprId value = build_expr(*assign.value, external->type, false, false);
         const EscapeOrigins origins = expr_origins(value);
         if (origins.frame) {
-          error(assign.span, DiagId::SemaUnsupported,
+          error(assign.span, DiagId::BorrowEscape,
                 "a ref capture of a function-local cannot escape into a global");
         }
         note_escape(origins);
@@ -247,7 +251,7 @@ HirStmtId HirBuilder::build_assignment(const ast::AssignStmt& assign) {
       merge_origins(place->local, origins);
     } else if (!origins.empty()) {
       if (origins.frame && aliases_caller_storage(*place)) {
-        error(assign.span, DiagId::SemaUnsupported,
+        error(assign.span, DiagId::BorrowEscape,
               "a ref capture of a function-local cannot escape into caller-owned storage");
       }
       // Writing through a caller-owned handle/pointer stores into storage that outlives
@@ -337,6 +341,10 @@ HirStmtId HirBuilder::build_assignment(const ast::AssignStmt& assign) {
   const TypeId rhs_type = unit_.expr(rhs).type;
   const bool pointer_arithmetic =
       types_.is_pointer(lhs_type) && (op == BinaryOp::Add || op == BinaryOp::Subtract);
+  if (pointer_arithmetic && unsafe_depth_ == 0) {
+    error(assign.span, DiagId::PointerExplosionUnsafe,
+          "pointer arithmetic requires an 'unsafe' block");
+  }
   if (pointer_arithmetic) {
     if (!types_.is_integer(rhs_type)) {
       error(assign.span, DiagId::SemaInvalidOperand,

@@ -6,7 +6,7 @@ use ifacedef.defs;
 struct Box : ifacedef.defs.Named {
     int pad;
 
-    private int id() { return 41; }
+    int id() { return 41; }
 }
 
 int main() {

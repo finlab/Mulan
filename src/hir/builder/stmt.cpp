@@ -449,9 +449,15 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
         } else if (std::optional<hir::HirPlace> place = resolve_place(*ret.value)) {
           check_moved_place(*place, ret.span);
           note_shared_ref_escape(*place, ret.span);
+          if (unsafe_depth_ == 0 && place->local.valid() &&
+              checked_ref_bindings_.contains(place->local.value())) {
+            error(ret.span, DiagId::VariantPayloadRefEscape,
+                  "returning a variant payload ref requires an 'unsafe' block");
+          }
           bool rooted = false;
           bool readonly_root = false;
-          if (current_this_.valid()) {
+          const bool is_method = current_this_.valid();
+          if (is_method) {
             rooted = place->local == current_this_;
             readonly_root = current_method_is_const_;
           } else {
@@ -466,13 +472,37 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
               }
             }
             rooted = ref_params == 1 && place->local == ref_param;
+            if (!rooted) {
+              if (ref_params == 0) {
+                error(ret.span, DiagId::RefReturnNoRoot,
+                      "a ref-returning function needs one ref or const ref parameter as root");
+              } else if (ref_params > 1) {
+                error(ret.span, DiagId::RefReturnMultiRoot,
+                      "a ref-returning function has multiple ref parameters; root is ambiguous");
+              } else {
+                error(ret.span, DiagId::RefReturnRoot,
+                      "a ref return must borrow the unique ref parameter");
+              }
+            }
+          }
+          if (is_method && !rooted && place->local.valid() &&
+              place->local.value() < current_->locals.size()) {
+            const hir::HirLocal& root_local = current_->locals[place->local.value()];
+            if (root_local.mode == hir::ParamMode::Ref ||
+                root_local.mode == hir::ParamMode::ConstRef) {
+              error(ret.span, DiagId::RefReturnFromParamInMethod,
+                    "a method ref return cannot point to a ref parameter");
+            } else {
+              error(ret.span, DiagId::RefReturnRoot,
+                    "a method ref return must borrow 'this'");
+            }
           }
           if (current_->returns_ref && !current_->returns_const_ref) {
             check_const_object_write(*place, ret.span);
           }
           if (!rooted) {
-            error(ret.span, DiagId::SemaUnsupported,
-                  "a ref return must borrow 'this' (method) or the unique ref parameter");
+            // The specific root diagnostic was reported above; leave the return value
+            // as the error handle so later passes do not add cascaded mismatches.
           } else if (readonly_root && !current_->returns_const_ref) {
             // S11.2.R? / S06.7: a readonly root cannot yield a mutable borrow.
             error(ret.span, DiagId::SemaConstAssignment,
@@ -592,7 +622,7 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
       }
       const EscapeOrigins returned = expr_origins(value);
       if (returned.frame) {
-        error(ret.span, DiagId::SemaUnsupported,
+        error(ret.span, DiagId::BorrowEscape,
               "a ref capture of a function-local cannot escape by return");
       }
       note_escape(returned);
@@ -855,7 +885,7 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
         } else if (types_.is_class(base) &&
                    !class_conforms(base, types_.error_interface_type()) &&
                    !class_conforms(base, types_.exception_interface_type())) {
-          error(thrown.span, DiagId::SemaTypeMismatch,
+          error(thrown.span, DiagId::ThrowNotThrowable,
                 "thrown class must implement Error or Exception");
         } else if (types_.is_class(base) && !types_.is_const_decl(base)) {
           error(thrown.span, DiagId::SemaThrowableNotConst,
@@ -924,21 +954,21 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
 
             !types_.is_error(type)) {
 
-          error(clause.span, DiagId::SemaTypeMismatch,
+          error(clause.span, DiagId::CatchTargetInvalid,
 
                 "catch requires a class or interface type");
 
         } else if (types_.is_class(type) &&
                    !class_conforms(type, types_.error_interface_type()) &&
                    !class_conforms(type, types_.exception_interface_type())) {
-          error(clause.span, DiagId::SemaTypeMismatch,
+          error(clause.span, DiagId::CatchTargetInvalid,
                 "catch class must implement Error or Exception");
         } else if (types_.is_class(type) && !types_.is_const_decl(type)) {
           error(clause.span, DiagId::SemaThrowableNotConst,
                 "a catch class must be a 'const class' exception");
         } else if (types_.is_class(type) && !is_throwable(type)) {
 
-          error(clause.span, DiagId::SemaTypeMismatch,
+          error(clause.span, DiagId::CatchTargetInvalid,
 
                 "catch class must implement Error or Exception");
 
@@ -948,7 +978,7 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
 
           if (previous == type) {
 
-            error(clause.span, DiagId::SemaDuplicateName,
+            error(clause.span, DiagId::CatchUnreachable,
 
                   "duplicate catch type");
 
@@ -956,7 +986,7 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
 
                      class_conforms(type, previous)) {
 
-            error(clause.span, DiagId::SemaUnsupported,
+            error(clause.span, DiagId::CatchUnreachable,
 
                   "catch is unreachable: the class conforms to an earlier interface catch");
 
@@ -1009,6 +1039,14 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
       for (std::size_t i = 0; i < try_stmt.catches.size(); ++i) {
 
         const ast::CatchClause& clause = try_stmt.catches[i];
+
+        if (clause.body != nullptr && clause.body->stmts.size() == 1 &&
+            clause.body->stmts[0] != nullptr &&
+            clause.body->stmts[0]->kind == ast::NodeKind::ThrowStmt &&
+            static_cast<const ast::ThrowStmt*>(clause.body->stmts[0])->rethrow) {
+          hint(clause.span, DiagId::WarnCatchRethrowOnly,
+               "catch clause only rethrows; consider removing it");
+        }
 
         const TypeId type = i < caught_types.size() ? caught_types[i]
 
@@ -1138,6 +1176,10 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
       } else if (unsafe_statement.safety_comment_empty) {
         error(statement.span, DiagId::UnsafeSafetyCommentEmpty,
               "unsafe block's '// SAFETY:' comment must state why the preconditions hold");
+      }
+      if (unsafe_statement.body == nullptr || unsafe_statement.body->stmts.empty()) {
+        hint(statement.span, DiagId::UnsafeUnused,
+             "unsafe block contains no operations requiring unsafe");
       }
       HirStmtId body;
       ++unsafe_depth_;

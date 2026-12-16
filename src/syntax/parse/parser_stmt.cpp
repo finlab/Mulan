@@ -484,6 +484,16 @@ ast::Stmt* Parser::parse_try_statement() {
       skip_statement();
       continue;
     }
+    if (at(TokenKind::Ellipsis)) {
+      error(peek(), DiagId::CatchAllRemoved,
+            "'catch (...)' is not supported; catch Error and Exception separately");
+      while (!at(TokenKind::RParen) && !at(TokenKind::EndOfFile) && !at(TokenKind::Semicolon)) {
+        advance();
+      }
+      match(TokenKind::RParen);
+      if (at(TokenKind::LBrace)) skip_statement();
+      continue;
+    }
     clause.type = parse_type();
     if (!at(TokenKind::Identifier)) {
       error(peek(), DiagId::ParseExpectedToken, "expected a catch binding name");

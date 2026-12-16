@@ -501,10 +501,10 @@ if(MUC_BUILD_TESTS)
   set(MUC_WARNING "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/fixtures/warning_directive.mu")
   add_test(NAME cli_warning_directive COMMAND muc --check "${MUC_WARNING}")
   set_tests_properties(cli_warning_directive PROPERTIES
-    PASS_REGULAR_EXPRESSION "warning\\[W_WARNING_DIRECTIVE\\]")
+    PASS_REGULAR_EXPRESSION "warning\\[W_DIRECTIVE_WARNING\\]")
   add_test(NAME cli_hint_directive COMMAND muc --check "${MUC_WARNING}")
   set_tests_properties(cli_hint_directive PROPERTIES
-    PASS_REGULAR_EXPRESSION "hint\\[H_HINT_DIRECTIVE\\]")
+    PASS_REGULAR_EXPRESSION "note\\[N_DIRECTIVE_HINT\\]")
   add_test(NAME cli_dump_tokens COMMAND muc --dump-tokens "${MUC_MINIMAL}")
   set_tests_properties(cli_dump_tokens PROPERTIES
     PASS_REGULAR_EXPRESSION "'int'")

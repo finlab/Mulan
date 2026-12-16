@@ -229,7 +229,8 @@ std::vector<HirStmtId> HirBuilder::build_member_initializers(const ast::FuncDecl
       }
     } else {
       if (field.is_const) {
-        error(value_span, DiagId::SemaMissingInitializer,
+        error(value_span,
+              synthesized ? DiagId::SynthConstField : DiagId::SemaMissingInitializer,
               "const field '" + field.name + "' must be initialized");
         continue;
       }

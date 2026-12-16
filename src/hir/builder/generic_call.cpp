@@ -733,9 +733,31 @@ std::optional<FuncId> HirBuilder::resolve_generic_call(
   return id;
 }
 
+
+static bool constraint_mentions_nothrow(const ast::ConstraintExpr& constraint,
+                                        const StringInterner& interner) {
+  switch (constraint.kind) {
+    case ast::ConstraintExpr::Kind::And:
+    case ast::ConstraintExpr::Kind::Or:
+      return (constraint.lhs != nullptr &&
+              constraint_mentions_nothrow(*constraint.lhs, interner)) ||
+             (constraint.rhs != nullptr &&
+              constraint_mentions_nothrow(*constraint.rhs, interner));
+    case ast::ConstraintExpr::Kind::Atom:
+      if (!constraint.predicate.valid()) return false;
+      {
+        const std::string_view name = interner.view(constraint.predicate);
+        return name == "nothrow_moveable" || name == "nothrow_default" ||
+               name == "nothrow_assignable";
+      }
+  }
+  return false;
+}
+
 void HirBuilder::check_type_constraints(const std::vector<InternedString>& params,
                                          const std::vector<ast::ConstraintExpr*>& constraints,
-                                         const std::vector<TypeId>& arguments, Span span) {
+                                         const std::vector<TypeId>& arguments, Span span,
+                                         std::string_view wrapper_name) {
   for (std::size_t i = 0; i < params.size() && i < arguments.size(); ++i) {
     if (i >= constraints.size() || constraints[i] == nullptr) continue;
     if (!shared_capabilities_final_ &&
@@ -749,10 +771,19 @@ void HirBuilder::check_type_constraints(const std::vector<InternedString>& param
     switch (evaluate_constraint(arguments[i], *constraints[i], &unknown)) {
       case ConstraintOutcome::Satisfied: break;
       case ConstraintOutcome::Unsatisfied:
-        error(span, DiagId::SemaTypeMismatch,
-              "type argument '" + type_name(arguments[i]) + "' for '" +
-                  std::string(interner_.view(params[i])) +
-                  "' does not satisfy its constraint");
+        {
+          const bool sync_payload =
+              wrapper_name == "Mutex" || wrapper_name == "RwLock" ||
+              wrapper_name == "Channel" || wrapper_name == "Arc";
+          error(span,
+                constraint_mentions_nothrow(*constraints[i], interner_)
+                    ? DiagId::NothrowRequired
+                    : (sync_payload ? DiagId::SyncPayloadNotSendable
+                                    : DiagId::SemaTypeMismatch),
+                "type argument '" + type_name(arguments[i]) + "' for '" +
+                    std::string(interner_.view(params[i])) +
+                    "' does not satisfy its constraint");
+        }
         break;
       case ConstraintOutcome::UnknownPredicate:
         error(span, DiagId::SemaUnsupported,
@@ -773,7 +804,10 @@ void HirBuilder::check_deferred_constraints() {
     switch (evaluate_constraint(check.argument, *check.constraint, &unknown)) {
       case ConstraintOutcome::Satisfied: break;
       case ConstraintOutcome::Unsatisfied:
-        error(check.span, DiagId::SemaTypeMismatch,
+        error(check.span,
+              constraint_mentions_nothrow(*check.constraint, interner_)
+                  ? DiagId::NothrowRequired
+                  : DiagId::SemaTypeMismatch,
               "type argument '" + type_name(check.argument) + "' for '" +
                   std::string(interner_.view(check.param)) +
                   "' does not satisfy its constraint",

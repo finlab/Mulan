@@ -5893,6 +5893,26 @@ Reserve a per-execution-context task-local slot in the Phase 1 runtime.
   record and root context; get/set are single pointer accesses with no locking and are
   not called by existing programs. No L1 benchmark or linked-size comparison was run.
 
+#### build 832 — 2026-12-16
+
+Register and emit the complete spec-19 diagnostic catalog.
+
+- Diagnostic registry (`src/diag/diagnostic.{hpp,cpp}`): add all missing spec-19 diagnostic
+  IDs (layout, packed fields, named arguments, borrows/ref-return roots, match exhaustiveness,
+  interface overrides, error/catch targets, unit constants and unsafe unit variables,
+  question expressions, directives, default parameters, concurrency visibility). Remove the
+  obsolete `W_WARNING_DIRECTIVE`, `H_HINT_DIRECTIVE`, and `E_ASSERT_FAILED` entries; `#warning`/
+  `#hint`/`#assert` now use `W_DIRECTIVE_WARNING`, `N_DIRECTIVE_HINT`, and `E_ASSERT_FALSE`.
+- Parser/HIR/loader/directive checks: route the existing failures—and add the missing checks
+  for signature visibility leaks, explicit interface call targets, unsafe-block activity,
+  catch-rethrow-only warnings, sync guard/payload capabilities, unit path/name/duplicate
+  validation, layout alignment validation, and named/default arguments—to the specific IDs.
+- Tests: update regression error expectations (52 files) and CLI/unit expectations; add
+  loader, directive, and HIR coverage for the rerouted diagnostics. Unit 632/632, regression
+  1140/1140, CTest 340/340, clean build zero warnings.
+- Performance / size evidence: diagnostic-only changes; generated code and runtime are
+  unchanged. No L1 benchmark or linked-size comparison was run.
+
 #### build 831 — 2026-12-16
 
 Allocation-failure path raises `OutOfMemoryError` without allocating (14 S14.3.R02.4).

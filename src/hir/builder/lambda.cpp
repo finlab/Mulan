@@ -330,7 +330,7 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
     const HirExprId body = build_expr(*lambda.body, return_hint);
     const EscapeOrigins returned = expr_origins(body);
     if (returned.frame) {
-      error(lambda.span, DiagId::SemaUnsupported,
+      error(lambda.span, DiagId::BorrowEscape,
             "a ref capture of a function-local cannot escape by return");
     }
     note_escape(returned);

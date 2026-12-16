@@ -194,7 +194,7 @@ void HirBuilder::ensure_enum_variants(TypeId type) {
       } else if (!fits_underlying(*constant, value)) {
         const Span diag_span =
             variant.value_expr != nullptr ? variant.value_expr->span : variant.span;
-        error(diag_span, DiagId::SemaLiteralRange,
+        error(diag_span, DiagId::EnumValue,
               "enum value is outside the '" + underlying_name + "' range");
         failed = true;
       }
@@ -203,7 +203,7 @@ void HirBuilder::ensure_enum_variants(TypeId type) {
         value = 0;
       }
     } else if (!next_valid) {
-      error(variant.span, DiagId::SemaLiteralRange,
+      error(variant.span, DiagId::EnumValue,
             "enum value is outside the '" + underlying_name + "' range");
       eval_error = true;
       value = 0;
@@ -294,14 +294,14 @@ std::optional<HirBuilder::ResolvedLayout> HirBuilder::resolve_layout(
   if (!constant.has_value() || constant->kind != ManifestConstant::Kind::Integer ||
       constant->integer <= 0) {
     if (!manifest_error_reported_) {
-      error(span, DiagId::SemaTypeMismatch,
+      error(span, DiagId::AlignConst,
             "'align(N)' requires a positive integer constant expression");
     }
     manifest_error_reported_ = false;
     return std::nullopt;
   }
   if (static_cast<std::uint64_t>(constant->integer) > 0xFFFFFFFFull) {
-    error(span, DiagId::SemaTypeMismatch, "'align(N)' requires a power of two up to 65536");
+    error(span, DiagId::AlignRange, "'align(N)' is out of range");
     return std::nullopt;
   }
   resolved.align = static_cast<std::uint32_t>(constant->integer);
@@ -312,8 +312,12 @@ bool HirBuilder::validate_layout(const std::vector<StructFieldSpec>& fields,
                                  ResolvedLayout layout, Span span) {
   if (layout.align == 0) return true;
   const std::uint32_t value = layout.align;
-  if (value == 0 || (value & (value - 1)) != 0 || value > 65536) {
-    error(span, DiagId::SemaTypeMismatch, "'align(N)' requires a power of two up to 65536");
+  if (value > 65536) {
+    error(span, DiagId::AlignRange, "'align(N)' is out of range");
+    return false;
+  }
+  if (value == 0 || (value & (value - 1)) != 0) {
+    error(span, DiagId::AlignPow2, "'align(N)' must be a power of two");
     return false;
   }
   if (!layout.packed) {
@@ -322,7 +326,7 @@ bool HirBuilder::validate_layout(const std::vector<StructFieldSpec>& fields,
       natural = std::max(natural, types_.info(field.type).align);
     }
     if (value < natural) {
-      error(span, DiagId::SemaTypeMismatch,
+      error(span, DiagId::AlignNatural,
             "'align(N)' must not be smaller than the natural alignment");
       return false;
     }
@@ -403,7 +407,7 @@ void HirBuilder::validate_packed_fields(const std::vector<StructFieldSpec>& fiel
                 (union_pod_only ? "non-POD" : "non-packed-safe") + " type '" + type_name +
                 "'");
     } else {
-      error(span, DiagId::SemaTypeMismatch,
+      error(span, DiagId::PackedFieldUnsafe,
             "packed field '" + field.name + "' has a non-packed-safe type '" + type_name +
                 "'");
     }
@@ -493,7 +497,7 @@ void HirBuilder::check_union_field_read(const hir::HirPlace& place, Span span) {
         const TypeInfo& info = types_.info(type);
         if (projection.field < info.fields.size() &&
             requires_unsafe_read(info.fields[projection.field].type) && unsafe_depth_ == 0) {
-          error(span, DiagId::SemaUnsafeRequired,
+          error(span, DiagId::UnionReadUnsafe,
                 "reading this union member requires an 'unsafe' block");
         }
       }
@@ -833,11 +837,11 @@ void HirBuilder::validate_interface_hierarchy() {
         }
       }
       if (method.is_final && !method.is_override) {
-        error(method.span, DiagId::SemaUnsupported,
+        error(method.span, DiagId::FinalOutsideIfaceOverride,
               "'final' requires 'override' on an interface method");
       }
       if (method.is_final && method.body == nullptr) {
-        error(method.span, DiagId::SemaUnsupported,
+        error(method.span, DiagId::IfaceFinalNoBody,
               "'final override' requires a default method body");
       }
       const InterfaceSig* own_signature = signature_of(method);
@@ -858,19 +862,41 @@ void HirBuilder::validate_interface_hierarchy() {
       }
       if (method.is_override) {
         if (inherited == nullptr) {
-          error(method.span, DiagId::SemaUnknownName,
+          error(method.span, DiagId::IfaceOverrideInvalid,
                 "'override' has no matching inherited interface method");
         } else if (inherited->is_final) {
-          error(method.span, DiagId::SemaUnsupported,
+          error(method.span, DiagId::IfaceOverrideFinal,
                 "cannot override a 'final' interface method");
+        } else if (!inherited->is_virtual) {
+          error(method.span, DiagId::IfaceOverrideNonvirtual,
+                "cannot override a non-virtual interface method");
         }
       } else if (inherited != nullptr) {
         if (inherited->is_virtual) {
-          error(method.span, DiagId::SemaUnsupported,
-                "redeclaring an inherited interface method requires 'override'");
+          bool has_non_virtual = false;
+          for (TypeId super : supers) {
+            const std::vector<InterfaceSig>* signatures = interface_signatures(super);
+            if (signatures == nullptr) continue;
+            for (const InterfaceSig& signature : *signatures) {
+              if (signature.name == method.name && !signature.is_virtual) {
+                has_non_virtual = true;
+              }
+            }
+          }
+          error(method.span,
+                has_non_virtual ? DiagId::IfaceMixedRequiresOverride
+                                : DiagId::IfaceOverrideInvalid,
+                has_non_virtual
+                    ? "mixed virtual/non-virtual inherited methods require 'override'"
+                    : "redeclaring an inherited interface method requires 'override'");
         } else if (!method.is_static && !inherited->is_static) {
-          error(method.span, DiagId::SemaDuplicateName,
-                "new interface method conflicts with an inherited non-virtual method");
+          if (supers.size() <= 1) {
+            error(method.span, DiagId::IfaceSingleRedeclare,
+                  "a single-inheritance interface cannot redeclare a non-virtual method");
+          } else {
+            error(method.span, DiagId::IfaceMultiUnresolved,
+                  "conflicting non-virtual interface methods require explicit resolution");
+          }
         }
         // A static member may be redeclared by a child interface as an explicit
         // default resolution (decision 86).

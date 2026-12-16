@@ -409,6 +409,15 @@ void HirBuilder::declare_functions() {
       }
     }
 
+    if (lowered.returns_ref) {
+      for (LocalId param : lowered.params) {
+        if (lowered.locals[param.value()].mode == hir::ParamMode::Move) {
+          error(function->span, DiagId::RefReturnMoveRef,
+                "a ref-returning function cannot have a move parameter");
+          break;
+        }
+      }
+    }
     const bool defaults_ok = validate_default_arguments(
         function->params, !function->is_extern && !function->is_export, function->span);
     const FuncId id = unit_.add_function(std::move(apply_returns_ref(lowered)));
@@ -952,6 +961,16 @@ void HirBuilder::declare_functions() {
                                     !is_operator;
       const bool defaults_ok = validate_default_arguments(
           method->params, defaults_allowed, method->span);
+      if (lowered.returns_ref) {
+        for (LocalId param : lowered.params) {
+          if (param.value() == 0) continue;  // implicit this
+          if (lowered.locals[param.value()].mode == hir::ParamMode::Move) {
+            error(method->span, DiagId::RefReturnMoveRef,
+                  "a ref-returning method cannot have a move parameter");
+            break;
+          }
+        }
+      }
       const FuncId id = unit_.add_function(std::move(apply_returns_ref(lowered)));
       if (entry.is_extension) record_extension_function(id, method);
       if (defaults_ok && defaults_allowed) {

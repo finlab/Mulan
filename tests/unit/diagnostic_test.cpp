@@ -17,8 +17,8 @@ MU_TEST(diagnostic, registry_has_stable_codes_and_severities) {
   const muc::DiagInfo& info = muc::diag_info(muc::DiagId::InvalidTarget);
   CHECK_EQ(std::string(info.code), std::string("E_INVALID_TARGET"));
   CHECK(info.severity == muc::Severity::Error);
-  CHECK(muc::make_diagnostic(muc::DiagId::WarningDirective).severity == muc::Severity::Warning);
-  CHECK(muc::make_diagnostic(muc::DiagId::HintDirective).severity == muc::Severity::Hint);
+  CHECK(muc::make_diagnostic(muc::DiagId::WarnDirectiveWarning).severity == muc::Severity::Warning);
+  CHECK(muc::make_diagnostic(muc::DiagId::HintLargeArrayCopy).severity == muc::Severity::Hint);
 }
 
 MU_TEST(diagnostic, uses_default_message_only_when_none_is_given) {
@@ -31,15 +31,15 @@ MU_TEST(diagnostic, uses_default_message_only_when_none_is_given) {
 MU_TEST(diagnostic_sink, counts_by_severity_and_preserves_report_order) {
   muc::DiagnosticSink sink;
   sink.report(muc::make_diagnostic(muc::DiagId::SourceNotFound));
-  sink.report(muc::make_diagnostic(muc::DiagId::WarningDirective));
-  sink.report(muc::make_diagnostic(muc::DiagId::HintDirective));
+  sink.report(muc::make_diagnostic(muc::DiagId::WarnDirectiveWarning));
+  sink.report(muc::make_diagnostic(muc::DiagId::HintLargeArrayCopy));
 
   CHECK(sink.has_errors());
   CHECK_EQ(sink.error_count(), 1u);
   CHECK_EQ(sink.warning_count(), 1u);
   CHECK_EQ(sink.diagnostics().size(), 3u);
   CHECK(sink.diagnostics()[0].id == muc::DiagId::SourceNotFound);
-  CHECK(sink.diagnostics()[2].id == muc::DiagId::HintDirective);
+  CHECK(sink.diagnostics()[2].id == muc::DiagId::HintLargeArrayCopy);
 
   sink.clear();
   CHECK(!sink.has_errors());

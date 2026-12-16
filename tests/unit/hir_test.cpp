@@ -389,7 +389,7 @@ MU_TEST(hir, lowers_address_deref_and_unsafe) {
 
 MU_TEST(hir, rejects_unsafe_and_safety_violations) {
   CHECK(Lowered("int f() { int x = 1; int* p = &x; return *p; }\n")
-            .reports(muc::DiagId::SemaUnsafeRequired));
+            .reports(muc::DiagId::PointerExplosionUnsafe));
   CHECK(Lowered("int f() { int x = 1; int* p = &x; unsafe { return *p; } }\n")
             .reports(muc::DiagId::UnsafeSafetyCommentMissing));
   CHECK(Lowered("int f() { int x = 1; int* p = &x; // SAFETY:\n"
@@ -438,7 +438,7 @@ MU_TEST(hir, rejects_bad_enums) {
   CHECK(Lowered("enum E { A }\nint f() { return E.B; }\n")
             .reports(muc::DiagId::SemaUnknownName));
   CHECK(Lowered("enum E { A = 2147483648 }\nint f() { return 0; }\n")
-            .reports(muc::DiagId::SemaLiteralRange));
+            .reports(muc::DiagId::EnumValue));
 }
 
 MU_TEST(hir, lowers_exhaustive_enum_match) {
@@ -463,7 +463,7 @@ MU_TEST(hir, rejects_bad_matches) {
             "enum C { A, B }\nint f(C c) { match c { C.A: { return 1; } } }\n")
             .reports(muc::DiagId::SemaNonExhaustive));
   CHECK(Lowered("int f(int x) { match x { 0: { return 1; } } }\n")
-            .reports(muc::DiagId::SemaNonExhaustive));
+            .reports(muc::DiagId::MatchOpenNoElse));
   CHECK(Lowered(
             "enum C { A }\nint f(C c) { match c { C.A: { return 1; } C.A: { return 2; } } }\n")
             .reports(muc::DiagId::SemaDuplicateName));
@@ -581,7 +581,7 @@ MU_TEST(hir, lowers_pointer_member_access_and_indexing) {
 
 MU_TEST(hir, rejects_pointer_index_outside_unsafe) {
   CHECK(Lowered("struct P { int x; }\nint f() { P p = {1}; P* q = &p; return q[0].x; }\n")
-            .reports(muc::DiagId::SemaUnsafeRequired));
+            .reports(muc::DiagId::PointerExplosionUnsafe));
 }
 
 MU_TEST(hir, lowers_deref_assignment_and_multi_level_pointers) {
@@ -597,7 +597,7 @@ MU_TEST(hir, lowers_deref_assignment_and_multi_level_pointers) {
 
 MU_TEST(hir, rejects_deref_assignment_outside_unsafe) {
   CHECK(Lowered("int f() { int x = 1; int* p = &x; *p = 2; return x; }\n")
-            .reports(muc::DiagId::SemaUnsafeRequired));
+            .reports(muc::DiagId::PointerExplosionUnsafe));
 }
 
 MU_TEST(hir, lowers_pointer_arithmetic) {
@@ -611,7 +611,7 @@ MU_TEST(hir, lowers_pointer_arithmetic) {
 MU_TEST(hir, rejects_pointer_arithmetic_outside_unsafe) {
   CHECK(Lowered("int f() { int[4] a = [1, 2, 3, 4]; int* p = &a[0]; "
                 "int* q = p + 1; return 0; }\n")
-            .reports(muc::DiagId::SemaUnsafeRequired));
+            .reports(muc::DiagId::PointerExplosionUnsafe));
 }
 
 MU_TEST(hir, enforces_cross_unit_visibility) {
@@ -663,7 +663,7 @@ MU_TEST(hir, builds_lazy_unit_bodies_only_when_referenced) {
 MU_TEST(hir, requires_unsafe_for_arrow_pointer_access) {
   CHECK(Lowered("struct P { int x; }\n"
                 "int f(P* p) { return p->x; }\n")
-            .reports(muc::DiagId::SemaUnsafeRequired));
+            .reports(muc::DiagId::PointerExplosionUnsafe));
 
   Lowered ok("struct P { int x; }\n"
              "int f(P* p) {\n"
@@ -678,7 +678,7 @@ MU_TEST(hir, requires_unsafe_for_an_unaligned_ref_argument) {
   CHECK(Lowered("packed struct P { byte tag; int value; }\n"
                 "void bump(ref int v) { v += 1; }\n"
                 "int main() { P p = {}; bump(p.value); return 0; }\n")
-            .reports(muc::DiagId::SemaUnsafeRequired));
+            .reports(muc::DiagId::PackedRef));
 
   Lowered ok("packed struct P { byte tag; int value; }\n"
              "void bump(ref int v) { v += 1; }\n"
@@ -696,7 +696,7 @@ MU_TEST(hir, requires_unsafe_for_an_unaligned_method_receiver) {
   CHECK(Lowered("struct Inner { int x; int get() { return x; } }\n"
                 "packed struct P { byte tag; Inner inner; }\n"
                 "int main() { P p = {}; return p.inner.get(); }\n")
-            .reports(muc::DiagId::SemaUnsafeRequired));
+            .reports(muc::DiagId::PackedRef));
 
   Lowered ok("struct Inner { int x; int get() { return x; } }\n"
              "packed struct P { byte tag; Inner inner; }\n"
@@ -779,7 +779,7 @@ MU_TEST(hir, union_member_reads_follow_validity_rules) {
   CHECK(Lowered(
             "union B { bool b; int i; }\n"
             "int f() { B x = {true}; return 1 if x.b else 0; }\n")
-            .reports(muc::DiagId::SemaUnsafeRequired));
+            .reports(muc::DiagId::UnionReadUnsafe));
 
   Lowered ok(
       "union B { bool b; int i; }\n"
@@ -793,7 +793,7 @@ MU_TEST(hir, union_member_reads_follow_validity_rules) {
             "type Op = (int) => int;\n"
             "union F { Op f; int i; }\n"
             "int g() { F x = {}; Op op = x.f; return 0; }\n")
-            .reports(muc::DiagId::SemaUnsafeRequired));
+            .reports(muc::DiagId::UnionReadUnsafe));
 
   Lowered fn_ok(
       "type Op = (int) => int;\n"
@@ -808,30 +808,30 @@ MU_TEST(hir, union_member_reads_follow_validity_rules) {
   CHECK(Lowered(
             "union B { bool[4] bs; int i; }\n"
             "int f() { B x = {}; return 1 if x.bs[0] else 0; }\n")
-            .reports(muc::DiagId::SemaUnsafeRequired));
+            .reports(muc::DiagId::UnionReadUnsafe));
   CHECK(Lowered(
             "union B { bool[4] bs; int i; }\n"
             "int f() { B x = {}; for b in x.bs { return 1; } return 0; }\n")
-            .reports(muc::DiagId::SemaUnsafeRequired));
+            .reports(muc::DiagId::UnionReadUnsafe));
   CHECK(Lowered(
             "union B { bool b; int i; }\n"
             "int f() { B x = {}; bool y = move x.b; return 0; }\n")
-            .reports(muc::DiagId::SemaUnsafeRequired));
+            .reports(muc::DiagId::UnionReadUnsafe));
   CHECK(Lowered(
             "union P { int* p; int i; }\n"
             "int f() { P x = {}; x.p += 1; return 0; }\n")
-            .reports(muc::DiagId::SemaUnsafeRequired));
+            .reports(muc::DiagId::UnionReadUnsafe));
   CHECK(Lowered(
             "struct M { bool b; int get() const { return 1; } }\n"
             "union U { M m; int i; }\n"
             "int f() { U x = {}; return x.m.get(); }\n")
-            .reports(muc::DiagId::SemaUnsafeRequired));
+            .reports(muc::DiagId::UnionReadUnsafe));
   CHECK(Lowered(
             "type Op = (int) => int;\n"
             "int inc(int v) { return v + 1; }\n"
             "union F { Op f; int i; }\n"
             "int g() { F x = { f = inc }; return x.f(1); }\n")
-            .reports(muc::DiagId::SemaUnsafeRequired));
+            .reports(muc::DiagId::UnionReadUnsafe));
 
   Lowered paths_ok(
       "union B { bool[4] bs; int i; }\n"
@@ -922,7 +922,7 @@ MU_TEST(hir, lowers_generic_struct_construction_expressions) {
 
   CHECK(Lowered("struct Pair<T> { T x; int y; }\n"
                 "int f() { Pair<int> p = Pair<int>(x = 1); return p.y; }\n")
-            .reports(muc::DiagId::SemaArgumentCount));
+            .reports(muc::DiagId::NamedArgMismatch));
 }
 
 MU_TEST(hir, lowers_anonymous_union_layout_modifiers) {
@@ -981,11 +981,11 @@ MU_TEST(hir, lowers_layout_modifiers) {
 
 MU_TEST(hir, rejects_invalid_alignments) {
   CHECK(Lowered("align(3) struct S { int a; }\nint f() { return 0; }\n")
-            .reports(muc::DiagId::SemaTypeMismatch));
+            .reports(muc::DiagId::AlignPow2));
   CHECK(Lowered("align(2) struct S { int a; }\nint f() { return 0; }\n")
-            .reports(muc::DiagId::SemaTypeMismatch));
+            .reports(muc::DiagId::AlignNatural));
   CHECK(Lowered("packed packed struct S { int a; }\nint f() { return 0; }\n")
-            .reports(muc::DiagId::SemaDuplicateName));
+            .reports(muc::DiagId::LayoutDuplicate));
 }
 
 MU_TEST(hir, evaluates_generic_align_expressions) {
@@ -1004,7 +1004,7 @@ MU_TEST(hir, evaluates_generic_align_expressions) {
 
   CHECK(Lowered("align(N) struct S<N: isize> { int x; }\n"
                 "int f() { S<3> s = {}; return s.x; }\n")
-            .reports(muc::DiagId::SemaTypeMismatch));
+            .reports(muc::DiagId::AlignPow2));
 }
 
 MU_TEST(hir, lowers_anonymous_unions) {
@@ -1118,7 +1118,7 @@ MU_TEST(hir, rejects_bad_interface_conformance) {
                 "int main() { return 0; }\n")
             .reports(muc::DiagId::SemaTypeMismatch));
   CHECK(Lowered("class C : int { int x; }\nint main() { return 0; }\n")
-            .reports(muc::DiagId::SemaTypeMismatch));
+            .reports(muc::DiagId::ClassBase));
 }
 
 MU_TEST(hir, lowers_for_reference_bindings) {
@@ -1157,15 +1157,15 @@ MU_TEST(hir, validates_interface_method_modifiers) {
   CHECK(Lowered("interface I { int f() const; }\n"
                 "interface J : I { int f() const; }\n"
                 "int main() { return 0; }\n")
-            .reports(muc::DiagId::SemaUnsupported));
+            .reports(muc::DiagId::IfaceOverrideInvalid));
   CHECK(Lowered("interface I { final int f() const; }\n"
                 "int main() { return 0; }\n")
-            .reports(muc::DiagId::SemaUnsupported));
+            .reports(muc::DiagId::FinalOutsideIfaceOverride));
   CHECK(Lowered("interface I { int f() const; }\n"
                 "interface K : I { final override int f() const { return 2; } }\n"
                 "interface L : K { override int f() const; }\n"
                 "int main() { return 0; }\n")
-            .reports(muc::DiagId::SemaUnsupported));
+            .reports(muc::DiagId::IfaceOverrideFinal));
 }
 
 MU_TEST(hir, downcasts_dynamic_interfaces) {
@@ -1404,7 +1404,7 @@ MU_TEST(hir, rejects_indirect_ref_capture_returns) {
             "delegate (int) => int make() { int value = 1; "
             "auto f = lambda [ref value](int x) => x + value; return f; }\n"
             "int main() { auto f = make(); return f(1); }\n")
-            .reports(muc::DiagId::SemaUnsupported));
+            .reports(muc::DiagId::BorrowEscape));
 }
 
 MU_TEST(hir, rejects_ref_captures_escaping_by_return) {
@@ -1412,14 +1412,14 @@ MU_TEST(hir, rejects_ref_captures_escaping_by_return) {
             "delegate (int) => int make() { int value = 1; "
             "return lambda [ref value](int x) => x + value; }\n"
             "int main() { auto f = make(); return f(1); }\n")
-            .reports(muc::DiagId::SemaUnsupported));
+            .reports(muc::DiagId::BorrowEscape));
 }
 
 MU_TEST(hir, rejects_ref_capture_of_value_parameter) {
   CHECK(Lowered(
             "delegate (int) => int make(int x) { return lambda [ref x](int y) => x + y; }\n"
             "int main() { auto f = make(3); return f(1) - 4; }\n")
-            .reports(muc::DiagId::SemaUnsupported));
+            .reports(muc::DiagId::BorrowEscape));
 }
 
 MU_TEST(hir, rejects_indirect_parameter_ref_escape) {
@@ -1427,7 +1427,7 @@ MU_TEST(hir, rejects_indirect_parameter_ref_escape) {
             "delegate (int) => int make(int x) { auto f = lambda [ref x](int y) => x + y; "
             "return f; }\n"
             "int main() { auto f = make(3); return f(1) - 4; }\n")
-            .reports(muc::DiagId::SemaUnsupported));
+            .reports(muc::DiagId::BorrowEscape));
 }
 
 MU_TEST(hir, rejects_nested_capture_ref_escape) {
@@ -1436,7 +1436,7 @@ MU_TEST(hir, rejects_nested_capture_ref_escape) {
             "auto a = lambda [ref value](int y) => value + y; "
             "return lambda [a](int y) => a(y); }\n"
             "int main() { auto f = make(); return f(1) - 2; }\n")
-            .reports(muc::DiagId::SemaUnsupported));
+            .reports(muc::DiagId::BorrowEscape));
 }
 
 MU_TEST(hir, rejects_tainted_capture_returned_from_lambda_body) {
@@ -1445,7 +1445,7 @@ MU_TEST(hir, rejects_tainted_capture_returned_from_lambda_body) {
             "auto a = lambda [ref value](int y) => value + y; "
             "auto b = lambda [a](int y) => a; return a(1); }\n"
             "int main() { return make() - 2; }\n")
-            .reports(muc::DiagId::SemaUnsupported));
+            .reports(muc::DiagId::BorrowEscape));
 }
 
 MU_TEST(hir, allows_tainted_captures_that_stay_in_scope) {
@@ -1475,7 +1475,7 @@ MU_TEST(hir, rejects_struct_literal_ref_escape) {
             "W make() { int value = 1; W w = { lambda [ref value](int y) => value + y }; "
             "return w; }\n"
             "int main() { W w = make(); return w.f(1) - 2; }\n")
-            .reports(muc::DiagId::SemaUnsupported));
+            .reports(muc::DiagId::BorrowEscape));
 }
 
 MU_TEST(hir, rejects_variant_payload_ref_escape) {
@@ -1484,7 +1484,7 @@ MU_TEST(hir, rejects_variant_payload_ref_escape) {
             "Option<delegate (int) => int> o = Some(lambda [ref value](int y) => value + y); "
             "match o { Some(f): { return f; } None: { return lambda [value](int y) => y; } } }\n"
             "int main() { auto f = make(); return f(1) - 2; }\n")
-            .reports(muc::DiagId::SemaUnsupported));
+            .reports(muc::DiagId::BorrowEscape));
 }
 
 MU_TEST(hir, allows_wrapped_ref_captures_in_scope) {
@@ -1506,7 +1506,7 @@ MU_TEST(hir, rejects_ref_escape_through_a_handle_parameter) {
             "delegate (int) => int make() { int value = 1; Box b = new Box(inc); "
             "register(b, lambda [ref value](int y) => value + y); return b.f; }\n"
             "int main() { auto f = make(); return f(1) - 2; }\n")
-            .reports(muc::DiagId::SemaUnsupported));
+            .reports(muc::DiagId::BorrowEscape));
 }
 
 MU_TEST(hir, rejects_ref_escape_through_a_returned_parameter) {
@@ -1515,7 +1515,7 @@ MU_TEST(hir, rejects_ref_escape_through_a_returned_parameter) {
             "delegate (int) => int make() { int value = 1; "
             "auto g = lambda [ref value](int y) => value + y; return identity(g); }\n"
             "int main() { auto f = make(); return f(1) - 2; }\n")
-            .reports(muc::DiagId::SemaUnsupported));
+            .reports(muc::DiagId::BorrowEscape));
 }
 
 MU_TEST(hir, allows_forwarding_refs_through_calling_functions) {
@@ -1545,7 +1545,7 @@ MU_TEST(hir, rejects_returning_a_constructed_ref_capture) {
             "W make() { int value = 1; W w = new W(lambda [ref value](int y) => value + y); "
             "return w; }\n"
             "int main() { W w = make(); return w.f(1) - 2; }\n")
-            .reports(muc::DiagId::SemaUnsupported));
+            .reports(muc::DiagId::BorrowEscape));
 }
 
 MU_TEST(hir, rejects_ref_escape_through_a_wrapping_call) {
@@ -1557,7 +1557,7 @@ MU_TEST(hir, rejects_ref_escape_through_a_wrapping_call) {
             "Cursor c = cursor(lambda [ref i](int y) => i + y, lambda [ref i](int y) => i - y); "
             "return c.a; }\n"
             "int main() { auto f = make(); return f(1) - 2; }\n")
-            .reports(muc::DiagId::SemaUnsupported));
+            .reports(muc::DiagId::BorrowEscape));
 }
 
 MU_TEST(hir, captures_lambda_delegates) {
@@ -3246,7 +3246,7 @@ MU_TEST(hir, lowers_extern_variables) {
   CHECK(!lowered.verify().has_value());
 
   CHECK(Lowered("extern int _commode;\nint main() { return _commode; }\n")
-            .reports(muc::DiagId::SemaUnsafeRequired));
+            .reports(muc::DiagId::UnsafeUnitVarAccess));
 }
 
 MU_TEST(hir, lowers_extern_calls) {
@@ -3291,10 +3291,10 @@ MU_TEST(hir, lowers_option_result_and_question) {
 
 MU_TEST(hir, rejects_question_outside_option_or_result) {
   CHECK(Lowered("int f(Option<int> o) { return o?; }\n")
-            .reports(muc::DiagId::SemaTypeMismatch));
+            .reports(muc::DiagId::QuestionOutsideResultFn));
   CHECK(Lowered("Result<int, long> f(Result<int, int> r) { int v = r?; "
                 "return Ok(v); }\n")
-            .reports(muc::DiagId::SemaTypeMismatch));
+            .reports(muc::DiagId::QuestionErrorMismatch));
 }
 
 MU_TEST(hir, lowers_dynamic_is_and_as) {
@@ -3380,18 +3380,18 @@ MU_TEST(hir, lowers_try_throw_and_rethrow) {
 MU_TEST(hir, validates_throwables_and_catch_order) {
   CHECK(Lowered("class Plain { int x; Plain() { x = 0; } }\n"
                 "int f() { throw new Plain(); return 0; }\n")
-            .reports(muc::DiagId::SemaTypeMismatch));
+            .reports(muc::DiagId::ThrowNotThrowable));
   CHECK(Lowered("class Plain { int x; Plain() { x = 0; } }\n"
                 "int f() { try { return 1; } catch (Plain e) { return 2; } }\n")
-            .reports(muc::DiagId::SemaTypeMismatch));
+            .reports(muc::DiagId::CatchTargetInvalid));
   CHECK(Lowered("const class E : Error { private int x; E() { x = 0; } }\n"
                 "int f() { try { return 1; } catch (E a) { return 2; } "
                 "catch (E b) { return 3; } }\n")
-            .reports(muc::DiagId::SemaDuplicateName));
+            .reports(muc::DiagId::CatchUnreachable));
   CHECK(Lowered("const class E : Error { private int x; E() { x = 0; } }\n"
                 "int f() { try { return 1; } catch (Error a) { return 2; } "
                 "catch (E b) { return 3; } }\n")
-            .reports(muc::DiagId::SemaUnsupported));
+            .reports(muc::DiagId::CatchUnreachable));
 }
 
 MU_TEST(hir, rejects_invalid_throw_and_rethrow) {
@@ -3430,7 +3430,7 @@ MU_TEST(hir, synthesizes_class_default_constructor) {
   }
   // A const field without a default has no zero-argument constructor.
   CHECK(Lowered("class C { const int x; }\nint f() { C c = new C(); return 0; }\n")
-            .reports(muc::DiagId::SemaMissingInitializer));
+            .reports(muc::DiagId::SynthConstField));
 }
 
 MU_TEST(hir, lowers_variant_match_with_bindings) {
@@ -3521,7 +3521,7 @@ MU_TEST(hir, saturates_the_enum_counter_at_int64_max) {
   // The enumerator is out of the language's int range, but the implicit next-value
   // counter must not overflow while the diagnostic is produced.
   CHECK(Lowered("enum E { A = 9223372036854775807L, B }\nint main() { return 0; }\n")
-            .reports(muc::DiagId::SemaLiteralRange));
+            .reports(muc::DiagId::EnumValue));
 }
 
 MU_TEST(hir, rejects_an_inclusive_range_fill_past_the_array_capacity) {

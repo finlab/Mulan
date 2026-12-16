@@ -176,7 +176,7 @@ MU_TEST(directives, warning_and_hint_use_their_severities) {
   CHECK(!spliced.diag.has_errors());
   CHECK_EQ(spliced.diag.warning_count(), 1u);
   CHECK_EQ(spliced.diag.diagnostics().size(), 2u);
-  CHECK(spliced.diag.diagnostics()[1].severity == muc::Severity::Hint);
+  CHECK(spliced.diag.diagnostics()[1].severity == muc::Severity::Note);
 }
 
 MU_TEST(directives, assert_checks_the_condition) {
@@ -394,9 +394,11 @@ MU_TEST(directives, loads_selected_imports_before_evaluating_the_next_condition)
   const auto tokens = muc::Lexer(sources, file, diag).tokenize();
   muc::UnitConstMap constants;
   std::vector<std::string> visited;
-  const auto load = [&](std::string_view name) {
+  const auto load = [&](std::string_view raw_name) {
+    std::string name(raw_name);
+    while (!name.empty() && name.front() == '.') name.erase(name.begin());
     visited.emplace_back(name);
-    constants[std::string(name)]["N"].integer = static_cast<std::int64_t>(visited.size());
+    constants[name]["N"].integer = static_cast<std::int64_t>(visited.size());
   };
   (void)muc::splice_directives(tokens, sources, muc::host_target(), muc::BuildConfig{},
                                {}, constants, diag, load);

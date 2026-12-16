@@ -65,7 +65,7 @@ HirExprId HirBuilder::build_identifier_expression(const ast::Expr& expr, TypeId 
             if (const auto external = find_extern_var(identifier.name, expr.span);
                 external.has_value()) {
               if (unsafe_depth_ == 0) {
-                error(expr.span, DiagId::SemaUnsafeRequired,
+                error(expr.span, DiagId::UnsafeUnitVarAccess,
                       "reading a global variable requires an 'unsafe' block");
               }
               return finish(add(external->type, hir::HirExternRead{external->symbol}));
@@ -304,7 +304,7 @@ HirExprId HirBuilder::build_index_expression(const ast::Expr& expr, TypeId expec
                                                    std::move(index_values)});
           if (signature->returns_ref) {
             if (unsafe_depth_ == 0) {
-              error(expr.span, DiagId::SemaUnsafeRequired,
+              error(expr.span, DiagId::DynamicRefSafe,
                     "dynamic ref-returning subscript requires an 'unsafe' block");
             }
             call = read_ref_result(call, expr.span);

@@ -238,7 +238,7 @@ HirExprId HirBuilder::build_binary_expression(const ast::BinaryExpr& binary, Typ
       types_.is_pointer(raw_rhs)) {
     if (rejects_void_pointer_arithmetic(raw_lhs)) return make_error(binary.span);
     if (unsafe_depth_ == 0) {
-      error(binary.span, DiagId::SemaUnsafeRequired,
+      error(binary.span, DiagId::PointerExplosionUnsafe,
             "pointer arithmetic requires an 'unsafe' block");
     }
     if (raw_lhs != raw_rhs) {
@@ -257,7 +257,7 @@ HirExprId HirBuilder::build_binary_expression(const ast::BinaryExpr& binary, Typ
       types_.is_pointer(raw_lhs) && types_.is_integer(raw_rhs)) {
     if (rejects_void_pointer_arithmetic(raw_lhs)) return make_error(binary.span);
     if (unsafe_depth_ == 0) {
-      error(binary.span, DiagId::SemaUnsafeRequired,
+      error(binary.span, DiagId::PointerExplosionUnsafe,
             "pointer arithmetic requires an 'unsafe' block");
     }
     return finish(add(raw_lhs, hir::HirBinary{binary.op, lhs, rhs}));
@@ -266,7 +266,7 @@ HirExprId HirBuilder::build_binary_expression(const ast::BinaryExpr& binary, Typ
       types_.is_pointer(raw_rhs)) {
     if (rejects_void_pointer_arithmetic(raw_rhs)) return make_error(binary.span);
     if (unsafe_depth_ == 0) {
-      error(binary.span, DiagId::SemaUnsafeRequired,
+      error(binary.span, DiagId::PointerExplosionUnsafe,
             "pointer arithmetic requires an 'unsafe' block");
     }
     return finish(add(raw_rhs, hir::HirBinary{binary.op, lhs, rhs}));

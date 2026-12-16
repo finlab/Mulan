@@ -448,7 +448,7 @@ void HirBuilder::check_local_borrow_access(const hir::HirPlace& place, Span span
         interner_.view(current_->locals[root.value()].name));
     const std::string ref_name(
         interner_.view(current_->locals[borrow.ref_local.value()].name));
-    error(span, DiagId::SemaUnsupported,
+    error(span, DiagId::BorrowRootMoved,
           write ? "cannot modify '" + root_name + "' while it is borrowed by '" + ref_name + "'"
                 : "cannot use '" + root_name + "' while it is mutably borrowed by '" +
                       ref_name + "'");
@@ -468,7 +468,7 @@ void HirBuilder::check_local_borrow_move(const hir::HirPlace& place, Span span) 
         interner_.view(current_->locals[root.value()].name));
     const std::string ref_name(
         interner_.view(current_->locals[borrow.ref_local.value()].name));
-    error(span, DiagId::SemaUnsupported,
+    error(span, DiagId::BorrowRootMoved,
           "cannot move '" + root_name + "' while it is borrowed by '" + ref_name + "'");
     return;
   }
@@ -485,8 +485,15 @@ void HirBuilder::check_local_borrow_borrow(LocalId root, bool is_const, Span spa
         interner_.view(current_->locals[root.value()].name));
     const std::string ref_name(
         interner_.view(current_->locals[borrow.ref_local.value()].name));
-    error(span, DiagId::SemaUnsupported,
-          "cannot borrow '" + root_name + "' while it is borrowed by '" + ref_name + "'");
+    const TypeId root_type = types_.unqualified(current_->locals[root.value()].type);
+    if (types_.is_class(root_type)) {
+      error(span, DiagId::BorrowHandleMember,
+            "cannot borrow class handle '" + root_name +
+                "' and its member while borrowed by '" + ref_name + "'");
+    } else {
+      error(span, DiagId::BorrowRootMoved,
+            "cannot borrow '" + root_name + "' while it is borrowed by '" + ref_name + "'");
+    }
     return;
   }
 }
@@ -498,7 +505,7 @@ void HirBuilder::check_ref_params_reinitialized(Span span) {
     if (!local.is_ref || local.mode != hir::ParamMode::Ref) continue;
     const std::string key = std::to_string(param.value());
     if (!place_is_moved(key)) continue;
-    error(span, DiagId::SemaUnsupported,
+    error(span, DiagId::RefLeftMoved,
           "'ref' parameter '" + std::string(interner_.view(local.name)) +
               "' must be reinitialized before returning");
   }
@@ -522,7 +529,7 @@ void HirBuilder::check_ref_params_before_throw(Span span, bool may_throw) {
     if (!local.is_ref || local.mode != hir::ParamMode::Ref) continue;
     const std::string key = std::to_string(param.value());
     if (!place_is_moved(key)) continue;
-    error(span, DiagId::SemaUnsupported,
+    error(span, DiagId::RefLeftMoved,
           "potentially throwing operation while 'ref' parameter '" +
               std::string(interner_.view(local.name)) +
               "' is moved; reinitialize it first or use 'unsafe'");
