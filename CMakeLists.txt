@@ -611,6 +611,15 @@ if(MUC_BUILD_TESTS)
             "-DCC=${CMAKE_C_COMPILER}"
             "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/cli_test_runner"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/run_cli_test_runner.cmake")
+  add_test(NAME cli_compiler_boundaries
+    COMMAND "${CMAKE_COMMAND}" "-DMUC=$<TARGET_FILE:muc>"
+            "-DCC=${CMAKE_C_COMPILER}"
+            "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/cli_boundaries"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/run_cli_boundaries.cmake")
+  add_test(NAME cli_visibility_boundaries
+    COMMAND "${CMAKE_COMMAND}" "-DMUC=$<TARGET_FILE:muc>"
+            "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/cli_visibility"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/run_cli_visibility.cmake")
 
   add_test(NAME cli_muc_test
     COMMAND muc test "${CMAKE_CURRENT_SOURCE_DIR}/tests/muc_test" -j 2
