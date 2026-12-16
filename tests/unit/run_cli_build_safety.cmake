@@ -55,4 +55,22 @@ endif()
 if("${output}${errors}" MATCHES "internal error")
   message(FATAL_ERROR "missing-directory error was reported as an internal error:\n${output}\n${errors}")
 endif()
+
+file(WRITE "${WORK}/src/no_main.mu" "unit no_main;\npublic int f() { return 1; }\n")
+file(WRITE "${WORK}/src/empty.mu" "")
+foreach(source no_main.mu empty.mu)
+  execute_process(
+    COMMAND "${MUC}" build "${source}" -o no_main_out.exe --cc "${CC}"
+    WORKING_DIRECTORY "${WORK}/src"
+    RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+  if(status EQUAL 0)
+    message(FATAL_ERROR "build of '${source}' without main succeeded")
+  endif()
+  if(NOT "${output}${errors}" MATCHES "no entry point 'main' found")
+    message(FATAL_ERROR "missing entry point was not diagnosed for '${source}':\n${output}\n${errors}")
+  endif()
+  if("${output}${errors}" MATCHES "WinMain|[Ww]inmain")
+    message(FATAL_ERROR "missing entry point leaked a platform linker error:\n${output}\n${errors}")
+  endif()
+endforeach()
 file(REMOVE_RECURSE "${WORK}")

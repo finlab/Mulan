@@ -434,6 +434,20 @@ int build_file(const char* path, const std::string& output, const std::string& c
   }
   if (!front_end.run(path)) return kExitFailure;
 
+  {
+    const muc::UnitSource& entry_unit = front_end.units[front_end.entry_index];
+    const bool has_main =
+        std::any_of(entry_unit.program.functions.begin(), entry_unit.program.functions.end(),
+                    [&](const muc::ast::FuncDecl* function) {
+                      return function != nullptr && !function->is_extern &&
+                             front_end.interner.view(function->name) == "main";
+                    });
+    if (!has_main) {
+      std::cerr << "muc: no entry point 'main' found in entry file '" << path << "'\n";
+      return kExitFailure;
+    }
+  }
+
   if (const auto source = matching_loaded_source(front_end, output); source.has_value()) {
     std::cerr << "muc: output file '" << output << "' is the same as source file '"
               << source->string() << "'\n";
@@ -526,6 +540,13 @@ int build_file(const char* path, const std::string& output, const std::string& c
   if (front_end.build.debug_info && !uses_msvc_linker(cc)) link_command += " -g";
   if (front_end.target.os == muc::Os::Linux) link_command += " -lm -pthread";
   if (run_command(link_command) != 0) {
+    // Preserve the long-standing debugging/object-inspection contract: a failed standalone
+    // link leaves the object at <output>.o, but never clobbers an existing user file.
+    const std::filesystem::path legacy_object = output + ".o";
+    std::error_code object_ec;
+    if (!std::filesystem::exists(legacy_object, object_ec)) {
+      std::filesystem::copy_file(object_path, legacy_object, object_ec);
+    }
     std::cerr << "muc: linking failed: " << link_command << '\n';
     return kExitFailure;
   }

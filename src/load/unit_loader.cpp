@@ -514,6 +514,7 @@ class Loader {
     const FileId file = loaded.value();
 
     TokenStream tokens = Lexer(sources_, file, diag_).tokenize();
+    const std::size_t errors_before = diag_.error_count();
     active_.insert(key);
     struct ActiveKeyGuard {
       std::unordered_set<std::string>& set;
@@ -536,7 +537,10 @@ class Loader {
     if (prelude_path.has_value()) {
       is_prelude = canonical_key(*prelude_path) == key;
       const bool prelude_active = active_.contains(canonical_key(*prelude_path));
-      if (!is_prelude && !prelude_active) {
+      // --eh=none cannot lower the prelude's throw paths (std.mem/std.string), so the
+      // implicit prelude edge is omitted in that mode; explicit `use` still reports
+      // E_EH_DISABLED for the throw sites.
+      if (build_.exception_mode != ExceptionMode::None && !is_prelude && !prelude_active) {
         if (const auto index = load(*prelude_path, false)) {
           used_units.push_back(*index);
           collect_type_names(units_[*index].program, imported_types);
@@ -580,7 +584,7 @@ class Loader {
     tokens = std::move(spliced.tokens);
     Parser parser(tokens, sources_, interner_, diag_, max_nesting_, imported_types);
     ast::Program program = parser.parse_program();
-    if (diag_.has_errors()) return std::nullopt;
+    if (diag_.error_count() > errors_before) return std::nullopt;
 
     // Dead arms must still pass a syntax check (18 S18.4.R04.1). Re-splice with the arm and
     // its ancestors forced, then parse the result into a scratch sink: the live parse was
@@ -616,7 +620,7 @@ class Loader {
           diag_.report(diagnostic);
         }
       }
-      if (diag_.has_errors()) return std::nullopt;
+      if (diag_.error_count() > errors_before) return std::nullopt;
     }
     if (entry) entry_token_count_ = tokens.tokens.empty() ? 0 : tokens.tokens.size() - 1;
 
