@@ -276,7 +276,9 @@ HirExprId HirBuilder::build_index(const ast::Expr& index, Span span) {
 
 std::optional<hir::HirPlace> HirBuilder::materialize_place(const ast::Expr& target) {
   if (place_capable_expr(target)) {
+    const std::size_t errors_before = diag_.error_count();
     if (auto place = resolve_place(target); place.has_value()) return place;
+    if (diag_.error_count() > errors_before) return std::nullopt;
   }
   HirExprId value = build_expr(target, TypeId{});
   const TypeId type = unit_.expr(value).type;

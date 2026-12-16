@@ -528,7 +528,49 @@ std::optional<hir::HirPlace> HirBuilder::resolve_ref_assignment_place(
     return std::nullopt;
   }
   if (target.kind == ast::NodeKind::Call) {
-    const auto callee = direct_callee(static_cast<const ast::CallExpr&>(target));
+    const auto& call = static_cast<const ast::CallExpr&>(target);
+    if (call.callee->kind == ast::NodeKind::Field) {
+      const auto& member = static_cast<const ast::FieldExpr&>(*call.callee);
+      const auto base_guess = guess_expr_type(*member.base);
+      if (base_guess.has_value() && types_.is_interface_value(*base_guess)) {
+        const TypeId base = types_.unqualified(*base_guess);
+        const TypeId interface_type =
+            types_.is_dynamic_interface(base) ? types_.info(base).element : base;
+        const std::vector<InterfaceSig>* signatures =
+            dispatchable_signatures(interface_type);
+        const InterfaceSig* matched = nullptr;
+        if (signatures != nullptr) {
+          for (const InterfaceSig& candidate : *signatures) {
+            if (candidate.name != member.field) continue;
+            if (candidate.params.size() != call.args.size()) continue;
+            matched = &candidate;
+            break;
+          }
+        }
+        if (matched == nullptr || !matched->returns_ref) return std::nullopt;
+        *handled = true;
+        if (for_write &&
+            (matched->returns_const_ref || current_method_is_const_)) {
+          error(span, DiagId::SemaConstAssignment,
+                "cannot assign through a const ref return");
+          return std::nullopt;
+        }
+        const HirExprId pointer = build_expr(target, TypeId{}, true);
+        const TypeId pointer_type = unit_.expr(pointer).type;
+        if (!types_.is_pointer(pointer_type)) {
+          error(span, DiagId::SemaTypeMismatch,
+                "a ref-returning call did not produce a reference");
+          return std::nullopt;
+        }
+        const LocalId temp = add_local(interner_.intern("$ref"), pointer_type, false,
+                                       false, span, false);
+        pending_stmts_.push_back(
+            unit_.add_stmt(span, hir::HirLocalDecl{temp, pointer}));
+        return hir::HirPlace{temp, {hir::HirProjection{
+                                       hir::HirProjection::Kind::Deref, HirExprId{}, 0}}};
+      }
+    }
+    const auto callee = direct_callee(call);
     if (!callee.has_value() || !unit_.function(*callee).returns_ref) return std::nullopt;
     *handled = true;
     if (for_write &&

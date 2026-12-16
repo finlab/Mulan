@@ -59,6 +59,10 @@ HirExprId HirBuilder::build_default_member_initializer(
   const TypeId saved_owner = current_method_owner_;
   const auto saved_type_bindings = type_bindings_;
   const auto saved_value_bindings = value_bindings_;
+  const LocalId saved_this = current_this_;
+  const FuncId saved_function = current_func_id_;
+  const bool saved_method_const = current_method_is_const_;
+  const bool saved_method_static = current_method_is_static_;
   if (declaration != nullptr) {
     for (std::size_t u = 0; u < programs_.size(); ++u) {
       for (const ast::StructDecl* candidate : programs_[u]->structs) {
@@ -83,11 +87,35 @@ HirExprId HirBuilder::build_default_member_initializer(
     }
   }
   current_method_owner_ = owner_base;
+  if (current_ != nullptr && types_.is_struct(owner_base) &&
+      !types_.is_const(owner_base)) {
+    const std::string suffix = std::to_string(match_counter_++);
+    const LocalId self = add_local(interner_.intern("$dmi_self" + suffix), owner_base,
+                                   false, false, field.span);
+    pending_stmts_.push_back(unit_.add_stmt(
+        field.span, hir::HirLocalDecl{self, zero_expr(owner_base, field.span)}));
+    const TypeId this_type = types_.pointer_to(owner_base);
+    const LocalId this_local = add_local(interner_.intern("$dmi_this" + suffix), this_type,
+                                         false, false, field.span);
+    const HirExprId address = unit_.add_expr(
+        this_type, field.span, hir::HirAddressOf{hir::HirPlace{self, {}}});
+    pending_stmts_.push_back(
+        unit_.add_stmt(field.span, hir::HirLocalDecl{this_local, address}));
+    current_this_ = this_local;
+  } else {
+    current_this_ = LocalId{};
+  }
+  current_method_is_const_ = false;
+  current_method_is_static_ = false;
   const HirExprId value = build_expr(*field.default_init, field_type);
   current_unit_ = saved_unit;
   current_method_owner_ = saved_owner;
   type_bindings_ = saved_type_bindings;
   value_bindings_ = saved_value_bindings;
+  current_this_ = saved_this;
+  current_func_id_ = saved_function;
+  current_method_is_const_ = saved_method_const;
+  current_method_is_static_ = saved_method_static;
   return value;
 }
 
@@ -360,13 +388,14 @@ bool HirBuilder::try_implicit_conversion(HirExprId& value, TypeId expected, Span
       rank = 0;
     } else if (!by_ref && types_.implicitly_convertible(source, param_type)) {
       rank = 1;
-    } else if (!by_ref && can_convert_to_elements(source, param_type)) {
+    } else if (can_convert_to_elements(source, param_type)) {
       rank = 1;
     }
     if (rank < 0) continue;
-    if (by_ref) {
-      if (rank != 0) continue;
-      if (!std::holds_alternative<hir::HirPlaceRead>(unit_.expr(value).data)) continue;
+    if (by_ref && rank == 0 &&
+        !std::holds_alternative<hir::HirPlaceRead>(unit_.expr(value).data) &&
+        !can_convert_to_elements(source, param_type)) {
+      continue;
     }
     viable.push_back({id, rank});
   }
@@ -392,11 +421,27 @@ bool HirBuilder::try_implicit_conversion(HirExprId& value, TypeId expected, Span
                                               : param.type;
   HirExprId argument = value;
   if (by_ref) {
-    const auto* read = std::get_if<hir::HirPlaceRead>(&unit_.expr(argument).data);
-    if (read == nullptr) return false;
     const TypeId pointer_type = types_.pointer_to(param_type);
-    argument = unit_.add_expr(pointer_type, span,
-                              hir::HirAddressOfRead{argument, read->place});
+    const auto* read = std::get_if<hir::HirPlaceRead>(&unit_.expr(argument).data);
+    if (read != nullptr &&
+        (unit_.expr(argument).type == param_type ||
+         !can_convert_to_elements(unit_.expr(argument).type, param_type))) {
+      argument = unit_.add_expr(pointer_type, span,
+                                hir::HirAddressOfRead{argument, read->place});
+    } else if (can_convert_to_elements(unit_.expr(argument).type, param_type)) {
+      if (unit_.expr(argument).type != param_type) {
+        argument = build_elements_view_conversion(argument, param_type, span);
+      }
+      const LocalId temp = add_local(
+          interner_.intern("$implicit_elements" + std::to_string(match_counter_++)),
+          param_type, false, false, span, false);
+      pending_stmts_.push_back(
+          unit_.add_stmt(span, hir::HirLocalDecl{temp, argument}));
+      argument = unit_.add_expr(pointer_type, span,
+                                hir::HirAddressOf{hir::HirPlace{temp, {}}});
+    } else {
+      return false;
+    }
   } else {
     if (unit_.expr(argument).type != param_type) {
       if (can_convert_to_elements(unit_.expr(argument).type, param_type)) {
