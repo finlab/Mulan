@@ -52,9 +52,116 @@ HirExprId HirBuilder::default_field_value(TypeId type, Span span) {
   return default_value(type, span);
 }
 
+void HirBuilder::check_default_member_initializer_order(
+    const ast::StructDecl* declaration, std::size_t field_index,
+    const ast::Expr& value_expr) {
+  if (declaration == nullptr) return;
+  const auto is_later_field = [&](InternedString name) -> bool {
+    if (!name.valid()) return false;
+    const std::string_view view = interner_.view(name);
+    for (std::size_t i = 0; i < declaration->fields.size(); ++i) {
+      const ast::FieldDecl& candidate = declaration->fields[i];
+      if (!candidate.name.valid()) continue;
+      if (interner_.view(candidate.name) == view) return i >= field_index;
+    }
+    return false;
+  };
+  const auto unwrap_this = [](const ast::Expr* expr) {
+    while (expr != nullptr && expr->kind == ast::NodeKind::Paren) {
+      expr = static_cast<const ast::ParenExpr*>(expr)->inner;
+    }
+    return expr;
+  };
+  std::function<void(const ast::Expr*)> walk = [&](const ast::Expr* expr) {
+    if (expr == nullptr) return;
+    switch (expr->kind) {
+      case ast::NodeKind::Identifier: {
+        const auto& id = static_cast<const ast::IdentifierExpr&>(*expr);
+        if (is_later_field(id.name)) {
+          error(expr->span, DiagId::SemaUnknownName,
+                "field '" + std::string(interner_.view(id.name)) +
+                    "' cannot be used before it is initialized in a default member "
+                    "initializer");
+        }
+        return;
+      }
+      case ast::NodeKind::Paren:
+        walk(static_cast<const ast::ParenExpr&>(*expr).inner);
+        return;
+      case ast::NodeKind::Unary:
+        walk(static_cast<const ast::UnaryExpr&>(*expr).operand);
+        return;
+      case ast::NodeKind::Binary: {
+        const auto& binary = static_cast<const ast::BinaryExpr&>(*expr);
+        walk(binary.lhs);
+        walk(binary.rhs);
+        return;
+      }
+      case ast::NodeKind::Conditional: {
+        const auto& cond = static_cast<const ast::ConditionalExpr&>(*expr);
+        walk(cond.condition);
+        walk(cond.then_expr);
+        walk(cond.else_expr);
+        return;
+      }
+      case ast::NodeKind::Call: {
+        const auto& call = static_cast<const ast::CallExpr&>(*expr);
+        walk(call.callee);
+        for (const ast::Expr* arg : call.args) walk(arg);
+        for (const ast::Expr* arg : call.value_args) walk(arg);
+        return;
+      }
+      case ast::NodeKind::Field: {
+        const auto& field = static_cast<const ast::FieldExpr&>(*expr);
+        const ast::Expr* base = unwrap_this(field.base);
+        if (base != nullptr && base->kind == ast::NodeKind::This) {
+          if (is_later_field(field.field)) {
+            error(expr->span, DiagId::SemaUnknownName,
+                  "field '" + std::string(interner_.view(field.field)) +
+                      "' cannot be used before it is initialized in a default member "
+                      "initializer");
+          }
+          return;
+        }
+        walk(field.base);
+        return;
+      }
+      case ast::NodeKind::Index: {
+        const auto& index = static_cast<const ast::IndexExpr&>(*expr);
+        walk(index.base);
+        walk(index.index);
+        for (const ast::Expr* extra : index.extra_indices) walk(extra);
+        return;
+      }
+      case ast::NodeKind::Cast:
+        walk(static_cast<const ast::CastExpr&>(*expr).value);
+        return;
+      case ast::NodeKind::Is:
+        walk(static_cast<const ast::IsExpr&>(*expr).value);
+        return;
+      case ast::NodeKind::Question:
+        walk(static_cast<const ast::QuestionExpr&>(*expr).value);
+        return;
+      case ast::NodeKind::ArrayLiteral: {
+        const auto& array = static_cast<const ast::ArrayLiteralExpr&>(*expr);
+        for (const ast::Expr* element : array.elements) walk(element);
+        return;
+      }
+      case ast::NodeKind::NamedInit:
+        walk(static_cast<const ast::NamedInitExpr&>(*expr).value);
+        return;
+      case ast::NodeKind::SizeofExpr:
+        return;
+      default:
+        return;
+    }
+  };
+  walk(&value_expr);
+}
+
 HirExprId HirBuilder::build_default_member_initializer(
     const ast::StructDecl* declaration, TypeId owner, const ast::FieldDecl& field,
-    TypeId field_type) {
+    TypeId field_type, LocalId literal_this) {
   const std::uint32_t saved_unit = current_unit_;
   const TypeId saved_owner = current_method_owner_;
   const auto saved_type_bindings = type_bindings_;
@@ -89,19 +196,24 @@ HirExprId HirBuilder::build_default_member_initializer(
   current_method_owner_ = owner_base;
   if (current_ != nullptr && types_.is_struct(owner_base) &&
       !types_.is_const(owner_base)) {
-    const std::string suffix = std::to_string(match_counter_++);
-    const LocalId self = add_local(interner_.intern("$dmi_self" + suffix), owner_base,
-                                   false, false, field.span);
-    pending_stmts_.push_back(unit_.add_stmt(
-        field.span, hir::HirLocalDecl{self, zero_expr(owner_base, field.span)}));
-    const TypeId this_type = types_.pointer_to(owner_base);
-    const LocalId this_local = add_local(interner_.intern("$dmi_this" + suffix), this_type,
-                                         false, false, field.span);
-    const HirExprId address = unit_.add_expr(
-        this_type, field.span, hir::HirAddressOf{hir::HirPlace{self, {}}});
-    pending_stmts_.push_back(
-        unit_.add_stmt(field.span, hir::HirLocalDecl{this_local, address}));
-    current_this_ = this_local;
+    if (literal_this.valid()) {
+      // The aggregate literal binds this local to the real destination before fields.
+      current_this_ = literal_this;
+    } else {
+      const std::string suffix = std::to_string(match_counter_++);
+      const LocalId self = add_local(interner_.intern("$dmi_self" + suffix), owner_base,
+                                     false, false, field.span);
+      pending_stmts_.push_back(unit_.add_stmt(
+          field.span, hir::HirLocalDecl{self, zero_expr(owner_base, field.span)}));
+      const TypeId this_type = types_.pointer_to(owner_base);
+      const LocalId this_local = add_local(interner_.intern("$dmi_this" + suffix), this_type,
+                                           false, false, field.span);
+      const HirExprId address = unit_.add_expr(
+          this_type, field.span, hir::HirAddressOf{hir::HirPlace{self, {}}});
+      pending_stmts_.push_back(
+          unit_.add_stmt(field.span, hir::HirLocalDecl{this_local, address}));
+      current_this_ = this_local;
+    }
   } else {
     current_this_ = LocalId{};
   }
@@ -194,6 +306,15 @@ HirExprId HirBuilder::default_value(TypeId type, Span span) {
       if (dtor_ids_.contains(base.value())) return zero_expr(base, span);
       const TypeInfo& info = types_.info(base);
       const ast::StructDecl* declaration = find_struct_declaration(base);
+      LocalId literal_self{};
+      const auto ensure_literal_self = [&]() {
+        if (!literal_self.valid()) {
+          literal_self = add_local(
+              interner_.intern("$dmi_self" + std::to_string(match_counter_++)),
+              types_.pointer_to(base), false, false, span);
+        }
+        return literal_self;
+      };
       std::vector<HirExprId> fields;
       fields.reserve(info.fields.size());
       for (std::size_t i = 0; i < info.fields.size(); ++i) {
@@ -203,8 +324,8 @@ HirExprId HirBuilder::default_value(TypeId type, Span span) {
           field_decl = &declaration->fields[i];
         }
         if (field_decl != nullptr && field_decl->default_init != nullptr) {
-          fields.push_back(
-              build_default_member_initializer(declaration, base, *field_decl, field.type));
+          fields.push_back(build_default_member_initializer(
+              declaration, base, *field_decl, field.type, ensure_literal_self()));
         } else {
           if (field.is_const) {
             error(span, DiagId::SemaMissingInitializer,
@@ -213,7 +334,9 @@ HirExprId HirBuilder::default_value(TypeId type, Span span) {
           fields.push_back(default_value(field.type, span));
         }
       }
-      return unit_.add_expr(base, span, hir::HirStructLiteral{std::move(fields)});
+      hir::HirStructLiteral literal{std::move(fields)};
+      literal.self = literal_self;
+      return unit_.add_expr(base, span, std::move(literal));
     }
     default: return zero_expr(base, span);
   }

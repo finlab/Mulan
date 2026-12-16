@@ -401,7 +401,11 @@ class HirBuilder {
   // Evaluates a const field's default member initializer in the declaring unit/owner context.
   [[nodiscard]] HirExprId build_default_member_initializer(
       const ast::StructDecl* declaration, TypeId owner, const ast::FieldDecl& field,
-      TypeId field_type);
+      TypeId field_type, LocalId literal_this = LocalId{});
+  // S11.2.R01.7: a default member initializer may reference only fields declared earlier.
+  void check_default_member_initializer_order(const ast::StructDecl* declaration,
+                                              std::size_t field_index,
+                                              const ast::Expr& value_expr);
   [[nodiscard]] const ast::StructDecl* find_struct_declaration(TypeId type) const;
   // Built-in identifiers (S01.3.R02) cannot be declared as user symbols. Emits a diagnostic
   // and returns false when `name` shadows one.

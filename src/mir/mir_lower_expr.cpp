@@ -47,6 +47,12 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
           return mir::Operand{expr.type, std::move(place)};
         } else if constexpr (std::is_same_v<T, hir::HirStructLiteral>) {
           const MirLocalId destination = new_temp(expr.type);
+          if (data.self.valid()) {
+            mir::AssignStmt bind_self;
+            bind_self.place = mir::Place{MirLocalId{data.self.value()}, {}};
+            bind_self.rvalue = mir::AddressRvalue{mir::Place{destination, {}}};
+            emit(mir::Stmt{expr.span, std::move(bind_self)});
+          }
           // An empty literal (all fields are ZST) has no field writes; zero it so the
           // temporary is initialized and the verifier accepts the read.
           if (types_.info(expr.type).bits == 0) {

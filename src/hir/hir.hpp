@@ -115,6 +115,9 @@ struct HirArrayLiteral {
 
 struct HirStructLiteral {
   std::vector<HirExprId> fields;  // one per declared field; missing fields are zero
+  // Optional pointer-to-struct local bound to the destination while fields are built.
+  // Default-member initializers read earlier fields through it.
+  LocalId self{};
 };
 
 // Class value converted to `dynamic I`: data handle plus the interface table.

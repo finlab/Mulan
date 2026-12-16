@@ -145,11 +145,13 @@ std::vector<HirStmtId> HirBuilder::build_member_initializers(const ast::FuncDecl
     const std::string_view name = field.name;
     const ast::Expr* value_expr = nullptr;
     bool explicit_empty = false;
+    bool from_default_init = false;
     if (const auto it = explicit_inits.find(name); it != explicit_inits.end()) {
       value_expr = it->second;
       explicit_empty = value_expr == nullptr;
     } else if (const auto it = field_decls.find(name); it != field_decls.end()) {
       value_expr = it->second->default_init;
+      from_default_init = value_expr != nullptr;
     }
     HirExprId value;
     Span value_span = function != nullptr
@@ -183,6 +185,9 @@ std::vector<HirStmtId> HirBuilder::build_member_initializers(const ast::FuncDecl
     }
     if (value_expr != nullptr) {
       value_span = value_expr->span;
+      if (from_default_init) {
+        check_default_member_initializer_order(declaration, i, *value_expr);
+      }
       // S07.2.R04: an initializer-list entry directly initializes the field; for a struct
       // field with a constructor this is an in-place constructor call, not an assignment.
       if (types_.is_struct(field.type)) {

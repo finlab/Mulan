@@ -452,6 +452,13 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
             zero.place = mir::Place{MirLocalId{data.local.value()}, {}};
             zero.rvalue = mir::ZeroRvalue{init_expr.type};
             emit(mir::Stmt{statement.span, std::move(zero)});
+            if (literal->self.valid()) {
+              mir::AssignStmt bind_self;
+              bind_self.place = mir::Place{MirLocalId{literal->self.value()}, {}};
+              bind_self.rvalue = mir::AddressRvalue{
+                  mir::Place{MirLocalId{data.local.value()}, {}}};
+              emit(mir::Stmt{statement.span, std::move(bind_self)});
+            }
             for (std::size_t i = 0; i < literal->fields.size(); ++i) {
               mir::Place place{
                   MirLocalId{data.local.value()},
