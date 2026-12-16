@@ -122,6 +122,9 @@ TypeId HirBuilder::instantiate_generic_class(
   // dynamic array element can refer to the instance being defined.
   const TypeId instance =
       types_.declare_aggregate_type(instance_key, display, declaration->is_class);
+  if (declaration->is_class && declaration->is_shared) {
+    shared_classes_[instance.value()] = SharedClassState{};
+  }
   generic_instances_[instance_key] = instance;
   generic_instance_args_[instance.value()] = {
       std::string(interner_.view(declaration->name)), arguments};
@@ -179,6 +182,21 @@ TypeId HirBuilder::instantiate_generic_class(
                 std::string(types_.name(types_.unqualified(field_type))) + "'");
       field_type = types_.error_type();
     }
+    if (declaration->is_class && declaration->is_shared) {
+      if (!field.is_private && !field.is_const) {
+        error(field.span, DiagId::SemaUnsupported,
+              "mutable fields of a shared class must be private");
+      }
+      if (types_.is_weak(field_type) &&
+          types_.is_shared_class(types_.info(field_type).element)) {
+        error(field.span, DiagId::SemaUnsupported,
+              "shared class weak references are not supported in 0.1");
+      }
+      if (!field.is_private) {
+        shared_classes_[instance.value()].public_fields.push_back(
+            SharedClassState::PublicFieldCheck{field_type, field.span, field.is_const});
+      }
+    }
     fields.push_back({std::string(interner_.view(field.name)), field_type,
                       field.is_private, false, field.is_const});
   }
@@ -189,7 +207,7 @@ TypeId HirBuilder::instantiate_generic_class(
     layout = *resolved;
   }
   if (declaration->is_class) {
-    types_.complete_class(instance, fields);
+    types_.complete_class(instance, fields, declaration->is_shared);
   } else {
     validate_layout(fields, layout, declaration->span);
     register_promoted_fields(instance, fields, std::move(promoted), types_.name(instance),
@@ -295,6 +313,17 @@ TypeId HirBuilder::instantiate_generic_class(
     lowered.is_const_method = method->is_const_method;
     lowered.is_move_method = method->is_move_method;
     lowered.is_static_method = is_static;
+    lowered.is_noexcept = method->is_noexcept || method->is_destructor;
+    lowered.is_class_method = !is_static && types_.is_class(instance);
+    lowered.is_destructor = method->is_destructor;
+    lowered.method_owner = instance;
+    lowered.is_constructor = method->is_constructor;
+    lowered.is_implicit = method->is_implicit;
+    if (method->is_constructor) lowered.constructor_owner = instance;
+    if (method->is_operator) {
+      lowered.is_operator = true;
+      lowered.operator_symbol = method->operator_symbol;
+    }
     if (method->is_constructor || method->is_destructor) {
       lowered.return_type = types_.void_type();
     } else {

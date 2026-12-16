@@ -31,14 +31,19 @@ bool HirBuilder::shared_class_shareable(TypeId type) const {
   const TypeId base = types_.unqualified(type);
   if (!types_.is_shared_class(base)) return false;
   const auto found = shared_classes_.find(base.value());
-  return found != shared_classes_.end() && found->second.shareable;
+  if (found == shared_classes_.end()) return false;
+  // Before finalize, constraints/overload selection may query capability while method
+  // bodies are still being lowered; accept optimistically and re-check deferred constraints
+  // after finalize_shared_classes().
+  return !shared_capabilities_final_ || found->second.shareable;
 }
 
 bool HirBuilder::shared_class_const_shareable(TypeId type) const {
   const TypeId base = types_.unqualified(type);
   if (!types_.is_shared_class(base)) return false;
   const auto found = shared_classes_.find(base.value());
-  return found != shared_classes_.end() && found->second.const_shareable;
+  if (found == shared_classes_.end()) return false;
+  return !shared_capabilities_final_ || found->second.const_shareable;
 }
 
 void HirBuilder::note_shared_field_access(TypeId owner, std::uint32_t field_index,
@@ -131,6 +136,7 @@ void HirBuilder::note_shared_this_escape(Span span) {
 }
 
 void HirBuilder::finalize_shared_classes() {
+  shared_capabilities_final_ = true;
   if (shared_classes_.empty()) return;
   // A `const T` field (T a shared class) is judged by const_shareable(T); the const qualifier
   // lives in the field flag, not necessarily in the type id.

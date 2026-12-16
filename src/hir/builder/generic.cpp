@@ -208,6 +208,7 @@ HirBuilder::ConstraintOutcome HirBuilder::evaluate_constraint(
     if (name == "nothrow_assignable") return predicate(type_nothrow_assignable(subject, seen));
     if (name == "sendable") return predicate(type_sendable(subject, seen));
     if (name == "shareable") return predicate(type_shareable(subject, seen));
+    if (name == "const_shareable") return predicate(type_shareable(subject, seen));
     if (unknown_predicate != nullptr) *unknown_predicate = constraint.predicate;
     return ConstraintOutcome::UnknownPredicate;
   }

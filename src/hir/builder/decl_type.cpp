@@ -904,12 +904,6 @@ void HirBuilder::declare_struct_names() {
                 "duplicate generic type '" + name + "'");
           continue;
         }
-        if (declaration->is_class && declaration->is_shared) {
-          // Generic instances complete without the shared flag, so accepting this would
-          // silently drop atomic RC and the gate slot.
-          error(declaration->span, DiagId::SemaUnsupported,
-                "generic shared classes are not supported in 0.1");
-        }
         generic_decls_.emplace(name, GenericDecl{declaration, current_unit_});
         continue;
       }
