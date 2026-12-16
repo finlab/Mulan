@@ -198,8 +198,10 @@ bool HirBuilder::unit_imported(std::uint32_t unit) const {
 bool HirBuilder::method_visible(std::uint64_t key) const {
   const auto found = extension_method_units_.find(key);
   if (found == extension_method_units_.end()) return true;
-  // Extension methods follow their declaring unit's gate and `use` edge.
-  return can_see(found->second, ast::Visibility::Internal);
+  const auto primary = method_ids_.find(key);
+  if (primary == method_ids_.end()) return false;
+  // Extension methods follow their declaration's effective visibility.
+  return extension_func_visible(primary->second, found->second);
 }
 
 HirBuilder::MethodResolution HirBuilder::resolve_method(TypeId owner, InternedString name) {
@@ -244,7 +246,7 @@ HirBuilder::MethodResolution HirBuilder::resolve_method(TypeId owner, InternedSt
   std::vector<FuncId> visible;
   if (primary != method_ids_.end()) {
     const std::uint32_t unit = extension_method_units_.at(key);
-    if (can_see(unit, ast::Visibility::Internal)) {
+    if (extension_func_visible(primary->second, unit)) {
       visible.push_back(primary->second);
     } else {
       resolution.has_invisible = true;
@@ -254,7 +256,7 @@ HirBuilder::MethodResolution HirBuilder::resolve_method(TypeId owner, InternedSt
   if (const auto extras = extra_extension_methods_.find(key);
       extras != extra_extension_methods_.end()) {
     for (const ExtensionMethodInstance& candidate : extras->second) {
-      if (can_see(candidate.unit, ast::Visibility::Internal)) {
+      if (extension_func_visible(candidate.id, candidate.unit)) {
         visible.push_back(candidate.id);
       } else if (!resolution.has_invisible) {
         resolution.has_invisible = true;
@@ -690,7 +692,8 @@ HirBuilder::GenericMethodResolution HirBuilder::resolve_generic_method_decl(
   }
   std::vector<const GenericMethodDecl*> visible;
   const auto consider = [&](const GenericMethodDecl& candidate) {
-    if (can_see(candidate.unit, ast::Visibility::Internal)) {
+    if (can_see(candidate.unit,
+                extension_decl_visibility_of(candidate.declaration))) {
       visible.push_back(&candidate);
     } else if (!resolution.has_invisible) {
       resolution.has_invisible = true;

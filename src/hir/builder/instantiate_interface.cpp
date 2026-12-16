@@ -422,6 +422,9 @@ void HirBuilder::synthesize_interface_defaults(
     if (const auto found = interface_instance_decls_.find(interface_type.value());
         found != interface_instance_decls_.end()) {
       interface_unit = found->second.second;
+    } else if (const auto found = interface_decls_.find(type_name(interface_type));
+               found != interface_decls_.end()) {
+      interface_unit = found->second.second;
     }
     std::vector<std::pair<InternedString, TypeId>> bindings;
     if (const auto found = interface_instance_bindings_.find(interface_type.value());

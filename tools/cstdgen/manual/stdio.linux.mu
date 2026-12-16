@@ -1,4 +1,4 @@
 // glibc exposes stdin/stdout/stderr as data symbols; bind them directly.
-    extern FILE* stdin;
-    extern FILE* stdout;
-    extern FILE* stderr;
+    public extern FILE* stdin;
+    public extern FILE* stdout;
+    public extern FILE* stderr;

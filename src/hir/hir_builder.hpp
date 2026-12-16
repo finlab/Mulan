@@ -1243,6 +1243,7 @@ class HirBuilder {
   struct ExtensionMethod {
     const ast::FuncDecl* declaration = nullptr;
     std::uint32_t unit = 0;
+    ast::Visibility visibility = ast::Visibility::None;
   };
   std::unordered_map<std::uint32_t, std::vector<ExtensionMethod>> extension_methods_;
   struct BuiltinExtension {
@@ -1253,9 +1254,20 @@ class HirBuilder {
     // Set for a unit-qualified target (`extend a.b.G<T>`): the named unit must own G.
     bool has_target_unit = false;
     std::uint32_t target_unit = 0;
+    ast::Visibility visibility = ast::Visibility::None;
   };
   std::unordered_map<std::string, std::vector<BuiltinExtension>> builtin_extensions_;
   std::unordered_set<std::uint32_t> builtin_extensions_ready_;
+  // Effective visibility of extension declarations: keyed by the AST method declaration
+  // and by the lowered function id for the dispatch-time visibility check.
+  std::unordered_map<const ast::FuncDecl*, ast::Visibility> extension_decl_visibility_;
+  std::unordered_map<std::uint32_t, ast::Visibility> extension_func_visibility_;
+  [[nodiscard]] ast::Visibility extension_decl_visibility_of(
+      const ast::FuncDecl* declaration) const;
+  [[nodiscard]] bool extension_func_visible(FuncId id, std::uint32_t unit) const;
+  void record_extension_visibility(const ast::FuncDecl* declaration,
+                                   ast::Visibility visibility);
+  void record_extension_function(FuncId id, const ast::FuncDecl* declaration);
   // Declaring unit of each extension method; extension methods are visible only when that
   // unit is directly used (S15.3.R02) and never satisfy members/conformance. A key holds one
   // primary method here; same-named extensions from other units live in the extra tables.

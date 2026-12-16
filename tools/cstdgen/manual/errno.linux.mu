@@ -1,5 +1,5 @@
 // glibc exposes errno through __errno_location(), not as a data symbol.
-    extern int* __errno_location();
+    public extern int* __errno_location();
 
     /// # Safety
     /// Returns the thread's errno slot for glibc; assignment follows C rules.

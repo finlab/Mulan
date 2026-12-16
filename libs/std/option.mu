@@ -5,7 +5,7 @@ public unit;
 
 // std.option — helpers over the builtin `Option<T>` variant.
 
-extend Option<T> {
+public extend Option<T> {
     bool is_some() const {
         match this {
             Some(_): { return true; }

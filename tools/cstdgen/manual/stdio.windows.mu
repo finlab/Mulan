@@ -1,6 +1,6 @@
 // UCRT turns stdin/stdout/stderr into accessor macros over __acrt_iob_func;
     // there is no data symbol to bind.  Keep the C spelling as a function.
-    extern FILE* __acrt_iob_func(uint index);
+    public extern FILE* __acrt_iob_func(uint index);
 
     /// # Safety
     /// Returns the process-wide C stream handle; the caller follows C stdio rules.

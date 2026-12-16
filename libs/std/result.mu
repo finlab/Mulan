@@ -5,7 +5,7 @@ public unit;
 
 // std.result — helpers over the builtin `Result<T, E>` variant.
 
-extend Result<T, E> {
+public extend Result<T, E> {
     bool is_ok() const {
         match this {
             Ok(_): { return true; }

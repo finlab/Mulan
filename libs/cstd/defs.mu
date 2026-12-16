@@ -28,12 +28,12 @@ public type signal_handler = (int) => void;
     public type clock_t = int;
     public type wctype_t = ushort;
     public type wctrans_t = ushort;
-    align(8) struct fpos_t { public byte[8] data; }
-    align(4) struct mbstate_t { public byte[8] data; }
-    align(4) struct fenv_t { public byte[8] data; }
-    align(4) struct fexcept_t { public byte[4] data; }
-    align(16) struct jmp_buf { public byte[256] data; }
-    align(4) struct tm {
+    public align(8) struct fpos_t { public byte[8] data; }
+    public align(4) struct mbstate_t { public byte[8] data; }
+    public align(4) struct fenv_t { public byte[8] data; }
+    public align(4) struct fexcept_t { public byte[4] data; }
+    public align(16) struct jmp_buf { public byte[256] data; }
+    public align(4) struct tm {
         public int tm_sec;
         public int tm_min;
         public int tm_hour;
@@ -44,7 +44,7 @@ public type signal_handler = (int) => void;
         public int tm_yday;
         public int tm_isdst;
     }
-    align(8) struct lconv {
+    public align(8) struct lconv {
         public char* decimal_point;
         public char* thousands_sep;
         public char* grouping;
@@ -75,9 +75,9 @@ public type signal_handler = (int) => void;
     public type clock_t = long;
     public type wctype_t = ulong;
     public type wctrans_t = ulong;
-    align(8) struct fpos_t { public byte[16] data; }
-    align(4) struct mbstate_t { public byte[8] data; }
-    align(8) struct tm {
+    public align(8) struct fpos_t { public byte[16] data; }
+    public align(4) struct mbstate_t { public byte[8] data; }
+    public align(8) struct tm {
         public int tm_sec;
         public int tm_min;
         public int tm_hour;
@@ -89,7 +89,7 @@ public type signal_handler = (int) => void;
         public int tm_isdst;
         private byte[20] _reserved;
     }
-    align(8) struct lconv {
+    public align(8) struct lconv {
         public char* decimal_point;
         public char* thousands_sep;
         public char* grouping;
@@ -116,15 +116,15 @@ public type signal_handler = (int) => void;
     }
     #if target_arch == TargetArch.X86_64 {
         public type wchar_t = int;
-        align(4) struct fenv_t { public byte[32] data; }
-        align(2) struct fexcept_t { public byte[2] data; }
-        align(8) struct jmp_buf { public byte[200] data; }
+        public align(4) struct fenv_t { public byte[32] data; }
+        public align(2) struct fexcept_t { public byte[2] data; }
+        public align(8) struct jmp_buf { public byte[200] data; }
     }
     #elif target_arch == TargetArch.AArch64 {
         public type wchar_t = uint;
-        align(4) struct fenv_t { public byte[8] data; }
-        align(4) struct fexcept_t { public byte[4] data; }
-        align(8) struct jmp_buf { public byte[312] data; }
+        public align(4) struct fenv_t { public byte[8] data; }
+        public align(4) struct fexcept_t { public byte[4] data; }
+        public align(8) struct jmp_buf { public byte[312] data; }
     }
     #else {
         #error "cstd.defs: no arm for this target"
@@ -136,12 +136,12 @@ public type signal_handler = (int) => void;
     public type clock_t = ulong;
     public type wctype_t = uint;
     public type wctrans_t = uint;
-    align(8) struct fpos_t { public byte[8] data; }
-    align(8) struct mbstate_t { public byte[128] data; }
-    align(8) struct fenv_t { public byte[16] data; }
-    align(2) struct fexcept_t { public byte[2] data; }
-    align(4) struct jmp_buf { public byte[192] data; }
-    align(8) struct tm {
+    public align(8) struct fpos_t { public byte[8] data; }
+    public align(8) struct mbstate_t { public byte[128] data; }
+    public align(8) struct fenv_t { public byte[16] data; }
+    public align(2) struct fexcept_t { public byte[2] data; }
+    public align(4) struct jmp_buf { public byte[192] data; }
+    public align(8) struct tm {
         public int tm_sec;
         public int tm_min;
         public int tm_hour;
@@ -153,7 +153,7 @@ public type signal_handler = (int) => void;
         public int tm_isdst;
         private byte[20] _reserved;
     }
-    align(8) struct lconv {
+    public align(8) struct lconv {
         public char* decimal_point;
         public char* thousands_sep;
         public char* grouping;
