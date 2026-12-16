@@ -5916,7 +5916,11 @@ methods.
   registered like static generic methods with outer type bindings.
 - Interface `is` binding: if-condition temporaries are released before entering branches,
   removing the 16-byte per-call leak on early `return`/`break`/`throw` from the binding scope.
-- Tests: unit 632/632, regression 1158/1158, CTest 340/340.
+- Windows SEH unwind: install an unhandled-exception filter that reports the current Mulan
+  exception when an unmatched catch resumes past the last frame, so unwind mode prints
+  `uncaught <type>[: <message>]` instead of terminating silently. Regression:
+  `uncaught_unmatched_catch` (default/pending).
+- Tests: unit 632/632, regression 1159/1159, CTest 340/340.
 
 #### build 836 — 2026-12-16
 
