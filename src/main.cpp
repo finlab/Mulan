@@ -345,9 +345,7 @@ int run_front_end(const char* path, OutputMode mode,
       const muc::UnitSource& entry = front_end.units[front_end.entry_index];
       const muc::ast::Program& program = entry.program;
       for (const muc::ast::FuncDecl* function : program.functions) {
-        if (function == nullptr || function->is_unsafe || !function->params.empty()) {
-          continue;
-        }
+        if (function == nullptr || function->is_unsafe) continue;
         const std::string_view name = front_end.interner.view(function->name);
         if (!name.starts_with("test_")) continue;
         const bool visible =
@@ -355,6 +353,10 @@ int run_front_end(const char* path, OutputMode mode,
             (function->visibility == muc::ast::Visibility::None &&
              program.unit_visibility == muc::ast::Visibility::Public);
         if (!visible) continue;
+        if (!function->params.empty()) {
+          std::cerr << "muc: test function '" << name << "' must take no parameters\n";
+          return kExitFailure;
+        }
         const char* kind = nullptr;
         if (function->return_type == nullptr) {
           kind = "void";
