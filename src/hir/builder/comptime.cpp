@@ -421,7 +421,7 @@ void HirBuilder::resolve_string_contract() {
   check(string_format_uint_, "__format_uint",
         {types_.ulong_type(), integer, boolean, isize, boolean, boolean});
   check(string_format_float_, "__format_float",
-        {types_.double_type(), character, integer, isize, boolean});
+        {types_.double_type(), character, integer, isize, boolean, boolean});
   check(string_pad_, "__pad", {string_type_, isize, character, integer});
 }
 
