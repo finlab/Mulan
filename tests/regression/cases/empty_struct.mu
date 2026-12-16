@@ -22,7 +22,7 @@ int predicate_ok<T: is_pod(T) & copyable(T) & has_default(T)>() {
     return 1;
 }
 
-void say(char* s) {
+void say(const char* s) {
     // SAFETY: test output only; s is a static cstring literal.
     unsafe { puts(s); }
 }

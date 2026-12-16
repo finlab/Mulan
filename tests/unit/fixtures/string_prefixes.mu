@@ -1,4 +1,4 @@
-extern int strlen(char* s);
+extern int strlen(const char* s);
 
 int main() {
     byte[] bytes = b"hi";

@@ -5893,6 +5893,21 @@ Reserve a per-execution-context task-local slot in the Phase 1 runtime.
   record and root context; get/set are single pointer accesses with no locking and are
   not called by existing programs. No L1 benchmark or linked-size comparison was run.
 
+#### build 834 — 2026-12-16
+
+Make `c"..."` literal expressions `const char*` (01 S01.7.R01/R06 consistency).
+
+- HIR literal typing (`expr_literal.cpp`, `expr_type.cpp`) now produces pointer-to-const-char
+  instead of `char*`; HIR/MIR verifiers require a const-char pointer, and the generated
+  `String.__from_static` call operand uses `const char*`.
+- Update regression tests that used `c"..."` as `char*` (`empty_struct*` helpers now take
+  `const char*`; `step4_fixes` pointer arithmetic keeps `const char*`); add negative case
+  `cstr_c_literal_const` for implicit `const char*` to `char*` rejection.
+- Spec sync: decision 129, 01 S01.7.R01/R06, 02 S02.3.R04.7, and 11 S11.1.R01 clarify that
+  c literals are read-only `const char*`, only add-const pointer conversion is implicit, and
+  removing const requires explicit `as` (writing read-only storage is UB).
+- Tests: unit 632/632, regression 1142/1142, CTest 340/340.
+
 #### build 833 — 2026-12-16
 
 Preserve C `const` qualifiers in generated `cstd` bindings.

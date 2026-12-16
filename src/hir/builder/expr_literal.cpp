@@ -242,7 +242,8 @@ HirExprId HirBuilder::build_string_expression(const ast::Expr& expr, TypeId expe
             error(expr.span, DiagId::SemaUnsupported, "a C string cannot contain NUL");
             return make_error(expr.span);
           }
-          const TypeId pointer = types_.pointer_to(types_.char_type());
+          const TypeId pointer =
+              types_.pointer_to(types_.const_type(types_.char_type()));
           return finish(add(pointer,
                             hir::HirCStringLiteral{interner_.intern(decoded)}));
         }

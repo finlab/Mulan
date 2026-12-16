@@ -182,8 +182,10 @@ namespace mir_verify_detail {
           } else if constexpr (std::is_same_v<T, mir::CStringConstant>) {
             if (!types_.is_pointer(operand.type) ||
                 types_.unqualified(types_.info(operand.type).element) !=
-                    types_.char_type()) {
-              return fail(std::string(where) + ": C string constant with a non-char* type");
+                    types_.char_type() ||
+                !types_.is_const(types_.info(operand.type).element)) {
+              return fail(std::string(where) +
+                          ": C string constant with a non-const-char-pointer type");
             }
             return true;
           } else if constexpr (std::is_same_v<T, mir::NullConstant>) {

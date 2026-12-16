@@ -62,7 +62,7 @@ std::optional<TypeId> HirBuilder::guess_expr_type(const ast::Expr& expr) {
     case ast::NodeKind::StringLiteral: {
       const auto& literal = static_cast<const ast::StringLiteral&>(expr);
       if (literal.prefix == StringPrefix::C) {
-        return types_.pointer_to(types_.char_type());
+        return types_.pointer_to(types_.const_type(types_.char_type()));
       }
       return string_type_;
     }

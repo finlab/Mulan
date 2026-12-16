@@ -16,7 +16,7 @@ int main() {
     // SAFETY: the literal has a terminator; indexing and pointer arithmetic stay inside.
     unsafe {
         char ch = c"AB"[0];
-        char* p = c"AB" + 1;
+        const char* p = c"AB" + 1;
         if ch != ('A' as char) or p[0] != ('B' as char) { return 1; }
     }
     // SAFETY: writes fixed output through C stdio.
