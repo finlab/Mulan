@@ -735,7 +735,7 @@ class Loader {
       }
       bool duplicate = false;
       bool escaped = false;
-      const auto resolved = resolve_use(plain, from_dir, &duplicate, &escaped);
+      const auto resolved = resolve_use(use, from_dir, &duplicate, &escaped);
       if (escaped) {
         report(DiagId::UseRelativeEscape, sources_.full_span(file),
                "relative use escapes its library root: '" + use + "'");

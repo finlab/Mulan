@@ -5918,7 +5918,11 @@ bounds, and sibling-bound inference.
   `guess_expr_type` no longer lowers return types with unbound parameters. Regression:
   `generic_sibling_bound_param`.
 - README: version/build line now references `VERSION` instead of a hand-written stale number.
-- Tests: unit 632/632, regression 1154/1154, CTest 340/340.
+- Relative `use`: parser accepts `..`/`...` leading dot tokens, directive splicing passes the
+  full dotted spelling to the loader, and `resolve_use` handles relative sibling/parent
+  resolution and library-root escape checks; short unit-stem qualifiers resolve imported
+  relative units. Regressions: `use_relative`, `use_relative_escape`.
+- Tests: unit 632/632, regression 1156/1156, CTest 340/340.
 
 #### build 835 — 2026-12-16
 
