@@ -15,7 +15,7 @@
 extern "C" {
 #endif
 
-#define MUC_TASK_RUNTIME_VERSION 4u
+#define MUC_TASK_RUNTIME_VERSION 5u
 #define MUC_TASK_DEFAULT_STACK_BYTES (256u * 1024u)
 #define MUC_TASK_MIN_STACK_BYTES (16u * 1024u)
 #define MUC_TASK_MAX_STACK_BYTES (1024u * 1024u * 1024u)
@@ -119,6 +119,13 @@ size_t muc_task_current_stack_remaining(void);
 // current stack pointer is within the reserved margin of the lower stack limit, reports a
 // stack-overflow diagnostic and terminates the process.
 void muc_task_stack_check(void);
+
+// Reserved per-execution-context storage slot for future task-local APIs. A spawned task
+// starts with null and does not inherit the creator's slot; the root/main context has its
+// own slot. Values follow the task across carrier migration. Language semantics and
+// destructors for task-local values remain pending (16 S16.5.R02).
+void* muc_task_local_get(void);
+void muc_task_local_set(void* value);
 
 #ifdef __cplusplus
 }

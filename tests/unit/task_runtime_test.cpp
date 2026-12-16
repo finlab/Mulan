@@ -461,6 +461,63 @@ MU_TEST(task, spawn_release_and_task_list) {
   muc_task_runtime_shutdown();
 }
 
+namespace {
+
+struct LocalSlotProbe {
+  uint64_t task_id = 0;
+  void* marker = nullptr;
+  void* initial = nullptr;
+  void* after_yield = nullptr;
+  int child_initial_null = 0;
+  int child_changed_own = 0;
+};
+
+void local_child_entry(void* argument) {
+  auto* probe = static_cast<LocalSlotProbe*>(argument);
+  probe->child_initial_null = muc_task_local_get() == nullptr ? 1 : 0;
+  int marker = 0;
+  muc_task_local_set(&marker);
+  probe->child_changed_own = muc_task_local_get() == &marker ? 1 : 0;
+}
+
+void local_task_entry(void* argument) {
+  auto* probe = static_cast<LocalSlotProbe*>(argument);
+  probe->task_id = muc_task_current_id();
+  probe->initial = muc_task_local_get();
+  probe->marker = &probe->marker;
+  muc_task_local_set(probe->marker);
+  muc_task_yield();
+  probe->after_yield = muc_task_local_get();
+  MucTask* child = nullptr;
+  if (muc_task_spawn(local_child_entry, probe, 0, &child) == MUC_TASK_OK) {
+    (void)muc_task_join(child, nullptr);
+  }
+  if (muc_task_local_get() != probe->marker) probe->after_yield = nullptr;
+}
+
+}  // namespace
+
+MU_TEST(task, local_slot_is_per_task_and_survives_yield) {
+  CHECK_EQ(init_multi(2), MUC_TASK_OK);
+  int root_value = 0;
+  CHECK_EQ(muc_task_local_get(), nullptr);
+  muc_task_local_set(&root_value);
+  CHECK_EQ(muc_task_local_get(), static_cast<void*>(&root_value));
+
+  LocalSlotProbe probe;
+  MucTask* task = nullptr;
+  CHECK_EQ(muc_task_spawn(local_task_entry, &probe, 0, &task), MUC_TASK_OK);
+  CHECK_EQ(muc_task_join(task, nullptr), MUC_TASK_OK);
+  CHECK(probe.task_id >= 2u);
+  CHECK_EQ(probe.initial, nullptr);
+  CHECK_EQ(probe.after_yield, probe.marker);
+  CHECK_EQ(probe.child_initial_null, 1);
+  CHECK_EQ(probe.child_changed_own, 1);
+  // The child's slot write does not affect its parent or the root context.
+  CHECK_EQ(muc_task_local_get(), static_cast<void*>(&root_value));
+  muc_task_runtime_shutdown();
+}
+
 MU_TEST(task, lock_depth_tracks_current_context) {
   CHECK_EQ(muc_task_current_lock_depth(), 0);
   CHECK_EQ(init_single(), MUC_TASK_OK);
