@@ -158,7 +158,7 @@ HirExprId HirBuilder::default_value(TypeId type, Span span) {
     case TypeKind::Union: return zero_expr(base, span);
     case TypeKind::Variant: {
       std::unordered_set<std::uint32_t> seen;
-      if (!type_has_default(base, seen)) {
+      if (!type_has_default_value(base, seen)) {
         error(span, DiagId::SemaMissingInitializer,
               "variant '" + type_name(base) + "' has no default value");
         return make_error(span);

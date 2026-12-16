@@ -79,7 +79,7 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
           return make_error(expr.span);
         }
         std::unordered_set<std::uint32_t> default_seen;
-        if (!type_has_default(variant_type, default_seen)) {
+        if (!type_has_default_value(variant_type, default_seen)) {
           error(expr.span, DiagId::SemaMissingInitializer,
                 "variant '" + type_name(variant_type) +
                     "' has no default value; construct an alternative");
@@ -473,7 +473,7 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
                 return make_error(expr.span);
               }
               std::unordered_set<std::uint32_t> default_seen;
-              if (!type_has_default(instance, default_seen)) {
+              if (!type_has_default_value(instance, default_seen)) {
                 error(expr.span, DiagId::SemaMissingInitializer,
                       "variant '" + type_name(instance) +
                           "' has no default value; construct an alternative");
