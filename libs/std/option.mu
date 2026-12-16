@@ -37,10 +37,8 @@ public extend Option<T> {
     }
 
     Option<U> map<U>((T) => U f) move {
-        match move this {
-            Some(item): { return Some(f(item)); }
-            None: { return None; }
-        }
+        if not this.is_some() { return None; }
+        return Some(f((move this).unwrap()));
     }
 }
 

@@ -429,6 +429,12 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
           return copy_of(destination, types_.bool_type());
         } else if constexpr (std::is_same_v<T, hir::HirDynamicLength>) {
           mir::Operand array = lower_expr(data.value);
+          if (null_checks_) {
+            mir::CheckNullStmt check;
+            check.pointer = array;
+            check.fail = emit_raise(types_.null_reference_error_type(), expr.span);
+            emit(mir::Stmt{expr.span, std::move(check)});
+          }
           const MirLocalId destination = new_temp(types_.isize_type());
           mir::DynamicLengthStmt length;
           length.value = std::move(array);

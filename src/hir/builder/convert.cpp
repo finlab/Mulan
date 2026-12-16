@@ -468,9 +468,16 @@ bool HirBuilder::convert_to(HirExprId& value, TypeId expected, bool allow_implic
     std::string bytes(interner_.view(
         std::get<hir::HirStringLiteral>(unit_.expr(value).data).value));
     const std::uint32_t length = types_.info(expected).length;
+    const Span span = unit_.expr(value).span;
+    if (bytes.size() >= length) {
+      error(span, DiagId::SemaTypeMismatch,
+            "string literal of length " + std::to_string(bytes.size()) +
+                " does not fit in 'char[" + std::to_string(length) +
+                "]' with a terminating NUL");
+      return false;
+    }
     std::vector<HirExprId> elements;
     elements.reserve(length);
-    const Span span = unit_.expr(value).span;
     for (std::uint32_t i = 0; i < length; ++i) {
       const std::uint8_t byte =
           i < bytes.size() ? static_cast<std::uint8_t>(bytes[i]) : std::uint8_t{0};

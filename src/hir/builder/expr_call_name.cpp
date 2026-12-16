@@ -259,7 +259,10 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
             const TypeId expected = i < signature.fields.size()
                                         ? signature.fields[i].type
                                         : types_.error_type();
-            args.push_back(build_expr(*call.args[i], expected));
+            const hir::HirLocal parameter{InternedString{}, expected, true, false,
+                                          expr.span, false, hir::ParamMode::Value};
+            args.push_back(materialize_copy(
+                build_argument(*call.args[i], parameter, expr.span), expr.span));
           }
           const HirExprId callee_value = unit_.add_expr(
               current_->locals[local->value()].type, expr.span,
@@ -291,7 +294,10 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
               const TypeId expected = i < signature.fields.size()
                                           ? signature.fields[i].type
                                           : types_.error_type();
-              args.push_back(build_expr(*call.args[i], expected));
+              const hir::HirLocal parameter{InternedString{}, expected, true, false,
+                                            expr.span, false, hir::ParamMode::Value};
+              args.push_back(materialize_copy(
+                  build_argument(*call.args[i], parameter, expr.span), expr.span));
             }
             note_unknown_call_arguments(args, expr.span);
             return finish(add(signature.element,

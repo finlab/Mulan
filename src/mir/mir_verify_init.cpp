@@ -403,6 +403,11 @@ namespace mir_verify_detail {
                 if (data.destination.valid()) {
                   initialized[data.destination.value()] = true;
                 }
+              } else if constexpr (std::is_same_v<T, mir::SetArrayLengthStmt>) {
+                check_operand_initialized(function, function_index, b, data.array,
+                                          initialized);
+                check_operand_initialized(function, function_index, b, data.length,
+                                          initialized);
               } else if constexpr (std::is_same_v<T, mir::ArrayElementAddressStmt>) {
                 check_operand_initialized(function, function_index, b, data.array,
                                           initialized);

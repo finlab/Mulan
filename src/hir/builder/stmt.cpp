@@ -669,9 +669,19 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
           if (else_init.contains(id)) initialized_locals_.insert(id);
         }
       }
-      // Strict (Rust-like): a value moved on any path counts as moved (S07.4.R02.4).
-      moved_places_ = std::move(then_moved);
-      moved_places_.insert(else_moved.begin(), else_moved.end());
+      // Strict (Rust-like) over reachable paths: a value moved on any path that reaches
+      // code after the `if` counts as moved (S07.4.R02.4). A branch that terminates does
+      // not reach the join, so its moves do not poison the other branch.
+      if (then_terminated && else_terminated) {
+        moved_places_.clear();
+      } else if (then_terminated) {
+        moved_places_ = std::move(else_moved);
+      } else if (else_terminated) {
+        moved_places_ = std::move(then_moved);
+      } else {
+        moved_places_ = std::move(then_moved);
+        moved_places_.insert(else_moved.begin(), else_moved.end());
+      }
       return unit_.add_stmt(if_statement.span, hir::HirIf{condition, then_branch, else_branch});
     }
     case ast::NodeKind::WhileStmt: {

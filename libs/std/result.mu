@@ -37,10 +37,14 @@ public extend Result<T, E> {
     }
 
     Result<U, E> map<U>((T) => U f) move {
-        match move this {
-            Ok(item): { return Ok(f(item)); }
-            Err(error): { return Err(error); }
+        if not this.is_ok() {
+            match move this {
+                Ok(_): { throw InvalidOperationError(); }
+                Err(error): { return Err(error); }
+            }
+            throw InvalidOperationError();
         }
+        return Ok(f((move this).unwrap()));
     }
 }
 

@@ -268,7 +268,14 @@ std::optional<FuncId> HirBuilder::default_constructor_for(TypeId type, Span span
     for (FuncId id : found->second) {
       if (implicit_ctor_ids_.contains(id.value())) continue;
       any_user = true;
-      if (unit_.function(id).params.size() == 1) return id;
+      if (unit_.function(id).params.size() == 1) {
+        if (ctor_private_by_id_[id.value()] &&
+            current_method_owner_ != types_.unqualified(type)) {
+          error(span, DiagId::SemaPrivateAccess,
+                "constructor of '" + type_name(type) + "' is private");
+        }
+        return id;
+      }
     }
     // User constructors that all require arguments suppress the implicit default constructor.
     if (any_user) return std::nullopt;
