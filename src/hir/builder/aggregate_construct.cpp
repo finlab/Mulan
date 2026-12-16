@@ -257,6 +257,15 @@ HirExprId HirBuilder::build_struct_aggregate_construction(TypeId struct_type,
     return unit_.add_expr(struct_type, span, hir::HirStructLiteral{std::move(values)});
   }
   const ast::StructDecl* declaration = find_struct_declaration(base);
+  LocalId literal_self{};
+  const auto ensure_literal_self = [&]() {
+    if (!literal_self.valid()) {
+      literal_self = add_local(
+          interner_.intern("$dmi_self" + std::to_string(match_counter_++)),
+          types_.pointer_to(base), false, false, span);
+    }
+    return literal_self;
+  };
   for (std::size_t i = 0; i < info.fields.size(); ++i) {
     if (info.fields[i].is_private && current_method_owner_ != base) {
       error(span, DiagId::SemaPrivateAccess,
@@ -272,8 +281,8 @@ HirExprId HirBuilder::build_struct_aggregate_construction(TypeId struct_type,
       field_decl = &declaration->fields[i];
     }
     if (field_decl != nullptr && field_decl->default_init != nullptr) {
-      values[i] = build_default_member_initializer(declaration, base, *field_decl,
-                                                   field_type);
+      values[i] = build_default_member_initializer(
+          declaration, base, *field_decl, field_type, ensure_literal_self());
       continue;
     }
     if (info.fields[i].is_const) {
@@ -284,7 +293,9 @@ HirExprId HirBuilder::build_struct_aggregate_construction(TypeId struct_type,
     values[i] = default_field_value(field_type, span);
   }
   if (!ok) return make_error(span);
-  return unit_.add_expr(struct_type, span, hir::HirStructLiteral{std::move(values)});
+  hir::HirStructLiteral literal{std::move(values)};
+  literal.self = literal_self;
+  return unit_.add_expr(struct_type, span, std::move(literal));
 }
 
 }  // namespace muc

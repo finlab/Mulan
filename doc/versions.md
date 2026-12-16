@@ -5893,6 +5893,21 @@ Reserve a per-execution-context task-local slot in the Phase 1 runtime.
   record and root context; get/set are single pointer accesses with no locking and are
   not called by existing programs. No L1 benchmark or linked-size comparison was run.
 
+#### build 838 — 2026-12-17
+
+Fix struct default member initializers to share the class initialization model.
+
+- `HirStructLiteral` carries an optional pointer-to-struct local bound by MIR lowering to the
+  literal destination before fields are stored; struct default member initializers read
+  earlier fields through it instead of a zeroed temporary `$dmi_self`.
+- Brace literals (`{}` / `{ a = 5 }`), aggregate construction (`S(...)`), and default-value
+  construction all use the destination binding, so chained const field initializers see
+  the real values.
+- Default member initializers (struct and class) now reject references to the same or later
+  fields with `E_SEMA_UNKNOWN_NAME` (S11.2.R01.7).
+- Regressions: `struct_dmi_fields`, `struct_dmi_forward`, `struct_dmi_self`.
+- Tests: unit 632/632, regression 1162/1162, CTest 340/340.
+
 #### build 837 — 2026-12-17
 
 Fix review-batch issues for const interface views, dual-view subscripts, class `is`/match

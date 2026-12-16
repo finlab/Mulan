@@ -501,6 +501,15 @@ HirExprId HirBuilder::build_struct_brace_literal(TypeId type,
     return make_error(span);
   }
   const ast::StructDecl* declaration = find_struct_declaration(base);
+  LocalId literal_self{};
+  const auto ensure_literal_self = [&]() {
+    if (!literal_self.valid()) {
+      literal_self = add_local(
+          interner_.intern("$dmi_self" + std::to_string(match_counter_++)),
+          types_.pointer_to(base), false, false, span);
+    }
+    return literal_self;
+  };
   struct PendingInit {
     const ast::Expr* expr = nullptr;
     bool promoted = false;
@@ -683,8 +692,8 @@ HirExprId HirBuilder::build_struct_brace_literal(TypeId type,
       field_decl = &declaration->fields[i];
     }
     if (field_decl != nullptr && field_decl->default_init != nullptr) {
-      values[i] = build_default_member_initializer(declaration, base, *field_decl,
-                                                   info.fields[i].type);
+      values[i] = build_default_member_initializer(
+          declaration, base, *field_decl, info.fields[i].type, ensure_literal_self());
       continue;
     }
     if (info.fields[i].is_const) {
@@ -695,7 +704,9 @@ HirExprId HirBuilder::build_struct_brace_literal(TypeId type,
     values[i] = default_value(info.fields[i].type, span);
   }
   if (!ok) return make_error(span);
-  return unit_.add_expr(type, span, hir::HirStructLiteral{std::move(values)});
+  hir::HirStructLiteral result_literal{std::move(values)};
+  result_literal.self = literal_self;
+  return unit_.add_expr(type, span, std::move(result_literal));
 }
 
 HirExprId HirBuilder::build_union_brace_literal(TypeId type,
