@@ -475,6 +475,8 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
           if (managed_callee) {
             // The callee copy owns an environment reference for the duration of the call.
             function_->locals[callee.value()].block_scoped = true;
+            // Register the call-only temp so an unwind edge from the call also releases it.
+            statement_temps_.push_back(callee);
           }
           mir::AssignStmt store_callee;
           store_callee.place = mir::Place{callee, {}};

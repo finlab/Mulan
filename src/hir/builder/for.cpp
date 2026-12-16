@@ -64,9 +64,10 @@ HirStmtId HirBuilder::build_for_in_cursor(const ast::ForInStmt& for_in,
                                           TypeId owner) {
   const Span span = for_in.span;
   if (para_for_ctx_.has_value() && para_for_ctx_->value_form) {
-    error(for_in.iterable->span, DiagId::SemaUnsupported,
-          "'para for' expression over a custom cursor is not supported yet");
-    return {};
+    // A cursor has no precomputable length; lower its value form sequentially and append
+    // each produced element to a growing result array.
+    para_for_ctx_->append_result = true;
+    para_for_ctx_->parallel = false;
   }
   const auto receiver = [&](TypeId type, const hir::HirPlace& place) {
     return types_.is_class(type)
