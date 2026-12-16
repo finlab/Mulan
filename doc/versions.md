@@ -5825,6 +5825,31 @@ Complete shared-class runtime follow-ups: borrow-word atomicity and debug no-yie
   size class); no L1 benchmark or linked-size comparison was run, so no "faster/smaller"
   claim is made.
 
+#### build 828 — 2026-12-16
+
+Support generic `shared class` declarations and deferred shared-capability constraints.
+
+- HIR type construction (`instantiate_type.cpp`): generic shared class instances now keep
+  the shared type flag (`complete_class(..., is_shared)`), reject mutable public fields and
+  unsupported shared weak fields, create/record `SharedClassState` public-field checks, and
+  populate method metadata (`is_constructor`/`is_destructor`/`method_owner`/`constructor_owner`/
+  `is_operator`/`operator_symbol`) so shared field-access analysis and capability derivation
+  work for instantiated methods/constructors.
+- Constraints (`generic.cpp`, `generic_call.cpp`, `shared_capabilities.cpp`): capability
+  queries before capability finalization are optimistic; `sendable`/`shareable`/
+  `const_shareable` constraints are recorded with their type/value bindings and re-evaluated
+  after `finalize_shared_classes()`, so instances such as `Vec<Cell<int>>` (`T: sendable(T)`)
+  accept shareable shared classes while non-shareable shared classes still fail with
+  `E_SEMA_TYPE_MISMATCH`.
+- Tests: new runtime `shared_generic_class` (generic shared cell captured safely by `para`
+  and used as `sendable` generic argument), negative `shared_generic_constraint_rejected` and
+  `shared_generic_public_field`; removed old `shared_generic_rejected` negative. CTest
+  335/335; unit 630/630; default/pending regression 1106/1106 each.
+- Performance / size evidence: generic `shared class` monomorphizes to the existing shared
+  class layout/RC/gate code; deferred constraints are compile-time only and add no runtime
+  code. No L1 benchmark or linked-size comparison was run, so no "faster/smaller" claim is
+  made.
+
 ## Performance / size evidence
 
 - build 820: Only compile-time layout checks change; runtime codegen is unaffected (ZST

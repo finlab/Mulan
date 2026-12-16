@@ -525,6 +525,7 @@ class HirBuilder {
   void check_type_constraints(const std::vector<InternedString>& params,
                               const std::vector<ast::ConstraintExpr*>& constraints,
                               const std::vector<TypeId>& arguments, Span span);
+  void check_deferred_constraints();
   [[nodiscard]] bool type_copyable(TypeId type,
                                    std::unordered_set<std::uint32_t>& seen) const;
   // A field's copyability for struct/union/variant derivation: a static array field is
@@ -1047,6 +1048,17 @@ class HirBuilder {
     std::vector<PublicFieldCheck> public_fields;
   };
   std::unordered_map<std::uint32_t, SharedClassState> shared_classes_;
+  bool shared_capabilities_final_ = false;
+  struct DeferredConstraint {
+    Span span;
+    TypeId argument;
+    InternedString param;
+    const ast::ConstraintExpr* constraint = nullptr;
+    std::vector<std::string> notes;
+    std::unordered_map<InternedString, TypeId> type_bindings;
+    std::unordered_map<InternedString, std::int64_t> value_bindings;
+  };
+  std::vector<DeferredConstraint> deferred_constraints_;
   // Constructors write into the object under construction, not into caller storage.
   std::unordered_set<std::uint32_t> constructor_functions_;
   int loop_depth_ = 0;

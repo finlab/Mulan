@@ -93,6 +93,7 @@ hir::HirUnit HirBuilder::build() {
   declare_promotes();
   build_bodies();
   finalize_shared_classes();
+  check_deferred_constraints();
   validate_para_captures();
   validate_pending_packed_fields();
   validate_generic_manual_lifecycle();

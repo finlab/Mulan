@@ -31,6 +31,26 @@
 
 namespace muc {
 
+namespace {
+
+bool constraint_uses_shared_capability(const ast::ConstraintExpr& constraint,
+                                       const StringInterner& interner) {
+  if (constraint.kind == ast::ConstraintExpr::Kind::And ||
+      constraint.kind == ast::ConstraintExpr::Kind::Or) {
+    if (constraint.lhs != nullptr &&
+        constraint_uses_shared_capability(*constraint.lhs, interner)) {
+      return true;
+    }
+    return constraint.rhs != nullptr &&
+           constraint_uses_shared_capability(*constraint.rhs, interner);
+  }
+  if (!constraint.predicate.valid()) return false;
+  const std::string_view name = interner.view(constraint.predicate);
+  return name == "sendable" || name == "shareable" || name == "const_shareable";
+}
+
+}  // namespace
+
 using namespace hir_detail;
 
 std::optional<FuncId> HirBuilder::resolve_generic_call(
@@ -718,6 +738,13 @@ void HirBuilder::check_type_constraints(const std::vector<InternedString>& param
                                          const std::vector<TypeId>& arguments, Span span) {
   for (std::size_t i = 0; i < params.size() && i < arguments.size(); ++i) {
     if (i >= constraints.size() || constraints[i] == nullptr) continue;
+    if (!shared_capabilities_final_ &&
+        constraint_uses_shared_capability(*constraints[i], interner_)) {
+      deferred_constraints_.push_back(
+          DeferredConstraint{span, arguments[i], params[i], constraints[i],
+                             current_instance_notes_, type_bindings_, value_bindings_});
+      continue;
+    }
     InternedString unknown;
     switch (evaluate_constraint(arguments[i], *constraints[i], &unknown)) {
       case ConstraintOutcome::Satisfied: break;
@@ -734,5 +761,34 @@ void HirBuilder::check_type_constraints(const std::vector<InternedString>& param
         break;
     }
   }
+}
+
+void HirBuilder::check_deferred_constraints() {
+  const auto saved_type_bindings = type_bindings_;
+  const auto saved_value_bindings = value_bindings_;
+  for (const DeferredConstraint& check : deferred_constraints_) {
+    type_bindings_ = check.type_bindings;
+    value_bindings_ = check.value_bindings;
+    InternedString unknown;
+    switch (evaluate_constraint(check.argument, *check.constraint, &unknown)) {
+      case ConstraintOutcome::Satisfied: break;
+      case ConstraintOutcome::Unsatisfied:
+        error(check.span, DiagId::SemaTypeMismatch,
+              "type argument '" + type_name(check.argument) + "' for '" +
+                  std::string(interner_.view(check.param)) +
+                  "' does not satisfy its constraint",
+              check.notes);
+        break;
+      case ConstraintOutcome::UnknownPredicate:
+        error(check.span, DiagId::SemaUnsupported,
+              "unknown compile-time predicate '" +
+                  std::string(interner_.view(unknown)) + "'",
+              check.notes);
+        break;
+    }
+  }
+  type_bindings_ = saved_type_bindings;
+  value_bindings_ = saved_value_bindings;
+  deferred_constraints_.clear();
 }
 }  // namespace muc
