@@ -130,6 +130,15 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
               "weak captures of a shared class are not supported in 0.1");
         continue;
       }
+      if (!is_ref && !is_weak) {
+        std::unordered_set<std::uint32_t> copy_seen;
+        if (!type_copyable(capture_type, copy_seen)) {
+          error(lambda.span, DiagId::SemaUnsupported,
+                "cannot capture a non-copyable value by value: '" +
+                    std::string(interner_.view(capture_name)) + "'");
+          continue;
+        }
+      }
       const TypeId field_type =
           is_ref ? types_.pointer_to(capture_type) : capture_type;
       // Every ref capture stores an address; a by-value capture of a value that already

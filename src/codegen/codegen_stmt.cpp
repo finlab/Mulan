@@ -885,6 +885,14 @@ namespace codegen_detail {
                 i64, builder.CreateGEP(llvm::Type::getInt8Ty(context_), handle,
                                        llvm::ConstantInt::get(i64, 8)));
             builder.CreateStore(length, slot(data.destination));
+          } else if constexpr (std::is_same_v<T, mir::SetArrayLengthStmt>) {
+            llvm::Type* i64 = llvm::Type::getInt64Ty(context_);
+            llvm::Value* handle = operand(builder, data.array);
+            llvm::Value* length = operand(builder, data.length);
+            builder.CreateStore(
+                length,
+                builder.CreateGEP(llvm::Type::getInt8Ty(context_), handle,
+                                  llvm::ConstantInt::get(i64, 8)));
           } else if constexpr (std::is_same_v<T, mir::NewArrayStmt>) {
             llvm::Type* i64 = llvm::Type::getInt64Ty(context_);
             llvm::Type* i8 = llvm::Type::getInt8Ty(context_);

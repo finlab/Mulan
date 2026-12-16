@@ -83,6 +83,11 @@ HirExprId HirBuilder::build_new_expression(const ast::Expr& expr, TypeId expecte
             if (const auto ctor = default_constructor_for(class_type, expr.span);
                 ctor.has_value()) {
               leaf_ctor = *ctor;
+            } else if (has_user_constructor(class_type)) {
+              error(expr.span, DiagId::SemaArgumentCount,
+                    "no constructor of '" + type_name(class_type) +
+                        "' matches 0 argument(s)");
+              return make_error(expr.span);
             }
           }
           check_ref_params_before_throw(expr.span, true);

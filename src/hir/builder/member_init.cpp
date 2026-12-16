@@ -71,7 +71,11 @@ std::vector<HirStmtId> HirBuilder::build_member_initializers(const ast::FuncDecl
   std::unordered_map<std::string_view, const ast::Expr*> explicit_inits;
   if (!synthesized) {
     for (const ast::MemberInit& init : function->member_inits) {
-      explicit_inits[interner_.view(init.name)] = init.value;
+      const std::string_view name = interner_.view(init.name);
+      if (!explicit_inits.emplace(name, init.value).second) {
+        error(init.span, DiagId::SemaDuplicateName,
+              "duplicate constructor initializer for '" + std::string(name) + "'");
+      }
     }
     // S07.2.R03.4: every entry names a field (or the type for delegation).
     const std::string_view owner_name =

@@ -829,6 +829,15 @@ namespace mir_verify_detail {
                   function.locals[data.destination.value()].type != types_.isize_type()) {
                 fail("dynamic length: destination is not isize");
               }
+            } else if constexpr (std::is_same_v<T, mir::SetArrayLengthStmt>) {
+              if (!check_operand(function, data.array, "set array length")) return;
+              if (!types_.is_dynamic_array(data.array.type)) {
+                fail("set array length: value is not a dynamic array");
+              }
+              if (!check_operand(function, data.length, "set array length value")) return;
+              if (data.length.type != types_.isize_type()) {
+                fail("set array length: length is not isize");
+              }
             } else if constexpr (std::is_same_v<T, mir::MakeCapturingDelegateStmt>) {
               if (!data.destination.valid() ||
                   data.destination.value() >= function.locals.size() ||

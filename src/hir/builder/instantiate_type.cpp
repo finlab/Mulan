@@ -549,6 +549,11 @@ TypeId HirBuilder::instantiate_generic_variant(
         error(alt.span, DiagId::SemaVoidValue, "variant payload cannot have type 'void'");
         type = types_.error_type();
       }
+      if (types_.is_elements(type)) {
+        error(alt.span, DiagId::SemaTypeMismatch,
+              "'Elements<T>' is a borrowed view and cannot be a variant payload");
+        type = types_.error_type();
+      }
       lowered.payload.push_back(type);
     }
     alternatives.push_back(std::move(lowered));

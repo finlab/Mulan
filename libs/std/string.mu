@@ -30,9 +30,7 @@ public const struct String {
     public static unsafe String __from_static(const char* bytes, isize count) {
         if count < 0 { throw IndexError(); }
         if count > 0 and bytes == null { throw NullReferenceError(); }
-        char[] empty = [];
-        // SAFETY: the compiler guarantees an immortal, immutable buffer of `count` bytes.
-        String value = { empty, bytes as char*, count };
+        String value = { null, bytes as char*, count };
         return value;
     }
 

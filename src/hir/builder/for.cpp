@@ -161,6 +161,14 @@ HirStmtId HirBuilder::build_for_in_cursor(const ast::ForInStmt& for_in,
   }
   const TypeId value_type =
       for_in.by_reference ? types_.pointer_to(element) : element;
+  if (for_in.by_move && types_.is_variant(element)) {
+    std::unordered_set<std::uint32_t> variant_seen;
+    if (!type_movable(element, variant_seen)) {
+      error(span, DiagId::SemaUnsupported,
+            "for move requires a movable variant element");
+      return {};
+    }
+  }
   const std::optional<FuncId> hooked_move =
       for_in.by_move && types_.is_struct(element) ? hook_for(element, true, true)
                                                   : std::nullopt;
@@ -186,7 +194,8 @@ HirStmtId HirBuilder::build_for_in_cursor(const ast::ForInStmt& for_in,
                              types_.is_interface_value(element) ||
                              types_.is_delegate(element) ||
                              types_.is_dynamic_array(element) ||
-                             types_.is_weak(element);
+                             types_.is_weak(element) ||
+                             types_.is_variant(element);
     const LocalId pointer_local = add_local(
         interner_.intern("$move_cur" + std::to_string(match_counter_++)),
         current_fn.return_type, false, false, span, false);
@@ -400,6 +409,14 @@ HirStmtId HirBuilder::build_for_in_container(const ast::ForInStmt& for_in,
   note_call_arguments(index_ops.front(), 0, index_args, span);
   HirExprId element_value = unit_.add_expr(
       index_return, span, hir::HirCall{index_ops.front(), std::move(index_args)});
+  if (for_in.by_move && types_.is_variant(element)) {
+    std::unordered_set<std::uint32_t> variant_seen;
+    if (!type_movable(element, variant_seen)) {
+      error(span, DiagId::SemaUnsupported,
+            "for move requires a movable variant element");
+      return {};
+    }
+  }
   const std::optional<FuncId> hooked_move =
       for_in.by_move && types_.is_struct(element)
           ? hook_for(element, true, true)
@@ -415,7 +432,8 @@ HirStmtId HirBuilder::build_for_in_container(const ast::ForInStmt& for_in,
                              types_.is_interface_value(element) ||
                              types_.is_delegate(element) ||
                              types_.is_dynamic_array(element) ||
-                             types_.is_weak(element);
+                             types_.is_weak(element) ||
+                             types_.is_variant(element);
     const LocalId pointer_local = add_local(
         interner_.intern("$move_elem" + std::to_string(match_counter_++)),
         index_return, false, false, span, false);
@@ -967,6 +985,14 @@ HirStmtId HirBuilder::build_for_in(const ast::ForInStmt& for_in) {
       for_in.by_reference ? types_.pointer_to(element_type) : element_type;
   const bool aggregate_element =
       types_.is_struct(element_type) || types_.kind(element_type) == TypeKind::Array;
+  if (for_in.by_move && types_.is_variant(element_type)) {
+    std::unordered_set<std::uint32_t> variant_seen;
+    if (!type_movable(element_type, variant_seen)) {
+      error(span, DiagId::SemaUnsupported,
+            "for move requires a movable variant element");
+      return {};
+    }
+  }
   const std::optional<FuncId> hooked_move =
       for_in.by_move && aggregate_element
           ? hook_for(element_type, true, true)
@@ -1024,6 +1050,7 @@ HirStmtId HirBuilder::build_for_in(const ast::ForInStmt& for_in) {
                              types_.is_delegate(element_type) ||
                              types_.is_dynamic_array(element_type) ||
                              types_.is_weak(element_type) ||
+                             types_.is_variant(element_type) ||
                              types_.kind(element_type) == TypeKind::Array;
     if (aggregate_element && hook_for(element_type, true, false).has_value()) {
       error(span, DiagId::SemaUnsupported,
