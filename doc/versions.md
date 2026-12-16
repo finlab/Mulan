@@ -5893,6 +5893,25 @@ Reserve a per-execution-context task-local slot in the Phase 1 runtime.
   record and root context; get/set are single pointer accesses with no locking and are
   not called by existing programs. No L1 benchmark or linked-size comparison was run.
 
+#### build 835 — 2026-12-16
+
+Fix static-array default-construction unwind cleanup and generic duplicate-method checks.
+
+- MIR lowering: static-array locals initialized from array literals with destructible leaves
+  now track a runtime count of constructed elements. Scope drops, exception landing pads,
+  function resume pads, pending-exception checks, return-path drops, and temporary releases
+  destroy only elements `0..count-1` (with constant-index guards) and reset the count, so a
+  throwing element constructor neither leaks the completed prefix nor destroys
+  unconstructed storage in same-function or cross-function unwinding. Regression:
+  `array_default_unwind` covers first/second element throws in both boundaries.
+- Generic type instantiation: duplicate method detection now uses the same
+  `same_method_signature` rule as non-generic declarations (const receiver is not an
+  overload dimension), including overload extras and static overloads, and reports
+  `E_SEMA_DUPLICATE_NAME` at the duplicated method declaration instead of deferring to
+  ambiguous-call diagnostics. Regressions: `generic_duplicate_const_overload`,
+  `generic_duplicate_ref_overload`, `generic_duplicate_static_overload`.
+- Tests: unit 632/632, regression 1146/1146, CTest 340/340.
+
 #### build 834 — 2026-12-16
 
 Make `c"..."` literal expressions `const char*` (01 S01.7.R01/R06 consistency).

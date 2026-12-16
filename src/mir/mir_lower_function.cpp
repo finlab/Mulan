@@ -74,6 +74,7 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
   exception_targets_.clear();
   ctor_cleanup_ = BlockId{};
   field_flags_.clear();
+  array_init_counts_.clear();
   ctor_this_ = LocalId{};
   if (function.body.valid()) {
     lowered.entry = new_block();
@@ -291,6 +292,12 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
             continue;
           }
           mir::Place place{MirLocalId{static_cast<std::uint32_t>(i)}, {}};
+          if (const auto count = array_init_counts_.find(static_cast<std::uint32_t>(i));
+              count != array_init_counts_.end()) {
+            emit_array_prefix_drop(MirLocalId{static_cast<std::uint32_t>(i)},
+                                   local.type, count->second, lowered.span);
+            continue;
+          }
           if (managed_value(local.type)) {
             block(current_block_).stmts.push_back(mir::Stmt{
                 lowered.span, mir::ReleaseStmt{mir::Operand{local.type, place}}});
@@ -336,9 +343,16 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
 
     // Run struct destructors in reverse declaration order before each return.
     const std::size_t local_count = lowered.locals.size();
-    for (mir::BasicBlock& bb : lowered.blocks) {
+    std::vector<BlockId> return_blocks;
+    for (const mir::BasicBlock& bb : lowered.blocks) {
       if (!bb.terminator) continue;
       if (!std::holds_alternative<mir::ReturnTerminator>(*bb.terminator)) continue;
+      return_blocks.push_back(bb.id);
+    }
+    for (BlockId return_block : return_blocks) {
+      auto terminator = std::move(block(return_block).terminator);
+      block(return_block).terminator.reset();
+      current_block_ = return_block;
       for (std::size_t i = local_count; i-- > 0;) {
         const mir::MirLocal& local = lowered.locals[i];
         if (local.is_transferred) continue;
@@ -352,12 +366,16 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
         }
         // Same walk as a scope drop: the user destructor runs first, then the owned
         // fields are released and the storage is zeroed.
-        const BlockId saved = current_block_;
-        current_block_ = bb.id;
+        if (const auto count = array_init_counts_.find(static_cast<std::uint32_t>(i));
+            count != array_init_counts_.end()) {
+          emit_array_prefix_drop(MirLocalId{static_cast<std::uint32_t>(i)},
+                                 local.type, count->second, lowered.span);
+          continue;
+        }
         emit_raw_drop(mir::Place{MirLocalId{static_cast<std::uint32_t>(i)}, {}},
                       local.type, lowered.span);
-        current_block_ = saved;
       }
+      block(current_block_).terminator = std::move(terminator);
     }
     fill_ctor_cleanup(function);
   }

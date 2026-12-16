@@ -203,6 +203,50 @@ void MirLowering::emit_raw_drop(const mir::Place& place, TypeId type, Span span)
   }
 }
 
+void MirLowering::emit_array_prefix_drop(MirLocalId local, TypeId type,
+                                         MirLocalId count, Span span) {
+  if (!current_block_.valid() || block(current_block_).terminator) return;
+  const TypeId base = types_.unqualified(type);
+  if (types_.kind(base) != TypeKind::Array) return;
+  const TypeId element = types_.info(base).element;
+  const std::uint64_t length = types_.info(base).length;
+  const BlockId done = new_block();
+  for (std::uint64_t i = 0; i < length; ++i) {
+    const MirLocalId keep = new_temp(types_.bool_type());
+    block(current_block_).stmts.push_back(
+        mir::Stmt{span, mir::AssignStmt{
+                            mir::Place{keep, {}},
+                            mir::BinaryRvalue{
+                                BinaryOp::Less,
+                                mir::Operand{types_.isize_type(),
+                                             mir::IntConstant{i}},
+                                mir::Operand{types_.isize_type(),
+                                             mir::Place{count, {}}}}}});
+    const BlockId body = new_block();
+    const BlockId next = (i + 1 == length) ? done : new_block();
+    set_terminator(mir::BranchTerminator{
+        mir::Operand{types_.bool_type(), mir::Place{keep, {}}}, body, next});
+    current_block_ = body;
+    const MirLocalId index = new_temp(types_.isize_type());
+    block(current_block_).stmts.push_back(
+        mir::Stmt{span, mir::AssignStmt{
+                            mir::Place{index, {}},
+                            mir::Operand{types_.isize_type(),
+                                         mir::IntConstant{i}}}});
+    mir::Place element_place{
+        local, {mir::Projection{mir::Projection::Kind::Index, index}}};
+    emit_raw_drop(element_place, element, span);
+    set_terminator(mir::GotoTerminator{next});
+    current_block_ = next;
+  }
+  block(current_block_).stmts.push_back(
+      mir::Stmt{span, mir::ClearStmt{mir::Place{local, {}}, type}});
+  block(current_block_).stmts.push_back(
+      mir::Stmt{span, mir::AssignStmt{
+                          mir::Place{count, {}},
+                          mir::Operand{types_.isize_type(), mir::IntConstant{0}}}});
+}
+
 void MirLowering::fill_ctor_cleanup(const hir::HirFunction& function) {
   if (!ctor_cleanup_.valid()) return;
   const TypeId owner = function.constructor_owner;
@@ -326,6 +370,12 @@ void MirLowering::emit_scope_drops(std::size_t stop_depth, Span span,
           !top_level_locals_[it->value()]) {
         if (pending_init_locals_.contains(it->value()) ||
             group_pending_locals_.contains(it->value())) {
+          if (const auto count = array_init_counts_.find(it->value());
+              count != array_init_counts_.end()) {
+            emit_array_prefix_drop(MirLocalId{(*it).value()},
+                                   function_->locals[it->value()].type,
+                                   count->second, span);
+          }
           continue;
         }
         // Values whose leaves own destructors must not be destroyed before their declaration
@@ -338,10 +388,19 @@ void MirLowering::emit_scope_drops(std::size_t stop_depth, Span span,
                types_.kind(type) == TypeKind::Variant) &&
               contains_user_destructor(type) &&
               !initialized_locals_.contains(it->value())) {
+            if (const auto count = array_init_counts_.find(it->value());
+                count != array_init_counts_.end()) {
+              emit_array_prefix_drop(MirLocalId{(*it).value()}, type, count->second, span);
+            }
             continue;
           }
         }
         const TypeId type = function_->locals[it->value()].type;
+        if (const auto count = array_init_counts_.find(it->value());
+            count != array_init_counts_.end()) {
+          emit_array_prefix_drop(MirLocalId{(*it).value()}, type, count->second, span);
+          continue;
+        }
         const bool dropped_fields = emit_struct_drop(MirLocalId{(*it).value()}, span);
         if (!dropped_fields && release_needed(type)) {
           mir::Place place{MirLocalId{it->value()}, {}};

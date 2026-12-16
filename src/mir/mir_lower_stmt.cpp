@@ -472,7 +472,32 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
           }
           if (const auto* literal = std::get_if<hir::HirArrayLiteral>(&init_expr.data)) {
             // Array literals are only allowed as initializers; store element by element so the
-            // index projection stays the single representation of element access.
+            // index projection stays the single representation of element access. For arrays
+            // whose leaves have destructors, remember how many top-level elements completed so
+            // an unwinding constructor destroys only the constructed prefix.
+            const bool track_prefix =
+                types_.kind(types_.unqualified(init_expr.type)) == TypeKind::Array &&
+                contains_user_destructor(init_expr.type);
+            MirLocalId count;
+            if (track_prefix) {
+              count = new_temp(types_.isize_type());
+              mir::AssignStmt zero_count;
+              zero_count.place = mir::Place{count, {}};
+              zero_count.rvalue =
+                  mir::Operand{types_.isize_type(), mir::IntConstant{0}};
+              emit(mir::Stmt{statement.span, std::move(zero_count)});
+              array_init_counts_[data.local.value()] = count;
+            }
+            const auto bump_count = [&]() {
+              if (!count.valid()) return;
+              mir::AssignStmt bump;
+              bump.place = mir::Place{count, {}};
+              bump.rvalue = mir::BinaryRvalue{
+                  BinaryOp::Add,
+                  mir::Operand{types_.isize_type(), mir::Place{count, {}}},
+                  mir::Operand{types_.isize_type(), mir::IntConstant{1}}};
+              emit(mir::Stmt{statement.span, std::move(bump)});
+            };
             for (std::size_t i = 0; i < literal->elements.size(); ++i) {
               const MirLocalId index = new_temp(types_.isize_type());
               mir::AssignStmt store_index;
@@ -486,12 +511,14 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
                   std::holds_alternative<hir::HirMove>(hir_.expr(literal->elements[i]).data);
               mir::Operand value = lower_expr(literal->elements[i]);
               if (emit_hook_construct(place, value, value.type, moving, statement.span)) {
+                bump_count();
                 continue;
               }
               mir::AssignStmt store;
               store.place = std::move(place);
               store.rvalue = std::move(value);
               emit(mir::Stmt{statement.span, std::move(store)});
+              bump_count();
             }
             return;
           }
@@ -1027,6 +1054,11 @@ void MirLowering::emit_temp_releases_from(std::size_t mark, Span span) {
     if (constructing) continue;  // partially constructed: the destructor must not run
     if (function_->locals[id.value()].is_transferred) continue;
     const TypeId type = function_->locals[id.value()].type;
+    if (const auto count = array_init_counts_.find(id.value());
+        count != array_init_counts_.end()) {
+      emit_array_prefix_drop(id, type, count->second, span);
+      continue;
+    }
     if (types_.is_struct(type) && contains_user_destructor(type)) {
       // A struct temporary owns its fields through the destructor walk (the single
       // release path), so the user destructor and the field drops both run here.

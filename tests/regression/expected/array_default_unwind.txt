@@ -1,0 +1,1 @@
+same0=0 same1=0 cross0=0 cross1=0

@@ -307,6 +307,49 @@ TypeId HirBuilder::instantiate_generic_class(
     } else {
       method_display = display + "." + std::string(interner_.view(method->name));
     }
+    if (!method->is_constructor && !method->is_destructor && !method->is_operator) {
+      const std::uint64_t duplicate_key = method_key(instance, method->name);
+      const auto same_existing = [&](FuncId existing) {
+        return same_method_signature(*method, unit_.function(existing), is_static);
+      };
+      bool duplicate = false;
+      if (is_static) {
+        if (method_ids_.contains(duplicate_key)) {
+          duplicate = true;
+        } else if (static_method_ids_.contains(duplicate_key) &&
+                   same_existing(static_method_ids_.at(duplicate_key))) {
+          duplicate = true;
+        } else if (const auto overloads =
+                       static_method_overloads_.find(duplicate_key);
+                   overloads != static_method_overloads_.end()) {
+          for (FuncId existing : overloads->second) {
+            if (same_existing(existing)) {
+              duplicate = true;
+              break;
+            }
+          }
+        }
+      } else if (static_method_ids_.contains(duplicate_key)) {
+        duplicate = true;
+      } else if (method_ids_.contains(duplicate_key) &&
+                 same_existing(method_ids_.at(duplicate_key))) {
+        duplicate = true;
+      } else if (const auto extras =
+                     extra_extension_methods_.find(duplicate_key);
+                 extras != extra_extension_methods_.end()) {
+        for (const ExtensionMethodInstance& existing : extras->second) {
+          if (existing.unit == generic.unit && same_existing(existing.id)) {
+            duplicate = true;
+            break;
+          }
+        }
+      }
+      if (duplicate) {
+        error(method->span, DiagId::SemaDuplicateName,
+              "duplicate method '" + method_display + "'");
+        continue;
+      }
+    }
     hir::HirFunction lowered;
     lowered.name = interner_.intern(method_display);
     lowered.is_noexcept = method->is_noexcept;
@@ -383,13 +426,17 @@ TypeId HirBuilder::instantiate_generic_class(
     } else {
       const std::uint64_t key = method_key(instance, method->name);
       if (is_static) {
-        if (method_ids_.contains(key) || static_method_ids_.contains(key)) {
+        if (method_ids_.contains(key)) {
           error(method->span, DiagId::SemaDuplicateName,
                 "duplicate method '" + method_display + "'");
           continue;
         }
-        static_method_ids_.emplace(key, id);
-        static_method_private_.emplace(key, method->is_private);
+        if (static_method_ids_.contains(key)) {
+          static_method_overloads_[key].push_back(id);
+        } else {
+          static_method_ids_.emplace(key, id);
+          static_method_private_.emplace(key, method->is_private);
+        }
       } else if (static_method_ids_.contains(key)) {
         error(method->span, DiagId::SemaDuplicateName,
               "duplicate method '" + method_display + "'");

@@ -66,6 +66,9 @@ class MirLowering {
   // Constructor unwind: drop the fields that finished construction, in reverse order.
   void fill_ctor_cleanup(const hir::HirFunction& function);
   void emit_raw_drop(const mir::Place& place, TypeId type, Span span);
+  // Destroys elements 0..count-1 of a static-array local (in element order, matching array
+  // release), clears the storage, and resets `count` to zero.
+  void emit_array_prefix_drop(MirLocalId local, TypeId type, MirLocalId count, Span span);
   // Whole values that transitively own managed handles (including variant payloads and
   // struct fields); struct-with-user-destructor is excluded because its destructor owns them.
   [[nodiscard]] bool managed_value(TypeId type) const;
@@ -117,6 +120,9 @@ class MirLowering {
   // fields that need a destructor).
   BlockId ctor_cleanup_;
   std::unordered_map<std::uint32_t, MirLocalId> field_flags_;
+  // Static-array locals initialized element-by-element: runtime count of fully constructed
+  // elements so unwinding destroys only the constructed prefix.
+  std::unordered_map<std::uint32_t, MirLocalId> array_init_counts_;
   LocalId ctor_this_;
   std::vector<std::vector<LocalId>> block_scopes_;
   std::vector<std::size_t> loop_scope_depths_;
