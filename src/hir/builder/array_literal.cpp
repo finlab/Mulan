@@ -275,6 +275,10 @@ HirExprId HirBuilder::build_bracketed_array_literal(const ast::ArrayLiteralExpr&
             "range fill exceeds the array literal length");
       return false;
     }
+    if (out.size() + count > kMaxExpandedArrayElements) {
+      error(range.span, DiagId::SemaTypeMismatch, "array literal is too large");
+      return false;
+    }
     std::int64_t value = begin;
     bool ok = true;
     for (std::uint64_t i = 0; i < count; ++i) {
@@ -307,6 +311,11 @@ HirExprId HirBuilder::build_bracketed_array_literal(const ast::ArrayLiteralExpr&
       if (has_limit && out.size() >= target_length) {
         error(element->span, DiagId::SemaTypeMismatch,
               "array literal has too many elements for '" + type_name(expected) + "'");
+        ok = false;
+        continue;
+      }
+      if (out.size() >= kMaxExpandedArrayElements) {
+        error(element->span, DiagId::SemaTypeMismatch, "array literal is too large");
         ok = false;
         continue;
       }
@@ -357,7 +366,9 @@ HirExprId HirBuilder::build_bracketed_array_literal(const ast::ArrayLiteralExpr&
 
   if (expect_static) {
     const TypeInfo& array = types_.info(expected_base);
-    if (array.length > kMaxExpandedArrayElements) {
+    std::uint64_t total_elements = 0;
+    if (!static_array_element_count(expected_base, kMaxExpandedArrayElements,
+                                    total_elements)) {
       error(span, DiagId::SemaTypeMismatch,
             "array initializer exceeds the element expansion limit");
       return make_error(span);

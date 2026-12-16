@@ -280,7 +280,12 @@ std::optional<hir::HirPlace> HirBuilder::materialize_place(const ast::Expr& targ
   }
   HirExprId value = build_expr(target, TypeId{});
   const TypeId type = unit_.expr(value).type;
-  if (types_.is_error(type) || types_.is_void(type)) return std::nullopt;
+  if (types_.is_void(type)) {
+    error(target.span, DiagId::SemaVoidValue,
+          "cannot use a 'void' value as a member base or place");
+    return std::nullopt;
+  }
+  if (types_.is_error(type)) return std::nullopt;
   const LocalId temp =
       add_local(interner_.intern("$tmp"), type, false, false, target.span, false);
   merge_origins(temp, expr_origins(value));

@@ -453,6 +453,10 @@ class HirBuilder {
   [[nodiscard]] HirExprId build_index(const ast::Expr& index, Span span);
   LocalId add_local(InternedString name, TypeId type, bool is_param, bool is_const, Span span,
                     bool is_ref = false);
+  // Total leaf elements of a (possibly nested) static array type; false when the product
+  // exceeds `limit`.
+  [[nodiscard]] bool static_array_element_count(TypeId type, std::uint64_t limit,
+                                                std::uint64_t& total) const;
   [[nodiscard]] std::optional<LocalId> find_local(InternedString name) const;
   [[nodiscard]] std::optional<FuncId> find_function(InternedString name);
   // Resolves an overloaded free-function call from the argument list. `handled` is false
