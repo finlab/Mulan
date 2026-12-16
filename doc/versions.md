@@ -5910,6 +5910,11 @@ Register and emit the complete spec-19 diagnostic catalog.
 - Tests: update regression error expectations (52 files) and CLI/unit expectations; add
   loader, directive, and HIR coverage for the rerouted diagnostics. Unit 632/632, regression
   1140/1140, CTest 340/340, clean build zero warnings.
+- CI fixes: include the process id in compiler temporary object and `muc test` temporary
+  directory names so concurrent parallel builds cannot overwrite each other's objects; sys-
+  gate runtime tracks lock depth and provides `muc_task_yield` when the x86_64 task runtime
+  is unavailable (shared-class `lock` no-yield debug check now terminates on arm64 and in
+  gate-only programs).
 - Performance / size evidence: diagnostic-only changes; generated code and runtime are
   unchanged. No L1 benchmark or linked-size comparison was run.
 

@@ -2,11 +2,26 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 
 #ifdef MUC_TASK_RUNTIME
 #include "muc_task.h"
 #include "muc_task_sync.h"
+#elif defined(MUC_TASK_DEBUG)
+static _Thread_local int gate_lock_depth = 0;
+#endif
+
+#ifndef MUC_TASK_RUNTIME
+void muc_task_yield(void) {
+#ifdef MUC_TASK_DEBUG
+  if (gate_lock_depth > 0) {
+    fprintf(stderr, "muc: task runtime: yield inside shared class lock\n");
+    fflush(stderr);
+    abort();
+  }
+#endif
+}
 #endif
 
 #if defined(_WIN32)
@@ -149,9 +164,15 @@ static void gate_lock(MucGate* gate, uint64_t owner) {
     gate->depth = 1;
   }
   ReleaseSRWLockExclusive(&gate->lock);
+#ifdef MUC_TASK_DEBUG
+  ++gate_lock_depth;
+#endif
 }
 
 static void gate_unlock(MucGate* gate, uint64_t owner) {
+#ifdef MUC_TASK_DEBUG
+  if (gate_lock_depth > 0) --gate_lock_depth;
+#endif
   AcquireSRWLockExclusive(&gate->lock);
   if (gate->owner == owner && gate->depth != 0) {
     --gate->depth;
@@ -201,9 +222,15 @@ static void gate_lock(MucGate* gate, uint64_t owner) {
     gate->depth = 1;
   }
   pthread_mutex_unlock(&gate->lock);
+#ifdef MUC_TASK_DEBUG
+  ++gate_lock_depth;
+#endif
 }
 
 static void gate_unlock(MucGate* gate, uint64_t owner) {
+#ifdef MUC_TASK_DEBUG
+  if (gate_lock_depth > 0) --gate_lock_depth;
+#endif
   pthread_mutex_lock(&gate->lock);
   if (gate->owner == owner && gate->depth != 0) {
     --gate->depth;
