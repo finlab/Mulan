@@ -186,6 +186,14 @@ void Parser::parse_top_item() {
       skip_top_item();
       return;
     }
+    if (!unit_header_allowed_) {
+      error(use_start, DiagId::UnitHeaderPosition,
+            unit_header_seen_
+                ? "duplicate unit header; a unit may declare at most one header"
+                : "unit header must be the first non-comment token of the file");
+      return;
+    }
+    unit_header_seen_ = true;
     program_.unit_name = std::move(name);
     if (visibility == ast::Visibility::Public) {
       program_.unit_visibility = ast::Visibility::Public;

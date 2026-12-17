@@ -194,6 +194,8 @@ constexpr DiagInfo kDiagnostics[] = {
      "flat dotted unit file names are not allowed"},
     {DiagId::UnitHeaderNameMismatch, Severity::Error, "E_UNIT_HEADER_NAME_MISMATCH",
      "unit header name does not match the file stem"},
+    {DiagId::UnitHeaderPosition, Severity::Error, "E_UNIT_HEADER_POSITION",
+     "unit header must be the first non-comment token and cannot be conditional"},
     {DiagId::UnitNameInvalid, Severity::Error, "E_UNIT_NAME_INVALID",
      "unit name is not a valid identifier"},
     {DiagId::UnitDuplicate, Severity::Error, "E_UNIT_DUPLICATE",
