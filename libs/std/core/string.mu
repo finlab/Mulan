@@ -11,13 +11,13 @@ use cstd.stdio;
 // type identity and the contract methods `__from_static`, `__format_int`,
 // `__format_uint`, `__format_float`, and `__pad`.
 //
-// SSO layout (40 bytes, 8-byte aligned):
-//   { char[] owner; char* data; isize meta; char[16] inline_buf; }
+// SSO layout (32 bytes, 8-byte aligned):
+//   { char[] owner; isize meta; union { char[16] inline_buf; char* ext; }; }
 //   - meta low 2 bits: kind (0 = inline, 1 = static literal view, 2 = heap owner)
 //   - meta >> 2: byte length
-//   - inline kind: bytes live in inline_buf; owner/data are null
-//   - static kind: data points at immortal static bytes; owner is null
-//   - heap kind: owner is an RC char[] buffer; data points into it
+//   - inline kind: bytes live in the 16-byte inline_buf; owner is null
+//   - static kind: ext points at immortal static bytes; owner is null
+//   - heap kind: owner is an RC char[] buffer; ext points into it
 // Derived field lifecycle handles retain/release of `owner`; inline and static strings
 // hold no owner. A substring of a heap/static String shares its backing; a substring of
 // an inline String is copied.
@@ -31,9 +31,11 @@ private const isize __MAX_LENGTH = 0x7FFFFFFFFFFFFFFF as isize >> 2;
 
 public const struct String {
     private const char[] owner = null;
-    private const char* data = null;
     private const isize meta = 0;
-    private const char[16] inline_buf = [];
+    private union {
+        char[16] inline_buf;
+        char* ext;
+    };
 
     private isize kind() const { return meta & __KIND_MASK; }
 
@@ -41,8 +43,8 @@ public const struct String {
         if kind() == __KIND_INLINE {
             return inline_buf[index] as byte;
         }
-        // SAFETY: caller guarantees 0 <= index < length(); data points at length bytes.
-        unsafe { return data[index] as byte; }
+        // SAFETY: caller guarantees 0 <= index < length(); ext points at length bytes.
+        unsafe { return ext[index] as byte; }
     }
 
     private static String __make_inline(const char* bytes, isize count) {
@@ -51,7 +53,8 @@ public const struct String {
         unsafe {
             for i in 0..count { local[i] = bytes[i]; }
         }
-        String value = { null, null, (count << 2) | __KIND_INLINE, local };
+        String value = { owner = null, meta = (count << 2) | __KIND_INLINE,
+                         inline_buf = local };
         return value;
     }
 
@@ -68,7 +71,8 @@ public const struct String {
             char[] buffer = new char[count];
             for i in 0..count { buffer[i] = bytes[i]; }
             char* pointer = &buffer[0];
-            String value = { buffer, pointer, (count << 2) | __KIND_HEAP, [] };
+            String value = { owner = buffer, meta = (count << 2) | __KIND_HEAP,
+                             ext = pointer };
             return value;
         }
     }
@@ -89,7 +93,8 @@ public const struct String {
         char* pointer = null;
         // SAFETY: `bytes` is readable for the program lifetime by contract; String never writes through it.
         unsafe { pointer = bytes as char*; }
-        String value = { null, pointer, (count << 2) | __KIND_STATIC, [] };
+        String value = { owner = null, meta = (count << 2) | __KIND_STATIC,
+                         ext = pointer };
         return value;
     }
 
@@ -106,13 +111,14 @@ public const struct String {
         if count <= __SSO_CAPACITY {
             char[16] local = [];
             for i in 0..count { local[i] = owner[i] as char; }
-            String value = { null, null, (count << 2) | __KIND_INLINE, local };
+            String value = { owner = null, meta = (count << 2) | __KIND_INLINE,
+                             inline_buf = local };
             return value;
         }
         char* pointer = null;
         // SAFETY: `owner` has at least `count` bytes and is stored in the result.
         unsafe { pointer = &owner[0]; }
-        String value = { owner, pointer, (count << 2) | __KIND_HEAP, [] };
+        String value = { owner = owner, meta = (count << 2) | __KIND_HEAP, ext = pointer };
         return value;
     }
 
@@ -127,7 +133,8 @@ public const struct String {
         if count <= __SSO_CAPACITY {
             char[16] local = [];
             for i in 0..count { local[i] = bytes[i] as char; }
-            String value = { null, null, (count << 2) | __KIND_INLINE, local };
+            String value = { owner = null, meta = (count << 2) | __KIND_INLINE,
+                             inline_buf = local };
             return value;
         }
         // SAFETY: the fresh buffer is exactly `bytes.length()` bytes; every byte is copied.
@@ -135,7 +142,8 @@ public const struct String {
             char[] buffer = new char[count];
             for i in 0..count { buffer[i] = bytes[i] as char; }
             char* pointer = &buffer[0];
-            String value = { buffer, pointer, (count << 2) | __KIND_HEAP, [] };
+            String value = { owner = buffer, meta = (count << 2) | __KIND_HEAP,
+                             ext = pointer };
             return value;
         }
     }
@@ -153,7 +161,8 @@ public const struct String {
             // SAFETY: inline_buf lives inside this String for the call; the contract is read-only.
             unsafe { return (&inline_buf[0]) as char*; }
         }
-        return data;
+        // SAFETY: non-inline strings store a readable backing pointer in ext.
+        unsafe { return ext; }
     }
 
     public bool is_empty() const { return length() == 0; }
@@ -189,16 +198,18 @@ public const struct String {
             // SAFETY: from + take <= length(), so the inline slice is readable.
             unsafe { return String.__copy_bytes(&inline_buf[from], take); }
         }
-        char* view = data;
+        char* view = null;
+        // SAFETY: non-inline strings store a readable backing pointer in ext.
+        unsafe { view = ext; }
         if from > 0 {
             // SAFETY: from < length(), so the offset stays inside the backing bytes.
-            unsafe { view = data + from; }
+            unsafe { view = ext + from; }
         }
         if k == __KIND_HEAP {
-            String result = { owner, view, (take << 2) | __KIND_HEAP, [] };
+            String result = { owner = owner, meta = (take << 2) | __KIND_HEAP, ext = view };
             return result;
         }
-        String result = { null, view, (take << 2) | __KIND_STATIC, [] };
+        String result = { owner = null, meta = (take << 2) | __KIND_STATIC, ext = view };
         return result;
     }
 
@@ -217,7 +228,8 @@ public const struct String {
             char[16] local = [];
             for i in 0..left { local[i] = a.byte_unchecked(i) as char; }
             for i in 0..right { local[left + i] = b.byte_unchecked(i) as char; }
-            String value = { null, null, (total << 2) | __KIND_INLINE, local };
+            String value = { owner = null, meta = (total << 2) | __KIND_INLINE,
+                             inline_buf = local };
             return value;
         }
         // SAFETY: the fresh buffer is exactly `total` bytes; both sides are copied.
@@ -226,7 +238,8 @@ public const struct String {
             for i in 0..left { buffer[i] = a.byte_unchecked(i) as char; }
             for i in 0..right { buffer[left + i] = b.byte_unchecked(i) as char; }
             char* pointer = &buffer[0];
-            String value = { buffer, pointer, (total << 2) | __KIND_HEAP, [] };
+            String value = { owner = buffer, meta = (total << 2) | __KIND_HEAP,
+                             ext = pointer };
             return value;
         }
     }

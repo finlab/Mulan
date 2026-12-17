@@ -5941,8 +5941,8 @@ of the implicit prelude (decision 136).
   instead of one hardcoded `std.string`; the loader and directive-layout probe import the set
   implicitly and deduplicate `use` edges; lazy body building accepts a set of units, and
   explicitly imported `std.string` is also built on demand.
-- `libs/std/core/string.mu` defines `String` and its SSO layout (40 bytes:
-  `{char[] owner; char* data; isize meta; char[16] inline_buf}`): short strings (<=16 bytes)
+- `libs/std/core/string.mu` defines `String` and its SSO layout (32 bytes:
+  `{char[] owner; isize meta; union { char[16] inline_buf; char* ext; }}`: short strings (<=16 bytes)
   inline, long literals use an immortal static view, long owned strings keep an RC `char[]`
   owner; copy/move/assignment use derived field lifecycle; inline substrings copy, heap/static
   substrings share backing. The compiler-facing contract remains layout-agnostic and now also
@@ -5957,10 +5957,10 @@ of the implicit prelude (decision 136).
   prelude body building.
 - Tests: new regression `sso_string` and negative `string_helper_needs_use`; existing tests
   using moved high-level helpers add `use std.string;`; `string_layout` and
-  `if_sizeof_imported` update the `sizeof(String)` expectation from 24 to 40; minimal unit-test
+  `if_sizeof_imported` update the `sizeof(String)` expectation from 24 to 32; minimal unit-test
   String prelude adds the message-contract methods. Unit 636/636, regression 1238/1238,
   CTest 340/340; clean build zero warnings.
-- Performance/size: `sizeof(String)` grows 24 -> 40 bytes; short strings (including short
+- Performance/size: `sizeof(String)` grows 24 -> 32 bytes; short strings (including short
   literals and small concatenations/substrings) avoid heap allocation, long strings keep the
   previous owner-array behavior, and prelude compilation no longer includes high-level
   methods/free helpers. No L1 benchmark or linked-size comparison was run, so no

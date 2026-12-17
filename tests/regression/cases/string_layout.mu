@@ -9,7 +9,7 @@ int main() {
     String joined = small + large;
     String empty = {};
 
-    // SSO library layout: {char[] owner; char* data; isize meta; char[16] inline_buf} — 40 bytes.
+    // SSO library layout: {char[] owner; isize meta; union { char[16] inline_buf; char* ext; }} — 32 bytes.
     // SAFETY: the test driver only writes to stdout through C stdio.
     unsafe {
         printf(c"%d %d\n", sizeof(String) as int, sizeof(joined) as int);
