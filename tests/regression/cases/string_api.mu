@@ -1,4 +1,5 @@
 unit string_api;
+use std.string;
 
 // std.string high-level API: substr/split/trim/to_ascii_lower/StringBuilder and the
 // derived String comparisons.
@@ -39,8 +40,8 @@ int main() {
 
     char marker = 'x';
     String huge = "";
-    // SAFETY: the length is a deliberate arithmetic probe; no byte is read.
-    unsafe { huge = String.__from_static(&marker, 0x7FFFFFFFFFFFFFFF as isize); }
+    // SAFETY: the length is a deliberate arithmetic probe (SSO max length); no byte is read.
+    unsafe { huge = String.__from_static(&marker, 0x1FFFFFFFFFFFFFFF as isize); }
 
     StringBuilder overflow_builder = StringBuilder.with_capacity(1);
     overflow_builder.append("a");

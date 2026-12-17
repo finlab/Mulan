@@ -1,6 +1,7 @@
 unit iface_default_self;
 
 use cstd.stdio;
+use std.string;
 
 interface IVal {
     int core();

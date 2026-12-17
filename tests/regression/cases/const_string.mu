@@ -1,4 +1,5 @@
 unit const_string;
+use std.string;
 
 bool check<T: is_const(T)>() { return true; }
 

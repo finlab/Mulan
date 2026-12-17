@@ -43,7 +43,7 @@ HirBuilder::HirBuilder(std::vector<const ast::Program*> programs,
                        std::vector<std::vector<std::size_t>> uses, const SourceManager& sources,
                        StringInterner& interner, TypeTable& types, DiagnosticSink& diag,
                        bool single_threaded, std::uint32_t max_nesting,
-                       std::optional<std::uint32_t> lazy_bodies_unit,
+                       std::vector<std::uint32_t> lazy_bodies_units,
                        std::optional<std::uint32_t> entry_unit)
     : max_nesting_(max_nesting == 0 ? 1 : max_nesting),
       programs_(std::move(programs)),
@@ -57,7 +57,7 @@ HirBuilder::HirBuilder(std::vector<const ast::Program*> programs,
       interner_(interner),
       types_(types),
       diag_(diag),
-      lazy_bodies_unit_(lazy_bodies_unit) {
+      lazy_bodies_units_(std::move(lazy_bodies_units)) {
   uses_.resize(programs_.size());
   for (std::size_t i = 0; i < programs_.size(); ++i) {
     if (!programs_[i]->unit_name.empty()) {

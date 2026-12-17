@@ -2,6 +2,7 @@ unit option_basic;
 
 use std.option;
 use cstd.stdio;
+use std.string;
 
 Option<int> half(int x) {
     if x % 2 == 0 { return Some(x / 2); }

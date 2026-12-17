@@ -1,3 +1,5 @@
+use std.string;
+
 extern int strlen(const char* s);
 
 int main() {

@@ -3,6 +3,7 @@ unit enum_underlying;
 // `enum E : T` selects the underlying integer scalar: layout, signedness, casts,
 // f-string formatting, runtime variant checks, and C variadic promotion follow T.
 use cstd.stdio;
+use std.string;
 
 enum ByteE : byte { A = 0, B = 200, C = 255 }
 enum CharE : char { Neg = -1, Pos = 127 }

@@ -232,8 +232,8 @@ struct FrontEnd {
     std::vector<std::filesystem::path> roots = g_include_roots;
     roots.emplace_back("libs");
 #ifdef MUC_SOURCE_LIBS
-    // The prelude (`std.string`) must resolve even when the compiler runs outside the
-    // source tree, for example from the build directory under CTest.
+    // The core prelude must resolve even when the compiler runs outside the source tree,
+    // for example from the build directory under CTest.
     roots.emplace_back(MUC_SOURCE_LIBS);
 #endif
     // Keep one resolver for the whole run so repeated queries at the same prefix reuse the
@@ -266,15 +266,30 @@ struct FrontEnd {
       uses.push_back(unit.used_units);
     }
 
-    // The implicit prelude is compiled on demand: a program pays only for the `std.string`
-    // bodies it reaches. Compiling the prelude itself keeps every body eager.
-    std::optional<std::uint32_t> lazy_bodies_unit;
-    if (loaded.prelude_index.has_value() && *loaded.prelude_index != loaded.entry_index) {
-      lazy_bodies_unit = static_cast<std::uint32_t>(*loaded.prelude_index);
+    // The implicit prelude units are compiled on demand: a program pays only for the
+    // prelude bodies it reaches. Compiling a prelude unit itself keeps every body eager.
+    std::vector<std::uint32_t> lazy_bodies_units;
+    for (std::size_t prelude : loaded.prelude_indices) {
+      if (prelude == loaded.entry_index) continue;
+      const auto index = static_cast<std::uint32_t>(prelude);
+      if (std::find(lazy_bodies_units.begin(), lazy_bodies_units.end(), index) ==
+          lazy_bodies_units.end()) {
+        lazy_bodies_units.push_back(index);
+      }
+    }
+    // Explicitly imported high-level std.string is built on demand too, so using one helper
+    // does not compile every extension method body.
+    for (std::size_t i = 0; i < loaded.units.size(); ++i) {
+      if (i == loaded.entry_index || loaded.units[i].unit_name != "std.string") continue;
+      const auto index = static_cast<std::uint32_t>(i);
+      if (std::find(lazy_bodies_units.begin(), lazy_bodies_units.end(), index) ==
+          lazy_bodies_units.end()) {
+        lazy_bodies_units.push_back(index);
+      }
     }
 
     muc::HirBuilder builder(programs, uses, sources, interner, types, diag,
-                            build.single_thread, max_nesting, lazy_bodies_unit,
+                            build.single_thread, max_nesting, lazy_bodies_units,
                             static_cast<std::uint32_t>(entry_index));
     builder.set_comptime_environment(target, build, defines);
     hir_unit = builder.build();

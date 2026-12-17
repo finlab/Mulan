@@ -283,25 +283,26 @@ std::pair<llvm::Value*, llvm::Value*> Generator::exception_message_from_object(
     const std::size_t dot = name.rfind('.');
     if (dot != std::string_view::npos) name = name.substr(dot + 1);
     if (!types_.is_struct(field_type) || name != "String") continue;
-    const TypeInfo& str = types_.info(field_type);
-    int data_index = -1;
-    int len_index = -1;
-    for (std::size_t j = 0; j < str.fields.size(); ++j) {
-      if (str.fields[j].name == "data") data_index = static_cast<int>(j);
-      if (str.fields[j].name == "len") len_index = static_cast<int>(j);
+    // The compiler must not depend on String's layout. Ask the library contract for the
+    // non-allocating bytes/length view (std.core.string implements both methods).
+    const mir::MirFunction* data_fn = nullptr;
+    const mir::MirFunction* len_fn = nullptr;
+    for (const mir::MirFunction& function : unit_.functions) {
+      const std::string_view function_name = interner_.view(function.name);
+      if (function_name == "String.__message_data") data_fn = &function;
+      if (function_name == "String.__message_len") len_fn = &function;
     }
-    if (data_index < 0 || len_index < 0) return {no_ptr, zero};
-    llvm::Value* data_addr =
-        struct_field_address(builder, field_type, field_addr,
-                             static_cast<std::uint32_t>(data_index), false);
-    llvm::Value* len_addr =
-        struct_field_address(builder, field_type, field_addr,
-                             static_cast<std::uint32_t>(len_index), false);
-    llvm::Value* data = builder.CreateLoad(ptr, data_addr);
-    llvm::Value* len_value = builder.CreateLoad(type(str.fields[len_index].type), len_addr);
-    llvm::Value* len = types_.is_signed_integer(str.fields[len_index].type)
-                           ? builder.CreateSExtOrTrunc(len_value, i64)
-                           : builder.CreateZExtOrTrunc(len_value, i64);
+    if (data_fn == nullptr || len_fn == nullptr ||
+        data_fn->id.value() >= llvm_functions_.size() ||
+        len_fn->id.value() >= llvm_functions_.size()) {
+      return {no_ptr, zero};
+    }
+    llvm::Function* data_function = llvm_functions_.at(data_fn->id.value());
+    llvm::Function* len_function = llvm_functions_.at(len_fn->id.value());
+    if (data_function == nullptr || len_function == nullptr) return {no_ptr, zero};
+    llvm::Value* data = builder.CreateCall(data_function, {field_addr});
+    llvm::Value* len_value = builder.CreateCall(len_function, {field_addr});
+    llvm::Value* len = builder.CreateSExtOrTrunc(len_value, i64);
     return {data, len};
   }
   return {no_ptr, zero};

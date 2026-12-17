@@ -2,6 +2,7 @@ unit define_runtime;
 
 use std.comptime;
 use cstd.stdio;
+use std.string;
 
 const long N = get_define_int("FOO");
 const String S = get_define_string("NAME");

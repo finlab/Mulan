@@ -2,6 +2,7 @@ unit assert_basic;
 
 use std.debug;
 use cstd.stdio;
+use std.string;
 
 int main() {
     assert(true);

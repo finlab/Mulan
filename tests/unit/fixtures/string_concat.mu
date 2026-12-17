@@ -1,3 +1,5 @@
+use std.string;
+
 int main() {
     String a = "ab";
     String b = "cd";

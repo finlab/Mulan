@@ -54,13 +54,13 @@ class HirBuilder {
   HirBuilder(const ast::Program& program, const SourceManager& sources, StringInterner& interner,
              TypeTable& types, DiagnosticSink& diag, std::uint32_t max_nesting = 256);
   // Multi-unit form. `uses[i]` lists the unit indices that unit i directly uses.
-  // `lazy_bodies_unit` selects a library unit (the implicit prelude) whose bodies are built
-  // only when a built body references them; nullopt builds every body eagerly.
+  // `lazy_bodies_units` selects library units (the implicit core prelude) whose bodies are
+  // built only when a built body references them; empty builds every body eagerly.
   HirBuilder(std::vector<const ast::Program*> programs,
              std::vector<std::vector<std::size_t>> uses, const SourceManager& sources,
              StringInterner& interner, TypeTable& types, DiagnosticSink& diag,
              bool single_threaded = false, std::uint32_t max_nesting = 256,
-             std::optional<std::uint32_t> lazy_bodies_unit = std::nullopt,
+             std::vector<std::uint32_t> lazy_bodies_units = {},
              std::optional<std::uint32_t> entry_unit = std::nullopt);
 
   // Always returns a unit; user errors are reported to the sink. Pass functions are declared
@@ -1608,8 +1608,8 @@ class HirBuilder {
   // A unit is reachable by name only through a direct `use` edge (or from itself).
   [[nodiscard]] bool unit_imported(std::uint32_t unit) const;
   std::vector<BodyEntry> bodies_;
-  // The library unit whose bodies are built on demand; the implicit `std.string` prelude.
-  std::optional<std::uint32_t> lazy_bodies_unit_;
+  // Library units whose bodies are built on demand; the implicit core prelude units.
+  std::vector<std::uint32_t> lazy_bodies_units_;
   // Bodies of methods synthesized from generic extensions (`extend Option<T>`); they are
   // checked only when the method is actually resolved by a call.
   std::unordered_map<std::uint32_t, BodyEntry> lazy_extension_bodies_;

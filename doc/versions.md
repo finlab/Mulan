@@ -5932,6 +5932,40 @@ Implement runtime initialization and cleanup of unit objects (decisions 128 and 
   one `atexit` registration per unit (the spec-mandated new behavior). No L1 benchmark or
   linked-size comparison was run, so no faster/smaller claim is made.
 
+#### build 844 — 2026-12-18
+
+Split the String core into `std.core.string`, implement SSO, and move high-level String API out
+of the implicit prelude (decision 136).
+
+- Prelude units are now a fixed core set (`kPreludeUnitNames`, currently `std.core.string`)
+  instead of one hardcoded `std.string`; the loader and directive-layout probe import the set
+  implicitly and deduplicate `use` edges; lazy body building accepts a set of units, and
+  explicitly imported `std.string` is also built on demand.
+- `libs/std/core/string.mu` defines `String` and its SSO layout (40 bytes:
+  `{char[] owner; char* data; isize meta; char[16] inline_buf}`): short strings (<=16 bytes)
+  inline, long literals use an immortal static view, long owned strings keep an RC `char[]`
+  owner; copy/move/assignment use derived field lifecycle; inline substrings copy, heap/static
+  substrings share backing. The compiler-facing contract remains layout-agnostic and now also
+  includes `__message_len`/`__message_data` for uncaught-exception reporting.
+- `libs/std/string.mu` becomes an explicit `use` unit: `extend String` high-level methods
+  (`char_at`/`cstr`/`concat`/`trim`/`to_ascii_lower`/`split`), free helpers
+  (`starts_with`/`ends_with`/`index_of`/`contains`/`repeat`), and `StringBuilder`. Core
+  statics/layout-dependent primitives (`from_bytes`, `substr`, `__from_owned`) stay in
+  `std.core.string`.
+- Codegen uncaught-exception message extraction calls the String contract methods instead of
+  reading `message` object fields (`data`/`len`); both contract methods stay eager under lazy
+  prelude body building.
+- Tests: new regression `sso_string` and negative `string_helper_needs_use`; existing tests
+  using moved high-level helpers add `use std.string;`; `string_layout` and
+  `if_sizeof_imported` update the `sizeof(String)` expectation from 24 to 40; minimal unit-test
+  String prelude adds the message-contract methods. Unit 636/636, regression 1238/1238,
+  CTest 340/340; clean build zero warnings.
+- Performance/size: `sizeof(String)` grows 24 -> 40 bytes; short strings (including short
+  literals and small concatenations/substrings) avoid heap allocation, long strings keep the
+  previous owner-array behavior, and prelude compilation no longer includes high-level
+  methods/free helpers. No L1 benchmark or linked-size comparison was run, so no
+  faster/smaller claim is made.
+
 #### build 843 — 2026-12-18
 
 Add compile-time static data constants and the `embed("path")` built-in (decision 135).

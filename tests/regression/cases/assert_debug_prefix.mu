@@ -2,6 +2,7 @@ unit assert_debug_prefix;
 
 use std.debug;
 use cstd.stdio;
+use std.string;
 
 int main() {
     try {
