@@ -343,8 +343,14 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
               if (function.is_variadic && i >= param_types.size()) {
                 const TypeId arg_type = unit_.expr(arg).type;
                 if (!types_.is_error(arg_type) && !c_abi_compatible(arg_type)) {
-                  error(call.args[i]->span, DiagId::SemaTypeMismatch,
-                        "variadic argument type is not C-compatible");
+                  if (type_contains_safe_function_pointer(arg_type)) {
+                    error(call.args[i]->span, DiagId::CAbiType,
+                          "variadic argument type is not C-compatible: C function pointer "
+                          "types must be declared 'unsafe (...)' (S17.3.R01.8)");
+                  } else {
+                    error(call.args[i]->span, DiagId::SemaTypeMismatch,
+                          "variadic argument type is not C-compatible");
+                  }
                 }
               }
               args.push_back(arg);

@@ -82,3 +82,18 @@ int c_vararg_struct_sum(int n, ...) {
     va_end(ap);
     return total;
 }
+
+#pragma pack(push,1)
+typedef struct { unsigned char a; long long b; unsigned char c; } PackedP;
+#pragma pack(pop)
+typedef union { int i; float f; } PU;
+
+int cp_sum(PackedP p) { return p.a + (int)p.b + p.c; }
+int cp_cb(PackedP p, int k) { return p.a + (int)p.b + p.c + k; }
+typedef int (*pcb)(PackedP, int);
+pcb c_get_pcb(void) { return cp_cb; }
+
+PU pu_make(int i) { PU u; u.i = i; return u; }
+PU pu_cb(PU u, int k) { PU r; r.i = u.i + k; return r; }
+typedef PU (*pucb)(PU, int);
+pucb c_get_pucb(void) { return pu_cb; }

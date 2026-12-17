@@ -199,7 +199,7 @@ def emit_defs(data: dict) -> str:
         if size != field_size * 2:
             lines.append("// warning: %s size %d differs from two fields" % (name, size))
     lines.append("")
-    lines.append("public type signal_handler = (int) => void;")
+    lines.append("public type signal_handler = unsafe (int) => void;")
     lines.append("")
     return "\n".join(lines)
 

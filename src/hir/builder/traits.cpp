@@ -589,6 +589,25 @@ void HirBuilder::validate_para_captures() {
   pending_para_captures_.clear();
 }
 
+bool HirBuilder::type_contains_safe_function_pointer(TypeId type) const {
+  if (!types_.valid(type) || types_.is_error(type)) return false;
+  type = types_.unqualified(type);
+  if (types_.kind(type) == TypeKind::FunctionPointer) {
+    return !types_.info(type).is_unsafe;
+  }
+  switch (types_.kind(type)) {
+    case TypeKind::Array:
+      return type_contains_safe_function_pointer(types_.info(type).element);
+    case TypeKind::Struct:
+    case TypeKind::Union:
+      for (const StructField& field : types_.info(type).fields) {
+        if (type_contains_safe_function_pointer(field.type)) return true;
+      }
+      return false;
+    default: return false;
+  }
+}
+
 bool HirBuilder::c_abi_compatible(TypeId type) const {
   if (is_string_type(type)) return false;  // S13.4.R02.7 / S17
   if (types_.is_elements(type)) return false;
@@ -608,8 +627,10 @@ bool HirBuilder::c_abi_compatible(TypeId type) const {
     case TypeKind::USize:
     case TypeKind::ISize:
     case TypeKind::Pointer:
-    case TypeKind::FunctionPointer:
     case TypeKind::Enum: return true;
+    // C ABI function pointers are always the `unsafe (...)` form (S17.3.R01.8);
+    // a safe function pointer uses the Mulan ABI.
+    case TypeKind::FunctionPointer: return types_.info(type).is_unsafe;
     // `void` returns are C-compatible; void parameters are rejected by the parameter checks.
     case TypeKind::Void: return true;
     case TypeKind::Array:

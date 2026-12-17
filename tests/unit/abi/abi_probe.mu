@@ -42,13 +42,25 @@ extern U5 c_make_u5(int i);
 extern int c_read_u5(U5 u);
 extern int c_call_mulan_odd();
 extern int printf(const char* fmt, ...);
-extern void c_sort(int* data, usize n, (void*, void*) => int cmp);
+extern void c_sort(int* data, usize n, unsafe (void*, void*) => int cmp);
 extern int c_read_export();
 extern int c_big_sum(Big b);
 extern Big c_make_big(int seed);
 extern int c_call_mulan_add();
 extern unsafe (P, int) => int c_get_cb();
 extern unsafe (int) => Big c_get_make();
+packed struct PackedP {
+    public byte a;
+    public long b;
+    public byte c;
+}
+union PU {
+    int i;
+    float f;
+}
+extern int cp_sum(PackedP p);
+extern unsafe (PackedP, int) => int c_get_pcb();
+extern unsafe (PU, int) => PU c_get_pucb();
 extern int c_vararg_struct_sum(int n, ...);
 
 export int mulan_add(int a, int b) noexcept { return a + b; }
@@ -110,7 +122,7 @@ int main() {
         if u.i != 41 { return 7; }
         if printf(c"%d\n", 42) <= 0 { return 8; }
         int[4] data = [4, 1, 3, 2];
-        c_sort(&data[0], 4, cmp);
+        c_sort(&data[0], 4, cmp as unsafe (void*, void*) => int);
         if data[0] != 1 { return 9; }
         if data[3] != 4 { return 10; }
         if c_read_export() != 7 { return 11; }
@@ -143,6 +155,13 @@ int main() {
         if c_small_next(SmallColor.A) != SmallColor.B { return 28; }
         if c_small_sum(SmallColor.A, SmallColor.B) != 401 { return 29; }
         if c_call_mulan_small() != 201 { return 30; }
+        PackedP pp = { a = 1, b = 2, c = 3 };
+        if cp_sum(pp) != 6 { return 31; }
+        auto pcb = c_get_pcb();
+        if pcb(pp, 4) != 10 { return 32; }
+        PU pu = { i = 7 };
+        auto pucb = c_get_pucb();
+        if pucb(pu, 2).i != 9 { return 33; }
     }
     return 0;
 }

@@ -133,7 +133,7 @@ PRIMITIVES = {
     "__darwin_wctrans_t": "wctrans_t",
     "__p_sig_fn_t": "signal_handler",
     "__sighandler_t": "signal_handler",
-    "__compar_fn_t": "(const void*, const void*) => int",
+    "__compar_fn_t": "unsafe (const void*, const void*) => int",
     "float": "float",
     "double": "double",
     "_Bool": "bool",
@@ -183,7 +183,7 @@ def map_type(text: str, os_name: str) -> str:
     if fn:
         return_type = map_type(fn.group(1), os_name)
         params = map_type_list(fn.group(2), os_name)
-        return "(" + ", ".join(params) + ") => " + return_type
+        return "unsafe (" + ", ".join(params) + ") => " + return_type
 
     pointer = re.match(r"^(.*?)\*\s*(?:const\s*)*$", text)
     if pointer and pointer.group(1).strip():

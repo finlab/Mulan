@@ -388,13 +388,25 @@ void HirBuilder::declare_functions() {
     if (function->is_extern || function->is_export) {
       
       if (!c_abi_compatible(lowered.return_type)) {
-        error(function->span, DiagId::SemaTypeMismatch,
-              "extern return type is not C-compatible");
+        if (type_contains_safe_function_pointer(lowered.return_type)) {
+          error(function->span, DiagId::CAbiType,
+                "extern/export return type is not C-compatible: C function pointer types "
+                "must be declared 'unsafe (...)' (S17.3.R01.8)");
+        } else {
+          error(function->span, DiagId::SemaTypeMismatch,
+                "extern return type is not C-compatible");
+        }
       }
       for (LocalId param : lowered.params) {
         if (!c_abi_compatible(lowered.locals[param.value()].type)) {
-          error(function->span, DiagId::SemaTypeMismatch,
-                "extern parameter type is not C-compatible");
+          if (type_contains_safe_function_pointer(lowered.locals[param.value()].type)) {
+            error(function->span, DiagId::CAbiType,
+                  "extern/export parameter type is not C-compatible: C function pointer "
+                  "types must be declared 'unsafe (...)' (S17.3.R01.8)");
+          } else {
+            error(function->span, DiagId::SemaTypeMismatch,
+                  "extern parameter type is not C-compatible");
+          }
         }
       }
       if (function->is_export) {
