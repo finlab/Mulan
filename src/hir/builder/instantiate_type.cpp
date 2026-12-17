@@ -123,6 +123,7 @@ TypeId HirBuilder::instantiate_generic_class(
   // dynamic array element can refer to the instance being defined.
   const TypeId instance =
       types_.declare_aggregate_type(instance_key, display, declaration->is_class);
+  type_decl_units_[instance.value()] = generic.unit;
   if (declaration->is_class && declaration->is_shared) {
     shared_classes_[instance.value()] = SharedClassState{};
   }
@@ -517,6 +518,11 @@ TypeId HirBuilder::instantiate_generic_class(
       }
     }
     current_unit_ = saved_unit;
+    std::unordered_set<std::uint32_t> reported_sealed;
+    for (TypeId interface_type : conformed) {
+      check_sealed_conformance(instance, interface_type, declaration->span,
+                               &reported_sealed);
+    }
     synthesize_interface_defaults(instance, conformed);
     class_interfaces_[instance.value()] = conformed;
     for (TypeId interface_type : conformed) {
@@ -591,6 +597,7 @@ TypeId HirBuilder::instantiate_generic_variant(
   // Register an empty instance first so a payload can point at the variant being defined
   // (`Node Tree<T>*`).
   const TypeId instance = types_.declare_variant(instance_key, display);
+  type_decl_units_[instance.value()] = generic.unit;
   generic_instances_[instance_key] = instance;
   generic_instance_args_[instance.value()] = {
       std::string(interner_.view(declaration->name)), arguments, {}};
@@ -718,6 +725,7 @@ TypeId HirBuilder::instantiate_generic_union(
   }
   check_type_constraints(type_param_names, type_constraints, arguments, span);
   const TypeId instance = types_.declare_union(instance_key, display);
+  type_decl_units_[instance.value()] = generic.unit;
   generic_instances_[instance_key] = instance;
   generic_instance_args_[instance.value()] = {
       std::string(interner_.view(declaration->name)), arguments, value_arguments};

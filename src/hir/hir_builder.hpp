@@ -962,7 +962,40 @@ class HirBuilder {
   [[nodiscard]] bool is_throwable(TypeId type) const;
   [[nodiscard]] std::optional<std::uint32_t> variant_alt(TypeId type,
                                                         std::string_view name) const;
+  struct ExtensionEvidence {
+    TypeId target = {};
+    TypeId interface_type = {};
+    std::vector<TypeId> conformed;  // interface_type plus its interface supers
+    std::uint32_t unit = 0;
+    ast::Visibility visibility = ast::Visibility::None;
+    Span span;
+    bool valid = true;
+    bool skip_merge = false;
+    bool validated = false;
+  };
   [[nodiscard]] bool class_conforms(TypeId concrete, TypeId interface_type) const;
+  [[nodiscard]] bool class_conforms_from(std::uint32_t consumer, TypeId concrete,
+                                         TypeId interface_type) const;
+  [[nodiscard]] std::vector<TypeId> visible_conformed_interfaces_from(
+      TypeId concrete, std::uint32_t consumer) const;
+  [[nodiscard]] std::vector<TypeId> visible_conformed_interfaces(TypeId concrete) const;
+  [[nodiscard]] std::uint32_t conformance_consumer_unit() const;
+  // Library of the declaration owning `type` (generic instances use their template's
+  // unit; builtin/prelude types without a unit belong to the standard side, "std").
+  [[nodiscard]] std::string type_library(TypeId type) const;
+  // Reports the sealed-family constraint for `concrete` conforming to `interface_type`
+  // at `span`; returns true when a sealed interface in the chain is from another library.
+  bool check_sealed_conformance(TypeId concrete, TypeId interface_type, Span span,
+                                std::unordered_set<std::uint32_t>* reported);
+  // Returns true when both evidence declarations can be visible to some loaded unit.
+  [[nodiscard]] bool evidence_visibility_overlaps(const ExtensionEvidence& left,
+                                                  const ExtensionEvidence& right) const;
+  [[nodiscard]] std::optional<std::string> hidden_evidence_hint(
+      TypeId concrete, TypeId interface_type, std::uint32_t consumer) const;
+  void collect_extension_conformance(const ast::ExtendDecl* declaration,
+                                     std::uint32_t unit);
+  void finalize_extension_evidence_declarations();
+  void validate_remaining_extension_evidence();
   void check_union_field_read(const hir::HirPlace& place, Span span);
 
   [[nodiscard]] static ast::Visibility effective_visibility(ast::Visibility visibility) {
@@ -1173,6 +1206,7 @@ class HirBuilder {
     std::vector<std::string> notes;
     std::unordered_map<InternedString, TypeId> type_bindings;
     std::unordered_map<InternedString, std::int64_t> value_bindings;
+    std::uint32_t consumer_unit = 0;
   };
   std::vector<DeferredConstraint> deferred_constraints_;
   // Constructors write into the object under construction, not into caller storage.
@@ -1335,7 +1369,13 @@ class HirBuilder {
   std::unordered_map<std::uint32_t, std::vector<TypeId>> interface_supers_;
   std::vector<std::pair<TypeId, const ast::InterfaceDecl*>> all_interfaces_;
   std::unordered_map<std::uint32_t, std::vector<TypeId>> class_interfaces_;
-  std::unordered_map<std::uint32_t, std::vector<const ast::TypeExpr*>> extensions_;
+  std::vector<ExtensionEvidence> extension_evidence_;
+  // Declaration unit of each non-builtin type (generic instances map to their template's
+  // unit). Builtin/prelude types absent from this map belong to "std".
+  std::unordered_map<std::uint32_t, std::uint32_t> type_decl_units_;
+  // Set while lowering a generic declaration's constraint whose visibility must be judged
+  // at the call site rather than in the template's declaration unit.
+  std::optional<std::uint32_t> conformance_consumer_override_;
   struct AliasSymbol {
     const ast::TypeAliasDecl* declaration = nullptr;
     std::uint32_t unit = 0;

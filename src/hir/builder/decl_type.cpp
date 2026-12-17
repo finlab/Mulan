@@ -96,6 +96,7 @@ void HirBuilder::declare_enums() {
       const TypeId type = types_.enum_type(type_key(current_unit_, name, visibility), name,
                                            variants, underlying);
       type_symbols_[declaration->name].push_back({type, current_unit_, visibility});
+      type_decl_units_[type.value()] = current_unit_;
       pending_enums_[type.value()] = PendingEnum{declaration, current_unit_};
     }
   }
@@ -432,13 +433,6 @@ void HirBuilder::validate_pending_packed_fields() {
   }
 }
 
-bool HirBuilder::class_conforms(TypeId concrete, TypeId interface_type) const {
-  const auto found = class_interfaces_.find(concrete.value());
-  return found != class_interfaces_.end() &&
-         std::find(found->second.begin(), found->second.end(), interface_type) !=
-             found->second.end();
-}
-
 std::optional<std::uint32_t> HirBuilder::variant_alt(TypeId type,
                                                     std::string_view name) const {
   if (!types_.is_variant(type)) return std::nullopt;
@@ -546,6 +540,7 @@ void HirBuilder::declare_union_names() {
       const TypeId type =
           types_.declare_union(type_key(current_unit_, name, visibility), name);
       type_symbols_[declaration->name].push_back({type, current_unit_, visibility});
+      type_decl_units_[type.value()] = current_unit_;
       pending_unions_.push_back({declaration, current_unit_, type});
     }
   }
@@ -654,6 +649,7 @@ void HirBuilder::declare_variant_names() {
       const TypeId type =
           types_.declare_variant(type_key(current_unit_, name, visibility), name);
       type_symbols_[declaration->name].push_back({type, current_unit_, visibility});
+      type_decl_units_[type.value()] = current_unit_;
       pending_variants_.push_back({declaration, current_unit_, type});
     }
   }
@@ -753,6 +749,7 @@ void HirBuilder::declare_interfaces() {
     const TypeId type =
         types_.interface_type(type_key(current_unit_, name, visibility), name);
     type_symbols_[declaration->name].push_back({type, current_unit_, visibility});
+    type_decl_units_[type.value()] = current_unit_;
     interface_decls_.emplace(name, std::pair<const ast::InterfaceDecl*, std::uint32_t>{
                                        declaration, current_unit_});
     all_interfaces_.emplace_back(type, declaration);
@@ -1006,6 +1003,7 @@ void HirBuilder::declare_struct_names() {
         string_decl_span_ = declaration->span;
       }
       type_symbols_[declaration->name].push_back({type, current_unit_, visibility});
+      type_decl_units_[type.value()] = current_unit_;
       pending_aggregates_.push_back({declaration, current_unit_, type});
     }
   }

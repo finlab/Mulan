@@ -378,12 +378,24 @@ std::optional<FuncId> HirBuilder::find_interface_implementation(
 }
 
 void HirBuilder::check_conformance() {
+  struct ConformanceItem {
+    bool is_evidence = false;
+    std::size_t evidence_index = 0;
+    const ast::TypeExpr* expr = nullptr;
+    TypeId interface_type = {};
+    Span span;
+  };
+  struct SeenConformance {
+    bool is_evidence = false;
+    std::size_t evidence_index = 0;
+  };
   for (std::size_t unit = 0; unit < programs_.size(); ++unit) {
     current_unit_ = static_cast<std::uint32_t>(unit);
     for (const ast::StructDecl* declaration : programs_[unit]->structs) {
       if (!declaration->type_params.empty()) continue;  // conformance is per instance
       std::unordered_set<std::uint32_t> seen;
-      std::vector<TypeId> conformed;
+      std::unordered_map<std::uint32_t, SeenConformance> seen_sources;
+      std::vector<TypeId> own_conformed;
       TypeId owner_type = types_.error_type();
       if (const auto symbols = type_symbols_.find(declaration->name);
           symbols != type_symbols_.end()) {
@@ -391,46 +403,104 @@ void HirBuilder::check_conformance() {
           if (symbol.unit == current_unit_) owner_type = symbol.type;
         }
       }
-      std::vector<const ast::TypeExpr*> interface_exprs;
-      interface_exprs.insert(interface_exprs.end(), declaration->interfaces.begin(),
-                             declaration->interfaces.end());
-      if (const auto extended = extensions_.find(owner_type.value());
-          extended != extensions_.end()) {
-        interface_exprs.insert(interface_exprs.end(), extended->second.begin(),
-                               extended->second.end());
-      }
-      if (interface_exprs.empty()) continue;
-      for (const ast::TypeExpr* interface_expr : interface_exprs) {
+      std::vector<ConformanceItem> items;
+      for (const ast::TypeExpr* interface_expr : declaration->interfaces) {
         if (interface_expr == nullptr) continue;
-        const TypeId interface_type = lower_type(*interface_expr);
-        if (types_.is_error(interface_type)) continue;
-        if (!types_.is_interface(interface_type)) {
-          if (declaration->is_class) {
-            if (types_.is_class(interface_type)) {
-              error(interface_expr->span, DiagId::ClassInherit,
-                    "class inheritance is not supported; classes only implement interfaces");
+        ConformanceItem item;
+        item.expr = interface_expr;
+        item.span = interface_expr->span;
+        items.push_back(item);
+      }
+      for (std::size_t index = 0; index < extension_evidence_.size(); ++index) {
+        const ExtensionEvidence& evidence = extension_evidence_[index];
+        if (!evidence.valid || evidence.skip_merge || evidence.validated) continue;
+        if (evidence.target != owner_type) continue;
+        ConformanceItem item;
+        item.is_evidence = true;
+        item.evidence_index = index;
+        item.interface_type = evidence.interface_type;
+        item.span = evidence.span;
+        items.push_back(item);
+      }
+      if (items.empty()) continue;
+      for (const ConformanceItem& item : items) {
+        TypeId interface_type = item.interface_type;
+        if (!item.is_evidence) {
+          interface_type = lower_type(*item.expr);
+          if (types_.is_error(interface_type)) continue;
+          if (!types_.is_interface(interface_type)) {
+            if (declaration->is_class) {
+              if (types_.is_class(interface_type)) {
+                error(item.span, DiagId::ClassInherit,
+                      "class inheritance is not supported; classes only implement interfaces");
+              } else {
+                error(item.span, DiagId::ClassBase,
+                      "a class declaration cannot name a base class; ':' accepts interfaces only");
+              }
             } else {
-              error(interface_expr->span, DiagId::ClassBase,
-                    "a class declaration cannot name a base class; ':' accepts interfaces only");
+              error(item.span, DiagId::SemaTypeMismatch,
+                    "'" + type_name(interface_type) + "' is not an interface");
             }
-          } else {
-            error(interface_expr->span, DiagId::SemaTypeMismatch,
-                  "'" + type_name(interface_type) + "' is not an interface");
+            continue;
           }
-          continue;
         }
-        if (!seen.insert(interface_type.value()).second) {
-          error(interface_expr->span, DiagId::SemaDuplicateName,
-                "duplicate conformance to '" + type_name(interface_type) + "'");
-          continue;
-        }
-        conformed.push_back(interface_type);
-        std::vector<TypeId> inherited;
-        collect_supers(interface_type, inherited);
-        for (TypeId super : inherited) {
-          if (std::find(conformed.begin(), conformed.end(), super) == conformed.end()) {
-            conformed.push_back(super);
+        if (!item.is_evidence) {
+          if (!seen.insert(interface_type.value()).second) {
+            error(item.span, DiagId::SemaDuplicateName,
+                  "duplicate conformance to '" + type_name(interface_type) + "'");
+            continue;
           }
+          seen_sources[interface_type.value()] =
+              SeenConformance{false, 0};
+          own_conformed.push_back(interface_type);
+          std::vector<TypeId> inherited;
+          collect_supers(interface_type, inherited);
+          for (TypeId super : inherited) {
+            if (std::find(own_conformed.begin(), own_conformed.end(), super) ==
+                own_conformed.end()) {
+              own_conformed.push_back(super);
+            }
+          }
+        } else {
+          ExtensionEvidence& evidence =
+              extension_evidence_[item.evidence_index];
+          if (std::find(own_conformed.begin(), own_conformed.end(), interface_type) !=
+              own_conformed.end()) {
+            error(item.span, DiagId::SemaDuplicateName,
+                  "duplicate conformance to '" + type_name(interface_type) + "'");
+            evidence.valid = false;
+            continue;
+          }
+          if (const auto prior = seen.find(interface_type.value());
+              prior != seen.end()) {
+            const SeenConformance& source = seen_sources[interface_type.value()];
+            if (!source.is_evidence) {
+              error(item.span, DiagId::SemaDuplicateName,
+                    "duplicate conformance to '" + type_name(interface_type) + "'");
+              evidence.valid = false;
+            } else {
+              ExtensionEvidence& earlier =
+                  extension_evidence_[source.evidence_index];
+              if (earlier.unit == evidence.unit) {
+                error(item.span, DiagId::SemaDuplicateName,
+                      "duplicate extension evidence for conformance to '" +
+                          type_name(interface_type) + "'");
+                evidence.valid = false;
+              } else if (evidence_visibility_overlaps(earlier, evidence)) {
+                error(item.span, DiagId::SemaDuplicateName,
+                      "ambiguous extension evidence for conformance to '" +
+                          type_name(interface_type) + "'");
+                evidence.valid = false;
+              } else {
+                evidence.skip_merge = true;
+              }
+            }
+            continue;
+          }
+          seen.insert(interface_type.value());
+          seen_sources[interface_type.value()] =
+              SeenConformance{true, item.evidence_index};
+          evidence.validated = true;
         }
         const bool builtin_root = interface_type == types_.error_interface_type() ||
                                   interface_type == types_.exception_interface_type();
@@ -451,22 +521,27 @@ void HirBuilder::check_conformance() {
         }
         if (has_decl) {
           interface_decl = found_decl.first;
-          if (!can_see(found_decl.second,
+          if (!item.is_evidence &&
+              !can_see(found_decl.second,
                        effective_visibility(interface_decl->visibility))) {
-            error(interface_expr->span, DiagId::SemaPrivateAccess,
+            error(item.span, DiagId::SemaPrivateAccess,
                   "interface '" + type_name(interface_type) + "' is not visible here");
             interface_decl = nullptr;
           }
         }
         if (interface_decl == nullptr) {
-          error(interface_expr->span, DiagId::SemaUnknownName,
+          error(item.span, DiagId::SemaUnknownName,
                 "missing interface declaration for '" +
                     type_name(interface_type) + "'");
+          if (item.is_evidence) {
+            extension_evidence_[item.evidence_index].valid = false;
+          }
           continue;
         }
         const std::vector<InterfaceSig>* required_sigs =
             interface_signatures(interface_type);
         if (required_sigs == nullptr) continue;
+        const Span owner_span = item.is_evidence ? item.span : declaration->span;
         for (const InterfaceSig& required : *required_sigs) {
           const auto matches_type = [&](TypeId required_type, TypeId actual) {
             return substitute_self_type(required_type, owner_type) == actual;
@@ -658,16 +733,24 @@ void HirBuilder::check_conformance() {
               }
             }
             if (!matched) {
-              if (required.declaration != nullptr &&
-                  required.declaration->body != nullptr) {
+              const bool static_default =
+                  required.declaration != nullptr &&
+                  required.declaration->body != nullptr;
+              if (static_default && !item.is_evidence) {
                 // The interface default is synthesized by
                 // synthesize_interface_defaults after declaration conformance.
+              } else if (static_default) {
+                error(owner_span, DiagId::SemaTypeMismatch,
+                      "type '" + std::string(interner_.view(declaration->name)) +
+                          "' must provide a matching static interface member '" +
+                          required_signature +
+                          "' (extend does not synthesize static members)");
               } else if (candidate != nullptr) {
                 error(candidate->span, DiagId::SemaTypeMismatch,
                       "missing static interface member overload '" +
                           required_signature + "'");
               } else {
-                error(declaration->span, DiagId::SemaTypeMismatch,
+                error(owner_span, DiagId::SemaTypeMismatch,
                       "type '" + std::string(interner_.view(declaration->name)) +
                           "' does not implement static interface member '" +
                           required_signature + "'");
@@ -852,7 +935,7 @@ void HirBuilder::check_conformance() {
                         "' has a mismatched signature");
               continue;
             }
-            error(declaration->span, DiagId::SemaTypeMismatch,
+            error(owner_span, DiagId::SemaTypeMismatch,
                   "type '" + std::string(interner_.view(declaration->name)) +
                       "' does not implement interface method '" +
                       std::string(interner_.view(required.name)) + "'");
@@ -901,40 +984,29 @@ void HirBuilder::check_conformance() {
           }
         }
       }
-      if (!conformed.empty()) {
+      if (!own_conformed.empty()) {
         const bool conforms_error =
-            std::find(conformed.begin(), conformed.end(),
-                      types_.error_interface_type()) != conformed.end();
+            std::find(own_conformed.begin(), own_conformed.end(),
+                      types_.error_interface_type()) != own_conformed.end();
         const bool conforms_exception =
-            std::find(conformed.begin(), conformed.end(),
-                      types_.exception_interface_type()) != conformed.end();
+            std::find(own_conformed.begin(), own_conformed.end(),
+                      types_.exception_interface_type()) != own_conformed.end();
         if (conforms_error && conforms_exception) {
           error(declaration->span, DiagId::ThrowableBothRoots,
                 "a class cannot implement both Error and Exception");
         }
         // Sealed interfaces require implementers in the same library (S09.3.R01.6).
-        for (TypeId iface : conformed) {
-          if (!sealed_interfaces_.contains(iface.value())) continue;
-          const auto owner =
-              interface_decls_.find(std::string(types_.name(iface)));
-          if (owner == interface_decls_.end()) continue;
-          const std::string interface_library =
-              unit_library(programs_[owner->second.second]->unit_name);
-          const std::string implementer_library =
-              unit_library(programs_[current_unit_]->unit_name);
-          if (interface_library != implementer_library) {
-            error(declaration->span, DiagId::SealedIfaceEvidence,
-                  "implementers of the sealed interface '" +
-                      std::string(types_.name(iface)) +
-                      "' must be in the same library");
-          }
+        std::unordered_set<std::uint32_t> reported_sealed;
+        for (TypeId iface : own_conformed) {
+          check_sealed_conformance(owner_type, iface, declaration->span,
+                                   &reported_sealed);
         }
         if (const auto symbols = type_symbols_.find(declaration->name);
             symbols != type_symbols_.end()) {
           for (const TypeSymbol& symbol : symbols->second) {
             if (symbol.unit == current_unit_) {
-              class_interfaces_[symbol.type.value()] = conformed;
-              synthesize_static_interface_defaults(symbol.type, conformed);
+              class_interfaces_[symbol.type.value()] = own_conformed;
+              synthesize_static_interface_defaults(symbol.type, own_conformed);
             }
           }
         }
@@ -964,6 +1036,21 @@ void HirBuilder::check_conformance() {
   for (const auto& [concrete, interfaces] : class_interfaces_) {
     for (TypeId interface_type : interfaces) {
       append_conformance(TypeId{concrete}, interface_type);
+    }
+  }
+  validate_remaining_extension_evidence();
+  for (const ExtensionEvidence& evidence : extension_evidence_) {
+    if (!evidence.valid || evidence.skip_merge || !evidence.validated) continue;
+    for (TypeId interface_type : evidence.conformed) {
+      bool emitted = false;
+      for (const hir::HirUnit::Conformance& conformance : unit_.conformances) {
+        if (conformance.concrete == evidence.target &&
+            conformance.interface_type == interface_type) {
+          emitted = true;
+          break;
+        }
+      }
+      if (!emitted) append_conformance(evidence.target, interface_type);
     }
   }
 }

@@ -54,16 +54,13 @@ bool HirBuilder::container_has_own_or_interface_member(
       if (interner_.view(method->name) == name) return true;
     }
   }
-  if (const auto found = class_interfaces_.find(container.value());
-      found != class_interfaces_.end()) {
-    for (const TypeId interface_type : found->second) {
+  for (const TypeId interface_type : visible_conformed_interfaces(container)) {
       const std::vector<InterfaceSig>* signatures = interface_signatures(interface_type);
       if (signatures == nullptr) continue;
       for (const InterfaceSig& signature : *signatures) {
         if (signature.is_static || signature.is_operator) continue;
         if (interner_.view(signature.name) == name) return true;
       }
-    }
   }
   return false;
 }

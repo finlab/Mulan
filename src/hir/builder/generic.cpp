@@ -291,11 +291,8 @@ void HirBuilder::infer_constraint_bindings(
               }
             };
             if (types_.is_interface(owner)) match_interface(owner);
-            if (const auto conformed = class_interfaces_.find(owner.value());
-                conformed != class_interfaces_.end()) {
-              for (TypeId interface_type : conformed->second) {
+            for (TypeId interface_type : visible_conformed_interfaces(owner)) {
                 match_interface(interface_type);
-              }
             }
           };
       visit(*declaration.type_constraints[i]);
@@ -453,7 +450,9 @@ std::optional<std::vector<std::pair<int, int>>> HirBuilder::generic_candidate_qu
   }
   infer_constraint_bindings(declaration, bindings);
   const std::uint32_t saved_unit = current_unit_;
+  const auto saved_consumer = conformance_consumer_override_;
   current_unit_ = unit;
+  conformance_consumer_override_ = saved_unit;
   bool viable = true;
   for (std::size_t i = 0; i < declaration.type_params.size() && viable; ++i) {
     const bool is_value =
@@ -468,6 +467,7 @@ std::optional<std::vector<std::pair<int, int>>> HirBuilder::generic_candidate_qu
       viable = false;
     }
   }
+  conformance_consumer_override_ = saved_consumer;
   current_unit_ = saved_unit;
   if (!viable) return std::nullopt;
   return quality;
