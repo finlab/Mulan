@@ -67,6 +67,10 @@ class Generator {
   // ConstantInt from a 64-bit bit pattern, masked to the target integer width so a
   // sign-extended negative value never violates APInt's width invariant.
   [[nodiscard]] llvm::ConstantInt* int_constant(llvm::Type* storage, std::uint64_t value);
+  // Builds a constant aggregate/scalar from little-endian raw bytes (GlobalInitializer::Bytes).
+  [[nodiscard]] llvm::Constant* constant_from_bytes(llvm::Type* storage, TypeId type_id,
+                                                    const std::vector<std::uint8_t>& bytes,
+                                                    std::size_t& offset);
   [[nodiscard]] bool is_float(TypeId id) const;
   [[nodiscard]] bool is_signed(TypeId id) const;
   void build_function_declaration(const mir::MirFunction& function);

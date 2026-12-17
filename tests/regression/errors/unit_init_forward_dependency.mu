@@ -7,6 +7,8 @@ int read_later() {
     unsafe { return second; }
 }
 
-unsafe int second = 1;
+int init_second() { return 1; }
+
+unsafe int second = init_second();
 
 int main() { return 0; }

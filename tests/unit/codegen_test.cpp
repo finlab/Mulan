@@ -60,6 +60,17 @@ struct Emitted {
 
 }  // namespace
 
+MU_TEST(codegen, emits_static_unit_data_global) {
+  Emitted emitted(
+      "const int[3] T = [1, 2, 3];\n"
+      "int main() { return T[1] - 2; }\n");
+  CHECK(!emitted.diag.has_errors());
+  CHECK(emitted.result.ok);
+  if (!emitted.result.ok) return;
+  CHECK(emitted.result.ir.find("constant [3 x i32] [i32 1, i32 2, i32 3]") !=
+        std::string::npos);
+}
+
 MU_TEST(codegen, emits_minimal_main) {
   Emitted emitted("int main() { return 0; }\n");
   CHECK(!emitted.diag.has_errors());

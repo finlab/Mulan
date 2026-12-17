@@ -124,6 +124,27 @@ class HirBuilder {
   void declare_export_vars();
   void declare_global_vars();
   void declare_global_consts();
+  // Compile-time unit data: `embed("path")` and constant array initializers lowered to
+  // read-only/mutable static storage with a byte initializer (static_data.cpp).
+  struct StaticDataInit {
+    TypeId type;
+    std::vector<std::uint8_t> bytes;
+  };
+  [[nodiscard]] bool is_embed_call(const ast::CallExpr& call) const;
+  [[nodiscard]] std::optional<std::string> embed_path_arg(const ast::CallExpr& call,
+                                                          Span span);
+  [[nodiscard]] std::optional<std::vector<std::uint8_t>> read_embed_bytes(
+      const ast::CallExpr& call, std::size_t& length);
+  [[nodiscard]] bool is_static_data_expr(const ast::Expr& expr);
+  [[nodiscard]] std::optional<std::vector<std::uint8_t>> eval_static_data(
+      const ast::Expr& expr, TypeId type);
+  [[nodiscard]] std::optional<StaticDataInit> infer_static_data(const ast::Expr& expr);
+  [[nodiscard]] HirExprId build_embed_call(const ast::CallExpr& call, TypeId expected,
+                                           Span span);
+  [[nodiscard]] bool register_static_unit_data(InternedString name, TypeId type,
+                                               bool is_const,
+                                               std::vector<std::uint8_t> bytes, Span span,
+                                               ast::Visibility visibility);
   // Runtime-initialized unit objects (complex unit const and initialized unsafe unit
   // variables): registration, generated init/cleanup functions, and ordering checks
   // (15 S15.7.R01). Body builders live in `unit_init.cpp`.
@@ -134,8 +155,9 @@ class HirBuilder {
     // Linker name: the source name for `extern`/`export` (C ABI), a unit-mangled name for
     // language-level unsafe unit variables so same-named globals in different units coexist.
     InternedString symbol;
-    // True for runtime-initialized unit objects (complex unit const or initialized unsafe
-    // unit variable). They are accessed through places so lifecycle/const rules apply.
+    // True for storage-backed unit objects: runtime-initialized unit objects and
+    // compile-time static data arrays/globals. They are accessed through places so
+    // lifecycle/const rules apply.
     bool is_runtime_object = false;
     bool is_const_object = false;
   };

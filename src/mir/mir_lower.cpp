@@ -81,6 +81,8 @@ mir::MirUnit MirLowering::lower() {
     lowered_global.initializer.kind =
         static_cast<mir::MirGlobalInitializer::Kind>(global.initializer.kind);
     lowered_global.initializer.bits = global.initializer.bits;
+    lowered_global.initializer.bytes = global.initializer.bytes;
+    lowered_global.is_const = global.is_const;
     unit.defined_globals.push_back(lowered_global);
   }
   for (const hir::HirUnit::Conformance& conformance : hir_.conformances) {
