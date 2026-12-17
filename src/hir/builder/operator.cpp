@@ -238,62 +238,6 @@ std::optional<HirExprId> HirBuilder::build_user_binary(
     return std::nullopt;
   }
 
-  const bool comparison = op == BinaryOp::Equal || op == BinaryOp::NotEqual ||
-                          op == BinaryOp::Less || op == BinaryOp::LessEqual ||
-                          op == BinaryOp::Greater || op == BinaryOp::GreaterEqual;
-  if (comparison && left == right) {
-    const InternedString eq = interner_.intern("==");
-    const InternedString lt = interner_.intern("<");
-    const auto direct = [&](InternedString tag,
-                            const std::optional<hir::HirPlace>& receiver_place,
-                            HirExprId receiver_value,
-                            const std::optional<hir::HirPlace>& operand_place,
-                            HirExprId operand_value) -> std::optional<HirExprId> {
-      std::vector<FuncId> found = matching_operators(left, tag, right, true);
-      if (found.size() != 1) return std::nullopt;
-      return build_operator_call(found.front(), receiver_place, receiver_value,
-                                 value_of(operand_place, operand_value), true, span);
-    };
-    const auto logical_not = [&](HirExprId value) {
-      return unit_.add_expr(types_.bool_type(), span,
-                            hir::HirUnary{UnaryOp::LogicalNot, value});
-    };
-    const HirExprId lhs_read = lhs_value;
-    const HirExprId rhs_read = rhs_value;
-    if (op == BinaryOp::NotEqual) {
-      if (auto equal = direct(eq, lhs_place, lhs_read, rhs_place, rhs_read)) {
-        return logical_not(*equal);
-      }
-      if (auto less_ab = direct(lt, lhs_place, lhs_read, rhs_place, rhs_read)) {
-        if (auto less_ba = direct(lt, rhs_place, rhs_read, lhs_place, lhs_read)) {
-          return unit_.add_expr(types_.bool_type(), span,
-                                hir::HirBinary{BinaryOp::LogicalOr, *less_ab, *less_ba});
-        }
-      }
-    } else if (op == BinaryOp::Equal) {
-      if (auto less_ab = direct(lt, lhs_place, lhs_read, rhs_place, rhs_read)) {
-        if (auto less_ba = direct(lt, rhs_place, rhs_read, lhs_place, lhs_read)) {
-          const HirExprId either = unit_.add_expr(
-              types_.bool_type(), span,
-              hir::HirBinary{BinaryOp::LogicalOr, *less_ab, *less_ba});
-          return logical_not(either);
-        }
-      }
-    } else if (op == BinaryOp::Greater) {
-      if (auto less = direct(lt, rhs_place, rhs_read, lhs_place, lhs_read)) {
-        return *less;
-      }
-    } else if (op == BinaryOp::LessEqual) {
-      if (auto less = direct(lt, rhs_place, rhs_read, lhs_place, lhs_read)) {
-        return logical_not(*less);
-      }
-    } else if (op == BinaryOp::GreaterEqual) {
-      if (auto less = direct(lt, lhs_place, lhs_read, rhs_place, rhs_read)) {
-        return logical_not(*less);
-      }
-    }
-  }
-
   if (auto static_call = build_static_binary(lhs_place, lhs_value, rhs_place, rhs_value,
                                              op, span)) {
     return static_call;
@@ -361,25 +305,43 @@ std::optional<HirExprId> HirBuilder::build_static_binary(
     };
     bool can_derive = false;
     if (op == BinaryOp::NotEqual) {
-      can_derive = has_direct(BinaryOp::Equal, left, right) ||
-                   has_direct(BinaryOp::Less, left, right) ||
-                   has_direct(BinaryOp::Less, right, left);
-    } else if (op == BinaryOp::Equal) {
-      can_derive = has_direct(BinaryOp::Less, left, right) &&
-                   has_direct(BinaryOp::Less, right, left);
-    } else if (op == BinaryOp::Greater || op == BinaryOp::LessEqual) {
+      can_derive = has_direct(BinaryOp::Equal, left, right);
+    } else if (op == BinaryOp::Greater) {
       can_derive = has_direct(BinaryOp::Less, right, left);
+    } else if (op == BinaryOp::LessEqual) {
+      can_derive = has_direct(BinaryOp::Less, left, right) &&
+                   has_direct(BinaryOp::Equal, left, right);
     } else if (op == BinaryOp::GreaterEqual) {
-      can_derive = has_direct(BinaryOp::Less, left, right);
+      can_derive = has_direct(BinaryOp::Less, right, left) &&
+                   has_direct(BinaryOp::Equal, left, right);
     }
     if (!can_derive) return std::nullopt;
     auto derive_left_place = lhs_place;
     auto derive_right_place = rhs_place;
     HirExprId derive_left_value = lhs_value;
     HirExprId derive_right_value = rhs_value;
+    // Evaluate each operand once in left-to-right order: rvalues become temporaries and
+    // place indices become temporaries, so the derived operator calls only read them.
     const auto stabilize = [&](std::optional<hir::HirPlace>& place,
                                HirExprId& value) {
-      if (place.has_value() || !value.valid()) return;
+      if (place.has_value()) {
+        for (hir::HirProjection& projection : place->projections) {
+          if (projection.kind != hir::HirProjection::Kind::Index &&
+              projection.kind != hir::HirProjection::Kind::PtrIndex) {
+            continue;
+          }
+          if (!projection.index.valid()) continue;
+          const TypeId index_type = unit_.expr(projection.index).type;
+          const LocalId temp =
+              add_local(interner_.intern("$idx"), index_type, false, false, span, false);
+          pending_stmts_.push_back(
+              unit_.add_stmt(span, hir::HirLocalDecl{temp, projection.index}));
+          projection.index = unit_.add_expr(
+              index_type, span, hir::HirPlaceRead{hir::HirPlace{temp, {}}});
+        }
+        return;
+      }
+      if (!value.valid()) return;
       const TypeId type = unit_.expr(value).type;
       const LocalId temp =
           add_local(interner_.intern("$sop"), type, false, false, span, false);
@@ -393,6 +355,10 @@ std::optional<HirExprId> HirBuilder::build_static_binary(
     const auto logical_not = [&](HirExprId value) {
       return unit_.add_expr(types_.bool_type(), span,
                             hir::HirUnary{UnaryOp::LogicalNot, value});
+    };
+    const auto logical_or = [&](HirExprId lhs, HirExprId rhs) {
+      return unit_.add_expr(types_.bool_type(), span,
+                            hir::HirBinary{BinaryOp::LogicalOr, lhs, rhs});
     };
     const auto derive = [&](BinaryOp derived_op,
                             std::optional<hir::HirPlace>& derived_left_place,
@@ -408,29 +374,24 @@ std::optional<HirExprId> HirBuilder::build_static_binary(
                               derive_right_place, derive_right_value)) {
         return logical_not(*equal);
       }
-    } else if (op == BinaryOp::Equal) {
-      auto less_ab = derive(BinaryOp::Less, derive_left_place, derive_left_value,
-                            derive_right_place, derive_right_value);
-      auto less_ba = derive(BinaryOp::Less, derive_right_place, derive_right_value,
-                            derive_left_place, derive_left_value);
-      if (less_ab.has_value() && less_ba.has_value()) {
-        const HirExprId either = unit_.add_expr(
-            types_.bool_type(), span,
-            hir::HirBinary{BinaryOp::LogicalOr, *less_ab, *less_ba});
-        return logical_not(either);
-      }
     } else if (op == BinaryOp::Greater) {
       return derive(BinaryOp::Less, derive_right_place, derive_right_value,
                     derive_left_place, derive_left_value);
     } else if (op == BinaryOp::LessEqual) {
-      if (auto less = derive(BinaryOp::Less, derive_right_place, derive_right_value,
-                             derive_left_place, derive_left_value)) {
-        return logical_not(*less);
+      auto less = derive(BinaryOp::Less, derive_left_place, derive_left_value,
+                         derive_right_place, derive_right_value);
+      auto equal = derive(BinaryOp::Equal, derive_left_place, derive_left_value,
+                          derive_right_place, derive_right_value);
+      if (less.has_value() && equal.has_value()) {
+        return logical_or(*less, *equal);
       }
     } else if (op == BinaryOp::GreaterEqual) {
-      if (auto less = derive(BinaryOp::Less, derive_left_place, derive_left_value,
-                             derive_right_place, derive_right_value)) {
-        return logical_not(*less);
+      auto less = derive(BinaryOp::Less, derive_right_place, derive_right_value,
+                         derive_left_place, derive_left_value);
+      auto equal = derive(BinaryOp::Equal, derive_left_place, derive_left_value,
+                          derive_right_place, derive_right_value);
+      if (less.has_value() && equal.has_value()) {
+        return logical_or(*less, *equal);
       }
     }
     return std::nullopt;

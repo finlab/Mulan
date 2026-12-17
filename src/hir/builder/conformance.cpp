@@ -736,15 +736,9 @@ void HirBuilder::check_conformance() {
               const bool static_default =
                   required.declaration != nullptr &&
                   required.declaration->body != nullptr;
-              if (static_default && !item.is_evidence) {
-                // The interface default is synthesized by
-                // synthesize_interface_defaults after declaration conformance.
-              } else if (static_default) {
-                error(owner_span, DiagId::SemaTypeMismatch,
-                      "type '" + std::string(interner_.view(declaration->name)) +
-                          "' must provide a matching static interface member '" +
-                          required_signature +
-                          "' (extend does not synthesize static members)");
+              if (static_default) {
+                // The interface default is synthesized after conformance validation
+                // (declaration-site and extend evidence alike).
               } else if (candidate != nullptr) {
                 error(candidate->span, DiagId::SemaTypeMismatch,
                       "missing static interface member overload '" +
@@ -1039,6 +1033,13 @@ void HirBuilder::check_conformance() {
     }
   }
   validate_remaining_extension_evidence();
+  for (const ExtensionEvidence& evidence : extension_evidence_) {
+    if (!evidence.valid) continue;
+    const std::uint32_t saved_unit = current_unit_;
+    current_unit_ = evidence.unit;
+    synthesize_static_interface_defaults(evidence.target, evidence.conformed);
+    current_unit_ = saved_unit;
+  }
   for (const ExtensionEvidence& evidence : extension_evidence_) {
     if (!evidence.valid || evidence.skip_merge || !evidence.validated) continue;
     for (TypeId interface_type : evidence.conformed) {

@@ -2957,10 +2957,12 @@ MU_TEST(hir, lowers_static_operators_and_derives_comparisons) {
   Lowered lowered(
       "struct S { int v; "
       "static S operator+(const ref S left, const ref S right) { return S(left.v + right.v); } "
+      "static bool operator==(const ref S left, const ref S right) { return left.v == right.v; } "
       "static bool operator<(const ref S left, const ref S right) { return left.v < right.v; } "
       "void operator+=(const ref S other) { v = v + other.v; } }\n"
       "int main() { S a = S(1); S b = S(2); S c = a + b; "
       "if a != b { return 1; } if not (b > a) { return 2; } "
+      "if not (a <= b) or not (b >= a) { return 3; } "
       "a += b; return c.v - 3; }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
