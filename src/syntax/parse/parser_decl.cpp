@@ -114,7 +114,7 @@ void Parser::parse_top_item() {
     const bool is_use = at(TokenKind::KwUse);
     const Token use_start = peek();
     if (is_use) {
-      std::size_t statement_end = use_start.span.end;
+      std::uint32_t statement_end = use_start.span.end;
       for (std::size_t i = pos_; i < tokens_.tokens.size(); ++i) {
         const Token& candidate = tokens_.tokens[i];
         if (candidate.kind == TokenKind::EndOfFile) break;
