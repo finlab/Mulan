@@ -53,6 +53,8 @@ std::optional<HirBuilder::ParaLiftedSection> HirBuilder::lift_para_section(
   auto saved_initialized = std::move(initialized_locals_);
   const bool saved_flow = flow_terminated_;
   auto saved_control_depths = std::move(local_control_depth_);
+  auto saved_block_depths = std::move(local_block_depth_);
+  const int saved_block_depth = block_depth_;
   const std::uint32_t saved_control_depth = control_depth_;
   const int saved_move_barrier = move_barrier_depth_;
   const int saved_loop_depth = loop_depth_;
@@ -123,6 +125,8 @@ std::optional<HirBuilder::ParaLiftedSection> HirBuilder::lift_para_section(
   initialized_locals_.clear();
   flow_terminated_ = false;
   local_control_depth_.clear();
+  local_block_depth_.clear();
+  block_depth_ = 0;
   control_depth_ = 0;
   move_barrier_depth_ = 0;
   loop_depth_ = 0;
@@ -374,6 +378,8 @@ std::optional<HirBuilder::ParaLiftedSection> HirBuilder::lift_para_section(
   initialized_locals_ = std::move(saved_initialized);
   flow_terminated_ = saved_flow;
   local_control_depth_ = std::move(saved_control_depths);
+  local_block_depth_ = std::move(saved_block_depths);
+  block_depth_ = saved_block_depth;
   control_depth_ = saved_control_depth;
   move_barrier_depth_ = saved_move_barrier;
   loop_depth_ = saved_loop_depth;

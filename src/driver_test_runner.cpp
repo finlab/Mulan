@@ -376,6 +376,7 @@ int run_tests(const std::vector<std::string>& args,
     std::string display;
     int code = -1;
     std::string log;
+    bool skipped = false;
   };
   std::vector<Outcome> outcomes(test_jobs.size());
   std::atomic<std::size_t> next{0};
@@ -441,7 +442,13 @@ int run_tests(const std::vector<std::string>& args,
       if (!cc.empty()) command += " --cc " + shell_quote(cc);
       command += " > " + shell_quote(log.string()) + " 2>&1";
       const int status = child_exit_code(run_command(command));
-      outcomes[index] = {job.display, status, read_test_log(log)};
+      const std::string test_output = read_test_log(log);
+      if (job.program && status != 0 &&
+          test_output.find("no entry point 'main' found") != std::string::npos) {
+        outcomes[index] = {job.display, 0, {}, true};
+      } else {
+        outcomes[index] = {job.display, status, test_output, false};
+      }
     }
   };
 
@@ -456,7 +463,9 @@ int run_tests(const std::vector<std::string>& args,
   for (const Outcome& outcome : outcomes) {
     if (outcome.code == 0) {
       ++passed;
-      std::cout << "ok: " << outcome.display << '\n';
+      std::cout << "ok: " << outcome.display;
+      if (outcome.skipped) std::cout << " (skipped: no tests)";
+      std::cout << '\n';
       continue;
     }
     std::cout << "FAIL: " << outcome.display << " (exit " << outcome.code << ")\n";

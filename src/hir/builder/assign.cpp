@@ -250,9 +250,18 @@ HirStmtId HirBuilder::build_assignment(const ast::AssignStmt& assign) {
     if (place->projections.empty()) {
       merge_origins(place->local, origins);
     } else if (!origins.empty()) {
-      if (origins.frame && aliases_caller_storage(*place)) {
+      const auto target_depth = local_block_depth_.find(place->local.value());
+      const int target_block = target_depth == local_block_depth_.end()
+                                   ? 0
+                                   : target_depth->second;
+      if (origins.frame &&
+          (origins.frame_depth > target_block || aliases_caller_storage(*place))) {
         error(assign.span, DiagId::BorrowEscape,
-              "a ref capture of a function-local cannot escape into caller-owned storage");
+              "a ref capture of a function-local cannot escape into outer storage");
+      } else if (origins.frame && origins.frame_depth == target_block) {
+        // The captured local lives at least as long as the aggregate slot; keep the origin
+        // on the aggregate so a later return/escape is still caught.
+        merge_origins(place->local, origins);
       }
       // Writing through a caller-owned handle/pointer stores into storage that outlives
       // the call; writing into a local aggregate keeps the borrow local to this frame.

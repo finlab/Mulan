@@ -254,6 +254,7 @@ ast::TypeExpr* Parser::parse_type_core() {
     if (match(TokenKind::Less)) {
       std::vector<ast::TypeExpr*> args;
       std::vector<ast::Expr*> value_args;
+      std::vector<bool> value_param_flags;
       if (!at_greater()) {
         do {
           // A value argument starts with an integer literal (S10.3.R10); the declaration
@@ -265,12 +266,24 @@ ast::TypeExpr* Parser::parse_type_core() {
             if (value == nullptr) break;
             args.push_back(nullptr);
             value_args.push_back(value);
+            value_param_flags.push_back(false);
             continue;
           }
           ast::TypeExpr* argument = parse_type();
           if (argument == nullptr) break;
+          bool is_value_param = false;
+          if (extend_target_params_ && match(TokenKind::Colon)) {
+            if (at(TokenKind::KwIsize)) {
+              advance();
+              is_value_param = true;
+            } else {
+              error(peek(), DiagId::SemaUnsupported,
+                    "extend target value parameters must be declared '<N: isize>'");
+            }
+          }
           args.push_back(argument);
           value_args.push_back(nullptr);
+          value_param_flags.push_back(is_value_param);
         } while (match(TokenKind::Comma));
       }
       if (!consume_greater()) {
@@ -280,6 +293,7 @@ ast::TypeExpr* Parser::parse_type_core() {
       auto* generic = program_.make<ast::GenericType>(finish(token.span), name,
                                                       std::move(args));
       generic->value_args = std::move(value_args);
+      generic->value_param_flags = std::move(value_param_flags);
       return generic;
     }
     return program_.make<ast::NamedType>(token.span, name, false);

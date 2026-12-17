@@ -94,7 +94,7 @@ ast::VariantDecl* Parser::parse_variant_decl(ast::Visibility visibility,
   }
   match(TokenKind::Semicolon);
   if (alternatives.size() < 2) {
-    error(peek(), DiagId::SemaTypeMismatch, "a variant needs at least two alternatives");
+    error(start, DiagId::SemaTypeMismatch, "a variant needs at least two alternatives");
   }
 
   auto* declaration = program_.make<ast::VariantDecl>(finish(start), visibility, name,

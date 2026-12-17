@@ -310,8 +310,17 @@ ast::StructDecl* Parser::parse_struct_decl(ast::Visibility visibility,
           init.span = peek().span;
           init.name = intern(advance());
           if (!expect(TokenKind::LParen, "'('")) break;
-          // `field()` is the C++ zero-argument in-place construction spelling.
-          if (!at(TokenKind::RParen)) {
+          const bool delegation = interner_.view(init.name) == interner_.view(name);
+          if (delegation) {
+            if (!at(TokenKind::RParen)) {
+              do {
+                ast::Expr* argument = parse_expression();
+                if (argument == nullptr) break;
+                init.args.push_back(argument);
+              } while (match(TokenKind::Comma));
+            }
+          } else if (!at(TokenKind::RParen)) {
+            // `field()` is the C++ zero-argument in-place construction spelling.
             init.value = parse_expression();
             if (init.value == nullptr) break;
           }

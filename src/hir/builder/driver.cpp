@@ -206,7 +206,23 @@ hir::ParamMode HirBuilder::param_mode(ast::ParamMode mode) const {
 }
 
 std::string HirBuilder::type_name(TypeId type) const {
-  return types_.valid(type) ? std::string(types_.name(type)) : std::string("<invalid>");
+  if (!types_.valid(type)) return "<invalid>";
+  if (types_.is_function_pointer(type) || types_.is_delegate(type)) {
+    const TypeInfo& info = types_.info(type);
+    std::string text;
+    if (info.is_unsafe) text += "unsafe ";
+    if (types_.is_delegate(type)) text += "delegate ";
+    text += "(";
+    for (std::size_t i = 0; i < info.fields.size(); ++i) {
+      if (i != 0) text += ", ";
+      text += type_name(info.fields[i].type);
+    }
+    text += ") => ";
+    text += type_name(info.element);
+    if (info.is_noexcept) text += " noexcept";
+    return text;
+  }
+  return std::string(types_.name(type));
 }
 
 bool HirBuilder::can_see(std::uint32_t unit, ast::Visibility visibility) const {

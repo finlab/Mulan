@@ -359,6 +359,7 @@ class HirBuilder {
   // origins are tagged with their function so lambda captures keep the right index space.
   struct EscapeOrigins {
     bool frame = false;
+    int frame_depth = 0;
     std::set<std::pair<std::uint32_t, std::uint32_t>> params;  // (function, parameter index)
     [[nodiscard]] bool empty() const { return !frame && params.empty(); }
   };
@@ -549,6 +550,7 @@ class HirBuilder {
     CallArgumentCategory category = CallArgumentCategory::Prvalue;
     TypeId type = {};
     bool has_type = false;
+    bool is_lambda = false;
     bool unsuffixed_integer = false;
     bool negative_literal = false;
     std::uint64_t integer_magnitude = 0;
@@ -671,6 +673,11 @@ class HirBuilder {
   };
   std::unordered_map<std::uint32_t, PendingEnum> pending_enums_;
   std::unordered_set<std::uint32_t> resolving_enums_;
+  // Variants evaluated so far for enums currently being resolved, for same-enum
+  // forward references (`enum E { A = 1, B = A + 1 }` and `E.A`).
+  std::vector<std::pair<TypeId, std::unordered_map<std::string, std::int64_t>>>
+      active_enum_scopes_;
+  std::unordered_set<std::string> reported_unknown_types_;
   struct PendingUnionZeroHint {
     TypeId type;
     Span span;
@@ -1165,7 +1172,10 @@ class HirBuilder {
   std::vector<DeferredConstraint> deferred_constraints_;
   // Constructors write into the object under construction, not into caller storage.
   std::unordered_set<std::uint32_t> constructor_functions_;
+  std::unordered_map<std::uint32_t, std::uint32_t> ctor_delegate_targets_;
   int loop_depth_ = 0;
+  int block_depth_ = 0;
+  std::unordered_map<std::uint32_t, int> local_block_depth_;
   // `para` sections lower sequentially today, but S16.2.R01.3 still forbids control flow
   // from leaving a section: `return` is rejected while a section is being built, and
   // `break`/`continue` are rejected when their loop depth equals the section's entry depth.
@@ -1352,6 +1362,7 @@ class HirBuilder {
     const ast::FuncDecl* declaration = nullptr;
     std::uint32_t unit = 0;
     std::vector<InternedString> type_params;  // parallel to the instantiation arguments
+    std::vector<InternedString> value_params;  // declaration value parameters
     Span span;
     // Set for a unit-qualified target (`extend a.b.G<T>`): the named unit must own G.
     bool has_target_unit = false;

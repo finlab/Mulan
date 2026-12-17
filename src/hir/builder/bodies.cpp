@@ -167,6 +167,8 @@ void HirBuilder::build_function_body(const BodyEntry& entry) {
   for (LocalId param : current_->params) initialized_locals_.insert(param.value());
   if (current_this_.valid()) initialized_locals_.insert(current_this_.value());
   local_control_depth_.clear();
+  local_block_depth_.clear();
+  block_depth_ = 0;
   control_depth_ = 0;
   move_barrier_depth_ = 0;
   const auto saved_bindings = type_bindings_;
@@ -309,6 +311,7 @@ LocalId HirBuilder::add_local(InternedString name, TypeId type, bool is_param, b
   scope_[name] = id;
   if (!scope_declared_.empty()) scope_declared_.back().insert(name);
   local_control_depth_[id.value()] = control_depth_;
+  local_block_depth_[id.value()] = block_depth_;
   initialized_locals_.insert(id.value());
   return id;
 }

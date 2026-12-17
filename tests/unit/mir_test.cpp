@@ -189,7 +189,7 @@ MU_TEST(mir, explicit_casts_are_marked) {
 }
 
 MU_TEST(mir, void_call_has_no_destination) {
-  LoweredMir lowered("void g();\nvoid f() { g(); }\n");
+  LoweredMir lowered("void g() { }\nvoid f() { g(); }\n");
   CHECK(!lowered.diag.has_errors());
   const muc::mir::MirFunction& f = lowered.function(1);
   const auto* call = std::get_if<muc::mir::CallStmt>(&f.blocks[0].stmts[0].data);
@@ -199,7 +199,7 @@ MU_TEST(mir, void_call_has_no_destination) {
 }
 
 MU_TEST(mir, declaration_functions_have_no_blocks) {
-  LoweredMir lowered("int g(int a);\n");
+  LoweredMir lowered("extern int g(int a);\n");
   CHECK(!lowered.diag.has_errors());
   const muc::mir::MirFunction& g = lowered.function();
   CHECK(!g.entry.valid());

@@ -113,6 +113,38 @@ void Parser::parse_top_item() {
   if (at(TokenKind::KwUnit) || at(TokenKind::KwUse)) {
     const bool is_use = at(TokenKind::KwUse);
     const Token use_start = peek();
+    if (is_use) {
+      std::size_t statement_end = use_start.span.end;
+      for (std::size_t i = pos_; i < tokens_.tokens.size(); ++i) {
+        const Token& candidate = tokens_.tokens[i];
+        if (candidate.kind == TokenKind::EndOfFile) break;
+        if (sources_.line_of(candidate.span.file, candidate.span.begin) !=
+            sources_.line_of(use_start.span.file, use_start.span.begin)) {
+          break;
+        }
+        if (candidate.kind == TokenKind::Semicolon) {
+          statement_end = candidate.span.end;
+          break;
+        }
+        statement_end = candidate.span.end;
+      }
+      const std::string_view use_text = sources_.text(
+          Span{use_start.span.file, use_start.span.begin, statement_end});
+      const bool path_syntax = use_text.find('/') != std::string_view::npos ||
+                               use_text.find('\\') != std::string_view::npos ||
+                               use_text.find(".mu") != std::string_view::npos;
+      if (path_syntax) {
+        error(use_start.span, DiagId::UseFilesystemPath,
+              "use syntax must be a unit name, not a filesystem path");
+        while (!at_end() && !at(TokenKind::Semicolon) &&
+               sources_.line_of(peek().span.file, peek().span.begin) ==
+                   sources_.line_of(use_start.span.file, use_start.span.begin)) {
+          advance();
+        }
+        if (at(TokenKind::Semicolon)) advance();
+        return;
+      }
+    }
     advance();
     const auto skip_relative_dots = [&]() {
       // Leading dots may lex as `.` / `..` / `...` tokens: `.x`, `..x`, `...x`.
@@ -259,7 +291,10 @@ void Parser::parse_top_item() {
   }
 
   if (match(TokenKind::KwExtend)) {
+    const bool saved_extend_params = extend_target_params_;
+    extend_target_params_ = true;
     ast::TypeExpr* target = parse_type();
+    extend_target_params_ = saved_extend_params;
     if (target == nullptr) {
       skip_top_item();
       return;
@@ -522,6 +557,7 @@ void Parser::parse_function(ast::Visibility visibility, bool is_unsafe,
     skip_top_item();
     return;
   }
+  const Span name_span = peek().span;
   const InternedString name = intern(advance());
 
   std::vector<InternedString> type_params;
@@ -585,6 +621,10 @@ void Parser::parse_function(ast::Visibility visibility, bool is_unsafe,
     error_expected("'{' or ';'");
     skip_top_item();
     return;
+  }
+  if (body == nullptr && !is_extern && !is_export && !is_builtin) {
+    error(name_span, DiagId::SemaUnsupported,
+          "a function declaration must have a body; 0.1 has no forward declarations");
   }
 
   auto* function = program_.make<ast::FuncDecl>(finish(start), visibility, is_unsafe, returns_ref,

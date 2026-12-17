@@ -394,7 +394,7 @@ MU_TEST(directives, loads_selected_imports_before_evaluating_the_next_condition)
   const auto tokens = muc::Lexer(sources, file, diag).tokenize();
   muc::UnitConstMap constants;
   std::vector<std::string> visited;
-  const auto load = [&](std::string_view raw_name) {
+  const auto load = [&](std::string_view raw_name, muc::Span) {
     std::string name(raw_name);
     while (!name.empty() && name.front() == '.') name.erase(name.begin());
     visited.emplace_back(name);

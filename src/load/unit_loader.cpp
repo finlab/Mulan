@@ -718,8 +718,23 @@ class Loader {
       }
     }
 
-    const auto on_use = [&](std::string_view raw_name) {
+    const auto on_use = [&](std::string_view raw_name, Span use_span) {
       if (raw_name == "std.comptime" || raw_name == ".std.comptime") return;
+      {
+        const std::string_view file_text = sources_.text(use_span.file);
+        std::size_t end = use_span.begin;
+        while (end < file_text.size() && file_text[end] != ';' &&
+               file_text[end] != '\n') {
+          ++end;
+        }
+        const std::string_view rest =
+            file_text.substr(use_span.begin, end - use_span.begin);
+        if (rest.find('/') != std::string_view::npos ||
+            rest.find('\\') != std::string_view::npos ||
+            rest.find(".mu") != std::string_view::npos) {
+          return;
+        }
+      }
       std::string use(raw_name);
       std::size_t dot_prefix = 0;
       while (dot_prefix < use.size() && use[dot_prefix] == '.') ++dot_prefix;
@@ -729,7 +744,7 @@ class Loader {
           plain.find('/') != std::string::npos ||
           (plain.size() >= 3 && plain.ends_with(".mu")) ||
           plain.find("..") != std::string::npos) {
-        report(DiagId::UseFilesystemPath, sources_.full_span(file),
+        report(DiagId::UseFilesystemPath, use_span,
                "use syntax must be a unit name, not a filesystem path: '" + use + "'");
         return;
       }
@@ -737,17 +752,17 @@ class Loader {
       bool escaped = false;
       const auto resolved = resolve_use(use, from_dir, &duplicate, &escaped);
       if (escaped) {
-        report(DiagId::UseRelativeEscape, sources_.full_span(file),
+        report(DiagId::UseRelativeEscape, use_span,
                "relative use escapes its library root: '" + use + "'");
         return;
       }
       if (duplicate) {
-        report(DiagId::UnitDuplicate, sources_.full_span(file),
+        report(DiagId::UnitDuplicate, use_span,
                "unit '" + plain + "' exists in multiple search roots");
         return;
       }
       if (!resolved) {
-        report(sources_.full_span(file), "cannot resolve use '" + plain + "'");
+        report(use_span, "cannot resolve use '" + plain + "'");
         return;
       }
       if (const auto index = load(*resolved, false)) {

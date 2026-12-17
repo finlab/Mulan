@@ -38,6 +38,7 @@ HirBuilder::EscapeOrigins HirBuilder::expr_origins(HirExprId value) const {
   if (!value.valid()) return origins;
   const auto merge = [&origins](const EscapeOrigins& other) {
     origins.frame = origins.frame || other.frame;
+    origins.frame_depth = std::max(origins.frame_depth, other.frame_depth);
     origins.params.insert(other.params.begin(), other.params.end());
   };
   const auto merge_all = [&](const std::vector<HirExprId>& values) {
@@ -47,6 +48,7 @@ HirBuilder::EscapeOrigins HirBuilder::expr_origins(HirExprId value) const {
   if (const auto* make =
           std::get_if<hir::HirMakeCapturingDelegate>(&expression.data)) {
     origins.frame = make->has_frame_ref;
+    origins.frame_depth = make->frame_depth;
     merge_all(make->captures);
   } else if (const auto* read = std::get_if<hir::HirPlaceRead>(&expression.data)) {
     // Only values that can hold a delegate carry the borrow onward; reading a plain
@@ -95,6 +97,7 @@ void HirBuilder::merge_origins(LocalId local, const EscapeOrigins& origins) {
   if (origins.empty()) return;
   EscapeOrigins& slot = origins_[local.value()];
   slot.frame = slot.frame || origins.frame;
+  slot.frame_depth = std::max(slot.frame_depth, origins.frame_depth);
   slot.params.insert(origins.params.begin(), origins.params.end());
 }
 

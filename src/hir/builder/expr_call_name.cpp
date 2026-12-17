@@ -368,6 +368,49 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
           }
           return make_error(expr.span);
         }
+        if (generic_name == "Option" || generic_name == "Result" ||
+            generic_variant_decls_.contains(generic_name)) {
+          TypeId variant_instance = types_.error_type();
+          if (generic_name == "Option") {
+            if (explicit_types.size() != 1) {
+              error(expr.span, DiagId::SemaArgumentCount,
+                    "Option<T> expects 1 type argument");
+              return make_error(expr.span);
+            }
+            variant_instance = option_variant_type(explicit_types[0], expr.span);
+          } else if (generic_name == "Result") {
+            if (explicit_types.size() != 2) {
+              error(expr.span, DiagId::SemaArgumentCount,
+                    "Result<T, E> expects 2 type arguments");
+              return make_error(expr.span);
+            }
+            variant_instance =
+                result_variant_type(explicit_types[0], explicit_types[1], expr.span);
+          } else {
+            variant_instance = instantiate_generic_variant(
+                generic_variant_decls_.at(generic_name), explicit_types, expr.span);
+          }
+          if (types_.is_error(variant_instance)) return make_error(expr.span);
+          if (!call.args.empty() || !call.arg_names.empty()) {
+            error(expr.span, DiagId::SemaArgumentCount,
+                  "variant default construction takes no arguments; construct an "
+                  "alternative like 'V.Alt(...)'");
+            return make_error(expr.span);
+          }
+          std::unordered_set<std::uint32_t> default_seen;
+          if (!type_has_default_value(variant_instance, default_seen)) {
+            error(expr.span, DiagId::SemaMissingInitializer,
+                  "variant '" + type_name(variant_instance) +
+                      "' has no default value; construct an alternative");
+            return make_error(expr.span);
+          }
+          std::vector<HirExprId> args;
+          for (TypeId payload : types_.info(variant_instance).alternatives.front().payload) {
+            args.push_back(default_field_value(payload, expr.span));
+          }
+          return finish(add(variant_instance,
+                            hir::HirVariantConstruct{0, std::move(args)}));
+        }
         if (const auto generic = generic_decls_.find(generic_name);
             generic != generic_decls_.end()) {
           const TypeId instance =
@@ -394,20 +437,16 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
             return finish(build_struct_aggregate_construction(instance, call, expr.span,
                                                               any_named));
           }
-          const auto ctor = ctor_ids_.find(instance.value());
-          if (ctor == ctor_ids_.end()) {
-            if (!is_class) {
-              error(expr.span, DiagId::SemaArgumentCount,
-                    "no constructor of '" + type_name(instance) + "' matches " +
-                        std::to_string(call.args.size()) + " argument(s)");
-            } else {
-              error(expr.span, DiagId::SemaUnsupported,
-                    "'" + type_name(instance) +
-                        "' must declare a constructor before construction");
-            }
-            return make_error(expr.span);
+          const std::optional<FuncId> selected_ctor = select_constructor(
+              instance, call.args, call.arg_names, any_named, expr.span);
+          if (!selected_ctor.has_value()) return make_error(expr.span);
+          const FuncId ctor_id = *selected_ctor;
+          if (ctor_private_by_id_[ctor_id.value()] &&
+              current_method_owner_ != instance) {
+            error(expr.span, DiagId::SemaPrivateAccess,
+                  "constructor of '" + type_name(instance) + "' is private");
           }
-          const hir::HirFunction& constructor = unit_.function(ctor->second);
+          const hir::HirFunction& constructor = unit_.function(ctor_id);
           if (!is_class && any_named) {
             const std::size_t param_count =
                 constructor.params.size() > 0 ? constructor.params.size() - 1 : 0;
@@ -448,9 +487,9 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
             }
             if (call.args.size() != param_count) named_ok = false;
             if (!named_ok) return make_error(expr.span);
-            note_call_arguments(ctor->second, 1, args, expr.span);
+            note_call_arguments(ctor_id, 1, args, expr.span);
             return finish(add(instance,
-                              hir::HirConstruct{ctor->second, std::move(args)}));
+                              hir::HirConstruct{ctor_id, std::move(args)}));
           }
           if (call.args.size() + 1 != constructor.params.size()) {
             error(expr.span, DiagId::SemaArgumentCount,
@@ -470,9 +509,9 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
                   build_expr(*call.args[i], types_.error_type()), expr.span));
             }
           }
-          note_call_arguments(ctor->second, 1, args, expr.span);
+          note_call_arguments(ctor_id, 1, args, expr.span);
           return finish(add(instance,
-                            hir::HirConstruct{ctor->second, std::move(args)}));
+                            hir::HirConstruct{ctor_id, std::move(args)}));
         }
         if (const auto generic = generic_union_decls_.find(generic_name);
             generic != generic_union_decls_.end()) {

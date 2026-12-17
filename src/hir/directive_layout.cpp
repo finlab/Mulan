@@ -1248,7 +1248,17 @@ std::optional<DirectiveTypeLayout> resolve_from_probe(LayoutProbe& probe, TypeTa
     return std::nullopt;
   }
   const TypeInfo& info = types.info(*current);
-  return DirectiveTypeLayout{info.bits, info.align};
+  DirectiveTypeLayout result{info.bits, info.align};
+  if (!type.field.empty()) {
+    for (const StructField& field : info.fields) {
+      if (field.name == type.field) {
+        result.field_offset = field.offset;
+        break;
+      }
+    }
+    if (!result.field_offset.has_value()) return std::nullopt;
+  }
+  return result;
 }
 
 // Internal to this translation unit: the units a name may resolve through, given the current
