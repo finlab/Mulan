@@ -119,6 +119,14 @@ MU_TEST(loader, rejects_an_entry_with_a_mismatched_unit_header) {
   Loaded loaded(dir.path / "entry.mu");
   CHECK(loaded.diag.has_errors());
   CHECK(!loaded.units.ok);
+  bool positioned = false;
+  for (const muc::Diagnostic& diagnostic : loaded.diag.diagnostics()) {
+    if (diagnostic.id == muc::DiagId::UnitHeaderNameMismatch &&
+        diagnostic.primary.has_value()) {
+      positioned = diagnostic.primary->begin == 5 && diagnostic.primary->end == 12;
+    }
+  }
+  CHECK(positioned);
 }
 
 MU_TEST(loader, directories_do_not_shadow_modules_in_later_search_roots) {
