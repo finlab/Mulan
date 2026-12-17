@@ -74,7 +74,8 @@ void HirBuilder::build_bodies() {
     }
   }
   const auto is_lazy = [&](const BodyEntry& entry) {
-    return lazy_bodies_unit_.has_value() && entry.unit == *lazy_bodies_unit_ &&
+    return entry.kind == BodyEntry::Kind::Ast && lazy_bodies_unit_.has_value() &&
+           entry.unit == *lazy_bodies_unit_ &&
            !forced_eager.contains(entry.id.value()) &&
            !unit_.function(entry.id).is_export;
   };
@@ -123,6 +124,14 @@ void HirBuilder::build_bodies() {
 }
 
 void HirBuilder::build_function_body(const BodyEntry& entry) {
+  if (entry.kind == BodyEntry::Kind::UnitInit) {
+    build_unit_init_body(entry);
+    return;
+  }
+  if (entry.kind == BodyEntry::Kind::UnitCleanup) {
+    build_unit_cleanup_body(entry);
+    return;
+  }
   // Building the body may append generic instantiations and reallocate both the function
   // table and the body queue, so snapshot everything needed first.
   const FuncId entry_id = entry.id;

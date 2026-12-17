@@ -942,6 +942,8 @@ struct GlobalConstDecl final : Node {
   InternedString name;
   TypeExpr* type = nullptr;
   Expr* init = nullptr;
+  // Textual order among unit-level const/unsafe-variable declarations (S15.7.R01.2).
+  std::uint32_t declaration_order = 0;
 };
 
 struct GlobalVarDecl final : Node {
@@ -956,6 +958,9 @@ struct GlobalVarDecl final : Node {
   InternedString name;
   TypeExpr* type = nullptr;
   bool is_unsafe = false;
+  // Runtime initializer (`unsafe T x = expr;`); null for a bare zero-initialized variable.
+  Expr* init = nullptr;
+  std::uint32_t declaration_order = 0;
 };
 
 struct ExtendDecl final : Node {
@@ -1057,6 +1062,10 @@ class Program {
   // Unit header gate (S15.3.R01.4); Internal is the default and the no-header case.
   Visibility unit_visibility = Visibility::Internal;
   std::vector<std::string> uses;
+  // End offset of the last selected `use` statement in the spliced unit (S15.7.R01.2):
+  // runtime-initialized unit objects must follow every selected use.
+  std::uint32_t last_use_end = 0;
+  std::uint32_t next_declaration_order = 1;
   std::vector<StructDecl*> structs;
   std::vector<EnumDecl*> enums;
   std::vector<UnionDecl*> unions;

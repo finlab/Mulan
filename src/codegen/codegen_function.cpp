@@ -105,9 +105,12 @@ const mir::UnwindEdge* statement_unwind_edge(const mir::Stmt& statement) {
     // Reuse an existing declaration with the same signature (the runtime pre-declares
     // malloc/free/printf); a direct Create would uniquify the symbol (`malloc.8`) and break
     // linking of the C ABI.
-    const std::string_view symbol_name = function.codegen_name.valid()
-                                             ? interner_.view(function.codegen_name)
-                                             : interner_.view(function.name);
+    std::string_view symbol_name = function.codegen_name.valid()
+                                       ? interner_.view(function.codegen_name)
+                                       : interner_.view(function.name);
+    const bool wrapped_entry =
+        function.id == unit_.entry_main && !unit_.unit_init_order.empty();
+    if (wrapped_entry) symbol_name = "__muc_user_main";
     llvm::Function* llvm_function = nullptr;
     if (llvm::Function* existing = module_->getFunction(symbol_name);
         existing != nullptr && existing->getFunctionType() == function_type) {
@@ -141,6 +144,7 @@ const mir::UnwindEdge* statement_unwind_edge(const mir::Stmt& statement) {
       }
     }
     attach_debug_subprogram(function, llvm_function);
+    if (function.id == unit_.entry_main) llvm_entry_main_ = llvm_function;
     llvm_functions_.push_back(llvm_function);
   }
 

@@ -433,6 +433,24 @@ class Verifier {
       if (!verify_place(function, zero->place, "zero-place")) return;
       return;
     }
+    if (const auto* init = std::get_if<hir::HirInitPlace>(&statement.data)) {
+      const std::optional<TypeId> target = verify_place(function, init->place, "init-place");
+      if (!target.has_value()) return;
+      if (!init->init.valid()) {
+        fail("init-place: missing initializer");
+        return;
+      }
+      verify_expr(function, init->init);
+      if (!error_.empty()) return;
+      if (!types_.implicitly_convertible(unit_.expr(init->init).type, init->type)) {
+        fail("init-place: initializer type does not match the destination type");
+        return;
+      }
+      if (types_.unqualified(*target) != types_.unqualified(init->type)) {
+        fail("init-place: destination place type does not match");
+      }
+      return;
+    }
     fail("statement: unknown node kind");
   }
 

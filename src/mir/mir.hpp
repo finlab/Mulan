@@ -227,6 +227,9 @@ struct AssignStmt {
   Place place;
   Rvalue rvalue;
   bool moves = false;  // ownership transfers from the rvalue; no retain
+  // The destination is uninitialized storage being initialized (runtime unit object):
+  // do not release the previous destination value before storing.
+  bool fresh = false;
 };
 
 // Clears a managed handle place to null without releasing the old value.
@@ -696,6 +699,13 @@ struct MirUnit {
   std::vector<Conformance> conformances;
   std::unordered_map<std::uint32_t, FuncId> destructors;
   std::vector<MirDefinedGlobal> defined_globals;
+  struct UnitInit {
+    std::uint32_t unit = 0;
+    FuncId init;
+    FuncId cleanup;
+  };
+  std::vector<UnitInit> unit_init_order;
+  FuncId entry_main;
   // The unit was lowered with table-driven unwinding: calls/throws carry `UnwindEdge`s and
   // landing-pad blocks replace the pending-flag statements. Codegen must match the mode.
   bool unwind_exceptions = false;

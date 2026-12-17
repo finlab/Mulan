@@ -112,6 +112,7 @@ void Parser::parse_top_item() {
   }
   if (at(TokenKind::KwUnit) || at(TokenKind::KwUse)) {
     const bool is_use = at(TokenKind::KwUse);
+    const Token use_start = peek();
     advance();
     const auto skip_relative_dots = [&]() {
       // Leading dots may lex as `.` / `..` / `...` tokens: `.x`, `..x`, `...x`.
@@ -176,6 +177,8 @@ void Parser::parse_top_item() {
       }
       if (!expect(TokenKind::Semicolon, "';'")) {
         skip_top_item();
+      } else {
+        program_.last_use_end = finish(use_start.span).end;
       }
       return;
     }
@@ -232,8 +235,10 @@ void Parser::parse_top_item() {
           return;
         }
         if (init == nullptr) return;
-        program_.global_consts.push_back(program_.make<ast::GlobalConstDecl>(
-            finish(name_token.span), visibility, name, type, init));
+        auto* declaration = program_.make<ast::GlobalConstDecl>(
+            finish(name_token.span), visibility, name, type, init);
+        declaration->declaration_order = program_.next_declaration_order++;
+        program_.global_consts.push_back(declaration);
         if (const auto constant = eval_int_constant(*init); constant.has_value()) {
           manifest_values_[std::string(interner_.view(name))] = *constant;
         }
@@ -443,15 +448,28 @@ void Parser::parse_top_item() {
           error(name_token, DiagId::UnsafeUnitVarMissing,
                 "unit-level variables must be declared unsafe");
         }
-        program_.global_vars.push_back(program_.make<ast::GlobalVarDecl>(
-            finish(name_token.span), visibility, name, type, is_unsafe));
+        auto* declaration = program_.make<ast::GlobalVarDecl>(
+            finish(name_token.span), visibility, name, type, is_unsafe);
+        declaration->declaration_order = program_.next_declaration_order++;
+        program_.global_vars.push_back(declaration);
         return;
       }
       if (match(TokenKind::Equal)) {
-        error(name_token, DiagId::UnsafeUnitVarInit,
-              "an unsafe unit variable is zero-initialized and cannot have an initializer");
-        (void)parse_expression();
-        (void)expect(TokenKind::Semicolon, "';'");
+        if (!is_unsafe) {
+          error(name_token, DiagId::UnsafeUnitVarMissing,
+                "unit-level variables must be declared unsafe");
+        }
+        ast::Expr* init = parse_expression();
+        if (!expect(TokenKind::Semicolon, "';'")) {
+          skip_top_item();
+          return;
+        }
+        if (init == nullptr) return;
+        auto* declaration = program_.make<ast::GlobalVarDecl>(
+            finish(name_token.span), visibility, name, type, is_unsafe);
+        declaration->init = init;
+        declaration->declaration_order = program_.next_declaration_order++;
+        program_.global_vars.push_back(declaration);
         return;
       }
     }

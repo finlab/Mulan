@@ -64,6 +64,9 @@ HirExprId HirBuilder::build_identifier_expression(const ast::Expr& expr, TypeId 
           if (!implicit_field) {
             if (const auto external = find_extern_var(identifier.name, expr.span);
                 external.has_value()) {
+              if (external->is_runtime_object) {
+                return finish(build_unit_object_read(*external, expr.span));
+              }
               if (unsafe_depth_ == 0) {
                 error(expr.span, DiagId::UnsafeUnitVarAccess,
                       "reading a global variable requires an 'unsafe' block");

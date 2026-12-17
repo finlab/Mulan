@@ -274,7 +274,8 @@ struct FrontEnd {
     }
 
     muc::HirBuilder builder(programs, uses, sources, interner, types, diag,
-                            build.single_thread, max_nesting, lazy_bodies_unit);
+                            build.single_thread, max_nesting, lazy_bodies_unit,
+                            static_cast<std::uint32_t>(entry_index));
     builder.set_comptime_environment(target, build, defines);
     hir_unit = builder.build();
     if (report_user_errors()) return false;

@@ -68,6 +68,11 @@ class Generator {
   [[nodiscard]] bool is_signed(TypeId id) const;
   void build_function_declaration(const mir::MirFunction& function);
   void build_function_body(const mir::MirFunction& function);
+  // Generates the C `main` entry wrapper that runs unit initialization, registers each
+  // completed unit's cleanup with `atexit`, and calls the user entry point.
+  bool build_entry_wrapper();
+  // Runtime guard: task/para creation on the unit initialization path aborts (S15.7.R01.4).
+  void check_unit_init_task_guard(llvm::IRBuilder<>& builder);
   llvm::Value* slot(MirLocalId id);
   llvm::Value* place_address(llvm::IRBuilder<>& builder, const mir::Place& place);
   llvm::Value* iface_vtable(const mir::MirUnit::Conformance& conformance);
@@ -300,6 +305,8 @@ class Generator {
   llvm::Function* bounds_hook_ = nullptr;
   llvm::Function* null_hook_ = nullptr;
   llvm::Function* current_llvm_function_ = nullptr;
+  llvm::Function* llvm_entry_main_ = nullptr;
+  llvm::GlobalVariable* unit_init_guard_ = nullptr;
   const std::vector<llvm::AllocaInst*>* current_slots_ = nullptr;
   llvm::Value* current_sret_ = nullptr;
   const std::vector<llvm::BasicBlock*>* current_blocks_ = nullptr;

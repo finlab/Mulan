@@ -154,14 +154,15 @@ void MirLowering::insert_class_rc(mir::MirUnit& unit) {
                function.locals[assign->place.local.value()].is_trusted) &&
               (!managed_value(destination) || types_.is_variant(destination));
           const bool release_destination =
-              !fresh_move_target &&
+              !fresh_move_target && !assign->fresh &&
               (managed_value(destination) ||
                (release_needed(destination) && types_.kind(destination) != TypeKind::Array));
-          if ((release_destination) && !zero_initialization) {
+          if (!zero_initialization && !assign->moves &&
+              managed_value(destination)) {
             if (const auto* operand = std::get_if<mir::Operand>(&assign->rvalue)) {
               const bool null_source =
                   std::holds_alternative<mir::NullConstant>(operand->value);
-              if (managed_value(destination) && !assign->moves && !null_source) {
+              if (!null_source) {
                 if (types_.is_weak(destination)) {
                   rewritten.push_back(make_stmt(
                       stmt.span,
@@ -173,6 +174,8 @@ void MirLowering::insert_class_rc(mir::MirUnit& unit) {
                 }
               }
             }
+          }
+          if (release_destination && !zero_initialization) {
             if (!transferred_destination) {
               rewritten.push_back(make_stmt(
                   stmt.span,

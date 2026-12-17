@@ -129,8 +129,12 @@ HirExprId HirBuilder::build_unary_expression(const ast::Expr& expr, TypeId expec
             if (!find_local(identifier.name)) {
               if (const auto external = find_extern_var(identifier.name, expr.span);
                   external.has_value()) {
-                return finish(add(types_.pointer_to(external->type),
-                                  hir::HirGlobalAddress{external->symbol, external->type}));
+                const TypeId pointee = external->is_runtime_object &&
+                                               external->is_const_object
+                                           ? types_.const_type(external->type)
+                                           : external->type;
+                return finish(add(types_.pointer_to(pointee),
+                                  hir::HirGlobalAddress{external->symbol, pointee}));
               }
             }
           }

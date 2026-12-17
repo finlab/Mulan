@@ -51,7 +51,7 @@ HirStmtId HirBuilder::build_assignment(const ast::AssignStmt& assign) {
     const auto& identifier = static_cast<const ast::IdentifierExpr&>(*assign.target);
     if (!find_local(identifier.name)) {
       if (const auto external = find_extern_var(identifier.name, assign.span);
-          external.has_value()) {
+          external.has_value() && !external->is_runtime_object) {
         if (unsafe_depth_ == 0) {
           error(assign.span, DiagId::UnsafeUnitVarAccess,
                 "writing a global variable requires an 'unsafe' block");
@@ -92,7 +92,7 @@ HirStmtId HirBuilder::build_assignment(const ast::AssignStmt& assign) {
     const auto& identifier = static_cast<const ast::IdentifierExpr&>(*assign.target);
     if (!find_local(identifier.name)) {
       if (const auto external = find_extern_var(identifier.name, assign.span);
-          external.has_value()) {
+          external.has_value() && !external->is_runtime_object) {
         if (unsafe_depth_ == 0) {
           error(assign.span, DiagId::UnsafeUnitVarAccess,
                 "writing a global variable requires an 'unsafe' block");

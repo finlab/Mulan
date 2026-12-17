@@ -1,0 +1,4 @@
+@exit 1
+@ --release
+init a
+cleanup a

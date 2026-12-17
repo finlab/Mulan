@@ -421,6 +421,10 @@ void HirBuilder::declare_functions() {
     const bool defaults_ok = validate_default_arguments(
         function->params, !function->is_extern && !function->is_export, function->span);
     const FuncId id = unit_.add_function(std::move(apply_returns_ref(lowered)));
+    if (name == "main" && current_unit_ == entry_unit_ && !function->is_extern &&
+        !function->is_export) {
+      entry_main_ = id;
+    }
     if (function->is_builtin) {
       (void)validate_builtin_function(*function, unit_.function(id), current_unit_, visibility,
                                       id);
