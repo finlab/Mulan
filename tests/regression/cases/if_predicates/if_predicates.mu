@@ -8,6 +8,7 @@ struct PodWrap { Plain p; Plain q; }
 union U { int a; short b; }
 const struct K { const int x = 1; }
 nocopy nomove struct NoCopy { int x; ~NoCopy() {} }
+nocopy nomove struct NoAssign { int x; }
 struct Wrap<T> { T v; }
 
 #if is_pod(Plain) and copyable(Plain) and movable(Plain) and has_default(Plain) and is_value(Plain) {
@@ -80,8 +81,15 @@ struct Wrap<T> { T v; }
     #error "imported P traits"
 }
 
+#if not nothrow_assignable(NoAssign) and not nothrow_moveable(NoAssign) {
+    const int K2 = 11;
+}
+#else {
+    #error "NoAssign nothrow traits"
+}
+
 int main() {
-    if A != 1 or B != 2 or C != 3 or D != 4 or E != 5 or F != 6 or G != 7 or H != 8 or I != 9 or J != 10 {
+    if A != 1 or B != 2 or C != 3 or D != 4 or E != 5 or F != 6 or G != 7 or H != 8 or I != 9 or J != 10 or K2 != 11 {
         return 1;
     }
     // SAFETY: the test driver only writes to stdout through C stdio.

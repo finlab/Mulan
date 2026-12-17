@@ -2772,6 +2772,11 @@ MU_TEST(hir, computes_type_predicates) {
       "void c<T: nothrow_assignable(T)>(T x) { }\n"
       "int main() { M m = M(1); a(m); c(m); return 0; }\n");
   CHECK(!nothrow_manual.diag.has_errors());
+  Lowered nothrow_nomove(
+      "nocopy nomove struct S { int v; }\n"
+      "void c<T: nothrow_assignable(T)>(T x) { }\n"
+      "int main() { S s = S(1); c(s); return 0; }\n");
+  CHECK(nothrow_nomove.diag.has_errors());
   Lowered throwing_manual(
       "struct M { int v; M(int x) { v = x; } ~M() { } "
       "M(const ref M o) { v = o.v; } "
