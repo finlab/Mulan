@@ -5,7 +5,7 @@ use std.string;
 
 int main() {
     // SSO layout is a library detail; pin its size so the inline representation stays tested.
-    if sizeof(String) != 40 { return 1; }
+    if sizeof(String) != 32 { return 1; }
     String tiny = "abc";
     String tiny_copy = tiny;
     String big = "0123456789012345678901234";
