@@ -467,37 +467,30 @@ void HirBuilder::declare_extensions() {
     current_unit_ = static_cast<std::uint32_t>(unit);
     for (const ast::ExtendDecl* declaration : programs_[unit]->extends) {
       if (declaration->target == nullptr) continue;
-      if (!declaration->methods.empty() &&
-          declaration->target->kind == ast::NodeKind::GenericType) {
+      if (declaration->methods.empty()) {
+        collect_extension_conformance(declaration, static_cast<std::uint32_t>(unit));
+        continue;
+      }
+      if (declaration->target->kind == ast::NodeKind::GenericType) {
         continue;  // recorded by record_builtin_extensions
       }
       const TypeId target = lower_type(*declaration->target);
       if (types_.is_error(target)) continue;
-      if (!declaration->methods.empty()) {
-        if (!types_.is_struct(target) && !types_.is_class(target) &&
-            !types_.is_variant(target)) {
-          error(declaration->target->span, DiagId::SemaTypeMismatch,
-                "'extend' target must be a struct, class, or variant");
-          continue;
-        }
-        auto& methods = extension_methods_[target.value()];
-        const ast::Visibility visibility = effective_visibility(declaration->visibility);
-        for (const ast::FuncDecl* method : declaration->methods) {
-          record_extension_visibility(method, visibility);
-          methods.push_back({method, static_cast<std::uint32_t>(unit), visibility});
-        }
-        continue;
-      }
-      if (!types_.is_struct(target) && !types_.is_class(target)) {
+      if (!types_.is_struct(target) && !types_.is_class(target) &&
+          !types_.is_variant(target)) {
         error(declaration->target->span, DiagId::SemaTypeMismatch,
-              "'extend' target must be a struct or class");
+              "'extend' target must be a struct, class, or variant");
         continue;
       }
-      auto& interfaces = extensions_[target.value()];
-      interfaces.insert(interfaces.end(), declaration->interfaces.begin(),
-                        declaration->interfaces.end());
+      auto& methods = extension_methods_[target.value()];
+      const ast::Visibility visibility = effective_visibility(declaration->visibility);
+      for (const ast::FuncDecl* method : declaration->methods) {
+        record_extension_visibility(method, visibility);
+        methods.push_back({method, static_cast<std::uint32_t>(unit), visibility});
+      }
     }
   }
+  finalize_extension_evidence_declarations();
   // Generic extension targets must name a generic struct/class with matching arity
   // (S12.4.R06).
   for (const auto& [name, extensions] : builtin_extensions_) {

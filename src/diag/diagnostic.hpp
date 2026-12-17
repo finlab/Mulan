@@ -118,6 +118,7 @@ enum class DiagId : std::uint16_t {
   InternalCrossLibrary,
   SignatureVisibilityLeak,
   SealedIfaceEvidence,
+  ExtendOrphan,
   UnitFileOutsideLibrary,
   FlatUnitFile,
   UnitHeaderNameMismatch,

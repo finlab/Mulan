@@ -638,10 +638,7 @@ bool HirBuilder::convert_to(HirExprId& value, TypeId expected, bool allow_implic
     const TypeId interface_type = types_.is_dynamic_interface(expected_base)
                                       ? types_.info(expected_base).element
                                       : expected_base;
-    const auto found = class_interfaces_.find(actual.value());
-    if (!types_.is_class(actual) || found == class_interfaces_.end() ||
-        std::find(found->second.begin(), found->second.end(), interface_type) ==
-            found->second.end()) {
+    if (!types_.is_class(actual) || !class_conforms(actual, interface_type)) {
       return false;
     }
     const std::vector<InterfaceSig>* signatures =

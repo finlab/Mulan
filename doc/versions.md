@@ -5932,6 +5932,45 @@ Implement runtime initialization and cleanup of unit objects (decisions 128 and 
   one `atexit` registration per unit (the spec-mandated new behavior). No L1 benchmark or
   linked-size comparison was run, so no faster/smaller claim is made.
 
+#### build 841 — 2026-12-17
+
+Enforce retroactive conformance evidence rules (S12.3.R04/R05, S12.4.R03, S15.6.R02).
+
+- HIR evidence model: `extend D with I` declarations are lowered in their declaring unit
+  and recorded as evidence (target, interface, expanded supers, declaring unit, declaration
+  visibility, span) instead of raw interface expressions merged into the target type.
+  Evidence collection runs at declaration time; declaration-site checks report
+  `E_EXTEND_ORPHAN` when neither the target nor the interface belongs to the declaring
+  library (generic instances by template library; builtin/prelude types by `std`), and
+  `E_SEALED_IFACE_EVIDENCE` for cross-library sealed families. Both diagnostics are emitted
+  when both rules are violated. Generic `sealed interface` instances track sealed status and
+  family membership; declaration-site and generic-instance conformance share the sealed
+  check.
+- Evidence visibility: conformance queries (`T: I` constraints, `dynamic I` conversion,
+  `is`/`as`/`match`, explicit interface calls, static-default and promoted-member lookups)
+  combine intrinsic conformance with evidence visible from the use-site unit under effective
+  visibility, library gate, and direct `use` edges (`use` is not transitive). Generic
+  constraint checks in call resolution judge evidence visibility at the call site while
+  lowering type names in the template's declaration unit. Unsatisfied constraints whose
+  matching evidence exists but is hidden add a note naming the declaring unit and whether it
+  is private, internal to another library, or requires a direct `use`.
+- Duplicates: duplicate evidence in the same unit, evidence duplicating the target's own
+  declaration-site conformance, and cross-unit evidence whose visibility domains overlap are
+  rejected with `E_SEMA_DUPLICATE_NAME`; disjoint-visibility duplicates remain legal.
+  Interface visibility for evidence is checked from the declaring unit. Evidence does not
+  synthesize static interface members (S12.3.R02.2).
+- Tests: new regression case `extend_evidence_visibility` and negative cases
+  `extend_orphan_cross_library`, `extend_orphan_and_sealed`,
+  `extend_sealed_cross_library`, `extend_sealed_generic_interface`,
+  `extend_orphan_generic_interface`, `extend_sealed_builtin_type`,
+  `extend_evidence_private_cross_library`, `extend_evidence_internal_cross_library`,
+  `extend_evidence_not_transitive`, `extend_evidence_duplicate_own`,
+  `extend_evidence_duplicate_cross`.
+- Performance/size: front-end HIR only. Emitted code and runtime behavior for existing
+  programs are unchanged; runtime-conformance tables may add entries only for previously
+  accepted evidence, which now follow the same member resolution path. No L1 benchmark or
+  linked-size comparison was run, so no faster/smaller claim is made.
+
 #### build 839 — 2026-12-17
 
 Implement unified block value rules and `unsafe` value blocks (decision 131).

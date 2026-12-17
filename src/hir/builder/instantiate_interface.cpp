@@ -80,6 +80,8 @@ TypeId HirBuilder::instantiate_interface(const ast::InterfaceDecl* declaration,
     type_bindings_[declaration->type_params[i]] = arguments[i];
   }
   const TypeId interface_type = types_.interface_type(instance_key, display);
+  type_decl_units_[interface_type.value()] = unit;
+  if (declaration->is_sealed) sealed_interfaces_.insert(interface_type.value());
   interface_instances_[instance_key] = interface_type;
   generic_instance_args_[interface_type.value()] = {
       std::string(interner_.view(declaration->name)), arguments, {}};
@@ -111,6 +113,12 @@ TypeId HirBuilder::instantiate_interface(const ast::InterfaceDecl* declaration,
     }
   }
   interface_supers_[interface_type.value()] = supers;
+  for (TypeId super : supers) {
+    if (sealed_interfaces_.contains(super.value()) && !declaration->is_sealed) {
+      error(declaration->span, DiagId::SemaUnsupported,
+            "a sub-interface of a sealed interface must be sealed");
+    }
+  }
 
   const bool saved_allow_self = allow_self_in_types_;
   allow_self_in_types_ = true;

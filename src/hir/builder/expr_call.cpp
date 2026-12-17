@@ -630,9 +630,7 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
             if (!static_id.has_value()) {
               const InterfaceSig* generic_default = nullptr;
               TypeId generic_default_interface;
-              if (const auto conformed = class_interfaces_.find(owner->value());
-                  conformed != class_interfaces_.end()) {
-                for (TypeId interface_type : conformed->second) {
+              for (TypeId interface_type : visible_conformed_interfaces(*owner)) {
                   const std::vector<InterfaceSig>* signatures =
                       interface_signatures(interface_type);
                   if (signatures == nullptr) continue;
@@ -672,7 +670,6 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
                     return make_error(expr.span);
                   }
                 }
-              }
               if (generic_default != nullptr) {
                 const ast::FuncDecl* synthetic =
                     synthetic_interface_func(*generic_default->declaration);

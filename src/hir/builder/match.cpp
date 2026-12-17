@@ -700,13 +700,21 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
       } else {
         bool family_open = false;
         std::vector<TypeId> family;
+        std::vector<TypeId> candidates;
         for (const auto& [class_value, conformed] : class_interfaces_) {
-          const TypeId cls{class_value};
-          if (!types_.is_class(cls)) continue;
-          if (std::find(conformed.begin(), conformed.end(), iface) ==
-              conformed.end()) {
-            continue;
+          (void)conformed;
+          candidates.push_back(TypeId{class_value});
+        }
+        for (const ExtensionEvidence& evidence : extension_evidence_) {
+          if (!evidence.valid) continue;
+          if (std::find(candidates.begin(), candidates.end(), evidence.target) ==
+              candidates.end()) {
+            candidates.push_back(evidence.target);
           }
+        }
+        for (TypeId cls : candidates) {
+          if (!types_.is_class(cls)) continue;
+          if (!class_conforms(cls, iface)) continue;
           bool visible = false;
           for (const auto& [symbol_name, symbols] : type_symbols_) {
             for (const TypeSymbol& symbol : symbols) {

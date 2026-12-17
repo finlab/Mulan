@@ -669,11 +669,15 @@ std::optional<FuncId> HirBuilder::resolve_generic_call(
     actual_arguments.push_back(argument);
     instance_key += std::to_string(argument.value()) + "_";
   }
-  // The bound is resolved where the template is declared, not at the call site.
+  // The bound is resolved where the template is declared, not at the call site; evidence
+  // visibility is judged at the call site (15 S15.6.R02.5).
   {
     const std::uint32_t saved_constraint_unit = current_unit_;
+    const auto saved_consumer = conformance_consumer_override_;
     current_unit_ = generic.unit;
+    conformance_consumer_override_ = saved_constraint_unit;
     check_type_constraints(check_params, check_constraints, actual_arguments, span);
+    conformance_consumer_override_ = saved_consumer;
     current_unit_ = saved_constraint_unit;
   }
   if (const auto cached = generic_func_instances_.find(instance_key);
@@ -781,7 +785,8 @@ void HirBuilder::check_type_constraints(const std::vector<InternedString>& param
         constraint_uses_shared_capability(*constraints[i], interner_)) {
       deferred_constraints_.push_back(
           DeferredConstraint{span, arguments[i], params[i], constraints[i],
-                             current_instance_notes_, type_bindings_, value_bindings_});
+                             current_instance_notes_, type_bindings_, value_bindings_,
+                             conformance_consumer_unit()});
       continue;
     }
     InternedString unknown;
@@ -792,6 +797,18 @@ void HirBuilder::check_type_constraints(const std::vector<InternedString>& param
           const bool sync_payload =
               wrapper_name == "Mutex" || wrapper_name == "RwLock" ||
               wrapper_name == "Channel" || wrapper_name == "Arc";
+          std::vector<std::string> notes;
+          if (constraints[i]->kind == ast::ConstraintExpr::Kind::Atom &&
+              !constraints[i]->predicate.valid() &&
+              constraints[i]->atom != nullptr) {
+            const TypeId target = lower_type(*constraints[i]->atom);
+            if (types_.is_interface(target)) {
+              if (auto hint = hidden_evidence_hint(arguments[i], target,
+                                                   conformance_consumer_unit())) {
+                notes.push_back(std::move(*hint));
+              }
+            }
+          }
           error(span,
                 constraint_mentions_nothrow(*constraints[i], interner_)
                     ? DiagId::NothrowRequired
@@ -799,7 +816,8 @@ void HirBuilder::check_type_constraints(const std::vector<InternedString>& param
                                     : DiagId::SemaTypeMismatch),
                 "type argument '" + type_name(arguments[i]) + "' for '" +
                     std::string(interner_.view(params[i])) +
-                    "' does not satisfy its constraint");
+                    "' does not satisfy its constraint",
+                notes);
         }
         break;
       case ConstraintOutcome::UnknownPredicate:
@@ -817,18 +835,34 @@ void HirBuilder::check_deferred_constraints() {
   for (const DeferredConstraint& check : deferred_constraints_) {
     type_bindings_ = check.type_bindings;
     value_bindings_ = check.value_bindings;
+    const auto saved_consumer = conformance_consumer_override_;
+    conformance_consumer_override_ = check.consumer_unit;
     InternedString unknown;
     switch (evaluate_constraint(check.argument, *check.constraint, &unknown)) {
       case ConstraintOutcome::Satisfied: break;
       case ConstraintOutcome::Unsatisfied:
-        error(check.span,
-              constraint_mentions_nothrow(*check.constraint, interner_)
-                  ? DiagId::NothrowRequired
-                  : DiagId::SemaTypeMismatch,
-              "type argument '" + type_name(check.argument) + "' for '" +
-                  std::string(interner_.view(check.param)) +
-                  "' does not satisfy its constraint",
-              check.notes);
+        {
+          std::vector<std::string> notes = check.notes;
+          if (check.constraint->kind == ast::ConstraintExpr::Kind::Atom &&
+              !check.constraint->predicate.valid() &&
+              check.constraint->atom != nullptr) {
+            const TypeId target = lower_type(*check.constraint->atom);
+            if (types_.is_interface(target)) {
+              if (auto hint = hidden_evidence_hint(check.argument, target,
+                                                   conformance_consumer_unit())) {
+                notes.push_back(std::move(*hint));
+              }
+            }
+          }
+          error(check.span,
+                constraint_mentions_nothrow(*check.constraint, interner_)
+                    ? DiagId::NothrowRequired
+                    : DiagId::SemaTypeMismatch,
+                "type argument '" + type_name(check.argument) + "' for '" +
+                    std::string(interner_.view(check.param)) +
+                    "' does not satisfy its constraint",
+                notes);
+        }
         break;
       case ConstraintOutcome::UnknownPredicate:
         error(check.span, DiagId::SemaUnsupported,
@@ -837,6 +871,7 @@ void HirBuilder::check_deferred_constraints() {
               check.notes);
         break;
     }
+    conformance_consumer_override_ = saved_consumer;
   }
   type_bindings_ = saved_type_bindings;
   value_bindings_ = saved_value_bindings;

@@ -188,6 +188,8 @@ constexpr DiagInfo kDiagnostics[] = {
      "signature type is less visible than its declaration"},
     {DiagId::SealedIfaceEvidence, Severity::Error, "E_SEALED_IFACE_EVIDENCE",
      "sealed interface cannot be implemented across libraries"},
+    {DiagId::ExtendOrphan, Severity::Error, "E_EXTEND_ORPHAN",
+     "extend conformance must be declared in the library of the target or interface"},
     {DiagId::UnitFileOutsideLibrary, Severity::Error, "E_UNIT_FILE_OUTSIDE_LIBRARY",
      "unit file must be inside a library directory"},
     {DiagId::FlatUnitFile, Severity::Error, "E_FLAT_UNIT_FILE",
