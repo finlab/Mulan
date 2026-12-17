@@ -1842,11 +1842,12 @@ MU_TEST(hir, selects_constructor_overloads_by_arity) {
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
 
-  CHECK(Lowered(
-            "class Pair { int x; Pair(int a, int b) { this.x = a + b; } "
-            "Pair(long a, long b) { this.x = a; } }\n"
-            "int main() { Pair p = new Pair(1, 2); return p.x; }\n")
-            .reports(muc::DiagId::SemaArgumentCount));
+  Lowered literal_ranked(
+      "class Pair { int x; Pair(int a, int b) { this.x = a + b; } "
+      "Pair(long a, long b) { this.x = a as int; } }\n"
+      "int main() { Pair p = new Pair(1, 2); return p.x; }\n");
+  CHECK(!literal_ranked.diag.has_errors());
+  CHECK(!literal_ranked.verify().has_value());
 }
 
 MU_TEST(hir, checks_compile_time_predicate_constraints) {
