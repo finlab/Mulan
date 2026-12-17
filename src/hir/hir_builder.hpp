@@ -1019,6 +1019,7 @@ class HirBuilder {
   void finalize_extension_evidence_declarations();
   void validate_remaining_extension_evidence();
   void check_union_field_read(const hir::HirPlace& place, Span span);
+  void check_union_field_write(const hir::HirPlace& place, Span span);
 
   [[nodiscard]] static ast::Visibility effective_visibility(ast::Visibility visibility) {
     return visibility == ast::Visibility::None ? ast::Visibility::Internal : visibility;

@@ -226,7 +226,9 @@ bool TypeTable::needs_lifecycle(TypeId id, std::vector<std::uint32_t>& visiting)
       }
       if (result) break;
     }
-  } else {
+  } else if (!(k == TypeKind::Union && info(id).is_unsafe_union)) {
+    // An unsafe union is raw storage: the compiler does not track an active member and
+    // never auto-retains/releases/derives lifecycle for its fields.
     for (const StructField& field : info(id).fields) {
       if (needs_lifecycle(field.type, visiting)) {
         result = true;

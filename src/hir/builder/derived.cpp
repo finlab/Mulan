@@ -38,6 +38,7 @@ bool HirBuilder::member_hooks_needed(TypeId type, bool is_move, bool assignment)
         return false;
       }
       case TypeKind::Union:
+        if (types_.info(current).is_unsafe_union) return false;
         for (const StructField& field : types_.info(current).fields) {
           if (scan(field.type)) return true;
         }
@@ -111,6 +112,8 @@ bool HirBuilder::derived_hook_supported(TypeId type, bool is_move,
 
 bool HirBuilder::union_has_lifecycle_members(TypeId type) const {
   if (!types_.is_union(type)) return false;
+  // Unsafe unions own raw storage and never get derived lifecycle management.
+  if (types_.info(type).is_unsafe_union) return false;
   // Decision 91 rejects hook-bearing and managed union members at declaration
   // (03 S03.4.R02.1), so a well-formed union never reaches this predicate as true.
   // It remains a defensive guard for erroneous unions kept alive during error recovery:

@@ -785,8 +785,11 @@ TypeId HirBuilder::instantiate_generic_union(
   validate_layout(fields, layout, declaration->span);
   register_promoted_fields(instance, fields, std::move(promoted), display,
                            declaration->span);
-  pending_packed_checks_.push_back({instance, declaration->span, layout.packed, true});
-  types_.complete_union(instance, fields, layout.packed, layout.align);
+  if (!declaration->is_unsafe) {
+    pending_packed_checks_.push_back({instance, declaration->span, layout.packed, true});
+  }
+  types_.complete_union(instance, fields, layout.packed, layout.align,
+                        declaration->is_unsafe);
   if (!types_.layout_valid(instance)) {
     error(declaration->span, DiagId::SemaTypeMismatch,
           "generic union layout exceeds the supported size representation");

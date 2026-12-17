@@ -96,19 +96,15 @@ bool MirLowering::emit_struct_drop(MirLocalId local, Span span) {
   if (!contains_user_destructor(type)) return false;
   const auto drop_place = [&](const auto& self, const mir::Place& place,
                               TypeId place_type) -> void {
-    if (types_.is_struct(place_type)) {
-      const TypeInfo& info = types_.info(place_type);
-      if (const auto dtor = hir_.destructors.find(place_type.value());
+    const TypeId base_type = types_.unqualified(place_type);
+    if (types_.is_struct(base_type)) {
+      const TypeInfo& info = types_.info(base_type);
+      if (const auto dtor = hir_.destructors.find(base_type.value());
           dtor != hir_.destructors.end()) {
-        const TypeId pointer_type = types_.pointer_to(place_type);
-        const MirLocalId pointer = new_temp(pointer_type);
-        mir::AssignStmt address;
-        address.place = mir::Place{pointer, {}};
-        address.rvalue = mir::AddressRvalue{place};
-        emit(mir::Stmt{span, std::move(address)});
+        mir::Operand self_operand = destructor_self(place, base_type, span);
         mir::CallStmt call;
         call.callee = dtor->second;
-        call.args.push_back(mir::Operand{pointer_type, mir::Place{pointer, {}}});
+        call.args.push_back(std::move(self_operand));
         emitting_drop_ = true;
         emit(mir::Stmt{span, std::move(call)});
         if (!unwind_exceptions_) {
@@ -124,7 +120,7 @@ bool MirLowering::emit_struct_drop(MirLocalId local, Span span) {
         field_place.projections.push_back(mir::Projection{
             mir::Projection::Kind::Field, MirLocalId{},
             static_cast<std::uint32_t>(i)});
-        if (types_.is_struct(field_type)) {
+        if (types_.is_struct(types_.unqualified(field_type))) {
           if (this->contains_user_destructor(field_type)) {
             self(self, field_place, field_type);
           } else if (release_needed(field_type)) {
@@ -152,19 +148,15 @@ bool MirLowering::emit_struct_drop(MirLocalId local, Span span) {
 
 void MirLowering::emit_raw_drop(const mir::Place& place, TypeId type, Span span) {
   mir::BasicBlock& bb = block(current_block_);
-  if (types_.is_struct(type)) {
-    const TypeInfo& info = types_.info(type);
-    if (const auto dtor = hir_.destructors.find(type.value());
+  const TypeId base_type = types_.unqualified(type);
+  if (types_.is_struct(base_type)) {
+    const TypeInfo& info = types_.info(base_type);
+    if (const auto dtor = hir_.destructors.find(base_type.value());
         dtor != hir_.destructors.end()) {
-      const TypeId pointer_type = types_.pointer_to(type);
-      const MirLocalId pointer = new_temp(pointer_type);
-      mir::AssignStmt address;
-      address.place = mir::Place{pointer, {}};
-      address.rvalue = mir::AddressRvalue{place};
-      bb.stmts.push_back(mir::Stmt{span, std::move(address)});
+      mir::Operand self_operand = destructor_self(place, base_type, span);
       mir::CallStmt call;
       call.callee = dtor->second;
-      call.args.push_back(mir::Operand{pointer_type, mir::Place{pointer, {}}});
+      call.args.push_back(std::move(self_operand));
       bb.stmts.push_back(mir::Stmt{span, std::move(call)});
     }
     for (std::size_t i = info.fields.size(); i-- > 0;) {
@@ -172,7 +164,7 @@ void MirLowering::emit_raw_drop(const mir::Place& place, TypeId type, Span span)
       mir::Place field_place = place;
       field_place.projections.push_back(mir::Projection{
           mir::Projection::Kind::Field, MirLocalId{}, static_cast<std::uint32_t>(i)});
-      if (types_.is_struct(field_type)) {
+      if (types_.is_struct(types_.unqualified(field_type))) {
         if (contains_user_destructor(field_type)) {
           emit_raw_drop(field_place, field_type, span);
         } else if (release_needed(field_type)) {
@@ -201,6 +193,20 @@ void MirLowering::emit_raw_drop(const mir::Place& place, TypeId type, Span span)
         mir::Stmt{span, mir::ReleaseStmt{mir::Operand{type, place}}});
     block(current_block_).stmts.push_back(mir::Stmt{span, mir::ClearStmt{place, type}});
   }
+}
+
+mir::Operand MirLowering::destructor_self(const mir::Place& place, TypeId base_type,
+                                          Span span) {
+  const TypeId pointer_type = types_.pointer_to(base_type);
+  const TypeId address_type = types_.pointer_to(declared_place_type(*function_, place));
+  const MirLocalId pointer = new_temp(address_type);
+  mir::AssignStmt address;
+  address.place = mir::Place{pointer, {}};
+  address.rvalue = mir::AddressRvalue{place};
+  emit(mir::Stmt{span, std::move(address)});
+  // The hook mutates the object during destruction even when the source binding is const;
+  // the operand view is retyped like any other const-compatible pointer conversion.
+  return mir::Operand{pointer_type, mir::Place{pointer, {}}};
 }
 
 void MirLowering::emit_array_prefix_drop(MirLocalId local, TypeId type,

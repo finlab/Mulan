@@ -5932,6 +5932,37 @@ Implement runtime initialization and cleanup of unit objects (decisions 128 and 
   one `atexit` registration per unit (the spec-mandated new behavior). No L1 benchmark or
   linked-size comparison was run, so no faster/smaller claim is made.
 
+#### build 845 — 2026-12-18
+
+Add `unsafe union` and shrink String SSO from 32 to 24 bytes with String-managed lifecycle
+hooks (decision 137; revises decision 136).
+
+- `unsafe union` (named and anonymous) may contain managed/RC or hook-bearing members as
+  explicit opt-in raw storage: no active-member tracking, no automatic member hooks/RC,
+  non-copyable/non-movable as a type, and member read/write/switching require `unsafe`.
+  Ordinary `union` stays POD/`union_member_safe` only. An aggregate containing an
+  `unsafe union` cannot use derived lifecycle and must declare its own complete manual hooks.
+- `std.core.string` `String` layout is now 24 bytes: `{isize meta; unsafe union { char[16]
+  inline_buf; char* static_data; StringHeap heap; }}` with private `StringHeap { char[]
+  owner; char* data; }`. `String` implements manual copy/move constructors, copy/move
+  assignment, and destructor, managing the union's RC owner through ordinary
+  `owner = null`/`owner = other`, clearing union bytes before switching representation and
+  zeroing moved-from `meta`.
+- Compiler/toolchain hooks: manual lifecycle calls for const-qualified struct fields,
+  constructor arguments, and conditional-expression temporary transfer; const-qualified
+  struct/variant locals now run destructors on return and unwind/resume paths (previously
+  skipped, fixed with const-compatible pointer views). HIR/MIR unsafe-union read/write
+  checks; ordinary union restrictions unchanged.
+- Tests: new regression `sso_string`, `unsafe_union_basic`, and `const_dtor`; negative
+  `string_helper_needs_use`, `union_managed_requires_unsafe`, and
+  `unsafe_union_access_requires_unsafe`; `string_layout`/`if_sizeof_imported` expect 24
+  bytes. Unit 636/636, regression 1242/1242, CTest 340/340; clean build zero warnings.
+- Performance/size: `sizeof(String)` shrinks 32 -> 24 bytes (back to the original layout
+  size); short-string literals/concatenations/substrings remain inline, long literals stay
+  static views and long owned strings keep one RC owner array. No L1 benchmark or
+  linked-size comparison was run, so no faster/smaller claim is made beyond the layout
+  size itself.
+
 #### build 844 — 2026-12-18
 
 Split the String core into `std.core.string`, implement SSO, and move high-level String API out

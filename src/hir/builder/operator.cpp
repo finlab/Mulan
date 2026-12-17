@@ -51,11 +51,12 @@ bool HirBuilder::type_has_declared_hooks(TypeId type) const {
 }
 
 std::optional<FuncId> HirBuilder::hook_for(TypeId type, bool is_move, bool assignment) {
-  if (const auto declared = declared_hook_for(type, is_move, assignment)) {
+  const TypeId base = types_.unqualified(type);
+  if (const auto declared = declared_hook_for(base, is_move, assignment)) {
     return declared;
   }
-  if (!derived_hook_supported(type, is_move, assignment)) return std::nullopt;
-  const FuncId id = synthesize_derived_hook(type, is_move, assignment);
+  if (!derived_hook_supported(base, is_move, assignment)) return std::nullopt;
+  const FuncId id = synthesize_derived_hook(base, is_move, assignment);
   if (!id.valid()) return std::nullopt;
   return id;
 }

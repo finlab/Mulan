@@ -196,7 +196,7 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
               seen[*slot] = true;
               const hir::HirLocal& parameter =
                   function.locals[function.params[*slot + 1].value()];
-              args[*slot] = build_argument(*call.args[i], parameter, expr.span);
+              args[*slot] = materialize_copy(build_argument(*call.args[i], parameter, expr.span), expr.span);
             }
             if (std::find(seen.begin(), seen.end(), false) != seen.end() ||
                 call.args.size() != args.size()) {
@@ -221,7 +221,7 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
             if (i + 1 < function.params.size()) {
               const hir::HirLocal& parameter =
                   function.locals[function.params[i + 1].value()];
-              args.push_back(build_argument(*call.args[i], parameter, expr.span));
+              args.push_back(materialize_copy(build_argument(*call.args[i], parameter, expr.span), expr.span));
             } else {
               args.push_back(build_expr(*call.args[i], types_.error_type()));
             }
@@ -474,7 +474,7 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
               seen[*slot] = true;
               const hir::HirLocal& parameter =
                   constructor.locals[constructor.params[*slot + 1].value()];
-              args[*slot] = build_argument(*call.args[i], parameter, expr.span);
+              args[*slot] = materialize_copy(build_argument(*call.args[i], parameter, expr.span), expr.span);
             }
             for (std::size_t p = 0; p < param_count; ++p) {
               if (seen[p]) continue;
@@ -503,7 +503,7 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
             if (i + 1 < constructor.params.size()) {
               const hir::HirLocal& parameter =
                   constructor.locals[constructor.params[i + 1].value()];
-              args.push_back(build_argument(*call.args[i], parameter, expr.span));
+              args.push_back(materialize_copy(build_argument(*call.args[i], parameter, expr.span), expr.span));
             } else {
               args.push_back(materialize_copy(
                   build_expr(*call.args[i], types_.error_type()), expr.span));
@@ -622,10 +622,10 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
                     continue;
                   }
                   seen[*slot] = true;
-                  args[*slot] = build_argument(
+                  args[*slot] = materialize_copy(build_argument(
                       *call.args[i],
                       ctor_function.locals[ctor_function.params[*slot + 1].value()],
-                      expr.span);
+                      expr.span), expr.span);
                 }
                 if (call.args.size() != args.size() ||
                     std::find(seen.begin(), seen.end(), false) != seen.end()) {
@@ -643,10 +643,10 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
                 }
                 for (std::size_t i = 0; i < call.args.size(); ++i) {
                   if (i + 1 < ctor_function.params.size()) {
-                    args.push_back(build_argument(
+                    args.push_back(materialize_copy(build_argument(
                         *call.args[i],
                         ctor_function.locals[ctor_function.params[i + 1].value()],
-                        expr.span));
+                        expr.span), expr.span));
                   } else {
                     args.push_back(materialize_copy(
                         build_expr(*call.args[i], types_.error_type()), expr.span));
@@ -827,7 +827,7 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
                 i + 1 < param_modes.size() ? param_modes[i + 1] : hir::ParamMode::Value;
             const hir::HirLocal parameter{InternedString{}, expected_arg, true, false,
                                           expr.span, false, mode};
-            args.push_back(build_argument(*call.args[i], parameter, expr.span));
+            args.push_back(materialize_copy(build_argument(*call.args[i], parameter, expr.span), expr.span));
           }
           fill_default_arguments(method, args, expr.span);
           note_call_arguments(method, 0, args, expr.span);
@@ -917,7 +917,7 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
                 seen[*slot] = true;
                 const hir::HirLocal& parameter =
                     function.locals[function.params[*slot + 1].value()];
-                args[*slot] = build_argument(*call.args[i], parameter, expr.span);
+                args[*slot] = materialize_copy(build_argument(*call.args[i], parameter, expr.span), expr.span);
               }
               if (std::find(seen.begin(), seen.end(), false) != seen.end() ||
                   call.args.size() != args.size()) {
@@ -942,7 +942,7 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
               if (i + 1 < function.params.size()) {
                 const hir::HirLocal& parameter =
                     function.locals[function.params[i + 1].value()];
-                args.push_back(build_argument(*call.args[i], parameter, expr.span));
+                args.push_back(materialize_copy(build_argument(*call.args[i], parameter, expr.span), expr.span));
               } else {
                 args.push_back(build_expr(*call.args[i], types_.error_type()));
               }

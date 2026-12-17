@@ -135,7 +135,7 @@ public extend String {
     // Splits on every occurrence of `separator`. An empty separator returns the whole
     // string as a single element.
     String[] split(String separator) const {
-        String self = {};
+        String self = String();
         // SAFETY: the receiver is a live value for the duration of this call.
         unsafe { self = *this; }
         if separator.length() == 0 {

@@ -724,6 +724,9 @@ struct FieldDecl {
   // `union { ... };` inside a struct or union (03 S03.4.R05): the members are promoted to
   // the enclosing aggregate and share one storage. `name` and `type` are unused here.
   bool is_anonymous_union = false;
+  // `unsafe union { ... };`: an unsafe union may hold managed/RC members; the enclosing
+  // type owns their lifecycle manually.
+  bool is_unsafe_union = false;
   // Layout modifiers on the anonymous union declaration (`packed union { ... };`,
   // `align(N) union { ... };`); unused for ordinary fields.
   LayoutSpec layout;
@@ -819,6 +822,9 @@ struct UnionDecl final : Node {
   InternedString name;
   std::vector<FieldDecl> fields;
   LayoutSpec layout;
+  // `unsafe union U { ... }`: managed/RC members are allowed; the union has no automatic
+  // lifecycle (bit-copy/no drop) and member access requires unsafe.
+  bool is_unsafe = false;
   std::vector<InternedString> type_params;
   std::vector<ConstraintExpr*> type_constraints;
   // Parallel to type_params: `true` for `<N: isize>` value parameters (S10.3.R10).

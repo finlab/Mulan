@@ -219,10 +219,12 @@ TypeId TypeTable::declare_union(std::string key, std::string display_name) const
 }
 
 void TypeTable::complete_union(TypeId id, const std::vector<StructFieldSpec>& fields,
-                               bool packed, std::uint32_t explicit_align) const {
+                               bool packed, std::uint32_t explicit_align,
+                               bool is_unsafe) const {
   TypeInfo& info = types_[id.value()];
   if (info.is_complete) return;
   info.kind = TypeKind::Union;
+  info.is_unsafe_union = is_unsafe;
   info.packed = packed;
   info.explicit_align = explicit_align != 0;
   info.fields.clear();

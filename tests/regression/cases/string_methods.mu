@@ -15,7 +15,7 @@ int main() {
         if starts_with(t, "world") { return 7; }
         if t.length() == 0 { return 8; }
 
-        String e = {};
+        String e = String();
         if e.length() != 0 { return 10; }
 
         String c = "abc";

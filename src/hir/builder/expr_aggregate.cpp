@@ -157,7 +157,7 @@ HirExprId HirBuilder::build_new_expression(const ast::Expr& expr, TypeId expecte
             seen[*slot] = true;
             const hir::HirLocal& parameter =
                 function.locals[function.params[*slot + 1].value()];
-            args[*slot] = build_argument(*new_expr.args[i], parameter, expr.span);
+            args[*slot] = materialize_copy(build_argument(*new_expr.args[i], parameter, expr.span), expr.span);
           }
           if (std::find(seen.begin(), seen.end(), false) != seen.end() ||
               args.size() != new_expr.args.size()) {
@@ -177,7 +177,7 @@ HirExprId HirBuilder::build_new_expression(const ast::Expr& expr, TypeId expecte
             if (i + 1 < function.params.size()) {
               const hir::HirLocal& parameter =
                   function.locals[function.params[i + 1].value()];
-              args.push_back(build_argument(*new_expr.args[i], parameter, expr.span));
+              args.push_back(materialize_copy(build_argument(*new_expr.args[i], parameter, expr.span), expr.span));
             } else {
               args.push_back(build_expr(*new_expr.args[i], types_.error_type()));
             }

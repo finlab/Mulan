@@ -61,6 +61,9 @@ bool HirBuilder::type_copyable(TypeId type,
       return true;
     }
     case TypeKind::Union:
+      // Unsafe unions are raw storage with no automatic lifecycle; copying one bitwise in
+      // safe code would duplicate RC handles. Manual-lifecycle containers own them.
+      if (types_.info(type).is_unsafe_union) return false;
       // Defensive: decision 91 rejects such members at declaration; keep derived
       // operations off an erroneous union during error recovery.
       if (union_has_lifecycle_members(type)) return false;
@@ -109,6 +112,7 @@ bool HirBuilder::type_has_user_destructor(
       return false;
     }
     case TypeKind::Union:
+      if (types_.info(type).is_unsafe_union) return false;
       for (const StructField& field : types_.info(type).fields) {
         if (type_has_user_destructor(field.type, seen)) return true;
       }
@@ -152,6 +156,7 @@ bool HirBuilder::type_movable(TypeId type,
       return true;
     }
     case TypeKind::Union:
+      if (types_.info(type).is_unsafe_union) return false;
       // Defensive guard for erroneous unions (decision 91 rejects such members).
       if (union_has_lifecycle_members(type)) return false;
       for (const StructField& field : types_.info(type).fields) {
@@ -290,6 +295,7 @@ bool HirBuilder::type_is_pod(TypeId type,
       return true;
     }
     case TypeKind::Union:
+      if (types_.info(type).is_unsafe_union) return false;
       for (const StructField& field : types_.info(type).fields) {
         if (!type_is_pod(field.type, seen)) return false;
       }

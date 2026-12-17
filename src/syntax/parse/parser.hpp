@@ -88,7 +88,8 @@ class Parser {
   bool parse_promote_decl(std::vector<ast::PromoteDecl>& promotes, bool is_private,
                           bool is_unsafe, Span start);
   ast::EnumDecl* parse_enum_decl(ast::Visibility visibility);
-  ast::UnionDecl* parse_union_decl(ast::Visibility visibility, ast::LayoutSpec layout);
+  ast::UnionDecl* parse_union_decl(ast::Visibility visibility, ast::LayoutSpec layout,
+                                 bool is_unsafe = false);
   // Parses a union member list after its `{`, through the closing `}`. Shared by named union
   // declarations and anonymous unions; `is_private` is the enclosing section's visibility.
   bool parse_union_member_list(std::vector<ast::FieldDecl>& fields, bool is_private);
