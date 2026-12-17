@@ -15,6 +15,7 @@ int main() {
         try {
             char[] big = new char[huge];
         } catch (OutOfMemoryError e) {
+            if e == null { return 4; }
             caught += 1;
         }
         i += 1;
