@@ -485,6 +485,9 @@ bool HirBuilder::type_nothrow_assignable(
         return unit_.function(copy->second).is_noexcept &&
                unit_.function(move->second).is_noexcept;
       }
+      // `replace` moves out and move-assigns the slot; a derived `nomove` struct has no
+      // move assignment (S10.6.R03), so the predicate is false instead of vacuously true.
+      if (types_.info(type).is_nomove) return false;
       for (const StructField& field : types_.info(type).fields) {
         if (!type_nothrow_assignable(field.type, seen)) return false;
       }

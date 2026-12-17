@@ -733,6 +733,7 @@ class LayoutProbe {
           return hooks->has_copy_assign && hooks->has_move_assign &&
                  hooks->copy_assign_noexcept && hooks->move_assign_noexcept;
         }
+        if (types_.info(type).is_nomove) return false;
         for (const StructField& field : types_.info(type).fields) {
           if (!trait_nothrow_assignable(field.type, seen)) return false;
         }
