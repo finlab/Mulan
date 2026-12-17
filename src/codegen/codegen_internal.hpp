@@ -64,6 +64,9 @@ class Generator {
   static void initialize_targets();
   bool fail(std::string message);
   [[nodiscard]] llvm::Type* type(TypeId id);
+  // ConstantInt from a 64-bit bit pattern, masked to the target integer width so a
+  // sign-extended negative value never violates APInt's width invariant.
+  [[nodiscard]] llvm::ConstantInt* int_constant(llvm::Type* storage, std::uint64_t value);
   [[nodiscard]] bool is_float(TypeId id) const;
   [[nodiscard]] bool is_signed(TypeId id) const;
   void build_function_declaration(const mir::MirFunction& function);

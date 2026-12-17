@@ -488,7 +488,7 @@ namespace codegen_detail {
           case Kind::Integer:
           case Kind::Bool:
           case Kind::Char:
-            initializer = llvm::ConstantInt::get(storage, global.initializer.bits);
+            initializer = int_constant(storage, global.initializer.bits);
             break;
           case Kind::Float: {
             double value = 0.0;

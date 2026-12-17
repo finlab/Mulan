@@ -53,6 +53,13 @@
 namespace muc {
 namespace codegen_detail {
 
+  llvm::ConstantInt* Generator::int_constant(llvm::Type* storage, std::uint64_t value) {
+    const unsigned bits = storage->getIntegerBitWidth();
+    if (bits < 64) value &= (std::uint64_t{1} << bits) - 1;
+    return llvm::cast<llvm::ConstantInt>(llvm::ConstantInt::get(storage, value));
+  }
+
+
   llvm::Value* Generator::operand(llvm::IRBuilder<>& builder, const mir::Operand& value) {
     return std::visit(
         [&](const auto& data) -> llvm::Value* {
@@ -60,7 +67,7 @@ namespace codegen_detail {
           if constexpr (std::is_same_v<T, mir::Place>) {
             return builder.CreateLoad(type(value.type), place_address(builder, data));
           } else if constexpr (std::is_same_v<T, mir::IntConstant>) {
-            return llvm::ConstantInt::get(type(value.type), data.value);
+            return int_constant(type(value.type), data.value);
           } else if constexpr (std::is_same_v<T, mir::FloatConstant>) {
             return llvm::ConstantFP::get(type(value.type), data.value);
           } else if constexpr (std::is_same_v<T, mir::BoolConstant>) {
