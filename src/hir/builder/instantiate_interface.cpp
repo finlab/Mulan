@@ -82,7 +82,7 @@ TypeId HirBuilder::instantiate_interface(const ast::InterfaceDecl* declaration,
   const TypeId interface_type = types_.interface_type(instance_key, display);
   interface_instances_[instance_key] = interface_type;
   generic_instance_args_[interface_type.value()] = {
-      std::string(interner_.view(declaration->name)), arguments};
+      std::string(interner_.view(declaration->name)), arguments, {}};
 
   std::vector<InterfaceSig> signatures;
   std::vector<TypeId> supers;
@@ -370,7 +370,7 @@ void HirBuilder::synthesize_static_interface_defaults(
         continue;
       }
       const auto required_type = [&](TypeId type) {
-        return type == types_.self_type() ? instance : type;
+        return substitute_self_type(type, instance);
       };
       current_unit_ = interface_unit;
       hir::HirFunction synthesized;
@@ -437,8 +437,11 @@ void HirBuilder::synthesize_interface_defaults(
       const bool has_default =
           signature.declaration != nullptr && signature.declaration->body != nullptr;
       const auto required_type = [&](TypeId type) {
-        return type == types_.self_type() ? instance : type;
+        return substitute_self_type(type, instance);
       };
+      // A default body's `Self` (including nested uses in types) is the concrete instance.
+      auto default_bindings = bindings;
+      default_bindings.push_back({interner_.intern("Self"), instance});
       // Builds the parameters after `this` (or the full list for static members).
       const auto build_parameters = [&](hir::HirFunction& function) {
         for (std::size_t i = 0; i < signature.params.size(); ++i) {
@@ -521,7 +524,7 @@ void HirBuilder::synthesize_interface_defaults(
         operator_types_.insert(instance.value());
         bodies_.push_back({id, nullptr, signature.declaration->body, instance,
                            LocalId{}, signature.is_const, interface_unit,
-                           bindings, {}, true, {}});
+                           default_bindings, {}, true, {}});
         current_unit_ = saved_unit;
         continue;
       }
@@ -562,7 +565,8 @@ void HirBuilder::synthesize_interface_defaults(
         synthesized_static_defaults_[key] = {interface_type, signature.declaration};
         static_method_private_.emplace(key, false);
         bodies_.push_back({id, nullptr, signature.declaration->body, instance,
-                           LocalId{}, false, interface_unit, bindings, {}, true, {}});
+                           LocalId{}, false, interface_unit, default_bindings, {}, true,
+                           {}});
         current_unit_ = saved_unit;
         continue;
       }
@@ -601,7 +605,7 @@ void HirBuilder::synthesize_interface_defaults(
       }
       bodies_.push_back({id, nullptr, signature.declaration->body, instance,
                          this_local, signature.is_const, interface_unit,
-                         bindings, {}, false, {}});
+                         default_bindings, {}, false, {}});
       current_unit_ = saved_unit;
     }
   }

@@ -126,8 +126,7 @@ std::optional<TypeId> HirBuilder::guess_expr_type(const ast::Expr& expr) {
                 signatures != nullptr) {
               for (const InterfaceSig& signature : *signatures) {
                 if (signature.name != member.field) continue;
-                return signature.return_type == types_.self_type() ? interface_type
-                                                                   : signature.return_type;
+                return substitute_self_type(signature.return_type, interface_type);
               }
             }
             return std::nullopt;

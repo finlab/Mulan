@@ -638,6 +638,14 @@ class HirBuilder {
       TypeId type, std::unordered_set<std::uint32_t>& seen) const;
   [[nodiscard]] bool type_nothrow_assignable(
       TypeId type, std::unordered_set<std::uint32_t>& seen) const;
+  // Recursive `Self` handling for interface signatures/default bodies (S09.4.R07.7,
+  // S10.7.R03): detect `Self` at any nesting depth and substitute the implementer type.
+  [[nodiscard]] bool type_mentions_self(TypeId type) const;
+  [[nodiscard]] bool type_mentions_self_impl(
+      TypeId type, std::unordered_set<std::uint32_t>& seen) const;
+  [[nodiscard]] TypeId substitute_self_type(TypeId type, TypeId concrete);
+  [[nodiscard]] TypeId option_variant_type(TypeId element, Span span);
+  [[nodiscard]] TypeId result_variant_type(TypeId ok, TypeId error, Span span);
   [[nodiscard]] bool type_sendable(TypeId type,
                                    std::unordered_set<std::uint32_t>& seen) const;
   [[nodiscard]] bool type_shareable(TypeId type,
@@ -1417,6 +1425,7 @@ class HirBuilder {
   struct GenericInstanceArgs {
     std::string name;
     std::vector<TypeId> type_arguments;
+    std::vector<std::int64_t> value_arguments;
   };
   // Type arguments of each instantiated generic type, for inference from a target type.
   std::unordered_map<std::uint32_t, GenericInstanceArgs> generic_instance_args_;
