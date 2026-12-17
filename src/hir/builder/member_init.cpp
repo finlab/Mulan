@@ -274,6 +274,25 @@ std::vector<HirStmtId> HirBuilder::build_member_initializers(const ast::FuncDecl
       if (!value.valid()) continue;
     }
     if (constructed) continue;
+    const TypeId field_base = types_.unqualified(field.type);
+    if (types_.is_struct(field_base) &&
+        types_.unqualified(unit_.expr(value).type) == field_base) {
+      const bool moving = move_exprs_.contains(value.value());
+      if (const auto hook = hook_for(field_base, moving, false)) {
+        const HirExprId slot = unit_.add_expr(types_.pointer_to(field_base), value_span,
+                                              hir::HirAddressOf{field_place});
+        const HirExprId argument = ref_argument(value, *hook, value_span);
+        const HirExprId call = unit_.add_expr(
+            types_.void_type(), value_span, hir::HirCall{*hook, {slot, argument}});
+        note_call_arguments(*hook, 0, {slot, argument}, value_span);
+        const HirStmtId statement =
+            unit_.add_stmt(value_span, hir::HirExprStmt{call});
+        unit_.constructed_field_marks[unit_.stmt(statement).id.value()] =
+            static_cast<std::uint32_t>(i);
+        result.push_back(statement);
+        continue;
+      }
+    }
     result.push_back(unit_.add_stmt(value_span, hir::HirAssign{field_place, value}));
   }
   return result;

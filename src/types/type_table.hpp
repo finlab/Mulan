@@ -103,6 +103,7 @@ struct TypeInfo {
   std::uint32_t borrow_bits = 64;        // Class only: borrow count width (32 in 0.1)
   std::uint32_t gate_offset = 0;         // Shared class only: lazy gate slot offset
   bool is_shared = false;                // Shared class: atomic RC + gate slot
+  bool is_unsafe_union = false;          // `unsafe union`: raw storage, no automatic lifecycle
   bool is_const_decl = false;            // `const class` / `const struct` (decision 109)
   bool is_complete = true;               // false while an aggregate placeholder awaits fields
   bool is_unsafe = false;                // FunctionPointer only
@@ -167,7 +168,7 @@ class TypeTable {
   // completed once field layouts exist.
   TypeId declare_union(std::string key, std::string display_name) const;
   void complete_union(TypeId id, const std::vector<StructFieldSpec>& fields, bool packed,
-                      std::uint32_t explicit_align) const;
+                      std::uint32_t explicit_align, bool is_unsafe = false) const;
   void complete_struct(TypeId id, const std::vector<StructFieldSpec>& fields, bool packed,
                        std::uint32_t explicit_align, bool is_nocopy = false,
                        bool is_nomove = false) const;

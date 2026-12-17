@@ -107,7 +107,7 @@ ast::VariantDecl* Parser::parse_variant_decl(ast::Visibility visibility,
 }
 
 ast::UnionDecl* Parser::parse_union_decl(ast::Visibility visibility,
-                                         ast::LayoutSpec layout) {
+                                         ast::LayoutSpec layout, bool is_unsafe) {
   const Span start = peek().span;
   advance();  // 'union'
 
@@ -182,6 +182,7 @@ ast::UnionDecl* Parser::parse_union_decl(ast::Visibility visibility,
 
   auto* declaration = program_.make<ast::UnionDecl>(finish(start), visibility, name,
                                                     std::move(fields), layout);
+  declaration->is_unsafe = is_unsafe;
   declaration->type_params = std::move(type_params);
   declaration->type_constraints = std::move(type_constraints);
   declaration->value_params = std::move(value_params);
@@ -193,12 +194,21 @@ ast::UnionDecl* Parser::parse_union_decl(ast::Visibility visibility,
 bool Parser::parse_union_member_list(std::vector<ast::FieldDecl>& fields, bool is_private) {
   while (!at(TokenKind::RBrace) && !at_end()) {
     ast::LayoutSpec member_layout;
+    bool anonymous_union_unsafe = false;
+    if (at(TokenKind::KwUnsafe) && peek(1).kind == TokenKind::KwUnion) {
+      anonymous_union_unsafe = true;
+      advance();
+    }
     if (at(TokenKind::KwPacked) ||
         (at(TokenKind::Identifier) && token_text(peek()) == "align" &&
          peek(1).kind == TokenKind::LParen)) {
       if (!parse_layout_modifiers(member_layout)) {
         skip_statement();
         continue;
+      }
+      if (at(TokenKind::KwUnsafe) && peek(1).kind == TokenKind::KwUnion) {
+        anonymous_union_unsafe = true;
+        advance();
       }
       if (!at(TokenKind::KwUnion)) {
         error(peek(), DiagId::LayoutTarget,
@@ -216,6 +226,7 @@ bool Parser::parse_union_member_list(std::vector<ast::FieldDecl>& fields, bool i
       ast::FieldDecl anonymous;
       anonymous.span = peek().span;
       anonymous.is_anonymous_union = true;
+      anonymous.is_unsafe_union = anonymous_union_unsafe;
       anonymous.is_private = is_private;
       anonymous.layout = member_layout;
       advance();  // 'union'

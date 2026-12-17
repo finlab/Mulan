@@ -443,7 +443,7 @@ void Parser::parse_top_item() {
     return;
   }
   if (at(TokenKind::KwUnion)) {
-    parse_union_decl(visibility, layout);
+    parse_union_decl(visibility, layout, is_unsafe);
     return;
   }
   if (at(TokenKind::KwVariant)) {

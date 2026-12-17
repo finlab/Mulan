@@ -249,7 +249,7 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
             if (local.is_param && in_lifecycle_hook) continue;
             const bool struct_dtor =
                 types_.is_struct(local.type) &&
-                hir_.destructors.contains(local.type.value());
+                hir_.destructors.contains(types_.unqualified(local.type).value());
             const bool array_dtor =
                 types_.kind(local.type) == TypeKind::Array &&
                 contains_user_destructor(local.type);
@@ -412,7 +412,7 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
           // use the clear path below.
           const bool aggregate_move =
               (types_.is_struct(init_expr.type) &&
-               !hir_.destructors.contains(init_expr.type.value())) ||
+               !hir_.destructors.contains(types_.unqualified(init_expr.type).value())) ||
               types_.is_variant(init_expr.type) || types_.is_union(init_expr.type) ||
               types_.kind(init_expr.type) == TypeKind::Array;
           if (const auto* move = std::get_if<hir::HirMove>(&init_expr.data);

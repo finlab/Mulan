@@ -7,9 +7,9 @@ int main() {
     String small = "abc";
     String large = "0123456789012345678901234";
     String joined = small + large;
-    String empty = {};
+    String empty = String();
 
-    // SSO library layout: {char[] owner; isize meta; union { char[16] inline_buf; char* ext; }} — 32 bytes.
+    // SSO library layout: {char[] owner; isize meta; union { char[16] inline_buf; char* ext; }} — 24 bytes.
     // SAFETY: the test driver only writes to stdout through C stdio.
     unsafe {
         printf(c"%d %d\n", sizeof(String) as int, sizeof(joined) as int);

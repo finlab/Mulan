@@ -95,6 +95,13 @@ class MirLowering {
   // Destroys a struct local (user destructor and nested destructor fields); returns true
   // when it handled the cleanup so the caller does not also release the whole value.
   bool emit_struct_drop(MirLocalId local, Span span);
+  // Calls the user destructor registered for `type` on `place`, if any. The pointer passed to
+  // the hook is mutable even when `place` is a const-qualified object: destruction is lifetime
+  // management, not source-level mutation.
+  [[nodiscard]] mir::Operand destructor_self(const mir::Place& place, TypeId base_type,
+                                             Span span);
+  [[nodiscard]] TypeId declared_place_type(const mir::MirFunction& function,
+                                           const mir::Place& place) const;
   // Releases expression temporaries created since `mark` and truncates the list.
   void emit_statement_temp_releases(std::size_t mark, Span span);
   // Releases (without truncating) expression temporaries created since `mark`; used on

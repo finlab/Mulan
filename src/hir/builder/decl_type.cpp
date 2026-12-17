@@ -376,6 +376,7 @@ bool HirBuilder::packed_safe_impl(TypeId type, bool allow_explicit_align) const 
     case TypeKind::Union: {
       if (!types_.is_complete(type)) return false;
       const TypeInfo& info = types_.info(type);
+      if (info.kind == TypeKind::Union && info.is_unsafe_union) return false;
       // Over-aligned POD is fine for a non-packed union: the union adopts the alignment
       // instead of packing the field.
       if (!allow_explicit_align && info.explicit_align && info.align > 1) return false;
@@ -423,6 +424,7 @@ void HirBuilder::validate_pending_packed_fields() {
        ++validated_packed_checks_) {
     const PendingPackedCheck& check = pending_packed_checks_[validated_packed_checks_];
     const TypeInfo& info = types_.info(check.type);
+    if (info.kind == TypeKind::Union && info.is_unsafe_union) continue;
     std::vector<StructFieldSpec> fields;
     fields.reserve(info.fields.size());
     for (const StructField& field : info.fields) {
@@ -492,11 +494,46 @@ void HirBuilder::check_union_field_read(const hir::HirPlace& place, Span span) {
     } else {
       if (types_.kind(type) == TypeKind::Union) {
         const TypeInfo& info = types_.info(type);
-        if (projection.field < info.fields.size() &&
-            requires_unsafe_read(info.fields[projection.field].type) && unsafe_depth_ == 0) {
+        if (projection.field < info.fields.size() && unsafe_depth_ == 0 &&
+            (info.is_unsafe_union ||
+             requires_unsafe_read(info.fields[projection.field].type))) {
           error(span, DiagId::UnionReadUnsafe,
-                "reading this union member requires an 'unsafe' block");
+                info.is_unsafe_union
+                    ? "reading an unsafe union member requires an 'unsafe' block"
+                    : "reading this union member requires an 'unsafe' block");
         }
+      }
+      const TypeInfo& info = types_.info(type);
+      type = projection.field < info.fields.size() ? info.fields[projection.field].type
+                                                    : types_.error_type();
+    }
+  }
+}
+
+void HirBuilder::check_union_field_write(const hir::HirPlace& place, Span span) {
+  if (unsafe_depth_ > 0) return;
+  TypeId type = current_->locals[place.local.value()].type;
+  for (const hir::HirProjection& projection : place.projections) {
+    if (projection.kind == hir::HirProjection::Kind::Index ||
+        projection.kind == hir::HirProjection::Kind::PtrIndex) {
+      type = types_.info(type).element;
+    } else if (projection.kind == hir::HirProjection::Kind::Deref) {
+      if (!types_.is_class(type)) type = types_.info(type).element;
+    } else if (projection.kind == hir::HirProjection::Kind::VariantTag) {
+      type = types_.int_type();
+    } else if (projection.kind == hir::HirProjection::Kind::VariantPayload) {
+      const TypeInfo& info = types_.info(type);
+      type = projection.field < info.alternatives.size() &&
+                     projection.payload_index <
+                         info.alternatives[projection.field].payload.size()
+                 ? info.alternatives[projection.field].payload[projection.payload_index]
+                 : types_.error_type();
+    } else {
+      if (types_.kind(type) == TypeKind::Union && types_.info(type).is_unsafe_union &&
+          projection.field < types_.info(type).fields.size()) {
+        error(span, DiagId::UnionReadUnsafe,
+              "writing an unsafe union member requires an 'unsafe' block");
+        return;
       }
       const TypeInfo& info = types_.info(type);
       type = projection.field < info.fields.size() ? info.fields[projection.field].type
@@ -606,9 +643,12 @@ void HirBuilder::complete_union_body(const PendingUnion& entry) {
   }
   validate_layout(fields, layout, declaration->span);
   register_promoted_fields(entry.type, fields, std::move(promoted), name, declaration->span);
-  pending_packed_checks_.push_back({entry.type, declaration->span, layout.packed, true});
-  types_.complete_union(entry.type, fields, layout.packed, layout.align);
-  if (!fields.empty()) {
+  if (!declaration->is_unsafe) {
+    pending_packed_checks_.push_back({entry.type, declaration->span, layout.packed, true});
+  }
+  types_.complete_union(entry.type, fields, layout.packed, layout.align,
+                        declaration->is_unsafe);
+  if (!fields.empty() && !declaration->is_unsafe) {
     pending_union_zero_hints_.push_back({entry.type, declaration->span});
   }
   if (!types_.layout_valid(entry.type)) {
@@ -1216,6 +1256,7 @@ void HirBuilder::declare_struct_bodies() {
                     pending_aggregates_[i].declaration->span.begin, 0, i});
   }
   for (std::size_t i = 0; i < pending_unions_.size(); ++i) {
+    if (pending_unions_[i].declaration == nullptr) continue;
     work.push_back({pending_unions_[i].unit,
                     pending_unions_[i].declaration->span.begin, 1, i});
   }
@@ -1291,6 +1332,131 @@ void HirBuilder::declare_struct_bodies() {
 
 void HirBuilder::complete_prelude_string_body() {
   if (!string_type_.valid()) return;
+  // Find String's declaration and complete only the helper aggregates/unions referenced
+  // by its fields (e.g. the private StringHeap helper), recursively. Interfaces/variants
+  // and unrelated user aggregates have not been declared yet at this pass.
+  const ast::StructDecl* string_decl = nullptr;
+  for (PendingAggregate& entry : pending_aggregates_) {
+    if (entry.type == string_type_ && entry.declaration != nullptr) {
+      string_decl = entry.declaration;
+      break;
+    }
+  }
+  if (string_decl == nullptr) return;
+
+  std::unordered_set<std::string> wanted;
+  const std::function<void(const ast::TypeExpr*)> collect_type =
+      [&](const ast::TypeExpr* type) {
+        if (type == nullptr) return;
+        switch (type->kind) {
+          case ast::NodeKind::NamedType: {
+            const auto& named = static_cast<const ast::NamedType&>(*type);
+            if (!named.builtin) wanted.insert(std::string(interner_.view(named.name)));
+            return;
+          }
+          case ast::NodeKind::GenericType: {
+            const auto& generic = static_cast<const ast::GenericType&>(*type);
+            wanted.insert(std::string(interner_.view(generic.name)));
+            for (const ast::TypeExpr* arg : generic.args) collect_type(arg);
+            return;
+          }
+          case ast::NodeKind::PointerType:
+            collect_type(static_cast<const ast::PointerType&>(*type).element);
+            return;
+          case ast::NodeKind::ArrayType:
+            collect_type(static_cast<const ast::ArrayType&>(*type).element);
+            return;
+          case ast::NodeKind::FunctionType: {
+            const auto& function = static_cast<const ast::FunctionType&>(*type);
+            for (const ast::TypeExpr* param : function.params) collect_type(param);
+            collect_type(function.return_type);
+            return;
+          }
+          default: return;
+        }
+      };
+  const std::function<void(const std::vector<ast::FieldDecl>&)> collect_fields =
+      [&](const std::vector<ast::FieldDecl>& fields) {
+        for (const ast::FieldDecl& field : fields) {
+          if (field.is_anonymous_union) {
+            collect_fields(field.anonymous_members);
+          } else {
+            collect_type(field.type);
+          }
+        }
+      };
+  collect_fields(string_decl->fields);
+
+  bool progress = true;
+  while (progress) {
+    progress = false;
+    for (PendingAggregate& entry : pending_aggregates_) {
+      if (entry.declaration == nullptr || entry.type == string_type_) continue;
+      const std::string name(interner_.view(entry.declaration->name));
+      if (!wanted.contains(name)) continue;
+      std::vector<const ast::TypeExpr*> types;
+      const std::function<void(const std::vector<ast::FieldDecl>&)> collect_deps =
+          [&](const std::vector<ast::FieldDecl>& fields) {
+            for (const ast::FieldDecl& field : fields) {
+              if (field.is_anonymous_union) collect_deps(field.anonymous_members);
+              else if (field.type != nullptr) types.push_back(field.type);
+            }
+          };
+      collect_deps(entry.declaration->fields);
+      std::function<bool(const ast::TypeExpr*)> dep_ready;
+      dep_ready = [&](const ast::TypeExpr* type) -> bool {
+        if (type == nullptr) return true;
+        switch (type->kind) {
+          case ast::NodeKind::NamedType: {
+            const auto& named = static_cast<const ast::NamedType&>(*type);
+            if (named.builtin) return true;
+            const std::string dep(interner_.view(named.name));
+            if (dep == "String") return false;
+            for (const PendingAggregate& other : pending_aggregates_) {
+              if (other.declaration != nullptr && other.type != string_type_ &&
+                  interner_.view(other.declaration->name) == dep) {
+                return false;
+              }
+            }
+            for (const PendingUnion& other : pending_unions_) {
+              if (other.declaration != nullptr &&
+                  interner_.view(other.declaration->name) == dep) {
+                return false;
+              }
+            }
+            return true;
+          }
+          case ast::NodeKind::PointerType:
+            return dep_ready(static_cast<const ast::PointerType&>(*type).element);
+          case ast::NodeKind::ArrayType:
+            return dep_ready(static_cast<const ast::ArrayType&>(*type).element);
+          case ast::NodeKind::GenericType: {
+            const auto& generic = static_cast<const ast::GenericType&>(*type);
+            for (const ast::TypeExpr* arg : generic.args) {
+              if (!dep_ready(arg)) return false;
+            }
+            return true;
+          }
+          default: return true;
+        }
+      };
+      const bool ready = std::all_of(types.begin(), types.end(), dep_ready);
+      if (!ready) continue;
+      complete_struct_body(entry);
+      entry.declaration = nullptr;
+      wanted.erase(name);
+      progress = true;
+    }
+    for (PendingUnion& entry : pending_unions_) {
+      if (entry.declaration == nullptr) continue;
+      const std::string name(interner_.view(entry.declaration->name));
+      if (!wanted.contains(name)) continue;
+      complete_union_body(entry);
+      entry.declaration = nullptr;
+      wanted.erase(name);
+      progress = true;
+    }
+  }
   for (PendingAggregate& entry : pending_aggregates_) {
     if (entry.type != string_type_ || entry.declaration == nullptr) continue;
     complete_struct_body(entry);

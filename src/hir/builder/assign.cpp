@@ -142,6 +142,8 @@ HirStmtId HirBuilder::build_assignment(const ast::AssignStmt& assign) {
   if (assign.op != ast::AssignOp::Assign) {
     check_moved_place(*place, assign.span);
     check_union_field_read(*place, assign.span);
+  } else {
+    check_union_field_write(*place, assign.span);
   }
   if (current_method_is_const_ && place->local == current_this_) {
     error(assign.span, DiagId::SemaConstMethod,
@@ -281,10 +283,12 @@ HirStmtId HirBuilder::build_assignment(const ast::AssignStmt& assign) {
     if (place->projections.empty()) initialized_locals_.insert(place->local.value());
     bool value_from_place = from_lvalue;
     bool moving = from_lvalue && move_exprs_.contains(value.value());
-    if ((types_.is_struct(target_type) || types_.kind(target_type) == TypeKind::Array) &&
-        !from_lvalue && unit_.expr(value).type == target_type &&
-        (hook_for(target_type, true, true).has_value() ||
-         hook_for(target_type, false, true).has_value())) {
+    const TypeId target_base = types_.unqualified(target_type);
+    const TypeId value_base = types_.unqualified(unit_.expr(value).type);
+    if ((types_.is_struct(target_base) || types_.kind(target_base) == TypeKind::Array) &&
+        !from_lvalue && value_base == target_base &&
+        (hook_for(target_base, true, true).has_value() ||
+         hook_for(target_base, false, true).has_value())) {
       // A prvalue of the destination type is a temporary: materialize it once and assign
       // from that place, preferring the move hook so the old value is released exactly once.
       const LocalId temp = add_local(interner_.intern("$tmp_assign_value"), target_type,
@@ -296,17 +300,17 @@ HirStmtId HirBuilder::build_assignment(const ast::AssignStmt& assign) {
       value_from_place = true;
       moving = hook_for(target_type, true, true).has_value();
     }
-    if (types_.is_variant(target_type) &&
-        (member_hooks_needed(target_type, false, false) ||
-         member_hooks_needed(target_type, true, false) ||
-         member_hooks_needed(target_type, false, true) ||
-         member_hooks_needed(target_type, true, true))) {
+    if (types_.is_variant(target_base) &&
+        (member_hooks_needed(target_base, false, false) ||
+         member_hooks_needed(target_base, true, false) ||
+         member_hooks_needed(target_base, false, true) ||
+         member_hooks_needed(target_base, true, true))) {
       return build_variant_assignment(*place, value, moving, assign.span);
     }
-    if ((types_.is_struct(target_type) || types_.kind(target_type) == TypeKind::Array) &&
-        value_from_place && unit_.expr(value).type == target_type) {
-      if (const auto hook = hook_for(target_type, moving, true)) {
-        const HirExprId slot = unit_.add_expr(types_.pointer_to(target_type), assign.span,
+    if ((types_.is_struct(target_base) || types_.kind(target_base) == TypeKind::Array) &&
+        value_from_place && value_base == target_base) {
+      if (const auto hook = hook_for(target_base, moving, true)) {
+        const HirExprId slot = unit_.add_expr(types_.pointer_to(target_base), assign.span,
                                               hir::HirAddressOf{*place});
         const HirExprId argument = ref_argument(value, *hook, assign.span);
         const HirExprId call = unit_.add_expr(types_.void_type(), assign.span,
@@ -316,9 +320,9 @@ HirStmtId HirBuilder::build_assignment(const ast::AssignStmt& assign) {
       }
     }
     if (moving && value_from_place &&
-        (types_.is_struct(target_type) || types_.is_variant(target_type) ||
-         types_.is_union(target_type) ||
-         types_.kind(target_type) == TypeKind::Array)) {
+        (types_.is_struct(target_base) || types_.is_variant(target_base) ||
+         types_.is_union(target_base) ||
+         types_.kind(target_base) == TypeKind::Array)) {
       // A field-derived aggregate has no assignment hook: `dest = move src` transfers the
       // managed value in place. Mark the read as an explicit move so MIR stores the bits
       // without a retain and zeroes the source (S07.4.R02.1); a plain store would retain
@@ -328,9 +332,9 @@ HirStmtId HirBuilder::build_assignment(const ast::AssignStmt& assign) {
         unit_.expr(value).data = hir::HirMove{moved_place};
       }
     }
-    if ((types_.is_struct(target_type) || types_.kind(target_type) == TypeKind::Array) &&
-        member_hooks_needed(target_type, moving, true) &&
-        !hook_for(target_type, moving, true).has_value()) {
+    if ((types_.is_struct(target_base) || types_.kind(target_base) == TypeKind::Array) &&
+        member_hooks_needed(target_base, moving, true) &&
+        !hook_for(target_base, moving, true).has_value()) {
       error(assign.span, DiagId::SemaUnsupported,
             std::string("cannot ") + (moving ? "move-assign" : "copy-assign") +
                 " a value whose member type declares no matching assignment");

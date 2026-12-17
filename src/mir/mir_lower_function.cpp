@@ -84,11 +84,13 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
       inflight_exception_ = new_temp(types_.pointer_to(types_.byte_type()));
     }
     const auto has_struct_dtor = [&](TypeId type) {
-      return types_.is_struct(type) && hir_.destructors.contains(type.value());
+      const TypeId base = types_.unqualified(type);
+      return types_.is_struct(base) && hir_.destructors.contains(base.value());
     };
     const std::function<bool(TypeId)> has_dtor_field = [&](TypeId type) -> bool {
-      if (!types_.is_struct(type)) return false;
-      for (const StructField& field : types_.info(type).fields) {
+      const TypeId base = types_.unqualified(type);
+      if (!types_.is_struct(base)) return false;
+      for (const StructField& field : types_.info(base).fields) {
         if (has_struct_dtor(field.type) || has_dtor_field(field.type)) return true;
       }
       return false;

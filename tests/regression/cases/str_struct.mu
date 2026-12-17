@@ -46,7 +46,7 @@ int main() {
         if n != 6 { return 7; }
 
         // Zero value / methods.
-        String z = {};
+        String z = String();
         if z.length() != 0 { return 8; }
         if s.at(1) != (98 as byte) { return 12; }
 

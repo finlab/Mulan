@@ -8,7 +8,7 @@ int main() {
         String a = "abc";
         String b = "abc";
         String c = "abd";
-        String z = {};
+        String z = String();
         if a == b { puts(c"eq ok"); }
         if a != c { puts(c"ne ok"); }
         if z == "" { puts(c"zero eq empty ok"); }

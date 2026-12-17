@@ -9,18 +9,18 @@ use cstd.stdio;
 //
 // String is a `const struct` with library-defined layout. The compiler only relies on
 // type identity and the contract methods `__from_static`, `__format_int`,
-// `__format_uint`, `__format_float`, and `__pad`.
+// `__format_uint`, `__format_float`, `__pad`, and `__message_len`/`__message_data`.
 //
-// SSO layout (32 bytes, 8-byte aligned):
-//   { char[] owner; isize meta; union { char[16] inline_buf; char* ext; }; }
+// SSO layout (24 bytes, 8-byte aligned):
+//   { isize meta; union { char[16] inline_buf; char* static_data; StringHeap heap; }; }
 //   - meta low 2 bits: kind (0 = inline, 1 = static literal view, 2 = heap owner)
 //   - meta >> 2: byte length
-//   - inline kind: bytes live in the 16-byte inline_buf; owner is null
-//   - static kind: ext points at immortal static bytes; owner is null
-//   - heap kind: owner is an RC char[] buffer; ext points into it
-// Derived field lifecycle handles retain/release of `owner`; inline and static strings
-// hold no owner. A substring of a heap/static String shares its backing; a substring of
-// an inline String is copied.
+//   - inline kind: bytes live in the 16-byte inline_buf
+//   - static kind: static_data points at immortal static bytes
+//   - heap kind: heap.owner is an RC char[] buffer; heap.data points into it
+// String is an `unsafe union` member: the union has no automatic lifecycle. String
+// implements its own copy/move/assignment/destructor hooks and manages the RC owner
+// according to `meta` (the String class is the owner of this invariant).
 
 private const isize __SSO_CAPACITY = 16;
 private const isize __KIND_MASK = 3;
@@ -29,22 +29,166 @@ private const isize __KIND_STATIC = 1;
 private const isize __KIND_HEAP = 2;
 private const isize __MAX_LENGTH = 0x7FFFFFFFFFFFFFFF as isize >> 2;
 
+private struct StringHeap {
+    char[] owner;
+    char* data;
+}
+
 public const struct String {
-    private const char[] owner = null;
-    private const isize meta = 0;
-    private union {
+private:
+    isize meta;
+    unsafe union {
         char[16] inline_buf;
-        char* ext;
+        char* static_data;
+        StringHeap heap;
     };
 
     private isize kind() const { return meta & __KIND_MASK; }
 
     private byte byte_unchecked(isize index) const {
-        if kind() == __KIND_INLINE {
-            return inline_buf[index] as byte;
+        const isize k = kind();
+        if k == __KIND_INLINE {
+            // SAFETY: the inline kind keeps its bytes in the union's inline_buf member.
+            unsafe { return inline_buf[index] as byte; }
         }
-        // SAFETY: caller guarantees 0 <= index < length(); ext points at length bytes.
-        unsafe { return ext[index] as byte; }
+        if k == __KIND_STATIC {
+            // SAFETY: the static kind keeps a readable pointer in static_data.
+            unsafe { return static_data[index] as byte; }
+        }
+        // SAFETY: the heap kind keeps a readable pointer in heap.data for length() bytes.
+        unsafe { return heap.data[index] as byte; }
+    }
+
+public:
+    public String() {
+        meta = 0;
+    }
+
+    private String(isize meta_value, char[16] inline_value) {
+        meta = meta_value;
+        // SAFETY: caller selects the inline representation; inline_buf is the active member.
+        unsafe { inline_buf = inline_value; }
+    }
+
+    private String(isize meta_value, char[] owner_value, char* data_value) {
+        meta = meta_value;
+        // SAFETY: zero the union before selecting the heap member; heap is then active.
+        unsafe {
+            inline_buf = [];
+            heap.owner = owner_value;
+            heap.data = data_value;
+        }
+    }
+
+    private String(isize meta_value, char* data_value) {
+        meta = meta_value;
+        // SAFETY: caller selects the static representation; static_data is active.
+        unsafe { static_data = data_value; }
+    }
+
+    public String(const ref String other) {
+        meta = other.meta;
+        // SAFETY: zero the union before selecting the active representation.
+        unsafe { inline_buf = []; }
+        const isize k = meta & __KIND_MASK;
+        if k == __KIND_HEAP {
+            // SAFETY: heap is active in both objects; copying the owner retains it.
+            unsafe {
+                heap.owner = other.heap.owner;
+                heap.data = other.heap.data;
+            }
+        } else if k == __KIND_INLINE {
+            // SAFETY: inline is active in both objects.
+            unsafe { inline_buf = other.inline_buf; }
+        } else {
+            // SAFETY: a static view copies an immortal pointer, not ownership.
+            unsafe { static_data = other.static_data; }
+        }
+    }
+
+    public String(move String other) {
+        meta = other.meta;
+        // SAFETY: zero the union before selecting the active representation.
+        unsafe { inline_buf = []; }
+        const isize k = meta & __KIND_MASK;
+        if k == __KIND_HEAP {
+            // SAFETY: transfer the heap owner and clear the source's owner handle.
+            unsafe {
+                heap.owner = other.heap.owner;
+                heap.data = other.heap.data;
+                other.heap.owner = null;
+            }
+        } else if k == __KIND_INLINE {
+            // SAFETY: inline is active in both objects.
+            unsafe { inline_buf = other.inline_buf; }
+        } else {
+            // SAFETY: a static view copies an immortal pointer.
+            unsafe { static_data = other.static_data; }
+        }
+        // SAFETY: moved-from source becomes an empty inline string (no owner).
+        unsafe { other.meta = 0; }
+    }
+
+    public void operator=(const ref String other) {
+        String copy = other;
+        if ((meta & __KIND_MASK) == __KIND_HEAP) {
+            // SAFETY: release the current heap owner before replacing the representation.
+            unsafe { heap.owner = null; }
+        }
+        // SAFETY: clear the union bytes so writing a new managed member never releases stale inline/static bytes.
+        unsafe { inline_buf = []; }
+        meta = copy.meta;
+        const isize k = meta & __KIND_MASK;
+        if k == __KIND_HEAP {
+            // SAFETY: steal the copied owner; clear the temporary so its destructor is a no-op.
+            unsafe {
+                heap.owner = copy.heap.owner;
+                heap.data = copy.heap.data;
+                copy.heap.owner = null;
+            }
+        } else if k == __KIND_INLINE {
+            // SAFETY: copy the active inline bytes.
+            unsafe { inline_buf = copy.inline_buf; }
+        } else {
+            // SAFETY: copy the active static pointer.
+            unsafe { static_data = copy.static_data; }
+        }
+        // SAFETY: the temporary copy is cleared before its destructor runs.
+        unsafe { copy.meta = 0; }
+    }
+
+    public void operator=(move String other) {
+        if ((meta & __KIND_MASK) == __KIND_HEAP) {
+            // SAFETY: release the current heap owner before replacing the representation.
+            unsafe { heap.owner = null; }
+        }
+        // SAFETY: clear the union bytes so writing a new managed member never releases stale inline/static bytes.
+        unsafe { inline_buf = []; }
+        meta = other.meta;
+        const isize k = meta & __KIND_MASK;
+        if k == __KIND_HEAP {
+            // SAFETY: transfer the heap owner and clear the source's owner.
+            unsafe {
+                heap.owner = other.heap.owner;
+                heap.data = other.heap.data;
+                other.heap.owner = null;
+            }
+        } else if k == __KIND_INLINE {
+            // SAFETY: copy the active inline bytes.
+            unsafe { inline_buf = other.inline_buf; }
+        } else {
+            // SAFETY: copy the active static pointer.
+            unsafe { static_data = other.static_data; }
+        }
+        // SAFETY: moved-from source becomes an empty inline string (no owner).
+        unsafe { other.meta = 0; }
+    }
+
+    ~String() {
+        if ((meta & __KIND_MASK) == __KIND_HEAP) {
+            // SAFETY: heap kind owns an active owner handle; assigning null releases it.
+            unsafe { heap.owner = null; }
+        }
     }
 
     private static String __make_inline(const char* bytes, isize count) {
@@ -53,27 +197,18 @@ public const struct String {
         unsafe {
             for i in 0..count { local[i] = bytes[i]; }
         }
-        String value = { owner = null, meta = (count << 2) | __KIND_INLINE,
-                         inline_buf = local };
-        return value;
+        return String((count << 2) | __KIND_INLINE, local);
     }
 
     private static String __copy_bytes(const char* bytes, isize count) {
-        if count <= 0 {
-            String empty = {};
-            return empty;
-        }
-        if count <= __SSO_CAPACITY {
-            return String.__make_inline(bytes, count);
-        }
+        if count <= 0 { return String(); }
+        if count <= __SSO_CAPACITY { return String.__make_inline(bytes, count); }
         // SAFETY: fresh buffer holds count bytes; every byte is copied below.
         unsafe {
             char[] buffer = new char[count];
             for i in 0..count { buffer[i] = bytes[i]; }
             char* pointer = &buffer[0];
-            String value = { owner = buffer, meta = (count << 2) | __KIND_HEAP,
-                             ext = pointer };
-            return value;
+            return String((count << 2) | __KIND_HEAP, buffer, pointer);
         }
     }
 
@@ -84,18 +219,13 @@ public const struct String {
     public static unsafe String __from_static(const char* bytes, isize count) {
         if count < 0 { throw IndexError(); }
         if count > 0 and bytes == null { throw NullReferenceError(); }
-        if count == 0 {
-            String empty = {};
-            return empty;
-        }
+        if count == 0 { return String(); }
         if count > __MAX_LENGTH { throw OutOfMemoryError(); }
         if count <= __SSO_CAPACITY { return String.__make_inline(bytes, count); }
         char* pointer = null;
         // SAFETY: `bytes` is readable for the program lifetime by contract; String never writes through it.
         unsafe { pointer = bytes as char*; }
-        String value = { owner = null, meta = (count << 2) | __KIND_STATIC,
-                         ext = pointer };
-        return value;
+        return String((count << 2) | __KIND_STATIC, pointer);
     }
 
     // Library-internal constructor for an owned byte buffer (formatting, builders).
@@ -103,48 +233,35 @@ public const struct String {
     // longer buffers keep the owner.
     public static String __from_owned(char[] owner, isize count) {
         if count < 0 or count > owner.length() { throw IndexError(); }
-        if count == 0 {
-            String empty = {};
-            return empty;
-        }
+        if count == 0 { return String(); }
         if count > __MAX_LENGTH { throw OutOfMemoryError(); }
         if count <= __SSO_CAPACITY {
             char[16] local = [];
             for i in 0..count { local[i] = owner[i] as char; }
-            String value = { owner = null, meta = (count << 2) | __KIND_INLINE,
-                             inline_buf = local };
-            return value;
+            return String((count << 2) | __KIND_INLINE, local);
         }
         char* pointer = null;
         // SAFETY: `owner` has at least `count` bytes and is stored in the result.
         unsafe { pointer = &owner[0]; }
-        String value = { owner = owner, meta = (count << 2) | __KIND_HEAP, ext = pointer };
-        return value;
+        return String((count << 2) | __KIND_HEAP, owner, pointer);
     }
 
     // Copies a byte slice into a String (SSO when short; UTF-8 is not validated).
     public static String from_bytes(const byte[] bytes) {
         const isize count = bytes.length();
-        if count == 0 {
-            String empty = {};
-            return empty;
-        }
+        if count == 0 { return String(); }
         if count > __MAX_LENGTH { throw OutOfMemoryError(); }
         if count <= __SSO_CAPACITY {
             char[16] local = [];
             for i in 0..count { local[i] = bytes[i] as char; }
-            String value = { owner = null, meta = (count << 2) | __KIND_INLINE,
-                             inline_buf = local };
-            return value;
+            return String((count << 2) | __KIND_INLINE, local);
         }
         // SAFETY: the fresh buffer is exactly `bytes.length()` bytes; every byte is copied.
         unsafe {
             char[] buffer = new char[count];
             for i in 0..count { buffer[i] = bytes[i] as char; }
             char* pointer = &buffer[0];
-            String value = { owner = buffer, meta = (count << 2) | __KIND_HEAP,
-                             ext = pointer };
-            return value;
+            return String((count << 2) | __KIND_HEAP, buffer, pointer);
         }
     }
 
@@ -157,12 +274,17 @@ public const struct String {
     /// # Safety
     /// The returned pointer is valid while this String is alive and must only be read.
     public unsafe char* __message_data() const {
-        if kind() == __KIND_INLINE {
+        const isize k = kind();
+        if k == __KIND_INLINE {
             // SAFETY: inline_buf lives inside this String for the call; the contract is read-only.
             unsafe { return (&inline_buf[0]) as char*; }
         }
-        // SAFETY: non-inline strings store a readable backing pointer in ext.
-        unsafe { return ext; }
+        if k == __KIND_STATIC {
+            // SAFETY: static views store an immortal readable pointer.
+            unsafe { return static_data; }
+        }
+        // SAFETY: heap views store a readable data pointer inside the owned buffer.
+        unsafe { return heap.data; }
     }
 
     public bool is_empty() const { return length() == 0; }
@@ -189,37 +311,34 @@ public const struct String {
         isize take = count;
         if take < 0 { take = 0; }
         if take > remaining { take = remaining; }
-        if take == 0 {
-            String empty = {};
-            return empty;
-        }
+        if take == 0 { return String(); }
         const isize k = kind();
         if k == __KIND_INLINE {
             // SAFETY: from + take <= length(), so the inline slice is readable.
             unsafe { return String.__copy_bytes(&inline_buf[from], take); }
         }
-        char* view = null;
-        // SAFETY: non-inline strings store a readable backing pointer in ext.
-        unsafe { view = ext; }
-        if from > 0 {
-            // SAFETY: from < length(), so the offset stays inside the backing bytes.
-            unsafe { view = ext + from; }
+        if k == __KIND_STATIC {
+            char* view = null;
+            // SAFETY: static views store an immortal readable pointer.
+            unsafe { view = static_data; }
+            if from > 0 {
+                // SAFETY: from < length(), so the offset stays inside the static bytes.
+                unsafe { view = static_data + from; }
+            }
+            return String((take << 2) | __KIND_STATIC, view);
         }
-        if k == __KIND_HEAP {
-            String result = { owner = owner, meta = (take << 2) | __KIND_HEAP, ext = view };
-            return result;
+        // SAFETY: heap views store an owned readable buffer and a data pointer inside it.
+        unsafe {
+            char[] shared_owner = heap.owner;
+            char* view = heap.data + from;
+            return String((take << 2) | __KIND_HEAP, shared_owner, view);
         }
-        String result = { owner = null, meta = (take << 2) | __KIND_STATIC, ext = view };
-        return result;
     }
 
     public static String operator+(String a, String b) {
         const isize left = a.length();
         const isize right = b.length();
-        if left == 0 and right == 0 {
-            String empty = {};
-            return empty;
-        }
+        if left == 0 and right == 0 { return String(); }
         if left < 0 or right < 0 { throw OutOfMemoryError(); }
         if left > (0x7FFFFFFFFFFFFFFF as isize) - right { throw OutOfMemoryError(); }
         const isize total = left + right;
@@ -228,9 +347,7 @@ public const struct String {
             char[16] local = [];
             for i in 0..left { local[i] = a.byte_unchecked(i) as char; }
             for i in 0..right { local[left + i] = b.byte_unchecked(i) as char; }
-            String value = { owner = null, meta = (total << 2) | __KIND_INLINE,
-                             inline_buf = local };
-            return value;
+            return String((total << 2) | __KIND_INLINE, local);
         }
         // SAFETY: the fresh buffer is exactly `total` bytes; both sides are copied.
         unsafe {
@@ -238,9 +355,7 @@ public const struct String {
             for i in 0..left { buffer[i] = a.byte_unchecked(i) as char; }
             for i in 0..right { buffer[left + i] = b.byte_unchecked(i) as char; }
             char* pointer = &buffer[0];
-            String value = { owner = buffer, meta = (total << 2) | __KIND_HEAP,
-                             ext = pointer };
-            return value;
+            return String((total << 2) | __KIND_HEAP, buffer, pointer);
         }
     }
 

@@ -18,32 +18,30 @@
 
 namespace muc {
 
-namespace {
-
-TypeId mirror_place_type(const TypeTable& types, const mir::MirFunction& function,
-                         const mir::Place& place) {
+TypeId MirLowering::declared_place_type(const mir::MirFunction& function,
+                                        const mir::Place& place) const {
   TypeId type = function.locals.at(place.local.value()).type;
   for (const mir::Projection& projection : place.projections) {
     switch (projection.kind) {
       case mir::Projection::Kind::Index:
       case mir::Projection::Kind::DynamicIndex:
       case mir::Projection::Kind::PtrIndex:
-        if (types.kind(type) == TypeKind::Array ||
-            types.is_dynamic_array(type) || types.is_pointer(type)) {
-          type = types.info(type).element;
+        if (types_.kind(type) == TypeKind::Array ||
+            types_.is_dynamic_array(type) || types_.is_pointer(type)) {
+          type = types_.info(type).element;
         }
         break;
       case mir::Projection::Kind::Deref:
-        if (!types.is_class(type)) type = types.info(type).element;
+        if (!types_.is_class(type)) type = types_.info(type).element;
         break;
       case mir::Projection::Kind::Field:
-        if (projection.field < types.info(type).fields.size()) {
-          type = types.info(type).fields[projection.field].type;
+        if (projection.field < types_.info(type).fields.size()) {
+          type = types_.info(type).fields[projection.field].type;
         }
         break;
-      case mir::Projection::Kind::VariantTag: type = types.int_type(); break;
+      case mir::Projection::Kind::VariantTag: type = types_.int_type(); break;
       case mir::Projection::Kind::VariantPayload: {
-        const TypeInfo& info = types.info(type);
+        const TypeInfo& info = types_.info(type);
         if (projection.field < info.alternatives.size() &&
             projection.payload_index <
                 info.alternatives[projection.field].payload.size()) {
@@ -55,8 +53,6 @@ TypeId mirror_place_type(const TypeTable& types, const mir::MirFunction& functio
   }
   return type;
 }
-
-}  // namespace
 
 bool MirLowering::managed_value(TypeId type) const {
   const TypeId base = types_.unqualified(type);
@@ -129,8 +125,7 @@ void MirLowering::insert_class_rc(mir::MirUnit& unit) {
       rewritten.reserve(block.stmts.size() + 4);
       for (mir::Stmt& stmt : block.stmts) {
         if (auto* assign = std::get_if<mir::AssignStmt>(&stmt.data)) {
-          const TypeId destination =
-              mirror_place_type(types_, function, assign->place);
+          const TypeId destination = declared_place_type(function, assign->place);
           const bool zero_initialization =
               std::holds_alternative<mir::ZeroRvalue>(assign->rvalue);
           // A transferred temporary already handed its previous value to a callee; moving

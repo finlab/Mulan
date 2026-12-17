@@ -1023,7 +1023,7 @@ class LayoutProbe {
     if (!build_fields(declaration.fields, fields)) return;
     if (!layout_resolved(declaration.layout)) return;
     types_.complete_union(found->second, fields, declaration.layout.packed,
-                          declaration.layout.align);
+                          declaration.layout.align, declaration.is_unsafe);
     hooks_.emplace(found->second.value(), HookFacts{});
     field_defaults_[found->second.value()] = field_init_flags(declaration.fields);
   }
@@ -1209,7 +1209,7 @@ class LayoutProbe {
           layout_resolved(reference.union_decl->layout)) {
         const ast::UnionDecl& declaration = *reference.union_decl;
         types_.complete_union(instance, fields, declaration.layout.packed,
-                              declaration.layout.align);
+                              declaration.layout.align, declaration.is_unsafe);
         hooks_.emplace(instance.value(), HookFacts{});
         field_defaults_[instance.value()] = field_init_flags(declaration.fields);
         if (types_.layout_valid(instance) && types_.has_layout(instance)) result = instance;

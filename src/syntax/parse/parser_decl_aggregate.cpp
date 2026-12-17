@@ -187,6 +187,11 @@ ast::StructDecl* Parser::parse_struct_decl(ast::Visibility visibility,
         continue;
       }
     }
+    bool anonymous_union_unsafe = false;
+    if (at(TokenKind::KwUnsafe) && peek(1).kind == TokenKind::KwUnion) {
+      anonymous_union_unsafe = true;
+      advance();
+    }
     if (at(TokenKind::KwPacked) ||
         (at(TokenKind::Identifier) && token_text(peek()) == "align" &&
          peek(1).kind == TokenKind::LParen)) {
@@ -194,10 +199,9 @@ ast::StructDecl* Parser::parse_struct_decl(ast::Visibility visibility,
         skip_statement();
         continue;
       }
-      if (!at(TokenKind::KwUnion)) {
-        error(peek(), DiagId::LayoutTarget,
-              "layout modifiers on a member apply only to an anonymous union");
-        continue;
+      if (at(TokenKind::KwUnsafe) && peek(1).kind == TokenKind::KwUnion) {
+        anonymous_union_unsafe = true;
+        advance();
       }
     }
     if (at(TokenKind::KwUnion)) {
@@ -227,6 +231,7 @@ ast::StructDecl* Parser::parse_struct_decl(ast::Visibility visibility,
       ast::FieldDecl anonymous;
       anonymous.span = peek().span;
       anonymous.is_anonymous_union = true;
+      anonymous.is_unsafe_union = anonymous_union_unsafe;
       anonymous.is_private = member_private;
       anonymous.layout = member_layout;
       advance();  // 'union'
