@@ -580,6 +580,11 @@ ast::StructDecl* Parser::parse_struct_decl(ast::Visibility visibility,
       continue;
     }
 
+    if (member_returns_ref) {
+      error(member_start, DiagId::SemaUnsupported,
+            "reference fields are not supported in 0.1 (S06.7.R02.11)");
+    }
+
     do {
       const Token& field_name = advance();
       ast::FieldDecl field;
