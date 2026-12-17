@@ -303,6 +303,18 @@ std::vector<HirBuilder::CallArgumentInfo> HirBuilder::classify_call_arguments(
     const std::vector<ast::Expr*>& args) {
   std::vector<CallArgumentInfo> arguments;
   arguments.reserve(args.size());
+  const auto enum_member_type = [&](const ast::Expr& expression) -> std::optional<TypeId> {
+    if (expression.kind != ast::NodeKind::Field) return std::nullopt;
+    const auto& field = static_cast<const ast::FieldExpr&>(expression);
+    if (field.arrow || field.base == nullptr ||
+        field.base->kind != ast::NodeKind::Identifier) {
+      return std::nullopt;
+    }
+    const auto& base_name = static_cast<const ast::IdentifierExpr&>(*field.base).name;
+    const auto type = peek_type(interner_.view(base_name));
+    if (!type.has_value() || !types_.is_enum(*type)) return std::nullopt;
+    return type;
+  };
   for (const ast::Expr* argument : args) {
     CallArgumentInfo info;
     if (const ast::Expr* move = unwrap_move_expr(argument); move != nullptr) {
@@ -314,6 +326,13 @@ std::vector<HirBuilder::CallArgumentInfo> HirBuilder::classify_call_arguments(
           info.has_type = true;
         }
       }
+    } else if (const auto enum_type = enum_member_type(*argument);
+               enum_type.has_value()) {
+      // Enum members are constants, not addressable places; do not probe resolve_place
+      // (it reports the const-assignment error during overload ranking).
+      info.category = CallArgumentCategory::Prvalue;
+      info.type = *enum_type;
+      info.has_type = true;
     } else if (place_capable_expr(*argument)) {
       bool is_const = false;
       if (const auto place = resolve_place(*argument);
