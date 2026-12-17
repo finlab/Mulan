@@ -261,7 +261,7 @@ MUC_NORETURN void muc_rt_terminate(void) {
   abort();
 }
 
-static MUC_NORETURN void report_uncaught(struct muc_exception* exception) {
+static void print_uncaught(struct muc_exception* exception) {
   if (exception != NULL && exception->type != NULL && exception->type->name != NULL) {
     printf("uncaught %s", exception->type->name);
     if (exception->message != NULL && exception->message_len > 0) {
@@ -272,6 +272,10 @@ static MUC_NORETURN void report_uncaught(struct muc_exception* exception) {
     printf("uncaught exception\n");
   }
   fflush(stdout);
+}
+
+static MUC_NORETURN void report_uncaught(struct muc_exception* exception) {
+  print_uncaught(exception);
   abort();
 }
 
@@ -294,6 +298,30 @@ static void install_uncaught_filter(void) {
   if (!installed) {
     installed = 1;
     SetUnhandledExceptionFilter(muc_uncaught_seh_filter);
+  }
+}
+#else
+#include <signal.h>
+// _Unwind_Resume() aborts inside libgcc when phase 2 reaches the end of the stack, so
+// report the active exception from the SIGABRT handler while an unmatched catch resumes.
+static _Thread_local int g_resuming_uncaught = 0;
+
+static void muc_uncaught_abort_signal(int signal_number) {
+  (void)signal_number;
+  if (g_resuming_uncaught && g_current_exception != NULL) {
+    g_resuming_uncaught = 0;
+    print_uncaught(g_current_exception);
+  }
+  signal(SIGABRT, SIG_DFL);
+  raise(SIGABRT);
+  _Exit(128 + SIGABRT);
+}
+
+static void install_uncaught_filter(void) {
+  static int installed = 0;
+  if (!installed) {
+    installed = 1;
+    signal(SIGABRT, muc_uncaught_abort_signal);
   }
 }
 #endif
@@ -319,9 +347,10 @@ void muc_rt_throw_msg(const muc_type_descriptor* type, void* payload,
   exception->magic = MUC_EXCEPTION_MAGIC;
   set_exception_message(exception, message, message_len);
   g_current_exception = exception;
-#ifdef _WIN32
-  install_uncaught_filter();
+#ifndef _WIN32
+  g_resuming_uncaught = 0;
 #endif
+  install_uncaught_filter();
   _Unwind_Reason_Code code = _Unwind_RaiseException(&exception->unwind);
   (void)code;
   report_uncaught(exception);
@@ -356,9 +385,10 @@ void muc_rt_throw_oom(const muc_type_descriptor* type, void* payload) {
   exception->message_len = 13;
   exception->message_owned = 0;
   g_current_exception = exception;
-#ifdef _WIN32
-  install_uncaught_filter();
+#ifndef _WIN32
+  g_resuming_uncaught = 0;
 #endif
+  install_uncaught_filter();
   _Unwind_Reason_Code code = _Unwind_RaiseException(&exception->unwind);
   (void)code;
   report_uncaught(exception);
@@ -368,15 +398,16 @@ MUC_NORETURN void muc_rt_rethrow(void* pointer) {
   struct muc_exception* exception = as_exception(pointer);
   if (exception == NULL) muc_rt_terminate();
   g_current_exception = exception;
-#ifdef _WIN32
-  install_uncaught_filter();
+#ifndef _WIN32
+  g_resuming_uncaught = 0;
 #endif
+  install_uncaught_filter();
   exception->rethrown = 1;
   // Rethrow, not resume: an enclosing try in the same function may catch it, which matches
   // the language rule that `throw;` is not caught by the clause it came from.
   _Unwind_Reason_Code code = _Unwind_Resume_or_Rethrow(&exception->unwind);
   (void)code;
-  abort();
+  report_uncaught(exception);
 }
 
 MUC_NORETURN void muc_rt_resume(void* pointer) {
@@ -384,10 +415,12 @@ MUC_NORETURN void muc_rt_resume(void* pointer) {
   // is foreign (C++ code linked into the program) so cleanup-only frames stay transparent.
   if (pointer == NULL) muc_rt_terminate();
   g_current_exception = as_exception(pointer);
-#ifdef _WIN32
-  install_uncaught_filter();
+#ifndef _WIN32
+  g_resuming_uncaught = g_current_exception != NULL;
 #endif
+  install_uncaught_filter();
   _Unwind_Resume((struct _Unwind_Exception*)pointer);
+  if (g_current_exception != NULL) report_uncaught(g_current_exception);
   abort();
 }
 
@@ -399,6 +432,9 @@ const muc_type_descriptor* muc_rt_exception_type(void* pointer) {
 void* muc_rt_begin_catch(void* pointer) {
   struct muc_exception* exception = as_exception(pointer);
   if (exception == NULL) muc_rt_terminate();
+#ifndef _WIN32
+  g_resuming_uncaught = 0;
+#endif
   // A rethrown object now belongs to this handler; the previous handler's end-catch must
   // stop suppressing its release.
   exception->rethrown = 0;
