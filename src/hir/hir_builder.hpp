@@ -1038,6 +1038,11 @@ class HirBuilder {
     TypeId expected_element;
   };
   std::optional<ParaForContext> para_for_ctx_;
+  // HIR nodes lowered from `para` syntax, regardless of whether the target lowers `para`
+  // in parallel or sequentially. Unit-init validation uses these to reject `para` in
+  // initializer call graphs on every target.
+  std::unordered_set<std::uint32_t> parallel_exprs_;
+  std::unordered_set<std::uint32_t> parallel_stmts_;
   [[nodiscard]] bool parallel_para_enabled() const;
   [[nodiscard]] std::optional<ParaLiftedSection> lift_para_section(
       const ast::BlockStmt* block, const ast::Expr* value, TypeId expected, Span span,
