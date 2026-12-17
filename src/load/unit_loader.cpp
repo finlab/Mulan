@@ -776,6 +776,23 @@ class Loader {
         raw_tokens, sources_, target_, build_, defines_, unit_consts, diag_, on_use,
         bound_resolver);
     tokens = std::move(spliced.tokens);
+    // A unit header cannot be wrapped in a conditional arm (S15.3.R01.3): the splicer
+    // would otherwise make a conditional header look like an unconditional first token.
+    for (const Token& raw_token : raw_tokens.tokens) {
+      if (raw_token.kind != TokenKind::KwUnit) continue;
+      for (const DirectiveArm& arm : spliced.arms) {
+        if (arm.content_begin.file != raw_token.span.file ||
+            arm.content_end.file != raw_token.span.file) {
+          continue;
+        }
+        if (raw_token.span.begin > arm.content_begin.begin &&
+            raw_token.span.end < arm.content_end.end) {
+          report(DiagId::UnitHeaderPosition, raw_token.span,
+                 "unit header cannot be wrapped in '#if'");
+          break;
+        }
+      }
+    }
     Parser parser(tokens, sources_, interner_, diag_, max_nesting_, imported_types);
     ast::Program program = parser.parse_program();
     if (diag_.error_count() > errors_before) return std::nullopt;

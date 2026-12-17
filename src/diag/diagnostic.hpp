@@ -121,6 +121,7 @@ enum class DiagId : std::uint16_t {
   UnitFileOutsideLibrary,
   FlatUnitFile,
   UnitHeaderNameMismatch,
+  UnitHeaderPosition,
   UnitNameInvalid,
   UnitDuplicate,
   UnitVisibilityUse,

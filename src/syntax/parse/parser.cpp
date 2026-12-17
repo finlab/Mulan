@@ -137,10 +137,13 @@ void Parser::error_expected(std::string_view what) {
 }
 
 ast::Program Parser::parse_program() {
+  bool first_item = true;
   while (!at_end()) {
+    unit_header_allowed_ = first_item;
     const std::size_t before = pos_;
     parse_top_item();
     if (pos_ == before) advance();
+    first_item = false;
   }
   return std::move(program_);
 }
