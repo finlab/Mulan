@@ -439,7 +439,28 @@ std::optional<std::vector<std::pair<int, int>>> HirBuilder::rank_call_arguments(
         parameters[i].is_ref &&
         arguments[i].category != CallArgumentCategory::Prvalue;
     int conversion_rank = 2;
-    if (arguments[i].has_type && !exact) {
+    if (literal_adapts) {
+      // Prefer the unsuffixed literal's own integer type (int, then long) over an
+      // adapted target; widening/context adaptation ranks below an exact match
+      // (S06.3.R01.2, S01.4.R03).
+      const TypeId target = types_.unqualified(referent);
+      TypeId natural = types_.error_type();
+      const std::uint64_t magnitude = arguments[i].integer_magnitude;
+      if (arguments[i].negative_literal) {
+        if (magnitude <= 2147483648ull) {
+          natural = types_.int_type();
+        } else if (magnitude <= 9223372036854775808ull) {
+          natural = types_.long_type();
+        }
+      } else {
+        if (magnitude <= 2147483647ull) {
+          natural = types_.int_type();
+        } else if (magnitude <= 9223372036854775807ull) {
+          natural = types_.long_type();
+        }
+      }
+      if (!natural.valid() || target != natural) conversion_rank = 1;
+    } else if (arguments[i].has_type && !exact) {
       if (pointer_binding || types_.implicitly_convertible(arguments[i].type, referent)) {
         if (!types_.implicitly_convertible(arguments[i].type, referent) || pointer_binding) {
           return std::nullopt;
