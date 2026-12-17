@@ -49,6 +49,7 @@ HirExprId HirBuilder::build_call_expression(const ast::CallExpr& call, const ast
                   : "'assert'/'debug_assert' cannot be used as a value");
         return make_error(expr.span);
       }
+      if (is_embed_call(call)) return finish(build_embed_call(call, expected, expr.span));
       if (auto define = build_define_call(call); define.has_value()) return finish(*define);
       bool uses_named_args = false;
       for (InternedString name : call.arg_names) {

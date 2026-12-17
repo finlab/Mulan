@@ -5932,6 +5932,40 @@ Implement runtime initialization and cleanup of unit objects (decisions 128 and 
   one `atexit` registration per unit (the spec-mandated new behavior). No L1 benchmark or
   linked-size comparison was run, so no faster/smaller claim is made.
 
+#### build 843 — 2026-12-18
+
+Add compile-time static data constants and the `embed("path")` built-in (decision 135).
+
+- `embed("path")`: compile-time builtin (same family as `sizeof`/`get_define_*`, not a
+  preprocessor directive and not a user `constexpr` function). Plain/raw literal path
+  resolved relative to the declaring source file; missing/empty/unreadable files are
+  compile errors. Yields `const byte[N]` with the file's raw bytes (N compile-time known);
+  usable in unit-level static data initializers and in function expressions (internal
+  read-only global reference).
+- Unit-level `const T[N]` / `const auto` with a constant array literal (including range
+  fill) or `embed` initializer become compile-time static data constants: read-only static
+  storage initialized at compile time, with address/storage, no runtime unit init/cleanup,
+  and no `use`-position or forward-dependency constraints. Non-constant array initializers
+  remain runtime-initialized unit objects.
+- Unit-level `const auto name = expr;` infers simple-scalar manifest constants or static
+  data constants. Unit-level `unsafe T x = expr;` with a constant scalar/static-array
+  initializer becomes mutable static data instead of a runtime-initialized unit object;
+  non-constant initializers still use the runtime unit-object lifecycle (decision 130).
+- HIR/MIR/codegen: `GlobalInitializer`/`MirGlobalInitializer` gain a `Bytes` kind (raw
+  object bytes, scalar elements little-endian); `DefinedGlobal` carries `is_const`; codegen
+  builds LLVM constants from bytes recursively and emits read-only globals as `constant`.
+- Tests: new regression `embed_basic`, `embed_cross`, negative `embed_size_mismatch`,
+  `embed_write_const`; updated `unit_init_position`/`unit_init_forward_dependency` to use
+  non-constant initializers (constant initializers no longer enter runtime init order);
+  new unit tests `hir.lowers_static_unit_data` and `codegen.emits_static_unit_data_global`;
+  updated `hir.lowers_runtime_unit_initializers`. Unit 636/636, regression 1236/1236,
+  CTest 340/340; clean build zero warnings.
+- Performance/size: existing programs are unchanged unless a unit const/var previously
+  runtime-initialized from a constant initializer now becomes static data (removes init
+  code). Static arrays emit one constant global instead of per-element stores in unit init;
+  embedding reads the file once at compile time and emits no runtime decode/allocation. No
+  L1 benchmark or linked-size comparison was run, so no faster/smaller claim is made.
+
 #### build 842 — 2026-12-17
 
 Implement the revised operator derivation rules (decision 134) and extend static interface

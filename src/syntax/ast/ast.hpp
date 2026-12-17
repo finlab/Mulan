@@ -944,8 +944,9 @@ struct GlobalConstDecl final : Node {
         init(init) {}
   Visibility visibility = Visibility::None;
   InternedString name;
-  TypeExpr* type = nullptr;
+  TypeExpr* type = nullptr;  // nullptr when `is_auto` (type inferred from initializer)
   Expr* init = nullptr;
+  bool is_auto = false;
   // Textual order among unit-level const/unsafe-variable declarations (S15.7.R01.2).
   std::uint32_t declaration_order = 0;
 };

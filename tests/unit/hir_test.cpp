@@ -2518,12 +2518,14 @@ MU_TEST(hir, lowers_runtime_unit_initializers) {
   CHECK(!good.diag.has_errors());
   CHECK(!good.verify().has_value());
   Lowered position(
-      "unsafe int a = 1;\nuse std.mem;\nint main() { return 0; }\n");
+      "int init_value() { return 1; }\n"
+      "unsafe int a = init_value();\nuse std.mem;\nint main() { return 0; }\n");
   CHECK(position.reports(muc::DiagId::UnitInitPosition));
   Lowered forward(
       "unsafe int a = read_b();\n"
       "int read_b() { // SAFETY: test global\n unsafe { return b; } }\n"
-      "unsafe int b = 1;\nint main() { return 0; }\n");
+      "int init_b() { return 1; }\n"
+      "unsafe int b = init_b();\nint main() { return 0; }\n");
   CHECK(forward.reports(muc::DiagId::UnitInitForwardDependency));
   Lowered parallel(
       "int work() { para { { int x = 1; } { int y = 2; } } return 1; }\n"
@@ -2535,6 +2537,30 @@ MU_TEST(hir, lowers_runtime_unit_initializers) {
       "unsafe int a = work();\nint main() { return 0; }\n",
       arm64);
   CHECK(parallel_expr_sequential.reports(muc::DiagId::UnitInitParallel));
+}
+
+MU_TEST(hir, lowers_static_unit_data) {
+  Lowered good(
+      "const int[3] T = [1, 2, 3];\n"
+      "const auto A = [4, 5];\n"
+      "const auto N = 2;\n"
+      "unsafe int[2] V = [6, 7];\n"
+      "int main() { // SAFETY: test globals\n"
+      " unsafe { V[0] = 8; return T[2] + A[1] + N + V[0] - 18; } }\n");
+  CHECK(!good.diag.has_errors());
+  CHECK(!good.verify().has_value());
+  bool saw_bytes = false;
+  for (const auto& global : good.unit.defined_globals) {
+    if (global.initializer.kind == muc::hir::GlobalInitializer::Kind::Bytes) saw_bytes = true;
+  }
+  CHECK(saw_bytes);
+  // Static data is not a runtime unit object: it may precede `use` and avoids init order.
+  Lowered positioned(
+      "const int[2] T = [1, 2];\nuse std.mem;\nint main() { return T[0] - 1; }\n");
+  CHECK(!positioned.diag.has_errors());
+  Lowered write_const(
+      "const int[2] T = [1, 2];\nint main() { T[0] = 3; return 0; }\n");
+  CHECK(write_const.diag.has_errors());
 }
 
 MU_TEST(hir, lowers_unit_constants) {

@@ -473,6 +473,80 @@ namespace codegen_detail {
   }
 
 
+  llvm::Constant* Generator::constant_from_bytes(llvm::Type* storage, TypeId type_id,
+                                                  const std::vector<std::uint8_t>& bytes,
+                                                  std::size_t& offset) {
+    const TypeId base = types_.unqualified(type_id);
+    const TypeInfo& info = types_.info(base);
+    const auto read_little = [&](std::size_t count, std::uint64_t& value) -> bool {
+      if (offset + count > bytes.size()) return false;
+      value = 0;
+      for (std::size_t i = 0; i < count; ++i) {
+        value |= static_cast<std::uint64_t>(bytes[offset + i]) << (8 * i);
+      }
+      offset += count;
+      return true;
+    };
+    switch (info.kind) {
+      case TypeKind::Array: {
+        std::vector<llvm::Constant*> elements;
+        elements.reserve(static_cast<std::size_t>(info.length));
+        llvm::Type* element_storage = type(info.element);
+        for (std::uint64_t i = 0; i < info.length; ++i) {
+          elements.push_back(constant_from_bytes(element_storage, info.element, bytes, offset));
+        }
+        return llvm::ConstantArray::get(
+            llvm::ArrayType::get(element_storage, static_cast<std::uint64_t>(info.length)),
+            elements);
+      }
+      case TypeKind::Bool:
+      case TypeKind::Byte:
+      case TypeKind::Char:
+      case TypeKind::Short:
+      case TypeKind::UShort:
+      case TypeKind::Int:
+      case TypeKind::UInt:
+      case TypeKind::Long:
+      case TypeKind::ULong:
+      case TypeKind::USize:
+      case TypeKind::ISize:
+      case TypeKind::Enum: {
+        std::uint64_t value = 0;
+        const std::size_t width = static_cast<std::size_t>((info.bits + 7) / 8);
+        if (!read_little(width, value)) {
+          fail("internal: truncated global byte initializer");
+          return llvm::Constant::getNullValue(storage);
+        }
+        return int_constant(storage, value);
+      }
+      case TypeKind::Float: {
+        std::uint64_t bits = 0;
+        if (!read_little(4, bits)) {
+          fail("internal: truncated float global initializer");
+          return llvm::Constant::getNullValue(storage);
+        }
+        const std::uint32_t raw = static_cast<std::uint32_t>(bits);
+        float value = 0.0f;
+        std::memcpy(&value, &raw, sizeof(value));
+        return llvm::ConstantFP::get(storage, value);
+      }
+      case TypeKind::Double: {
+        std::uint64_t bits = 0;
+        if (!read_little(8, bits)) {
+          fail("internal: truncated double global initializer");
+          return llvm::Constant::getNullValue(storage);
+        }
+        double value = 0.0;
+        std::memcpy(&value, &bits, sizeof(value));
+        return llvm::ConstantFP::get(storage, value);
+      }
+      default:
+        fail("internal: unsupported type in global byte initializer");
+        return llvm::Constant::getNullValue(storage);
+    }
+  }
+
+
   llvm::GlobalVariable* Generator::extern_global(InternedString name, TypeId type_id) {
     const std::string key = std::string(interner_.view(name));
     if (const auto found = extern_globals_.find(key); found != extern_globals_.end()) {
@@ -480,9 +554,11 @@ namespace codegen_detail {
     }
     // Exported variables are defined here; extern imports stay external.
     llvm::Constant* initializer = nullptr;
+    bool is_const = false;
     for (const mir::MirDefinedGlobal& global : unit_.defined_globals) {
       if (interner_.view(global.name) == key) {
         llvm::Type* storage = type(global.type);
+        is_const = global.is_const;
         using Kind = mir::MirGlobalInitializer::Kind;
         switch (global.initializer.kind) {
           case Kind::Integer:
@@ -499,6 +575,12 @@ namespace codegen_detail {
           case Kind::Null:
             initializer = llvm::Constant::getNullValue(storage);
             break;
+          case Kind::Bytes: {
+            std::size_t offset = 0;
+            initializer =
+                constant_from_bytes(storage, global.type, global.initializer.bytes, offset);
+            break;
+          }
           case Kind::None:
           default:
             initializer = llvm::Constant::getNullValue(storage);
@@ -508,7 +590,7 @@ namespace codegen_detail {
       }
     }
     auto* global = new llvm::GlobalVariable(
-        *module_, type(type_id), false, llvm::GlobalValue::ExternalLinkage, initializer,
+        *module_, type(type_id), is_const, llvm::GlobalValue::ExternalLinkage, initializer,
         key);
     extern_globals_[key] = global;
     return global;

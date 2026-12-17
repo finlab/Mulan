@@ -239,6 +239,35 @@ void Parser::parse_top_item() {
   const bool is_unsafe = match(TokenKind::KwUnsafe);
   if (at(TokenKind::KwConst) && peek(1).kind != TokenKind::KwRef &&
       peek(1).kind != TokenKind::KwClass && peek(1).kind != TokenKind::KwStruct) {
+    if (peek(1).kind == TokenKind::KwAuto) {
+      advance();  // const
+      advance();  // auto
+      if (!at(TokenKind::Identifier)) {
+        error(peek(), DiagId::ParseExpectedToken, "expected a constant name");
+        skip_top_item();
+        return;
+      }
+      const Token& name_token = peek();
+      const InternedString name = intern(advance());
+      if (!match(TokenKind::Equal)) {
+        error(peek(), DiagId::ParseExpectedToken,
+              "a unit-level const requires an initializer");
+        skip_top_item();
+        return;
+      }
+      ast::Expr* init = parse_expression();
+      if (!expect(TokenKind::Semicolon, "';'")) {
+        skip_top_item();
+        return;
+      }
+      if (init == nullptr) return;
+      auto* declaration = program_.make<ast::GlobalConstDecl>(
+          finish(name_token.span), visibility, name, nullptr, init);
+      declaration->is_auto = true;
+      declaration->declaration_order = program_.next_declaration_order++;
+      program_.global_consts.push_back(declaration);
+      return;
+    }
     // Distinguish a unit-level const declaration from a function whose return type is
     // const-qualified (`const int X = 5;` vs `const S* f() { ... }`).
     const std::size_t saved = pos_;

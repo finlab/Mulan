@@ -518,15 +518,18 @@ struct HirLocal {
 };
 
 struct GlobalInitializer {
-  enum class Kind : std::uint8_t { None, Integer, Float, Bool, Char, Null };
+  enum class Kind : std::uint8_t { None, Integer, Float, Bool, Char, Null, Bytes };
   Kind kind = Kind::None;
   std::uint64_t bits = 0;
+  // Kind::Bytes: raw object representation, scalar elements stored little-endian.
+  std::vector<std::uint8_t> bytes;
 };
 
 struct DefinedGlobal {
   InternedString name;
   TypeId type;
   GlobalInitializer initializer;
+  bool is_const = false;
 };
 
 struct HirFunction {

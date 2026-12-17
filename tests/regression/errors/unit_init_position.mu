@@ -1,6 +1,8 @@
 unit unit_init_position;
 
-unsafe int before = 1;
+int init_value() { return 1; }
+
+unsafe int before = init_value();
 
 use cstd.stdio;
 

@@ -142,6 +142,7 @@ add_library(muc_core STATIC
   src/hir/builder/extension_evidence.cpp
   src/hir/builder/functions.cpp
   src/hir/builder/globals.cpp
+  src/hir/builder/static_data.cpp
   src/hir/builder/unit_init.cpp
   src/hir/builder/member_init.cpp
   src/hir/builder/builtins.cpp

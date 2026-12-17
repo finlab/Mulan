@@ -47,6 +47,14 @@ void HirBuilder::declare_global_vars() {
       }
       const ast::Visibility visibility = effective_visibility(declaration->visibility);
       if (declaration->init != nullptr) {
+        // A compile-time constant initializer becomes static storage (no runtime init).
+        if (is_static_data_expr(*declaration->init)) {
+          auto bytes = eval_static_data(*declaration->init, type);
+          if (!bytes.has_value()) continue;
+          (void)register_static_unit_data(declaration->name, type, /*is_const=*/false,
+                                          std::move(*bytes), declaration->span, visibility);
+          continue;
+        }
         // `unsafe T x = expr;` is a runtime-initialized unit object of any type (S15.7.R02.2).
         if (types_.is_void(type)) {
           error(declaration->span, DiagId::SemaTypeMismatch,
@@ -96,6 +104,41 @@ void HirBuilder::declare_global_vars() {
       unit_.defined_globals.push_back(global);
     }
   }
+}
+
+bool HirBuilder::register_static_unit_data(InternedString name, TypeId type, bool is_const,
+                                           std::vector<std::uint8_t> bytes, Span span,
+                                           ast::Visibility visibility) {
+  bool duplicate = false;
+  if (const auto found = extern_vars_.find(name); found != extern_vars_.end()) {
+    for (const ExternVarSymbol& symbol : found->second) {
+      if (symbol.unit == current_unit_) duplicate = true;
+    }
+  }
+  if (!duplicate) {
+    if (const auto found = manifest_symbols_.find(name); found != manifest_symbols_.end()) {
+      for (const ManifestSymbol& symbol : found->second) {
+        if (symbol.unit == current_unit_) duplicate = true;
+      }
+    }
+  }
+  if (duplicate) {
+    error(span, DiagId::SemaDuplicateName,
+          "duplicate unit-level constant or variable '" +
+              std::string(interner_.view(name)) + "'");
+    return false;
+  }
+  const InternedString symbol = unit_global_symbol(current_unit_, name);
+  extern_vars_[name].push_back({type, current_unit_, effective_visibility(visibility), symbol,
+                                /*is_runtime_object=*/true, /*is_const_object=*/is_const});
+  hir::DefinedGlobal global;
+  global.name = symbol;
+  global.type = type;
+  global.initializer.kind = hir::GlobalInitializer::Kind::Bytes;
+  global.initializer.bytes = std::move(bytes);
+  global.is_const = is_const;
+  unit_.defined_globals.push_back(std::move(global));
+  return true;
 }
 
 void HirBuilder::predeclare_manifest_consts() {
@@ -269,9 +312,80 @@ void HirBuilder::declare_global_consts() {
                   std::string(interner_.view(declaration->name)) + "'");
         continue;
       }
-      if (declaration->type == nullptr) continue;
-      const TypeId type = lower_type(*declaration->type);
-      if (types_.is_error(type)) continue;
+      TypeId type = types_.error_type();
+      std::optional<ManifestConstant> auto_value;
+      if (declaration->is_auto) {
+        if (declaration->init == nullptr) continue;
+        if (const auto data = infer_static_data(*declaration->init); data.has_value()) {
+          (void)register_static_unit_data(declaration->name, data->type, /*is_const=*/true,
+                                          data->bytes, declaration->span,
+                                          declaration->visibility);
+          continue;
+        }
+        manifest_error_reported_ = false;
+        auto evaluated = eval_manifest(*declaration->init);
+        if (!evaluated.has_value()) {
+          if (!manifest_error_reported_) {
+            error(declaration->init->span, DiagId::SemaNotConstant,
+                  "a unit-level const with 'auto' requires a compile-time scalar or "
+                  "static array initializer");
+          }
+          continue;
+        }
+        std::optional<TypeId> inferred;
+        if (declaration->init->kind == ast::NodeKind::Identifier) {
+          const auto& identifier = static_cast<const ast::IdentifierExpr&>(*declaration->init);
+          if (const auto found = find_manifest(identifier.name, declaration->init->span, false);
+              found.has_value() && types_.valid(found->type)) {
+            inferred = found->type;
+          }
+        }
+        if (!inferred.has_value()) inferred = guess_expr_type(*declaration->init);
+        if (!inferred.has_value() || types_.is_error(*inferred) || types_.is_void(*inferred)) {
+          switch (evaluated->kind) {
+            case ManifestConstant::Kind::Bool: inferred = types_.bool_type(); break;
+            case ManifestConstant::Kind::Float: inferred = types_.double_type(); break;
+            case ManifestConstant::Kind::Integer:
+              inferred = evaluated->integer >= std::numeric_limits<std::int32_t>::min() &&
+                                 evaluated->integer <= std::numeric_limits<std::int32_t>::max()
+                             ? types_.int_type()
+                             : types_.long_type();
+              break;
+            default:
+              error(declaration->init->span, DiagId::SemaUnsupported,
+                    "cannot infer the type of this unit-level 'auto' constant");
+              continue;
+          }
+        }
+        type = *inferred;
+        if (!types_.is_integer(type) && !types_.is_float(type) && !types_.is_bool(type)) {
+          error(declaration->init->span, DiagId::SemaUnsupported,
+                "a unit-level 'auto' constant must infer a scalar or static array type");
+          continue;
+        }
+        auto_value = std::move(evaluated);
+      } else {
+        if (declaration->type == nullptr) continue;
+        type = lower_type(*declaration->type);
+        if (types_.is_error(type)) continue;
+      }
+      if (types_.kind(types_.unqualified(type)) == TypeKind::Array) {
+        if (declaration->init == nullptr) continue;
+        if (!is_static_data_expr(*declaration->init)) {
+          // A non-constant array initializer remains a runtime-initialized unit object.
+          (void)register_runtime_unit_object(declaration->name, type, /*is_const=*/true,
+                                             declaration->declaration_order,
+                                             declaration->init, declaration->span,
+                                             declaration->visibility);
+          continue;
+        }
+        auto bytes = eval_static_data(*declaration->init, type);
+        if (!bytes.has_value()) continue;
+        (void)register_static_unit_data(declaration->name, type, /*is_const=*/true,
+                                        std::move(*bytes), declaration->span,
+                                        declaration->visibility);
+        continue;
+      }
       const bool integer = types_.is_integer(type);
       const bool floating = types_.is_float(type);
       const bool boolean = types_.is_bool(type);
@@ -291,7 +405,7 @@ void HirBuilder::declare_global_consts() {
       }
       if (declaration->init == nullptr) continue;
       manifest_error_reported_ = false;
-      auto value = eval_manifest(*declaration->init);
+      auto value = auto_value.has_value() ? auto_value : eval_manifest(*declaration->init);
       if (!value.has_value()) {
         if (!manifest_error_reported_) {
           error(declaration->init->span, DiagId::SemaNotConstant,
