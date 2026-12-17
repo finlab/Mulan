@@ -21,6 +21,7 @@
 
 #include "base/string_interner.hpp"
 #include "diag/diagnostic_sink.hpp"
+#include "load/unit_loader.hpp"
 #include "syntax/ast/ast.hpp"
 #include "syntax/parse/parser.hpp"
 #include "types/type_table.hpp"
@@ -1398,14 +1399,15 @@ std::optional<DirectiveTypeLayout> DirectiveLayoutResolver::resolve(
     cached->program = parser.parse_program();
     cached->parse_ok = !cached->quiet.has_errors();
     if (cached->parse_ok) {
-      const std::string prelude = "std.string";
       // The loader's view is in dependency order: each unit's probes already exist when its
       // dependents are built.
       for (const DirectiveImportedUnit& unit : units) {
         const auto* program = static_cast<const ast::Program*>(unit.program);
         if (program == nullptr) continue;
         std::vector<std::string> uses = program->uses;
-        if (unit.name != prelude) uses.push_back(prelude);
+        for (std::string_view prelude : kPreludeUnitNames) {
+          if (unit.name != prelude) uses.emplace_back(prelude);
+        }
         auto* units_map = &cached->units;
         auto import_resolver = [units_map, uses](std::string_view name) {
           return resolve_imported_layout(*units_map, uses, name);
@@ -1422,7 +1424,9 @@ std::optional<DirectiveTypeLayout> DirectiveLayoutResolver::resolve(
         cached->units.emplace(unit.name, std::move(probe));
       }
       std::vector<std::string> current_uses = cached->program.uses;
-      if (cached->program.unit_name != prelude) current_uses.push_back(prelude);
+      for (std::string_view prelude : kPreludeUnitNames) {
+        if (cached->program.unit_name != prelude) current_uses.emplace_back(prelude);
+      }
       auto* units_map = &cached->units;
       auto import_resolver = [units_map, current_uses](std::string_view name) {
         return resolve_imported_layout(*units_map, current_uses, name);

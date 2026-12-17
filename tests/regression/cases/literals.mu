@@ -1,6 +1,7 @@
 unit literals;
 
 use cstd.stdio;
+use std.string;
 
 int main() {
     // SAFETY: the test driver only writes to stdout through C stdio.

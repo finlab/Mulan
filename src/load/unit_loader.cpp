@@ -84,13 +84,19 @@ class Loader {
       result.entry_index = *index;
       result.ok = true;
     }
-    // Resolve the implicit prelude from the entry unit's point of view, matching the edge
-    // the loader adds while parsing the entry.
-    if (const auto prelude_path = resolve_use("std.string", entry_dir_);
-        prelude_path.has_value()) {
-      if (const auto found = done_.find(canonical_key(*prelude_path));
-          found != done_.end()) {
-        result.prelude_index = found->second;
+    // Resolve the implicit prelude units from the entry unit's point of view, matching the
+    // edges the loader adds while parsing the entry.
+    for (std::string_view prelude_name : kPreludeUnitNames) {
+      if (const auto prelude_path =
+              resolve_use(std::string(prelude_name), entry_dir_);
+          prelude_path.has_value()) {
+        if (const auto found = done_.find(canonical_key(*prelude_path));
+            found != done_.end()) {
+          if (std::find(result.prelude_indices.begin(), result.prelude_indices.end(),
+                        found->second) == result.prelude_indices.end()) {
+            result.prelude_indices.push_back(found->second);
+          }
+        }
       }
     }
     return result;
@@ -699,20 +705,30 @@ class Loader {
     std::vector<std::string> imported_types;
     std::vector<std::size_t> used_units;
 
-    // The `std.string` prelude is an implicit `use` for every unit: it provides the
-    // `String` type, its methods, and the compiler literal/f-string contract. Units the
-    // prelude itself depends on do not get the edge (that would be a load cycle).
+    // The core prelude units (kPreludeUnitNames) are implicit `use`s for every unit: they
+    // provide the compiler-facing types/contracts. Units that are themselves prelude units
+    // do not get implicit edges to the set (that would be a load cycle).
     bool is_prelude = false;
-    const auto prelude_path = resolve_use("std.string", from_dir);
-    if (prelude_path.has_value()) {
-      is_prelude = canonical_key(*prelude_path) == key;
-      const bool prelude_active = active_.contains(canonical_key(*prelude_path));
-      // --eh=none cannot lower the prelude's throw paths (std.mem/std.string), so the
-      // implicit prelude edge is omitted in that mode; explicit `use` still reports
-      // E_EH_DISABLED for the throw sites.
-      if (build_.exception_mode != ExceptionMode::None && !is_prelude && !prelude_active) {
-        if (const auto index = load(*prelude_path, false)) {
-          used_units.push_back(*index);
+    std::vector<std::filesystem::path> prelude_paths;
+    for (std::string_view prelude_name : kPreludeUnitNames) {
+      if (const auto prelude_path = resolve_use(std::string(prelude_name), from_dir);
+          prelude_path.has_value()) {
+        if (canonical_key(*prelude_path) == key) is_prelude = true;
+        prelude_paths.push_back(*prelude_path);
+      }
+    }
+    const auto add_used_unit = [&](std::size_t index) {
+      if (std::find(used_units.begin(), used_units.end(), index) == used_units.end()) {
+        used_units.push_back(index);
+      }
+    };
+    // --eh=none cannot lower the prelude's throw paths, so implicit prelude edges are
+    // omitted in that mode; explicit `use` still reports E_EH_DISABLED for the throw sites.
+    if (build_.exception_mode != ExceptionMode::None && !is_prelude) {
+      for (const std::filesystem::path& prelude_path : prelude_paths) {
+        if (active_.contains(canonical_key(prelude_path))) continue;
+        if (const auto index = load(prelude_path, false)) {
+          add_used_unit(*index);
           collect_type_names(units_[*index].program, imported_types);
         }
       }
@@ -766,7 +782,7 @@ class Loader {
         return;
       }
       if (const auto index = load(*resolved, false)) {
-        used_units.push_back(*index);
+        add_used_unit(*index);
         if (unit_consts.contains(plain)) return;
         const auto& program = units_[*index].program;
         unit_consts.emplace(plain, collect_unit_consts(program));

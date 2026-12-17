@@ -1,6 +1,7 @@
 unit str_struct;
 
 use cstd.stdio;
+use std.string;
 
 struct Box {
     String s;

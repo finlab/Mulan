@@ -12,8 +12,8 @@
 
 namespace muctest {
 
-// The `String` type lives in the prelude (`std.string`); HIR/codegen unit tests parse a
-// single program without the loader, so tests that mention it get this minimal
+// The `String` type lives in the core prelude (`std.core.string`); HIR/codegen unit tests
+// parse a single program without the loader, so tests that mention it get this minimal
 // declaration with the compiler-facing contract. Method bodies only need to type-check.
 inline constexpr std::string_view kStringPrelude = R"MU(
 struct String {
@@ -32,6 +32,8 @@ struct String {
         return value;
     }
     isize length() const { return len; }
+    isize __message_len() const { return len; }
+    char* __message_data() const { return data; }
     bool is_empty() const { return len == 0; }
     byte operator[](isize index) const { return 0 as byte; }
     /// # Safety

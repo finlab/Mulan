@@ -1,6 +1,7 @@
 unit string_layout;
 
 use cstd.stdio;
+use std.string;
 
 int main() {
     String small = "abc";
@@ -8,7 +9,7 @@ int main() {
     String joined = small + large;
     String empty = {};
 
-    // v0 library layout: {char[] owner; char* data; isize len} — 24 bytes.
+    // SSO library layout: {char[] owner; char* data; isize meta; char[16] inline_buf} — 40 bytes.
     // SAFETY: the test driver only writes to stdout through C stdio.
     unsafe {
         printf(c"%d %d\n", sizeof(String) as int, sizeof(joined) as int);

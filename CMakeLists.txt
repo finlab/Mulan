@@ -520,8 +520,8 @@ if(MUC_BUILD_TESTS)
       "-DEXPECT_REGEX=no tests matched filter 'zzz_nomatch'"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/run_cli_reject.cmake")
 
-  # The prelude compile eagerly when it is the entry unit; keep every prelude body checked.
-  set(MUC_PRELUDE "${CMAKE_CURRENT_SOURCE_DIR}/libs/std/string.mu")
+  # The prelude core compiles eagerly when it is the entry unit; keep every body checked.
+  set(MUC_PRELUDE "${CMAKE_CURRENT_SOURCE_DIR}/libs/std/core/string.mu")
   add_test(NAME cli_check_prelude COMMAND muc --check "${MUC_PRELUDE}")
   set_tests_properties(cli_check_prelude PROPERTIES
     PASS_REGULAR_EXPRESSION "ok: .* functions")

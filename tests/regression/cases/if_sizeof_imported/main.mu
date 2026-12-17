@@ -35,7 +35,7 @@ struct Wrap { P p; int z; }
     const int D = 0;
 }
 
-#if sizeof(String) == 3 * sizeof(void*) {
+#if sizeof(String) == 5 * sizeof(void*) {
     const int E = 1;
 }
 #else {

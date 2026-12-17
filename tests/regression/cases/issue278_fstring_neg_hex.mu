@@ -1,6 +1,7 @@
 unit issue278_fstring_neg_hex;
 
 use cstd.stdio;
+use std.string;
 
 int main() {
     int i = -42;

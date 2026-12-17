@@ -1,6 +1,7 @@
 unit issue279_fstring_enum;
 
 use cstd.stdio;
+use std.string;
 
 enum E { A, B }
 

@@ -1,3 +1,5 @@
+use std.string;
+
 int main() {
     String s = "aé中";
     int r = 0;

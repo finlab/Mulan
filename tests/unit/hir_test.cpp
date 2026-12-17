@@ -89,7 +89,7 @@ struct MultiLowered {
   muc::hir::HirUnit unit;
 
   MultiLowered(std::string first_text, std::string second_text, bool use_first_in_second,
-               std::optional<std::uint32_t> lazy_bodies_unit = std::nullopt)
+               std::vector<std::uint32_t> lazy_bodies_units = {})
       : target(muc::host_target()), types(target) {
     first = parse("a.mu", std::move(first_text));
     second = parse("b.mu", std::move(second_text));
@@ -99,7 +99,7 @@ struct MultiLowered {
     uses.push_back(use_first_in_second ? std::vector<std::size_t>{0}
                                        : std::vector<std::size_t>{});
     muc::HirBuilder builder(programs, uses, sources, interner, types, diag, false, 256,
-                            lazy_bodies_unit);
+                            lazy_bodies_units);
     unit = builder.build();
   }
 
@@ -649,7 +649,7 @@ MU_TEST(hir, enforces_cross_unit_duplicate_rules) {
 MU_TEST(hir, builds_lazy_unit_bodies_only_when_referenced) {
   MultiLowered lowered("int used() { return 1; }\n"
                        "int unused() { return 2; }\n",
-                       "int main() { return used(); }\n", true, std::uint32_t{0});
+                       "int main() { return used(); }\n", true, std::vector<std::uint32_t>{0});
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
   const muc::hir::HirFunction* used = find_function(lowered, "used");
@@ -730,7 +730,7 @@ MU_TEST(hir, builds_lazy_bodies_to_a_fixpoint) {
   MultiLowered lowered("int inner() { return 3; }\n"
                        "int outer() { return inner(); }\n"
                        "int never() { return 4; }\n",
-                       "int main() { return outer(); }\n", true, std::uint32_t{0});
+                       "int main() { return outer(); }\n", true, std::vector<std::uint32_t>{0});
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
   const muc::hir::HirFunction* inner = find_function(lowered, "inner");

@@ -1,6 +1,7 @@
 unit ternary;
 
 use cstd.stdio;
+use std.string;
 
 unsafe int live;
 unsafe int calls;

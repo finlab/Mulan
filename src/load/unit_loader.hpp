@@ -13,6 +13,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "config/build_config.hpp"
@@ -33,14 +34,18 @@ struct UnitSource {
   ast::Program program;
 };
 
+// Compiler-coupled core units implicitly imported by every unit. The prelude is a fixed
+// set of units (not a single file): String core and the compiler literal/f-string contract
+// live in std.core.string; future compiler-related units join std.core.*.
+inline constexpr std::string_view kPreludeUnitNames[] = {"std.core.string"};
+
 struct LoadedUnits {
   std::vector<UnitSource> units;  // dependencies first, entry last
   std::size_t entry_index = 0;
   std::size_t entry_token_count = 0;
-  // The unit resolved as the implicit `std.string` prelude, when it loaded. Equal to
-  // `entry_index` when the entry itself is the prelude; consumers use it to build prelude
-  // bodies lazily.
-  std::optional<std::size_t> prelude_index;
+  // Units resolved from kPreludeUnitNames that loaded. Equal to the entry when the entry
+  // itself is a prelude unit; consumers build these units' bodies lazily.
+  std::vector<std::size_t> prelude_indices;
   bool ok = false;
 };
 
