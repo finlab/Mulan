@@ -898,9 +898,19 @@ class Loader {
         stem = without_ext;
       }
       if (!program.unit_name.empty() && program.unit_name != stem) {
-        diag_.report(make_diagnostic(
+        Span header_span = sources_.full_span(file);
+        for (std::size_t i = 0; i + 1 < raw_tokens.tokens.size(); ++i) {
+          if (raw_tokens.tokens[i].kind != TokenKind::KwUnit) continue;
+          header_span = raw_tokens.tokens[i + 1].kind == TokenKind::Identifier
+                            ? raw_tokens.tokens[i + 1].span
+                            : raw_tokens.tokens[i].span;
+          break;
+        }
+        Diagnostic diagnostic = make_diagnostic(
             DiagId::UnitHeaderNameMismatch,
-            "unit name '" + program.unit_name + "' does not match file stem '" + stem + "'"));
+            "unit name '" + program.unit_name + "' does not match file stem '" + stem + "'");
+        diagnostic.primary = header_span;
+        diag_.report(std::move(diagnostic));
         return std::nullopt;
       }
       program.unit_name = full_name;
