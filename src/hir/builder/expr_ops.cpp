@@ -499,6 +499,9 @@ HirExprId HirBuilder::build_cast_expression(const ast::Expr& expr, TypeId expect
         if (!types_.explicitly_convertible(from, target)) {
           error(expr.span, DiagId::SemaTypeMismatch,
                 "cannot cast '" + type_name(from) + "' to '" + type_name(target) + "'");
+        } else if (cast_removes_const(from, target) && unsafe_depth_ == 0) {
+          error(expr.span, DiagId::SemaUnsafeRequired,
+                "removing const from a pointer or array requires an 'unsafe' block (S11.6.R01)");
         }
         return finish(add(target, hir::HirCast{value}));
   }
