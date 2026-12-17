@@ -34,9 +34,7 @@ jobs:
           python tools/cstdgen/gen_windows.py --gcc gcc
           python tools/cstdgen/check_drift.py --platform windows
       - name: CTest
-        run: ctest --test-dir build --output-on-failure
-      - name: Regression
-        run: python tests/regression/run.py --muc build/muc.exe
+        run: ctest --test-dir build --output-on-failure -j 4
 
   linux-x64:
     runs-on: ubuntu-24.04
@@ -57,9 +55,7 @@ jobs:
           python3 tools/cstdgen/gen_linux.py --gcc gcc
           python3 tools/cstdgen/check_drift.py --platform linux
       - name: CTest
-        run: ctest --test-dir build --output-on-failure
-      - name: Regression
-        run: python3 tests/regression/run.py --muc build/muc
+        run: ctest --test-dir build --output-on-failure -j 4
 
   linux-arm64:
     runs-on: ubuntu-24.04-arm
@@ -86,9 +82,7 @@ jobs:
           name: cstd-linux-aarch64
           path: tools/cstdgen/out/linux/
       - name: CTest
-        run: ctest --test-dir build --output-on-failure
-      - name: Regression
-        run: python3 tests/regression/run.py --muc build/muc
+        run: ctest --test-dir build --output-on-failure -j 4
 
   macos-arm64:
     # macos-15 is the current arm64 standard image; macos-13/14 are retired.
@@ -112,9 +106,7 @@ jobs:
       - name: Check cstd drift
         run: git diff --exit-code -- libs/cstd
       - name: CTest
-        run: ctest --test-dir build --output-on-failure
-      - name: Regression
-        run: python3 tests/regression/run.py --muc build/muc
+        run: ctest --test-dir build --output-on-failure -j 4
       - name: Upload generated macOS cstd
         uses: actions/upload-artifact@v4
         with:

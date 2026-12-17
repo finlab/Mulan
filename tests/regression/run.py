@@ -243,8 +243,8 @@ def main() -> int:
     parser.add_argument("--release", action="store_true",
                         help="build cases with --release (also disables checked builds)")
     parser.add_argument("-v", "--verbose", action="store_true")
-    parser.add_argument("--jobs", type=int, default=1,
-                        help="run cases concurrently (default 1; 0 = one worker per CPU)")
+    parser.add_argument("--jobs", type=int, default=0,
+                        help="run cases concurrently (default 0 = one worker per CPU)")
     parser.add_argument("--keep-builds", action="store_true",
                         help="keep the per-run output directory for inspection")
     args = parser.parse_args()
