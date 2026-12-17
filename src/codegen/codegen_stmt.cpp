@@ -370,10 +370,11 @@ namespace codegen_detail {
               }
               return;
             }
-            builder.CreateStore(
-                llvm::ConstantPointerNull::get(
-                    llvm::PointerType::getUnqual(context_)),
-                exc_value_);
+            const bool oom_raise =
+                types_.unqualified(data.tag) == types_.out_of_memory_error_type();
+            llvm::Value* payload =
+                oom_raise ? oom_payload_object() : emit_exception_object(builder, data.tag);
+            builder.CreateStore(payload, exc_value_);
             builder.CreateStore(
                 llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_),
                                        static_cast<std::uint64_t>(data.tag.value())),
