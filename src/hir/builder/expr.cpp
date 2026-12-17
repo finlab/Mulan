@@ -271,26 +271,21 @@ HirExprId HirBuilder::build_binary_expression(const ast::BinaryExpr& binary, Typ
     }
     return finish(add(raw_rhs, hir::HirBinary{binary.op, lhs, rhs}));
   }
-  // Unsuffixed integer literals adapt to the other operand (S01.4.R03), including isize
-  // and other integer targets where no implicit conversion exists.
+  // Unsuffixed integer literals adapt to the other operand (S01.4.R03) when the default
+  // literal type and the sibling have no common numeric type (for example `uint + 1`);
+  // when a common type exists (`ushort + 1` -> `int`) the normal join applies.
   const auto retype_literal = [&](HirExprId id, TypeId target) {
     if (!types_.is_integer(target)) return;
     hir::HirExpr& node = unit_.expr(id);
     const auto* literal = std::get_if<hir::HirIntLiteral>(&node.data);
-    if (literal == nullptr) return;
-    // A literal carries the bit pattern of its current type. A negative signed value must
-    // go through an explicit conversion so the sign extension happens; retyping the raw
-    // pattern would reinterpret it as a large positive number.
+    if (literal == nullptr || !literal->unsuffixed) return;
     const TypeId source = node.type;
-    // Only unsuffixed integer literals adapt to a sibling operand; a suffixed `1u` keeps uint.
-    if (types_.is_integer(source) && !types_.is_signed_integer(source)) return;
-    if (types_.is_integer(source) && types_.is_signed_integer(source)) {
-      const int source_bits = static_cast<int>(types_.info(source).bits);
-      if (source_bits < 64 &&
-          (literal->value & (std::uint64_t{1} << (source_bits - 1))) != 0) {
-        return;
-      }
+    if (types_.is_enum(source)) {
+      if (types_.integer_fits(target, literal->value)) node.type = target;
+      return;
     }
+    if (!types_.is_integer(source)) return;
+    if (types_.common_numeric_type(source, target).valid()) return;
     if (types_.integer_fits(target, literal->value)) {
       node.type = target;
     }

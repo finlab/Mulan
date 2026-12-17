@@ -42,6 +42,9 @@ struct HirError {};
 
 struct HirIntLiteral {
   std::uint64_t value = 0;
+  // True for source literals written without a `u`/`l`/`ul` suffix; only those take part
+  // in contextual sibling-type adaptation (S01.4.R02.3).
+  bool unsuffixed = false;
 };
 
 struct HirFloatLiteral {
