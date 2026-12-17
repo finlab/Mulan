@@ -5893,6 +5893,45 @@ Reserve a per-execution-context task-local slot in the Phase 1 runtime.
   record and root context; get/set are single pointer accesses with no locking and are
   not called by existing programs. No L1 benchmark or linked-size comparison was run.
 
+#### build 840 — 2026-12-17
+
+Implement runtime initialization and cleanup of unit objects (decisions 128 and 130).
+
+- AST/parser: unit-level `unsafe T x = expr;` stores its initializer; declaration order is
+  recorded across unit consts and unsafe variables; the parser tracks the end of the last
+  selected `use` in the spliced unit.
+- HIR: complex unit const (non-built-in scalar type: pointer, function value, enum,
+  aggregate, handle, array, `String`, ...) and explicitly initialized `unsafe` unit variables
+  become runtime-initialized unit objects with zero-initialized global storage and generated
+  per-unit init/cleanup functions in declaration order; simple built-in scalar consts remain
+  manifest constants. Initializers are checked/built as ordinary runtime expressions;
+  read/write/`ref` access to `unsafe` unit variables keeps the `unsafe` fence, complex unit
+  const is a safe read-only view, and access goes through a generated place so
+  RC/retain/release and copy/move hooks apply.
+- HIR/MIR: `HirInitPlace` constructs/stores initializers directly into the zeroed unit-object
+  destination (constructors, struct/array literals, hook paths, managed temporary moves); a
+  `fresh` MIR assignment flag suppresses releasing the uninitialized destination; new
+  `unit_init_order`/`entry_main` metadata flows to codegen.
+- Codegen: when a program has runtime unit objects, the user entry is renamed and a C `main`
+  wrapper runs per-unit initializers in deterministic `use`-graph DFS postorder (dependencies
+  before dependents), registers each completed unit's noexcept cleanup with `atexit` (reverse
+  unit/declaration order, interleaved with the C/C++ LIFO sequence), then calls user `main`;
+  init catches `Error`/`Exception`, reports to stderr, and exits nonzero so completed units
+  clean up; task/`para` creation on the init path is rejected statically when reachable and
+  aborts at runtime through indirect paths.
+- Diagnostics: `E_UNIT_INIT_POSITION`, `E_UNIT_INIT_FORWARD_DEPENDENCY`,
+  `E_UNIT_INIT_PARALLEL`; `E_UNSAFE_UNIT_VAR_INIT` retired; `E_UNSAFE_UNIT_VAR_TYPE` is only
+  for bare non-POD declarations.
+- Tests: unit `hir.lowers_runtime_unit_initializers`; regression `unit_init_basic`,
+  `unit_init_order`, `unit_init_cross`, `unit_init_failure`, and negative
+  `unit_init_position`/`unit_init_forward_dependency`/`unit_init_parallel`. Unit 634/634,
+  regression 1182/1182, CTest 340/340.
+- Performance/size: existing programs whose unit state is only simple scalar manifest
+  constants or bare POD unsafe variables emit no init/cleanup functions or wrapper `main`;
+  programs with runtime unit objects add BSS storage plus one init/cleanup call per object and
+  one `atexit` registration per unit (the spec-mandated new behavior). No L1 benchmark or
+  linked-size comparison was run, so no faster/smaller claim is made.
+
 #### build 839 — 2026-12-17
 
 Implement unified block value rules and `unsafe` value blocks (decision 131).

@@ -150,6 +150,11 @@ class Printer {
       line(indent, "zero-place " + place(function, zero->place));
       return;
     }
+    if (const auto* init = std::get_if<hir::HirInitPlace>(&statement.data)) {
+      line(indent, "init-place " + place(function, init->place) + " <- " +
+                       expr(init->init));
+      return;
+    }
     if (const auto* check = std::get_if<hir::HirTagCheck>(&statement.data)) {
       line(indent, "tag-check " + place(function, check->variant) + " == " +
                        std::to_string(check->alternative));

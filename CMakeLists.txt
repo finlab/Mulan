@@ -118,6 +118,7 @@ add_library(muc_core STATIC
   src/hir/builder/extensions.cpp
   src/hir/builder/functions.cpp
   src/hir/builder/globals.cpp
+  src/hir/builder/unit_init.cpp
   src/hir/builder/member_init.cpp
   src/hir/builder/builtins.cpp
   src/hir/builder/bodies.cpp
@@ -158,6 +159,7 @@ add_library(muc_core STATIC
   src/mir/mir_lower_class_rc.cpp
   src/mir/mir_lower_drop.cpp
   src/mir/mir_lower_stmt.cpp
+  src/mir/mir_lower_init.cpp
   src/mir/mir_lower_place.cpp
   src/mir/mir_lower_expr.cpp
   src/mir/mir_lower_expr_category.cpp

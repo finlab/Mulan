@@ -271,6 +271,41 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
           return finish(add(signature.element,
                             hir::HirIndirectCall{callee_value, std::move(args)}));
         }
+        if (const auto external = find_extern_var(callee_name, expr.span);
+            external.has_value() &&
+            (types_.is_function_pointer(external->type) ||
+             types_.is_delegate(external->type))) {
+          const TypeId callee_type = external->type;
+          const TypeInfo& signature = types_.info(callee_type);
+          if (signature.is_unsafe && unsafe_depth_ == 0) {
+            error(expr.span, DiagId::SemaUnsafeRequired,
+                  "calling an unsafe function value requires an 'unsafe' block");
+          }
+          if (call.args.size() != signature.fields.size()) {
+            error(expr.span, DiagId::SemaArgumentCount,
+                  "function value expects " +
+                      std::to_string(signature.fields.size()) + " argument(s), got " +
+                      std::to_string(call.args.size()));
+          }
+          std::vector<HirExprId> args;
+          for (std::size_t i = 0; i < call.args.size(); ++i) {
+            const TypeId expected = i < signature.fields.size()
+                                        ? signature.fields[i].type
+                                        : types_.error_type();
+            const hir::HirLocal parameter{InternedString{}, expected, true, false,
+                                          expr.span, false, hir::ParamMode::Value};
+            args.push_back(materialize_copy(
+                build_argument(*call.args[i], parameter, expr.span), expr.span));
+          }
+          const HirExprId callee_value =
+              external->is_runtime_object
+                  ? build_unit_object_read(*external, expr.span)
+                  : unit_.add_expr(callee_type, expr.span,
+                                   hir::HirExternRead{external->symbol});
+          note_unknown_call_arguments(args, expr.span);
+          return finish(add(signature.element,
+                            hir::HirIndirectCall{callee_value, std::move(args)}));
+        }
         if (const auto constant = find_manifest(callee_name, expr.span);
             constant.has_value() &&
             constant->kind == ManifestConstant::Kind::Function) {

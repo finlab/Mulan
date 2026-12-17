@@ -90,6 +90,10 @@ mir::MirUnit MirLowering::lower() {
     lowered.methods = conformance.methods;
     unit.conformances.push_back(std::move(lowered));
   }
+  unit.entry_main = hir_.entry_main;
+  for (const hir::HirUnit::UnitInit& entry : hir_.unit_init_order) {
+    unit.unit_init_order.push_back({entry.unit, entry.init, entry.cleanup});
+  }
   return unit;
 }
 

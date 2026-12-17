@@ -1249,6 +1249,7 @@ namespace codegen_detail {
             emit_free(builder, object);
           } else if constexpr (std::is_same_v<T, mir::TaskSpawnStmt>) {
             uses_task_runtime_ = true;
+            check_unit_init_task_guard(builder);
             llvm::Type* ptr = llvm::PointerType::getUnqual(context_);
             llvm::Type* i32 = llvm::Type::getInt32Ty(context_);
             llvm::Type* i64 = llvm::Type::getInt64Ty(context_);
@@ -1284,6 +1285,7 @@ namespace codegen_detail {
                 data.oom_fail);
           } else if constexpr (std::is_same_v<T, mir::TaskListSpawnStmt>) {
             uses_task_runtime_ = true;
+            check_unit_init_task_guard(builder);
             llvm::Type* ptr = llvm::PointerType::getUnqual(context_);
             llvm::Type* i32 = llvm::Type::getInt32Ty(context_);
             llvm::Type* i64 = llvm::Type::getInt64Ty(context_);

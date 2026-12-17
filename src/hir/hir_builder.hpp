@@ -60,7 +60,8 @@ class HirBuilder {
              std::vector<std::vector<std::size_t>> uses, const SourceManager& sources,
              StringInterner& interner, TypeTable& types, DiagnosticSink& diag,
              bool single_threaded = false, std::uint32_t max_nesting = 256,
-             std::optional<std::uint32_t> lazy_bodies_unit = std::nullopt);
+             std::optional<std::uint32_t> lazy_bodies_unit = std::nullopt,
+             std::optional<std::uint32_t> entry_unit = std::nullopt);
 
   // Always returns a unit; user errors are reported to the sink. Pass functions are declared
   // first so bodies may call functions declared later in the file.
@@ -73,6 +74,7 @@ class HirBuilder {
 
  private:
   struct BodyEntry {
+    enum class Kind : std::uint8_t { Ast, UnitInit, UnitCleanup };
     FuncId id;
     const ast::FuncDecl* function = nullptr;
     const ast::BlockStmt* body = nullptr;  // overrides function->body when set
@@ -85,6 +87,7 @@ class HirBuilder {
     bool is_static_method = false;
     // Innermost-last "while instantiating ..." notes attached to diagnostics raised in this body.
     std::vector<std::string> instance_notes;
+    Kind kind = Kind::Ast;
   };
   // HIR expression lowering recurses with large frames; the limit is configurable.
   std::uint32_t max_nesting_ = 256;
@@ -121,6 +124,55 @@ class HirBuilder {
   void declare_export_vars();
   void declare_global_vars();
   void declare_global_consts();
+  // Runtime-initialized unit objects (complex unit const and initialized unsafe unit
+  // variables): registration, generated init/cleanup functions, and ordering checks
+  // (15 S15.7.R01). Body builders live in `unit_init.cpp`.
+  struct ExternVarSymbol {
+    TypeId type;
+    std::uint32_t unit = 0;
+    ast::Visibility visibility = ast::Visibility::Internal;
+    // Linker name: the source name for `extern`/`export` (C ABI), a unit-mangled name for
+    // language-level unsafe unit variables so same-named globals in different units coexist.
+    InternedString symbol;
+    // True for runtime-initialized unit objects (complex unit const or initialized unsafe
+    // unit variable). They are accessed through places so lifecycle/const rules apply.
+    bool is_runtime_object = false;
+    bool is_const_object = false;
+  };
+  struct ExternVarRef {
+    TypeId type;
+    InternedString symbol;
+    bool is_runtime_object = false;
+    bool is_const_object = false;
+  };
+  struct UnitObject {
+    InternedString name;
+    InternedString symbol;
+    TypeId type;
+    std::uint32_t unit = 0;
+    bool is_const = false;
+    std::uint32_t order = 0;
+    const ast::Expr* init = nullptr;
+    Span span{};
+    HirExprId init_expr{};
+    HirStmtId init_body{};
+  };
+  std::vector<UnitObject> unit_objects_;
+  std::unordered_map<InternedString, std::size_t> unit_object_index_;
+  [[nodiscard]] bool register_runtime_unit_object(InternedString name, TypeId type,
+                                                  bool is_const, std::uint32_t order,
+                                                  const ast::Expr* init, Span span,
+                                                  ast::Visibility visibility);
+  void declare_unit_init_functions();
+  void build_unit_init_body(const BodyEntry& entry);
+  void build_unit_cleanup_body(const BodyEntry& entry);
+  void validate_unit_init();
+  [[nodiscard]] UnitObject* find_unit_object(InternedString symbol);
+  [[nodiscard]] hir::HirPlace build_unit_object_place(const ExternVarRef& ref, Span span,
+                                                      std::string_view access);
+  [[nodiscard]] HirExprId build_unit_object_read(const ExternVarRef& ref, Span span);
+  [[nodiscard]] FuncId ensure_extern_helper(std::string_view name, TypeId return_type,
+                                            const std::vector<TypeId>& param_types, Span span);
   // Registers simple built-in scalar manifest constants before aggregate field/global types
   // are lowered, so `const int N = ...; struct S { int[N] a; }` works; complex constants
   // (including sizeof/offsetof/imported values) are processed by declare_global_consts.
@@ -916,6 +968,9 @@ class HirBuilder {
 
   std::vector<const ast::Program*> programs_;
   std::vector<std::vector<std::size_t>> uses_;
+  // Entry unit for the unit initialization order (the last loaded unit by default).
+  std::uint32_t entry_unit_ = 0;
+  FuncId entry_main_;
   std::uint32_t current_unit_ = 0;
   std::unordered_map<InternedString, std::vector<FunctionSymbol>> function_symbols_;
   // Interfaces declared `sealed` (S09.3.R01.6), keyed by TypeId value.
@@ -1450,18 +1505,6 @@ class HirBuilder {
   std::unordered_map<InternedString, TypeId> type_bindings_;
   std::unordered_map<std::uint32_t, std::vector<const ast::Expr*>> parameter_defaults_;
   bool allow_self_in_types_ = false;
-  struct ExternVarSymbol {
-    TypeId type;
-    std::uint32_t unit = 0;
-    ast::Visibility visibility = ast::Visibility::Internal;
-    // Linker name: the source name for `extern`/`export` (C ABI), a unit-mangled name for
-    // language-level unsafe unit variables so same-named globals in different units coexist.
-    InternedString symbol;
-  };
-  struct ExternVarRef {
-    TypeId type;
-    InternedString symbol;
-  };
   std::unordered_map<InternedString, std::vector<ExternVarSymbol>> extern_vars_;
   [[nodiscard]] std::optional<ExternVarRef> find_extern_var(InternedString name, Span span,
                                                             bool report_ambiguous = true);

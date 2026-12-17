@@ -43,10 +43,15 @@ HirBuilder::HirBuilder(std::vector<const ast::Program*> programs,
                        std::vector<std::vector<std::size_t>> uses, const SourceManager& sources,
                        StringInterner& interner, TypeTable& types, DiagnosticSink& diag,
                        bool single_threaded, std::uint32_t max_nesting,
-                       std::optional<std::uint32_t> lazy_bodies_unit)
+                       std::optional<std::uint32_t> lazy_bodies_unit,
+                       std::optional<std::uint32_t> entry_unit)
     : max_nesting_(max_nesting == 0 ? 1 : max_nesting),
       programs_(std::move(programs)),
       uses_(std::move(uses)),
+      entry_unit_(entry_unit && *entry_unit < programs_.size()
+                      ? *entry_unit
+                      : (programs_.empty() ? 0
+                                           : static_cast<std::uint32_t>(programs_.size() - 1))),
       single_threaded_(single_threaded),
       sources_(sources),
       interner_(interner),
@@ -105,7 +110,10 @@ hir::HirUnit HirBuilder::build() {
   validate_manual_lifecycle();
   check_conformance();
   declare_promotes();
+  declare_unit_init_functions();
   build_bodies();
+  validate_unit_init();
+  unit_.entry_main = entry_main_;
   finalize_shared_classes();
   check_deferred_constraints();
   validate_para_captures();

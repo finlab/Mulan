@@ -165,6 +165,9 @@ class MirLowering {
   void emit_unwind_edge(MirLocalId free_on_failure = {});
   [[nodiscard]] BlockId ensure_unwind();
   void lower_try(const hir::HirTry& try_stmt, Span span);
+  // Lowers `HirInitPlace`: stores/constructs the initializer directly into the
+  // zero-initialized unit-object destination place (S15.7.R01).
+  void lower_init_place(const hir::HirInitPlace& data, Span span);
   [[nodiscard]] BlockId emit_raise(TypeId tag, Span span,
                                    std::string message = {},
                                    std::vector<mir::Operand> message_args = {});

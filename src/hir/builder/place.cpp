@@ -394,7 +394,7 @@ std::optional<hir::HirPlace> HirBuilder::build_global_place(
     inner_fields.push_back(*it);
   }
   InternedString var_name = identifier.name;
-  std::optional<TypeId> external;
+  std::optional<ExternVarRef> external;
   std::size_t consumed = 0;
   std::size_t missing_unit_len = 0;
   for (std::size_t len = inner_fields.size(); len >= 1; --len) {
@@ -415,7 +415,7 @@ std::optional<hir::HirPlace> HirBuilder::build_global_place(
     const auto ref = find_extern_var_in_unit(unit->second, candidate);
     if (ref.has_value()) {
       var_name = ref->symbol;
-      external = ref->type;
+      external = *ref;
       consumed = len;
       break;
     }
@@ -435,15 +435,18 @@ std::optional<hir::HirPlace> HirBuilder::build_global_place(
     if (const auto ref = find_extern_var(identifier.name, span);
         ref.has_value()) {
       var_name = ref->symbol;
-      external = ref->type;
+      external = *ref;
     }
   }
   if (!external.has_value()) return std::nullopt;
-  if (unsafe_depth_ == 0) {
+  const bool const_object_view =
+      external->is_runtime_object && external->is_const_object;
+  if (unsafe_depth_ == 0 && !const_object_view) {
     error(span, DiagId::UnsafeUnitVarAccess,
           "accessing a global variable's members requires an 'unsafe' block");
   }
-  const TypeId base_type = *external;
+  const TypeId base_type = const_object_view ? types_.const_type(external->type)
+                                             : external->type;
   const TypeId pointer_type = types_.pointer_to(base_type);
   const HirExprId address = unit_.add_expr(
       pointer_type, span, hir::HirGlobalAddress{var_name, base_type});
@@ -502,17 +505,19 @@ std::optional<hir::HirPlace> HirBuilder::build_global_place(
       continue;
     }
     const auto& index = static_cast<const ast::IndexExpr&>(*node);
-    const HirExprId index_value = build_index(*index.index, node->span);
     if (types_.is_pointer(current)) {
+      if (const_object_view && unsafe_depth_ == 0) {
+        error(node->span, DiagId::PointerExplosionUnsafe,
+              "indexing a pointer requires an 'unsafe' block");
+      }
       place.projections.push_back(hir::HirProjection{
-          hir::HirProjection::Kind::PtrIndex, index_value, 0});
+          hir::HirProjection::Kind::PtrIndex, build_index(*index.index, node->span), 0});
     } else if (types_.kind(current) == TypeKind::Array ||
-               types_.is_dynamic_array(current)) {
+               types_.is_dynamic_array(current) || types_.is_elements(current)) {
       place.projections.push_back(hir::HirProjection{
-          hir::HirProjection::Kind::Index, index_value, 0});
+          hir::HirProjection::Kind::Index, build_index(*index.index, node->span), 0});
     } else {
-      error(node->span, DiagId::SemaTypeMismatch,
-            "global subscript requires an array or pointer");
+      // A user `operator[]` on a global struct/class: let expression resolution handle it.
       return std::nullopt;
     }
   }
@@ -580,6 +585,10 @@ std::optional<hir::HirPlace> HirBuilder::resolve_place_impl(const ast::Expr& tar
       }
       // Promoted names are not members of the wrapper inside its own bodies (03
       // S03.2.R03.9): write the field path (`a.v` / `p->v`) instead of a bare name.
+    }
+    if (const auto external = find_extern_var(identifier.name, target.span);
+        external.has_value() && external->is_runtime_object) {
+      return build_unit_object_place(*external, target.span, "access");
     }
     bool visible_constant = false;
     if (const auto found = manifest_symbols_.find(identifier.name);

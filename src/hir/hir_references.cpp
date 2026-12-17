@@ -196,6 +196,9 @@ class Collector {
             scan_place(data.place);
           } else if constexpr (std::is_same_v<T, hir::HirZeroPlace>) {
             scan_place(data.place);
+          } else if constexpr (std::is_same_v<T, hir::HirInitPlace>) {
+            scan_place(data.place);
+            scan_expr(data.init);
           } else {
             static_assert(sizeof(T) == 0, "unhandled HIR statement in reference collection");
           }

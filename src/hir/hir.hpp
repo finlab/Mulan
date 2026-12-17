@@ -477,6 +477,15 @@ struct HirZeroPlace {
   TypeId type;
 };
 
+// Compiler-generated: initialize a runtime unit object in place through `place`
+// (S15.7.R01). The destination storage is zero-initialized global storage; the
+// initializer is stored/constructed directly without an intermediate copy.
+struct HirInitPlace {
+  HirPlace place;
+  TypeId type;
+  HirExprId init;
+};
+
 using HirStmtData =
     std::variant<HirBlock, HirReturn, HirExprStmt, HirLocalDecl, HirAssign, HirWeakBind,
                  HirIf, HirWhile,
@@ -484,7 +493,7 @@ using HirStmtData =
                  HirTry, HirExternStore, HirPara, HirTaskSpawn, HirTaskJoin,
                  HirTaskBoundaryCapture, HirTaskListCreate, HirTaskListSpawn,
                  HirTaskListJoin, HirStmtGroup, HirBorrowAcquire,
-                 HirTagCheck, HirRelease, HirZeroPlace>;
+                 HirTagCheck, HirRelease, HirZeroPlace, HirInitPlace>;
 
 struct HirStmt {
   HirId id;
@@ -589,6 +598,18 @@ class HirUnit {
   // member operators keyed by (owner, symbol); a symbol may have several overloads.
   std::unordered_map<std::uint64_t, std::vector<FuncId>> operators;
   std::vector<DefinedGlobal> defined_globals;
+
+  // One entry per reachable unit that owns runtime-initialized unit objects, in
+  // deterministic `use`-graph DFS postorder (S15.7.R01.3). `init` initializes the unit's
+  // objects in declaration order; `cleanup` destroys them in reverse declaration order.
+  struct UnitInit {
+    std::uint32_t unit = 0;
+    FuncId init;
+    FuncId cleanup;
+  };
+  std::vector<UnitInit> unit_init_order;
+  // User `main` of the entry unit; invalid when the entry unit declares none.
+  FuncId entry_main;
 
  private:
   [[nodiscard]] HirId next_id() { return HirId{next_hir_id_++}; }

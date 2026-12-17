@@ -2506,6 +2506,27 @@ MU_TEST(hir, declares_unsafe_unit_variables) {
   CHECK(non_pod.diag.has_errors());
 }
 
+MU_TEST(hir, lowers_runtime_unit_initializers) {
+  Lowered good(
+      "unsafe int a = 5;\nconst byte* p = null;\n"
+      "int main() { // SAFETY: test global\n"
+      " unsafe { return a - 5; } }\n");
+  CHECK(!good.diag.has_errors());
+  CHECK(!good.verify().has_value());
+  Lowered position(
+      "unsafe int a = 1;\nuse std.mem;\nint main() { return 0; }\n");
+  CHECK(position.reports(muc::DiagId::UnitInitPosition));
+  Lowered forward(
+      "unsafe int a = read_b();\n"
+      "int read_b() { // SAFETY: test global\n unsafe { return b; } }\n"
+      "unsafe int b = 1;\nint main() { return 0; }\n");
+  CHECK(forward.reports(muc::DiagId::UnitInitForwardDependency));
+  Lowered parallel(
+      "int work() { para { { int x = 1; } { int y = 2; } } return 1; }\n"
+      "unsafe int a = work();\nint main() { return 0; }\n");
+  CHECK(parallel.reports(muc::DiagId::UnitInitParallel));
+}
+
 MU_TEST(hir, lowers_unit_constants) {
   Lowered good(
       "const int N = 4;\nconst int M = N * 2;\nconst bool B = M == 8;\n"

@@ -170,7 +170,8 @@ std::optional<HirBuilder::ExternVarRef> HirBuilder::find_extern_var(InternedStri
       }
       continue;
     }
-    result = ExternVarRef{symbol.type, symbol.symbol};
+    result = ExternVarRef{symbol.type, symbol.symbol, symbol.is_runtime_object,
+                          symbol.is_const_object};
   }
   return result;
 }
@@ -182,7 +183,8 @@ std::optional<HirBuilder::ExternVarRef> HirBuilder::find_extern_var_in_unit(
   for (const ExternVarSymbol& symbol : found->second) {
     if (symbol.unit != unit) continue;
     if (!can_see(symbol.unit, symbol.visibility)) continue;
-    return ExternVarRef{symbol.type, symbol.symbol};
+    return ExternVarRef{symbol.type, symbol.symbol, symbol.is_runtime_object,
+                        symbol.is_const_object};
   }
   return std::nullopt;
 }

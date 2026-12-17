@@ -190,12 +190,20 @@ namespace codegen_detail {
     for (const mir::MirDefinedGlobal& global : unit_.defined_globals) {
       extern_global(global.name, global.type);
     }
+    if (unit_.entry_main.valid() && !unit_.unit_init_order.empty()) {
+      unit_init_guard_ = new llvm::GlobalVariable(
+          *module_, llvm::Type::getInt8Ty(context_), false,
+          llvm::GlobalValue::InternalLinkage,
+          llvm::ConstantInt::get(llvm::Type::getInt8Ty(context_), 0),
+          "__muc_unit_initializing");
+    }
 
     create_debug_info();
     for (const mir::MirFunction& function : unit_.functions) build_function_declaration(function);
     for (const mir::MirFunction& function : unit_.functions) {
       if (function.entry.valid()) build_function_body(function);
     }
+    if (!build_entry_wrapper()) return false;
     if (di_builder_ != nullptr) di_builder_->finalize();
 
     if (!verify_module()) return false;
@@ -207,6 +215,84 @@ namespace codegen_detail {
     // them before the module is accepted.
     if (!error_.empty()) return false;
     return true;
+  }
+
+
+  bool Generator::build_entry_wrapper() {
+    if (!unit_.entry_main.valid() || unit_.unit_init_order.empty()) return true;
+    if (llvm_entry_main_ == nullptr ||
+        unit_.entry_main.value() >= unit_.functions.size()) {
+      return fail("internal: missing entry point for unit initialization");
+    }
+    const mir::MirFunction& entry = unit_.functions[unit_.entry_main.value()];
+    llvm::Type* i32 = llvm::Type::getInt32Ty(context_);
+    llvm::Type* i8 = llvm::Type::getInt8Ty(context_);
+    llvm::Type* ptr = llvm::PointerType::getUnqual(context_);
+    std::vector<llvm::Type*> wrapper_params;
+    for (MirLocalId param : entry.params) {
+      wrapper_params.push_back(type(entry.locals[param.value()].type));
+    }
+    auto* wrapper_type =
+        llvm::FunctionType::get(i32, wrapper_params, false);
+    llvm::Function* wrapper = llvm::Function::Create(
+        wrapper_type, llvm::GlobalValue::ExternalLinkage, "main", *module_);
+    wrapper->addFnAttr(llvm::Attribute::UWTable);
+    wrapper->addFnAttr("frame-pointer", "all");
+    llvm::BasicBlock* entry_block =
+        llvm::BasicBlock::Create(context_, "entry", wrapper);
+    llvm::IRBuilder<> builder(entry_block);
+    if (unit_init_guard_ == nullptr) {
+      unit_init_guard_ = new llvm::GlobalVariable(
+          *module_, i8, false, llvm::GlobalValue::InternalLinkage,
+          llvm::ConstantInt::get(i8, 0), "__muc_unit_initializing");
+    }
+    builder.CreateStore(llvm::ConstantInt::get(i8, 1), unit_init_guard_);
+    llvm::FunctionCallee atexit_fn = module_->getOrInsertFunction(
+        "atexit", llvm::FunctionType::get(i32, {ptr}, false));
+    for (const mir::MirUnit::UnitInit& init : unit_.unit_init_order) {
+      if (init.init.valid() && init.init.value() < llvm_functions_.size()) {
+        builder.CreateCall(llvm_functions_.at(init.init.value()), {});
+      }
+      if (init.cleanup.valid() && init.cleanup.value() < llvm_functions_.size()) {
+        builder.CreateCall(atexit_fn,
+                           {llvm_functions_.at(init.cleanup.value())});
+      }
+    }
+    builder.CreateStore(llvm::ConstantInt::get(i8, 0), unit_init_guard_);
+    std::vector<llvm::Value*> args;
+    args.reserve(entry.params.size());
+    for (std::size_t i = 0; i < entry.params.size(); ++i) {
+      args.push_back(wrapper->getArg(static_cast<unsigned>(i)));
+    }
+    llvm::Value* result = builder.CreateCall(llvm_entry_main_, args);
+    builder.CreateRet(result);
+    return true;
+  }
+
+  void Generator::check_unit_init_task_guard(llvm::IRBuilder<>& builder) {
+    if (unit_init_guard_ == nullptr || current_llvm_function_ == nullptr) return;
+    llvm::Type* i8 = llvm::Type::getInt8Ty(context_);
+    llvm::Value* flag = builder.CreateLoad(i8, unit_init_guard_);
+    llvm::BasicBlock* fail_block = llvm::BasicBlock::Create(
+        context_, "init.task", current_llvm_function_);
+    llvm::BasicBlock* continue_block = llvm::BasicBlock::Create(
+        context_, "init.ok", current_llvm_function_);
+    builder.CreateCondBr(
+        builder.CreateICmpNE(flag, llvm::ConstantInt::get(i8, 0)), fail_block,
+        continue_block);
+    builder.SetInsertPoint(fail_block);
+    llvm::Value* message = builder.CreateGlobalString(
+        "muc: task creation during unit initialization\n", ".muc.str", 0,
+        module_.get());
+    llvm::Value* format =
+        builder.CreateGlobalString("%s", ".muc.str", 0, module_.get());
+    builder.CreateCall(printf_, {format, message});
+    builder.CreateCall(
+        fflush_, {llvm::ConstantPointerNull::get(
+                     llvm::PointerType::getUnqual(context_))});
+    builder.CreateCall(abort_);
+    builder.CreateUnreachable();
+    builder.SetInsertPoint(continue_block);
   }
 
 

@@ -169,7 +169,8 @@ HirStmtId HirBuilder::build_local_declaration(TypeId type, bool is_const,
           root = effective_ref_root(place->local);
           const std::string root_name(
               interner_.view(current_->locals[root.value()].name));
-          if (!root_name.empty() && root_name.front() == '$') {
+          if (!root_name.empty() && root_name.front() == '$' &&
+              root_name.rfind("$unitobj", 0) != 0) {
             error(span, DiagId::SemaUnsupported,
                   "a ref binding must name a local place, not a temporary");
             root = LocalId{};
@@ -216,7 +217,8 @@ HirStmtId HirBuilder::build_local_declaration(TypeId type, bool is_const,
             root = *call_root;
             const std::string root_name(
                 interner_.view(current_->locals[root.value()].name));
-            if (!root_name.empty() && root_name.front() == '$') {
+            if (!root_name.empty() && root_name.front() == '$' &&
+                root_name.rfind("$unitobj", 0) != 0) {
               error(span, DiagId::SemaUnsupported,
                     "a ref binding must name a local place, not a temporary");
               root = LocalId{};

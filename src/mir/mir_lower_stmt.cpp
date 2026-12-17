@@ -168,6 +168,8 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
           zero.place = std::move(place);
           zero.rvalue = mir::ZeroRvalue{data.type};
           emit(mir::Stmt{statement.span, std::move(zero)});
+        } else if constexpr (std::is_same_v<T, hir::HirInitPlace>) {
+          lower_init_place(data, statement.span);
         } else if constexpr (std::is_same_v<T, hir::HirBorrowAcquire>) {
           function_->locals[data.destination.value()].is_borrow_guard = true;
           TypeId source_type = types_.error_type();

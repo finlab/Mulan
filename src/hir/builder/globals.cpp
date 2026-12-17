@@ -45,10 +45,23 @@ void HirBuilder::declare_global_vars() {
               "unit-level variables must be declared unsafe");
         continue;
       }
+      const ast::Visibility visibility = effective_visibility(declaration->visibility);
+      if (declaration->init != nullptr) {
+        // `unsafe T x = expr;` is a runtime-initialized unit object of any type (S15.7.R02.2).
+        if (types_.is_void(type)) {
+          error(declaration->span, DiagId::SemaTypeMismatch,
+                "a unit variable cannot have type 'void'");
+          continue;
+        }
+        (void)register_runtime_unit_object(declaration->name, type, /*is_const=*/false,
+                                           declaration->declaration_order, declaration->init,
+                                           declaration->span, visibility);
+        continue;
+      }
       std::unordered_set<std::uint32_t> seen;
       if (!type_is_pod(type, seen)) {
         error(declaration->span, DiagId::UnsafeUnitVarType,
-              "an unsafe unit variable must have a POD type");
+              "a bare unsafe unit variable must have a POD type; add an explicit initializer");
         continue;
       }
       bool duplicate = false;
@@ -56,6 +69,14 @@ void HirBuilder::declare_global_vars() {
           found != extern_vars_.end()) {
         for (const ExternVarSymbol& symbol : found->second) {
           if (symbol.unit == current_unit_) duplicate = true;
+        }
+      }
+      if (!duplicate) {
+        if (const auto found = manifest_symbols_.find(declaration->name);
+            found != manifest_symbols_.end()) {
+          for (const ManifestSymbol& symbol : found->second) {
+            if (symbol.unit == current_unit_) duplicate = true;
+          }
         }
       }
       if (duplicate) {
@@ -67,8 +88,8 @@ void HirBuilder::declare_global_vars() {
       const InternedString linker_name = unit_global_symbol(
           current_unit_, declaration->name);
       extern_vars_[declaration->name].push_back(
-          {type, current_unit_, effective_visibility(declaration->visibility),
-           linker_name});
+          {type, current_unit_, visibility, linker_name, /*is_runtime_object=*/false,
+           /*is_const_object=*/false});
       hir::DefinedGlobal global;
       global.name = linker_name;
       global.type = type;
@@ -226,17 +247,27 @@ void HirBuilder::declare_global_consts() {
     for (const ast::GlobalConstDecl* declaration : programs_[unit_index]->global_consts) {
       if (cyclic.contains(declaration->name.value())) continue;
       if (predeclared_consts_.contains(declaration)) continue;
-      if (manifest_symbols_.contains(declaration->name)) {
-        bool duplicate = false;
-        for (const ManifestSymbol& symbol : manifest_symbols_[declaration->name]) {
+      // Duplicate top-level names (manifest or runtime object) are unit-scoped.
+      bool duplicate = false;
+      if (const auto found = manifest_symbols_.find(declaration->name);
+          found != manifest_symbols_.end()) {
+        for (const ManifestSymbol& symbol : found->second) {
           if (symbol.unit == current_unit_) duplicate = true;
         }
-        if (duplicate) {
-          error(declaration->span, DiagId::SemaDuplicateName,
-                "duplicate unit-level constant '" +
-                    std::string(interner_.view(declaration->name)) + "'");
-          continue;
+      }
+      if (!duplicate) {
+        if (const auto found = extern_vars_.find(declaration->name);
+            found != extern_vars_.end()) {
+          for (const ExternVarSymbol& symbol : found->second) {
+            if (symbol.unit == current_unit_) duplicate = true;
+          }
         }
+      }
+      if (duplicate) {
+        error(declaration->span, DiagId::SemaDuplicateName,
+              "duplicate unit-level constant '" +
+                  std::string(interner_.view(declaration->name)) + "'");
+        continue;
       }
       if (declaration->type == nullptr) continue;
       const TypeId type = lower_type(*declaration->type);
@@ -244,14 +275,18 @@ void HirBuilder::declare_global_consts() {
       const bool integer = types_.is_integer(type);
       const bool floating = types_.is_float(type);
       const bool boolean = types_.is_bool(type);
-      const bool string = is_string_type(type);
-      const bool pointer = types_.is_pointer(type) ||
-                           types_.is_function_pointer(type) ||
-                           types_.is_delegate(type);
-      const bool enum_type = types_.is_enum(type);
-      if (!integer && !floating && !boolean && !string && !pointer && !enum_type) {
-        error(declaration->span, DiagId::SemaTypeMismatch,
-              "a unit-level const must be a scalar, pointer, delegate, or String value");
+      if (!integer && !floating && !boolean) {
+        // Complex unit const (pointer, function value, enum, aggregate, handle, array,
+        // String, ...) is a runtime-initialized read-only unit object (S15.7.R01.1).
+        if (declaration->init == nullptr) continue;
+        if (types_.is_void(type)) {
+          error(declaration->span, DiagId::SemaTypeMismatch,
+                "a unit-level const cannot have type 'void'");
+          continue;
+        }
+        (void)register_runtime_unit_object(declaration->name, type, /*is_const=*/true,
+                                           declaration->declaration_order, declaration->init,
+                                           declaration->span, declaration->visibility);
         continue;
       }
       if (declaration->init == nullptr) continue;
@@ -262,46 +297,6 @@ void HirBuilder::declare_global_consts() {
           error(declaration->init->span, DiagId::SemaNotConstant,
                 "a unit-level const initializer must be a compile-time constant");
         }
-        continue;
-      }
-      if (enum_type) {
-        if (value->kind != ManifestConstant::Kind::Integer) {
-          error(declaration->init->span, DiagId::SemaTypeMismatch,
-                "an enum constant requires an enum variant initializer");
-          continue;
-        }
-        value->type = type;
-        manifest_symbols_[declaration->name].push_back(
-          {*value, current_unit_, effective_visibility(declaration->visibility)});
-        continue;
-      }
-      if (pointer) {
-        if (value->kind == ManifestConstant::Kind::Function &&
-            types_.is_function_pointer(type)) {
-          value->type = type;
-          manifest_symbols_[declaration->name].push_back(
-              {*value, current_unit_, effective_visibility(declaration->visibility)});
-          continue;
-        }
-        if (value->kind != ManifestConstant::Kind::Null) {
-          error(declaration->init->span, DiagId::SemaTypeMismatch,
-                "a pointer unit const requires a null initializer");
-          continue;
-        }
-        value->type = type;
-        manifest_symbols_[declaration->name].push_back(
-          {*value, current_unit_, effective_visibility(declaration->visibility)});
-        continue;
-      }
-      if (string) {
-        if (value->kind != ManifestConstant::Kind::String) {
-          error(declaration->init->span, DiagId::SemaTypeMismatch,
-                "a String constant requires a string literal initializer");
-          continue;
-        }
-        value->type = type;
-        manifest_symbols_[declaration->name].push_back(
-          {*value, current_unit_, effective_visibility(declaration->visibility)});
         continue;
       }
       if (floating) {
@@ -322,6 +317,11 @@ void HirBuilder::declare_global_consts() {
         error(declaration->init->span, DiagId::SemaTypeMismatch,
               "constant initializer type does not match its declared type");
         continue;
+      } else if (value->kind != ManifestConstant::Kind::Integer &&
+                 value->kind != ManifestConstant::Kind::Bool) {
+        error(declaration->init->span, DiagId::SemaTypeMismatch,
+              "constant initializer type does not match its declared type");
+        continue;
       }
       if (integer && value->kind == ManifestConstant::Kind::Integer) {
         // S02.5.R07.5: the constant must fit its declared type.
@@ -339,7 +339,6 @@ void HirBuilder::declare_global_consts() {
                        (std::uint64_t{1} << bits);
           }
         } else if (!signed_integer) {
-          // A 64-bit unsigned type can hold any 64-bit pattern.
           fits = true;
         }
         if (!fits) {
