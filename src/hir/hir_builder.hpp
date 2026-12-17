@@ -1060,6 +1060,9 @@ class HirBuilder {
   // C ABI compatibility (S17.1.R03/S17.2.R01): scalars, pointers, enums, POD structs and
   // unions (no managed fields, no manual lifecycle hooks), and fixed arrays of those.
   [[nodiscard]] bool c_abi_compatible(TypeId type) const;
+  // True when a type rejected by c_abi_compatible() contains a safe function pointer
+  // (C ABI function pointers must be written `unsafe (...)`; S17.3.R01.8).
+  [[nodiscard]] bool type_contains_safe_function_pointer(TypeId type) const;
   // Full unit names (`a.b`) to their program index, for qualified names.
   std::unordered_map<std::string, std::uint32_t> unit_by_name_;
   // Resolves `a.b.f` / `a.b.T` to symbols in the target unit (S15.3.R03): public symbols

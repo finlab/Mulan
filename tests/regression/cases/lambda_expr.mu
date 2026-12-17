@@ -3,7 +3,7 @@ unit lambda_expr;
 use cstd.stdio;
 
 extern void qsort(void* base, usize n, usize size,
-                  (const void*, const void*) => int cmp);
+                  unsafe (const void*, const void*) => int cmp);
 
 type Op = (int, int) => int;
 type Pred = (int) => bool;
@@ -87,7 +87,7 @@ int main() {
 
         int[] ys = [8, 2, 6];
         qsort((&ys[0]) as void*, ys.length() as usize, sizeof(int) as usize,
-              (lambda (const void* a, const void* b) => *(a as const int*) - *(b as const int*)) as (const void*, const void*) => int);
+              (lambda (const void* a, const void* b) => *(a as const int*) - *(b as const int*)) as unsafe (const void*, const void*) => int);
         print_int(ys[0]);
         putchar(' ');
         print_int(ys[1]);

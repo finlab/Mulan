@@ -70,8 +70,14 @@ void HirBuilder::declare_extern_vars() {
       const TypeId type = declaration->type != nullptr ? lower_type(*declaration->type)
               : types_.error_type();
       if (!types_.is_error(type) && !c_abi_compatible(type)) {
-        error(declaration->span, DiagId::SemaTypeMismatch,
-              "extern variable type is not C-compatible");
+        if (type_contains_safe_function_pointer(type)) {
+          error(declaration->span, DiagId::CAbiType,
+                "extern variable type is not C-compatible: C function pointer types must "
+                "be declared 'unsafe (...)' (S17.3.R01.8)");
+        } else {
+          error(declaration->span, DiagId::SemaTypeMismatch,
+                "extern variable type is not C-compatible");
+        }
       }
       extern_vars_[declaration->name].push_back(
           {type, current_unit_, visibility, declaration->name});
@@ -105,8 +111,14 @@ void HirBuilder::declare_export_vars() {
       const TypeId type = declaration->type != nullptr ? lower_type(*declaration->type)
               : types_.error_type();
       if (!types_.is_error(type) && !c_abi_compatible(type)) {
-        error(declaration->span, DiagId::SemaTypeMismatch,
-              "export variable type is not C-compatible");
+        if (type_contains_safe_function_pointer(type)) {
+          error(declaration->span, DiagId::CAbiType,
+                "export variable type is not C-compatible: C function pointer types must "
+                "be declared 'unsafe (...)' (S17.3.R01.8)");
+        } else {
+          error(declaration->span, DiagId::SemaTypeMismatch,
+                "export variable type is not C-compatible");
+        }
       }
       extern_vars_[declaration->name].push_back(
           {type, current_unit_, visibility, declaration->name});

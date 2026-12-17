@@ -2,7 +2,7 @@ unit fnptr;
 
 use cstd.stdio;
 
-extern void qsort(void* base, usize n, usize size, (const void*, const void*) => int cmp);
+extern void qsort(void* base, usize n, usize size, unsafe (const void*, const void*) => int cmp);
 
 type Op = (int, int) => int;
 
@@ -75,13 +75,13 @@ int main() {
 
         int[] xs = [5, 3, 9, 1, 4];
         qsort((&xs[0]) as void*, xs.length() as usize, sizeof(int) as usize,
-              ascending as (const void*, const void*) => int);
+              ascending as unsafe (const void*, const void*) => int);
         print_int(xs[0]); putchar(' '); print_int(xs[4]); putchar('\n');
 
         int[] ys = [2, 8, 6];
         qsort((&ys[0]) as void*, ys.length() as usize, sizeof(int) as usize,
               (lambda (const void* a, const void* b) => *(b as const int*) - *(a as const int*))
-                  as (const void*, const void*) => int);
+                  as unsafe (const void*, const void*) => int);
         print_int(ys[0]); putchar(' '); print_int(ys[2]); putchar('\n');
 
         print_int(TABLE_ADD(2, 3) + TABLE_MUL(2, 3)); putchar('\n');

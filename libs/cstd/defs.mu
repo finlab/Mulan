@@ -20,7 +20,7 @@ public struct imaxdiv_t {
     public long quot;
     public long rem;
 }
-public type signal_handler = (int) => void;
+public type signal_handler = unsafe (int) => void;
 
 #if target_os == TargetOS.Windows and target_arch == TargetArch.X86_64 {
     public type wchar_t = ushort;
