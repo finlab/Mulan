@@ -466,7 +466,10 @@ HirExprId HirBuilder::build_para_expression(const ast::Expr& expr, TypeId expect
                 "'para' is not available in single-threaded builds");
         }
         if (parallel_para_enabled()) {
-          return build_parallel_para_expression(para, expected, expr.span);
+          const HirExprId result =
+              build_parallel_para_expression(para, expected, expr.span);
+          if (result.valid()) parallel_exprs_.insert(result.value());
+          return result;
         }
         std::unordered_set<std::uint32_t> first_captures;
         active_captures_ = &first_captures;
@@ -497,7 +500,10 @@ HirExprId HirBuilder::build_para_expression(const ast::Expr& expr, TypeId expect
           check_para_captures(expr.span);
         }
         const TypeId array_type = types_.array_of(element, para.sections.size());
-        return finish(add(array_type, hir::HirArrayLiteral{std::move(values)}));
+        const HirExprId result =
+            finish(add(array_type, hir::HirArrayLiteral{std::move(values)}));
+        if (result.valid()) parallel_exprs_.insert(result.value());
+        return result;
   }
   return make_error(expr.span);
 }

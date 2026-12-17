@@ -672,7 +672,9 @@ HirExprId HirBuilder::build_parallel_para_for_expression(const ast::ForInStmt& l
   const HirExprId value = unit_.add_expr(
       finished.result_type, span,
       hir::HirPlaceRead{hir::HirPlace{finished.result_local, {}}});
-  return coerce(value, expected, span);
+  const HirExprId result = coerce(value, expected, span);
+  if (result.valid()) parallel_exprs_.insert(result.value());
+  return result;
 }
 
 

@@ -39,7 +39,9 @@ struct Lowered {
   muc::ast::Program program;
   muc::hir::HirUnit unit;
 
-  explicit Lowered(std::string text) : target(muc::host_target()), types(target) {
+  explicit Lowered(std::string text, std::optional<muc::TargetInfo> requested_target = std::nullopt)
+      : target(requested_target ? std::move(*requested_target) : muc::host_target()),
+        types(target) {
     if (muctest::needs_string_prelude(text)) {
       text = std::string(muctest::kStringPrelude) + text;
     }
@@ -2527,6 +2529,12 @@ MU_TEST(hir, lowers_runtime_unit_initializers) {
       "int work() { para { { int x = 1; } { int y = 2; } } return 1; }\n"
       "unsafe int a = work();\nint main() { return 0; }\n");
   CHECK(parallel.reports(muc::DiagId::UnitInitParallel));
+  const muc::TargetInfo arm64 = muc::parse_target("aarch64-unknown-linux-gnu").value();
+  Lowered parallel_expr_sequential(
+      "int work() { int[2] r = para { { 1 } { 2 } }; return r[0] + r[1]; }\n"
+      "unsafe int a = work();\nint main() { return 0; }\n",
+      arm64);
+  CHECK(parallel_expr_sequential.reports(muc::DiagId::UnitInitParallel));
 }
 
 MU_TEST(hir, lowers_unit_constants) {

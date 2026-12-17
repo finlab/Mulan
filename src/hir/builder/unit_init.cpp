@@ -31,10 +31,14 @@ namespace {
 
 class InitScanner {
  public:
-  explicit InitScanner(const hir::HirUnit& unit) : unit_(unit) {}
+  InitScanner(const hir::HirUnit& unit,
+              const std::unordered_set<std::uint32_t>& parallel_exprs,
+              const std::unordered_set<std::uint32_t>& parallel_stmts)
+      : unit_(unit), parallel_exprs_(parallel_exprs), parallel_stmts_(parallel_stmts) {}
 
   void scan_expr(HirExprId id) {
     if (!id.valid() || !visited_exprs_.insert(id.value()).second) return;
+    if (parallel_exprs_.contains(id.value())) parallel = true;
     const hir::HirExpr& expr = unit_.expr(id);
     std::visit(
         [&](const auto& data) {
@@ -138,6 +142,7 @@ class InitScanner {
 
   void scan_stmt(HirStmtId id) {
     if (!id.valid()) return;
+    if (parallel_stmts_.contains(id.value())) parallel = true;
     const hir::HirStmt& statement = unit_.stmt(id);
     std::visit(
         [&](const auto& data) {
@@ -221,6 +226,8 @@ class InitScanner {
 
  private:
   const hir::HirUnit& unit_;
+  const std::unordered_set<std::uint32_t>& parallel_exprs_;
+  const std::unordered_set<std::uint32_t>& parallel_stmts_;
   std::unordered_set<std::uint32_t> visited_exprs_;
 };
 
@@ -723,7 +730,7 @@ void HirBuilder::validate_unit_init() {
   };
   for (const UnitObject& object : unit_objects_) {
     if (!object.init_expr.valid() || !object.init_body.valid()) continue;
-    InitScanner scanner(unit_);
+    InitScanner scanner(unit_, parallel_exprs_, parallel_stmts_);
     scanner.scan_stmt(object.init_body);
     std::unordered_set<std::uint32_t> visited_functions;
     for (std::size_t i = 0; i < scanner.calls.size(); ++i) {

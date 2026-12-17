@@ -835,7 +835,11 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
             build_parallel_para_for_expression(for_in, TypeId{}, statement.span);
         return unit_.add_stmt(statement.span, hir::HirExprStmt{value});
       }
-      if (!for_in.is_para || !parallel_para_enabled()) return build_for_in(for_in);
+      if (!for_in.is_para || !parallel_para_enabled()) {
+        const HirStmtId result = build_for_in(for_in);
+        if (for_in.is_para && result.valid()) parallel_stmts_.insert(result.value());
+        return result;
+      }
       if (single_threaded_) {
         error(statement.span, DiagId::SemaUnsupported,
               "'para for' is not available in single-threaded builds");
@@ -860,7 +864,9 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
       wrapper.stmts.push_back(loop);
       wrapper.stmts.push_back(
           unit_.add_stmt(statement.span, hir::HirTaskListJoin{list}));
-      return unit_.add_stmt(statement.span, std::move(wrapper));
+      const HirStmtId result = unit_.add_stmt(statement.span, std::move(wrapper));
+      if (result.valid()) parallel_stmts_.insert(result.value());
+      return result;
     }
     case ast::NodeKind::ThrowStmt: {
       const auto& thrown = static_cast<const ast::ThrowStmt&>(statement);
@@ -929,7 +935,9 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
               "'para' is not available in single-threaded builds");
       }
       if (parallel_para_enabled()) {
-        return build_parallel_para_statement(para, statement.span);
+        const HirStmtId result = build_parallel_para_statement(para, statement.span);
+        if (result.valid()) parallel_stmts_.insert(result.value());
+        return result;
       }
       hir::HirPara lowered;
       for (const ast::BlockStmt* section : para.sections) {
@@ -945,7 +953,9 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
         para_loop_floors_.pop_back();
         check_para_captures(statement.span);
       }
-      return unit_.add_stmt(statement.span, std::move(lowered));
+      const HirStmtId result = unit_.add_stmt(statement.span, std::move(lowered));
+      if (result.valid()) parallel_stmts_.insert(result.value());
+      return result;
     }
     case ast::NodeKind::TryStmt: {
 
