@@ -111,6 +111,11 @@ const mir::UnwindEdge* statement_unwind_edge(const mir::Stmt& statement) {
     const bool wrapped_entry =
         function.id == unit_.entry_main && !unit_.unit_init_order.empty();
     if (wrapped_entry) symbol_name = "__muc_user_main";
+    if (symbol_name == "main" && function.id != unit_.entry_main) {
+      // A non-entry unit may declare its own `main` (e.g. a test file imported by a
+      // harness); keep it distinct from the program entry symbol.
+      symbol_name = "__muc_nonentry_main_" + std::to_string(function.id.value());
+    }
     llvm::Function* llvm_function = nullptr;
     if (llvm::Function* existing = module_->getFunction(symbol_name);
         existing != nullptr && existing->getFunctionType() == function_type) {

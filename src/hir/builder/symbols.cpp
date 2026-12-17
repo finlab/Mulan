@@ -317,6 +317,9 @@ std::vector<HirBuilder::CallArgumentInfo> HirBuilder::classify_call_arguments(
   };
   for (const ast::Expr* argument : args) {
     CallArgumentInfo info;
+    if (argument != nullptr && argument->kind == ast::NodeKind::LambdaExpr) {
+      info.is_lambda = true;
+    }
     if (const ast::Expr* move = unwrap_move_expr(argument); move != nullptr) {
       info.category = CallArgumentCategory::MoveArg;
       const ast::Expr* operand = static_cast<const ast::UnaryExpr*>(move)->operand;
@@ -410,6 +413,10 @@ std::optional<std::vector<std::pair<int, int>>> HirBuilder::rank_call_arguments(
   quality.reserve(arguments.size());
   for (std::size_t i = 0; i < arguments.size(); ++i) {
     const TypeId referent = parameters[i].type;
+    if (arguments[i].is_lambda && !types_.is_function_pointer(referent) &&
+        !types_.is_delegate(referent)) {
+      return std::nullopt;
+    }
     bool literal_adapts = false;
     if (arguments[i].unsuffixed_integer) {
       const TypeId target = types_.unqualified(referent);

@@ -821,6 +821,17 @@ void Lexer::lex_punct() {
     default: break;
   }
 
+  if (byte() == '\\') {
+    std::size_t line_start = begin;
+    while (line_start > 0 && text_[line_start - 1] != '\n') --line_start;
+    const std::string_view prefix = text_.substr(line_start, begin - line_start);
+    const std::size_t use_pos = prefix.find("use");
+    if (use_pos != std::string_view::npos) {
+      // A Windows-style path in `use`; the parser reports a dedicated path diagnostic.
+      ++pos_;
+      return;
+    }
+  }
   // Anything else, including non-ASCII outside literals and comments, is an invalid character.
   std::size_t length = utf8_length(byte());
   if (pos_ + length > text_.size()) length = 1;

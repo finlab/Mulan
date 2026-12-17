@@ -333,6 +333,11 @@ BlockId MirLowering::emit_raise(TypeId tag, Span span, std::string message,
     current_block_ = saved;
     return fail;
   }
+  if (!statement_temp_marks_.empty()) {
+    const std::size_t from =
+        try_scope_depths_.empty() ? 0 : statement_temp_marks_.back();
+    emit_temp_releases_from(from, span);
+  }
   if (try_scope_depths_.empty()) {
     emit_scope_drops(0, span, true);
   } else {

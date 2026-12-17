@@ -176,6 +176,8 @@ struct GenericType final : TypeExpr {
   std::vector<TypeExpr*> args;
   // Value arguments (`Buf<3>`, S10.3.R10): positional with `args`; the other slot is null.
   std::vector<Expr*> value_args;
+  // Extend-target declaration parameters: true when the parallel argument is `N: isize`.
+  std::vector<bool> value_param_flags;
 };
 
 struct FunctionType final : TypeExpr {
@@ -733,6 +735,8 @@ struct MemberInit {
   Span span;
   InternedString name;
   Expr* value = nullptr;
+  // Delegating constructor arguments (`C(...) : C(a, b, ...)`).
+  std::vector<Expr*> args;
 };
 
 // One entry of a `promote f{...}` selection (03 S03.2.R03).

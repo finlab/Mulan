@@ -55,6 +55,7 @@ class Parser {
 
   // token cursor
   bool unit_header_allowed_ = false;
+  bool extend_target_params_ = false;
   bool unit_header_seen_ = false;
   [[nodiscard]] const Token& peek(std::size_t ahead = 0) const;
   [[nodiscard]] bool at(TokenKind kind) const;

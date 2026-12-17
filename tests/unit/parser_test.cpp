@@ -171,9 +171,9 @@ MU_TEST(parser, parses_param_modes_and_ref_return) {
   CHECK(function->params[0].mode == muc::ast::ParamMode::ConstRef);
 }
 
-MU_TEST(parser, accepts_function_declarations_without_a_body) {
+MU_TEST(parser, rejects_function_declarations_without_a_body) {
   Parsed parsed("void f();\n");
-  CHECK(!parsed.diag.has_errors());
+  CHECK(parsed.reports(muc::DiagId::SemaUnsupported));
   CHECK_EQ(parsed.program.functions.size(), 1u);
   CHECK(parsed.program.functions[0]->body == nullptr);
 }

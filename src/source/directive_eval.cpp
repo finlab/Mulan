@@ -746,6 +746,33 @@ class Evaluator {
     return value;
   }
 
+  DirectiveValue parse_offsetof(const Token& name_token) {
+    match(TokenKind::LParen);
+    DirectiveTypeRef ref = parse_type_ref();
+    if (!ok_) return DirectiveValue{};
+    if (!match(TokenKind::Comma)) {
+      fail(name_token.span, "expected ',' after the offsetof type");
+      return DirectiveValue{};
+    }
+    if (!at(TokenKind::Identifier)) {
+      fail(name_token.span, "expected a field name in offsetof");
+      return DirectiveValue{};
+    }
+    ref.field = std::string(sources_.text(advance().span));
+    if (!match(TokenKind::RParen)) {
+      fail(name_token.span, "expected ')' after the offsetof field");
+      return DirectiveValue{};
+    }
+    const auto layout = resolve_type_layout(ref, name_token.span);
+    if (!layout.has_value() || !layout->field_offset.has_value()) return DirectiveValue{};
+    DirectiveValue value;
+    value.kind = DirectiveValue::Kind::Int;
+    value.bits = static_cast<int>(target_.pointer_bits);
+    value.is_unsigned = false;
+    value.integer = static_cast<std::int64_t>(*layout->field_offset);
+    return value;
+  }
+
   DirectiveValue cast_value(const DirectiveValue& value, const DirectiveTypeRef& ref, Span span) {
     if (value.kind != DirectiveValue::Kind::Int) {
       fail(span, "only integer casts are supported in directive conditions");
@@ -838,6 +865,9 @@ class Evaluator {
       const std::string_view first_name = sources_.text(token.span);
       if ((first_name == "sizeof" || first_name == "alignof") && at(TokenKind::LParen)) {
         return parse_sizeof(token, first_name == "alignof");
+      }
+      if (first_name == "offsetof" && at(TokenKind::LParen)) {
+        return parse_offsetof(token);
       }
       if (is_predicate_name(first_name) && at(TokenKind::LParen)) {
         return parse_predicate(token);

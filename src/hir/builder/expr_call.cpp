@@ -1064,6 +1064,17 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
           return finish(
               add(types_.isize_type(), hir::HirDynamicLength{value}));
         }
+        if (types_.is_dynamic_array(receiver_type) &&
+            interner_.view(member.field) == "ptr") {
+          if (!call.args.empty()) {
+            error(expr.span, DiagId::SemaArgumentCount,
+                  "'ptr()' takes no arguments");
+          }
+          const TypeId element = types_.info(receiver_type).element;
+          const HirExprId value = unit_.add_expr(
+              receiver_type, member.base->span, hir::HirPlaceRead{*receiver});
+          return finish(add(types_.pointer_to(element), hir::HirArrayData{value}));
+        }
         if (types_.is_elements(receiver_type) &&
             interner_.view(member.field) == "length") {
           if (!call.args.empty()) {

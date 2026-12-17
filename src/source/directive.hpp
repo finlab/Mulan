@@ -59,12 +59,14 @@ struct DirectiveTypeRef {
   bool is_weak = false;
   bool is_dynamic = false;
   std::string predicate;  // non-empty for a compile-time predicate query `pred(type)`
+  std::string field;      // non-empty for `offsetof(type, field)`
 };
 
 struct DirectiveTypeLayout {
   std::uint64_t bits = 0;
   std::uint32_t align = 1;
   std::optional<bool> predicate = std::nullopt;  // set for predicate queries (S10.6.R03)
+  std::optional<std::uint64_t> field_offset = std::nullopt;  // for offsetof queries
 };
 
 // Resolves a type's layout from the tokens already spliced for the current unit. `prefix` ends
@@ -111,7 +113,7 @@ using DirectiveTypeResolverWithImports = std::function<std::optional<DirectiveTy
                                             const std::map<std::string, std::string>& defines,
                                             const UnitConstMap& unit_consts,
                                             DiagnosticSink& diag,
-                                            const std::function<void(std::string_view)>& on_use = {},
+                                            const std::function<void(std::string_view, Span)>& on_use = {},
                                             const DirectiveTypeResolver& type_resolver = {});
 
 // One `#if`/`#elif`/`#else` arm. `chain_begin` identifies the chain (the `#if` token offset),
@@ -147,7 +149,7 @@ struct DirectiveSpliceResult {
     const TokenStream& tokens, const SourceManager& sources, const TargetInfo& target,
     const BuildConfig& build, const std::map<std::string, std::string>& defines,
     const UnitConstMap& unit_consts, DiagnosticSink& diag,
-    const std::function<void(std::string_view)>& on_use = {},
+    const std::function<void(std::string_view, Span)>& on_use = {},
     const DirectiveTypeResolver& type_resolver = {},
     const std::vector<DirectiveForce>& forced = {});
 

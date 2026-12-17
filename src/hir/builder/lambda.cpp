@@ -103,9 +103,9 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
       const bool struct_this = capture.is_this && types_.is_pointer(type);
       const TypeId capture_type =
           struct_this ? types_.info(type).element : type;
-      if (types_.is_interface_value(capture_type) || types_.is_void(capture_type)) {
+      if (types_.is_void(capture_type)) {
         error(lambda.span, DiagId::SemaUnsupported,
-              "capturing this type in a lambda is not implemented yet");
+              "a void value cannot be captured by a lambda");
         continue;
       }
       if (types_.is_elements(capture_type)) {
@@ -146,6 +146,8 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
       EscapeOrigins origins;
       if (is_ref && !struct_this) {
         origins.frame = true;
+        const auto depth = local_block_depth_.find(local_id.value());
+        origins.frame_depth = depth == local_block_depth_.end() ? 0 : depth->second;
       } else if (!is_weak) {
         if (const auto found = origins_.find(local_id.value());
             found != origins_.end()) {
@@ -209,6 +211,8 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
   const bool saved_is_lambda = current_is_lambda_;
   const int saved_lock_depth = lock_depth_;
   auto saved_depths = std::move(local_control_depth_);
+  auto saved_block_depths = std::move(local_block_depth_);
+  const int saved_block_depth = block_depth_;
   const std::uint32_t saved_control_depth = control_depth_;
   const int saved_move_barrier = move_barrier_depth_;
   // A lambda body is a separate function: `break`/`continue`/`return` cannot target the
@@ -227,6 +231,8 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
   local_ref_roots_.clear();
   resolve_place_depth_ = 0;
   local_control_depth_.clear();
+  local_block_depth_.clear();
+  block_depth_ = 0;
   control_depth_ = 0;
   move_barrier_depth_ = 0;
   loop_depth_ = 0;
@@ -365,6 +371,8 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
   local_ref_roots_ = std::move(saved_ref_roots);
   resolve_place_depth_ = saved_resolve_depth;
   local_control_depth_ = std::move(saved_depths);
+  local_block_depth_ = std::move(saved_block_depths);
+  block_depth_ = saved_block_depth;
   initialized_locals_ = std::move(saved_initialized);
   flow_terminated_ = saved_flow;
   control_depth_ = saved_control_depth;
@@ -412,14 +420,18 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
       }
     }
     bool has_frame_ref = false;
+    int frame_depth = 0;
     for (const CaptureInfo& capture : capture_infos) {
-      if (capture.origins.frame) has_frame_ref = true;
+      if (capture.origins.frame) {
+        has_frame_ref = true;
+        frame_depth = std::max(frame_depth, capture.origins.frame_depth);
+      }
     }
     return coerce(unit_.add_expr(
                       delegate_type, lambda.span,
                       hir::HirMakeCapturingDelegate{id, env_type,
                                                     std::move(capture_values),
-                                                    has_frame_ref}),
+                                                    has_frame_ref, frame_depth}),
                   expected, lambda.span);
   }
   const TypeId function_type =

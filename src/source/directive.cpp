@@ -87,7 +87,7 @@ DirectiveSpliceResult splice_impl(const TokenStream& tokens, const SourceManager
                                   const TargetInfo& target, const BuildConfig& build,
                                   const std::map<std::string, std::string>& defines,
                                   const UnitConstMap& unit_consts, DiagnosticSink& diag,
-                                  const std::function<void(std::string_view)>& on_use,
+                                  const std::function<void(std::string_view, Span)>& on_use,
                                   const DirectiveTypeResolver& type_resolver,
                                   std::vector<DirectiveArm>* arms,
                                   const std::vector<DirectiveForce>& forced) {
@@ -329,7 +329,8 @@ DirectiveSpliceResult splice_impl(const TokenStream& tokens, const SourceManager
         }
       }
       if (i >= end || out.tokens[i].kind != TokenKind::Identifier) break;
-      std::string name(sources.text(out.tokens[i].span));
+      const Span use_span = out.tokens[i].span;
+      std::string name(sources.text(use_span));
       ++i;
       while (i + 1 < end && out.tokens[i].kind == TokenKind::Dot &&
              out.tokens[i + 1].kind == TokenKind::Identifier) {
@@ -341,7 +342,7 @@ DirectiveSpliceResult splice_impl(const TokenStream& tokens, const SourceManager
       if (on_use) {
         std::string raw(dots, '.');
         raw += name;
-        on_use(raw);
+        on_use(raw, use_span);
       }
       active_units.insert(std::move(name));
       while (i < end && out.tokens[i].kind != TokenKind::Comma &&
@@ -695,7 +696,7 @@ TokenStream splice_directives(const TokenStream& tokens, const SourceManager& so
                               const TargetInfo& target, const BuildConfig& build,
                               const std::map<std::string, std::string>& defines,
                               const UnitConstMap& unit_consts, DiagnosticSink& diag,
-                              const std::function<void(std::string_view)>& on_use,
+                              const std::function<void(std::string_view, Span)>& on_use,
                               const DirectiveTypeResolver& type_resolver) {
   return splice_impl(tokens, sources, target, build, defines, unit_consts, diag, on_use,
                      type_resolver, nullptr, {})
@@ -706,7 +707,7 @@ DirectiveSpliceResult splice_directives_with_arms(
     const TokenStream& tokens, const SourceManager& sources, const TargetInfo& target,
     const BuildConfig& build, const std::map<std::string, std::string>& defines,
     const UnitConstMap& unit_consts, DiagnosticSink& diag,
-    const std::function<void(std::string_view)>& on_use,
+    const std::function<void(std::string_view, Span)>& on_use,
     const DirectiveTypeResolver& type_resolver, const std::vector<DirectiveForce>& forced) {
   DirectiveSpliceResult result;
   result.tokens = splice_impl(tokens, sources, target, build, defines, unit_consts, diag,

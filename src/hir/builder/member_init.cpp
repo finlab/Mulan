@@ -111,11 +111,26 @@ std::vector<HirStmtId> HirBuilder::build_member_initializers(const ast::FuncDecl
     const std::string_view owner_name = interner_.view(declaration->name);
     for (const ast::MemberInit& init : function->member_inits) {
       if (interner_.view(init.name) != owner_name) continue;
-      std::vector<ast::Expr*> args;
-      if (init.value != nullptr) args.push_back(init.value);
+      std::vector<ast::Expr*> args = init.args;
+      if (args.empty() && init.value != nullptr) args.push_back(init.value);
       const std::optional<FuncId> target =
           select_constructor(owner, args, {}, false, init.span);
       if (!target.has_value()) return result;
+      {
+        std::unordered_set<std::uint32_t> chain;
+        std::uint32_t cursor = target->value();
+        while (chain.insert(cursor).second) {
+          if (cursor == current_func_id_.value()) {
+            error(init.span, DiagId::SemaUnsupported,
+                  "circular constructor delegation");
+            return result;
+          }
+          const auto next = ctor_delegate_targets_.find(cursor);
+          if (next == ctor_delegate_targets_.end()) break;
+          cursor = next->second;
+        }
+        ctor_delegate_targets_[current_func_id_.value()] = target->value();
+      }
       const hir::HirFunction& function_target = unit_.function(*target);
       std::vector<HirExprId> call_args;
       const TypeId this_type = current_->locals[current_this_.value()].type;

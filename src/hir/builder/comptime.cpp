@@ -369,7 +369,11 @@ std::optional<TypeId> HirBuilder::find_type(std::string_view name, Span span) {
     }
     if (result.has_value()) return result;
   }
-  error(span, DiagId::SemaUnknownType, "unknown type '" + std::string(name) + "'");
+  const std::string key = std::to_string(span.file.value()) + ":" +
+                          std::to_string(span.begin) + ":" + std::string(name);
+  if (reported_unknown_types_.insert(key).second) {
+    error(span, DiagId::SemaUnknownType, "unknown type '" + std::string(name) + "'");
+  }
   return std::nullopt;
 }
 
@@ -493,12 +497,38 @@ std::optional<HirBuilder::ManifestConstant> HirBuilder::eval_manifest(
     }
     return ConstValue{ConstValue::Kind::Integer, constant.integer, 0.0, bits, is_unsigned};
   };
+  const auto enum_variant_constant = [&](TypeId enum_type, std::string_view variant_name)
+      -> std::optional<ManifestConstant> {
+    const TypeId base = types_.unqualified(enum_type);
+    for (auto scope = active_enum_scopes_.rbegin(); scope != active_enum_scopes_.rend();
+         ++scope) {
+      if (scope->first != base) continue;
+      const auto found = scope->second.find(std::string(variant_name));
+      if (found == scope->second.end()) return std::nullopt;
+      ManifestConstant constant;
+      constant.type = base;
+      constant.kind = ManifestConstant::Kind::Integer;
+      constant.integer = found->second;
+      constant.bits = static_cast<int>(types_.info(types_.enum_underlying(base)).bits);
+      constant.is_unsigned = !types_.is_signed_enum(base);
+      return constant;
+    }
+    return std::nullopt;
+  };
   const auto resolve_field_constant = [&](const ast::FieldExpr& field)
       -> std::optional<ManifestConstant> {
     if (field.base != nullptr && field.base->kind == ast::NodeKind::Identifier) {
       const auto& base = static_cast<const ast::IdentifierExpr&>(*field.base);
       const auto type = peek_type(interner_.view(base.name));
       if (type.has_value() && types_.is_enum(*type)) {
+        if (const auto active =
+                enum_variant_constant(*type, interner_.view(field.field));
+            active.has_value()) {
+          return active;
+        }
+        if (resolving_enums_.contains(types_.unqualified(*type).value())) {
+          return std::nullopt;
+        }
         ensure_enum_variants(*type);
         for (const EnumVariant& variant : types_.info(*type).variants) {
           if (variant.name != interner_.view(field.field)) continue;
@@ -526,6 +556,13 @@ std::optional<HirBuilder::ManifestConstant> HirBuilder::eval_manifest(
   }
   if (expr.kind == ast::NodeKind::Identifier) {
     const auto& identifier = static_cast<const ast::IdentifierExpr&>(expr);
+    for (auto scope = active_enum_scopes_.rbegin(); scope != active_enum_scopes_.rend();
+         ++scope) {
+      if (const auto active = enum_variant_constant(scope->first, interner_.view(identifier.name));
+          active.has_value()) {
+        return active;
+      }
+    }
     if (const auto bound = value_bindings_.find(identifier.name);
         bound != value_bindings_.end()) {
       ManifestConstant constant;
@@ -627,6 +664,15 @@ std::optional<HirBuilder::ManifestConstant> HirBuilder::eval_manifest(
           // Generic value parameters are `isize` constants.
           return ConstValue{ConstValue::Kind::Integer, bound->second, 0.0,
                             static_cast<int>(types_.info(types_.isize_type()).bits), false};
+        }
+        for (auto scope = active_enum_scopes_.rbegin();
+             scope != active_enum_scopes_.rend(); ++scope) {
+          const auto active = scope->second.find(std::string(interner_.view(name)));
+          if (active == scope->second.end()) continue;
+          const TypeId underlying = types_.enum_underlying(scope->first);
+          return ConstValue{ConstValue::Kind::Integer, active->second, 0.0,
+                            static_cast<int>(types_.info(underlying).bits),
+                            !types_.is_signed_integer(underlying)};
         }
         const auto found = find_manifest(name, expr.span);
         if (!found.has_value()) return std::nullopt;

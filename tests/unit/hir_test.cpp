@@ -224,12 +224,13 @@ MU_TEST(hir, bool_logic_and_not) {
 }
 
 MU_TEST(hir, call_to_a_later_declaration_resolves) {
-  Lowered lowered("int g(int a); int f() { return g(1); }\n");
+  Lowered lowered("int f() { return g(1); } int g(int a) { return a; }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK_EQ(lowered.unit.function_count(), 2u);
-  CHECK(!lowered.function(0).body.valid());  // declaration only
+  CHECK(lowered.function(0).body.valid());
+  CHECK(lowered.function(1).body.valid());
 
-  const muc::hir::HirReturn& ret = lowered.first_return(1);
+  const muc::hir::HirReturn& ret = lowered.first_return(0);
   const auto* call = std::get_if<muc::hir::HirCall>(&lowered.unit.expr(ret.value).data);
   CHECK(call != nullptr);
   if (call != nullptr) {

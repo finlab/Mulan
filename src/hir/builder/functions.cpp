@@ -208,6 +208,9 @@ void HirBuilder::declare_functions() {
                              visibility != ast::Visibility::Private;
         if (!same_unit && !visible) continue;
         if (name == "main") {
+          // `main` is the unit entry point; an imported unit's `main` does not conflict
+          // with this unit's own entry (a test harness imports a unit that may define main).
+          if (!same_unit) continue;
           duplicate = true;
           break;
         }
@@ -341,9 +344,9 @@ void HirBuilder::declare_functions() {
     // still a duplicate declaration (S06.3.R01.1).
     if (!lowered.is_extern) {
       for (const FunctionSymbol& symbol : function_symbols_[function->name]) {
-        if (symbol.id.value() >= unit_.functions.size()) continue;
+        if (symbol.id.valid() && symbol.id.value() >= unit_.functions.size()) continue;
         if (symbol.unit != current_unit_ &&
-            (symbol.visibility == ast::Visibility::Private ||
+            (name == "main" || symbol.visibility == ast::Visibility::Private ||
              visibility == ast::Visibility::Private)) {
           continue;
         }

@@ -94,13 +94,21 @@ void HirBuilder::record_builtin_extensions() {
         target_unit = named->second;
       }
       std::vector<InternedString> params;
+      std::vector<InternedString> value_params;
       bool ok = true;
-      for (const ast::TypeExpr* argument : generic.args) {
+      for (std::size_t i = 0; i < generic.args.size(); ++i) {
+        const ast::TypeExpr* argument = generic.args[i];
         if (argument == nullptr || argument->kind != ast::NodeKind::NamedType) {
           ok = false;
           break;
         }
-        params.push_back(static_cast<const ast::NamedType&>(*argument).name);
+        const InternedString name_param =
+            static_cast<const ast::NamedType&>(*argument).name;
+        if (i < generic.value_param_flags.size() && generic.value_param_flags[i]) {
+          value_params.push_back(name_param);
+        } else {
+          params.push_back(name_param);
+        }
       }
       if (!ok) {
         error(declaration->target->span, DiagId::SemaTypeMismatch,
@@ -111,7 +119,7 @@ void HirBuilder::record_builtin_extensions() {
       const ast::Visibility visibility = effective_visibility(declaration->visibility);
       for (const ast::FuncDecl* method : declaration->methods) {
         record_extension_visibility(method, visibility);
-        list.push_back({method, static_cast<std::uint32_t>(unit), params,
+        list.push_back({method, static_cast<std::uint32_t>(unit), params, value_params,
                         declaration->target->span, has_target_unit, target_unit,
                         visibility});
       }
@@ -527,21 +535,20 @@ void HirBuilder::declare_extensions() {
       }
       const ast::StructDecl* declaration = generic->second.declaration;
       std::size_t type_param_count = 0;
-      bool has_value_params = false;
+      std::size_t value_param_count = 0;
       for (std::size_t i = 0; i < declaration->type_params.size(); ++i) {
         if (i < declaration->value_params.size() && declaration->value_params[i]) {
-          has_value_params = true;
+          ++value_param_count;
         } else {
           ++type_param_count;
         }
       }
-      if (has_value_params) {
-        error(extension.span, DiagId::SemaUnsupported,
-              "generic extension targets with value parameters are not implemented yet");
-      } else if (extension.type_params.size() != type_param_count) {
+      if (extension.type_params.size() != type_param_count ||
+          extension.value_params.size() != value_param_count) {
         error(extension.span, DiagId::SemaArgumentCount,
               "generic extension target '" + name + "' expects " +
-                  std::to_string(type_param_count) + " argument(s)");
+                  std::to_string(type_param_count) + " type and " +
+                  std::to_string(value_param_count) + " value parameter(s)");
       }
     }
   }
@@ -555,6 +562,7 @@ void HirBuilder::declare_builtin_extension_methods(std::string_view base_name,
   if (found == builtin_extensions_.end()) return;
   const std::uint32_t saved_unit = current_unit_;
   const auto saved_bindings = type_bindings_;
+  const auto saved_values = value_bindings_;
   const std::string display(types_.name(instance));
   for (const BuiltinExtension& extension : found->second) {
     const ast::FuncDecl* method = extension.declaration;
@@ -676,15 +684,29 @@ void HirBuilder::declare_builtin_extension_methods(std::string_view base_name,
     for (std::size_t i = 0; i < extension.type_params.size(); ++i) {
       bindings.emplace_back(extension.type_params[i], arguments[i]);
     }
+    std::vector<std::pair<InternedString, std::int64_t>> value_bindings;
+    if (const auto stored = generic_instance_value_bindings_.find(instance.value());
+        stored != generic_instance_value_bindings_.end()) {
+      for (InternedString parameter : extension.value_params) {
+        for (const auto& [name_param, value] : stored->second) {
+          if (name_param == parameter) {
+            value_bindings.emplace_back(parameter, value);
+            value_bindings_.emplace(parameter, value);
+            break;
+          }
+        }
+      }
+    }
     // Extension methods on a generic type are checked on first call: an unused method must
     // not reject an instantiation whose type argument cannot support it (`Option<T>` with a
     // move-only T and an unused copying `unwrap`).
     lazy_extension_bodies_.emplace(
         id.value(), BodyEntry{id, method, nullptr, instance, this_local,
                               method->is_const_method, extension.unit,
-                              std::move(bindings), {}, false, {}});
+                              std::move(bindings), std::move(value_bindings), false, {}});
   }
   type_bindings_ = saved_bindings;
+  value_bindings_ = saved_values;
   current_unit_ = saved_unit;
 }
 

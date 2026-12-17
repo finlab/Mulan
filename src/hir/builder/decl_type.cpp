@@ -171,6 +171,7 @@ void HirBuilder::ensure_enum_variants(TypeId type) {
     return true;
   };
   std::vector<std::pair<std::string, std::int64_t>> variants;
+  active_enum_scopes_.emplace_back(base, std::unordered_map<std::string, std::int64_t>{});
   std::unordered_set<std::string> seen;
   bool next_valid = true;
   std::int64_t next_value = 0;
@@ -211,6 +212,7 @@ void HirBuilder::ensure_enum_variants(TypeId type) {
       value = next_value;
     }
     variants.emplace_back(variant_name, value);
+    active_enum_scopes_.back().second.emplace(variant_name, value);
     const auto advance = [&](std::int64_t current) -> bool {
       if (!signed_underlying) {
         const std::uint64_t unsigned_value =
@@ -232,6 +234,7 @@ void HirBuilder::ensure_enum_variants(TypeId type) {
     };
     next_valid = advance(value);
   }
+  active_enum_scopes_.pop_back();
   types_.set_enum_variants(base, variants);
   pending_enums_.erase(base.value());
   resolving_enums_.erase(base.value());
