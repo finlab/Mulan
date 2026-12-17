@@ -33,14 +33,12 @@ endif()
 # Ways to point at it (any one is enough):
 #   - -DLLVM_DIR=<path>/lib/cmake/llvm
 #   - the LLVM_DIR environment variable
-#   - the default MSYS2 install locations (probed automatically, for convenience only)
+#   - the default MSYS2 UCRT64 install location (probed automatically on Windows)
 if(NOT LLVM_DIR)
-  # UCRT64 first: it is the toolchain CI uses for Windows, so an unpinned local build
-  # matches it instead of silently picking whatever else is installed.
+  # Windows uses MSYS2 UCRT64 exclusively (matching CI); do not silently pick another
+  # MSYS2 prefix that would be mixed with a UCRT64 compiler.
   foreach(_llvm_hint
-      "C:/msys64/ucrt64/lib/cmake/llvm"
-      "C:/msys64/mingw64/lib/cmake/llvm"
-      "C:/msys64/clang64/lib/cmake/llvm")
+      "C:/msys64/ucrt64/lib/cmake/llvm")
     if(EXISTS "${_llvm_hint}/LLVMConfig.cmake")
       set(LLVM_DIR "${_llvm_hint}" CACHE PATH "LLVM cmake dir")
       break()
@@ -53,6 +51,31 @@ if(LLVM_PACKAGE_VERSION VERSION_LESS 17)
   message(FATAL_ERROR "muc: LLVM >= 17 is required, found ${LLVM_PACKAGE_VERSION}")
 endif()
 message(STATUS "muc: LLVM ${LLVM_PACKAGE_VERSION} (${LLVM_INSTALL_PREFIX})")
+
+if(WIN32 AND MINGW)
+  # Mixing MSYS2 prefixes (for example UCRT64 LLVM with MinGW64 GCC) links against
+  # incompatible C++ runtimes; fail with the exact fix instead of a late linker error.
+  file(TO_CMAKE_PATH "${CMAKE_CXX_COMPILER}" _muc_cxx_path)
+  file(TO_CMAKE_PATH "${LLVM_INSTALL_PREFIX}" _muc_llvm_path)
+  string(TOLOWER "${_muc_cxx_path}" _muc_cxx_lower)
+  string(TOLOWER "${_muc_llvm_path}" _muc_llvm_lower)
+  if(_muc_cxx_lower MATCHES "/ucrt64(/|$)" AND NOT _muc_llvm_lower MATCHES "/ucrt64(/|$)")
+    message(FATAL_ERROR
+      "muc: Windows builds use MSYS2 UCRT64, but compiler '${CMAKE_CXX_COMPILER}' and "
+      "LLVM '${LLVM_INSTALL_PREFIX}' are from different prefixes. "
+      "Pass -DLLVM_DIR=C:/msys64/ucrt64/lib/cmake/llvm .")
+  endif()
+  if(_muc_llvm_lower MATCHES "/ucrt64(/|$)" AND NOT _muc_cxx_lower MATCHES "/ucrt64(/|$)")
+    message(FATAL_ERROR
+      "muc: Windows builds use MSYS2 UCRT64, but LLVM '${LLVM_INSTALL_PREFIX}' is UCRT64 "
+      "while compiler '${CMAKE_CXX_COMPILER}' is not. "
+      "Use C:/msys64/ucrt64/bin/gcc.exe and C:/msys64/ucrt64/bin/g++.exe (or the UCRT64 shell).")
+  endif()
+  unset(_muc_cxx_path)
+  unset(_muc_llvm_path)
+  unset(_muc_cxx_lower)
+  unset(_muc_llvm_lower)
+endif()
 
 # Compiler and linker settings are identical for the binary and the tests; differences in
 # warnings between them would let a test-only warning slip past CI.

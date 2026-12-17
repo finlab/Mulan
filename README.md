@@ -68,7 +68,8 @@ Not implemented yet:
 
 Requirements:
 
-- CMake 3.20 or newer and a C++20 toolchain (MSYS2 MinGW-w64 is the tested setup)
+- CMake 3.20 or newer and a C++20 toolchain (Windows uses MSYS2 UCRT64: GCC, LLVM, and
+  Ninja from the same UCRT64 prefix; Linux/macOS use the system toolchain)
 - LLVM 17 or newer with development headers and CMake files
 - a host C compiler for linking (`gcc` by default; `--cc` or `MUC_CC` overrides it)
 
@@ -78,9 +79,9 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-`LLVM_DIR` can be omitted when LLVM lives under a known MSYS2 prefix (UCRT64, MinGW64, and
-Clang64 are probed, in that order). The compiler is written to `build/muc` (`build\muc.exe`
-on Windows).
+`LLVM_DIR` can be omitted on Windows when LLVM lives under the standard MSYS2 UCRT64 prefix
+(`C:/msys64/ucrt64`); other prefixes are not auto-probed, so pass `-DLLVM_DIR` explicitly if LLVM
+is installed elsewhere. The compiler is written to `build/muc` (`build\muc.exe` on Windows).
 
 On Windows the link step dominates an incremental rebuild, so the toolchain links with
 `lld` when it is available; pass `-DMUC_USE_LLD=OFF` to use the default linker instead.
