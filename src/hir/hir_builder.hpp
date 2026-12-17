@@ -1063,6 +1063,9 @@ class HirBuilder {
   // True when a type rejected by c_abi_compatible() contains a safe function pointer
   // (C ABI function pointers must be written `unsafe (...)`; S17.3.R01.8).
   [[nodiscard]] bool type_contains_safe_function_pointer(TypeId type) const;
+  // True when `from -> to` removes a `const` qualifier at a pointer/array element level.
+  [[nodiscard]] bool const_qualifier_removed(TypeId from, TypeId to) const;
+  [[nodiscard]] bool cast_removes_const(TypeId from, TypeId to) const;
   // Full unit names (`a.b`) to their program index, for qualified names.
   std::unordered_map<std::string, std::uint32_t> unit_by_name_;
   // Resolves `a.b.f` / `a.b.T` to symbols in the target unit (S15.3.R03): public symbols

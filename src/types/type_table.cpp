@@ -327,6 +327,15 @@ bool TypeTable::explicitly_convertible(TypeId from, TypeId to) const {
       unqualified(info(from).element) == unqualified(info(to).element)) {
     return true;
   }
+  if (is_dynamic_array(from) && is_dynamic_array(to) &&
+      unqualified(info(from).element) == unqualified(info(to).element)) {
+    return true;
+  }
+  if (kind(from) == TypeKind::Array && kind(to) == TypeKind::Array &&
+      info(from).length == info(to).length &&
+      unqualified(info(from).element) == unqualified(info(to).element)) {
+    return true;
+  }
   if (is_null(from)) return is_pointer(to);
   // Function pointers may be reinterpreted explicitly; calling through a mismatched
   // signature is the programmer's responsibility (as with C casts).

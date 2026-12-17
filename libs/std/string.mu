@@ -30,7 +30,10 @@ public const struct String {
     public static unsafe String __from_static(const char* bytes, isize count) {
         if count < 0 { throw IndexError(); }
         if count > 0 and bytes == null { throw NullReferenceError(); }
-        String value = { null, bytes as char*, count };
+        char* data = null;
+        // SAFETY: `bytes` is readable for the program lifetime by contract; String never writes through it.
+        unsafe { data = bytes as char*; }
+        String value = { null, data, count };
         return value;
     }
 

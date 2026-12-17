@@ -608,6 +608,48 @@ bool HirBuilder::type_contains_safe_function_pointer(TypeId type) const {
   }
 }
 
+bool HirBuilder::const_qualifier_removed(TypeId from, TypeId to) const {
+  if (types_.is_const(from) && !types_.is_const(to)) return true;
+  const TypeId from_base = types_.unqualified(from);
+  const TypeId to_base = types_.unqualified(to);
+  if (from_base == to_base) return false;
+  if (types_.is_pointer(from_base) && types_.is_pointer(to_base)) {
+    return const_qualifier_removed(types_.info(from_base).element,
+                                   types_.info(to_base).element);
+  }
+  if (types_.is_dynamic_array(from_base) && types_.is_dynamic_array(to_base)) {
+    return const_qualifier_removed(types_.info(from_base).element,
+                                   types_.info(to_base).element);
+  }
+  if (types_.kind(from_base) == TypeKind::Array &&
+      types_.kind(to_base) == TypeKind::Array &&
+      types_.info(from_base).length == types_.info(to_base).length) {
+    return const_qualifier_removed(types_.info(from_base).element,
+                                   types_.info(to_base).element);
+  }
+  return false;
+}
+
+bool HirBuilder::cast_removes_const(TypeId from, TypeId to) const {
+  const TypeId from_base = types_.unqualified(from);
+  const TypeId to_base = types_.unqualified(to);
+  if (types_.is_pointer(from_base) && types_.is_pointer(to_base)) {
+    return const_qualifier_removed(types_.info(from_base).element,
+                                   types_.info(to_base).element);
+  }
+  if (types_.is_dynamic_array(from_base) && types_.is_dynamic_array(to_base)) {
+    return const_qualifier_removed(types_.info(from_base).element,
+                                   types_.info(to_base).element);
+  }
+  if (types_.kind(from_base) == TypeKind::Array &&
+      types_.kind(to_base) == TypeKind::Array &&
+      types_.info(from_base).length == types_.info(to_base).length) {
+    return const_qualifier_removed(types_.info(from_base).element,
+                                   types_.info(to_base).element);
+  }
+  return false;
+}
+
 bool HirBuilder::c_abi_compatible(TypeId type) const {
   if (is_string_type(type)) return false;  // S13.4.R02.7 / S17
   if (types_.is_elements(type)) return false;
