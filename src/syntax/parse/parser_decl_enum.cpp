@@ -257,6 +257,13 @@ bool Parser::parse_union_member_list(std::vector<ast::FieldDecl>& fields, bool i
       skip_statement();
       continue;
     }
+    if (at(TokenKind::KwRef) ||
+        (at(TokenKind::KwConst) && peek(1).kind == TokenKind::KwRef)) {
+      error(peek(), DiagId::SemaUnsupported,
+            "reference fields are not supported in 0.1 (S06.7.R02.11)");
+      skip_statement();
+      continue;
+    }
     const Token member_start = peek();
     ast::TypeExpr* type = parse_type();
     if (type == nullptr) {
