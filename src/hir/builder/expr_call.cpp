@@ -833,12 +833,7 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
             const TypeId element = types_.info(receiver_type).element;
             const HirExprId weak_value = unit_.add_expr(
                 receiver_type, expr.span, hir::HirPlaceRead{*receiver});
-            std::vector<VariantAlt> alternatives;
-            alternatives.push_back({"Some", {element}, {}});
-            alternatives.push_back({"None", {}, {}});
-            const TypeId option = types_.variant_type(
-                "Option<" + std::to_string(element.value()) + ">",
-                "Option<" + type_name(element) + ">", alternatives);
+            const TypeId option = option_variant_type(element, expr.span);
             return finish(add(option, hir::HirWeakUpgradeOption{weak_value}));
           }
           error(expr.span, DiagId::SemaUnknownName,

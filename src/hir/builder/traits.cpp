@@ -510,6 +510,196 @@ bool HirBuilder::type_nothrow_assignable(
   }
 }
 
+bool HirBuilder::type_mentions_self_impl(
+    TypeId type, std::unordered_set<std::uint32_t>& seen) const {
+  if (!types_.valid(type) || types_.is_error(type)) return false;
+  if (type == types_.self_type()) return true;
+  if (types_.is_const(type)) {
+    return type_mentions_self_impl(types_.unqualified(type), seen);
+  }
+  if (!seen.insert(type.value()).second) return false;
+  const TypeKind kind = types_.kind(type);
+  if (types_.is_pointer(type) || types_.is_dynamic_array(type) || types_.is_weak(type) ||
+      types_.is_elements(type) || kind == TypeKind::Array) {
+    return type_mentions_self_impl(types_.info(type).element, seen);
+  }
+  if (kind == TypeKind::FunctionPointer || kind == TypeKind::Delegate) {
+    if (type_mentions_self_impl(types_.info(type).element, seen)) return true;
+    for (const StructField& field : types_.info(type).fields) {
+      if (type_mentions_self_impl(field.type, seen)) return true;
+    }
+    return false;
+  }
+  const auto instance = generic_instance_args_.find(type.value());
+  if (instance != generic_instance_args_.end()) {
+    for (TypeId argument : instance->second.type_arguments) {
+      if (type_mentions_self_impl(argument, seen)) return true;
+    }
+  }
+  switch (kind) {
+    case TypeKind::Variant:
+      for (const VariantAlt& alt : types_.info(type).alternatives) {
+        for (TypeId payload : alt.payload) {
+          if (type_mentions_self_impl(payload, seen)) return true;
+        }
+      }
+      return false;
+    case TypeKind::Struct:
+    case TypeKind::Union:
+    case TypeKind::Class:
+      for (const StructField& field : types_.info(type).fields) {
+        if (type_mentions_self_impl(field.type, seen)) return true;
+      }
+      return false;
+    default: return false;
+  }
+}
+
+bool HirBuilder::type_mentions_self(TypeId type) const {
+  std::unordered_set<std::uint32_t> seen;
+  return type_mentions_self_impl(type, seen);
+}
+
+TypeId HirBuilder::substitute_self_type(TypeId type, TypeId concrete) {
+  if (!types_.valid(type) || types_.is_error(type)) return type;
+  if (type == types_.self_type()) return concrete;
+  if (types_.is_const(type)) {
+    const TypeId base = types_.unqualified(type);
+    const TypeId substituted = substitute_self_type(base, concrete);
+    return substituted == base ? type : types_.const_type(substituted);
+  }
+  const TypeKind kind = types_.kind(type);
+  if (kind == TypeKind::Pointer) {
+    const TypeId element = types_.info(type).element;
+    const TypeId substituted = substitute_self_type(element, concrete);
+    return substituted == element ? type : types_.pointer_to(substituted);
+  }
+  if (kind == TypeKind::DynamicArray) {
+    const TypeId element = types_.info(type).element;
+    const TypeId substituted = substitute_self_type(element, concrete);
+    return substituted == element ? type : types_.dynamic_array_of(substituted);
+  }
+  if (kind == TypeKind::Array) {
+    const TypeId element = types_.info(type).element;
+    const TypeId substituted = substitute_self_type(element, concrete);
+    return substituted == element ? type
+                                  : types_.array_of(substituted, types_.info(type).length);
+  }
+  if (types_.is_elements(type)) {
+    const TypeId element = types_.info(type).element;
+    const TypeId substituted = substitute_self_type(element, concrete);
+    return substituted == element ? type : types_.elements_type(substituted);
+  }
+  if (types_.is_weak(type)) {
+    const TypeId element = types_.info(type).element;
+    const TypeId substituted = substitute_self_type(element, concrete);
+    return substituted == element ? type : types_.weak_to(substituted);
+  }
+  if (kind == TypeKind::FunctionPointer || kind == TypeKind::Delegate) {
+    const TypeInfo& info = types_.info(type);
+    bool changed = false;
+    std::vector<TypeId> params;
+    params.reserve(info.fields.size());
+    for (const StructField& field : info.fields) {
+      const TypeId substituted = substitute_self_type(field.type, concrete);
+      changed = changed || substituted != field.type;
+      params.push_back(substituted);
+    }
+    const TypeId return_type = substitute_self_type(info.element, concrete);
+    changed = changed || return_type != info.element;
+    if (!changed) return type;
+    if (kind == TypeKind::FunctionPointer) {
+      return types_.function_pointer_type(params, return_type, info.is_unsafe,
+                                          info.is_noexcept);
+    }
+    return types_.delegate_type(params, return_type, info.is_unsafe, info.is_noexcept);
+  }
+  const auto instance = generic_instance_args_.find(type.value());
+  if (instance == generic_instance_args_.end()) return type;
+  const std::string name = instance->second.name;
+  const std::vector<std::int64_t> value_arguments = instance->second.value_arguments;
+  bool changed = false;
+  std::vector<TypeId> arguments;
+  arguments.reserve(instance->second.type_arguments.size());
+  for (TypeId argument : instance->second.type_arguments) {
+    const TypeId substituted = substitute_self_type(argument, concrete);
+    changed = changed || substituted != argument;
+    arguments.push_back(substituted);
+  }
+  if (!changed) return type;
+  if (name == "Option" && kind == TypeKind::Variant && arguments.size() == 1) {
+    return option_variant_type(arguments[0], Span{});
+  }
+  if (name == "Result" && kind == TypeKind::Variant && arguments.size() == 2) {
+    return result_variant_type(arguments[0], arguments[1], Span{});
+  }
+  if (types_.is_interface(type)) {
+    const auto declaration = interface_instance_decls_.find(type.value());
+    if (declaration != interface_instance_decls_.end()) {
+      return instantiate_interface(declaration->second.first, declaration->second.second,
+                                   arguments, declaration->second.first->span);
+    }
+    return type;
+  }
+  if (kind == TypeKind::Variant) {
+    const auto declaration = generic_variant_decls_.find(name);
+    if (declaration != generic_variant_decls_.end()) {
+      return instantiate_generic_variant(declaration->second, arguments, Span{});
+    }
+  } else if (kind == TypeKind::Union) {
+    const auto declaration = generic_union_decls_.find(name);
+    if (declaration != generic_union_decls_.end()) {
+      return instantiate_generic_union(declaration->second, arguments, value_arguments,
+                                       Span{});
+    }
+  } else {
+    const auto declaration = generic_decls_.find(name);
+    if (declaration != generic_decls_.end()) {
+      return instantiate_generic_class(declaration->second, arguments, value_arguments,
+                                       Span{});
+    }
+  }
+  return type;
+}
+
+TypeId HirBuilder::option_variant_type(TypeId element, Span span) {
+  if (types_.is_elements(element)) {
+    error(span, DiagId::SemaTypeMismatch,
+          "'Elements<T>' is a borrowed view and cannot be a variant payload");
+    return types_.error_type();
+  }
+  std::vector<VariantAlt> alternatives;
+  alternatives.push_back({"Some", {element}, {}});
+  alternatives.push_back({"None", {}, {}});
+  const TypeId instance = types_.variant_type(
+      "Option<" + std::to_string(element.value()) + ">",
+      "Option<" + type_name(element) + ">", alternatives);
+  generic_instance_args_[instance.value()] = {"Option", {element}, {}};
+  if (!type_mentions_self(element)) {
+    declare_builtin_extension_methods("Option", {element}, instance);
+  }
+  return instance;
+}
+
+TypeId HirBuilder::result_variant_type(TypeId ok, TypeId err, Span span) {
+  if (types_.is_elements(ok) || types_.is_elements(err)) {
+    error(span, DiagId::SemaTypeMismatch,
+          "'Elements<T>' is a borrowed view and cannot be a variant payload");
+    return types_.error_type();
+  }
+  std::vector<VariantAlt> alternatives;
+  alternatives.push_back({"Ok", {ok}, {}});
+  alternatives.push_back({"Err", {err}, {}});
+  const TypeId instance = types_.variant_type(
+      "Result<" + std::to_string(ok.value()) + "," + std::to_string(err.value()) + ">",
+      "Result<" + type_name(ok) + ", " + type_name(err) + ">", alternatives);
+  generic_instance_args_[instance.value()] = {"Result", {ok, err}, {}};
+  if (!type_mentions_self(ok) && !type_mentions_self(err)) {
+    declare_builtin_extension_methods("Result", {ok, err}, instance);
+  }
+  return instance;
+}
+
 void HirBuilder::check_para_place_use(const hir::HirPlace& place, Span span,
                                       const char* action) {
   if (active_captures_ == nullptr) return;

@@ -263,36 +263,15 @@ TypeId HirBuilder::lower_type_impl(const ast::TypeExpr& type) {
                                                 generic.value_args.size())));
             }
           };
-      std::vector<VariantAlt> alternatives;
-      std::string key;
-      std::string display;
       if (!qualified_unit.has_value() &&
           generic_variant_decls_.contains(std::string(name))) {
         return instantiate_generic_variant(
             generic_variant_decls_.at(std::string(name)), arguments, type.span);
       }
       if (!qualified_unit.has_value() && name == "Option" && arguments.size() == 1) {
-        if (types_.is_elements(arguments[0])) {
-          error(type.span, DiagId::SemaTypeMismatch,
-                "'Elements<T>' is a borrowed view and cannot be a variant payload");
-          return types_.error_type();
-        }
-        alternatives.push_back({"Some", {arguments[0]}, {}});
-        alternatives.push_back({"None", {}, {}});
-        key = "Option<" + std::to_string(arguments[0].value()) + ">";
-        display = "Option<" + type_name(arguments[0]) + ">";
+        return option_variant_type(arguments[0], type.span);
       } else if (!qualified_unit.has_value() && name == "Result" && arguments.size() == 2) {
-        if (types_.is_elements(arguments[0]) || types_.is_elements(arguments[1])) {
-          error(type.span, DiagId::SemaTypeMismatch,
-                "'Elements<T>' is a borrowed view and cannot be a variant payload");
-          return types_.error_type();
-        }
-        alternatives.push_back({"Ok", {arguments[0]}, {}});
-        alternatives.push_back({"Err", {arguments[1]}, {}});
-        key = "Result<" + std::to_string(arguments[0].value()) + "," +
-              std::to_string(arguments[1].value()) + ">";
-        display = "Result<" + type_name(arguments[0]) + ", " +
-                  type_name(arguments[1]) + ">";
+        return result_variant_type(arguments[0], arguments[1], type.span);
       } else if (!qualified_unit.has_value() && name == "Weak" && arguments.size() == 1) {
         if (!types_.is_class(arguments[0])) {
           error(type.span, DiagId::SemaTypeMismatch,
@@ -464,12 +443,6 @@ TypeId HirBuilder::lower_type_impl(const ast::TypeExpr& type) {
         }
         return types_.error_type();
       }
-      const TypeId instance =
-          types_.variant_type(std::move(key), std::move(display), alternatives);
-      if (name == "Option" || name == "Result") {
-        declare_builtin_extension_methods(name, arguments, instance);
-      }
-      return instance;
     }
     case ast::NodeKind::FunctionType: {
       const auto& function = static_cast<const ast::FunctionType&>(type);

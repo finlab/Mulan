@@ -136,7 +136,7 @@ const std::vector<HirBuilder::InterfaceSig>* HirBuilder::interface_signatures(
         }
         bool has_self = false;
         for (TypeId param : signature.params) {
-          has_self = has_self || param == types_.self_type();
+          has_self = has_self || type_mentions_self(param);
         }
         if (!has_self) {
           error(method.span, DiagId::SemaTypeMismatch,
@@ -309,7 +309,7 @@ std::optional<FuncId> HirBuilder::find_interface_implementation(
   if (signature.is_static) return std::nullopt;
   const TypeId base_concrete = types_.unqualified(concrete);
   const auto required_type = [&](TypeId type) {
-    return type == types_.self_type() ? base_concrete : type;
+    return substitute_self_type(type, base_concrete);
   };
   // A member `operator[]` has an implicit receiver; the contract may spell it as an
   // explicit leading `Self` parameter (S09.5).
@@ -469,8 +469,7 @@ void HirBuilder::check_conformance() {
         if (required_sigs == nullptr) continue;
         for (const InterfaceSig& required : *required_sigs) {
           const auto matches_type = [&](TypeId required_type, TypeId actual) {
-            return required_type == actual ||
-                   (required_type == types_.self_type() && actual == owner_type);
+            return substitute_self_type(required_type, owner_type) == actual;
           };
           const auto type_param_index =
               [](const std::vector<InternedString>& params,
@@ -754,8 +753,7 @@ void HirBuilder::check_conformance() {
                             function.is_noexcept == required.is_noexcept;
                 for (std::size_t i = 0; same && i < required.params.size(); ++i) {
                   const TypeId required_type =
-                      required.params[i] == types_.self_type() ? owner_type
-                                                               : required.params[i];
+                      substitute_self_type(required.params[i], owner_type);
                   same = function.locals[function.params[i + 1].value()].type ==
                          required_type;
                 }
@@ -790,8 +788,7 @@ void HirBuilder::check_conformance() {
                       std::to_string(ordinal));
                 }
                 synthesized.return_type =
-                    required.return_type == types_.self_type() ? owner_type
-                                                               : required.return_type;
+                    substitute_self_type(required.return_type, owner_type);
                 synthesized.is_const_method = required.is_const;
                 synthesized.is_noexcept = required.is_noexcept;
                 synthesized.returns_ref = required.returns_ref;
@@ -819,8 +816,7 @@ void HirBuilder::check_conformance() {
                   const LocalId local{
                       static_cast<std::uint32_t>(synthesized.locals.size())};
                   const TypeId param_type =
-                      required.params[i] == types_.self_type() ? owner_type
-                                                               : required.params[i];
+                      substitute_self_type(required.params[i], owner_type);
                   const hir::ParamMode mode =
                       i < required.param_modes.size() ? required.param_modes[i]
                                                       : hir::ParamMode::Value;
@@ -844,7 +840,8 @@ void HirBuilder::check_conformance() {
                   method_private_.emplace(key, false);
                 }
                 bodies_.push_back({id, nullptr, required.declaration->body, owner_type,
-                                   this_local, required.is_const, found_decl.second, {}, {}, false, {}});
+                                   this_local, required.is_const, found_decl.second,
+                                   {{interner_.intern("Self"), owner_type}}, {}, false, {}});
               }
               continue;
             }
@@ -989,14 +986,11 @@ void HirBuilder::append_conformance(TypeId concrete, TypeId interface_type) {
           if (function.params.size() != signature.params.size() + 1) continue;
           bool matches = function.is_const_method == signature.is_const;
           for (std::size_t i = 0; matches && i < signature.params.size(); ++i) {
-            const TypeId required = signature.params[i] == types_.self_type()
-                                        ? concrete
-                                        : signature.params[i];
+            const TypeId required = substitute_self_type(signature.params[i], concrete);
             matches = function.locals[function.params[i + 1].value()].type == required;
           }
           const TypeId required_return =
-              signature.return_type == types_.self_type() ? concrete
-                                                          : signature.return_type;
+              substitute_self_type(signature.return_type, concrete);
           if (matches && function.return_type == required_return) {
             conformance.methods.push_back(candidate);
             break;

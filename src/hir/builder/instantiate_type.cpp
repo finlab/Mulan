@@ -128,7 +128,7 @@ TypeId HirBuilder::instantiate_generic_class(
   }
   generic_instances_[instance_key] = instance;
   generic_instance_args_[instance.value()] = {
-      std::string(interner_.view(declaration->name)), arguments};
+      std::string(interner_.view(declaration->name)), arguments, value_arguments};
   generic_instance_decls_[instance.value()] = declaration;
   {
     std::vector<std::pair<InternedString, TypeId>> type_bindings;
@@ -593,7 +593,7 @@ TypeId HirBuilder::instantiate_generic_variant(
   const TypeId instance = types_.declare_variant(instance_key, display);
   generic_instances_[instance_key] = instance;
   generic_instance_args_[instance.value()] = {
-      std::string(interner_.view(declaration->name)), arguments};
+      std::string(interner_.view(declaration->name)), arguments, {}};
   std::vector<VariantAlt> alternatives;
   std::unordered_map<std::string, bool> seen;
   for (const ast::VariantAltDecl& alt : declaration->alternatives) {
@@ -720,7 +720,7 @@ TypeId HirBuilder::instantiate_generic_union(
   const TypeId instance = types_.declare_union(instance_key, display);
   generic_instances_[instance_key] = instance;
   generic_instance_args_[instance.value()] = {
-      std::string(interner_.view(declaration->name)), arguments};
+      std::string(interner_.view(declaration->name)), arguments, value_arguments};
   std::vector<StructFieldSpec> fields;
   std::vector<PromotedField> promoted;
   std::unordered_map<std::string, bool> seen;
