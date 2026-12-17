@@ -189,7 +189,8 @@ HirExprId HirBuilder::build_field_expression(const ast::Expr& expr, TypeId expec
               for (const EnumVariant& variant : info.variants) {
                 if (variant.name == interner_.view(field_expr.field)) {
                   return finish(add(*enum_type,
-                                    hir::HirIntLiteral{static_cast<std::uint64_t>(variant.value)}));
+                                    hir::HirIntLiteral{
+                                        static_cast<std::uint64_t>(variant.value), true}));
                 }
               }
               error(expr.span, DiagId::SemaUnknownName,

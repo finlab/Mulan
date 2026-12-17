@@ -71,7 +71,8 @@ HirExprId HirBuilder::build_literal_expression(const ast::Expr& expr, TypeId exp
             }
             break;
         }
-        return finish(add(type, hir::HirIntLiteral{literal.value}));
+        return finish(add(type, hir::HirIntLiteral{literal.value,
+                                                   literal.suffix == IntSuffix::None}));
   }
   if (expr.kind == ast::NodeKind::FloatLiteral) {
         const auto& literal = static_cast<const ast::FloatLiteral&>(expr);
