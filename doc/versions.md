@@ -5932,6 +5932,33 @@ Implement runtime initialization and cleanup of unit objects (decisions 128 and 
   one `atexit` registration per unit (the spec-mandated new behavior). No L1 benchmark or
   linked-size comparison was run, so no faster/smaller claim is made.
 
+#### build 842 — 2026-12-17
+
+Implement the revised operator derivation rules (decision 134) and extend static interface
+defaults over retroactive conformance.
+
+- Operator derivation (`src/hir/builder/operator.cpp`): `==` is no longer derived from `<`;
+  `!=` derives only from `==`; `<=`/`>=` derive from `<` and `==` (`a < b or a == b`,
+  `b < a or a == b`) instead of negating a reversed/ordered `<`; `>` still derives from `<`.
+  Derived comparisons evaluate each operand once in left-to-right order (rvalue operands and
+  place indices are stabilized before the derived calls). Removed the legacy member-operator
+  comparison derivation path.
+- Retroactive conformance (`src/hir/builder/conformance.cpp`,
+  `src/hir/builder/extension_evidence.cpp`): `extend T with I` accepts static interface
+  members with default bodies without requiring a matching member on `T` and synthesizes the
+  static defaults for `T`; bodyless static requirements still require a matching
+  declaration-site member.
+- Tests: new regression `derive_compare_rules` (partial order, NaN-like unordered values,
+  single evaluation and left-to-right ordering for rvalue and indexed operands) and negative
+  `derive_equal_from_less` / `derive_le_requires_eq`; updated the static-operator unit test
+  and `operator_overload` fixture; new positive `extend_static_default`,
+  `static_interface_default_multi`, and negative `extend_static_bodyless`. Unit 634/634,
+  regression 1232/1232, CTest 340/340.
+- Performance/size: front-end lowering only; derived comparisons lower to direct `<`/`==`
+  operator calls instead of a negated operator, with temporaries only for non-place operands
+  and place indices; no runtime, layout, ABI, or stdlib change. No L1 benchmark or
+  linked-size comparison was run, so no faster/smaller claim is made.
+
 #### build 841 — 2026-12-17
 
 Enforce retroactive conformance evidence rules (S12.3.R04/R05, S12.4.R03, S15.6.R02).

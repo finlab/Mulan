@@ -31,6 +31,10 @@ struct Vec {
 struct Ord {
     int v;
 
+    static bool operator==(const ref Ord left, const ref Ord right) {
+        return left.v == right.v;
+    }
+
     static bool operator<(const ref Ord left, const ref Ord right) {
         return left.v < right.v;
     }

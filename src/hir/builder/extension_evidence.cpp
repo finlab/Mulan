@@ -303,10 +303,14 @@ void HirBuilder::validate_remaining_extension_evidence() {
     for (const InterfaceSig& required : *required_sigs) {
       if (required.is_static) {
         if (!find_static_method(evidence.target, required.name).has_value()) {
-          error(evidence.span, DiagId::SemaTypeMismatch,
-                "type '" + type_name(evidence.target) +
-                    "' does not implement static interface member '" +
-                    std::string(interner_.view(required.name)) + "'");
+          const bool static_default =
+              required.declaration != nullptr && required.declaration->body != nullptr;
+          if (!static_default) {
+            error(evidence.span, DiagId::SemaTypeMismatch,
+                  "type '" + type_name(evidence.target) +
+                      "' does not implement static interface member '" +
+                      std::string(interner_.view(required.name)) + "'");
+          }
         }
         continue;
       }
