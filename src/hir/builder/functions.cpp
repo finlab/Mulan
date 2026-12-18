@@ -628,7 +628,7 @@ void HirBuilder::declare_functions() {
             const std::uint32_t ordinal = static_cast<std::uint32_t>(
                 extra_generic_methods_[key].size()) + 1;
             extra_generic_methods_[key].push_back(GenericMethodDecl{
-                method, current_unit_, owner_type, false, {}, ordinal});
+                method, current_unit_, owner_type, false, {}, ordinal, {}});
             continue;
           }
           if (!entry.is_extension || !primary.is_extension ||
@@ -638,12 +638,12 @@ void HirBuilder::declare_functions() {
             continue;
           }
           extra_generic_extension_methods_[key].push_back(
-              GenericMethodDecl{method, entry.unit, owner_type, true, {}, 0});
+              GenericMethodDecl{method, entry.unit, owner_type, true, {}, 0, {}});
           continue;
         }
         generic_methods_.emplace(
             key, GenericMethodDecl{method, current_unit_, owner_type,
-                                   entry.is_extension, {}, 0});
+                                   entry.is_extension, {}, 0, {}});
         continue;
       }
 

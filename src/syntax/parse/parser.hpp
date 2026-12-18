@@ -180,7 +180,9 @@ class Parser {
   ast::Expr* parse_or();
   ast::Expr* parse_and();
   ast::Expr* parse_not();
-  ast::Expr* parse_comparison();
+  ast::Expr* parse_equality();
+  ast::Expr* parse_relational();
+  void consume_chained_comparison_tail();
   ast::Expr* parse_bit_or();
   ast::Expr* parse_bit_xor();
   ast::Expr* parse_bit_and();

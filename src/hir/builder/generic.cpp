@@ -625,6 +625,9 @@ std::optional<FuncId> HirBuilder::resolve_generic_method(
   for (const auto& [parameter, argument] : generic.owner_bindings) {
     type_bindings_[parameter] = argument;
   }
+  for (const auto& [parameter, value] : generic.owner_value_bindings) {
+    value_bindings_[parameter] = value;
+  }
   if (explicit_types != nullptr) {
     if (explicit_types->size() > declaration->type_params.size()) {
       error(span, DiagId::SemaArgumentCount,

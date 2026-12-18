@@ -1039,3 +1039,83 @@ MU_TEST(parser, fstring_interpolation_accepts_nested_string_literals) {
   CHECK_EQ(value->parts.size(), 1u);
   CHECK(value->parts[0].is_expression);
 }
+
+MU_TEST(parser, parses_unsafe_delegate_types) {
+  Parsed parsed("type F = unsafe delegate (int) => int;\n"
+                "type G = unsafe (int) => int;\n"
+                "int main() { return 0; }\n");
+  CHECK(!parsed.diag.has_errors());
+  CHECK_EQ(parsed.program.type_aliases.size(), 2u);
+  const auto* delegate =
+      static_cast<const muc::ast::FunctionType*>(parsed.program.type_aliases[0]->target);
+  CHECK(delegate->is_delegate);
+  CHECK(delegate->is_unsafe);
+  const auto* function =
+      static_cast<const muc::ast::FunctionType*>(parsed.program.type_aliases[1]->target);
+  CHECK(!function->is_delegate);
+  CHECK(function->is_unsafe);
+}
+
+MU_TEST(parser, rejects_chained_comparisons_but_allows_parentheses) {
+  Parsed equality("bool f(bool a, bool b, bool c) { return a == b == c; }\n");
+  CHECK(equality.reports(muc::DiagId::ParseUnexpectedToken));
+  Parsed relational("bool f(int a, int b, int c) { return a < b < c; }\n");
+  CHECK(relational.reports(muc::DiagId::ParseUnexpectedToken));
+  Parsed mixed("bool f(int a, int b, int c) { return a < b == (c > 0); }\n");
+  CHECK(mixed.reports(muc::DiagId::ParseUnexpectedToken));
+  Parsed parenthesized("bool f(bool a, bool b, bool c) { return (a == b) == c; }\n");
+  CHECK(!parenthesized.diag.has_errors());
+  Parsed chained_is("bool f(bool a, bool b) { return a is bool == b; }\n");
+  CHECK(chained_is.reports(muc::DiagId::ParseUnexpectedToken));
+}
+
+MU_TEST(parser, parses_interface_generic_constraints_and_value_params) {
+  Parsed parsed("interface IMarker { int id(); }\n"
+                "interface I<T: IMarker, N: isize> { T get(); isize len(); }\n"
+                "int main() { return 0; }\n");
+  CHECK(!parsed.diag.has_errors());
+  CHECK_EQ(parsed.program.interfaces.size(), 2u);
+  const muc::ast::InterfaceDecl* generic = parsed.program.interfaces[1];
+  CHECK_EQ(generic->type_params.size(), 2u);
+  CHECK_EQ(generic->value_params.size(), 2u);
+  CHECK(!generic->value_params[0]);
+  CHECK(generic->value_params[1]);
+  CHECK_EQ(generic->type_constraints.size(), 2u);
+  CHECK(generic->type_constraints[0] != nullptr);
+  CHECK(generic->type_constraints[1] == nullptr);
+}
+
+MU_TEST(parser, parses_interface_and_extend_unsafe_methods) {
+  Parsed parsed("interface I {\n"
+                "    /// # Safety: caller must keep the object live.\n"
+                "    unsafe int f();\n"
+                "    /// # Safety: caller must keep the object live.\n"
+                "    static unsafe int g();\n"
+                "}\n"
+                "struct S { int x; }\n"
+                "extend S {\n"
+                "    /// # Safety: caller must provide a live receiver.\n"
+                "    unsafe int h() { return this.x; }\n"
+                "}\n"
+                "int main() { return 0; }\n");
+  CHECK(!parsed.diag.has_errors());
+  CHECK(parsed.program.interfaces[0]->methods[0].is_unsafe);
+  CHECK(parsed.program.interfaces[0]->methods[1].is_unsafe);
+  CHECK_EQ(parsed.program.extends.size(), 1u);
+  CHECK_EQ(parsed.program.extends[0]->methods.size(), 1u);
+  CHECK(parsed.program.extends[0]->methods[0]->is_unsafe);
+}
+
+MU_TEST(parser, parses_self_as_a_primary_type_name) {
+  Parsed parsed("interface I { Self make() { return Self(); } }\n");
+  CHECK(!parsed.diag.has_errors());
+  const auto* ret = static_cast<const muc::ast::ReturnStmt*>(
+      statement_at(parsed.program.interfaces[0]->methods[0].body, 0));
+  CHECK(ret->value->kind == muc::ast::NodeKind::Call);
+  const auto* call = static_cast<const muc::ast::CallExpr*>(ret->value);
+  CHECK(call->callee->kind == muc::ast::NodeKind::TypeName);
+  const auto* type_name = static_cast<const muc::ast::TypeNameExpr*>(call->callee);
+  CHECK(type_name->type->kind == muc::ast::NodeKind::NamedType);
+  CHECK_EQ(parsed.name(static_cast<const muc::ast::NamedType*>(type_name->type)->name),
+           std::string_view("Self"));
+}

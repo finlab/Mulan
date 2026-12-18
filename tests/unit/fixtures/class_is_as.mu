@@ -13,7 +13,7 @@ class D {
 
 int main() {
     C c = new C();
-    if c is C == false { return 1; }
+    if (c is C) == false { return 1; }
     C d = c as C;
     if d.f() != 1 { return 2; }
 

@@ -27,6 +27,43 @@ namespace muc {
 
 using namespace parser_detail;
 
+namespace {
+
+bool is_relational_op(ast::BinaryOp op) {
+  return op == ast::BinaryOp::Less || op == ast::BinaryOp::LessEqual ||
+         op == ast::BinaryOp::Greater || op == ast::BinaryOp::GreaterEqual;
+}
+
+bool is_equality_op(ast::BinaryOp op) {
+  return op == ast::BinaryOp::Equal || op == ast::BinaryOp::NotEqual;
+}
+
+bool is_comparison_node(const ast::Expr* expr) {
+  if (expr == nullptr) return false;
+  if (expr->kind == ast::NodeKind::Is) return true;
+  if (expr->kind != ast::NodeKind::Binary) return false;
+  return is_relational_op(static_cast<const ast::BinaryExpr*>(expr)->op) ||
+         is_equality_op(static_cast<const ast::BinaryExpr*>(expr)->op);
+}
+
+bool is_comparison_token(TokenKind kind) {
+  switch (kind) {
+    case TokenKind::Less:
+    case TokenKind::LessEqual:
+    case TokenKind::Greater:
+    case TokenKind::GreaterEqual:
+    case TokenKind::EqualEqual:
+    case TokenKind::BangEqual:
+    case TokenKind::KwIs: return true;
+    default: return false;
+  }
+}
+
+constexpr const char* kChainedComparisonError =
+    "comparison operators cannot be chained; combine comparisons with 'and'";
+
+}  // namespace
+
 ast::Expr* Parser::parse_expression() { return parse_conditional(); }
 
 // Python-style conditional: `value if condition else otherwise`; right associative.
@@ -72,38 +109,90 @@ ast::Expr* Parser::parse_not() {
     ast::Expr* operand = parse_not();
     return make_unary(finish(start), ast::UnaryOp::LogicalNot, operand);
   }
-  return parse_comparison();
+  return parse_equality();
 }
 
-ast::Expr* Parser::parse_comparison() {
-  const Span start = peek().span;
-  ast::Expr* lhs = parse_bit_or();
-  while (true) {
+void Parser::consume_chained_comparison_tail() {
+  while (!at_end()) {
     if (match(TokenKind::KwIs)) {
-      ast::TypeExpr* type = parse_type();
-      if (type == nullptr) return lhs;
-      auto* is_expr = program_.make<ast::IsExpr>(finish(start), lhs, type);
-      // Binding forms: `v is Some(x)` / `v is Some(x, y)` and `o is C c` (S05.2).
+      if (parse_type() == nullptr) break;
       if (match(TokenKind::LParen)) {
-        do {
-          if (!at(TokenKind::Identifier)) {
-            error(peek(), DiagId::ParseExpectedToken, "expected a binding name");
-            break;
-          }
-          is_expr->bindings.push_back(intern(advance()));
-        } while (match(TokenKind::Comma));
-        if (!expect(TokenKind::RParen, "')'")) return lhs;
+        while (!at_end() && !at(TokenKind::RParen)) advance();
+        match(TokenKind::RParen);
       } else if (at(TokenKind::Identifier) && peek(1).kind == TokenKind::LBrace) {
-        is_expr->bindings.push_back(intern(advance()));
+        advance();
       }
-      lhs = is_expr;
       continue;
     }
-    const auto op = comparison_op(peek().kind);
-    if (!op.has_value()) break;
+    if (!is_comparison_token(peek().kind)) break;
     advance();
-    ast::Expr* rhs = parse_bit_or();
-    lhs = make_binary(finish(start), *op, lhs, rhs);
+    if (parse_bit_or() == nullptr) break;
+  }
+}
+
+ast::Expr* Parser::parse_equality() {
+  const Span start = peek().span;
+  ast::Expr* lhs = parse_relational();
+  if (lhs == nullptr) return nullptr;
+  const auto equality = comparison_op(peek().kind);
+  if (!equality.has_value() || !is_equality_op(*equality)) return lhs;
+  const Token op_token = peek();
+  const ast::BinaryOp op = *equality;
+  if (is_comparison_node(lhs)) {
+    error(op_token, DiagId::ParseUnexpectedToken, kChainedComparisonError);
+    consume_chained_comparison_tail();
+    return lhs;
+  }
+  advance();
+  ast::Expr* rhs = parse_relational();
+  if (rhs == nullptr) return lhs;
+  if (is_comparison_node(rhs)) {
+    error(rhs->span, DiagId::ParseUnexpectedToken, kChainedComparisonError);
+  }
+  lhs = make_binary(finish(start), op, lhs, rhs);
+  if (is_comparison_token(peek().kind)) {
+    error(peek(), DiagId::ParseUnexpectedToken, kChainedComparisonError);
+    consume_chained_comparison_tail();
+  }
+  return lhs;
+}
+
+ast::Expr* Parser::parse_relational() {
+  const Span start = peek().span;
+  ast::Expr* lhs = parse_bit_or();
+  if (lhs == nullptr) return nullptr;
+  if (match(TokenKind::KwIs)) {
+    ast::TypeExpr* type = parse_type();
+    if (type == nullptr) return lhs;
+    auto* is_expr = program_.make<ast::IsExpr>(finish(start), lhs, type);
+    // Binding forms: `v is Some(x)` / `v is Some(x, y)` and `o is C c` (S05.2).
+    if (match(TokenKind::LParen)) {
+      do {
+        if (!at(TokenKind::Identifier)) {
+          error(peek(), DiagId::ParseExpectedToken, "expected a binding name");
+          break;
+        }
+        is_expr->bindings.push_back(intern(advance()));
+      } while (match(TokenKind::Comma));
+      if (!expect(TokenKind::RParen, "')'")) return lhs;
+    } else if (at(TokenKind::Identifier) && peek(1).kind == TokenKind::LBrace) {
+      is_expr->bindings.push_back(intern(advance()));
+    }
+    lhs = is_expr;
+    if (is_comparison_token(peek().kind)) {
+      error(peek(), DiagId::ParseUnexpectedToken, kChainedComparisonError);
+      consume_chained_comparison_tail();
+    }
+    return lhs;
+  }
+  const auto op = comparison_op(peek().kind);
+  if (!op.has_value() || !is_relational_op(*op)) return lhs;
+  advance();
+  ast::Expr* rhs = parse_bit_or();
+  lhs = make_binary(finish(start), *op, lhs, rhs);
+  if (is_comparison_token(peek().kind)) {
+    error(peek(), DiagId::ParseUnexpectedToken, kChainedComparisonError);
+    consume_chained_comparison_tail();
   }
   return lhs;
 }
@@ -435,6 +524,12 @@ ast::Expr* Parser::parse_primary() {
     case TokenKind::KwThis:
       advance();
       return program_.make<ast::ThisExpr>(token.span);
+    case TokenKind::KwSelf: {
+      const Span start = token.span;
+      ast::TypeExpr* type = parse_type();
+      if (type == nullptr) return nullptr;
+      return program_.make<ast::TypeNameExpr>(finish(start), type);
+    }
     case TokenKind::KwRef: {
       const Span start = token.span;
       advance();

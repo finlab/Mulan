@@ -33,21 +33,31 @@ namespace muc {
 
 using namespace hir_detail;
 
-TypeId HirBuilder::instantiate_interface(const ast::InterfaceDecl* declaration,
-                                         std::uint32_t unit,
-                                         const std::vector<TypeId>& arguments,
-                                         Span span) {
-  if (arguments.size() != declaration->type_params.size()) {
+TypeId HirBuilder::instantiate_interface(
+    const ast::InterfaceDecl* declaration, std::uint32_t unit,
+    const std::vector<TypeId>& arguments,
+    const std::vector<std::int64_t>& value_arguments, Span span) {
+  std::size_t type_param_count = 0;
+  for (std::size_t i = 0; i < declaration->type_params.size(); ++i) {
+    if (i >= declaration->value_params.size() || !declaration->value_params[i]) {
+      ++type_param_count;
+    }
+  }
+  if (arguments.size() != type_param_count ||
+      value_arguments.size() + type_param_count != declaration->type_params.size()) {
     error(span, DiagId::SemaArgumentCount,
           "generic interface expects " +
               std::to_string(declaration->type_params.size()) + " argument(s), got " +
-              std::to_string(arguments.size()));
+              std::to_string(arguments.size() + value_arguments.size()));
     return types_.error_type();
   }
   std::string instance_key = "gi" + std::to_string(unit) + "$" +
                              std::string(interner_.view(declaration->name)) + "<";
   for (TypeId argument : arguments) {
     instance_key += std::to_string(argument.value()) + ",";
+  }
+  for (std::int64_t value : value_arguments) {
+    instance_key += "v" + std::to_string(value) + ",";
   }
   instance_key += ">";
   if (const auto cached = interface_instances_.find(instance_key);
@@ -67,24 +77,59 @@ TypeId HirBuilder::instantiate_interface(const ast::InterfaceDecl* declaration,
     return types_.error_type();
   }
   std::string display = std::string(interner_.view(declaration->name)) + "<";
-  for (std::size_t i = 0; i < arguments.size(); ++i) {
-    if (i != 0) display += ", ";
-    display += type_name(arguments[i]);
+  {
+    std::size_t type_index = 0;
+    std::size_t value_index = 0;
+    for (std::size_t i = 0; i < declaration->type_params.size(); ++i) {
+      if (i != 0) display += ", ";
+      const bool is_value =
+          i < declaration->value_params.size() && declaration->value_params[i];
+      if (is_value) {
+        display += std::to_string(value_arguments[value_index++]);
+      } else {
+        display += type_name(arguments[type_index++]);
+      }
+    }
   }
   display += ">";
 
   const std::uint32_t saved_unit = current_unit_;
   current_unit_ = unit;
   const auto saved_bindings = type_bindings_;
-  for (std::size_t i = 0; i < declaration->type_params.size(); ++i) {
-    type_bindings_[declaration->type_params[i]] = arguments[i];
+  const auto saved_values = value_bindings_;
+  std::vector<InternedString> type_param_names;
+  std::vector<ast::ConstraintExpr*> type_constraints;
+  std::vector<std::pair<InternedString, TypeId>> type_bindings;
+  std::vector<std::pair<InternedString, std::int64_t>> value_bindings;
+  {
+    std::size_t type_index = 0;
+    std::size_t value_index = 0;
+    for (std::size_t i = 0; i < declaration->type_params.size(); ++i) {
+      const bool is_value =
+          i < declaration->value_params.size() && declaration->value_params[i];
+      if (is_value) {
+        const std::int64_t value = value_arguments[value_index++];
+        value_bindings_[declaration->type_params[i]] = value;
+        value_bindings.emplace_back(declaration->type_params[i], value);
+        continue;
+      }
+      const TypeId argument = arguments[type_index++];
+      type_bindings_[declaration->type_params[i]] = argument;
+      type_bindings.emplace_back(declaration->type_params[i], argument);
+      type_param_names.push_back(declaration->type_params[i]);
+      type_constraints.push_back(i < declaration->type_constraints.size()
+                                     ? declaration->type_constraints[i]
+                                     : nullptr);
+    }
   }
+  check_type_constraints(type_param_names, type_constraints, arguments, span,
+                         interner_.view(declaration->name));
   const TypeId interface_type = types_.interface_type(instance_key, display);
   type_decl_units_[interface_type.value()] = unit;
   if (declaration->is_sealed) sealed_interfaces_.insert(interface_type.value());
   interface_instances_[instance_key] = interface_type;
   generic_instance_args_[interface_type.value()] = {
-      std::string(interner_.view(declaration->name)), arguments, {}};
+      std::string(interner_.view(declaration->name)), arguments, value_arguments};
 
   std::vector<InterfaceSig> signatures;
   std::vector<TypeId> supers;
@@ -153,6 +198,7 @@ TypeId HirBuilder::instantiate_interface(const ast::InterfaceDecl* declaration,
     signature.is_const = method.is_const;
     signature.is_noexcept = method.is_noexcept;
     signature.is_static = method.is_static;
+    signature.is_unsafe = method.is_unsafe;
     signature.is_virtual = !method.is_static && (method.is_virtual || method.body == nullptr);
     signature.is_final = method.is_final;
     signature.returns_ref = method.returns_ref;
@@ -181,15 +227,10 @@ TypeId HirBuilder::instantiate_interface(const ast::InterfaceDecl* declaration,
   allow_self_in_types_ = saved_allow_self;
   interface_sigs_[interface_type.value()] = std::move(signatures);
   interface_instance_decls_[interface_type.value()] = {declaration, unit};
-  {
-    std::vector<std::pair<InternedString, TypeId>> bindings;
-    bindings.reserve(declaration->type_params.size());
-    for (std::size_t i = 0; i < declaration->type_params.size(); ++i) {
-      bindings.emplace_back(declaration->type_params[i], arguments[i]);
-    }
-    interface_instance_bindings_[interface_type.value()] = std::move(bindings);
-  }
+  interface_instance_bindings_[interface_type.value()] = std::move(type_bindings);
+  interface_instance_value_bindings_[interface_type.value()] = std::move(value_bindings);
   type_bindings_ = saved_bindings;
+  value_bindings_ = saved_values;
   current_unit_ = saved_unit;
   interface_instances_in_progress_.erase(instance_key);
   return interface_type;
@@ -202,7 +243,7 @@ const ast::FuncDecl* HirBuilder::synthetic_interface_func(
     return found->second;
   }
   synthetic_func_decls_.emplace_back(
-      method.span, ast::Visibility::Public, false, method.returns_ref,
+      method.span, ast::Visibility::Public, method.is_unsafe, method.returns_ref,
       method.return_type, method.name, method.params, method.body);
   ast::FuncDecl& function = synthetic_func_decls_.back();
   function.type_params = method.type_params;
@@ -269,6 +310,7 @@ std::optional<FuncId> HirBuilder::synthesize_static_interface_default(
   }
   const std::uint32_t saved_unit = current_unit_;
   const auto saved_bindings = type_bindings_;
+  const auto saved_values = value_bindings_;
   std::uint32_t interface_unit = current_unit_;
   if (const auto found = interface_instance_decls_.find(interface_type.value());
       found != interface_instance_decls_.end()) {
@@ -282,6 +324,15 @@ std::optional<FuncId> HirBuilder::synthesize_static_interface_default(
       type_bindings_[parameter] = argument;
     }
   }
+  std::vector<std::pair<InternedString, std::int64_t>> value_bindings;
+  if (const auto found =
+          interface_instance_value_bindings_.find(interface_type.value());
+      found != interface_instance_value_bindings_.end()) {
+    value_bindings = found->second;
+    for (const auto& [parameter, value] : value_bindings) {
+      value_bindings_[parameter] = value;
+    }
+  }
   current_unit_ = interface_unit;
   hir::HirFunction lowered;
   lowered.name = interner_.intern(
@@ -290,6 +341,7 @@ std::optional<FuncId> HirBuilder::synthesize_static_interface_default(
   lowered.returns_ref = signature.returns_ref;
   lowered.returns_const_ref = signature.returns_const_ref;
   lowered.is_static_method = true;
+  lowered.is_unsafe = signature.is_unsafe;
   for (std::size_t i = 0; i < signature.params.size(); ++i) {
     InternedString param_name = i < signature.param_names.size()
                                     ? signature.param_names[i]
@@ -314,9 +366,11 @@ std::optional<FuncId> HirBuilder::synthesize_static_interface_default(
   static_method_ids_.emplace(key, id);
   static_method_private_.emplace(key, false);
   bodies_.push_back({id, nullptr, signature.declaration->body, interface_type,
-                     LocalId{}, false, interface_unit, std::move(bindings), {}, true, {}});
+                     LocalId{}, false, interface_unit, std::move(bindings),
+                     std::move(value_bindings), true, {}});
   current_unit_ = saved_unit;
   type_bindings_ = saved_bindings;
+  value_bindings_ = saved_values;
   return id;
 }
 
@@ -347,6 +401,12 @@ void HirBuilder::synthesize_static_interface_defaults(
     if (const auto found = interface_instance_bindings_.find(interface_type.value());
         found != interface_instance_bindings_.end()) {
       bindings = found->second;
+    }
+    std::vector<std::pair<InternedString, std::int64_t>> value_bindings;
+    if (const auto found =
+            interface_instance_value_bindings_.find(interface_type.value());
+        found != interface_instance_value_bindings_.end()) {
+      value_bindings = found->second;
     }
     for (const InterfaceSig& signature : *signatures) {
       if (!signature.is_static || signature.is_operator) continue;
@@ -387,6 +447,7 @@ void HirBuilder::synthesize_static_interface_defaults(
           type_name(instance) + "." + std::string(interner_.view(signature.name)));
       synthesized.return_type = required_type(signature.return_type);
       synthesized.is_static_method = true;
+      synthesized.is_unsafe = signature.is_unsafe;
       synthesized.returns_ref = signature.returns_ref;
       synthesized.returns_const_ref = signature.returns_const_ref;
       for (std::size_t i = 0; i < signature.params.size(); ++i) {
@@ -416,7 +477,8 @@ void HirBuilder::synthesize_static_interface_defaults(
       default_static_sources_[key] = {interface_type, signature.declaration, source_unit,
                                       source_visibility};
       bodies_.push_back({id, nullptr, signature.declaration->body, instance,
-                         LocalId{}, false, interface_unit, bindings, {}, true, {}});
+                         LocalId{}, false, interface_unit, bindings, value_bindings,
+                         true, {}});
       current_unit_ = saved_unit;
     }
   }
@@ -444,6 +506,12 @@ void HirBuilder::synthesize_interface_defaults(
     if (const auto found = interface_instance_bindings_.find(interface_type.value());
         found != interface_instance_bindings_.end()) {
       bindings = found->second;
+    }
+    std::vector<std::pair<InternedString, std::int64_t>> value_bindings;
+    if (const auto found =
+            interface_instance_value_bindings_.find(interface_type.value());
+        found != interface_instance_value_bindings_.end()) {
+      value_bindings = found->second;
     }
     for (const InterfaceSig& signature : *signatures) {
       const bool has_default =
@@ -526,6 +594,7 @@ void HirBuilder::synthesize_interface_defaults(
         synthesized.return_type = required_type(signature.return_type);
         synthesized.is_static_method = true;
         synthesized.is_const_method = signature.is_const;
+        synthesized.is_unsafe = signature.is_unsafe;
         synthesized.is_operator = true;
         synthesized.operator_symbol = signature.operator_symbol;
         synthesized.returns_ref = signature.returns_ref;
@@ -536,7 +605,7 @@ void HirBuilder::synthesize_interface_defaults(
         operator_types_.insert(instance.value());
         bodies_.push_back({id, nullptr, signature.declaration->body, instance,
                            LocalId{}, signature.is_const, interface_unit,
-                           default_bindings, {}, true, {}});
+                           default_bindings, value_bindings, true, {}});
         current_unit_ = saved_unit;
         continue;
       }
@@ -569,6 +638,7 @@ void HirBuilder::synthesize_interface_defaults(
             type_name(instance) + "." + std::string(interner_.view(signature.name)));
         synthesized.return_type = required_type(signature.return_type);
         synthesized.is_static_method = true;
+        synthesized.is_unsafe = signature.is_unsafe;
         synthesized.returns_ref = signature.returns_ref;
         synthesized.returns_const_ref = signature.returns_const_ref;
         build_parameters(synthesized);
@@ -579,8 +649,8 @@ void HirBuilder::synthesize_interface_defaults(
                                         source_unit, source_visibility};
         static_method_private_.emplace(key, false);
         bodies_.push_back({id, nullptr, signature.declaration->body, instance,
-                           LocalId{}, false, interface_unit, default_bindings, {}, true,
-                           {}});
+                           LocalId{}, false, interface_unit, default_bindings,
+                           value_bindings, true, {}});
         current_unit_ = saved_unit;
         continue;
       }
@@ -628,6 +698,7 @@ void HirBuilder::synthesize_interface_defaults(
           ".__default_" + std::to_string(ordinal));
       synthesized.return_type = required_type(signature.return_type);
       synthesized.is_const_method = signature.is_const;
+      synthesized.is_unsafe = signature.is_unsafe;
       synthesized.returns_ref = signature.returns_ref;
       synthesized.returns_const_ref = signature.returns_const_ref;
       const LocalId this_local{0};
@@ -650,7 +721,7 @@ void HirBuilder::synthesize_interface_defaults(
                                              source_unit, source_visibility};
       bodies_.push_back({id, nullptr, signature.declaration->body, instance,
                          this_local, signature.is_const, interface_unit,
-                         default_bindings, {}, false, {}});
+                         default_bindings, value_bindings, false, {}});
       current_unit_ = saved_unit;
     }
   }

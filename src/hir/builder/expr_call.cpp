@@ -491,6 +491,12 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
                     found != interface_instance_bindings_.end()) {
                   bindings = found->second;
                 }
+                std::vector<std::pair<InternedString, std::int64_t>> value_bindings;
+                if (const auto found =
+                        interface_instance_value_bindings_.find(owner->value());
+                    found != interface_instance_value_bindings_.end()) {
+                  value_bindings = found->second;
+                }
                 std::vector<TypeId> explicit_types;
                 explicit_types.reserve(call.type_args.size());
                 for (const ast::TypeExpr* argument : call.type_args) {
@@ -498,11 +504,11 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
                                                                : types_.error_type());
                 }
                 std::vector<HirExprId> args;
+                GenericMethodDecl generic{synthetic, interface_unit, *owner, false,
+                                          bindings, 0, std::move(value_bindings)};
                 const auto instance = resolve_generic_method(
-                    *owner,
-                    GenericMethodDecl{synthetic, interface_unit, *owner, false, bindings},
-                    member, hir::HirPlace{}, false, call, expr.span, args,
-                    call.type_args.empty() ? nullptr : &explicit_types, true);
+                    *owner, generic, member, hir::HirPlace{}, false, call, expr.span,
+                    args, call.type_args.empty() ? nullptr : &explicit_types, true);
                 if (!instance.has_value()) return make_error(expr.span);
                 const hir::HirFunction& function = unit_.function(*instance);
                 if (function.is_unsafe && unsafe_depth_ == 0) {
@@ -528,6 +534,12 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
                   synthesize_static_interface_default(*owner, *signature);
               if (!instance.has_value()) return make_error(expr.span);
               const hir::HirFunction& function = unit_.function(*instance);
+              if (function.is_unsafe && unsafe_depth_ == 0) {
+                error(expr.span, DiagId::SemaUnsafeRequired,
+                      "calling unsafe static method '" +
+                          std::string(interner_.view(member.field)) +
+                          "' requires an 'unsafe' block");
+              }
               std::vector<TypeId> param_types;
               std::vector<hir::ParamMode> param_modes;
               for (LocalId param : function.params) {
@@ -694,6 +706,12 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
                     found != interface_instance_bindings_.end()) {
                   bindings = found->second;
                 }
+                std::vector<std::pair<InternedString, std::int64_t>> value_bindings;
+                if (const auto found = interface_instance_value_bindings_.find(
+                        generic_default_interface.value());
+                    found != interface_instance_value_bindings_.end()) {
+                  value_bindings = found->second;
+                }
                 std::vector<TypeId> explicit_types;
                 explicit_types.reserve(call.type_args.size());
                 for (const ast::TypeExpr* argument : call.type_args) {
@@ -701,13 +719,19 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
                                                                : types_.error_type());
                 }
                 std::vector<HirExprId> args;
+                GenericMethodDecl generic{synthetic, interface_unit, *owner, false,
+                                          bindings, 0, std::move(value_bindings)};
                 const auto instance = resolve_generic_method(
-                    *owner,
-                    GenericMethodDecl{synthetic, interface_unit, *owner, false, bindings},
-                    member, hir::HirPlace{}, false, call, expr.span, args,
-                    call.type_args.empty() ? nullptr : &explicit_types, true);
+                    *owner, generic, member, hir::HirPlace{}, false, call, expr.span,
+                    args, call.type_args.empty() ? nullptr : &explicit_types, true);
                 if (!instance.has_value()) return make_error(expr.span);
                 const hir::HirFunction& function = unit_.function(*instance);
+                if (function.is_unsafe && unsafe_depth_ == 0) {
+                  error(expr.span, DiagId::SemaUnsafeRequired,
+                        "calling unsafe static method '" +
+                            std::string(interner_.view(member.field)) +
+                            "' requires an 'unsafe' block");
+                }
                 note_call_arguments(*instance, 0, args, expr.span);
                 HirExprId call_expr = add(function.return_type,
                                           hir::HirCall{*instance, std::move(args)});
@@ -1001,6 +1025,12 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
                   "const interface view cannot call non-const method '" +
                       std::string(interner_.view(member.field)) + "'");
             return make_error(expr.span);
+          }
+          if (signature->is_unsafe && unsafe_depth_ == 0) {
+            error(expr.span, DiagId::SemaUnsafeRequired,
+                  "calling unsafe interface method '" +
+                      std::string(interner_.view(member.field)) +
+                      "' requires an 'unsafe' block");
           }
           if (call.args.size() != signature->params.size()) {
             error(expr.span, DiagId::SemaArgumentCount,

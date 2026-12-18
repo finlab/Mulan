@@ -620,6 +620,7 @@ void HirBuilder::declare_builtin_extension_methods(std::string_view base_name,
     lowered.returns_const_ref = method->returns_const_ref;
     check_ref_return_type(lowered, method->span);
     lowered.is_noexcept = method->is_noexcept;
+    lowered.is_unsafe = method->is_unsafe;
     lowered.is_const_method = method->is_const_method;
     lowered.is_move_method = method->is_move_method;
     lowered.is_class_method = types_.is_class(instance);
