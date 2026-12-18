@@ -868,6 +868,11 @@ HirStmtId HirBuilder::build_for_in_range(const ast::ForInStmt& for_in) {
 }
 
 HirStmtId HirBuilder::build_for_in(const ast::ForInStmt& for_in) {
+  if (for_in.is_para && for_in.by_reference) {
+    error(for_in.span, DiagId::SemaUnsupported,
+          "'para for' does not support ref bindings; use a value or 'move' binding");
+    return {};
+  }
   if (for_in.range_end != nullptr) return build_for_in_range(for_in);
   // S05.2.R04.8: a borrowed binding needs addressable element storage. Materializing a
   // temporary would make every write through the binding disappear into the hidden copy.

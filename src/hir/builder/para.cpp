@@ -705,8 +705,8 @@ std::vector<HirStmtId> HirBuilder::para_for_length_setup(
 HirExprId HirBuilder::build_parallel_para_for_expression(const ast::ForInStmt& loop,
                                                          TypeId expected, Span span) {
   if (loop.by_reference) {
-    error(span, DiagId::SemaParaForResult,
-          "'para for ref' cannot be used as an expression");
+    error(span, DiagId::SemaUnsupported,
+          "'para for' does not support ref bindings; use a value or 'move' binding");
     return make_error(span);
   }
   if (loop.para_value == nullptr) {
