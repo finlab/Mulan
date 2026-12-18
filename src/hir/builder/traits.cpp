@@ -713,7 +713,7 @@ bool HirBuilder::validate_niche_option_some(TypeId variant_type,
   if (!value.valid()) return true;
   if (std::holds_alternative<hir::HirNullLiteral>(unit_.expr(value).data)) {
     error(span, DiagId::SemaTypeMismatch,
-          "Option<nullable handle>.Some(null) is not allowed; use None");
+          "Option<nullable>.Some(null) is not allowed; use None");
     return false;
   }
   return true;

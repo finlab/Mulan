@@ -60,7 +60,7 @@ int main() {
         if live != 0 { printf(c"rc release\n"); return 6; }
 
         if sizeof(Option<int>) as int != 8 { printf(c"sizeof int\n"); return 7; }
-        if sizeof(Option<const char*>) as int != 16 { printf(c"sizeof ptr\n"); return 8; }
+        if sizeof(Option<const char*>) as int != 8 { printf(c"sizeof ptr\n"); return 8; }
 
         puts(c"sum generic ok");
     }

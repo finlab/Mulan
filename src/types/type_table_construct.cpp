@@ -710,7 +710,11 @@ bool TypeTable::is_nullable_niche(TypeId id) const {
   switch (kind(base)) {
     case TypeKind::Class:
     case TypeKind::Interface:
-    case TypeKind::DynamicInterface: return true;
+    case TypeKind::DynamicInterface:
+    case TypeKind::FunctionPointer:
+    case TypeKind::Delegate:
+    case TypeKind::DynamicArray:
+    case TypeKind::Pointer: return true;
     default: return false;
   }
 }

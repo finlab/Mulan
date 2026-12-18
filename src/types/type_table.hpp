@@ -111,7 +111,7 @@ struct TypeInfo {
   bool explicit_align = false;           // struct/union declared with align(N)
   bool layout_valid = true;              // false when aggregate layout exceeds stored limits
   bool is_elements = false;              // built-in read-only `Elements<T>` view
-  bool is_niche_variant = false;         // Option<nullable handle>: null payload = None, no tag
+  bool is_niche_variant = false;         // Option<nullable type>: null payload = None, no tag
   TypeId underlying = TypeId{};          // Enum only: underlying integer scalar type
 };
 
