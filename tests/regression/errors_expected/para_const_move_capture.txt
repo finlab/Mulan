@@ -1,1 +1,2 @@
 @error E_SEMA_CONST_ASSIGNMENT
+@requires parallel-para
