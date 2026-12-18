@@ -13,6 +13,11 @@
 Release builds additionally record the version, build ID, commit hash, timestamp, and build
 configuration. Release artifacts are immutable.
 
+## 0.0.2
+
+Milestone version set at build 850 (2026-12-18); subsequent builds are recorded under this
+section.
+
 ## 0.0.1
 
 #### build 308 — 2026-11-29
