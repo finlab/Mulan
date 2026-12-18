@@ -778,8 +778,11 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
   }
 
   const std::string temp_name = "$match" + std::to_string(match_counter_++);
+  // The owned scrutinee copy is mutable storage even when the source is a const view
+  // (copy/move hooks receive a mutable destination and a const/mutable source).
+  const TypeId temp_type = types_.unqualified(type);
   const LocalId temp =
-      add_local(interner_.intern(temp_name), type, false, false, span);
+      add_local(interner_.intern(temp_name), temp_type, false, false, span);
   merge_origins(temp, expr_origins(scrutinee));
   bool has_ref_payload = false;
   if (variant_match) {
@@ -1420,7 +1423,7 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
                              hir::HirIntLiteral{*variant_keys[i]});
       } else {
         lhs = unit_.add_expr(
-            type, arm_list[i].span, hir::HirPlaceRead{hir::HirPlace{temp, {}}});
+            temp_type, arm_list[i].span, hir::HirPlaceRead{hir::HirPlace{temp, {}}});
         rhs = patterns[i];
       }
       const HirExprId equal =
@@ -1439,7 +1442,7 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
     // derived copy operation; a temporary value transfers into the temporary declaration.
     if (std::holds_alternative<hir::HirPlaceRead>(unit_.expr(scrutinee).data)) {
       if (const auto hook = hook_for(type, false, false)) {
-        const HirExprId slot = unit_.add_expr(types_.pointer_to(type), span,
+        const HirExprId slot = unit_.add_expr(types_.pointer_to(temp_type), span,
                                               hir::HirAddressOf{hir::HirPlace{temp, {}}});
         const HirExprId argument = ref_argument(scrutinee, *hook, span);
         const HirExprId call = unit_.add_expr(types_.void_type(), span,
@@ -1457,7 +1460,7 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
       const hir::HirPlace move_place = move->place;
       if (const auto hook = hook_for(type, true, false)) {
         unit_.expr(scrutinee).data = hir::HirPlaceRead{move_place};
-        const HirExprId slot = unit_.add_expr(types_.pointer_to(type), span,
+        const HirExprId slot = unit_.add_expr(types_.pointer_to(temp_type), span,
                                               hir::HirAddressOf{hir::HirPlace{temp, {}}});
         const HirExprId argument = ref_argument(scrutinee, *hook, span);
         const HirExprId call = unit_.add_expr(types_.void_type(), span,
@@ -1485,7 +1488,7 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
         unit_.add_stmt(span, hir::HirLocalDecl{temp, scrutinee}));
   } else {
     block.stmts.push_back(unit_.add_stmt(
-        span, hir::HirLocalDecl{temp, zero_expr(type, span)}));
+        span, hir::HirLocalDecl{temp, zero_expr(temp_type, span)}));
     block.stmts.push_back(init);
   }
   block.stmts.push_back(chain);
