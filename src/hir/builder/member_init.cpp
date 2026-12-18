@@ -48,6 +48,22 @@ std::vector<HirStmtId> HirBuilder::build_member_initializers(const ast::FuncDecl
     return result;
   }
   if (!current_this_.valid()) return result;
+  // Builders invoked while lowering field initializers materialize temporaries into
+  // `pending_stmts_`; collect them into `result` ahead of the statement that reads them.
+  struct PendingGuard {
+    std::vector<HirStmtId>& pending;
+    std::vector<HirStmtId> saved;
+    explicit PendingGuard(std::vector<HirStmtId>& p)
+        : pending(p), saved(std::move(p)) {
+      pending.clear();
+    }
+    ~PendingGuard() { pending = std::move(saved); }
+  } pending_guard{pending_stmts_};
+  const auto flush_pending = [&]() {
+    if (pending_stmts_.empty()) return;
+    result.insert(result.end(), pending_stmts_.begin(), pending_stmts_.end());
+    pending_stmts_.clear();
+  };
   const std::vector<StructField> fields = types_.info(owner).fields;
   const ast::StructDecl* declaration = nullptr;
   for (const auto& [type, decl] : declared_structs_) {
@@ -151,6 +167,7 @@ std::vector<HirStmtId> HirBuilder::build_member_initializers(const ast::FuncDecl
       // After a completed delegation every field is constructed (by the target).
       unit_.constructed_field_marks[unit_.stmt(delegated).id.value()] =
           hir::kAllFieldsConstructed;
+      flush_pending();
       result.push_back(delegated);
       return result;
     }
@@ -191,6 +208,7 @@ std::vector<HirStmtId> HirBuilder::build_member_initializers(const ast::FuncDecl
             unit_.add_stmt(value_span, hir::HirExprStmt{call});
         unit_.constructed_field_marks[unit_.stmt(statement).id.value()] =
             static_cast<std::uint32_t>(i);
+        flush_pending();
         result.push_back(statement);
         continue;
       }
@@ -236,6 +254,7 @@ std::vector<HirStmtId> HirBuilder::build_member_initializers(const ast::FuncDecl
                   unit_.add_stmt(value_span, hir::HirExprStmt{call});
               unit_.constructed_field_marks[unit_.stmt(statement).id.value()] =
                   static_cast<std::uint32_t>(i);
+              flush_pending();
               result.push_back(statement);
               constructed = true;
               break;
@@ -267,6 +286,7 @@ std::vector<HirStmtId> HirBuilder::build_member_initializers(const ast::FuncDecl
             unit_.add_stmt(value_span, hir::HirExprStmt{call});
         unit_.constructed_field_marks[unit_.stmt(statement).id.value()] =
             static_cast<std::uint32_t>(i);
+        flush_pending();
         result.push_back(statement);
         continue;
       }
@@ -289,10 +309,12 @@ std::vector<HirStmtId> HirBuilder::build_member_initializers(const ast::FuncDecl
             unit_.add_stmt(value_span, hir::HirExprStmt{call});
         unit_.constructed_field_marks[unit_.stmt(statement).id.value()] =
             static_cast<std::uint32_t>(i);
+        flush_pending();
         result.push_back(statement);
         continue;
       }
     }
+    flush_pending();
     result.push_back(unit_.add_stmt(value_span, hir::HirAssign{field_place, value}));
   }
   return result;
