@@ -187,6 +187,7 @@ namespace codegen_detail {
     module_->setDataLayout(llvm_layout_);
     create_runtime();
     create_eh_runtime();
+    create_unit_init_reporter();
     for (const mir::MirDefinedGlobal& global : unit_.defined_globals) {
       extern_global(global.name, global.type);
     }

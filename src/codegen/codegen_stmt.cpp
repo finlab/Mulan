@@ -887,6 +887,14 @@ namespace codegen_detail {
                 llvm::Value* tag = builder.CreateLoad(
                     llvm::Type::getInt64Ty(context_),
                     builder.CreateStructGEP(eh_descriptor_type_, descriptor, 5));
+                // Publish the caught exception's tag/message for boundary reporting.
+                builder.CreateStore(tag, exc_tag_);
+                llvm::Value* caught_message =
+                    builder.CreateCall(tag_message_function(), {tag, payload});
+                builder.CreateStore(builder.CreateExtractValue(caught_message, {0}),
+                                    exc_message_);
+                builder.CreateStore(builder.CreateExtractValue(caught_message, {1}),
+                                    exc_message_len_);
                 llvm::Value* table =
                     builder.CreateCall(iface_table(data.type), {tag});
                 const TypeId dynamic_type =

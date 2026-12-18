@@ -155,6 +155,8 @@ class Generator {
   // Table-driven exception support: runtime entry points, the personality declaration, type
   // descriptors, and the landing-pad clause typeinfo.
   void create_eh_runtime();
+  // Defines the startup-boundary exception reporter used by unit initialization catches.
+  void create_unit_init_reporter();
   // The runtime descriptor constant for a class or interface type (one global per TypeId).
   llvm::Constant* type_descriptor(TypeId id);
   // Allocates a zeroed class object with its refcount set; used for safety-error payloads.
