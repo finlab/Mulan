@@ -231,20 +231,29 @@ HirBuilder::MethodResolution HirBuilder::resolve_method(TypeId owner, InternedSt
     return type_copyable(base_owner, seen);
   };
   MethodResolution resolution;
+  bool hidden_default = false;
+  std::uint32_t hidden_default_unit = 0;
+  const auto consider = [&](FuncId id) {
+    if (default_method_sources_.contains(id.value()) && !default_method_visible(id)) {
+      if (!hidden_default) {
+        hidden_default = true;
+        hidden_default_unit = default_method_sources_.at(id.value()).unit;
+      }
+      return false;
+    }
+    if (types_.is_const(owner) && !callable_on_const(id)) return false;
+    return true;
+  };
   const auto primary = method_ids_.find(key);
   if (primary != method_ids_.end() && !is_extension_method(key)) {
     // Declared member methods may overload; a const view filters out candidates that
     // would consume it (non-const methods on a move-only receiver).
     std::vector<FuncId> viable;
-    const auto consider = [&](FuncId id) {
-      if (types_.is_const(owner) && !callable_on_const(id)) return;
-      viable.push_back(id);
-    };
-    consider(primary->second);
+    if (consider(primary->second)) viable.push_back(primary->second);
     if (const auto extras = extra_extension_methods_.find(key);
         extras != extra_extension_methods_.end()) {
       for (const ExtensionMethodInstance& candidate : extras->second) {
-        consider(candidate.id);
+        if (consider(candidate.id)) viable.push_back(candidate.id);
       }
     }
     if (viable.size() == 1) {
@@ -252,29 +261,46 @@ HirBuilder::MethodResolution HirBuilder::resolve_method(TypeId owner, InternedSt
       resolution.found = true;
     } else if (viable.size() > 1) {
       resolution.overloads = std::move(viable);
+    } else if (hidden_default) {
+      resolution.has_invisible = true;
+      resolution.invisible_unit = hidden_default_unit;
     } else {
       resolution.const_violation = true;
     }
     return resolution;
   }
+  const auto extension_candidate_visible = [&](FuncId id, std::uint32_t fallback_unit,
+                                               std::uint32_t& hidden_unit) {
+    const auto source = default_method_sources_.find(id.value());
+    if (source != default_method_sources_.end()) {
+      if (default_method_visible(id)) return true;
+      hidden_unit = source->second.unit;
+      return false;
+    }
+    if (extension_func_visible(id, fallback_unit)) return true;
+    hidden_unit = fallback_unit;
+    return false;
+  };
   std::vector<FuncId> visible;
   if (primary != method_ids_.end()) {
     const std::uint32_t unit = extension_method_units_.at(key);
-    if (extension_func_visible(primary->second, unit)) {
+    std::uint32_t hidden_unit = unit;
+    if (extension_candidate_visible(primary->second, unit, hidden_unit)) {
       visible.push_back(primary->second);
     } else {
       resolution.has_invisible = true;
-      resolution.invisible_unit = unit;
+      resolution.invisible_unit = hidden_unit;
     }
   }
   if (const auto extras = extra_extension_methods_.find(key);
       extras != extra_extension_methods_.end()) {
     for (const ExtensionMethodInstance& candidate : extras->second) {
-      if (extension_func_visible(candidate.id, candidate.unit)) {
+      std::uint32_t hidden_unit = candidate.unit;
+      if (extension_candidate_visible(candidate.id, candidate.unit, hidden_unit)) {
         visible.push_back(candidate.id);
       } else if (!resolution.has_invisible) {
         resolution.has_invisible = true;
-        resolution.invisible_unit = candidate.unit;
+        resolution.invisible_unit = hidden_unit;
       }
     }
   }
@@ -685,8 +711,14 @@ void HirBuilder::activate_extension_method(FuncId id) {
 }
 
 std::optional<FuncId> HirBuilder::find_static_method(TypeId owner, InternedString name) {
-  const auto found = static_method_ids_.find(method_key(owner, name));
+  const std::uint64_t key = method_key(owner, name);
+  const auto found = static_method_ids_.find(key);
   if (found == static_method_ids_.end()) return std::nullopt;
+  const auto source = default_static_sources_.find(key);
+  if (source != default_static_sources_.end() && source->second.unit != 0xFFFFFFFFu &&
+      !can_see_from(current_unit_, source->second.unit, source->second.visibility)) {
+    return std::nullopt;
+  }
   return found->second;
 }
 

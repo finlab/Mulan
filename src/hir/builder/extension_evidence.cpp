@@ -84,6 +84,14 @@ bool HirBuilder::class_conforms(TypeId concrete, TypeId interface_type) const {
   return class_conforms_from(conformance_consumer_unit(), concrete, interface_type);
 }
 
+bool HirBuilder::default_method_visible(FuncId id) const {
+  if (!id.valid()) return true;
+  const auto found = default_method_sources_.find(id.value());
+  if (found == default_method_sources_.end()) return true;
+  if (found->second.unit == 0xFFFFFFFFu) return true;
+  return can_see_from(current_unit_, found->second.unit, found->second.visibility);
+}
+
 std::vector<TypeId> HirBuilder::visible_conformed_interfaces_from(
     TypeId concrete, std::uint32_t consumer) const {
   const TypeId base = types_.unqualified(concrete);
@@ -329,7 +337,8 @@ void HirBuilder::validate_remaining_extension_evidence() {
       const std::uint32_t saved_unit = current_unit_;
       const TypeId concrete = evidence.target;
       const std::vector<TypeId> interfaces = evidence.conformed;
-      synthesize_interface_defaults(concrete, interfaces);
+      synthesize_interface_defaults(concrete, interfaces, evidence.unit,
+                                    evidence.visibility);
       current_unit_ = saved_unit;
     }
     for (TypeId iface : evidence.conformed) {

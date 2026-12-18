@@ -951,11 +951,19 @@ class HirBuilder {
   // Builds one concrete->interface method table from the registered method ids.
   void append_conformance(TypeId concrete, TypeId interface_type);
   // Synthesizes default interface methods for a generic instance (per-instance conformance).
+  // `source_unit`/`source_visibility` carry extension-evidence provenance; the default
+  // 0xFFFFFFFFu marks an intrinsic conformance whose defaults are always visible.
   void synthesize_interface_defaults(TypeId instance,
-                                     const std::vector<TypeId>& interfaces);
+                                     const std::vector<TypeId>& interfaces,
+                                     std::uint32_t source_unit = 0xFFFFFFFFu,
+                                     ast::Visibility source_visibility =
+                                         ast::Visibility::Public);
   // Synthesizes static defaults for a concrete type (non-generic path).
   void synthesize_static_interface_defaults(TypeId instance,
-                                            const std::vector<TypeId>& interfaces);
+                                            const std::vector<TypeId>& interfaces,
+                                            std::uint32_t source_unit = 0xFFFFFFFFu,
+                                            ast::Visibility source_visibility =
+                                                ast::Visibility::Public);
   // Stable synthetic FuncDecl for an interface static default, used by generic
   // static-default instantiation.
   [[nodiscard]] const ast::FuncDecl* synthetic_interface_func(
@@ -1262,6 +1270,20 @@ class HirBuilder {
   // different defaults for the same concrete type/signature are an explicit ambiguity.
   std::unordered_map<std::uint64_t, std::pair<TypeId, const ast::InterfaceMethodDecl*>>
       synthesized_static_defaults_;
+  // Provenance of each synthesized interface default (FuncId for instance methods, method
+  // key for static defaults). Member lookup filters by evidence visibility and reports
+  // cross-interface ambiguity for unrelated defaults with the same signature.
+  struct SynthesizedDefaultSource {
+    TypeId interface_type{};
+    const ast::InterfaceMethodDecl* declaration = nullptr;
+    // Evidence unit/visibility; 0xFFFFFFFFu marks an intrinsic conformance (class
+    // declaration or generic instance) that is always visible.
+    std::uint32_t unit = 0xFFFFFFFFu;
+    ast::Visibility visibility = ast::Visibility::Public;
+  };
+  std::unordered_map<std::uint32_t, SynthesizedDefaultSource> default_method_sources_;
+  std::unordered_map<std::uint64_t, SynthesizedDefaultSource> default_static_sources_;
+  [[nodiscard]] bool default_method_visible(FuncId id) const;
   std::unordered_map<std::uint64_t, std::vector<FuncId>> static_operator_ids_;
   std::unordered_map<std::uint32_t, bool> static_operator_private_by_id_;
   std::unordered_map<std::uint32_t, TypeId> static_operator_owner_by_id_;
