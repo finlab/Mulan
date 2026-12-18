@@ -82,6 +82,17 @@ class Generator {
   void check_unit_init_task_guard(llvm::IRBuilder<>& builder);
   llvm::Value* slot(MirLocalId id);
   llvm::Value* place_address(llvm::IRBuilder<>& builder, const mir::Place& place);
+  // Type of a place after its first `projection_count` projections.
+  [[nodiscard]] TypeId place_type_at(const mir::Place& place,
+                                     std::size_t projection_count) const;
+  // When the place ends in a VariantTag projection on a niche Option, returns true with
+  // the variant type and the payload-only place used to derive the dynamic tag.
+  [[nodiscard]] bool niche_variant_tag_place(const mir::Place& place,
+                                             TypeId& variant_type,
+                                             mir::Place& payload_place) const;
+  // Computes the niche variant tag from its payload storage (null = None(0), value = Some(1)).
+  llvm::Value* emit_niche_tag(llvm::IRBuilder<>& builder, TypeId variant_type,
+                              llvm::Value* payload_address);
   llvm::Value* iface_vtable(const mir::MirUnit::Conformance& conformance);
   // Returns the itable for a runtime class tag; null when the class does not conform.
   llvm::Function* iface_table(TypeId interface_type);

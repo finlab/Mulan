@@ -254,6 +254,71 @@ const mir::UnwindEdge* statement_unwind_edge(const mir::Stmt& statement) {
   }
 
 
+  TypeId Generator::place_type_at(const mir::Place& place,
+                                  std::size_t projection_count) const {
+    TypeId current = types_.unqualified(
+        current_function_->locals.at(place.local.value()).type);
+    for (std::size_t i = 0; i < projection_count && i < place.projections.size(); ++i) {
+      const mir::Projection& projection = place.projections[i];
+      const TypeId base = types_.unqualified(current);
+      if (projection.kind == mir::Projection::Kind::Index ||
+          projection.kind == mir::Projection::Kind::DynamicIndex ||
+          projection.kind == mir::Projection::Kind::PtrIndex) {
+        current = types_.info(base).element;
+      } else if (projection.kind == mir::Projection::Kind::Field) {
+        current = types_.info(base).fields.at(projection.field).type;
+      } else if (projection.kind == mir::Projection::Kind::Deref) {
+        if (types_.is_pointer(base) && !types_.is_class(base)) {
+          current = types_.info(base).element;
+        }
+      } else if (projection.kind == mir::Projection::Kind::VariantTag) {
+        current = types_.int_type();
+      } else if (projection.kind == mir::Projection::Kind::VariantPayload) {
+        const TypeInfo& info = types_.info(base);
+        current = info.alternatives.at(projection.field)
+                      .payload.at(projection.payload_index);
+      }
+    }
+    return current;
+  }
+
+  bool Generator::niche_variant_tag_place(const mir::Place& place,
+                                          TypeId& variant_type,
+                                          mir::Place& payload_place) const {
+    if (place.projections.empty() ||
+        place.projections.back().kind != mir::Projection::Kind::VariantTag) {
+      return false;
+    }
+    payload_place = place;
+    payload_place.projections.pop_back();
+    variant_type = place_type_at(payload_place, payload_place.projections.size());
+    return types_.is_niche_variant(variant_type);
+  }
+
+  llvm::Value* Generator::emit_niche_tag(llvm::IRBuilder<>& builder,
+                                         TypeId variant_type,
+                                         llvm::Value* payload_address) {
+    const TypeId base = types_.unqualified(variant_type);
+    const TypeId element = types_.unqualified(types_.info(base).element);
+    llvm::Value* value = builder.CreateLoad(type(element), payload_address);
+    llvm::Value* first = value;
+    if (types_.is_interface_value(element) || types_.is_delegate(element)) {
+      first = builder.CreateExtractValue(value, {0});
+    }
+    llvm::Value* is_null = nullptr;
+    if (first->getType()->isPointerTy()) {
+      is_null = builder.CreateICmpEQ(
+          first, llvm::ConstantPointerNull::get(
+                     llvm::cast<llvm::PointerType>(first->getType())));
+    } else {
+      is_null = builder.CreateICmpEQ(first,
+                                     llvm::ConstantInt::get(first->getType(), 0));
+    }
+    return builder.CreateSelect(
+        is_null, llvm::ConstantInt::get(llvm::Type::getInt32Ty(context_), 0),
+        llvm::ConstantInt::get(llvm::Type::getInt32Ty(context_), 1));
+  }
+
   llvm::Value* Generator::place_address(llvm::IRBuilder<>& builder, const mir::Place& place) {
     llvm::Value* address = slot(place.local);
     TypeId current = current_function_->locals.at(place.local.value()).type;

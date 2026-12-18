@@ -95,6 +95,11 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
           tag.rvalue = mir::Operand{types_.int_type(), mir::IntConstant{data.alternative}};
           emit(mir::Stmt{expr.span, std::move(tag)});
 
+          const TypeInfo& variant_info = types_.info(expr.type);
+          const bool niche_some =
+              types_.is_niche_variant(expr.type) &&
+              data.alternative < variant_info.alternatives.size() &&
+              variant_info.alternatives[data.alternative].name == "Some";
           for (std::size_t i = 0; i < data.args.size(); ++i) {
             mir::AssignStmt payload;
             payload.place = mir::Place{
@@ -103,6 +108,13 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
                                  data.alternative, static_cast<std::uint32_t>(i)}}};
             const hir::HirExpr& argument = hir_.expr(data.args[i]);
             const mir::Operand value = lower_expr(data.args[i]);
+            if (niche_some && i == 0) {
+              mir::CheckNullStmt check;
+              check.pointer = value;
+              check.fail = emit_raise(types_.null_reference_error_type(), expr.span,
+                                      "null reference");
+              emit(mir::Stmt{expr.span, std::move(check)});
+            }
             payload.rvalue = value;
             emit(mir::Stmt{expr.span, std::move(payload)});
             // The payload store retained a freshly constructed managed temporary; release the

@@ -602,8 +602,8 @@ class Verifier {
             }
             if (!types_.is_variant(expr.type) ||
                 types_.info(expr.type).alternatives.size() != 2 ||
-                types_.info(expr.type).alternatives[0].payload.size() != 1 ||
-                types_.info(expr.type).alternatives[0].payload[0] !=
+                types_.info(expr.type).alternatives[1].payload.size() != 1 ||
+                types_.info(expr.type).alternatives[1].payload[0] !=
                     types_.info(source).element) {
               fail("weak upgrade option: result is not Option<element>");
             }
@@ -796,11 +796,13 @@ class Verifier {
               fail("question: value is not an Option or Result");
               return;
             }
-            if (info.alternatives[0].payload.empty()) {
+            const std::size_t success_alt = data.is_option ? 1u : 0u;
+            if (success_alt >= info.alternatives.size() ||
+                info.alternatives[success_alt].payload.empty()) {
               fail("question: success alternative has no payload");
               return;
             }
-            if (expr.type != info.alternatives[0].payload[0]) {
+            if (expr.type != info.alternatives[success_alt].payload[0]) {
               fail("question: result type is not the success payload");
             }
           } else if constexpr (std::is_same_v<T, hir::HirDynamicUpcast>) {

@@ -669,6 +669,11 @@ class HirBuilder {
       TypeId type, std::unordered_set<std::uint32_t>& seen) const;
   [[nodiscard]] TypeId substitute_self_type(TypeId type, TypeId concrete);
   [[nodiscard]] TypeId option_variant_type(TypeId element, Span span);
+  // Rejects statically-known null in Option<nullable-handle>.Some(null) (S14.1.R01.5).
+  [[nodiscard]] bool validate_niche_option_some(TypeId variant_type,
+                                                std::uint32_t alternative,
+                                                const std::vector<HirExprId>& args,
+                                                Span span);
   [[nodiscard]] TypeId result_variant_type(TypeId ok, TypeId error, Span span);
   [[nodiscard]] bool type_sendable(TypeId type,
                                    std::unordered_set<std::uint32_t>& seen) const;

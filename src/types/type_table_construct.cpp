@@ -703,4 +703,39 @@ TypeId TypeTable::variant_type(std::string key, std::string display_name,
   complete_variant(id, alternatives);
   return id;
 }
+
+bool TypeTable::is_nullable_niche(TypeId id) const {
+  if (!valid(id)) return false;
+  const TypeId base = unqualified(id);
+  switch (kind(base)) {
+    case TypeKind::Class:
+    case TypeKind::Interface:
+    case TypeKind::DynamicInterface: return true;
+    default: return false;
+  }
+}
+
+TypeId TypeTable::niche_variant_type(std::string key, std::string display_name,
+                                     const std::vector<VariantAlt>& alternatives,
+                                     TypeId element) const {
+  if (const auto found = named_types_.find(key); found != named_types_.end()) {
+    return found->second;
+  }
+  const TypeId id = declare_variant(key, display_name);
+  TypeInfo& info = types_[id.value()];
+  info.kind = TypeKind::Variant;
+  info.alternatives = alternatives;
+  for (VariantAlt& alt : info.alternatives) {
+    alt.payload_offsets.assign(alt.payload.size(), 0);
+  }
+  const TypeInfo& payload = this->info(element);
+  info.is_niche_variant = true;
+  info.element = element;
+  info.payload_offset = 0;
+  info.layout_valid = payload.layout_valid;
+  info.bits = payload.bits;
+  info.align = payload.align;
+  info.is_complete = payload.layout_valid;
+  return id;
+}
 }  // namespace muc

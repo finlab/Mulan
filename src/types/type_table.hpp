@@ -111,6 +111,7 @@ struct TypeInfo {
   bool explicit_align = false;           // struct/union declared with align(N)
   bool layout_valid = true;              // false when aggregate layout exceeds stored limits
   bool is_elements = false;              // built-in read-only `Elements<T>` view
+  bool is_niche_variant = false;         // Option<nullable handle>: null payload = None, no tag
   TypeId underlying = TypeId{};          // Enum only: underlying integer scalar type
 };
 
@@ -178,6 +179,20 @@ class TypeTable {
   // variant being declared, then fill the alternatives.
   TypeId declare_variant(std::string key, std::string display_name) const;
   void complete_variant(TypeId id, const std::vector<VariantAlt>& alternatives) const;
+  // Nullable handle-like types whose zero word(s) represent null: class, interface, dynamic
+  // interface, dynamic array, delegate, function pointer, pointer, weak.
+  [[nodiscard]] bool is_nullable_niche(TypeId id) const;
+  [[nodiscard]] bool is_niche_variant(TypeId id) const {
+    if (!valid(id)) return false;
+    const TypeId base = unqualified(id);
+    return valid(base) && kind(base) == TypeKind::Variant &&
+           info(base).is_niche_variant;
+  }
+  // Tagless Option<element> layout: payload storage doubles as the alternative tag (null =
+  // None, non-null = Some); sizeof(Option<T>) == sizeof(T).
+  TypeId niche_variant_type(std::string key, std::string display_name,
+                            const std::vector<VariantAlt>& alternatives,
+                            TypeId element) const;
   [[nodiscard]] bool is_complete(TypeId id) const {
     return valid(id) && info(id).is_complete;
   }

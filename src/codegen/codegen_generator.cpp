@@ -450,6 +450,9 @@ namespace codegen_detail {
         return llvm::Type::getIntNTy(context_, static_cast<unsigned>(info.bits));
       case TypeKind::Union:
       case TypeKind::Variant:
+        if (info.kind == TypeKind::Variant && info.is_niche_variant) {
+          return type(info.element);
+        }
         return llvm::ArrayType::get(llvm::Type::getInt8Ty(context_),
                                     (info.bits + 7) / 8);
       case TypeKind::FunctionPointer:
