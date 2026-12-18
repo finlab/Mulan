@@ -5932,6 +5932,27 @@ Implement runtime initialization and cleanup of unit objects (decisions 128 and 
   one `atexit` registration per unit (the spec-mandated new behavior). No L1 benchmark or
   linked-size comparison was run, so no faster/smaller claim is made.
 
+#### build 847 — 2026-12-18
+
+Allow `#if` at `match` arm-list boundaries, wrapping one or more complete arms (decision 139).
+
+- Directive splicing tracks active selected arms with empty content and their source spans;
+  the match parser rejects an empty selected arm in a match arm list, while empty arms at
+  other positions remain allowed by 18 S18.3.R02.5.
+- Match arm checks: pattern tokens, guard boundaries, colon and body first token must share
+  the arm header's directive arm; a split pattern/guard/colon/arm body is a compilation error
+  (18 S18.4.R01/R02.8). Nested conditional statements inside a block arm body remain allowed.
+- Statement directive guards now check statement start vs last token (skipping trailing `;`)
+  rather than requiring every token in a range to share one arm, so nested conditional match
+  expressions inside declarations/returns are accepted while wrapped/split expressions still
+  fail.
+- Tests: positive `if_match_arms`; negative `if_match_split_pattern`, `if_match_split_guard`,
+  `if_match_split_body`, `if_match_empty_arm`; updated `if_dead_valid` to declaration-level
+  conditional instead of expression-position `#if`. Unit 637/637, regression 1276/1276,
+  CTest 340/340.
+- Performance/size: parser-only checks; no codegen/runtime change. No L1 benchmark or
+  linked-size comparison was run, so no faster/smaller claim is made.
+
 #### build 846 — 2026-12-18
 
 Sync compiler implementation with the 2026-12-18 spec decisions (decision 138).

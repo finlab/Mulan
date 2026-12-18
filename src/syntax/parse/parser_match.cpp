@@ -151,11 +151,14 @@ ast::Stmt* Parser::parse_match_statement() {
     skip_statement();
     return nullptr;
   }
+  const std::size_t open_index = pos_ - 1;
 
   std::vector<ast::MatchArmAst> arms;
   while (!at(TokenKind::RBrace) && !at_end()) {
     ast::MatchArmAst arm;
     arm.span = peek().span;
+    const std::size_t arm_begin = pos_;
+    const std::uint32_t arm_id = peek().directive_arm;
     const bool wildcard =
         at(TokenKind::KwElse) ||
         (at(TokenKind::Identifier) &&
@@ -203,23 +206,48 @@ ast::Stmt* Parser::parse_match_statement() {
             arm.pattern->span, arm.pattern, end, inclusive);
       }
     }
+    check_directive_split(arm_begin, pos_, "a match pattern");
+    const std::uint32_t header_arm = tokens_.tokens[arm_begin].directive_arm;
+    bool guard_split = false;
     if (match(TokenKind::KwIf)) {
+      const std::uint32_t if_arm = tokens_.tokens[pos_ - 1].directive_arm;
+      const std::size_t guard_begin = pos_;
       arm.guard = parse_expression();
       if (arm.guard == nullptr) {
         skip_statement();
         continue;
       }
+      if (if_arm != header_arm ||
+          (pos_ > guard_begin &&
+           tokens_.tokens[guard_begin].directive_arm != if_arm)) {
+        guard_split = true;
+      }
     }
+    const std::size_t colon_begin = pos_;
     if (!expect(TokenKind::Colon, "':'")) {
       skip_statement();
       continue;
     }
+    const std::uint32_t colon_arm = tokens_.tokens[pos_ - 1].directive_arm;
+    if (guard_split || colon_arm != header_arm ||
+        (colon_begin > 0 && tokens_.tokens[colon_begin - 1].directive_arm != colon_arm)) {
+      error(tokens_.tokens[colon_begin], DiagId::DirectiveError,
+            "'#if' cannot split a match arm header (18 S18.4.R02)");
+    }
+    const std::size_t body_begin = pos_;
     if (!parse_match_arm_body(arm, false)) {
+      skip_statement();
+      continue;
+    }
+    if (body_begin < pos_ && tokens_.tokens[body_begin].directive_arm != arm_id) {
+      error(tokens_.tokens[body_begin], DiagId::DirectiveError,
+            "'#if' cannot split a match arm body (18 S18.4.R02)");
       skip_statement();
       continue;
     }
     arms.push_back(arm);
   }
+  check_match_conditional_arms(open_index, pos_);
   if (!expect(TokenKind::RBrace, "'}'")) {
     skip_statement();
     return nullptr;
@@ -238,11 +266,14 @@ ast::Expr* Parser::parse_match_expression() {
   }
   if (scrutinee == nullptr) return nullptr;
   if (!expect(TokenKind::LBrace, "'{'")) return nullptr;
+  const std::size_t open_index = pos_ - 1;
 
   std::vector<ast::MatchArmAst> arms;
   while (!at(TokenKind::RBrace) && !at_end()) {
     ast::MatchArmAst arm;
     arm.span = peek().span;
+    const std::size_t arm_begin = pos_;
+    const std::uint32_t arm_id = peek().directive_arm;
     const bool wildcard =
         at(TokenKind::KwElse) ||
         (at(TokenKind::Identifier) &&
@@ -289,23 +320,48 @@ ast::Expr* Parser::parse_match_expression() {
             arm.pattern->span, arm.pattern, end, inclusive);
       }
     }
+    check_directive_split(arm_begin, pos_, "a match pattern");
+    const std::uint32_t header_arm = tokens_.tokens[arm_begin].directive_arm;
+    bool guard_split = false;
     if (match(TokenKind::KwIf)) {
+      const std::uint32_t if_arm = tokens_.tokens[pos_ - 1].directive_arm;
+      const std::size_t guard_begin = pos_;
       arm.guard = parse_expression();
       if (arm.guard == nullptr) {
         skip_statement();
         continue;
       }
+      if (if_arm != header_arm ||
+          (pos_ > guard_begin &&
+           tokens_.tokens[guard_begin].directive_arm != if_arm)) {
+        guard_split = true;
+      }
     }
+    const std::size_t colon_begin = pos_;
     if (!expect(TokenKind::Colon, "':'")) {
       skip_statement();
       continue;
     }
+    const std::uint32_t colon_arm = tokens_.tokens[pos_ - 1].directive_arm;
+    if (guard_split || colon_arm != header_arm ||
+        (colon_begin > 0 && tokens_.tokens[colon_begin - 1].directive_arm != colon_arm)) {
+      error(tokens_.tokens[colon_begin], DiagId::DirectiveError,
+            "'#if' cannot split a match arm header (18 S18.4.R02)");
+    }
+    const std::size_t body_begin = pos_;
     if (!parse_match_arm_body(arm, true)) {
+      skip_statement();
+      continue;
+    }
+    if (body_begin < pos_ && tokens_.tokens[body_begin].directive_arm != arm_id) {
+      error(tokens_.tokens[body_begin], DiagId::DirectiveError,
+            "'#if' cannot split a match arm body (18 S18.4.R02)");
       skip_statement();
       continue;
     }
     arms.push_back(arm);
   }
+  check_match_conditional_arms(open_index, pos_);
   if (!expect(TokenKind::RBrace, "'}'")) return nullptr;
   return program_.make<ast::MatchExpr>(finish(start), scrutinee, std::move(arms));
 }

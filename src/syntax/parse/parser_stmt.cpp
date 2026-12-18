@@ -211,7 +211,7 @@ ast::Expr* Parser::parse_unsafe_value_expression() {
 }
 
 ast::Stmt* Parser::parse_return_statement() {
-  DirectiveSplitGuard directive_guard(*this, pos_, "a return statement");
+  DirectiveStatementGuard directive_guard(*this, pos_, "a return statement");
   const Span start = peek().span;
   advance();  // 'return'
   ast::Expr* value = nullptr;
@@ -299,7 +299,7 @@ std::optional<std::int64_t> Parser::eval_int_constant(const ast::Expr& expr) con
 }
 
 ast::Stmt* Parser::parse_decl_statement(bool consume_semicolon) {
-  DirectiveSplitGuard directive_guard(*this, pos_, "a declaration statement");
+  DirectiveStatementGuard directive_guard(*this, pos_, "a declaration statement");
   const Span start = peek().span;
   const std::size_t decl_start = pos_;
   bool is_const = false;
@@ -387,7 +387,7 @@ ast::Stmt* Parser::make_increment(ast::Expr* target, Span span, bool increment) 
 }
 
 ast::Stmt* Parser::parse_expr_statement(bool consume_semicolon) {
-  DirectiveSplitGuard directive_guard(*this, pos_, "an expression statement");
+  DirectiveStatementGuard directive_guard(*this, pos_, "an expression statement");
   const Span start = peek().span;
   if (at(TokenKind::PlusPlus) || at(TokenKind::MinusMinus)) {
     const bool increment = advance().kind == TokenKind::PlusPlus;
@@ -657,7 +657,7 @@ ast::Stmt* Parser::parse_try_statement() {
 }
 
 ast::Stmt* Parser::parse_throw_statement() {
-  DirectiveSplitGuard directive_guard(*this, pos_, "a throw statement");
+  DirectiveStatementGuard directive_guard(*this, pos_, "a throw statement");
   const Span start = peek().span;
   advance();  // 'throw'
   const bool at_elided_end = allow_trailing_semicolon_elision_ && at(TokenKind::RBrace);
