@@ -1,2 +1,2 @@
-moves 2
+moves 3
 move_return ok

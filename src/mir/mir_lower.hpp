@@ -81,9 +81,12 @@ class MirLowering {
   // Copy/move-constructs a struct field from a borrowed place through the type's hook.
   // Returns false when the value is a temporary (storage transfer instead) or the type has
   // no hook. Used by aggregate literals so member hooks run in copy positions.
+  // `allow_temp` forces the hook even for a temporary source: manual-lifecycle values
+  // must never be moved by a compiler bit copy across a declaration/return boundary.
   [[nodiscard]] bool emit_hook_construct(const mir::Place& destination,
                                          const mir::Operand& source, TypeId type,
-                                         bool is_move, Span span);
+                                         bool is_move, Span span,
+                                         bool allow_temp = false);
   void lower_stmt(const hir::HirStmt& statement);
   // Marks locals that hold a borrowed reference: ref-returning call results and copies /
   // casts of them. Dereferencing such a local is safe (the reference is valid by contract).

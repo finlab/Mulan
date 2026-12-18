@@ -8,6 +8,7 @@
 
 #include "mir/mir_lower.hpp"
 
+#include <algorithm>
 #include <cassert>
 #include <functional>
 #include <stdexcept>
@@ -338,9 +339,33 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
                 store.moves = transfer_temp;
                 emit(mir::Stmt{statement.span, std::move(store)});
                 if (transfer_temp) {
+                  const auto transfer_manual_source =
+                      [&](const mir::Place& source, TypeId source_type) {
+                        // A manual-lifecycle value transfers by storage without a compiler
+                        // zero or destructor on the source: the returned value owns the
+                        // storage, and the source is never a separate live object.
+                        if (!source.projections.empty() || !source.local.valid() ||
+                            source.local.value() >= function_->locals.size()) {
+                          return false;
+                        }
+                        if (!types_.is_struct(types_.unqualified(source_type)) ||
+                            !contains_user_destructor(source_type)) {
+                          return false;
+                        }
+                        const std::uint32_t id = source.local.value();
+                        function_->locals[id].is_transferred = true;
+                        statement_temps_.erase(
+                            std::remove_if(statement_temps_.begin(), statement_temps_.end(),
+                                           [id](MirLocalId candidate) {
+                                             return candidate.value() == id;
+                                           }),
+                            statement_temps_.end());
+                        return true;
+                      };
                   if (temp_place.has_value()) {
                     const TypeId cleared_type = hir_.expr(data.value).type;
-                    if (types_.is_variant(cleared_type) ||
+                    if (transfer_manual_source(*temp_place, cleared_type)) {
+                    } else if (types_.is_variant(cleared_type) ||
                         (types_.is_struct(cleared_type) &&
                          contains_user_destructor(cleared_type))) {
                       mir::AssignStmt zero;
@@ -365,17 +390,19 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
                     TypeId source_type = types_.error_type();
                     mir::Place source =
                         lower_place(read->place, &source_type, statement.span);
-                    mir::AssignStmt clear;
-                    clear.place = std::move(source);
-                    clear.rvalue = mir::ZeroRvalue{source_type};
-                    clear.moves = types_.is_variant(source_type);
-                    emit(mir::Stmt{statement.span, std::move(clear)});
-                    if (types_.kind(source_type) == TypeKind::Array &&
-                        contains_user_destructor(source_type) &&
-                        read->place.projections.empty() && read->place.local.valid()) {
-                      // The returned copy was taken from this zeroed source; skip its
-                      // element destructors on the remaining scope-drop paths.
-                      function_->locals[read->place.local.value()].is_transferred = true;
+                    if (!transfer_manual_source(source, source_type)) {
+                      mir::AssignStmt clear;
+                      clear.place = std::move(source);
+                      clear.rvalue = mir::ZeroRvalue{source_type};
+                      clear.moves = types_.is_variant(source_type);
+                      emit(mir::Stmt{statement.span, std::move(clear)});
+                      if (types_.kind(source_type) == TypeKind::Array &&
+                          contains_user_destructor(source_type) &&
+                          read->place.projections.empty() && read->place.local.valid()) {
+                        // The returned copy was taken from this zeroed source; skip its
+                        // element destructors on the remaining scope-drop paths.
+                        function_->locals[read->place.local.value()].is_transferred = true;
+                      }
                     }
                   }
                 }
@@ -576,8 +603,17 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
             if (const auto* place = std::get_if<mir::Place>(&init.value);
                 place != nullptr && place->projections.empty() &&
                 function_->locals[place->local.value()].is_temp) {
-              // A returned manual-lifecycle value transfers into the declaration; zero
-              // the temporary so its statement-end drop is a no-op.
+              // A returned manual-lifecycle value moves through the user move hook; an
+              // in-place prvalue construction (`T()`) is elided instead (S07.4.R02.9).
+              if (std::holds_alternative<hir::HirCall>(init_expr.data)) {
+                mir::Place destination{MirLocalId{data.local.value()}, {}};
+                if (emit_hook_construct(destination, init, init_expr.type, true,
+                                        statement.span, /*allow_temp=*/true)) {
+                  return;
+                }
+              }
+              // No move hook (or elided construction): storage transfer; keep the source
+              // from being dropped as a zeroed shell.
               mir::Place source = *place;
               mir::AssignStmt moved;
               moved.place = mir::Place{MirLocalId{data.local.value()}, {}};
@@ -589,6 +625,7 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
               zero.place = std::move(source);
               zero.rvalue = mir::ZeroRvalue{source_type};
               emit(mir::Stmt{statement.span, std::move(zero)});
+              function_->locals[place->local.value()].is_transferred = true;
               return;
             }
           }
@@ -663,9 +700,16 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
             if (compiler_destination && source_place != nullptr &&
                 source_place->projections.empty() &&
                 function_->locals[source_place->local.value()].is_temp) {
-              // A returned manual-lifecycle value transfers into a fresh compiler
-              // temporary (e.g. a materialized receiver); zero the source so its
-              // statement-end drop is a no-op.
+              // A returned manual-lifecycle value moves through the user move hook; an
+              // in-place prvalue construction is elided instead (S07.4.R02.9).
+              if (std::holds_alternative<hir::HirCall>(value_expr.data) &&
+                  emit_hook_construct(place, value, value.type, true, statement.span,
+                                      /*allow_temp=*/true)) {
+                mark_assigned_initialized();
+                return;
+              }
+              // No move hook (or elided construction): storage transfer; keep the source
+              // from being dropped as a zeroed shell.
               mir::Place source = *source_place;
               mir::AssignStmt moved;
               moved.place = std::move(place);
@@ -677,6 +721,7 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
               zero.place = std::move(source);
               zero.rvalue = mir::ZeroRvalue{source_type};
               emit(mir::Stmt{statement.span, std::move(zero)});
+              function_->locals[source_place->local.value()].is_transferred = true;
               mark_assigned_initialized();
               return;
             }
