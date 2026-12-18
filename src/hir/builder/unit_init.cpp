@@ -109,7 +109,20 @@ class InitScanner {
             scan_expr(data.left);
             scan_expr(data.right);
           } else if constexpr (std::is_same_v<T, hir::HirIndirectCall>) {
-            scan_expr(data.callee);
+            const hir::HirExpr& callee = unit_.expr(data.callee);
+            if (const auto* fn = std::get_if<hir::HirFunctionValue>(&callee.data)) {
+              if (fn->function.valid()) calls.push_back(fn->function);
+            } else if (const auto* delegate =
+                           std::get_if<hir::HirMakeCapturingDelegate>(&callee.data)) {
+              if (delegate->function.valid()) calls.push_back(delegate->function);
+              for (HirExprId capture : delegate->captures) scan_expr(capture);
+            } else if (const auto* delegate =
+                           std::get_if<hir::HirMakeDelegate>(&callee.data)) {
+              if (delegate->source.valid()) calls.push_back(delegate->source);
+              scan_expr(delegate->value);
+            } else {
+              scan_expr(data.callee);
+            }
             for (HirExprId argument : data.args) scan_expr(argument);
           } else if constexpr (std::is_same_v<T, hir::HirExternStore>) {
             globals.push_back(data.name);
@@ -733,12 +746,43 @@ void HirBuilder::validate_unit_init() {
     InitScanner scanner(unit_, parallel_exprs_, parallel_stmts_);
     scanner.scan_stmt(object.init_body);
     std::unordered_set<std::uint32_t> visited_functions;
-    for (std::size_t i = 0; i < scanner.calls.size(); ++i) {
-      const FuncId callee = scanner.calls[i];
-      if (!callee.valid() || callee.value() >= unit_.function_count()) continue;
-      if (!visited_functions.insert(callee.value()).second) continue;
-      const hir::HirFunction& function = unit_.function(callee);
-      if (function.body.valid()) scanner.scan_stmt(function.body);
+    std::size_t globals_seen = 0;
+    std::size_t calls_seen = 0;
+    while (true) {
+      const bool before_globals = globals_seen < scanner.globals.size();
+      const bool before_calls = calls_seen < scanner.calls.size();
+      // A function-valued unit object forwards an indirect call into the function stored
+      // in its initializer: follow that initializer's function reference.
+      for (; globals_seen < scanner.globals.size(); ++globals_seen) {
+        const auto found = unit_object_index_.find(scanner.globals[globals_seen]);
+        if (found == unit_object_index_.end()) continue;
+        const UnitObject& target = unit_objects_[found->second];
+        if (&target == &object || !target.init_expr.valid()) continue;
+        const hir::HirExpr& init = unit_.expr(target.init_expr);
+        if (const auto* fn = std::get_if<hir::HirFunctionValue>(&init.data)) {
+          if (fn->function.valid()) scanner.calls.push_back(fn->function);
+        } else if (const auto* delegate =
+                       std::get_if<hir::HirMakeCapturingDelegate>(&init.data)) {
+          if (delegate->function.valid()) scanner.calls.push_back(delegate->function);
+          for (HirExprId capture : delegate->captures) scanner.scan_expr(capture);
+        } else if (const auto* delegate =
+                       std::get_if<hir::HirMakeDelegate>(&init.data)) {
+          if (delegate->source.valid()) scanner.calls.push_back(delegate->source);
+          scanner.scan_expr(delegate->value);
+        }
+      }
+      for (; calls_seen < scanner.calls.size(); ++calls_seen) {
+        const FuncId callee = scanner.calls[calls_seen];
+        if (!callee.valid() || callee.value() >= unit_.function_count()) continue;
+        if (!visited_functions.insert(callee.value()).second) continue;
+        const hir::HirFunction& function = unit_.function(callee);
+        if (function.body.valid()) scanner.scan_stmt(function.body);
+      }
+      if (!before_globals && !before_calls &&
+          globals_seen >= scanner.globals.size() &&
+          calls_seen >= scanner.calls.size()) {
+        break;
+      }
     }
     bool reported_dependency = false;
     for (InternedString symbol : scanner.globals) {
