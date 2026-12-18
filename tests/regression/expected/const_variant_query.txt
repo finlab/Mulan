@@ -1,0 +1,1 @@
+const variant query ok
