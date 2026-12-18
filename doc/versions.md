@@ -5932,6 +5932,29 @@ Implement runtime initialization and cleanup of unit objects (decisions 128 and 
   one `atexit` registration per unit (the spec-mandated new behavior). No L1 benchmark or
   linked-size comparison was run, so no faster/smaller claim is made.
 
+#### build 849 — 2026-12-18
+
+Finalize `for move` semantics (decision 140; 05 S05.2.R04.1/R04.4/R04.19, 07 S07.4.R02.11).
+
+- `for move x` now requires a movable element type (`type_movable`), rejecting `nomove`
+  elements in array, container, and cursor paths.
+- The loop variable `x` is a fresh owned local per iteration: lifecycle-hook elements call
+  the move constructor into a body-local `x`, handles move into it, and plain scalar/POD
+  elements are copied then zeroed at the source. Each iteration destroys `x` on every exit
+  path.
+- Container source state is defined and implemented: length/slots stay in place; moved-out
+  scalar/POD slots are zeroed (including behind cursor/container `ref` returns); handle
+  slots become null; hand-written move hooks define their source state. Struct containers
+  iterate the original storage instead of a by-value snapshot for move bindings.
+- Range `for move` remains allowed and behaves like `for x` (fresh values, no source slot).
+- Tests: updated `for_move`, `for_move_hook`, `for_move_hook_containers` (source zero/null
+  checks, move-ctor and per-iteration destructor counts); new negative `for_move_nomove`.
+  CTest 340/340.
+- Performance/size: existing programs not using `for move` are unchanged. `for move`
+  bodies add one source-zero store per plain scalar/POD element and declare the binding
+  inside the loop body instead of an outer slot; no L1 benchmark or linked-size comparison
+  was run, so no faster/smaller claim is made.
+
 #### build 848 — 2026-12-18
 
 Support move-only captures in `para` / `para for` (16 S16.1.R06.4, S16.2.R02.3).
