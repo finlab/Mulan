@@ -461,6 +461,11 @@ std::optional<hir::HirPlace> HirBuilder::build_global_place(
     const TypeId current = place_type(place);
     if (node->kind == ast::NodeKind::Field) {
       const auto& field = static_cast<const ast::FieldExpr&>(*node);
+      if (types_.kind(current) == TypeKind::Class) {
+        // Class handles access their heap object through an implicit, checked deref.
+        place.projections.push_back(
+            hir::HirProjection{hir::HirProjection::Kind::Deref, HirExprId{}, 0});
+      }
       if (types_.kind(current) != TypeKind::Struct &&
           types_.kind(current) != TypeKind::Union &&
           types_.kind(current) != TypeKind::Class) {
