@@ -193,6 +193,8 @@ struct MakeCapturingDelegateStmt {
   TypeId env_type;
   std::vector<Operand> captures;
   MirLocalId destination;
+  std::vector<bool> capture_moves{};
+  std::vector<FuncId> capture_hooks{};
 };
 struct MakeDelegateStmt {
   Operand value;

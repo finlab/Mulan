@@ -5932,6 +5932,29 @@ Implement runtime initialization and cleanup of unit objects (decisions 128 and 
   one `atexit` registration per unit (the spec-mandated new behavior). No L1 benchmark or
   linked-size comparison was run, so no faster/smaller claim is made.
 
+#### build 848 — 2026-12-18
+
+Support move-only captures in `para` / `para for` (16 S16.1.R06.4, S16.2.R02.3).
+
+- `validate_para_captures` now requires `sendable & (copyable | movable)` instead of
+  `copyable`; ref bindings are rejected, and const move-only sources cannot be moved.
+- Capture metadata records per-capture move flags and copy/move constructor hooks. Copyable
+  captures use the copy hook when declared (otherwise byte copy + aggregate retain);
+  move-only movable captures transfer ownership into the task env and mark the source
+  moved-from, so a second capture/use of the same local is a compile error. `para for`
+  rejects non-copyable outer captures (one value per element), while `for move` elements
+  move into each task env.
+- The lifted section prologue transfers env fields into the lifted locals via the move hook
+  or MIR storage transfer, and `env_drop` releases every field through the generic
+  release path (including derived aggregates and weak-capture flags).
+- Tests: positive `para_move_capture`, `para_for_move_capture`; negative
+  `para_move_double_capture`, `para_nomove_capture`, `para_ref_capture`,
+  `para_for_outer_move_capture`, `para_const_move_capture`. Regression 1283/1283,
+  CTest 340/340.
+- Performance/size: capture construction and env drop now call existing lifecycle hooks
+  where needed; no L1 benchmark or linked-size comparison was run, so no faster/smaller
+  claim is made.
+
 #### build 847 — 2026-12-18
 
 Allow `#if` at `match` arm-list boundaries, wrapping one or more complete arms (decision 139).

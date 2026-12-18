@@ -471,6 +471,8 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
           for (HirExprId capture : data.captures) {
             make.captures.push_back(lower_expr(capture));
           }
+          make.capture_moves = data.capture_moves;
+          make.capture_hooks = data.capture_hooks;
           make.destination = destination;
           emit(mir::Stmt{expr.span, std::move(make)});
           return copy_of(destination, expr.type);

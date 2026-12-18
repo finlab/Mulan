@@ -1124,22 +1124,11 @@ namespace codegen_detail {
       const TypeId field_type = env.fields[i].type;
       llvm::Value* address = builder.CreateStructGEP(
           type(env_type), drop->getArg(0), static_cast<unsigned>(i));
-      if (types_.is_class(field_type)) {
-        llvm::Value* handle = builder.CreateLoad(
-            llvm::PointerType::getUnqual(context_), address);
-        builder.CreateCall(env.fields[i].is_weak ? weak_release_hook_ : class_drop(field_type),
-                           {handle});
-      } else if (types_.is_delegate(field_type)) {
-        llvm::Value* delegate_value = builder.CreateLoad(type(field_type), address);
-        builder.CreateCall(
-            env_release_hook_,
-            {builder.CreateExtractValue(delegate_value, {1})});
-      } else if (types_.kind(field_type) == TypeKind::Struct &&
-                 unit_.destructors.contains(field_type.value())) {
-        builder.CreateCall(
-            llvm_functions_.at(
-                unit_.destructors.at(field_type.value()).value()),
-            {address});
+      if (env.fields[i].is_weak) {
+        llvm::Value* handle = builder.CreateLoad(type(field_type), address);
+        builder.CreateCall(weak_release_hook_, {handle});
+      } else {
+        emit_release_at(builder, field_type, address);
       }
     }
     builder.CreateRetVoid();
