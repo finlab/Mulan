@@ -643,7 +643,8 @@ TypeId HirBuilder::substitute_self_type(TypeId type, TypeId concrete) {
     const auto declaration = interface_instance_decls_.find(type.value());
     if (declaration != interface_instance_decls_.end()) {
       return instantiate_interface(declaration->second.first, declaration->second.second,
-                                   arguments, declaration->second.first->span);
+                                   arguments, value_arguments,
+                                   declaration->second.first->span);
     }
     return type;
   }

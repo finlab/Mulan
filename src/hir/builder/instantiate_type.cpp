@@ -269,11 +269,11 @@ TypeId HirBuilder::instantiate_generic_class(
           const std::uint32_t ordinal = static_cast<std::uint32_t>(
               extra_generic_methods_[key].size()) + 1;
           extra_generic_methods_[key].push_back(
-              GenericMethodDecl{method, generic.unit, instance, false, bindings, ordinal});
+              GenericMethodDecl{method, generic.unit, instance, false, bindings, ordinal, {}});
           continue;
         }
         generic_methods_.emplace(
-            key, GenericMethodDecl{method, generic.unit, instance, false, bindings, 0});
+            key, GenericMethodDecl{method, generic.unit, instance, false, bindings, 0, {}});
         continue;
       }
       const std::uint64_t key = method_key(instance, method->name);
@@ -288,11 +288,11 @@ TypeId HirBuilder::instantiate_generic_class(
         const std::uint32_t ordinal = static_cast<std::uint32_t>(
             extra_generic_methods_[key].size()) + 1;
         extra_generic_methods_[key].push_back(
-            GenericMethodDecl{method, generic.unit, instance, false, bindings, ordinal});
+            GenericMethodDecl{method, generic.unit, instance, false, bindings, ordinal, {}});
         continue;
       }
       generic_methods_.emplace(
-          key, GenericMethodDecl{method, generic.unit, instance, false, bindings, 0});
+          key, GenericMethodDecl{method, generic.unit, instance, false, bindings, 0, {}});
       continue;
     }
     if (is_static && method->is_operator) {

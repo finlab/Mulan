@@ -1402,6 +1402,7 @@ class HirBuilder {
     bool is_static = false;
     bool is_virtual = false;
     bool is_final = false;
+    bool is_unsafe = false;
     bool is_noexcept = false;
     bool returns_ref = false;
     bool returns_const_ref = false;
@@ -1423,9 +1424,14 @@ class HirBuilder {
   std::unordered_map<std::uint32_t,
                      std::vector<std::pair<InternedString, TypeId>>>
       interface_instance_bindings_;
+  // Value-parameter bindings of generic interface instances (`<N: isize>`).
+  std::unordered_map<std::uint32_t,
+                     std::vector<std::pair<InternedString, std::int64_t>>>
+      interface_instance_value_bindings_;
   std::unordered_set<std::string> interface_instances_in_progress_;
   TypeId instantiate_interface(const ast::InterfaceDecl* declaration,
                                std::uint32_t unit, const std::vector<TypeId>& arguments,
+                               const std::vector<std::int64_t>& value_arguments,
                                Span span);
   std::unordered_map<std::uint32_t, std::vector<InterfaceSig>> interface_sigs_;
   // Guards the recursive interface-signature collection against cyclic inheritance.
@@ -1612,6 +1618,8 @@ class HirBuilder {
     // Position among same-name generic methods of the owner; keeps instantiated symbols
     // distinct when overloads bind the same type arguments.
     std::uint32_t ordinal = 0;
+    // Target-type value bindings for generic interface instances (`<N: isize>`).
+    std::vector<std::pair<InternedString, std::int64_t>> owner_value_bindings;
   };
   std::unordered_map<std::uint64_t, GenericMethodDecl> generic_methods_;
   // Additional same-name generic method declarations of the owner (overloads).

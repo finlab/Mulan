@@ -3603,3 +3603,91 @@ MU_TEST(hir, rejects_a_range_step_outside_the_bound_type) {
                 "return 0; }\n")
             .reports(muc::DiagId::SemaTypeMismatch));
 }
+
+MU_TEST(hir, lowers_unsafe_delegate_types_and_requires_unsafe_calls) {
+  Lowered ok("type F = unsafe delegate (int) => int;\n"
+             "int call(F f) {\n"
+             "  // SAFETY: caller supplies a valid unsafe delegate value.\n"
+             "  unsafe { return f(1); }\n"
+             "}\n"
+             "int main() { return 0; }\n");
+  CHECK(!ok.diag.has_errors());
+  CHECK(!ok.verify().has_value());
+  Lowered unsafe_call("type F = unsafe delegate (int) => int;\n"
+                      "int call(F f) { return f(1); }\n"
+                      "int main() { return 0; }\n");
+  CHECK(unsafe_call.reports(muc::DiagId::SemaUnsafeRequired));
+}
+
+MU_TEST(hir, checks_generic_interface_constraints_and_binds_value_params) {
+  Lowered ok("interface IMarker { int id(); }\n"
+             "interface I<T: IMarker> { T get(); T twice() { return this.get(); } }\n"
+             "interface Fixed<N: isize> { isize twice() { return N * 2; } }\n"
+             "struct Good : IMarker { int id() { return 1; } }\n"
+             "class C : I<Good> { Good g; C() { g = Good(); } Good get() { return g; } }\n"
+             "struct Four : Fixed<4> { }\n"
+             "int main() {\n"
+             "  C c = new C();\n"
+             "  Good a = c.twice();\n"
+             "  Four f = {};\n"
+             "  return a.id() + (f.twice() as int) - 3;\n"
+             "}\n");
+  CHECK(!ok.diag.has_errors());
+  CHECK(!ok.verify().has_value());
+  Lowered bad("interface IMarker { int id(); }\n"
+              "interface I<T: IMarker> { T get(); }\n"
+              "struct Bad { Bad get() { return Bad(); } }\n"
+              "struct Use : I<Bad> { }\n"
+              "int main() { return 0; }\n");
+  CHECK(bad.reports(muc::DiagId::SemaTypeMismatch));
+}
+
+MU_TEST(hir, checks_unsafe_interface_and_extension_methods) {
+  Lowered ok("interface I {\n"
+             "  /// # Safety: caller must ensure the object is valid.\n"
+             "  unsafe int f();\n"
+             "}\n"
+             "struct S : I {\n"
+             "  int x;\n"
+             "  /// # Safety: caller must ensure the object is valid.\n"
+             "  unsafe int f() { return x; }\n"
+             "}\n"
+             "extend S {\n"
+             "  /// # Safety: caller must provide a live receiver.\n"
+             "  unsafe int g() { return this.x; }\n"
+             "}\n"
+             "int main() {\n"
+             "  S s = {1};\n"
+             "  int r = 0;\n"
+             "  // SAFETY: receiver is live and the contracts hold.\n"
+             "  unsafe { r = s.f() + s.g(); }\n"
+             "  return r - 2;\n"
+             "}\n");
+  CHECK(!ok.diag.has_errors());
+  CHECK(!ok.verify().has_value());
+  Lowered unsafe_extend("struct S { int x; }\n"
+                        "extend S {\n"
+                        "  /// # Safety: caller must provide a live receiver.\n"
+                        "  unsafe int g() { return this.x; }\n"
+                        "}\n"
+                        "int main() { S s = {1}; return s.g(); }\n");
+  CHECK(unsafe_extend.reports(muc::DiagId::SemaUnsafeRequired));
+  Lowered mismatched("interface I {\n"
+                     "  /// # Safety: caller must ensure the object is valid.\n"
+                     "  unsafe int f();\n"
+                     "}\n"
+                     "struct S : I { int f() { return 1; } }\n"
+                     "int main() { return 0; }\n");
+  CHECK(mismatched.reports(muc::DiagId::SemaTypeMismatch));
+}
+
+MU_TEST(hir, lowers_self_construction_in_interface_defaults) {
+  Lowered lowered("interface I {\n"
+                  "  int id();\n"
+                  "  Self fresh() { return Self(); }\n"
+                  "}\n"
+                  "struct S : I { int x; int id() { return x; } }\n"
+                  "int main() { S s = {5}; S t = s.fresh(); return t.x; }\n");
+  CHECK(!lowered.diag.has_errors());
+  CHECK(!lowered.verify().has_value());
+}

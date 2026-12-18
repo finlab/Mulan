@@ -110,6 +110,7 @@ const std::vector<HirBuilder::InterfaceSig>* HirBuilder::interface_signatures(
     signature.is_static = method.is_static;
     signature.is_virtual = !method.is_static && (method.is_virtual || method.body == nullptr);
     signature.is_final = method.is_final;
+    signature.is_unsafe = method.is_unsafe;
     signature.returns_ref = method.returns_ref;
     signature.returns_const_ref = method.returns_const_ref;
     if (!method.is_static && signature.is_const && signature.returns_ref &&
@@ -289,7 +290,7 @@ const std::vector<HirBuilder::InterfaceSig>* HirBuilder::dispatchable_signatures
 bool HirBuilder::same_interface_signature(const InterfaceSig& left,
                                           const InterfaceSig& right) const {
   if (left.name != right.name || left.is_static != right.is_static ||
-      left.is_operator != right.is_operator) {
+      left.is_operator != right.is_operator || left.is_unsafe != right.is_unsafe) {
     return false;
   }
   if (left.is_operator) {
@@ -323,6 +324,7 @@ std::optional<FuncId> HirBuilder::find_interface_implementation(
   const auto matches = [&](FuncId id) {
     const hir::HirFunction& function = unit_.function(id);
     if (function.params.size() != argument_count + 1) return false;
+    if (function.is_unsafe != signature.is_unsafe) return false;
     if (function.is_const_method != signature.is_const) return false;
     if (function.is_noexcept != signature.is_noexcept) return false;
     if (function.returns_ref != signature.returns_ref ||
@@ -653,7 +655,8 @@ void HirBuilder::check_conformance() {
             bool matched = false;
             for (const ast::FuncDecl* method : declaration->methods) {
               if (!method->is_static_method || method->is_constructor ||
-                  method->is_destructor || method->is_move_method || method->is_unsafe) {
+                  method->is_destructor || method->is_move_method ||
+                  method->is_unsafe != required.is_unsafe) {
                 continue;
               }
               if (required.is_operator) {
@@ -758,7 +761,7 @@ void HirBuilder::check_conformance() {
           const ast::FuncDecl* named_candidate = nullptr;
           for (const ast::FuncDecl* method : declaration->methods) {
             if (method->is_constructor || method->is_destructor ||
-                method->is_move_method || method->is_unsafe ||
+                method->is_move_method || method->is_unsafe != required.is_unsafe ||
                 method->name != required.name) {
               continue;
             }
@@ -901,6 +904,7 @@ void HirBuilder::check_conformance() {
                     substitute_self_type(required.return_type, owner_type);
                 synthesized.is_const_method = required.is_const;
                 synthesized.is_noexcept = required.is_noexcept;
+                synthesized.is_unsafe = required.is_unsafe;
                 synthesized.returns_ref = required.returns_ref;
                 synthesized.returns_const_ref = required.returns_const_ref;
                 synthesized.is_operator = required.is_operator;
@@ -958,9 +962,23 @@ void HirBuilder::check_conformance() {
                   source_provenance.visibility = evidence.visibility;
                 }
                 default_method_sources_[id.value()] = source_provenance;
+                std::vector<std::pair<InternedString, TypeId>> default_bindings;
+                if (const auto found =
+                        interface_instance_bindings_.find(interface_type.value());
+                    found != interface_instance_bindings_.end()) {
+                  default_bindings = found->second;
+                }
+                default_bindings.emplace_back(interner_.intern("Self"), owner_type);
+                std::vector<std::pair<InternedString, std::int64_t>> default_values;
+                if (const auto found = interface_instance_value_bindings_.find(
+                        interface_type.value());
+                    found != interface_instance_value_bindings_.end()) {
+                  default_values = found->second;
+                }
                 bodies_.push_back({id, nullptr, required.declaration->body, owner_type,
                                    this_local, required.is_const, found_decl.second,
-                                   {{interner_.intern("Self"), owner_type}}, {}, false, {}});
+                                   std::move(default_bindings),
+                                   std::move(default_values), false, {}});
               }
               continue;
             }

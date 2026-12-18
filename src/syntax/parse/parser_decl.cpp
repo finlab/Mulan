@@ -782,6 +782,9 @@ std::vector<ast::FuncDecl*> Parser::parse_extend_methods() {
       continue;
     }
     const Span member_start = peek().span;
+    const Token unsafe_token = peek();
+    const bool method_unsafe = match(TokenKind::KwUnsafe);
+    if (method_unsafe) check_unsafe_fn_safety_doc(unsafe_token);
     bool returns_ref = false;
     bool returns_const_ref = false;
     if (match(TokenKind::KwRef)) {
@@ -871,8 +874,8 @@ std::vector<ast::FuncDecl*> Parser::parse_extend_methods() {
     ast::BlockStmt* body = parse_block();
     if (body == nullptr) continue;
     ast::FuncDecl* method = program_.make<ast::FuncDecl>(
-        finish(member_start), ast::Visibility::None, false, false, type, method_name,
-        std::move(params), body);
+        finish(member_start), ast::Visibility::None, method_unsafe, returns_ref, type,
+        method_name, std::move(params), body);
     method->type_params = std::move(method_type_params);
     method->type_constraints = std::move(method_type_constraints);
     method->value_params = std::move(method_value_params);

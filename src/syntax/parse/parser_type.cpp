@@ -84,8 +84,11 @@ ast::TypeExpr* Parser::parse_type() {
   bool is_dynamic = false;
   bool is_unsafe = false;
   bool is_delegate = false;
-  if (at(TokenKind::Identifier) && token_text(peek()) == "delegate" &&
-      peek(1).kind == TokenKind::LParen) {
+  const auto at_delegate = [&]() {
+    return at(TokenKind::Identifier) && token_text(peek()) == "delegate" &&
+           peek(1).kind == TokenKind::LParen;
+  };
+  if (at_delegate()) {
     advance();
     is_delegate = true;
   }
@@ -101,6 +104,11 @@ ast::TypeExpr* Parser::parse_type() {
     } else {
       break;
     }
+  }
+  // `unsafe delegate (T) => R`: the delegate marker follows the `unsafe` prefix.
+  if (!is_delegate && at_delegate()) {
+    advance();
+    is_delegate = true;
   }
 
   ast::TypeExpr* type = parse_type_core();

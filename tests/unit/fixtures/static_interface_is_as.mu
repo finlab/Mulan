@@ -10,7 +10,7 @@ class C : I {
 int main() {
     C c = new C();
     I i = c;
-    if i is C == false { return 1; }
+    if (i is C) == false { return 1; }
     C d = i as C;
     if d.f() != 1 { return 2; }
 

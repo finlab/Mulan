@@ -673,6 +673,8 @@ ast::InterfaceDecl* Parser::parse_interface_decl(ast::Visibility visibility,
   }
 
   std::vector<InternedString> type_params;
+  std::vector<ast::ConstraintExpr*> type_constraints;
+  std::vector<bool> value_params;
   if (match(TokenKind::Less)) {
     DirectiveSplitGuard directive_guard(*this, pos_ - 1, "a generic parameter list", 1);
     do {
@@ -681,6 +683,21 @@ ast::InterfaceDecl* Parser::parse_interface_decl(ast::Visibility visibility,
         break;
       }
       type_params.push_back(intern(advance()));
+      bool is_value_param = false;
+      if (match(TokenKind::Colon)) {
+        // `<N: isize>` declares a compile-time value parameter (S10.3.R10).
+        if (at(TokenKind::KwIsize) &&
+            (peek(1).kind == TokenKind::Comma || peek(1).kind == TokenKind::Greater)) {
+          advance();
+          is_value_param = true;
+          type_constraints.push_back(nullptr);
+        } else {
+          type_constraints.push_back(parse_constraint());
+        }
+      } else {
+        type_constraints.push_back(nullptr);
+      }
+      value_params.push_back(is_value_param);
     } while (match(TokenKind::Comma));
     if (!consume_greater()) {
       error_expected("'>'");
@@ -688,6 +705,8 @@ ast::InterfaceDecl* Parser::parse_interface_decl(ast::Visibility visibility,
       return nullptr;
     }
   }
+
+  ScopedTypeParams type_param_scope(*this, type_params, interner_);
 
   std::vector<ast::TypeExpr*> supers;
   const std::size_t conformance_begin = pos_;
@@ -731,6 +750,9 @@ ast::InterfaceDecl* Parser::parse_interface_decl(ast::Visibility visibility,
     method.is_virtual = modifier_virtual;
     method.is_override = modifier_override;
     method.is_final = modifier_final;
+    const Token unsafe_token = peek();
+    method.is_unsafe = match(TokenKind::KwUnsafe);
+    if (method.is_unsafe) check_unsafe_fn_safety_doc(unsafe_token);
     if (match(TokenKind::KwRef)) {
       method.returns_ref = true;
     } else if (at(TokenKind::KwConst) && peek(1).kind == TokenKind::KwRef) {
@@ -756,6 +778,12 @@ ast::InterfaceDecl* Parser::parse_interface_decl(ast::Visibility visibility,
         symbol_tokens = 2;
       }
       if (!symbol.empty()) {
+        if (method.is_unsafe) {
+          error(unsafe_token, DiagId::SemaUnsupported,
+                "operators cannot be declared unsafe");
+          skip_statement();
+          continue;
+        }
         advance();  // 'operator'
         for (std::size_t i = 1; i < symbol_tokens; ++i) advance();
         if (!expect(TokenKind::LParen, "'('")) {
@@ -910,6 +938,8 @@ ast::InterfaceDecl* Parser::parse_interface_decl(ast::Visibility visibility,
   auto* declaration = program_.make<ast::InterfaceDecl>(
       finish(start), visibility, name, std::move(methods), std::move(supers),
       std::move(type_params));
+  declaration->type_constraints = std::move(type_constraints);
+  declaration->value_params = std::move(value_params);
   declaration->is_sealed = is_sealed;
   program_.interfaces.push_back(declaration);
   declared_types_.insert(std::string(interner_.view(name)));

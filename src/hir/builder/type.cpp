@@ -369,9 +369,14 @@ TypeId HirBuilder::lower_type_impl(const ast::TypeExpr& type) {
             return types_.error_type();
           }
         }
-        const TypeId base = instantiate_interface(generic_interface->second.first,
-                                                  generic_interface->second.second,
-                                                  arguments, type.span);
+        const ast::InterfaceDecl* declaration = generic_interface->second.first;
+        std::vector<TypeId> type_arguments;
+        std::vector<std::int64_t> value_arguments;
+        map_generic_arguments(declaration->type_params, declaration->value_params,
+                              type_arguments, value_arguments);
+        const TypeId base =
+            instantiate_interface(declaration, generic_interface->second.second,
+                                  type_arguments, value_arguments, type.span);
         if (!type.is_dynamic) return base;
         if (types_.is_error(base)) return base;
         if (!types_.is_interface(base)) {

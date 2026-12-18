@@ -865,6 +865,7 @@ struct InterfaceMethodDecl {
   bool is_virtual = false;
   bool is_override = false;
   bool is_final = false;
+  bool is_unsafe = false;
   bool returns_ref = false;
   bool returns_const_ref = false;
   bool is_operator = false;
@@ -895,6 +896,9 @@ struct InterfaceDecl final : Node {
   std::vector<InterfaceMethodDecl> methods;
   std::vector<TypeExpr*> supers;
   std::vector<InternedString> type_params;
+  std::vector<ConstraintExpr*> type_constraints;
+  // Parallel to type_params: `true` for `<N: isize>` value parameters (S10.3.R10).
+  std::vector<bool> value_params;
 };
 
 struct VariantAltDecl {

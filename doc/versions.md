@@ -5932,6 +5932,31 @@ Implement runtime initialization and cleanup of unit objects (decisions 128 and 
   one `atexit` registration per unit (the spec-mandated new behavior). No L1 benchmark or
   linked-size comparison was run, so no faster/smaller claim is made.
 
+#### build 850 — 2026-12-18
+
+Align parser and interface lowering with the 0.1 grammar and spec chapters.
+
+- Parser: accept `unsafe delegate (...)` type syntax (06 S06.4.R01.7); split relational
+  and equality precedence and reject chained comparisons while allowing parenthesized
+  comparisons (04 S04.3.R01); parse interface generic constraints and `<N: isize>` value
+  parameters (09 S09.3.R01.4, 10 S10.3.R02/R10); accept `unsafe` methods in interface
+  declarations and `extend` bodies (06 S06.1.R01.8, 12 S12.3.R02.2); accept `Self` as a
+  primary type-name expression (04 S04.1.R01.1).
+- AST/HIR: `InterfaceMethodDecl` and `InterfaceSig` carry `is_unsafe`; conformance and
+  static-member matching distinguish unsafe methods, and dynamic/static/extension calls
+  require an `unsafe` block. Generic interfaces now instantiate with type constraints and
+  const value parameters, check constraints at instantiation, keep value arguments in type
+  identity/display, and propagate type/value bindings into synthesized default method
+  bodies (including `Self` construction).
+- Tests: parser unit tests for unsafe delegate, comparison chaining, interface generic
+  constraints/value parameters, interface/extend unsafe methods, and `Self`; HIR unit tests
+  for these features; regression cases `iface_generic_value`, `iface_unsafe_methods` and
+  negative cases `cmp_chain`, `delegate_unsafe_call`, `iface_generic_constraint`,
+  `iface_unsafe_impl_mismatch`. Unit 646/646, regression 1292/1292, CTest 340/340.
+- Performance/size: parsing and sema-only changes; existing programs emit the same IR.
+  Interface `is_unsafe` and generic value bindings are compile-time metadata. No L1
+  benchmark or linked-size comparison was run, so no faster/smaller claim is made.
+
 #### build 849 — 2026-12-18
 
 Finalize `for move` semantics (decision 140; 05 S05.2.R04.1/R04.4/R04.19, 07 S07.4.R02.11).
