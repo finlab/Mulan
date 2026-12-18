@@ -103,6 +103,92 @@ bool has_private_unit_header(const std::filesystem::path& path) {
   return false;
 }
 
+// Rewrites a leading `private unit ...;` header to `public unit <new_name>;` so a
+// harness unit in another file can `use` the copied test unit.
+bool rewrite_private_unit_header(const std::string& text, const std::string& new_name,
+                                 std::string& out) {
+  bool saw_private = false;
+  std::size_t private_pos = 0;
+  std::size_t i = 0;
+  while (i < text.size()) {
+    const char ch = text[i];
+    if (ch == '/' && i + 1 < text.size() && text[i + 1] == '/') {
+      i += 2;
+      while (i < text.size() && text[i] != '\n') ++i;
+      continue;
+    }
+    if (ch == '/' && i + 1 < text.size() && text[i + 1] == '*') {
+      i += 2;
+      while (i + 1 < text.size() && !(text[i] == '*' && text[i + 1] == '/')) ++i;
+      i = std::min(text.size(), i + 2);
+      continue;
+    }
+    const unsigned char byte = static_cast<unsigned char>(ch);
+    if (byte == ' ' || byte == '\t' || byte == '\r' || byte == '\n' || byte == '\f' ||
+        byte == '\v') {
+      ++i;
+      continue;
+    }
+    if (byte == '_' || (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z')) {
+      const std::size_t begin = i;
+      while (i < text.size()) {
+        const unsigned char next = static_cast<unsigned char>(text[i]);
+        if (!(next == '_' || (next >= 'a' && next <= 'z') ||
+              (next >= 'A' && next <= 'Z') || (next >= '0' && next <= '9'))) {
+          break;
+        }
+        ++i;
+      }
+      const std::string_view word(text.data() + begin, i - begin);
+      if (saw_private && word == "unit") {
+        const std::size_t semi = text.find(';', i);
+        if (semi == std::string::npos) return false;
+        out = text;
+        out.replace(private_pos, semi + 1 - private_pos,
+                    "public unit " + new_name + ";");
+        return true;
+      }
+      if (word == "private") {
+        saw_private = true;
+        private_pos = begin;
+      } else {
+        saw_private = false;
+      }
+      continue;
+    }
+    saw_private = false;
+    ++i;
+  }
+  return false;
+}
+
+// Mirrors the unit's source directory next to its temporary copy so `embed("...")`
+// keeps resolving resources relative to the declaring file. Unit sources are skipped so
+// the original directory's units are not duplicated in the search roots.
+void copy_unit_resources(const std::filesystem::path& source_dir,
+                         const std::filesystem::path& dest_dir) {
+  std::error_code ec;
+  std::filesystem::directory_iterator iterator(source_dir, ec);
+  const std::filesystem::directory_iterator end;
+  for (; !ec && iterator != end; iterator.increment(ec)) {
+    const std::filesystem::directory_entry entry = *iterator;
+    const std::string name = entry.path().filename().string();
+    std::error_code entry_ec;
+    if (entry.is_directory(entry_ec)) {
+      if (name == "build" || name == ".git" || name == "node_modules") continue;
+      std::error_code create_ec;
+      std::filesystem::create_directories(dest_dir / entry.path().filename(),
+                                          create_ec);
+      copy_unit_resources(entry.path(), dest_dir / entry.path().filename());
+    } else if (entry.is_regular_file(entry_ec)) {
+      if (entry.path().extension() == ".mu") continue;
+      std::filesystem::copy_file(
+          entry.path(), dest_dir / entry.path().filename(),
+          std::filesystem::copy_options::overwrite_existing, entry_ec);
+    }
+  }
+}
+
 struct TestFile {
   std::filesystem::path path;
   std::string display;
@@ -397,6 +483,45 @@ int run_tests(const std::vector<std::string>& args,
         command = shell_quote(self) + " build " +
                   shell_quote(job.entry.string()) + " -o " +
                   shell_quote(output.string()) + " --run" + flags;
+      } else if (job.private_unit && !job.unit.empty()) {
+        // A private unit cannot be named by `use`; copy it into a temporary directory as a
+        // public unit with a unique name, mirror sibling resources for `embed`, and use a
+        // separate harness unit so a user-declared `main` never collides with ours.
+        const std::string unit_name = stem + "_unit";
+        std::ifstream source(job.entry, std::ios::binary);
+        const std::string original((std::istreambuf_iterator<char>(source)),
+                                   std::istreambuf_iterator<char>());
+        std::string rewritten;
+        const bool made_public =
+            rewrite_private_unit_header(original, unit_name, rewritten);
+        const std::filesystem::path unit_dir = temp / (stem + "-src");
+        std::error_code dir_ec;
+        std::filesystem::create_directories(unit_dir, dir_ec);
+        const std::filesystem::path unit_copy = unit_dir / (unit_name + ".mu");
+        {
+          std::ofstream stream(unit_copy, std::ios::binary);
+          stream << (made_public ? rewritten : original);
+        }
+        copy_unit_resources(job.entry.parent_path(), unit_dir);
+        const std::string use_name = made_public ? unit_name : job.unit;
+        const std::filesystem::path harness = temp / (stem + "_harness.mu");
+        {
+          std::ofstream stream(harness, std::ios::binary);
+          stream << "unit " << stem << "_harness;\nuse " << use_name
+                 << ";\n\nint main() {\n";
+          if (job.return_kind == "int") {
+            stream << "    if " << use_name << "." << job.test_name
+                   << "() != 0 { return 1; }\n";
+          } else {
+            stream << "    " << use_name << "." << job.test_name << "();\n";
+          }
+          stream << "    return 0;\n}\n";
+        }
+        command = shell_quote(self) + " build " + shell_quote(harness.string()) +
+                  " -o " + shell_quote(output.string()) + " --run" + flags +
+                  " -I " + shell_quote(unit_dir.string()) + " -I " +
+                  shell_quote(root.string()) + " -I " +
+                  shell_quote(job.entry.parent_path().string());
       } else if (job.private_unit) {
         // A private unit cannot be named by `use`; append the harness entry point to a
         // copy of the unit so the test runs in the unit's own visibility scope. Keep the
