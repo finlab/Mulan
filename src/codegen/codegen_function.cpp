@@ -335,7 +335,9 @@ const mir::UnwindEdge* statement_unwind_edge(const mir::Stmt& statement) {
         llvm::Value* handle = builder.CreateLoad(
             llvm::PointerType::getUnqual(context_), address);
         llvm::Value* data = builder.CreateGEP(
-            i8, handle, llvm::ConstantInt::get(index_type, 24));
+            i8, handle,
+            llvm::ConstantInt::get(index_type,
+                                   array_data_offset(types_.info(current).element)));
         llvm::Value* offset = builder.CreateLoad(index_type, slot(projection.index));
         const std::uint64_t element_bytes =
             (types_.info(types_.info(current).element).bits + 7) / 8;

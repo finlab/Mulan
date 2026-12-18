@@ -506,23 +506,11 @@ std::optional<FuncId> HirBuilder::select_constructor(
     }
     if (viable.size() == 1) return viable.front().first;
     if (!viable.empty()) {
-      const auto dominates = [](const auto& left, const auto& right) {
-        bool strictly_better = false;
-        const std::size_t common = std::min(left.size(), right.size());
-        for (std::size_t i = 0; i < common; ++i) {
-          if (left[i].first < right[i].first ||
-              (left[i].first == right[i].first && left[i].second < right[i].second)) {
-            return false;
-          }
-          if (left[i] != right[i]) strictly_better = true;
-        }
-        return strictly_better;
-      };
       for (const auto& [id, quality] : viable) {
         bool best = true;
         for (const auto& [other_id, other_quality] : viable) {
           if (other_id.value() == id.value()) continue;
-          if (!dominates(quality, other_quality)) {
+          if (!quality_dominates(quality, other_quality)) {
             best = false;
             break;
           }

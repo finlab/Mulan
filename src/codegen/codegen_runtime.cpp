@@ -733,6 +733,18 @@ namespace codegen_detail {
       builder.CreateRetVoid();
     }
 
+    // Dynamic arrays always use non-atomic RC (decision 138 / S13.4.R01.6); only shared
+    // classes (including String's owner buffer) use the atomic paths.
+    const auto array_rc_add = [&](llvm::IRBuilder<>& builder, llvm::Value* address,
+                                  llvm::Value* delta) {
+      llvm::Type* i64 = builder.getInt64Ty();
+      llvm::Value* previous =
+          builder.CreateAlignedLoad(i64, address, llvm::MaybeAlign(8));
+      builder.CreateAlignedStore(builder.CreateAdd(previous, delta), address,
+                                 llvm::MaybeAlign(8));
+      return previous;
+    };
+
     array_retain_hook_ = llvm::Function::Create(
         llvm::FunctionType::get(llvm::Type::getVoidTy(context_), {ptr}, false),
         llvm::GlobalValue::ExternalLinkage, "muc_rt_array_retain", *module_);
@@ -749,7 +761,7 @@ namespace codegen_detail {
               llvm::ConstantPointerNull::get(llvm::PointerType::getUnqual(context_))),
           done, increment);
       builder.SetInsertPoint(increment);
-      rc_fetch_add(builder, array_retain_hook_->getArg(0),
+      array_rc_add(builder, array_retain_hook_->getArg(0),
                    llvm::ConstantInt::get(i64, 1));
       builder.CreateBr(done);
       builder.SetInsertPoint(done);
@@ -787,7 +799,7 @@ namespace codegen_detail {
               llvm::ConstantPointerNull::get(llvm::PointerType::getUnqual(context_))),
           done, decrement);
       builder.SetInsertPoint(decrement);
-      llvm::Value* previous = rc_fetch_add(builder, array_release_hook_->getArg(0),
+      llvm::Value* previous = array_rc_add(builder, array_release_hook_->getArg(0),
                                            llvm::ConstantInt::getSigned(i64, -1));
       llvm::Value* next = builder.CreateSub(previous, llvm::ConstantInt::get(i64, 1));
       builder.CreateCondBr(
@@ -869,7 +881,7 @@ namespace codegen_detail {
               llvm::ConstantPointerNull::get(llvm::PointerType::getUnqual(context_))),
           done, decrement);
       builder.SetInsertPoint(decrement);
-      llvm::Value* previous = rc_fetch_add(
+      llvm::Value* previous = array_rc_add(
           builder, array_release_interface_hook_->getArg(0),
           llvm::ConstantInt::getSigned(i64, -1));
       llvm::Value* next = builder.CreateSub(previous, llvm::ConstantInt::get(i64, 1));
@@ -949,7 +961,7 @@ namespace codegen_detail {
               llvm::ConstantPointerNull::get(llvm::PointerType::getUnqual(context_))),
           done, decrement);
       builder.SetInsertPoint(decrement);
-      llvm::Value* previous = rc_fetch_add(
+      llvm::Value* previous = array_rc_add(
           builder, array_release_struct_hook_->getArg(0),
           llvm::ConstantInt::getSigned(i64, -1));
       llvm::Value* next = builder.CreateSub(previous, llvm::ConstantInt::get(i64, 1));

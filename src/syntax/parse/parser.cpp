@@ -124,6 +124,37 @@ void Parser::error(Span span, DiagId id, std::string message) {
   diag_.report(std::move(diagnostic));
 }
 
+void Parser::check_directive_split(std::size_t begin, std::size_t end, const char* what) {
+  if (begin >= tokens_.tokens.size()) return;
+  if (end > tokens_.tokens.size()) end = tokens_.tokens.size();
+  if (begin >= end) return;
+  const std::uint32_t arm = tokens_.tokens[begin].directive_arm;
+  for (std::size_t i = begin + 1; i < end; ++i) {
+    if (tokens_.tokens[i].directive_arm != arm) {
+      error(tokens_.tokens[i], DiagId::DirectiveError,
+            std::string("'#if' cannot split ") + what + " (18 S18.4.R02)");
+      return;
+    }
+  }
+}
+
+void Parser::check_directive_boundary(const Token& left, const Token& right,
+                                      const char* what) {
+  if (left.directive_arm != right.directive_arm) {
+    error(right, DiagId::DirectiveError,
+          std::string("'#if' cannot split ") + what + " (18 S18.4.R02)");
+  }
+}
+
+Parser::DirectiveSplitGuard::DirectiveSplitGuard(Parser& parser, std::size_t begin,
+                                                 const char* what,
+                                                 std::size_t extra_after)
+    : parser(parser), begin(begin), what(what), extra_after(extra_after) {}
+
+Parser::DirectiveSplitGuard::~DirectiveSplitGuard() {
+  parser.check_directive_split(begin, parser.pos_ + extra_after, what);
+}
+
 void Parser::error_expected(std::string_view what) {
   if (peek().kind == TokenKind::PlusPlus || peek().kind == TokenKind::MinusMinus) {
     // Postfix `++`/`--` is only a statement; reaching an expectation here means it was

@@ -17,7 +17,8 @@ use cstd.stdio;
 //   - meta >> 2: byte length
 //   - inline kind: bytes live in the 16-byte inline_buf
 //   - static kind: static_data points at immortal static bytes
-//   - heap kind: heap.owner is an RC char[] buffer; heap.data points into it
+//   - heap kind: heap.owner is a shared-class StringBuffer holding the char[] bytes
+//     (atomic ARC in parallel builds); heap.data points into it
 // String is an `unsafe union` member: the union has no automatic lifecycle. String
 // implements its own copy/move/assignment/destructor hooks and manages the RC owner
 // according to `meta` (the String class is the owner of this invariant).
@@ -29,8 +30,18 @@ private const isize __KIND_STATIC = 1;
 private const isize __KIND_HEAP = 2;
 private const isize __MAX_LENGTH = 0x7FFFFFFFFFFFFFFF as isize >> 2;
 
+// The heap owner is a shared class so String copies/releases use atomic reference
+// counting in parallel builds while ordinary `T[]` stays non-atomic RC (S13.4.R01.6,
+// S13.4.R02.5). The class owns the byte buffer; only the last handle releases it.
+private shared class StringBuffer {
+private:
+    char[] bytes;
+public:
+    StringBuffer(char[] b) { bytes = move b; }
+}
+
 private struct StringHeap {
-    char[] owner;
+    StringBuffer owner;
     char* data;
 }
 
@@ -70,7 +81,7 @@ public:
         unsafe { inline_buf = inline_value; }
     }
 
-    private String(isize meta_value, char[] owner_value, char* data_value) {
+    private String(isize meta_value, StringBuffer owner_value, char* data_value) {
         meta = meta_value;
         // SAFETY: zero the union before selecting the heap member; heap is then active.
         unsafe {
@@ -208,7 +219,8 @@ public:
             char[] buffer = new char[count];
             for i in 0..count { buffer[i] = bytes[i]; }
             char* pointer = &buffer[0];
-            return String((count << 2) | __KIND_HEAP, buffer, pointer);
+            StringBuffer owner = new StringBuffer(move buffer);
+            return String((count << 2) | __KIND_HEAP, owner, pointer);
         }
     }
 
@@ -243,7 +255,8 @@ public:
         char* pointer = null;
         // SAFETY: `owner` has at least `count` bytes and is stored in the result.
         unsafe { pointer = &owner[0]; }
-        return String((count << 2) | __KIND_HEAP, owner, pointer);
+        StringBuffer owner_ref = new StringBuffer(move owner);
+        return String((count << 2) | __KIND_HEAP, owner_ref, pointer);
     }
 
     // Copies a byte slice into a String (SSO when short; UTF-8 is not validated).
@@ -261,7 +274,8 @@ public:
             char[] buffer = new char[count];
             for i in 0..count { buffer[i] = bytes[i] as char; }
             char* pointer = &buffer[0];
-            return String((count << 2) | __KIND_HEAP, buffer, pointer);
+            StringBuffer owner = new StringBuffer(move buffer);
+            return String((count << 2) | __KIND_HEAP, owner, pointer);
         }
     }
 
@@ -329,7 +343,7 @@ public:
         }
         // SAFETY: heap views store an owned readable buffer and a data pointer inside it.
         unsafe {
-            char[] shared_owner = heap.owner;
+            StringBuffer shared_owner = heap.owner;
             char* view = heap.data + from;
             return String((take << 2) | __KIND_HEAP, shared_owner, view);
         }
@@ -355,7 +369,8 @@ public:
             for i in 0..left { buffer[i] = a.byte_unchecked(i) as char; }
             for i in 0..right { buffer[left + i] = b.byte_unchecked(i) as char; }
             char* pointer = &buffer[0];
-            return String((total << 2) | __KIND_HEAP, buffer, pointer);
+            StringBuffer owner = new StringBuffer(move buffer);
+            return String((total << 2) | __KIND_HEAP, owner, pointer);
         }
     }
 

@@ -71,6 +71,18 @@ class Parser {
   void error(const Token& token, DiagId id, std::string message);
   void error(Span span, DiagId id, std::string message);
   void error_expected(std::string_view what);
+  // Reject a syntactic element whose tokens come from different `#if` arms (18 S18.4.R02).
+  void check_directive_split(std::size_t begin, std::size_t end, const char* what);
+  void check_directive_boundary(const Token& left, const Token& right, const char* what);
+  struct DirectiveSplitGuard {
+    Parser& parser;
+    std::size_t begin;
+    const char* what;
+    std::size_t extra_after;
+    DirectiveSplitGuard(Parser& parser, std::size_t begin, const char* what,
+                        std::size_t extra_after = 0);
+    ~DirectiveSplitGuard();
+  };
 
   // declarations
   void parse_top_item();

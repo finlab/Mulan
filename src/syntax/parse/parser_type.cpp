@@ -77,6 +77,7 @@ ast::ConstraintExpr* Parser::parse_constraint_term() {
 ast::TypeExpr* Parser::parse_type() {
   NestingGuard guard(*this);
   if (!guard.ok()) return nullptr;
+  DirectiveSplitGuard directive_guard(*this, pos_, "a type", 1);
   const Span start = peek().span;
   bool is_const = false;
   bool is_weak = false;
@@ -304,6 +305,8 @@ ast::TypeExpr* Parser::parse_type_core() {
 }
 
 std::vector<ast::Param> Parser::parse_params(bool* variadic) {
+  DirectiveSplitGuard directive_guard(*this, pos_ > 0 ? pos_ - 1 : pos_,
+                                      "a parameter list", 1);
   std::vector<ast::Param> params;
   if (at(TokenKind::RParen)) return params;
 

@@ -107,6 +107,10 @@ class Generator {
   [[nodiscard]] bool aggregate_lifecycle(TypeId id) const;
   llvm::Value* operand_address(llvm::IRBuilder<>& builder, const mir::Operand& value);
   static llvm::Value* data_pointer_of(llvm::IRBuilder<>& builder, llvm::Value* value);
+  // Byte offset of element data inside an RC dynamic-array block: at least the 24-byte
+  // `{rc, len, borrow}` header, rounded up to the element type's natural alignment so
+  // over-aligned elements stay aligned (13 S13.3.R02.3).
+  [[nodiscard]] std::uint64_t array_data_offset(TypeId element) const;
   // Address of the active-borrow word: class objects carry it after their fields,
   // dynamic arrays at [rc, len, borrow, data].
   llvm::Value* borrow_word_address(llvm::IRBuilder<>& builder, TypeId type_id,
@@ -246,16 +250,16 @@ class Generator {
   llvm::Value* promote_vararg(llvm::IRBuilder<>& builder, llvm::Value* value, TypeId type_id);
   std::pair<llvm::Value*, llvm::Value*> load_rc_counts(llvm::IRBuilder<>& builder,
                                                        llvm::Value* pointer);
-  // Atomic fetch-add of the 64-bit count at `address` (a dynamic array header, offset 0)
-  // when the build may run on multiple threads; a plain load/add/store under
-  // --single-thread. Returns the previous count.
+  // Atomic fetch-add of the 64-bit count at `address` when the build may run on multiple
+  // threads; a plain load/add/store under --single-thread. Returns the previous count.
+  // Dynamic arrays always use non-atomic RC (decision 138); this is used for shared classes.
   llvm::Value* rc_fetch_add(llvm::IRBuilder<>& builder, llvm::Value* address,
                             llvm::Value* delta);
   // Low 32 bits are the strong count; high 32 bits are the weak count.
   llvm::Value* pack_rc_counts(llvm::IRBuilder<>& builder, llvm::Value* strong,
                               llvm::Value* weak);
   llvm::BasicBlock* block_at(BlockId id);
-  // Dynamic-array reference-count updates are atomic unless the build is single-threaded.
+  // Shared-class atomic counts are enabled unless the build is single-threaded.
   bool atomic_counts_ = true;
   // Set when the module emits muc_rt_gate_* calls (shared class lock/gate paths).
   bool uses_gate_runtime_ = false;

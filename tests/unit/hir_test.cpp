@@ -1947,7 +1947,7 @@ MU_TEST(hir, lowers_generic_interfaces) {
 
 MU_TEST(hir, lowers_generic_struct_methods) {
   Lowered lowered(
-      "struct Box<T> { T value; T get() const { return this->value; } }\n"
+      "struct Box<T> { T value; T get() const { return this.value; } }\n"
       "int main() { Box<int> b = {7}; return b.get() - 7; }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());

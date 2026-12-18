@@ -2,7 +2,7 @@ struct Box<T> {
     T value;
 
     T get() const {
-        return this->value;
+        return this.value;
     }
 }
 

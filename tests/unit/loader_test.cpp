@@ -411,3 +411,36 @@ MU_TEST(loader, accepts_float_constant_below_the_int64_upper_bound) {
   Loaded loaded(dir.path / "main.mu");
   CHECK(!loaded.diag.has_errors());
 }
+
+MU_TEST(loader, entry_must_be_in_a_library_top_level_directory) {
+  TempDir dir;
+  std::filesystem::create_directories(dir.path / "app" / "sub");
+  dir.write("app/main.mu", "int main() { return 0; }\n");
+  dir.write("app/sub/nested.mu", "int main() { return 0; }\n");
+  {
+    muc::SourceManager sources;
+    muc::DiagnosticSink diag;
+    muc::StringInterner interner;
+    const muc::TargetInfo target = muc::host_target();
+    muc::BuildConfig build;
+    const std::vector<std::filesystem::path> roots{dir.path};
+    const muc::LoadedUnits ok =
+        muc::load_units(dir.path / "app" / "main.mu", sources, interner, target, build, {},
+                        diag, roots);
+    CHECK(ok.ok);
+    CHECK(!diag.has_errors());
+  }
+  {
+    muc::SourceManager sources;
+    muc::DiagnosticSink diag;
+    muc::StringInterner interner;
+    const muc::TargetInfo target = muc::host_target();
+    muc::BuildConfig build;
+    const std::vector<std::filesystem::path> roots{dir.path};
+    const muc::LoadedUnits bad =
+        muc::load_units(dir.path / "app" / "sub" / "nested.mu", sources, interner, target,
+                        build, {}, diag, roots);
+    CHECK(!bad.ok);
+    CHECK(diag.has_errors());
+  }
+}

@@ -997,7 +997,7 @@ namespace codegen_detail {
             llvm::Type* i64 = llvm::Type::getInt64Ty(context_);
             llvm::Type* i8 = llvm::Type::getInt8Ty(context_);
             // Header: { rc@0, outer length@8, active borrows@16 }, then the element data.
-            const std::uint64_t data_offset = 24;
+            const std::uint64_t data_offset = array_data_offset(data.element);
             llvm::Value* length = operand(builder, data.length);
             const std::uint64_t element_bytes =
                 (types_.info(data.element).bits + 7) / 8;
@@ -1019,8 +1019,8 @@ namespace codegen_detail {
                 llvm::ConstantInt::get(i64, data_offset),
                 builder.CreateMul(length,
                                   llvm::ConstantInt::get(i64, element_bytes)));
-            // The element data starts 24 bytes in; over-align so the elements meet their
-            // natural alignment regardless of the payload's own base alignment.
+            // The element data starts at the aligned data offset; over-align the block so the
+            // elements meet their natural alignment regardless of the payload's own alignment.
             llvm::Value* block = emit_alloc(
                 builder, bytes,
                 std::max<std::uint64_t>(16, types_.info(data.element).align));
@@ -1039,7 +1039,8 @@ namespace codegen_detail {
             llvm::Type* i8 = llvm::Type::getInt8Ty(context_);
             llvm::Value* handle = operand(builder, data.array);
             llvm::Value* data_address = builder.CreateGEP(
-                i8, handle, llvm::ConstantInt::get(i64, 24));
+                i8, handle,
+                llvm::ConstantInt::get(i64, array_data_offset(data.element)));
             llvm::Value* index = operand(builder, data.index);
             const std::uint64_t element_bytes =
                 (types_.info(data.element).bits + 7) / 8;

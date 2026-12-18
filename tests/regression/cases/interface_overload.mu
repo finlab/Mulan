@@ -5,7 +5,7 @@ unit interface_overload;
 // value category.
 
 interface Pick {
-    int pick(int x);
+    int pick(long x);
     int pick(const ref int x);
     int pick(bool flag);
     int tag() const;
@@ -15,7 +15,7 @@ class Item : Pick {
     int base;
 
     Item(int b) { base = b; }
-    int pick(int x) { return base + x; }
+    int pick(long x) { return base + (x as int); }
     int pick(const ref int x) { return base - x; }
     int pick(bool flag) { if (flag) { return base; } return 0; }
     int tag() const { return base; }

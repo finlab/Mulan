@@ -42,9 +42,13 @@ ast::VariantDecl* Parser::parse_variant_decl(ast::Visibility visibility,
     return nullptr;
   }
   const InternedString name = intern(advance());
+  if (!at_end()) {
+    check_directive_boundary(previous_token(), peek(), "a type declaration");
+  }
   std::vector<InternedString> type_params;
   std::vector<ast::ConstraintExpr*> type_constraints;
   if (match(TokenKind::Less)) {
+    DirectiveSplitGuard directive_guard(*this, pos_ - 1, "a generic parameter list", 1);
     do {
       if (!at(TokenKind::Identifier)) {
         error(peek(), DiagId::ParseExpectedToken, "expected a type parameter name");
@@ -123,10 +127,14 @@ ast::UnionDecl* Parser::parse_union_decl(ast::Visibility visibility,
     return nullptr;
   }
   const InternedString name = intern(advance());
+  if (!at_end()) {
+    check_directive_boundary(previous_token(), peek(), "a type declaration");
+  }
   std::vector<InternedString> type_params;
   std::vector<ast::ConstraintExpr*> type_constraints;
   std::vector<bool> value_params;
   if (match(TokenKind::Less)) {
+    DirectiveSplitGuard directive_guard(*this, pos_ - 1, "a generic parameter list", 1);
     do {
       if (!at(TokenKind::Identifier)) {
         error(peek(), DiagId::ParseExpectedToken, "expected a type parameter name");
@@ -335,6 +343,9 @@ ast::EnumDecl* Parser::parse_enum_decl(ast::Visibility visibility) {
     return nullptr;
   }
   const InternedString name = intern(advance());
+  if (!at_end()) {
+    check_directive_boundary(previous_token(), peek(), "a type declaration");
+  }
   ast::TypeExpr* underlying = nullptr;
   if (match(TokenKind::Colon)) {
     underlying = parse_type();
