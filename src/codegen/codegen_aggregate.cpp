@@ -560,7 +560,9 @@ namespace codegen_detail {
     const auto payload_lifecycle = [&](TypeId payload) {
       return aggregate_lifecycle(payload) || types_.needs_lifecycle(payload);
     };
-    llvm::Value* tag = builder.CreateLoad(i32, base);
+    llvm::Value* tag = info.is_niche_variant
+                           ? emit_niche_tag(builder, id, base)
+                           : builder.CreateLoad(i32, base);
     auto* exit_block = llvm::BasicBlock::Create(context_, "done", function);
     for (std::size_t alt = 0; alt < info.alternatives.size(); ++alt) {
       bool any = false;

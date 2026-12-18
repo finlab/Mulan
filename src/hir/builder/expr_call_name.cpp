@@ -52,6 +52,9 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
                 *call.args[i],
                 types_.info(expected).alternatives[*alt].payload[i]));
           }
+          if (!validate_niche_option_some(expected, *alt, args, expr.span)) {
+            return make_error(expr.span);
+          }
           return finish(
               add(expected, hir::HirVariantConstruct{*alt, std::move(args)}));
         }

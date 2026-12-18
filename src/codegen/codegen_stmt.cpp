@@ -61,8 +61,22 @@ namespace codegen_detail {
           if constexpr (std::is_same_v<T, mir::AssignStmt>) {
             llvm::Value* value = rvalue(builder, data.rvalue);
             if (value != nullptr) {
-              llvm::Value* address = place_address(builder, data.place);
-              builder.CreateStore(value, address);
+              TypeId niche_type;
+              mir::Place niche_payload;
+              if (niche_variant_tag_place(data.place, niche_type, niche_payload)) {
+                // Tagless Option: storing None (0) clears the payload; Some (1) leaves the
+                // payload for the following payload store.
+                llvm::Value* address = place_address(builder, niche_payload);
+                llvm::Type* storage = type(niche_type);
+                llvm::Value* current = builder.CreateLoad(storage, address);
+                llvm::Value* zero = llvm::Constant::getNullValue(storage);
+                llvm::Value* is_none = builder.CreateICmpEQ(
+                    value, llvm::ConstantInt::get(llvm::Type::getInt32Ty(context_), 0));
+                builder.CreateStore(builder.CreateSelect(is_none, zero, current), address);
+              } else {
+                llvm::Value* address = place_address(builder, data.place);
+                builder.CreateStore(value, address);
+              }
             }
           } else if constexpr (std::is_same_v<T, mir::ClearStmt>) {
             llvm::Value* address = place_address(builder, data.place);

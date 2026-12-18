@@ -391,11 +391,13 @@ mir::Operand MirLowering::lower_expr_question(const hir::HirExpr& expr,
   emit(mir::Stmt{expr.span, std::move(read_tag)});
 
   const MirLocalId success = new_temp(types_.bool_type());
+  const std::uint32_t success_alt = data.is_option ? 1u : 0u;
+  const std::uint32_t failure_alt = data.is_option ? 0u : 1u;
   mir::AssignStmt compare;
   compare.place = mir::Place{success, {}};
   compare.rvalue = mir::BinaryRvalue{
       BinaryOp::Equal, mir::Operand{types_.int_type(), mir::Place{tag, {}}},
-      mir::Operand{types_.int_type(), mir::IntConstant{0}}};
+      mir::Operand{types_.int_type(), mir::IntConstant{success_alt}}};
   emit(mir::Stmt{expr.span, std::move(compare)});
 
   const BlockId success_block = new_block();
@@ -413,7 +415,7 @@ mir::Operand MirLowering::lower_expr_question(const hir::HirExpr& expr,
       expr.type,
       mir::Place{temp,
                  {mir::Projection{mir::Projection::Kind::VariantPayload,
-                                  MirLocalId{}, 0, 0}}}};
+                                  MirLocalId{}, success_alt, 0}}}};
   extract.fresh = true;
   emit(mir::Stmt{expr.span, std::move(extract)});
   set_terminator(mir::GotoTerminator{cont_block});
@@ -429,19 +431,19 @@ mir::Operand MirLowering::lower_expr_question(const hir::HirExpr& expr,
                              {mir::Projection{mir::Projection::Kind::VariantTag,
                                               MirLocalId{}, 0, 0}}};
   set_tag.rvalue =
-      mir::Operand{types_.int_type(), mir::IntConstant{1}};
+      mir::Operand{types_.int_type(), mir::IntConstant{failure_alt}};
   emit(mir::Stmt{expr.span, std::move(set_tag)});
   if (!data.is_option) {
     mir::AssignStmt set_error;
     set_error.place = mir::Place{
         fallback,
         {mir::Projection{mir::Projection::Kind::VariantPayload,
-                         MirLocalId{}, 1, 0}}};
+                         MirLocalId{}, failure_alt, 0}}};
     set_error.rvalue = mir::Operand{
-        types_.info(function_->return_type).alternatives[1].payload[0],
+        types_.info(function_->return_type).alternatives[failure_alt].payload[0],
         mir::Place{temp,
                    {mir::Projection{mir::Projection::Kind::VariantPayload,
-                                    MirLocalId{}, 1, 0}}}};
+                                    MirLocalId{}, failure_alt, 0}}}};
     emit(mir::Stmt{expr.span, std::move(set_error)});
   }
   mir::ReturnTerminator ret;
@@ -610,7 +612,8 @@ mir::Operand MirLowering::lower_expr_call(const hir::HirExpr& expr,
 
 mir::Operand MirLowering::lower_expr_weak_upgrade_option(const hir::HirExpr& expr,
                                               const hir::HirWeakUpgradeOption& data) {
-  const TypeId element = types_.info(expr.type).alternatives[0].payload[0];
+  // Option alternatives are [None, Some]; Some carries the upgraded handle.
+  const TypeId element = types_.info(expr.type).alternatives[1].payload[0];
   const MirLocalId upgraded = new_temp(element);
   mir::WeakUpgradeStmt upgrade;
   upgrade.destination = upgraded;
@@ -650,8 +653,8 @@ mir::Operand MirLowering::lower_expr_weak_upgrade_option(const hir::HirExpr& exp
     mir::AssignStmt tag;
     tag.place = mir::Place{
         destination,
-        {mir::Projection{mir::Projection::Kind::VariantTag, MirLocalId{}, 1, 0}}};
-    tag.rvalue = mir::Operand{types_.int_type(), mir::IntConstant{1}};
+        {mir::Projection{mir::Projection::Kind::VariantTag, MirLocalId{}, 0, 0}}};
+    tag.rvalue = mir::Operand{types_.int_type(), mir::IntConstant{0}};
     emit(mir::Stmt{expr.span, std::move(tag)});
   }
   set_terminator(mir::GotoTerminator{join_block});
@@ -661,13 +664,13 @@ mir::Operand MirLowering::lower_expr_weak_upgrade_option(const hir::HirExpr& exp
     mir::AssignStmt tag;
     tag.place = mir::Place{
         destination,
-        {mir::Projection{mir::Projection::Kind::VariantTag, MirLocalId{}, 0, 0}}};
-    tag.rvalue = mir::Operand{types_.int_type(), mir::IntConstant{0}};
+        {mir::Projection{mir::Projection::Kind::VariantTag, MirLocalId{}, 1, 0}}};
+    tag.rvalue = mir::Operand{types_.int_type(), mir::IntConstant{1}};
     emit(mir::Stmt{expr.span, std::move(tag)});
     mir::AssignStmt payload;
     payload.place = mir::Place{
         destination,
-        {mir::Projection{mir::Projection::Kind::VariantPayload, MirLocalId{}, 0, 0}}};
+        {mir::Projection{mir::Projection::Kind::VariantPayload, MirLocalId{}, 1, 0}}};
     payload.rvalue = mir::Operand{element, mir::Place{upgraded, {}}};
     payload.moves = true;  // transfer the upgraded reference into the payload
     emit(mir::Stmt{expr.span, std::move(payload)});

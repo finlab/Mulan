@@ -65,6 +65,12 @@ namespace codegen_detail {
         [&](const auto& data) -> llvm::Value* {
           using T = std::decay_t<decltype(data)>;
           if constexpr (std::is_same_v<T, mir::Place>) {
+            TypeId niche_type;
+            mir::Place niche_payload;
+            if (niche_variant_tag_place(data, niche_type, niche_payload)) {
+              return emit_niche_tag(builder, niche_type,
+                                    place_address(builder, niche_payload));
+            }
             return builder.CreateLoad(type(value.type), place_address(builder, data));
           } else if constexpr (std::is_same_v<T, mir::IntConstant>) {
             return int_constant(type(value.type), data.value);

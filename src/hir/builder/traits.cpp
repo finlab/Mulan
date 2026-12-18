@@ -675,16 +675,47 @@ TypeId HirBuilder::option_variant_type(TypeId element, Span span) {
     return types_.error_type();
   }
   std::vector<VariantAlt> alternatives;
-  alternatives.push_back({"Some", {element}, {}});
   alternatives.push_back({"None", {}, {}});
-  const TypeId instance = types_.variant_type(
-      "Option<" + std::to_string(element.value()) + ">",
-      "Option<" + type_name(element) + ">", alternatives);
+  alternatives.push_back({"Some", {element}, {}});
+  const std::string key = "Option<" + std::to_string(element.value()) + ">";
+  const std::string display = "Option<" + type_name(element) + ">";
+  const TypeId instance =
+      types_.is_nullable_niche(element)
+          ? types_.niche_variant_type(key, display, alternatives, element)
+          : types_.variant_type(key, display, alternatives);
   generic_instance_args_[instance.value()] = {"Option", {element}, {}};
   if (!type_mentions_self(element)) {
     declare_builtin_extension_methods("Option", {element}, instance);
   }
   return instance;
+}
+
+bool HirBuilder::validate_niche_option_some(TypeId variant_type,
+                                            std::uint32_t alternative,
+                                            const std::vector<HirExprId>& args,
+                                            Span span) {
+  if (!types_.is_niche_variant(variant_type)) return true;
+  const TypeInfo& info = types_.info(variant_type);
+  if (alternative >= info.alternatives.size() || args.empty()) return true;
+  if (info.alternatives[alternative].name != "Some") return true;
+  HirExprId value = args[0];
+  while (value.valid()) {
+    const hir::HirExpr& expr = unit_.expr(value);
+    if (const auto* convert = std::get_if<hir::HirConvert>(&expr.data)) {
+      value = convert->value;
+    } else if (const auto* cast = std::get_if<hir::HirCast>(&expr.data)) {
+      value = cast->value;
+    } else {
+      break;
+    }
+  }
+  if (!value.valid()) return true;
+  if (std::holds_alternative<hir::HirNullLiteral>(unit_.expr(value).data)) {
+    error(span, DiagId::SemaTypeMismatch,
+          "Option<nullable handle>.Some(null) is not allowed; use None");
+    return false;
+  }
+  return true;
 }
 
 TypeId HirBuilder::result_variant_type(TypeId ok, TypeId err, Span span) {

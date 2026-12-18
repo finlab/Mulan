@@ -404,6 +404,10 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
                   i < alt.payload.size() ? alt.payload[i] : types_.error_type();
               args.push_back(build_expr(*call.args[i], expected_arg));
             }
+            if (!validate_niche_option_some(*variant_type, *alternative, args,
+                                            expr.span)) {
+              return make_error(expr.span);
+            }
             return finish(add(*variant_type,
                               hir::HirVariantConstruct{*alternative, std::move(args)}));
           }
