@@ -321,7 +321,8 @@ std::optional<FuncId> HirBuilder::synthesize_static_interface_default(
 }
 
 void HirBuilder::synthesize_static_interface_defaults(
-    TypeId instance, const std::vector<TypeId>& interfaces) {
+    TypeId instance, const std::vector<TypeId>& interfaces,
+    std::uint32_t source_unit, ast::Visibility source_visibility) {
   const std::uint32_t saved_unit = current_unit_;
   const auto saved_bindings = type_bindings_;
   std::vector<TypeId> ordered = interfaces;
@@ -412,6 +413,8 @@ void HirBuilder::synthesize_static_interface_defaults(
       static_method_ids_.emplace(key, id);
       static_method_private_.emplace(key, false);
       synthesized_static_defaults_[key] = {interface_type, signature.declaration};
+      default_static_sources_[key] = {interface_type, signature.declaration, source_unit,
+                                      source_visibility};
       bodies_.push_back({id, nullptr, signature.declaration->body, instance,
                          LocalId{}, false, interface_unit, bindings, {}, true, {}});
       current_unit_ = saved_unit;
@@ -422,7 +425,8 @@ void HirBuilder::synthesize_static_interface_defaults(
 }
 
 void HirBuilder::synthesize_interface_defaults(
-    TypeId instance, const std::vector<TypeId>& interfaces) {
+    TypeId instance, const std::vector<TypeId>& interfaces,
+    std::uint32_t source_unit, ast::Visibility source_visibility) {
   const std::uint32_t saved_unit = current_unit_;
   const auto saved_bindings = type_bindings_;
   for (TypeId interface_type : interfaces) {
@@ -571,6 +575,8 @@ void HirBuilder::synthesize_interface_defaults(
         const FuncId id = unit_.add_function(std::move(apply_returns_ref(synthesized)));
         static_method_ids_.emplace(key, id);
         synthesized_static_defaults_[key] = {interface_type, signature.declaration};
+        default_static_sources_[key] = {interface_type, signature.declaration,
+                                        source_unit, source_visibility};
         static_method_private_.emplace(key, false);
         bodies_.push_back({id, nullptr, signature.declaration->body, instance,
                            LocalId{}, false, interface_unit, default_bindings, {}, true,
@@ -580,7 +586,36 @@ void HirBuilder::synthesize_interface_defaults(
       }
 
       const std::uint64_t key = method_key(instance, signature.name);
-      if (find_interface_implementation(instance, signature).has_value()) continue;
+      if (const auto existing = find_interface_implementation(instance, signature);
+          existing.has_value()) {
+        // A synthesized default from an unrelated interface with the same signature is an
+        // explicit ambiguity (same rule as static defaults), never first-declaration-wins.
+        const auto source = default_method_sources_.find(existing->value());
+        if (source != default_method_sources_.end() &&
+            source->second.interface_type != interface_type &&
+            source->second.declaration != signature.declaration) {
+          std::vector<TypeId> existing_supers;
+          collect_supers(source->second.interface_type, existing_supers);
+          const bool existing_derived =
+              std::find(existing_supers.begin(), existing_supers.end(), interface_type) !=
+              existing_supers.end();
+          std::vector<TypeId> current_supers;
+          collect_supers(interface_type, current_supers);
+          const bool current_derived =
+              std::find(current_supers.begin(), current_supers.end(),
+                        source->second.interface_type) != current_supers.end();
+          if (!existing_derived && !current_derived) {
+            error(signature.declaration != nullptr ? signature.declaration->span : Span{},
+                  DiagId::SemaDuplicateName,
+                  "ambiguous interface default '" +
+                      std::string(interner_.view(signature.name)) + "' for '" +
+                      type_name(instance) + "' from '" + type_name(interface_type) +
+                      "' and '" + type_name(source->second.interface_type) +
+                      "'; provide a matching method");
+          }
+        }
+        continue;
+      }
       if (!has_default) {
         missing("method");
         continue;
@@ -611,6 +646,8 @@ void HirBuilder::synthesize_interface_defaults(
         method_ids_.emplace(key, id);
         method_private_.emplace(key, false);
       }
+      default_method_sources_[id.value()] = {interface_type, signature.declaration,
+                                             source_unit, source_visibility};
       bodies_.push_back({id, nullptr, signature.declaration->body, instance,
                          this_local, signature.is_const, interface_unit,
                          default_bindings, {}, false, {}});

@@ -821,6 +821,7 @@ void HirBuilder::check_conformance() {
             const std::uint64_t key =
                 required.is_operator ? method_key(owner_type, required.operator_symbol)
                                      : method_key(owner_type, required.name);
+            std::optional<FuncId> existing_default;
             bool already_synthesized = false;
             if (required.is_operator) {
               for (FuncId existing : operator_ids_[key]) {
@@ -836,16 +837,48 @@ void HirBuilder::check_conformance() {
                 }
                 if (same) {
                   already_synthesized = true;
+                  existing_default = existing;
                   break;
                 }
               }
             } else {
-              already_synthesized =
-                  find_interface_implementation(owner_type, required).has_value();
+              existing_default = find_interface_implementation(owner_type, required);
+              already_synthesized = existing_default.has_value();
             }
             if (has_default) {
               if (types_.is_error(owner_type)) continue;
               if (already_synthesized) {
+                // A synthesized default from an unrelated interface with the same
+                // signature is an explicit ambiguity (same rule as static defaults).
+                if (existing_default.has_value()) {
+                  const auto source =
+                      default_method_sources_.find(existing_default->value());
+                  if (source != default_method_sources_.end() &&
+                      source->second.interface_type != interface_type &&
+                      source->second.declaration != required.declaration) {
+                    std::vector<TypeId> existing_supers;
+                    collect_supers(source->second.interface_type, existing_supers);
+                    std::vector<TypeId> current_supers;
+                    collect_supers(interface_type, current_supers);
+                    const bool related =
+                        std::find(existing_supers.begin(), existing_supers.end(),
+                                  interface_type) != existing_supers.end() ||
+                        std::find(current_supers.begin(), current_supers.end(),
+                                  source->second.interface_type) != current_supers.end();
+                    if (!related) {
+                      error(required.declaration != nullptr
+                                ? required.declaration->span
+                                : Span{},
+                            DiagId::SemaDuplicateName,
+                            "ambiguous interface default '" +
+                                std::string(interner_.view(required.name)) + "' for '" +
+                                std::string(interner_.view(declaration->name)) +
+                                "' from '" + type_name(interface_type) + "' and '" +
+                                type_name(source->second.interface_type) +
+                                "'; provide a matching method");
+                    }
+                  }
+                }
                 // A shared ancestor's default was already materialized through another path.
                 continue;
               }
@@ -916,6 +949,15 @@ void HirBuilder::check_conformance() {
                   method_ids_.emplace(key, id);
                   method_private_.emplace(key, false);
                 }
+                SynthesizedDefaultSource source_provenance{interface_type,
+                                                           required.declaration};
+                if (item.is_evidence) {
+                  const ExtensionEvidence& evidence =
+                      extension_evidence_[item.evidence_index];
+                  source_provenance.unit = evidence.unit;
+                  source_provenance.visibility = evidence.visibility;
+                }
+                default_method_sources_[id.value()] = source_provenance;
                 bodies_.push_back({id, nullptr, required.declaration->body, owner_type,
                                    this_local, required.is_const, found_decl.second,
                                    {{interner_.intern("Self"), owner_type}}, {}, false, {}});
@@ -1037,7 +1079,8 @@ void HirBuilder::check_conformance() {
     if (!evidence.valid) continue;
     const std::uint32_t saved_unit = current_unit_;
     current_unit_ = evidence.unit;
-    synthesize_static_interface_defaults(evidence.target, evidence.conformed);
+    synthesize_static_interface_defaults(evidence.target, evidence.conformed,
+                                         evidence.unit, evidence.visibility);
     current_unit_ = saved_unit;
   }
   for (const ExtensionEvidence& evidence : extension_evidence_) {
