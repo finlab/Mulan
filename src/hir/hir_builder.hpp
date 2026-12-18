@@ -1077,6 +1077,7 @@ class HirBuilder {
     Span span;
     std::vector<TypeId> local_types;
     std::vector<InternedString> local_names;
+    std::vector<bool> local_is_ref;
     bool captured_this = false;
     TypeId this_type;
   };
@@ -1135,10 +1136,16 @@ class HirBuilder {
       std::uint64_t constant_length, bool has_constant_length, LocalId length_local,
       HirExprId stride, bool has_step, Span span, HirExprId& out_length,
       LocalId& out_stride_local);
-  [[nodiscard]] std::vector<HirExprId> para_capture_values(
+  struct ParaCaptureList {
+    std::vector<HirExprId> values;
+    std::vector<bool> moves;
+    std::vector<FuncId> hooks;
+  };
+  [[nodiscard]] ParaCaptureList para_capture_values(
       const ParaLiftedSection& section, Span span);
+  void append_para_capture(ParaCaptureList& out, LocalId local, Span span);
   LocalId add_para_delegate(const ParaLiftedSection& section,
-                            std::vector<HirExprId> captures, Span span);
+                            ParaCaptureList captures, Span span);
   LocalId add_para_handle(Span span);
   void validate_para_captures();
   // Records the captures of the current `para` section for validate_para_captures(), which

@@ -168,6 +168,11 @@ struct HirMakeCapturingDelegate {
   std::vector<HirExprId> captures;
   bool has_frame_ref = false;
   int frame_depth = 0;
+  // Optional per-capture metadata (empty means legacy copy-only capture). A hook, when
+  // valid, constructs the env field from the capture source; `capture_moves` marks a
+  // source whose ownership transfers into the env.
+  std::vector<bool> capture_moves{};
+  std::vector<FuncId> capture_hooks{};
 };
 
 // Wrap a function-pointer value as a delegate (null environment, no captures).

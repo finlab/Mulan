@@ -1063,9 +1063,38 @@ namespace codegen_detail {
                 env_drop(data.env_type),
                 builder.CreateStructGEP(type(data.env_type), env, 1));
             const TypeInfo& env_info = types_.info(data.env_type);
+            const bool hook_aware = data.capture_hooks.size() == data.captures.size();
             for (std::size_t i = 0; i < data.captures.size(); ++i) {
-              llvm::Value* capture = operand(builder, data.captures[i]);
               const TypeId capture_type = env_info.fields[i + 2].type;
+              llvm::Value* destination = builder.CreateStructGEP(
+                  type(data.env_type), env, static_cast<unsigned>(i + 2));
+              if (hook_aware) {
+                const bool moving =
+                    i < data.capture_moves.size() && data.capture_moves[i];
+                const FuncId hook = data.capture_hooks[i];
+                if (hook.valid()) {
+                  llvm::Value* source_address =
+                      operand_address(builder, data.captures[i]);
+                  builder.CreateCall(llvm_functions_.at(hook.value()),
+                                     {destination, source_address});
+                } else {
+                  llvm::Value* capture = operand(builder, data.captures[i]);
+                  builder.CreateStore(capture, destination);
+                  if (moving) {
+                    if (const auto* place =
+                            std::get_if<mir::Place>(&data.captures[i].value)) {
+                      llvm::Value* source_address = place_address(builder, *place);
+                      builder.CreateStore(
+                          llvm::Constant::getNullValue(type(capture_type)),
+                          source_address);
+                    }
+                  } else {
+                    emit_retain_at(builder, capture_type, destination);
+                  }
+                }
+                continue;
+              }
+              llvm::Value* capture = operand(builder, data.captures[i]);
               const bool weak_capture = env_info.fields[i + 2].is_weak;
               if (types_.is_class(capture_type)) {
                 if (weak_capture) {
@@ -1078,10 +1107,7 @@ namespace codegen_detail {
                     array_retain_hook_,
                     {builder.CreateExtractValue(capture, {1})});
               }
-              builder.CreateStore(
-                  capture,
-                  builder.CreateStructGEP(type(data.env_type), env,
-                                          static_cast<unsigned>(i + 2)));
+              builder.CreateStore(capture, destination);
             }
             llvm::Value* destination = slot(data.destination);
             builder.CreateStore(

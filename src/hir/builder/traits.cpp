@@ -753,6 +753,7 @@ void HirBuilder::check_para_captures(Span span) {
       if (value >= current_->locals.size()) continue;
       pending.local_types.push_back(current_->locals[value].type);
       pending.local_names.push_back(current_->locals[value].name);
+      pending.local_is_ref.push_back(current_->locals[value].is_ref);
     }
   }
   pending.captured_this = captured_this_;
@@ -793,11 +794,20 @@ void HirBuilder::validate_para_captures() {
           error(pending.span, DiagId::ThreadCaptureNotSendable, message);
         }
       }
-      std::unordered_set<std::uint32_t> seen;
-      if (!type_copyable(type, seen)) {
+      if (i < pending.local_is_ref.size() && pending.local_is_ref[i]) {
+        error(pending.span, DiagId::SemaUnsupported,
+              "'para' cannot capture a ref binding '" +
+                  std::string(interner_.view(name)) + "'");
+        continue;
+      }
+      std::unordered_set<std::uint32_t> copy_seen;
+      const bool copyable = type_copyable(type, copy_seen);
+      std::unordered_set<std::uint32_t> move_seen;
+      const bool movable = type_movable(type, move_seen);
+      if (!copyable && !movable) {
         error(pending.span, DiagId::SemaUnsupported,
               "'para' capture '" + std::string(interner_.view(name)) +
-                  "' must be copyable");
+                  "' must be copyable or movable");
       }
     }
     if (pending.captured_this) {
