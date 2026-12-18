@@ -592,7 +592,7 @@ std::optional<hir::HirPlace> HirBuilder::resolve_place_impl(const ast::Expr& tar
       // S03.2.R03.9): write the field path (`a.v` / `p->v`) instead of a bare name.
     }
     if (const auto external = find_extern_var(identifier.name, target.span);
-        external.has_value() && external->is_runtime_object) {
+        external.has_value()) {
       return build_unit_object_place(*external, target.span, "access");
     }
     bool visible_constant = false;
