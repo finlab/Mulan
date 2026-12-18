@@ -2508,6 +2508,23 @@ MU_TEST(hir, declares_unsafe_unit_variables) {
       "class C { int v; C() { v = 0; } }\nunsafe C global;\n"
       "int main() { return 0; }\n");
   CHECK(non_pod.diag.has_errors());
+  Lowered static_member(
+      "struct S { int x; int get() const { return x; } }\n"
+      "unsafe S g;\n"
+      "int read() { // SAFETY: test global\n unsafe { return g.get() + g.x; } }\n"
+      "int main() { return read(); }\n");
+  CHECK(!static_member.diag.has_errors());
+  CHECK(!static_member.verify().has_value());
+  CHECK(Lowered(
+            "struct S { int x; int get() const { return x; } }\n"
+            "unsafe S g;\n"
+            "int main() { return g.get(); }\n")
+            .reports(muc::DiagId::UnsafeUnitVarAccess));
+  CHECK(Lowered(
+            "struct S { int x; int get() const { return x; } }\n"
+            "unsafe S g;\n"
+            "int main() { return g.x; }\n")
+            .reports(muc::DiagId::UnsafeUnitVarAccess));
 }
 
 MU_TEST(hir, lowers_runtime_unit_initializers) {
