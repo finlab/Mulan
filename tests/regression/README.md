@@ -4,8 +4,11 @@ This directory holds the language regression corpus ported from the phase 0
 suite (`draft-validation-b306` tag), rewritten to the current specification.
 
 - `cases/` — `.mu` programs compiled and run by `muc`.
-- `expected/` — expected stdout, plus optional `@exit <code>` and `@ <args>`
-  marker lines. Use `@exit abort` for a runtime abort on the host platform.
+- `expected/` — expected stdout, plus optional `@exit <code>`, `@ <args>`, and
+  `@requires <feature>` marker lines. Use `@exit abort` for a runtime abort on the
+  host platform. `@requires` skips the case unless the host target supports the
+  named feature (for example `@requires parallel-para` on targets that use the
+  sequential `para` lowering).
 - `run.py` — runner; compares program stdout and exit code.
 
 Run all cases directly, through CTest, or filter by name:

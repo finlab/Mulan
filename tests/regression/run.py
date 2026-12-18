@@ -11,6 +11,8 @@ Expected files support two marker lines (stripped before comparison):
     @exit abort    require the platform's abort status as reported by muc --run
     @ <args>        extra arguments appended to ``muc build`` (for example
                     ``@ --bounds=off``)
+    @requires <f>   skip unless the host target supports feature <f> (currently
+                    `parallel-para`, i.e. not the sequential para lowering)
 
 Negative cases live in ``tests/regression/errors`` and must fail ``muc --check``.
 Their expected files contain one ``@error <DIAG_ID>`` line per required diagnostic.
@@ -49,11 +51,12 @@ def default_muc() -> Path:
     return ROOT / "build" / name
 
 
-def parse_expected(path: Path) -> tuple[str, int, list[str]]:
+def parse_expected(path: Path) -> tuple[str, int, list[str], list[str]]:
     text = path.read_text(encoding="utf-8")
     body: list[str] = []
     exit_code = 0
     extra: list[str] = []
+    requires: list[str] = []
     for line in text.splitlines():
         if line.startswith("@exit "):
             status = line[len("@exit ") :].strip()
@@ -61,6 +64,8 @@ def parse_expected(path: Path) -> tuple[str, int, list[str]]:
                 exit_code = 3 if os.name == "nt" else 128 + signal.SIGABRT
             else:
                 exit_code = int(status)
+        elif line.startswith("@requires "):
+            requires.extend(line[len("@requires ") :].split())
         elif line.startswith("@ "):
             extra.extend(line[2:].split())
         else:
@@ -68,7 +73,27 @@ def parse_expected(path: Path) -> tuple[str, int, list[str]]:
     stdout = "\n".join(body)
     if body:
         stdout += "\n"
-    return stdout, exit_code, extra
+    return stdout, exit_code, extra, requires
+
+
+def compiler_features(muc: Path) -> set[str]:
+    """Derive the host-target feature set from ``muc --dump-target``."""
+    try:
+        proc = subprocess.run([str(muc), "--dump-target"], capture_output=True, text=True,
+                              timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return set()
+    if proc.returncode != 0:
+        return set()
+    facts: dict[str, str] = {}
+    for line in proc.stdout.splitlines():
+        name, _, value = line.strip().partition(" ")
+        if name in ("os", "arch"):
+            facts[name] = value.strip()
+    features: set[str] = set()
+    if facts.get("arch") == "x86_64" and facts.get("os") in ("windows", "linux"):
+        features.add("parallel-para")
+    return features
 
 
 def program_stdout(raw: str) -> str:
@@ -132,7 +157,7 @@ def run_case(muc: Path, libs: Path, name: str, entry: Path, include_dir: Path | 
 
     The report is buffered instead of printed so concurrent runs can emit it in case order.
     """
-    want, want_exit, extra = parse_expected(expected)
+    want, want_exit, extra, _ = parse_expected(expected)
     exe = workdir / (name + (".exe" if os.name == "nt" else ""))
     cmd = [str(muc), "-I", str(libs)]
     if include_dir is not None:
@@ -163,19 +188,22 @@ def run_case(muc: Path, libs: Path, name: str, entry: Path, include_dir: Path | 
     return False, lines
 
 
-def parse_error_expected(path: Path) -> list[str]:
+def parse_error_expected(path: Path) -> tuple[list[str], list[str]]:
     tokens: list[str] = []
+    requires: list[str] = []
     for line in path.read_text(encoding="utf-8").splitlines():
         if line.startswith("@error "):
             token = line[len("@error ") :].strip()
             if token and token not in tokens:
                 tokens.append(token)
-    return tokens
+        elif line.startswith("@requires "):
+            requires.extend(line[len("@requires ") :].split())
+    return tokens, requires
 
 
 def run_error_case(muc: Path, libs: Path, name: str, entry: Path, include_dir: Path | None,
                    expected: Path, verbose: bool) -> bool:
-    want = parse_error_expected(expected)
+    want, _ = parse_error_expected(expected)
     if not want:
         return False, [f"FAIL {name}: no @error marker in {expected}"]
     cmd = [str(muc), "-I", str(libs)]
@@ -272,27 +300,44 @@ def main() -> int:
     shutil.rmtree(workdir, ignore_errors=True)
     workdir.mkdir(parents=True, exist_ok=True)
 
+    features = compiler_features(args.muc)
+
     # Cases are independent — each builds its own executable under ``workdir`` and reads
     # only its own output — so they can run concurrently. Results are still reported in
     # declaration order, which keeps a failure list stable between runs.
-    def execute(job: tuple[str, Path, Path | None, bool]) -> tuple[bool, list[str]]:
+    def skip_lines(name: str, missing: list[str]) -> list[str]:
+        return [f"SKIP {name} (requires {', '.join(missing)})"]
+
+    def execute(job: tuple[str, Path, Path | None, bool]) -> tuple[str, list[str]]:
         name, entry, include_dir, is_error = job
         if is_error:
             expected = ERRORS_EXPECTED / (name + ".txt")
             if not expected.is_file():
-                return False, [f"FAIL {name}: missing {expected}"]
-            return run_error_case(args.muc, args.libs, name, entry, include_dir, expected,
-                                  args.verbose)
-        expected = EXPECTED / (name + ".txt")
-        if not expected.is_file():
-            return False, [f"FAIL {name}: missing {expected}"]
-        return run_case(args.muc, args.libs, name, entry, include_dir, expected,
-                        args.verbose, workdir, args.eh, args.release)
+                return "fail", [f"FAIL {name}: missing {expected}"]
+            _, requires = parse_error_expected(expected)
+            missing = [feature for feature in requires if feature not in features]
+            if missing:
+                return "skip", skip_lines(name, missing)
+            ok, lines = run_error_case(args.muc, args.libs, name, entry, include_dir, expected,
+                                       args.verbose)
+        else:
+            expected = EXPECTED / (name + ".txt")
+            if not expected.is_file():
+                return "fail", [f"FAIL {name}: missing {expected}"]
+            _, _, _, requires = parse_expected(expected)
+            missing = [feature for feature in requires if feature not in features]
+            if missing:
+                return "skip", skip_lines(name, missing)
+            ok, lines = run_case(args.muc, args.libs, name, entry, include_dir, expected,
+                                 args.verbose, workdir, args.eh, args.release)
+        return ("pass" if ok else "fail"), lines
 
     jobs = [(n, e, i, False) for n, e, i in cases]
     jobs += [(n, e, i, True) for n, e, i in errors]
 
     passed = 0
+    skipped = 0
+    failed = 0
     try:
         if args.jobs > 1:
             with ThreadPoolExecutor(max_workers=args.jobs) as pool:
@@ -300,10 +345,15 @@ def main() -> int:
                 results = [future.result() for future in futures]
         else:
             results = [execute(job) for job in jobs]
-        for ok, lines in results:
+        for status, lines in results:
             for line in lines:
                 print(line)
-            passed += ok
+            if status == "pass":
+                passed += 1
+            elif status == "skip":
+                skipped += 1
+            else:
+                failed += 1
     finally:
         if args.keep_builds:
             print(f"\nbuilds kept in {workdir}", file=sys.stderr)
@@ -311,8 +361,11 @@ def main() -> int:
             shutil.rmtree(workdir, ignore_errors=True)
 
     total = len(cases) + len(errors)
-    print(f"\n{passed}/{total} passed")
-    return 0 if passed == total else 1
+    if skipped:
+        print(f"\n{passed}/{total} passed, {skipped} skipped")
+    else:
+        print(f"\n{passed}/{total} passed")
+    return 0 if failed == 0 else 1
 
 
 if __name__ == "__main__":

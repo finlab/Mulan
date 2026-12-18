@@ -1,1 +1,2 @@
+@requires parallel-para
 para move capture ok
