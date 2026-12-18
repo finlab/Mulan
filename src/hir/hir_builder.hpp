@@ -1252,6 +1252,9 @@ class HirBuilder {
   int para_section_depth_ = 0;
   std::vector<int> para_loop_floors_;
   int unsafe_depth_ = 0;
+  // Value-block/match-arm tails report a dedicated missing-value diagnostic; suppress the
+  // generic void->T conversion error while the tail expression is built with an expected type.
+  bool allow_void_value_tail_ = false;
   int catch_depth_ = 0;
   struct CatchScope {
     TypeId type;

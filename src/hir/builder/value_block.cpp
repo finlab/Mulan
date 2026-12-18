@@ -69,6 +69,11 @@ HirExprId HirBuilder::build_value_block_parts(const ast::BlockStmt* block,
     }
   }
   pending_stmts_.clear();
+  struct VoidTailGuard {
+    bool& flag;
+    explicit VoidTailGuard(bool& f) : flag(f) { flag = true; }
+    ~VoidTailGuard() { flag = false; }
+  } void_tail_guard{allow_void_value_tail_};
   HirExprId value = build_expr(*tail_expr, expected);
   std::vector<HirStmtId> tail_pending = std::move(pending_stmts_);
   pending_stmts_.clear();

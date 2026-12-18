@@ -301,12 +301,18 @@ std::optional<std::vector<std::uint8_t>> HirBuilder::eval_static_data(
         const std::int64_t begin = first->integer;
         const std::int64_t end = last->integer;
         std::uint64_t count = 0;
+        bool count_overflow = false;
         if (begin <= end) {
           const std::uint64_t distance =
               static_cast<std::uint64_t>(end) - static_cast<std::uint64_t>(begin);
-          count = range.inclusive ? distance + 1 : distance;
+          if (range.inclusive && distance == std::numeric_limits<std::uint64_t>::max()) {
+            count_overflow = true;
+          } else {
+            count = range.inclusive ? distance + 1 : distance;
+          }
         }
-        if (produced + count > array.length) {
+        if (count_overflow || count > array.length ||
+            produced > array.length - count) {
           error(element->span, DiagId::SemaTypeMismatch,
                 "range fill exceeds the array literal length");
           return std::nullopt;

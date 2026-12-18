@@ -36,6 +36,7 @@ using namespace hir_detail;
 HirExprId HirBuilder::coerce(HirExprId value, TypeId expected, Span span) {
   if (!value.valid() || !expected.valid()) return value;
   const TypeId actual = unit_.expr(value).type;
+  if (allow_void_value_tail_ && types_.is_void(actual)) return value;
   HirExprId converted = value;
   if (convert_to(converted, expected, implicit_conversion_allowed())) return converted;
   error(span, DiagId::SemaTypeMismatch,
