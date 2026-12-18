@@ -256,12 +256,17 @@ public void copy_static<T, N: isize>(ref T[N] dst, const ref T[N] src) {
 }
 
 // Rounds `value` up to the next multiple of `alignment`. The alignment must be a positive
-// power of two; anything else raises `InvalidOperationError`.
+// power of two; anything else raises `InvalidOperationError`. Rounding past the isize
+// maximum raises `ArithmeticError` in every profile.
 public isize align_up(isize value, isize alignment) {
     if alignment <= 0 or (alignment & (alignment - 1)) != 0 {
         throw InvalidOperationError();
     }
-    return (value + alignment - 1) & ~(alignment - 1);
+    isize mask = alignment - 1;
+    if value > (0x7FFFFFFFFFFFFFFF as isize) - mask {
+        throw ArithmeticError();
+    }
+    return (value + mask) & ~mask;
 }
 
 // Moves the value out of a slot; the call site writes `take(move slot)`, so the place is

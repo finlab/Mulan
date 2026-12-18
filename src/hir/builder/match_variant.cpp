@@ -861,7 +861,15 @@ HirStmtId HirBuilder::build_match_arm_body(const ast::MatchArmAst& arm,
       if (id.valid()) block.stmts.push_back(id);
     }
     pending_stmts_.clear();
-    HirExprId value = build_expr(*tail_expr, result_type);
+    HirExprId value;
+    {
+      struct VoidTailGuard {
+        bool& flag;
+        explicit VoidTailGuard(bool& f) : flag(f) { flag = true; }
+        ~VoidTailGuard() { flag = false; }
+      } void_tail_guard{allow_void_value_tail_};
+      value = build_expr(*tail_expr, result_type);
+    }
     std::vector<HirStmtId> local_pending = std::move(pending_stmts_);
     pending_stmts_.clear();
     active_local_borrows_.resize(saved_borrows);
@@ -902,7 +910,15 @@ HirStmtId HirBuilder::build_match_arm_body(const ast::MatchArmAst& arm,
   }
   std::vector<HirStmtId> saved_pending = std::move(pending_stmts_);
   pending_stmts_.clear();
-  HirExprId value = build_expr(*single_expr->expr, result_type);
+  HirExprId value;
+  {
+    struct VoidTailGuard {
+      bool& flag;
+      explicit VoidTailGuard(bool& f) : flag(f) { flag = true; }
+      ~VoidTailGuard() { flag = false; }
+    } void_tail_guard{allow_void_value_tail_};
+    value = build_expr(*single_expr->expr, result_type);
+  }
   std::vector<HirStmtId> local_pending = std::move(pending_stmts_);
   pending_stmts_ = std::move(saved_pending);
   if (!value.valid()) return HirStmtId{};
