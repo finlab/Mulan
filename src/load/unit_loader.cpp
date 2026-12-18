@@ -890,9 +890,13 @@ class Loader {
         const std::string part = segment.string();
         if (!part.empty()) segments.push_back(part);
       }
-      if (entry && under_search_root && !root_is_entry_dir && segments.size() <= 1) {
+      // S15.3.R01.2/R01.7: an entry file must sit in a library's top-level directory
+      // (`<root>/<library>/<entry>.mu`), not directly under the search root or in a
+      // library subdirectory. A search root equal to the entry directory is the implicit
+      // library exception.
+      if (entry && under_search_root && !root_is_entry_dir && segments.size() != 2) {
         report(DiagId::UnitFileOutsideLibrary, sources_.full_span(file),
-               "unit file must be inside a library directory");
+               "entry unit file must be in a library's top-level directory");
         return std::nullopt;
       }
       for (std::size_t i = 0; i < segments.size(); ++i) {

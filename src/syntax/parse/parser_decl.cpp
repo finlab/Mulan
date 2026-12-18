@@ -69,6 +69,10 @@ void Parser::parse_top_item() {
     case TokenKind::KwInternal: visibility = ast::Visibility::Internal; advance(); break;
     default: break;
   }
+  if (visibility != ast::Visibility::None && !at_end()) {
+    check_directive_boundary(previous_token(), peek(),
+                             "a visibility modifier from its declaration");
+  }
   // Contextual `builtin` marks a toolchain-provided function declaration (S18.5.R10).
   const bool is_builtin = match(TokenKind::KwBuiltin);
   // Contextual `type` introduces a unit-level type alias (S10.3.R06).
@@ -588,11 +592,15 @@ void Parser::parse_function(ast::Visibility visibility, bool is_unsafe,
   }
   const Span name_span = peek().span;
   const InternedString name = intern(advance());
+  if (!at_end()) {
+    check_directive_boundary(previous_token(), peek(), "a function signature");
+  }
 
   std::vector<InternedString> type_params;
   std::vector<ast::ConstraintExpr*> type_constraints;
   std::vector<bool> value_params;
   if (match(TokenKind::Less)) {
+    DirectiveSplitGuard directive_guard(*this, pos_ - 1, "a generic parameter list", 1);
     do {
       if (!at(TokenKind::Identifier)) {
         error(peek(), DiagId::ParseExpectedToken, "expected a type parameter name");
@@ -712,6 +720,7 @@ ast::TypeAliasDecl* Parser::parse_type_alias(ast::Visibility visibility) {
   std::vector<ast::ConstraintExpr*> type_constraints;
   std::vector<bool> value_params;
   if (match(TokenKind::Less)) {
+    DirectiveSplitGuard directive_guard(*this, pos_ - 1, "a generic parameter list", 1);
     do {
       if (!at(TokenKind::Identifier)) {
         error(peek(), DiagId::ParseExpectedToken, "expected a type parameter name");
@@ -810,6 +819,7 @@ std::vector<ast::FuncDecl*> Parser::parse_extend_methods() {
     std::vector<ast::ConstraintExpr*> method_type_constraints;
     std::vector<bool> method_value_params;
     if (match(TokenKind::Less)) {
+    DirectiveSplitGuard directive_guard(*this, pos_ - 1, "a generic parameter list", 1);
       do {
         if (!at(TokenKind::Identifier)) {
           error(peek(), DiagId::ParseExpectedToken,

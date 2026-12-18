@@ -289,7 +289,13 @@ ast::Expr* Parser::parse_postfix() {
     }
     if (at(TokenKind::Dot) || at(TokenKind::Arrow)) {
       const bool arrow = at(TokenKind::Arrow);
+      const Span op_span = peek().span;
       advance();
+      if (arrow && expr != nullptr && expr->kind == ast::NodeKind::This) {
+        error(op_span, DiagId::SemaTypeMismatch,
+              "'this' is a reference, not a pointer; use 'this.f'");
+        return nullptr;
+      }
       if (!at(TokenKind::Identifier)) {
         error(peek(), DiagId::ParseExpectedToken, "expected a field name after '.'");
         return nullptr;

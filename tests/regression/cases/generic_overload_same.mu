@@ -17,7 +17,7 @@ struct Trio<T> {
 T first<T>(Pair<T> p) { return p.a; }
 T first<T>(Trio<T> t) { return t.c; }
 
-T pick<T>(T x) { return x + 1; }
+T pick<T>(ref T x) { return x + 1; }
 T pick<T>(const ref T x) { return x + 2; }
 
 int main() {
@@ -25,8 +25,9 @@ int main() {
     Trio<bool> trio = { true, false, true };
     if (first(pair) != 1) { return 1; }
     if (first(trio) != true) { return 2; }
-    if (pick(5) != 6) { return 3; }
-    const int value = 5;
-    if (pick(value) != 7) { return 4; }
+    int value = 5;
+    if (pick(value) != 6) { return 3; }
+    const int cvalue = 5;
+    if (pick(cvalue) != 7) { return 4; }
     return 0;
 }

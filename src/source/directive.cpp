@@ -41,6 +41,7 @@ struct Frame {
   std::size_t parent_arm = kNoDirectiveArm;
   bool forced = false;
   std::size_t forced_ordinal = 0;
+  std::uint32_t arm_id = 0;
 };
 
 enum class TypeKindish { Other, Int, Bool, Float };
@@ -104,6 +105,7 @@ DirectiveSpliceResult splice_impl(const TokenStream& tokens, const SourceManager
   }
 
   std::vector<Frame> stack;
+  std::uint32_t next_arm_id = 0;
   bool comptime_visible = false;
   std::map<std::string, DirectiveValue> user_consts;
   std::unordered_set<std::string> active_units;
@@ -360,8 +362,10 @@ DirectiveSpliceResult splice_impl(const TokenStream& tokens, const SourceManager
   // Observe complete declarations in the selected token stream. Only ordinary braces
   // introduce a scope; arm boundary braces never reach this stream.
   std::size_t statement_begin = 0;
-  const auto emit = [&](const Token& token) {
-    out.tokens.push_back(token);
+  const auto emit = [&](const Token& token, std::uint32_t arm = 0) {
+    Token emitted = token;
+    emitted.directive_arm = arm;
+    out.tokens.push_back(emitted);
     if (token.kind == TokenKind::LBrace) {
       ++content_depth;
     } else if (token.kind == TokenKind::RBrace) {
@@ -396,12 +400,15 @@ DirectiveSpliceResult splice_impl(const TokenStream& tokens, const SourceManager
           continue;
         }
         if (!frame.active) continue;
+        emit(content, frame.arm_id);
+        continue;
       }
       emit(content);
     }
   };
 
   const auto begin_arm = [&](Frame& frame, std::size_t brace, bool active) {
+    frame.arm_id = ++next_arm_id;
     if (arms == nullptr) return;
     DirectiveArm arm;
     arm.opening = frame.arm_opening;

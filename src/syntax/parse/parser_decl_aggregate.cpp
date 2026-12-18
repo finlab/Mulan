@@ -30,7 +30,11 @@ using namespace parser_detail;
 ast::StructDecl* Parser::parse_struct_decl(ast::Visibility visibility,
                                            ast::LayoutSpec layout, bool is_class) {
   const Span start = peek().span;
+  const Token keyword_token = peek();
   advance();  // 'struct' or 'class'
+  if (at(TokenKind::Identifier)) {
+    check_directive_boundary(keyword_token, peek(), "a type declaration");
+  }
 
   if (!at(TokenKind::Identifier)) {
     error(peek(), DiagId::ParseExpectedToken,
@@ -39,11 +43,15 @@ ast::StructDecl* Parser::parse_struct_decl(ast::Visibility visibility,
     return nullptr;
   }
   const InternedString name = intern(advance());
+  if (!at_end()) {
+    check_directive_boundary(previous_token(), peek(), "a type declaration");
+  }
 
   std::vector<InternedString> type_params;
   std::vector<ast::ConstraintExpr*> type_constraints;
   std::vector<bool> value_params;
   if (match(TokenKind::Less)) {
+    DirectiveSplitGuard directive_guard(*this, pos_ - 1, "a generic parameter list", 1);
     do {
       if (!at(TokenKind::Identifier)) {
         error(peek(), DiagId::ParseExpectedToken, "expected a type parameter name");
@@ -75,7 +83,9 @@ ast::StructDecl* Parser::parse_struct_decl(ast::Visibility visibility,
   ScopedTypeParams type_param_scope(*this, type_params, interner_);
 
   std::vector<ast::TypeExpr*> interfaces;
+  const std::size_t conformance_begin = pos_;
   if (match(TokenKind::Colon)) {
+    DirectiveSplitGuard directive_guard(*this, conformance_begin, "a conformance list", 1);
     do {
       ast::TypeExpr* interface = parse_type();
       if (interface == nullptr) break;
@@ -96,8 +106,15 @@ ast::StructDecl* Parser::parse_struct_decl(ast::Visibility visibility,
     if ((at(TokenKind::KwPublic) || at(TokenKind::KwPrivate)) &&
         peek(1).kind == TokenKind::Colon) {
       section_private = at(TokenKind::KwPrivate);
+      const Token vis_token = peek();
       advance();
+      const Token colon_token = peek();
       advance();
+      check_directive_boundary(vis_token, colon_token, "a visibility section");
+      if (!at(TokenKind::RBrace) && !at_end()) {
+        check_directive_boundary(colon_token, peek(),
+                                 "a visibility section from its members");
+      }
       continue;
     }
     if (at(TokenKind::KwInternal)) {
@@ -111,7 +128,10 @@ ast::StructDecl* Parser::parse_struct_decl(ast::Visibility visibility,
     if ((at(TokenKind::KwPublic) || at(TokenKind::KwPrivate)) &&
         peek(1).kind != TokenKind::Colon) {
       member_private = at(TokenKind::KwPrivate);
+      const Token vis_token = peek();
       advance();
+      check_directive_boundary(vis_token, peek(),
+                               "a visibility modifier from its declaration");
     }
     // `promote` / `unsafe promote` at member position (03 S03.2.R03). `promote` is a
     // contextual keyword; a method named `promote` is not reachable at this position.
@@ -506,10 +526,14 @@ ast::StructDecl* Parser::parse_struct_decl(ast::Visibility visibility,
         continue;
       }
       const InternedString method_name = intern(advance());
+      if (!at_end()) {
+        check_directive_boundary(previous_token(), peek(), "a method signature");
+      }
       std::vector<InternedString> method_type_params;
       std::vector<ast::ConstraintExpr*> method_type_constraints;
       std::vector<bool> method_value_params;
       if (match(TokenKind::Less)) {
+    DirectiveSplitGuard directive_guard(*this, pos_ - 1, "a generic parameter list", 1);
         do {
           if (!at(TokenKind::Identifier)) {
             error(peek(), DiagId::ParseExpectedToken,
@@ -644,9 +668,13 @@ ast::InterfaceDecl* Parser::parse_interface_decl(ast::Visibility visibility,
     return nullptr;
   }
   const InternedString name = intern(advance());
+  if (!at_end()) {
+    check_directive_boundary(previous_token(), peek(), "a type declaration");
+  }
 
   std::vector<InternedString> type_params;
   if (match(TokenKind::Less)) {
+    DirectiveSplitGuard directive_guard(*this, pos_ - 1, "a generic parameter list", 1);
     do {
       if (!at(TokenKind::Identifier)) {
         error(peek(), DiagId::ParseExpectedToken, "expected a type parameter name");
@@ -662,7 +690,10 @@ ast::InterfaceDecl* Parser::parse_interface_decl(ast::Visibility visibility,
   }
 
   std::vector<ast::TypeExpr*> supers;
+  const std::size_t conformance_begin = pos_;
   if (match(TokenKind::Colon)) {
+    DirectiveSplitGuard directive_guard(*this, conformance_begin,
+                                        "an interface inheritance list", 1);
     do {
       ast::TypeExpr* super = parse_type();
       if (super == nullptr) break;

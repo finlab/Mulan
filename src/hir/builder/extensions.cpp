@@ -690,13 +690,11 @@ void HirBuilder::declare_builtin_extension_methods(std::string_view base_name,
         }
       }
     }
-    // Extension methods on a generic type are checked on first call: an unused method must
-    // not reject an instantiation whose type argument cannot support it (`Option<T>` with a
-    // move-only T and an unused copying `unwrap`).
-    lazy_extension_bodies_.emplace(
-        id.value(), BodyEntry{id, method, nullptr, instance, this_local,
-                              method->is_const_method, extension.unit,
-                              std::move(bindings), std::move(value_bindings), false, {}});
+    // S10.6.R06.6 / S12.4.R06.2: signature and body are both checked at instantiation time
+    // against the concrete type; an unused method still rejects an unsupported instantiation.
+    bodies_.push_back(BodyEntry{id, method, nullptr, instance, this_local,
+                                method->is_const_method, extension.unit,
+                                std::move(bindings), std::move(value_bindings), false, {}});
   }
   type_bindings_ = saved_bindings;
   value_bindings_ = saved_values;

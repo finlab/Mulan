@@ -469,7 +469,10 @@ void HirBuilder::collect_signature_closure() {
         }
       }
       for (const ast::FuncDecl* method : declaration->methods) {
-        if (effective_visibility(method->visibility) == ast::Visibility::Private) continue;
+        if (method->is_private ||
+            effective_visibility(method->visibility) == ast::Visibility::Private) {
+          continue;
+        }
         check_leak(method->return_type, declaration->visibility, method->span);
         for (const ast::Param& param : method->params) {
           check_leak(param.type, declaration->visibility, param.span);

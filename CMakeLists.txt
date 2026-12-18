@@ -522,7 +522,7 @@ if(MUC_BUILD_TESTS)
 
   # The prelude core compiles eagerly when it is the entry unit; keep every body checked.
   set(MUC_PRELUDE "${CMAKE_CURRENT_SOURCE_DIR}/libs/std/core/string.mu")
-  add_test(NAME cli_check_prelude COMMAND muc --check "${MUC_PRELUDE}")
+  add_test(NAME cli_check_prelude COMMAND muc --check -I "${CMAKE_CURRENT_SOURCE_DIR}/libs/std" "${MUC_PRELUDE}")
   set_tests_properties(cli_check_prelude PROPERTIES
     PASS_REGULAR_EXPRESSION "ok: .* functions")
 

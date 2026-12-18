@@ -1,6 +1,5 @@
 unit option_nomove;
 
-use std.option;
 use cstd.stdio;
 
 nomove struct P { int x; }

@@ -501,14 +501,8 @@ TypeId HirBuilder::lower_type_impl(const ast::TypeExpr& type) {
         return types_.error_type();
       }
       if (array.length == nullptr) {
-        // S13.3.R02.3: the element area follows the 24-byte array header, which is at most
-        // 8-byte aligned, so an over-aligned element type would be misaligned on the heap.
-        if (types_.info(element).align > 8) {
-          error(type.span, DiagId::SemaUnsupported,
-                "dynamic array element type '" + std::string(types_.name(element)) +
-                    "' has alignment greater than 8");
-          return types_.error_type();
-        }
+        // Over-aligned elements are supported: the allocation is aligned to the element
+        // type and the element data offset is rounded up to that alignment (13 S13.3.R02.3).
         return types_.dynamic_array_of(element);
       }
       std::uint64_t length_value = 0;

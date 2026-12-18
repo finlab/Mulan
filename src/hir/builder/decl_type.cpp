@@ -1386,6 +1386,28 @@ void HirBuilder::complete_prelude_string_body() {
         }
       };
   collect_fields(string_decl->fields);
+  // Helper aggregates can reference further helper aggregates (String -> StringHeap ->
+  // StringBuffer); close `wanted` transitively before ordering completion.
+  bool wanted_changed = true;
+  while (wanted_changed) {
+    wanted_changed = false;
+    for (PendingAggregate& entry : pending_aggregates_) {
+      if (entry.declaration == nullptr || entry.type == string_type_) continue;
+      const std::string name(interner_.view(entry.declaration->name));
+      if (!wanted.contains(name)) continue;
+      const std::size_t before = wanted.size();
+      collect_fields(entry.declaration->fields);
+      if (wanted.size() != before) wanted_changed = true;
+    }
+    for (PendingUnion& entry : pending_unions_) {
+      if (entry.declaration == nullptr) continue;
+      const std::string name(interner_.view(entry.declaration->name));
+      if (!wanted.contains(name)) continue;
+      const std::size_t before = wanted.size();
+      collect_fields(entry.declaration->fields);
+      if (wanted.size() != before) wanted_changed = true;
+    }
+  }
 
   bool progress = true;
   while (progress) {

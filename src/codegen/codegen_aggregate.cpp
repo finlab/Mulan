@@ -292,6 +292,14 @@ namespace codegen_detail {
   }
 
 
+  std::uint64_t Generator::array_data_offset(TypeId element) const {
+    const TypeId base = types_.unqualified(element);
+    const std::uint64_t align =
+        std::max<std::uint64_t>(1, types_.valid(base) ? types_.info(base).align : 1);
+    return ((24 + align - 1) / align) * align;
+  }
+
+
   llvm::Value* Generator::borrow_word_address(llvm::IRBuilder<>& builder, TypeId type_id,
                                    llvm::Value* handle) {
     const TypeId base = types_.unqualified(type_id);
@@ -345,7 +353,7 @@ namespace codegen_detail {
       builder.CreateCall(
           hook, {value, element_size, element_drop,
                  llvm::ConstantInt::get(
-                     llvm::Type::getInt64Ty(context_), 24)});
+                     llvm::Type::getInt64Ty(context_), array_data_offset(element))});
       return;
     }
     if (types_.is_interface_value(base)) {

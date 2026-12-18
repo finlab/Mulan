@@ -584,9 +584,14 @@ class HirBuilder {
     hir::ParamMode mode = hir::ParamMode::Value;
     bool is_ref = false;
   };
-  // Value-category compatibility and rank for one argument under a parameter mode.
+  // Value-category compatibility and mode code for one argument under a parameter mode
+  // (0 = by value, 1 = const ref, 2 = ref, 3 = move); nullopt = not viable.
   [[nodiscard]] static std::optional<int> argument_mode_rank(
       CallArgumentCategory category, hir::ParamMode mode);
+  // C++ overload-resolution dominance over per-argument (conversion, mode) qualities.
+  [[nodiscard]] static bool quality_dominates(
+      const std::vector<std::pair<int, int>>& left,
+      const std::vector<std::pair<int, int>>& right);
   [[nodiscard]] std::vector<CallArgumentInfo> classify_call_arguments(
       const std::vector<ast::Expr*>& args);
   // Ranks one candidate against the arguments: (exact type match, mode rank) per argument.

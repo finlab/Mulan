@@ -410,25 +410,56 @@ std::vector<HirBuilder::CallArgumentInfo> HirBuilder::classify_call_arguments(
 
 std::optional<int> HirBuilder::argument_mode_rank(CallArgumentCategory category,
                                                   hir::ParamMode mode) {
+  // Feasibility follows S06.3.R01.3 (Mulan place rules); the returned code is only used by
+  // quality_dominates for C++ reference-binding tie-breaks.
   switch (category) {
     case CallArgumentCategory::MutableLvalue:
-      if (mode == hir::ParamMode::Ref) return 3;
-      if (mode == hir::ParamMode::ConstRef || mode == hir::ParamMode::Value ||
-          mode == hir::ParamMode::Const) {
-        return 2;
-      }
+      if (mode == hir::ParamMode::Ref) return 2;
+      if (mode == hir::ParamMode::ConstRef) return 1;
+      if (mode == hir::ParamMode::Value || mode == hir::ParamMode::Const) return 0;
       return std::nullopt;
     case CallArgumentCategory::ConstLvalue:
-      if (mode == hir::ParamMode::ConstRef) return 3;
-      if (mode == hir::ParamMode::Value || mode == hir::ParamMode::Const) return 1;
+      if (mode == hir::ParamMode::ConstRef) return 1;
+      if (mode == hir::ParamMode::Value || mode == hir::ParamMode::Const) return 0;
       return std::nullopt;
     case CallArgumentCategory::Prvalue:
     case CallArgumentCategory::MoveArg:
-      if (mode == hir::ParamMode::Move) return 2;
-      if (mode == hir::ParamMode::Value || mode == hir::ParamMode::Const) return 1;
+      if (mode == hir::ParamMode::Move) return 3;
+      if (mode == hir::ParamMode::Value || mode == hir::ParamMode::Const) return 0;
       return std::nullopt;
   }
   return std::nullopt;
+}
+
+bool HirBuilder::quality_dominates(const std::vector<std::pair<int, int>>& left,
+                                   const std::vector<std::pair<int, int>>& right) {
+  // S06.3.R01.3-4 (C++ overload resolution): compare conversion sequences first; within the
+  // same conversion rank, reference bindings only beat other reference bindings
+  // (`ref` > `const ref`, `move` > `const ref`). By-value versus any reference mode is a
+  // tie and therefore ambiguous.
+  const auto mode_compare = [](int l, int r) -> int {
+    if (l == r) return 0;
+    const int by_value = 0;
+    if (l == by_value || r == by_value) return 0;
+    if (l == 2 && r == 1) return 1;   // ref > const ref
+    if (l == 1 && r == 2) return -1;
+    if (l == 3 && r == 1) return 1;   // move > const ref
+    if (l == 1 && r == 3) return -1;
+    return 0;
+  };
+  bool strictly_better = false;
+  const std::size_t common = std::min(left.size(), right.size());
+  for (std::size_t i = 0; i < common; ++i) {
+    if (left[i].first < right[i].first) return false;
+    if (left[i].first > right[i].first) {
+      strictly_better = true;
+      continue;
+    }
+    const int cmp = mode_compare(left[i].second, right[i].second);
+    if (cmp < 0) return false;
+    if (cmp > 0) strictly_better = true;
+  }
+  return strictly_better;
 }
 
 std::optional<std::vector<std::pair<int, int>>> HirBuilder::rank_call_arguments(
@@ -576,24 +607,12 @@ std::optional<FuncId> HirBuilder::choose_overload(
           "no matching overload for '" + std::string(what) + "'");
     return std::nullopt;
   }
-  const auto dominates = [](const auto& left, const auto& right) {
-    bool strictly_better = false;
-    // A variadic or defaulted tail has no ranking; compare the common prefix.
-    const std::size_t common = std::min(left.size(), right.size());
-    for (std::size_t i = 0; i < common; ++i) {
-      if (left[i].first < right[i].first ||
-          (left[i].first == right[i].first && left[i].second < right[i].second)) {
-        return false;
-      }
-      if (left[i] != right[i]) strictly_better = true;
-    }
-    return strictly_better;
-  };
+
   for (const auto& [id, quality] : viable) {
     bool best = true;
     for (const auto& [other_id, other_quality] : viable) {
       if (other_id.value() == id.value()) continue;
-      if (!dominates(quality, other_quality)) {
+      if (!quality_dominates(quality, other_quality)) {
         best = false;
         break;
       }
@@ -636,24 +655,12 @@ std::optional<std::size_t> HirBuilder::choose_interface_signature(
           "no matching overload for interface method '" + std::string(what) + "'");
     return std::nullopt;
   }
-  const auto dominates = [](const auto& left, const auto& right) {
-    bool strictly_better = false;
-    // A variadic or defaulted tail has no ranking; compare the common prefix.
-    const std::size_t common = std::min(left.size(), right.size());
-    for (std::size_t i = 0; i < common; ++i) {
-      if (left[i].first < right[i].first ||
-          (left[i].first == right[i].first && left[i].second < right[i].second)) {
-        return false;
-      }
-      if (left[i] != right[i]) strictly_better = true;
-    }
-    return strictly_better;
-  };
+
   for (const auto& [index, quality] : viable) {
     bool best = true;
     for (const auto& [other_index, other_quality] : viable) {
       if (other_index == index) continue;
-      if (!dominates(quality, other_quality)) {
+      if (!quality_dominates(quality, other_quality)) {
         best = false;
         break;
       }

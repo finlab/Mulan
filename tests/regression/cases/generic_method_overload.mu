@@ -26,7 +26,7 @@ struct Holder {
     static U make<U>(Pair<U> p) { return p.a; }
     static U make<U>(Trio<U> t) { return t.c; }
 
-    U pick<U>(U x) { return x + 1; }
+    U pick<U>(ref U x) { return x + 1; }
     U pick<U>(const ref U x) { return x + 2; }
 
     int via_pair(Pair<int> p) { return take(p); }
@@ -41,9 +41,10 @@ int main() {
     if (h.take(trio) != true) { return 2; }
     if (Holder.make(pair) != 1) { return 3; }
     if (Holder.make(trio) != true) { return 4; }
-    if (h.pick(5) != 6) { return 5; }
-    const int value = 5;
-    if (h.pick(value) != 7) { return 6; }
+    int value = 5;
+    if (h.pick(value) != 6) { return 5; }
+    const int cvalue = 5;
+    if (h.pick(cvalue) != 7) { return 6; }
     if (h.via_pair(pair) != 1) { return 7; }
     if (h.via_trio(trio) != true) { return 8; }
     return 0;

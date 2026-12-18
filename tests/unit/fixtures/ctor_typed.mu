@@ -2,7 +2,7 @@ struct Holder {
     int x;
 
     int get() {
-        return this->x;
+        return this.x;
     }
 }
 

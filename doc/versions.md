@@ -5932,6 +5932,38 @@ Implement runtime initialization and cleanup of unit objects (decisions 128 and 
   one `atexit` registration per unit (the spec-mandated new behavior). No L1 benchmark or
   linked-size comparison was run, so no faster/smaller claim is made.
 
+#### build 846 — 2026-12-18
+
+Sync compiler implementation with the 2026-12-18 spec decisions (decision 138).
+
+- `#if` position checks: spliced tokens record their selected arm; the parser rejects
+  conditionalized visibility modifiers, parameter/signature lists, generic parameter lists,
+  conformance lists, type positions, expression positions and split function/type/method
+  headers (18 S18.4.R02.5–7). New negative regressions `if_split_param`,
+  `if_split_generic`, `if_split_conformance`, `if_split_type`, `if_split_visibility`,
+  `if_split_expression`, `if_split_expression_mid`, `if_split_function_signature`.
+- C++ overload-resolution mode tie-breaks: by-value versus any reference mode is ambiguous
+  on an exact match; `ref` beats `const ref`, `move` beats `const ref`; updated
+  `generic_overload_same`, `generic_method_overload`, `interface_overload`, and added
+  `overload_value_vs_constref_ambiguous`.
+- Dynamic arrays always use non-atomic RC; `String` heap owner moved into a private
+  `StringBuffer` shared class (atomic ARC in parallel builds) so `T[]` no longer shares the
+  atomic array header. Over-aligned dynamic array elements are supported by aligning the
+  data offset to the element alignment; `align_heap` and `align_slice_init` are now positive
+  cases.
+- Loader requires program entry files in a library top-level directory (e.g. `a/main.mu`);
+  implicit-root exception kept. `cli_check_prelude` passes `-I libs/std`; new loader unit
+  test covers the subdirectory rejection.
+- Generic extension methods on generic types are checked at instantiation time
+  (S10.6.R06.6 / S12.4.R06.2); `option_nomove` no longer imports `std.option` for its
+  unused move helpers.
+- `this->` member access is rejected with a diagnostic (`this` is a reference; use
+  `this.f`); fixtures updated and new negative `this_arrow`.
+- Tests: unit 637/637, regression 1271/1271, CTest 340/340.
+- Performance/size: array RC updates are now plain loads/stores; long owned `String` values
+  additionally allocate one `StringBuffer` shared-class object. No L1 benchmark or
+  linked-size comparison was run, so no faster/smaller claim is made.
+
 #### build 845 — 2026-12-18
 
 Add `unsafe union` and shrink String SSO from 32 to 24 bytes with String-managed lifecycle

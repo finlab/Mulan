@@ -164,6 +164,9 @@ struct Token {
   std::uint8_t char_value = 0;
   IntSuffix int_suffix = IntSuffix::None;  // suffix fixes the type; no context adaptation
   bool is_float32 = false;                 // `f`/`F` suffix
+  // Non-zero when the token was selected from a `#if`/`#elif`/`#else` arm; 0 = unconditional.
+  // Parser checks reject constructs split across arms (18 S18.4.R02.5-7).
+  std::uint32_t directive_arm = 0;
 };
 
 enum class TriviaKind : std::uint8_t { LineComment, BlockComment };

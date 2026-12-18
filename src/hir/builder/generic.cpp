@@ -500,23 +500,12 @@ const HirBuilder::GenericFuncDecl* HirBuilder::choose_generic_function(
           "no matching overload for generic function '" + std::string(what) + "'");
     return nullptr;
   }
-  const auto dominates = [](const auto& left, const auto& right) {
-    bool strictly_better = false;
-    const std::size_t common = std::min(left.size(), right.size());
-    for (std::size_t i = 0; i < common; ++i) {
-      if (left[i].first < right[i].first ||
-          (left[i].first == right[i].first && left[i].second < right[i].second)) {
-        return false;
-      }
-      if (left[i] != right[i]) strictly_better = true;
-    }
-    return strictly_better;
-  };
+
   for (const auto& [candidate, quality] : viable) {
     bool best = true;
     for (const auto& [other, other_quality] : viable) {
       if (other == candidate) continue;
-      if (!dominates(quality, other_quality)) {
+      if (!quality_dominates(quality, other_quality)) {
         best = false;
         break;
       }
@@ -571,23 +560,12 @@ HirBuilder::GenericMethodChoice HirBuilder::choose_generic_method(
     choice.reported = true;
     return choice;
   }
-  const auto dominates = [](const auto& left, const auto& right) {
-    bool strictly_better = false;
-    const std::size_t common = std::min(left.size(), right.size());
-    for (std::size_t i = 0; i < common; ++i) {
-      if (left[i].first < right[i].first ||
-          (left[i].first == right[i].first && left[i].second < right[i].second)) {
-        return false;
-      }
-      if (left[i] != right[i]) strictly_better = true;
-    }
-    return strictly_better;
-  };
+
   for (const auto& [candidate, quality] : viable) {
     bool best = true;
     for (const auto& [other, other_quality] : viable) {
       if (other == candidate) continue;
-      if (!dominates(quality, other_quality)) {
+      if (!quality_dominates(quality, other_quality)) {
         best = false;
         break;
       }

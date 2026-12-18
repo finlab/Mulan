@@ -29,13 +29,12 @@ int main() {
 #error "must not trigger"
 }
         S s = { 3 };
-        int v =
 #if target_os == TargetOS.Windows and target_os == TargetOS.Linux {
-            1
+        int v = 1;
 }
 #else {
-            2
-};
+        int v = 2;
+}
         if s.y != 3 or v != 2 or (E.B as int) != 0 {
             puts(c"dead arm bad");
             return 1;
