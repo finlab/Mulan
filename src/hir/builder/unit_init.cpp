@@ -582,9 +582,8 @@ void HirBuilder::build_unit_init_body(const BodyEntry& entry) {
       comptime_build_->exception_mode != ExceptionMode::None;
   HirStmtId inner = unit_.add_stmt(span, hir::HirBlock{std::move(body_stmts)});
   if (exceptions_enabled && span.valid()) {
-    const TypeId cchar = types_.pointer_to(types_.const_type(types_.char_type()));
-    const FuncId perror_fn = ensure_extern_helper(
-        "perror", types_.void_type(), {cchar}, span);
+    const FuncId report_fn = ensure_extern_helper(
+        "__muc_report_unit_init_exception", types_.void_type(), {}, span);
     const FuncId exit_fn = ensure_extern_helper(
         "exit", types_.void_type(), {types_.int_type()}, span);
     current_ = &unit_.function(entry_id);
@@ -600,21 +599,18 @@ void HirBuilder::build_unit_init_body(const BodyEntry& entry) {
       const LocalId exception_tag = add_local(
           interner_.intern("$unit_exc_tag" + std::to_string(match_counter_++)),
           types_.ulong_type(), false, false, span, false);
-      const HirExprId message = unit_.add_expr(
-          cchar, span,
-          hir::HirCStringLiteral{
-              interner_.intern("muc: uncaught exception during unit initialization")});
       const HirExprId report = unit_.add_expr(
-          types_.void_type(), span, hir::HirCall{perror_fn, {message}});
+          types_.void_type(), span, hir::HirCall{report_fn, {}});
       const HirExprId code = unit_.add_expr(types_.int_type(), span, hir::HirIntLiteral{1});
       const HirExprId terminate = unit_.add_expr(
           types_.void_type(), span, hir::HirCall{exit_fn, {code}});
       hir::HirBlock body;
-      // Release the caught exception reference before exiting: the boundary handler
-      // does not return, so the normal catch-scope release would never run.
+      // Report while the caught binding still keeps the payload alive, then release the
+      // caught exception reference before exiting: the boundary handler does not return,
+      // so the normal catch-scope release would never run.
+      body.stmts.push_back(unit_.add_stmt(span, hir::HirExprStmt{report}));
       body.stmts.push_back(unit_.add_stmt(
           span, hir::HirRelease{hir::HirPlace{binding, {}}}));
-      body.stmts.push_back(unit_.add_stmt(span, hir::HirExprStmt{report}));
       body.stmts.push_back(unit_.add_stmt(span, hir::HirExprStmt{terminate}));
       return hir::HirCatch{catch_type, binding,
                            unit_.add_stmt(span, std::move(body)), true,

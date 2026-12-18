@@ -33,6 +33,60 @@ constexpr std::uint32_t kTypeInterface = 1u << 3;
 
 }  // namespace
 
+void Generator::create_unit_init_reporter() {
+  bool needed = false;
+  for (const mir::MirFunction& function : unit_.functions) {
+    if (function.is_extern &&
+        interner_.view(function.name) == "__muc_report_unit_init_exception") {
+      needed = true;
+      break;
+    }
+  }
+  if (!needed) return;
+  llvm::Type* i32 = llvm::Type::getInt32Ty(context_);
+  llvm::Type* i64 = llvm::Type::getInt64Ty(context_);
+  llvm::Type* ptr = llvm::PointerType::getUnqual(context_);
+  llvm::Function* reporter = llvm::Function::Create(
+      llvm::FunctionType::get(llvm::Type::getVoidTy(context_), {}, false),
+      llvm::GlobalValue::ExternalLinkage, "__muc_report_unit_init_exception",
+      module_.get());
+  llvm::BasicBlock* entry =
+      llvm::BasicBlock::Create(context_, "entry", reporter);
+  llvm::IRBuilder<> builder(entry);
+  llvm::Value* tag = builder.CreateLoad(i64, exc_tag_);
+  llvm::Value* type_name = builder.CreateCall(tag_name_function(), {tag});
+  builder.CreateCall(printf_, {string_literal("uncaught %s"), type_name});
+  llvm::Value* message = builder.CreateLoad(ptr, exc_message_);
+  llvm::Value* message_len = builder.CreateLoad(i64, exc_message_len_);
+  llvm::Value* has_message = builder.CreateAnd(
+      builder.CreateICmpNE(message, llvm::ConstantPointerNull::get(
+                                        llvm::cast<llvm::PointerType>(ptr))),
+      builder.CreateICmpSGT(message_len, llvm::ConstantInt::get(i64, 0)));
+  llvm::BasicBlock* with_message =
+      llvm::BasicBlock::Create(context_, "uncaught.msg", reporter);
+  llvm::BasicBlock* after_message =
+      llvm::BasicBlock::Create(context_, "uncaught.after", reporter);
+  builder.CreateCondBr(has_message, with_message, after_message);
+  builder.SetInsertPoint(with_message);
+  builder.CreateCall(printf_,
+                     {string_literal(": %.*s"), builder.CreateTrunc(message_len, i32),
+                      message});
+  builder.CreateBr(after_message);
+  builder.SetInsertPoint(after_message);
+  builder.CreateCall(printf_, {string_literal("\n")});
+  llvm::FunctionCallee flush = module_->getOrInsertFunction(
+      "fflush", llvm::FunctionType::get(i32, {ptr}, false));
+  builder.CreateCall(flush, {llvm::ConstantPointerNull::get(
+                                llvm::cast<llvm::PointerType>(ptr))});
+  if (unit_.unwind_exceptions) {
+    llvm::FunctionCallee cleanup = module_->getOrInsertFunction(
+        "muc_rt_unit_boundary_cleanup",
+        llvm::FunctionType::get(llvm::Type::getVoidTy(context_), {}, false));
+    builder.CreateCall(cleanup, {});
+  }
+  builder.CreateRetVoid();
+}
+
 void Generator::create_eh_runtime() {
   if (!unit_.unwind_exceptions) return;
   llvm::Type* i32 = llvm::Type::getInt32Ty(context_);

@@ -452,6 +452,16 @@ void muc_rt_end_catch(void* pointer) {
   release_exception_record(exception);
 }
 
+void muc_rt_unit_boundary_cleanup(void) {
+  struct muc_exception* exception = g_current_exception;
+  if (exception == NULL) return;
+  g_current_exception = NULL;
+#ifndef _WIN32
+  g_resuming_uncaught = 0;
+#endif
+  muc_rt_end_catch(exception);
+}
+
 int muc_rt_exception_matches(void* pointer, const muc_type_descriptor* type) {
   struct muc_exception* exception = as_exception(pointer);
   if (exception == NULL || type == NULL) return 0;

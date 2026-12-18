@@ -64,6 +64,9 @@ MUC_NORETURN void muc_rt_rethrow(void* exception);
 MUC_NORETURN void muc_rt_resume(void* exception);
 // The descriptor of the thrown object (null when `exception` is not a Mulan exception).
 const muc_type_descriptor* muc_rt_exception_type(void* exception);
+// Releases the active exception record after a boundary handler reported it, so an
+// exiting startup path does not leave the record allocated.
+void muc_rt_unit_boundary_cleanup(void);
 void* muc_rt_begin_catch(void* exception);
 void muc_rt_end_catch(void* exception);
 int muc_rt_exception_matches(void* exception, const muc_type_descriptor* type);
