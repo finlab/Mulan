@@ -65,15 +65,17 @@ bool MirLowering::prepare_owned_aggregate_argument(
 
 bool MirLowering::emit_hook_construct(const mir::Place& destination,
                                       const mir::Operand& source, TypeId type,
-                                      bool is_move, Span span) {
+                                      bool is_move, Span span, bool allow_temp) {
   if (!types_.is_struct(type) && !types_.is_variant(type)) return false;
+  const TypeId base = types_.unqualified(type);
   const auto& hooks = is_move ? hir_.move_constructors : hir_.copy_constructors;
-  const auto hook = hooks.find(type.value());
+  const auto hook = hooks.find(base.value());
   if (hook == hooks.end()) return false;
   const auto* place = std::get_if<mir::Place>(&source.value);
   if (place == nullptr) return false;
   // A temporary transfers its storage; only a borrowed place needs the copy/move hook.
-  if (place->local.valid() && place->local.value() < function_->locals.size() &&
+  if (!allow_temp && place->local.valid() &&
+      place->local.value() < function_->locals.size() &&
       function_->locals[place->local.value()].is_temp) {
     return false;
   }

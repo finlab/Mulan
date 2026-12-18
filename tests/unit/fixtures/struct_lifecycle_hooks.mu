@@ -70,5 +70,5 @@ int main() {
     Tracked returned = duplicate(source);
     consume(source);
     moved = move source;
-    return (copies - 4) + (assigns - 1) + (moves - 1) + (move_assigns - 1);
+    return (copies - 4) + (assigns - 1) + (moves - 2) + (move_assigns - 1);
 }

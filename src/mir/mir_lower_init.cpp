@@ -210,6 +210,13 @@ void MirLowering::lower_init_place(const hir::HirInitPlace& data, Span span) {
     if (const auto* source_place = std::get_if<mir::Place>(&init.value);
         source_place != nullptr && source_place->projections.empty() &&
         function_->locals[source_place->local.value()].is_temp) {
+      // A returned manual-lifecycle value moves through the user move hook; an in-place
+      // prvalue construction is elided instead (S07.4.R02.9).
+      if (std::holds_alternative<hir::HirCall>(init_expr.data) &&
+          emit_hook_construct(destination, init, init_expr.type, true, span,
+                              /*allow_temp=*/true)) {
+        return;
+      }
       mir::Place source = *source_place;
       emit_fresh_store(destination, mir::Operand{init_expr.type, source}, true);
       const TypeId source_type = function_->locals[source.local.value()].type;
@@ -217,6 +224,7 @@ void MirLowering::lower_init_place(const hir::HirInitPlace& data, Span span) {
       zero.place = source;
       zero.rvalue = mir::ZeroRvalue{source_type};
       emit(mir::Stmt{span, std::move(zero)});
+      function_->locals[source_place->local.value()].is_transferred = true;
       return;
     }
   }
