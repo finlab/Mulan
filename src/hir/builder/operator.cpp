@@ -64,7 +64,7 @@ std::optional<FuncId> HirBuilder::hook_for(TypeId type, bool is_move, bool assig
 std::vector<FuncId> HirBuilder::matching_operators(TypeId owner, InternedString symbol,
                                                    TypeId operand,
                                                    bool has_operand) const {
-  const auto found = operator_ids_.find(method_key(owner, symbol));
+  const auto found = operator_ids_.find(method_key(types_.unqualified(owner), symbol));
   if (found == operator_ids_.end()) return {};
   std::vector<FuncId> matches;
   for (FuncId id : found->second) {
@@ -86,7 +86,8 @@ std::vector<FuncId> HirBuilder::matching_static_operators(TypeId owner,
                                                          InternedString symbol,
                                                          TypeId left,
                                                          TypeId right) const {
-  const auto found = static_operator_ids_.find(method_key(owner, symbol));
+  const auto found =
+      static_operator_ids_.find(method_key(types_.unqualified(owner), symbol));
   if (found == static_operator_ids_.end()) return {};
   std::vector<FuncId> matches;
   for (FuncId id : found->second) {
@@ -111,7 +112,7 @@ std::vector<FuncId> HirBuilder::matching_static_operators(TypeId owner,
 std::vector<FuncId> HirBuilder::matching_operators_multi(
     TypeId owner, InternedString symbol,
     const std::vector<TypeId>& operands) const {
-  const auto found = operator_ids_.find(method_key(owner, symbol));
+  const auto found = operator_ids_.find(method_key(types_.unqualified(owner), symbol));
   if (found == operator_ids_.end()) return {};
   std::vector<FuncId> matches;
   for (FuncId id : found->second) {
