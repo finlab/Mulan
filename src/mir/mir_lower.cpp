@@ -134,7 +134,10 @@ void MirLowering::emit(mir::Stmt statement) {
   if (!is_call) return;
   if (unwind_exceptions_) {
     if (call_may_throw(block(current_block_).stmts.back())) emit_unwind_edge();
-  } else {
+  } else if (!emitting_drop_) {
+    // A destructor call emitted by a drop already gets UncaughtCheckStmt: destructors
+    // are noexcept, and wrapping each one in a pending branch would clone the whole
+    // scope-drop chain into two extra blocks per call.
     emit_exception_check();
   }
 }
@@ -296,6 +299,8 @@ void MirLowering::emit_exception_check(MirLocalId free_on_failure) {
   if (!emitting_drop_) {
     // Abandoned expression temporaries are released on the exception edge; the normal
     // statement-end release still covers the success path.
+    const bool saved_cleanup = emitting_unwind_cleanup_;
+    emitting_unwind_cleanup_ = true;
     if (!statement_temp_marks_.empty()) {
       const std::size_t from = exception_targets_.empty()
                                    ? 0
@@ -307,6 +312,7 @@ void MirLowering::emit_exception_check(MirLocalId free_on_failure) {
     } else {
       emit_scope_drops(try_scope_depths_.back(), function_->span);
     }
+    emitting_unwind_cleanup_ = saved_cleanup;
   }
   set_terminator(mir::GotoTerminator{target});
   current_block_ = cont;
@@ -335,6 +341,8 @@ BlockId MirLowering::emit_raise(TypeId tag, Span span, std::string message,
     current_block_ = saved;
     return fail;
   }
+  const bool saved_cleanup = emitting_unwind_cleanup_;
+  emitting_unwind_cleanup_ = true;
   if (!statement_temp_marks_.empty()) {
     const std::size_t from =
         try_scope_depths_.empty() ? 0 : statement_temp_marks_.back();
@@ -345,6 +353,7 @@ BlockId MirLowering::emit_raise(TypeId tag, Span span, std::string message,
   } else {
     emit_scope_drops(try_scope_depths_.back(), span);
   }
+  emitting_unwind_cleanup_ = saved_cleanup;
   const BlockId target =
       exception_targets_.empty() ? ensure_unwind() : exception_targets_.back().block;
   set_terminator(mir::GotoTerminator{target});

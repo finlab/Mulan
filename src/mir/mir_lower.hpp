@@ -200,8 +200,9 @@ class MirLowering {
   // Unwind mode: the in-flight exception object, shared by the per-call landing pads and the
   // catch dispatch; allocated once per function.
   MirLocalId inflight_exception_;
-  // Unwind mode: set while the landing-pad cleanup statements are emitted, so a call there
-  // gets a terminate pad instead of a nested dispatch edge.
+  // Set while cleanup statements for an exception already in flight are emitted: unwind
+  // landing pads (a nested call gets a terminate pad) and pending-mode failure paths (the
+  // pending flag is already set, so destructor drops must not report it as uncaught).
   bool emitting_unwind_cleanup_ = false;
   // Unwind mode: active catch handlers keyed by the scope depth that owns the binding.
   // Leaving that scope (return, break, throw, normal fall-through) ends the catch and
