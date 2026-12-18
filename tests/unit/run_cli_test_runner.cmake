@@ -15,7 +15,8 @@ function(expect_status_and_output status output errors expected regex)
   endif()
 endfunction()
 
-# Private units cannot be named by `use`; muc test appends a main to a copy of the unit.
+# Private units cannot be named by `use`; muc test copies the unit as a public unit and
+# drives its test functions from a separate harness unit.
 file(MAKE_DIRECTORY "${WORK}/private_suite")
 file(WRITE "${WORK}/private_suite/test_priv.mu"
      "private unit test_priv;\npublic void test_x() { }\n")
