@@ -376,6 +376,8 @@ mir::Operand MirLowering::lower_expr_question(const hir::HirExpr& expr,
   mir::AssignStmt store_value;
   store_value.place = mir::Place{temp, {}};
   store_value.rvalue = std::move(value);
+  // The destination is a new temporary: initialize it without releasing a prior value.
+  store_value.fresh = true;
   emit(mir::Stmt{expr.span, std::move(store_value)});
 
   const MirLocalId tag = new_temp(types_.int_type());
@@ -412,6 +414,7 @@ mir::Operand MirLowering::lower_expr_question(const hir::HirExpr& expr,
       mir::Place{temp,
                  {mir::Projection{mir::Projection::Kind::VariantPayload,
                                   MirLocalId{}, 0, 0}}}};
+  extract.fresh = true;
   emit(mir::Stmt{expr.span, std::move(extract)});
   set_terminator(mir::GotoTerminator{cont_block});
 
