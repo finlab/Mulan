@@ -42,6 +42,8 @@ struct Frame {
   bool forced = false;
   std::size_t forced_ordinal = 0;
   std::uint32_t arm_id = 0;
+  Span arm_brace;
+  std::uint32_t token_count = 0;
 };
 
 enum class TypeKindish { Other, Int, Bool, Float };
@@ -394,12 +396,20 @@ DirectiveSpliceResult splice_impl(const TokenStream& tokens, const SourceManager
           ++frame.depth;
         } else if (content.kind == TokenKind::RBrace && --frame.depth == 0) {
           frame.in_arm = false;
+          if (frame.active && !frame.forced && frame.token_count == 0 &&
+              frame.arm_brace.valid()) {
+            out.empty_directive_arms.push_back(
+                Span{frame.arm_brace.file, frame.arm_brace.begin, content.span.end});
+          }
           if (arms != nullptr && frame.arm_index != kNoDirectiveArm) {
             (*arms)[frame.arm_index].content_end = content.span;
           }
           continue;
         }
         if (!frame.active) continue;
+        for (Frame& enclosing : stack) {
+          if (enclosing.in_arm && enclosing.active) ++enclosing.token_count;
+        }
         emit(content, frame.arm_id);
         continue;
       }
@@ -409,6 +419,8 @@ DirectiveSpliceResult splice_impl(const TokenStream& tokens, const SourceManager
 
   const auto begin_arm = [&](Frame& frame, std::size_t brace, bool active) {
     frame.arm_id = ++next_arm_id;
+    frame.arm_brace = tokens.tokens[brace].span;
+    frame.token_count = 0;
     if (arms == nullptr) return;
     DirectiveArm arm;
     arm.opening = frame.arm_opening;

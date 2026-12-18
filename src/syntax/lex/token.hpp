@@ -185,6 +185,9 @@ struct TokenStream {
   FileId file;
   std::vector<Token> tokens;
   std::vector<Trivia> trivia;
+  // Active `#if` arms whose selected content was empty (source span of the arm braces);
+  // the parser rejects these in match arm lists (18 S18.4.R02).
+  std::vector<Span> empty_directive_arms;
 };
 
 // Display name used in parser diagnostics: "'int'", "';'", "identifier", "integer literal".

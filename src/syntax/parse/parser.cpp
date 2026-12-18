@@ -138,6 +138,48 @@ void Parser::check_directive_split(std::size_t begin, std::size_t end, const cha
   }
 }
 
+void Parser::check_directive_statement(std::size_t begin, std::size_t end,
+                                       const char* what) {
+  if (begin >= tokens_.tokens.size() || begin >= end) return;
+  if (end > tokens_.tokens.size()) end = tokens_.tokens.size();
+  std::size_t last = end;
+  if (last > begin && tokens_.tokens[last - 1].kind == TokenKind::Semicolon) --last;
+  if (last <= begin) return;
+  const std::uint32_t arm = tokens_.tokens[begin].directive_arm;
+  if (tokens_.tokens[last - 1].directive_arm != arm) {
+    error(tokens_.tokens[last - 1], DiagId::DirectiveError,
+          std::string("'#if' cannot split ") + what + " (18 S18.4.R02)");
+  }
+}
+
+void Parser::check_match_conditional_arms(std::size_t open_index,
+                                          std::size_t close_index) {
+  if (open_index >= tokens_.tokens.size() || close_index >= tokens_.tokens.size() ||
+      open_index >= close_index) {
+    return;
+  }
+  const Span& open = tokens_.tokens[open_index].span;
+  const Span& close = tokens_.tokens[close_index].span;
+  for (const Span& empty : tokens_.empty_directive_arms) {
+    if (empty.file != open.file || empty.begin <= open.end || empty.end >= close.begin) {
+      continue;
+    }
+    int depth = 0;
+    for (std::size_t i = open_index + 1; i < close_index; ++i) {
+      const Token& token = tokens_.tokens[i];
+      if (token.span.begin >= empty.begin) break;
+      if (token.kind == TokenKind::LBrace) ++depth;
+      else if (token.kind == TokenKind::RBrace) --depth;
+    }
+    if (depth == 0) {
+      error(tokens_.tokens[close_index], DiagId::DirectiveError,
+            "'#if' in a match arm list must contain at least one complete arm "
+            "(18 S18.4.R02)");
+      return;
+    }
+  }
+}
+
 void Parser::check_directive_boundary(const Token& left, const Token& right,
                                       const char* what) {
   if (left.directive_arm != right.directive_arm) {
@@ -153,6 +195,14 @@ Parser::DirectiveSplitGuard::DirectiveSplitGuard(Parser& parser, std::size_t beg
 
 Parser::DirectiveSplitGuard::~DirectiveSplitGuard() {
   parser.check_directive_split(begin, parser.pos_ + extra_after, what);
+}
+
+Parser::DirectiveStatementGuard::DirectiveStatementGuard(Parser& parser, std::size_t begin,
+                                                         const char* what)
+    : parser(parser), begin(begin), what(what) {}
+
+Parser::DirectiveStatementGuard::~DirectiveStatementGuard() {
+  parser.check_directive_statement(begin, parser.pos_, what);
 }
 
 void Parser::error_expected(std::string_view what) {
