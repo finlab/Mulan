@@ -107,8 +107,9 @@ bool MirLowering::emit_struct_drop(MirLocalId local, Span span) {
         call.args.push_back(std::move(self_operand));
         emitting_drop_ = true;
         emit(mir::Stmt{span, std::move(call)});
-        if (!unwind_exceptions_) {
-          // Destructors are implicitly noexcept: an escaping exception terminates.
+        if (!unwind_exceptions_ && !emitting_unwind_cleanup_) {
+          // Destructors are implicitly noexcept: an escaping exception terminates. On a
+          // pending failure path the flag already marks the exception being handled.
           emit(mir::Stmt{span, mir::UncaughtCheckStmt{}});
         }
         // Unwind mode: the destructor call gets a terminate landing pad (see emit()).
