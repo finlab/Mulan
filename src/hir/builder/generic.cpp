@@ -949,6 +949,7 @@ std::optional<FuncId> HirBuilder::resolve_generic_method(
                  std::to_string(generic.unit) + "." + instance_key;
   if (const auto cached = generic_method_instances_.find(instance_key);
       cached != generic_method_instances_.end()) {
+    coerce_generic_call_args(cached->second, call, call_args, is_static ? 0 : 1, span);
     type_bindings_ = saved_bindings;
     value_bindings_ = saved_values;
     args = std::move(call_args);
@@ -1027,6 +1028,7 @@ std::optional<FuncId> HirBuilder::resolve_generic_method(
                        lowered.is_const_method, generic.unit, std::move(bindings),
                        std::move(body_values), is_static, std::move(instance_notes)});
   }
+  coerce_generic_call_args(id, call, call_args, is_static ? 0 : 1, span);
   type_bindings_ = saved_bindings;
   value_bindings_ = saved_values;
   args = std::move(call_args);
