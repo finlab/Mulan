@@ -161,6 +161,7 @@ void Parser::parse_top_item() {
     };
     if (is_use) skip_relative_dots();
     std::string name;
+    Span name_span{};
     // `unit;` / `public unit;` omit the name (it defaults to the file stem, S15.3.R01.3).
     if (is_use || !at(TokenKind::Semicolon)) {
       if (!at(TokenKind::Identifier)) {
@@ -170,6 +171,7 @@ void Parser::parse_top_item() {
         skip_top_item();
         return;
       }
+      name_span = peek().span;
       name = std::string(token_text(peek()));
       advance();
       while (match(TokenKind::Dot)) {
@@ -185,8 +187,23 @@ void Parser::parse_top_item() {
       }
     }
     if (is_use) {
-      program_.uses.push_back(std::move(name));
-      // `use a.b, c.d, ...;` — a comma list with an accepted trailing comma (S15.3.R02.1).
+      std::string alias;
+      Span alias_span{};
+      if (match(TokenKind::KwAs)) {
+        if (!at(TokenKind::Identifier)) {
+          error(peek(), DiagId::ParseExpectedToken,
+                "expected an alias name after 'as'");
+          skip_top_item();
+          return;
+        }
+        alias_span = peek().span;
+        alias = std::string(token_text(peek()));
+        advance();
+      }
+      program_.uses.push_back(ast::UseDecl{std::move(name), std::move(alias), name_span,
+                                           alias_span});
+      // `use a.b [as x], c.d, ...;` — a comma list with an accepted trailing comma
+      // (S15.3.R02.1).
       while (match(TokenKind::Comma)) {
         if (at(TokenKind::Semicolon)) break;
         skip_relative_dots();
@@ -196,6 +213,7 @@ void Parser::parse_top_item() {
           skip_top_item();
           return;
         }
+        Span next_span = peek().span;
         std::string next(token_text(peek()));
         advance();
         while (match(TokenKind::Dot)) {
@@ -209,7 +227,21 @@ void Parser::parse_top_item() {
           next += std::string(token_text(peek()));
           advance();
         }
-        program_.uses.push_back(std::move(next));
+        std::string next_alias;
+        Span next_alias_span{};
+        if (match(TokenKind::KwAs)) {
+          if (!at(TokenKind::Identifier)) {
+            error(peek(), DiagId::ParseExpectedToken,
+                  "expected an alias name after 'as'");
+            skip_top_item();
+            return;
+          }
+          next_alias_span = peek().span;
+          next_alias = std::string(token_text(peek()));
+          advance();
+        }
+        program_.uses.push_back(ast::UseDecl{std::move(next), std::move(next_alias),
+                                             next_span, next_alias_span});
       }
       if (!expect(TokenKind::Semicolon, "';'")) {
         skip_top_item();

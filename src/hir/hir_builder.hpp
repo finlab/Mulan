@@ -61,7 +61,8 @@ class HirBuilder {
              StringInterner& interner, TypeTable& types, DiagnosticSink& diag,
              bool single_threaded = false, std::uint32_t max_nesting = 256,
              std::vector<std::uint32_t> lazy_bodies_units = {},
-             std::optional<std::uint32_t> entry_unit = std::nullopt);
+             std::optional<std::uint32_t> entry_unit = std::nullopt,
+             std::vector<std::vector<std::pair<std::string, std::size_t>>> use_aliases = {});
 
   // Always returns a unit; user errors are reported to the sink. Pass functions are declared
   // first so bodies may call functions declared later in the file.
@@ -547,9 +548,24 @@ class HirBuilder {
     std::string unit_name;
     std::vector<InternedString> trailing;
   };
-  // Splits a qualified reference into its (longest imported) unit prefix and tail.
+  struct UnitPrefixResolution {
+    enum class Status { NotUnit, Found, Ambiguous, NotImported, Private };
+    Status status = Status::NotUnit;
+    std::uint32_t unit = 0;
+    std::string full_name;
+    std::vector<std::string> candidates;
+  };
+  // Resolves a written unit qualifier (`utf8`, `string.utf8`, `std.string.utf8`) against
+  // the current unit's direct imports and aliases using the strict segment-suffix rule
+  // (S15.3.R03). Does not report diagnostics; callers use report_unit_prefix_error.
+  [[nodiscard]] UnitPrefixResolution resolve_unit_prefix(std::string_view prefix) const;
+  void report_unit_prefix_error(const UnitPrefixResolution& resolution,
+                                std::string_view prefix, Span span,
+                                std::optional<DiagId> not_unit_id = std::nullopt);
+  // Splits a qualified reference into its (strictly resolved) unit prefix and tail.
   [[nodiscard]] std::optional<QualifiedName> split_qualified_name(const ast::Expr& expr,
-                                                                  Span span);
+                                                                  Span span,
+                                                                  bool report = true);
   // Evaluates a non-place expression into a temp local so field/method access can use it.
   [[nodiscard]] std::optional<hir::HirPlace> materialize_place(const ast::Expr& target);
   [[nodiscard]] HirExprId build_index(const ast::Expr& index, Span span);
@@ -1178,12 +1194,17 @@ class HirBuilder {
   [[nodiscard]] bool cast_removes_const(TypeId from, TypeId to) const;
   // Full unit names (`a.b`) to their program index, for qualified names.
   std::unordered_map<std::string, std::uint32_t> unit_by_name_;
+  // Per-unit explicit `use ... as alias;` bindings (alias -> canonical unit name) and
+  // directly imported canonical names (including the current unit itself) used by the
+  // strict suffix qualification rule (S15.3.R03).
+  std::vector<std::vector<std::pair<std::string, std::string>>> unit_aliases_;
+  std::vector<std::vector<std::string>> imported_unit_names_;
   // Resolves `a.b.f` / `a.b.T` to symbols in the target unit (S15.3.R03): public symbols
   // are visible everywhere, internal ones only within the same library; private units and
   // private symbols are never reachable. Same-name declarations in the unit form an
   // overload set.
   [[nodiscard]] std::vector<FuncId> find_qualified_functions(
-      const std::string& unit_name, InternedString name);
+      std::uint32_t unit, InternedString name);
   std::unordered_map<InternedString, std::vector<TypeSymbol>> type_symbols_;
   const SourceManager& sources_;
   StringInterner& interner_;

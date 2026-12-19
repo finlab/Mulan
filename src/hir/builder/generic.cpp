@@ -33,19 +33,20 @@ namespace muc {
 
 using namespace hir_detail;
 
-std::vector<FuncId> HirBuilder::find_qualified_functions(const std::string& unit_name,
+std::vector<FuncId> HirBuilder::find_qualified_functions(std::uint32_t unit,
                                                         InternedString name) {
   std::vector<FuncId> result;
-  const auto unit = unit_by_name_.find(unit_name);
-  if (unit == unit_by_name_.end()) return result;
-  const ast::Program* target = programs_[unit->second];
-  if (target->unit_visibility == ast::Visibility::Private) return result;
+  if (unit >= programs_.size()) return result;
+  const ast::Program* target = programs_[unit];
+  if (target->unit_visibility == ast::Visibility::Private && unit != current_unit_) {
+    return result;
+  }
   const auto found = function_symbols_.find(name);
   if (found == function_symbols_.end()) return result;
   const std::string current_library = unit_library(programs_[current_unit_]->unit_name);
-  const std::string target_library = unit_library(unit_name);
+  const std::string target_library = unit_library(target->unit_name);
   for (const FunctionSymbol& symbol : found->second) {
-    if (symbol.unit != unit->second) continue;
+    if (symbol.unit != unit) continue;
     if (symbol.visibility == ast::Visibility::Private) continue;
     if (symbol.visibility == ast::Visibility::Internal &&
         current_library != target_library) {

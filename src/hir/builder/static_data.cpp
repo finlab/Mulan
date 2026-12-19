@@ -226,7 +226,7 @@ bool HirBuilder::is_static_data_expr(const ast::Expr& expr) {
         const auto type = peek_type(interner_.view(base.name));
         if (type.has_value() && types_.is_enum(*type)) return true;
       }
-      return split_qualified_name(field, field.span).has_value();
+      return split_qualified_name(field, field.span, false).has_value();
     }
     case ast::NodeKind::Call: {
       const auto& call = static_cast<const ast::CallExpr&>(expr);

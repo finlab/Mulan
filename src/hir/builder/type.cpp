@@ -55,31 +55,23 @@ TypeId HirBuilder::lower_type_impl(const ast::TypeExpr& type) {
         return binding->second;
       }
       if (name.find('.') != std::string_view::npos) {
-        // Qualified type `a.b.T` (S15.3.R03): the dotted prefix names a loaded unit.
+        // Qualified type `a.b.T` (S15.3.R03): the dotted prefix resolves to one directly
+        // imported unit by the strict suffix/alias rule.
         const std::size_t dot = name.rfind('.');
-        const std::string unit_name(name.substr(0, dot));
+        const std::string prefix(name.substr(0, dot));
         const std::string type_name(name.substr(dot + 1));
-        const auto unit = unit_by_name_.find(unit_name);
-        if (unit == unit_by_name_.end()) {
-          error(type.span, DiagId::SemaUnknownName,
-                "unknown unit '" + unit_name + "'");
+        const UnitPrefixResolution resolved = resolve_unit_prefix(prefix);
+        if (resolved.status != UnitPrefixResolution::Status::Found) {
+          report_unit_prefix_error(resolved, prefix, type.span, DiagId::SemaUnknownName);
           return types_.error_type();
         }
-        if (programs_[unit->second]->unit_visibility == ast::Visibility::Private) {
-          error(type.span, DiagId::SemaUnknownName,
-                "private unit '" + unit_name + "' is not accessible");
-          return types_.error_type();
-        }
-        if (!unit_imported(unit->second)) {
-          error(type.span, DiagId::SemaUnknownName,
-                "unit '" + unit_name + "' is not imported; add 'use " + unit_name + ";'");
-          return types_.error_type();
-        }
+        const std::uint32_t unit_index = resolved.unit;
+        const std::string unit_name = resolved.full_name;
         bool hidden_internal = false;
         const auto found = type_symbols_.find(interner_.intern(type_name));
         if (found != type_symbols_.end()) {
           for (const TypeSymbol& symbol : found->second) {
-            if (symbol.unit != unit->second) continue;
+            if (symbol.unit != unit_index) continue;
             if (symbol.visibility == ast::Visibility::Private) continue;
             if (!can_see(symbol.unit, symbol.visibility)) {
               hidden_internal = true;
@@ -90,7 +82,7 @@ TypeId HirBuilder::lower_type_impl(const ast::TypeExpr& type) {
         }
         if (const auto alias = aliases_.find(type_name); alias != aliases_.end()) {
           for (const AliasSymbol& symbol : alias->second) {
-            if (symbol.unit != unit->second) continue;
+            if (symbol.unit != unit_index) continue;
             if (symbol.visibility == ast::Visibility::Private) continue;
             if (!can_see(symbol.unit, symbol.visibility)) {
               hidden_internal = true;
@@ -174,26 +166,15 @@ TypeId HirBuilder::lower_type_impl(const ast::TypeExpr& type) {
       std::string qualified_unit_name;
       if (name.find('.') != std::string_view::npos) {
         const std::size_t dot = name.rfind('.');
-        qualified_unit_name = std::string(name.substr(0, dot));
+        const std::string prefix(name.substr(0, dot));
         const std::string plain(name.substr(dot + 1));
-        const auto unit = unit_by_name_.find(qualified_unit_name);
-        if (unit == unit_by_name_.end()) {
-          error(type.span, DiagId::SemaUnknownName,
-                "unknown unit '" + qualified_unit_name + "'");
+        const UnitPrefixResolution resolved = resolve_unit_prefix(prefix);
+        if (resolved.status != UnitPrefixResolution::Status::Found) {
+          report_unit_prefix_error(resolved, prefix, type.span, DiagId::SemaUnknownName);
           return types_.error_type();
         }
-        if (programs_[unit->second]->unit_visibility == ast::Visibility::Private) {
-          error(type.span, DiagId::SemaUnknownName,
-                "private unit '" + qualified_unit_name + "' is not accessible");
-          return types_.error_type();
-        }
-        if (!unit_imported(unit->second)) {
-          error(type.span, DiagId::SemaUnknownName,
-                "unit '" + qualified_unit_name + "' is not imported; add 'use " +
-                    qualified_unit_name + ";'");
-          return types_.error_type();
-        }
-        qualified_unit = unit->second;
+        qualified_unit = resolved.unit;
+        qualified_unit_name = resolved.full_name;
         name = interner_.view(interner_.intern(plain));
       }
       std::vector<TypeId> arguments;

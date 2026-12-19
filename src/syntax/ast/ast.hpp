@@ -1056,6 +1056,15 @@ struct FuncDecl final : Node {
   BlockStmt* body = nullptr;  // nullptr for a declaration (`;`)
 };
 
+// One item of a `use` declaration: the written unit name (relative dots stripped) and an
+// optional qualifier alias (`use a.b as x;`). S15.3.R02/R03.
+struct UseDecl {
+  std::string name;
+  std::string alias;
+  Span span;
+  Span alias_span;
+};
+
 // Owns every node. `make` returns a stable pointer; nodes live until the Program dies.
 class Program {
  public:
@@ -1078,7 +1087,7 @@ class Program {
   std::string unit_name;
   // Unit header gate (S15.3.R01.4); Internal is the default and the no-header case.
   Visibility unit_visibility = Visibility::Internal;
-  std::vector<std::string> uses;
+  std::vector<UseDecl> uses;
   // End offset of the last selected `use` statement in the spliced unit (S15.7.R01.2):
   // runtime-initialized unit objects must follow every selected use.
   std::uint32_t last_use_end = 0;

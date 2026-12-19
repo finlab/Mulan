@@ -27,10 +27,16 @@ namespace muc {
 
 class StringInterner;
 
+struct UnitUseAlias {
+  std::string alias;
+  std::size_t target = 0;  // index into LoadedUnits::units
+};
+
 struct UnitSource {
   std::filesystem::path path;
   std::string unit_name;
   std::vector<std::size_t> used_units;  // indices into LoadedUnits::units
+  std::vector<UnitUseAlias> use_aliases;
   ast::Program program;
 };
 

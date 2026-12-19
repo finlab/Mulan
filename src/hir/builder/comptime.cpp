@@ -35,8 +35,8 @@ using namespace hir_detail;
 
 bool HirBuilder::unit_uses_comptime() const {
   if (current_unit_ >= programs_.size() || programs_[current_unit_] == nullptr) return false;
-  for (const std::string& use : programs_[current_unit_]->uses) {
-    if (use == "std.comptime") return true;
+  for (const ast::UseDecl& use : programs_[current_unit_]->uses) {
+    if (use.name == "std.comptime") return true;
   }
   return false;
 }
@@ -293,7 +293,7 @@ std::optional<TypeId> HirBuilder::sizeof_operand_type(const ast::Expr& expr) {
   // `sizeof(unit.Type)`: a unit-qualified type name parses as a field chain but is a type
   // operand (S02.3.R09). A local or exported value keeps the expression path.
   if (expr.kind == ast::NodeKind::Field) {
-    if (const auto qualified = split_qualified_name(expr, expr.span);
+    if (const auto qualified = split_qualified_name(expr, expr.span, false);
         qualified.has_value() && qualified->trailing.size() == 1) {
       const InternedString name = qualified->trailing[0];
       const auto found = type_symbols_.find(name);

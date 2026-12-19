@@ -321,42 +321,43 @@ bool HirBuilder::flatten_field_chain(const ast::Expr& expr,
 }
 
 std::optional<HirBuilder::QualifiedName> HirBuilder::split_qualified_name(
-    const ast::Expr& expr, Span span) {
+    const ast::Expr& expr, Span span, bool report) {
   std::vector<InternedString> names;
   if (!flatten_field_chain(expr, names)) return std::nullopt;
   if (find_local(names[0]) ||
       find_extern_var(names[0], span, false).has_value()) {
     return std::nullopt;
   }
-  std::string missing_unit_name;
+  std::optional<UnitPrefixResolution> missing;
+  std::string missing_prefix;
   for (std::size_t len = names.size() - 1; len >= 1; --len) {
-    std::string unit_name(interner_.view(names[0]));
+    std::string prefix(interner_.view(names[0]));
     for (std::size_t i = 1; i < len; ++i) {
-      unit_name += ".";
-      unit_name += interner_.view(names[i]);
+      prefix += ".";
+      prefix += interner_.view(names[i]);
     }
-    const auto unit = unit_by_name_.find(unit_name);
-    if (unit == unit_by_name_.end()) continue;
-    if (!unit_imported(unit->second)) {
-      if (missing_unit_name.empty()) missing_unit_name = unit_name;
-      continue;
+    UnitPrefixResolution resolved = resolve_unit_prefix(prefix);
+    if (resolved.status == UnitPrefixResolution::Status::Found) {
+      QualifiedName result;
+      result.unit = resolved.unit;
+      result.unit_name = std::move(resolved.full_name);
+      result.trailing.assign(names.begin() + static_cast<std::ptrdiff_t>(len),
+                             names.end());
+      return result;
     }
-    if (programs_[unit->second]->unit_visibility == ast::Visibility::Private) {
-      error(span, DiagId::SemaUnknownName,
-            "private unit '" + unit_name + "' is not accessible");
+    if (resolved.status == UnitPrefixResolution::Status::Ambiguous ||
+        resolved.status == UnitPrefixResolution::Status::Private) {
+      if (report) report_unit_prefix_error(resolved, prefix, span);
       return std::nullopt;
     }
-    QualifiedName result;
-    result.unit = unit->second;
-    result.unit_name = unit_name;
-    result.trailing.assign(names.begin() + static_cast<std::ptrdiff_t>(len),
-                           names.end());
-    return result;
+    if (resolved.status == UnitPrefixResolution::Status::NotImported &&
+        !missing.has_value()) {
+      missing = std::move(resolved);
+      missing_prefix = std::move(prefix);
+    }
   }
-  if (!missing_unit_name.empty()) {
-    error(span, DiagId::SemaUnknownName,
-          "unit '" + missing_unit_name + "' is not imported; add 'use " +
-              missing_unit_name + ";'");
+  if (missing.has_value() && report) {
+    report_unit_prefix_error(*missing, missing_prefix, span);
   }
   return std::nullopt;
 }
@@ -396,39 +397,41 @@ std::optional<hir::HirPlace> HirBuilder::build_global_place(
   InternedString var_name = identifier.name;
   std::optional<ExternVarRef> external;
   std::size_t consumed = 0;
-  std::size_t missing_unit_len = 0;
+  std::optional<UnitPrefixResolution> missing;
+  std::string missing_prefix;
   for (std::size_t len = inner_fields.size(); len >= 1; --len) {
-    std::string unit_name(interner_.view(identifier.name));
+    std::string prefix(interner_.view(identifier.name));
     for (std::size_t i = 0; i + 1 < len; ++i) {
-      unit_name += ".";
-      unit_name +=
+      prefix += ".";
+      prefix +=
           interner_.view(static_cast<const ast::FieldExpr&>(*inner_fields[i]).field);
     }
-    const auto unit = unit_by_name_.find(unit_name);
-    if (unit == unit_by_name_.end()) continue;
-    if (!unit_imported(unit->second)) {
-      if (missing_unit_len == 0) missing_unit_len = len;
+    UnitPrefixResolution resolved = resolve_unit_prefix(prefix);
+    if (resolved.status == UnitPrefixResolution::Status::Found) {
+      const InternedString candidate =
+          static_cast<const ast::FieldExpr&>(*inner_fields[len - 1]).field;
+      const auto ref = find_extern_var_in_unit(resolved.unit, candidate);
+      if (ref.has_value()) {
+        var_name = ref->symbol;
+        external = *ref;
+        consumed = len;
+        break;
+      }
       continue;
     }
-    const InternedString candidate =
-        static_cast<const ast::FieldExpr&>(*inner_fields[len - 1]).field;
-    const auto ref = find_extern_var_in_unit(unit->second, candidate);
-    if (ref.has_value()) {
-      var_name = ref->symbol;
-      external = *ref;
-      consumed = len;
-      break;
+    if (resolved.status == UnitPrefixResolution::Status::Ambiguous ||
+        resolved.status == UnitPrefixResolution::Status::Private) {
+      report_unit_prefix_error(resolved, prefix, span);
+      return std::nullopt;
+    }
+    if (resolved.status == UnitPrefixResolution::Status::NotImported &&
+        !missing.has_value()) {
+      missing = std::move(resolved);
+      missing_prefix = std::move(prefix);
     }
   }
-  if (!external.has_value() && missing_unit_len != 0) {
-    std::string unit_name(interner_.view(identifier.name));
-    for (std::size_t i = 0; i + 1 < missing_unit_len; ++i) {
-      unit_name += ".";
-      unit_name +=
-          interner_.view(static_cast<const ast::FieldExpr&>(*inner_fields[i]).field);
-    }
-    error(span, DiagId::SemaUnknownName,
-          "unit '" + unit_name + "' is not imported; add 'use " + unit_name + ";'");
+  if (!external.has_value() && missing.has_value()) {
+    report_unit_prefix_error(*missing, missing_prefix, span);
     return std::nullopt;
   }
   if (!external.has_value()) {

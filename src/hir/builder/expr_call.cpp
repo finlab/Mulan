@@ -188,23 +188,26 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
             if (!prefix.empty()) prefix += ".";
             prefix += segments[i];
           }
-          if (!shadowed_by_local && unit_by_name_.contains(prefix)) {
-            const auto unit_index = unit_by_name_.find(prefix);
-            if (!unit_imported(unit_index->second)) {
-              error(expr.span, DiagId::SemaUnknownName,
-                    "unit '" + prefix + "' is not imported; add 'use " + prefix + ";'");
+          if (!shadowed_by_local) {
+            UnitPrefixResolution resolved = resolve_unit_prefix(prefix);
+            if (resolved.status != UnitPrefixResolution::Status::Found &&
+                resolved.status != UnitPrefixResolution::Status::NotUnit) {
+              report_unit_prefix_error(resolved, prefix, expr.span);
               return make_error(expr.span);
             }
+            if (resolved.status == UnitPrefixResolution::Status::Found) {
+            const std::uint32_t unit_index = resolved.unit;
+            const std::string unit_full_name = resolved.full_name;
             const InternedString callee_name = interner_.intern(segments.back());
             const std::vector<FuncId> qualified =
-                find_qualified_functions(prefix, callee_name);
+                find_qualified_functions(unit_index, callee_name);
             std::vector<const GenericFuncDecl*> qualified_generics;
             for (const GenericFuncDecl* candidate :
                  find_generic_functions(std::string(interner_.view(callee_name)))) {
-              if (candidate->unit != unit_index->second) continue;
+              if (candidate->unit != unit_index) continue;
               if (candidate->visibility == ast::Visibility::Private) continue;
               if (candidate->visibility == ast::Visibility::Internal &&
-                  unit_library(prefix) !=
+                  unit_library(unit_full_name) !=
                       unit_library(programs_[current_unit_]->unit_name)) {
                 continue;
               }
@@ -264,12 +267,12 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
             if (!callee.has_value()) {
               // Qualified struct construction `a.b.T(...)`.
               const auto type_found = type_symbols_.find(callee_name);
-              if (unit_index != unit_by_name_.end() && type_found != type_symbols_.end()) {
+              if (type_found != type_symbols_.end()) {
                 for (const TypeSymbol& symbol : type_found->second) {
-                  if (symbol.unit != unit_index->second) continue;
+                  if (symbol.unit != unit_index) continue;
                   if (symbol.visibility == ast::Visibility::Private) continue;
                   if (symbol.visibility == ast::Visibility::Internal &&
-                      unit_library(prefix) !=
+                      unit_library(unit_full_name) !=
                           unit_library(programs_[current_unit_]->unit_name)) {
                     continue;
                   }
@@ -301,7 +304,7 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
                 }
               }
               error(expr.span, DiagId::SemaUnknownName,
-                    "unit '" + prefix + "' has no visible function or struct '" +
+                    "unit '" + unit_full_name + "' has no visible function or struct '" +
                         segments.back() + "'");
               return make_error(expr.span);
             }
@@ -356,6 +359,7 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
                 add(call_result, hir::HirCall{*callee, std::move(args)});
             if (call_returns_ref) call_expr = read_ref_result(call_expr, expr.span);
             return finish(call_expr);
+            }
           }
         }
       }

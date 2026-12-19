@@ -704,6 +704,15 @@ class Loader {
     UnitConstMap unit_consts;
     std::vector<std::string> imported_types;
     std::vector<std::size_t> used_units;
+    std::vector<std::string> current_used_unit_names;
+    std::vector<std::pair<std::string, std::string>> current_aliases;
+    std::vector<UnitUseAlias> use_aliases;
+    const auto add_current_used_name = [&](const std::string& name) {
+      if (std::find(current_used_unit_names.begin(), current_used_unit_names.end(), name) ==
+          current_used_unit_names.end()) {
+        current_used_unit_names.push_back(name);
+      }
+    };
 
     // The core prelude units (kPreludeUnitNames) are implicit `use`s for every unit: they
     // provide the compiler-facing types/contracts. Units that are themselves prelude units
@@ -729,13 +738,22 @@ class Loader {
         if (active_.contains(canonical_key(prelude_path))) continue;
         if (const auto index = load(prelude_path, false)) {
           add_used_unit(*index);
+          add_current_used_name(units_[*index].unit_name);
           collect_type_names(units_[*index].program, imported_types);
         }
       }
     }
 
-    const auto on_use = [&](std::string_view raw_name, Span use_span) {
-      if (raw_name == "std.comptime" || raw_name == ".std.comptime") return;
+    const DirectiveUseCallback on_use = [&](std::string_view raw_name,
+                                            std::string_view alias,
+                                            Span use_span) -> std::string {
+      if (raw_name == "std.comptime" || raw_name == ".std.comptime") {
+        if (!alias.empty()) {
+          report(DiagId::SemaUnsupported, use_span,
+                 "built-in unit 'std.comptime' cannot be aliased");
+        }
+        return "std.comptime";
+      }
       {
         const std::string_view file_text = sources_.text(use_span.file);
         std::size_t end = use_span.begin;
@@ -748,7 +766,7 @@ class Loader {
         if (rest.find('/') != std::string_view::npos ||
             rest.find('\\') != std::string_view::npos ||
             rest.find(".mu") != std::string_view::npos) {
-          return;
+          return {};
         }
       }
       std::string use(raw_name);
@@ -762,7 +780,7 @@ class Loader {
           plain.find("..") != std::string::npos) {
         report(DiagId::UseFilesystemPath, use_span,
                "use syntax must be a unit name, not a filesystem path: '" + use + "'");
-        return;
+        return {};
       }
       bool duplicate = false;
       bool escaped = false;
@@ -770,36 +788,64 @@ class Loader {
       if (escaped) {
         report(DiagId::UseRelativeEscape, use_span,
                "relative use escapes its library root: '" + use + "'");
-        return;
+        return {};
       }
       if (duplicate) {
         report(DiagId::UnitDuplicate, use_span,
                "unit '" + plain + "' exists in multiple search roots");
-        return;
+        return {};
       }
       if (!resolved) {
         report(use_span, "cannot resolve use '" + plain + "'");
-        return;
+        return {};
       }
       if (const auto index = load(*resolved, false)) {
         add_used_unit(*index);
-        if (unit_consts.contains(plain)) return;
-        const auto& program = units_[*index].program;
-        unit_consts.emplace(plain, collect_unit_consts(program));
-        collect_type_names(program, imported_types);
+        const std::string canonical = units_[*index].unit_name;
+        add_current_used_name(canonical);
+        if (!unit_consts.contains(canonical)) {
+          const auto& program = units_[*index].program;
+          unit_consts.emplace(canonical, collect_unit_consts(program));
+          collect_type_names(program, imported_types);
+        }
+        if (!alias.empty()) {
+          if (!current_aliases.empty() &&
+              std::any_of(current_aliases.begin(), current_aliases.end(),
+                          [&](const auto& entry) { return entry.first == alias; })) {
+            report(DiagId::SemaDuplicateName, use_span,
+                   "duplicate unit alias '" + std::string(alias) + "'");
+          } else {
+            use_aliases.push_back(UnitUseAlias{std::string(alias), *index});
+            current_aliases.emplace_back(std::string(alias), canonical);
+          }
+        }
+        return canonical;
       }
+      return {};
     };
     DirectiveTypeResolver bound_resolver;
     if (type_resolver_) {
-      bound_resolver = [this, &imported_types](const DirectiveTypeRef& type,
-                                               const TokenStream& prefix)
+      bound_resolver = [this, &imported_types, &current_used_unit_names, &current_aliases](
+                           const DirectiveTypeRef& type, const TokenStream& prefix)
           -> std::optional<DirectiveTypeLayout> {
         DirectiveImportedUnits units;
         units.reserve(units_.size());
         for (const UnitSource& unit : units_) {
-          units.push_back({unit.unit_name, &unit.program});
+          DirectiveImportedUnit entry;
+          entry.name = unit.unit_name;
+          entry.program = &unit.program;
+          entry.used_unit_names.reserve(unit.used_units.size());
+          for (const std::size_t used : unit.used_units) {
+            entry.used_unit_names.push_back(units_[used].unit_name);
+          }
+          entry.aliases.reserve(unit.use_aliases.size());
+          for (const UnitUseAlias& alias : unit.use_aliases) {
+            entry.aliases.emplace_back(alias.alias, units_[alias.target].unit_name);
+          }
+          units.push_back(std::move(entry));
         }
-        return type_resolver_(type, prefix, imported_types, units);
+        return type_resolver_(type, prefix, imported_types, units,
+                              current_used_unit_names, current_aliases);
       };
     }
     TokenStream raw_tokens = std::move(tokens);
@@ -979,6 +1025,7 @@ class Loader {
     UnitSource unit;
     unit.path = path;
     unit.used_units = std::move(used_units);
+    unit.use_aliases = std::move(use_aliases);
     unit.unit_name = full_name;
     unit.program = std::move(program);
     const auto index = units_.size();

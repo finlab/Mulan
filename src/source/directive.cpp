@@ -90,7 +90,7 @@ DirectiveSpliceResult splice_impl(const TokenStream& tokens, const SourceManager
                                   const TargetInfo& target, const BuildConfig& build,
                                   const std::map<std::string, std::string>& defines,
                                   const UnitConstMap& unit_consts, DiagnosticSink& diag,
-                                  const std::function<void(std::string_view, Span)>& on_use,
+                                  const DirectiveUseCallback& on_use,
                                   const DirectiveTypeResolver& type_resolver,
                                   std::vector<DirectiveArm>* arms,
                                   const std::vector<DirectiveForce>& forced) {
@@ -111,6 +111,7 @@ DirectiveSpliceResult splice_impl(const TokenStream& tokens, const SourceManager
   bool comptime_visible = false;
   std::map<std::string, DirectiveValue> user_consts;
   std::unordered_set<std::string> active_units;
+  std::map<std::string, std::string> active_aliases;
   int content_depth = 0;
   std::size_t index = 0;
   std::size_t top_level_end = 0;
@@ -234,7 +235,7 @@ DirectiveSpliceResult splice_impl(const TokenStream& tokens, const SourceManager
     }
     DirectiveValue value;
     if (!evaluate_directive_expression(out, sources, target, build, defines, user_consts,
-                                       unit_consts, active_units, comptime_visible, equal + 1,
+                                       unit_consts, active_units, active_aliases, comptime_visible, equal + 1,
                                        semi, diag, resolver, out, top_level_end, /*quiet=*/true,
                                        value)) {
       return;
@@ -342,13 +343,24 @@ DirectiveSpliceResult splice_impl(const TokenStream& tokens, const SourceManager
         name += sources.text(out.tokens[i + 1].span);
         i += 2;
       }
+      std::string alias;
+      if (i < end && out.tokens[i].kind == TokenKind::KwAs) {
+        ++i;
+        if (i < end && out.tokens[i].kind == TokenKind::Identifier) {
+          alias = std::string(sources.text(out.tokens[i].span));
+          ++i;
+        }
+      }
       if (name == "std.comptime") comptime_visible = true;
+      std::string target;
       if (on_use) {
         std::string raw(dots, '.');
         raw += name;
-        on_use(raw, use_span);
+        target = on_use(raw, alias, use_span);
       }
-      active_units.insert(std::move(name));
+      if (target.empty()) target = name;
+      active_units.insert(target);
+      if (!alias.empty()) active_aliases[alias] = target;
       while (i < end && out.tokens[i].kind != TokenKind::Comma &&
              out.tokens[i].kind != TokenKind::Semicolon) {
         ++i;
@@ -509,7 +521,7 @@ DirectiveSpliceResult splice_impl(const TokenStream& tokens, const SourceManager
       if (parent && !chain_forced) {
         DirectiveValue value;
         if (evaluate_directive_expression(tokens, sources, target, build, defines, user_consts,
-                                          unit_consts, active_units, comptime_visible, body,
+                                          unit_consts, active_units, active_aliases, comptime_visible, body,
                                           brace, diag, resolver, out, top_level_end,
                                           /*quiet=*/false, value)) {
           if (value.kind != DirectiveValue::Kind::Bool) {
@@ -568,7 +580,7 @@ DirectiveSpliceResult splice_impl(const TokenStream& tokens, const SourceManager
         if (frame.parent_active && !frame.taken) {
           DirectiveValue value;
           if (evaluate_directive_expression(tokens, sources, target, build, defines, user_consts,
-                                            unit_consts, active_units, comptime_visible, body,
+                                            unit_consts, active_units, active_aliases, comptime_visible, body,
                                             brace, diag, resolver, out, top_level_end,
                                             /*quiet=*/false, value)) {
             if (value.kind != DirectiveValue::Kind::Bool) {
@@ -659,7 +671,7 @@ DirectiveSpliceResult splice_impl(const TokenStream& tokens, const SourceManager
         }
         DirectiveValue value;
         if (evaluate_directive_expression(tokens, sources, target, build, defines, user_consts,
-                                          unit_consts, active_units, comptime_visible, body,
+                                          unit_consts, active_units, active_aliases, comptime_visible, body,
                                           colon, diag, resolver, out, top_level_end,
                                           /*quiet=*/false, value)) {
           if (value.kind != DirectiveValue::Kind::Bool) {
@@ -715,7 +727,7 @@ TokenStream splice_directives(const TokenStream& tokens, const SourceManager& so
                               const TargetInfo& target, const BuildConfig& build,
                               const std::map<std::string, std::string>& defines,
                               const UnitConstMap& unit_consts, DiagnosticSink& diag,
-                              const std::function<void(std::string_view, Span)>& on_use,
+                              const DirectiveUseCallback& on_use,
                               const DirectiveTypeResolver& type_resolver) {
   return splice_impl(tokens, sources, target, build, defines, unit_consts, diag, on_use,
                      type_resolver, nullptr, {})
@@ -726,7 +738,7 @@ DirectiveSpliceResult splice_directives_with_arms(
     const TokenStream& tokens, const SourceManager& sources, const TargetInfo& target,
     const BuildConfig& build, const std::map<std::string, std::string>& defines,
     const UnitConstMap& unit_consts, DiagnosticSink& diag,
-    const std::function<void(std::string_view, Span)>& on_use,
+    const DirectiveUseCallback& on_use,
     const DirectiveTypeResolver& type_resolver, const std::vector<DirectiveForce>& forced) {
   DirectiveSpliceResult result;
   result.tokens = splice_impl(tokens, sources, target, build, defines, unit_consts, diag,
