@@ -444,3 +444,30 @@ MU_TEST(loader, entry_must_be_in_a_library_top_level_directory) {
     CHECK(diag.has_errors());
   }
 }
+
+MU_TEST(loader, records_use_aliases_and_rejects_duplicates) {
+  TempDir dir;
+  dir.write("dep.mu", "public int f() { return 1; }\n");
+  dir.write("other.mu", "public int g() { return 2; }\n");
+  dir.write("main.mu", "use dep as d, other as o;\nint main() { return 0; }\n");
+  {
+    Loaded loaded(dir.path / "main.mu");
+    CHECK(loaded.units.ok);
+    CHECK(!loaded.diag.has_errors());
+    const auto& entry = loaded.units.units[loaded.units.entry_index];
+    CHECK_EQ(entry.use_aliases.size(), 2u);
+    if (entry.use_aliases.size() == 2u) {
+      CHECK_EQ(entry.use_aliases[0].alias, std::string("d"));
+      CHECK_EQ(entry.use_aliases[1].alias, std::string("o"));
+      CHECK_EQ(loaded.units.units[entry.use_aliases[0].target].unit_name,
+               std::string("dep"));
+      CHECK_EQ(loaded.units.units[entry.use_aliases[1].target].unit_name,
+               std::string("other"));
+    }
+  }
+  dir.write("bad.mu", "use dep as x;\nuse other as x;\nint main() { return 0; }\n");
+  {
+    Loaded loaded(dir.path / "bad.mu");
+    CHECK(loaded.diag.has_errors());
+  }
+}

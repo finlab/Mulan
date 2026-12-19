@@ -130,7 +130,7 @@ std::optional<HirBuilder::BuiltinKind> HirBuilder::builtin_call_kind(
     name = std::string(
         interner_.view(static_cast<const ast::IdentifierExpr&>(*call.callee).name));
   } else {
-    const auto qualified = split_qualified_name(*call.callee, call.span);
+    const auto qualified = split_qualified_name(*call.callee, call.span, false);
     if (!qualified.has_value() || qualified->trailing.size() != 1) return std::nullopt;
     name = std::string(interner_.view(qualified->trailing[0]));
     qualified_unit = qualified->unit;

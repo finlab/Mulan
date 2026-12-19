@@ -5937,6 +5937,42 @@ Implement runtime initialization and cleanup of unit objects (decisions 128 and 
   one `atexit` registration per unit (the spec-mandated new behavior). No L1 benchmark or
   linked-size comparison was run, so no faster/smaller claim is made.
 
+#### build 851 — 2026-12-19
+
+Support strict unit-name suffix qualification and `use ... as` aliases (decision 144).
+
+- Names: a unit qualifier prefix may be a full unit name, a trailing run of its segments
+  (`string.utf8.f`, `utf8.f`), or an alias bound by `use a.b as x;`. Qualifier resolution is
+  strictly unique: candidates are matching aliases plus directly imported units (including
+  implicit prelude imports) whose full name ends with the written segments, deduplicated by
+  target unit; zero candidates is not found/not imported and two or more is an ambiguity
+  error listing the candidate full names. There is no full-name or load-order priority.
+- `use` aliases: the existing import set is unchanged (`use a.b as x;` still imports `a.b`'s
+  visible declarations) and `x` is only a current-unit qualifier prefix, not exported or
+  transitive; duplicate aliases and aliasing `std.comptime` are errors; relative `use` can
+  carry an alias.
+- Implementation: new `src/source/unit_name.hpp` shared resolver; HIR builder unified all
+  qualified lookups (expressions/globals/types/generics/extensions) on it, removed the old
+  global short-name registration fallback, and fixed library visibility to use the resolved
+  unit's full name (also fixing same-library internal access via a short qualifier).
+  Directive constant evaluation and layout probing resolve suffix/alias qualifiers with the
+  same rule over the `use` bindings visible in text order at that condition.
+- Specs: 00 decision 144; 15 S15.3.R02/R03, 06 S06.3.R01.2, 10 S10.3.R03.4,
+  12 §5, 18 S18.5.R03.7, glossary.
+- Tests: new regression `unit_qualifier_alias` and negative cases
+  `unit_qualifier_ambiguous`, `unit_qualifier_alias_duplicate`,
+  `unit_qualifier_alias_ambiguous`, `unit_qualifier_alias_scope`,
+  `unit_qualifier_not_imported`; new unit tests
+  `loader.records_use_aliases_and_rejects_duplicates` and
+  `directives.unit_qualifier_suffix_and_alias_resolve_constants` /
+  `directives.unit_qualifier_ambiguity_is_an_error`. Unit 649/649, CTest 340/340, clean
+  build zero warnings.
+- Performance/size: front-end name-resolution and directive parsing only; emitted IR for
+  existing programs is unchanged. Qualified references resolve at compile time with the
+  same static dispatch, so no L1 benchmark or linked-size comparison was run and no
+  faster/smaller claim is made. The default-initialized `TypeInfo::param_modes` silences a
+  missing-field-initializer warning without changing layout or codegen.
+
 #### build 850 — 2026-12-18
 
 Align parser and interface lowering with the 0.1 grammar and spec chapters.

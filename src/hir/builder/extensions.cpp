@@ -70,28 +70,17 @@ void HirBuilder::record_builtin_extensions() {
       std::uint32_t target_unit = 0;
       if (target_name.find('.') != std::string::npos) {
         const std::size_t dot = target_name.rfind('.');
-        const std::string unit_name = target_name.substr(0, dot);
+        const std::string prefix = target_name.substr(0, dot);
         const std::string plain = target_name.substr(dot + 1);
-        const auto named = unit_by_name_.find(unit_name);
-        if (named == unit_by_name_.end()) {
-          error(declaration->target->span, DiagId::SemaUnknownName,
-                "unknown unit '" + unit_name + "'");
-          continue;
-        }
-        if (programs_[named->second]->unit_visibility == ast::Visibility::Private) {
-          error(declaration->target->span, DiagId::SemaUnknownName,
-                "private unit '" + unit_name + "' is not accessible");
-          continue;
-        }
-        if (!unit_imported(named->second)) {
-          error(declaration->target->span, DiagId::SemaUnknownName,
-                "unit '" + unit_name + "' is not imported; add 'use " + unit_name +
-                    ";'");
+        const UnitPrefixResolution resolved = resolve_unit_prefix(prefix);
+        if (resolved.status != UnitPrefixResolution::Status::Found) {
+          report_unit_prefix_error(resolved, prefix, declaration->target->span,
+                                   DiagId::SemaUnknownName);
           continue;
         }
         target_name = plain;
         has_target_unit = true;
-        target_unit = named->second;
+        target_unit = resolved.unit;
       }
       std::vector<InternedString> params;
       std::vector<InternedString> value_params;

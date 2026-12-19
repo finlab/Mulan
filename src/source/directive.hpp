@@ -14,6 +14,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "config/build_config.hpp"
@@ -38,8 +39,18 @@ struct UnitConstValue {
   std::string enum_member;
 };
 using UnitConstTable = std::map<std::string, UnitConstValue>;
-// Unit name (as written in `use`) -> its exported constants.
+// Unit key used by `unit_consts` (canonical full name when the loader resolves it) -> its
+// exported constants.
 using UnitConstMap = std::map<std::string, UnitConstTable>;
+// Explicit `use ... as alias;` bindings active at the evaluation point: alias -> unit key.
+using UnitAliasMap = std::map<std::string, std::string>;
+// Callback for one selected top-level `use` item. It receives the written unit name (with
+// relative dots), the optional alias (`""` when absent) and the span; it returns the
+// resolved unit key (canonical full name) or an empty string when the loader did not resolve
+// it (`std.comptime` and splice-only callers fall back to the written name).
+using DirectiveUseCallback =
+    std::function<std::string(std::string_view raw_name, std::string_view alias,
+                               Span use_span)>;
 
 // One declarator applied to the base type, base-to-outer:
 // `T[2][4]` -> Fixed(4), Fixed(2); `T*[4]` -> Pointer, Fixed(4); `T[4]*` -> Fixed(4), Pointer.
@@ -84,14 +95,20 @@ using DirectiveTypeResolver = std::function<std::optional<DirectiveTypeLayout>(
 // One already-loaded unit visible to the current directive. `program` is an opaque
 // `const ast::Program*`; the source layer does not include the AST.
 struct DirectiveImportedUnit {
-  std::string name;  // canonical unit name, as written in `use`
+  std::string name;  // canonical unit name
   const void* program = nullptr;
+  // Canonical names of the unit's direct imports (used for suffix-qualified references
+  // inside its declarations) and its `use ... as` bindings (alias -> canonical unit name).
+  std::vector<std::string> used_unit_names;
+  std::vector<std::pair<std::string, std::string>> aliases;
 };
 using DirectiveImportedUnits = std::vector<DirectiveImportedUnit>;
 
 using DirectiveTypeResolverWithImports = std::function<std::optional<DirectiveTypeLayout>(
     const DirectiveTypeRef& type, const TokenStream& prefix,
-    const std::vector<std::string>& imported_types, const DirectiveImportedUnits& units)>;
+    const std::vector<std::string>& imported_types, const DirectiveImportedUnits& units,
+    const std::vector<std::string>& current_used_units,
+    const std::vector<std::pair<std::string, std::string>>& current_aliases)>;
 
 // Removes directive lines and inactive arm content from a token stream. Arms are brace-delimited
 // (`#if cond { ... }`); there is no `#endif`. Directive conditions are constant expressions over
@@ -113,7 +130,7 @@ using DirectiveTypeResolverWithImports = std::function<std::optional<DirectiveTy
                                             const std::map<std::string, std::string>& defines,
                                             const UnitConstMap& unit_consts,
                                             DiagnosticSink& diag,
-                                            const std::function<void(std::string_view, Span)>& on_use = {},
+                                            const DirectiveUseCallback& on_use = {},
                                             const DirectiveTypeResolver& type_resolver = {});
 
 // One `#if`/`#elif`/`#else` arm. `chain_begin` identifies the chain (the `#if` token offset),
@@ -149,7 +166,7 @@ struct DirectiveSpliceResult {
     const TokenStream& tokens, const SourceManager& sources, const TargetInfo& target,
     const BuildConfig& build, const std::map<std::string, std::string>& defines,
     const UnitConstMap& unit_consts, DiagnosticSink& diag,
-    const std::function<void(std::string_view, Span)>& on_use = {},
+    const DirectiveUseCallback& on_use = {},
     const DirectiveTypeResolver& type_resolver = {},
     const std::vector<DirectiveForce>& forced = {});
 

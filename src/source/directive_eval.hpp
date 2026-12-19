@@ -42,7 +42,8 @@ struct DirectiveValue {
     const TokenStream& tokens, const SourceManager& sources, const TargetInfo& target,
     const BuildConfig& build, const std::map<std::string, std::string>& defines,
     const std::map<std::string, DirectiveValue>& user_consts, const UnitConstMap& unit_consts,
-    const std::unordered_set<std::string>& active_units, bool comptime_visible,
+    const std::unordered_set<std::string>& active_units,
+    const UnitAliasMap& active_aliases, bool comptime_visible,
     std::size_t begin, std::size_t end, DiagnosticSink& diag,
     const DirectiveTypeResolver& type_resolver, const TokenStream& prefix_source,
     std::size_t prefix_end, bool quiet, DirectiveValue& out);

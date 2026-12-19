@@ -243,9 +243,13 @@ struct FrontEnd {
         [&directive_layout](const muc::DirectiveTypeRef& type,
                             const muc::TokenStream& prefix,
                             const std::vector<std::string>& imported_types,
-                            const muc::DirectiveImportedUnits& units)
+                            const muc::DirectiveImportedUnits& units,
+                            const std::vector<std::string>& current_used_units,
+                            const std::vector<std::pair<std::string, std::string>>&
+                                current_aliases)
         -> std::optional<muc::DirectiveTypeLayout> {
-      return directive_layout.resolve(type, prefix, imported_types, units);
+      return directive_layout.resolve(type, prefix, imported_types, units,
+                                      current_used_units, current_aliases);
     };
     muc::LoadedUnits loaded = muc::load_units(path, sources, interner, target, build, defines,
                                               diag, roots, max_nesting, type_resolver);
@@ -259,11 +263,18 @@ struct FrontEnd {
 
     std::vector<const muc::ast::Program*> programs;
     std::vector<std::vector<std::size_t>> uses;
+    std::vector<std::vector<std::pair<std::string, std::size_t>>> use_aliases;
     programs.reserve(units.size());
     uses.reserve(units.size());
+    use_aliases.reserve(units.size());
     for (const muc::UnitSource& unit : units) {
       programs.push_back(&unit.program);
       uses.push_back(unit.used_units);
+      std::vector<std::pair<std::string, std::size_t>> aliases;
+      for (const muc::UnitUseAlias& alias : unit.use_aliases) {
+        aliases.emplace_back(alias.alias, alias.target);
+      }
+      use_aliases.push_back(std::move(aliases));
     }
 
     // The implicit prelude units are compiled on demand: a program pays only for the
@@ -290,7 +301,7 @@ struct FrontEnd {
 
     muc::HirBuilder builder(programs, uses, sources, interner, types, diag,
                             build.single_thread, max_nesting, lazy_bodies_units,
-                            static_cast<std::uint32_t>(entry_index));
+                            static_cast<std::uint32_t>(entry_index), use_aliases);
     builder.set_comptime_environment(target, build, defines);
     hir_unit = builder.build();
     if (report_user_errors()) return false;

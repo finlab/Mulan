@@ -394,11 +394,13 @@ MU_TEST(directives, loads_selected_imports_before_evaluating_the_next_condition)
   const auto tokens = muc::Lexer(sources, file, diag).tokenize();
   muc::UnitConstMap constants;
   std::vector<std::string> visited;
-  const auto load = [&](std::string_view raw_name, muc::Span) {
+  const auto load = [&](std::string_view raw_name, std::string_view,
+                        muc::Span) -> std::string {
     std::string name(raw_name);
     while (!name.empty() && name.front() == '.') name.erase(name.begin());
     visited.emplace_back(name);
     constants[name]["N"].integer = static_cast<std::int64_t>(visited.size());
+    return name;
   };
   (void)muc::splice_directives(tokens, sources, muc::host_target(), muc::BuildConfig{},
                                {}, constants, diag, load);
@@ -598,4 +600,47 @@ MU_TEST(directives, generic_pointer_short_circuits_the_resolver) {
 MU_TEST(directives, rejects_generic_value_arguments_and_casts) {
   CHECK(Spliced("#if sizeof(Box<3>) == 0 { int x; }\n").diag.has_errors());
   CHECK(Spliced("#if 1 as Box<int> == 0 { int x; }\n").diag.has_errors());
+}
+
+MU_TEST(directives, unit_qualifier_suffix_and_alias_resolve_constants) {
+  muc::SourceManager sources;
+  const auto file = sources.add_file("entry.mu",
+      "use pkg.alpha.util as u;\n"
+      "#assert u.LIMIT == 7\n"
+      "#assert util.LIMIT == 7\n"
+      "#assert alpha.util.LIMIT == 7\n");
+  muc::DiagnosticSink diag;
+  const auto tokens = muc::Lexer(sources, file, diag).tokenize();
+  muc::UnitConstMap constants;
+  constants["pkg.alpha.util"]["LIMIT"].integer = 7;
+  const auto load = [](std::string_view raw_name, std::string_view,
+                       muc::Span) -> std::string {
+    (void)raw_name;
+    return "pkg.alpha.util";
+  };
+  (void)muc::splice_directives(tokens, sources, muc::host_target(), muc::BuildConfig{},
+                               {}, constants, diag, load);
+  CHECK(!diag.has_errors());
+}
+
+MU_TEST(directives, unit_qualifier_ambiguity_is_an_error) {
+  muc::SourceManager sources;
+  const auto file = sources.add_file("entry.mu",
+      "use a.x;\n"
+      "use b.x;\n"
+      "#assert x.N == 1\n");
+  muc::DiagnosticSink diag;
+  const auto tokens = muc::Lexer(sources, file, diag).tokenize();
+  muc::UnitConstMap constants;
+  constants["a.x"]["N"].integer = 1;
+  constants["b.x"]["N"].integer = 1;
+  const auto load = [](std::string_view raw_name, std::string_view,
+                       muc::Span) -> std::string {
+    std::string name(raw_name);
+    if (!name.empty() && name.front() == '.') name.erase(name.begin());
+    return name;
+  };
+  (void)muc::splice_directives(tokens, sources, muc::host_target(), muc::BuildConfig{},
+                               {}, constants, diag, load);
+  CHECK(diag.has_errors());
 }

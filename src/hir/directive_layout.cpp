@@ -22,6 +22,7 @@
 #include "base/string_interner.hpp"
 #include "diag/diagnostic_sink.hpp"
 #include "load/unit_loader.hpp"
+#include "source/unit_name.hpp"
 #include "syntax/ast/ast.hpp"
 #include "syntax/parse/parser.hpp"
 #include "types/type_table.hpp"
@@ -1287,23 +1288,38 @@ struct ImportCandidates {
   std::string type_name;
   std::vector<ImportCandidate> probes;
 };
+struct ImportBindings {
+  std::vector<std::string> units;
+  std::vector<std::pair<std::string, std::string>> aliases;
+};
 
 ImportCandidates import_candidates(
     const std::unordered_map<std::string, std::unique_ptr<LayoutProbe>>& units,
-    const std::vector<std::string>& uses, std::string_view name) {
+    const ImportBindings& bindings, std::string_view name) {
   ImportCandidates result;
   result.type_name = std::string(name);
   if (const std::size_t dot = result.type_name.rfind('.'); dot != std::string::npos) {
-    const std::string unit_name = result.type_name.substr(0, dot);
+    const std::string prefix = result.type_name.substr(0, dot);
     result.type_name = result.type_name.substr(dot + 1);
-    if (std::find(uses.begin(), uses.end(), unit_name) == uses.end()) return result;
-    const auto found = units.find(unit_name);
-    if (found != units.end()) result.probes.push_back({found->second.get(), unit_name});
+    const auto resolved =
+        unit_name::resolve_qualifier(prefix, bindings.aliases, bindings.units);
+    if (resolved.kind != unit_name::QualifierResolution::Kind::Unique) return result;
+    const std::string& target = resolved.targets.front();
+    const auto found = units.find(target);
+    if (found != units.end()) result.probes.push_back({found->second.get(), target});
     return result;
   }
-  for (const std::string& use : uses) {
+  for (const std::string& use : bindings.units) {
     const auto found = units.find(use);
-    if (found != units.end()) result.probes.push_back({found->second.get(), use});
+    if (found == units.end()) continue;
+    bool duplicate = false;
+    for (const ImportCandidate& existing : result.probes) {
+      if (existing.unit_name == use) {
+        duplicate = true;
+        break;
+      }
+    }
+    if (!duplicate) result.probes.push_back({found->second.get(), use});
   }
   return result;
 }
@@ -1312,8 +1328,8 @@ ImportCandidates import_candidates(
 // imports. An unqualified name must be exported by exactly one direct import.
 std::optional<ImportedTypeLayout> resolve_imported_layout(
     const std::unordered_map<std::string, std::unique_ptr<LayoutProbe>>& units,
-    const std::vector<std::string>& uses, std::string_view name) {
-  const ImportCandidates candidates = import_candidates(units, uses, name);
+    const ImportBindings& bindings, std::string_view name) {
+  const ImportCandidates candidates = import_candidates(units, bindings, name);
   std::optional<ImportedTypeLayout> result;
   for (const ImportCandidate& candidate : candidates.probes) {
     const auto layout = candidate.probe->exported_layout(candidates.type_name);
@@ -1330,9 +1346,9 @@ std::optional<ImportedTypeLayout> resolve_imported_layout(
 // imports, instantiating in the exporting unit with layout-only argument stand-ins.
 std::optional<ImportedTypeLayout> resolve_imported_generic(
     const std::unordered_map<std::string, std::unique_ptr<LayoutProbe>>& units,
-    const std::vector<std::string>& uses, std::string_view name,
+    const ImportBindings& bindings, std::string_view name,
     const std::vector<ImportedTypeArg>& arguments) {
-  const ImportCandidates candidates = import_candidates(units, uses, name);
+  const ImportCandidates candidates = import_candidates(units, bindings, name);
   std::optional<ImportedTypeLayout> result;
   for (const ImportCandidate& candidate : candidates.probes) {
     const auto layout =
@@ -1361,6 +1377,8 @@ struct CachedPrefix {
   std::size_t token_count = 0;
   std::vector<std::string> imported;
   std::vector<std::string> unit_names;
+  std::vector<std::string> current_used_units;
+  std::vector<std::pair<std::string, std::string>> current_aliases;
   DiagnosticSink quiet;
   ast::Program program;
   TypeTable types;
@@ -1390,7 +1408,9 @@ DirectiveLayoutResolver::~DirectiveLayoutResolver() = default;
 std::optional<DirectiveTypeLayout> DirectiveLayoutResolver::resolve(
     const DirectiveTypeRef& type, const TokenStream& prefix,
     const std::vector<std::string>& imported_types,
-    const DirectiveImportedUnits& units) {
+    const DirectiveImportedUnits& units,
+    const std::vector<std::string>& current_used_units,
+    const std::vector<std::pair<std::string, std::string>>& current_aliases) {
   Impl& impl = *impl_;
   std::vector<std::string> unit_names;
   unit_names.reserve(units.size());
@@ -1398,7 +1418,9 @@ std::optional<DirectiveTypeLayout> DirectiveLayoutResolver::resolve(
   const bool hit = impl.cache != nullptr && impl.cache->file == prefix.file &&
                    impl.cache->token_count == prefix.tokens.size() &&
                    impl.cache->imported == imported_types &&
-                   impl.cache->unit_names == unit_names;
+                   impl.cache->unit_names == unit_names &&
+                   impl.cache->current_used_units == current_used_units &&
+                   impl.cache->current_aliases == current_aliases;
   if (!hit) {
     // INVARIANT: the key is the exact prefix snapshot. A different end (earlier or later) or a
     // different import view rebuilds, so a cached later prefix can never answer an earlier
@@ -1408,28 +1430,52 @@ std::optional<DirectiveTypeLayout> DirectiveLayoutResolver::resolve(
     cached->token_count = prefix.tokens.size();
     cached->imported = imported_types;
     cached->unit_names = unit_names;
+    cached->current_used_units = current_used_units;
+    cached->current_aliases = current_aliases;
     Parser parser(prefix, impl.sources, impl.interner, cached->quiet, impl.max_nesting,
                   imported_types);
     cached->program = parser.parse_program();
     cached->parse_ok = !cached->quiet.has_errors();
+    const auto make_bindings = [](const ast::Program& program,
+                                  const std::vector<std::string>& used_units,
+                                  const std::vector<std::pair<std::string, std::string>>&
+                                      aliases) {
+      ImportBindings bindings;
+      if (!used_units.empty()) {
+        bindings.units = used_units;
+        bindings.aliases = aliases;
+        return bindings;
+      }
+      // Fallback for prefix programs parsed outside the loader: use written names.
+      for (const ast::UseDecl& use : program.uses) {
+        bindings.units.push_back(use.name);
+        if (!use.alias.empty()) bindings.aliases.emplace_back(use.alias, use.name);
+      }
+      return bindings;
+    };
     if (cached->parse_ok) {
       // The loader's view is in dependency order: each unit's probes already exist when its
       // dependents are built.
       for (const DirectiveImportedUnit& unit : units) {
         const auto* program = static_cast<const ast::Program*>(unit.program);
         if (program == nullptr) continue;
-        std::vector<std::string> uses = program->uses;
+        ImportBindings bindings =
+            make_bindings(*program, unit.used_unit_names, unit.aliases);
         for (std::string_view prelude : kPreludeUnitNames) {
-          if (unit.name != prelude) uses.emplace_back(prelude);
+          if (unit.name != prelude &&
+              std::find(bindings.units.begin(), bindings.units.end(), prelude) ==
+                  bindings.units.end()) {
+            bindings.units.emplace_back(prelude);
+          }
         }
         auto* units_map = &cached->units;
-        auto import_resolver = [units_map, uses](std::string_view name) {
-          return resolve_imported_layout(*units_map, uses, name);
+        auto import_resolver = [units_map, bindings](std::string_view name) {
+          return resolve_imported_layout(*units_map, bindings, name);
         };
-        auto import_generic = [units_map, uses](
+        auto import_generic = [units_map, bindings](
                                   std::string_view name,
                                   const std::vector<ImportedTypeArg>& arguments) {
-          return resolve_imported_generic(*units_map, uses, name, arguments);
+          return resolve_imported_generic(*units_map, bindings, name, arguments);
         };
         auto probe = std::make_unique<LayoutProbe>(
             impl.interner, cached->types, "$u$" + unit.name + ".",
@@ -1437,18 +1483,23 @@ std::optional<DirectiveTypeLayout> DirectiveLayoutResolver::resolve(
         probe->run(*program);
         cached->units.emplace(unit.name, std::move(probe));
       }
-      std::vector<std::string> current_uses = cached->program.uses;
+      ImportBindings current_bindings =
+          make_bindings(cached->program, current_used_units, current_aliases);
       for (std::string_view prelude : kPreludeUnitNames) {
-        if (cached->program.unit_name != prelude) current_uses.emplace_back(prelude);
+        if (cached->program.unit_name != prelude &&
+            std::find(current_bindings.units.begin(), current_bindings.units.end(),
+                      prelude) == current_bindings.units.end()) {
+          current_bindings.units.emplace_back(prelude);
+        }
       }
       auto* units_map = &cached->units;
-      auto import_resolver = [units_map, current_uses](std::string_view name) {
-        return resolve_imported_layout(*units_map, current_uses, name);
+      auto import_resolver = [units_map, current_bindings](std::string_view name) {
+        return resolve_imported_layout(*units_map, current_bindings, name);
       };
-      auto import_generic = [units_map, current_uses](
+      auto import_generic = [units_map, current_bindings](
                                 std::string_view name,
                                 const std::vector<ImportedTypeArg>& arguments) {
-        return resolve_imported_generic(*units_map, current_uses, name, arguments);
+        return resolve_imported_generic(*units_map, current_bindings, name, arguments);
       };
       cached->current = std::make_unique<LayoutProbe>(
           impl.interner, cached->types, "", std::move(import_resolver),
@@ -1473,7 +1524,7 @@ std::optional<DirectiveTypeLayout> resolve_directive_type(
     const std::vector<std::string>& imported_types, const SourceManager& sources,
     StringInterner& interner, const TargetInfo& target, std::uint32_t max_nesting) {
   DirectiveLayoutResolver resolver(sources, interner, target, max_nesting);
-  return resolver.resolve(type, prefix, imported_types, {});
+  return resolver.resolve(type, prefix, imported_types, {}, {}, {});
 }
 
 }  // namespace muc

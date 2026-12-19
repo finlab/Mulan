@@ -12,6 +12,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "config/target_info.hpp"
@@ -42,7 +43,9 @@ class DirectiveLayoutResolver {
   [[nodiscard]] std::optional<DirectiveTypeLayout> resolve(
       const DirectiveTypeRef& type, const TokenStream& prefix,
       const std::vector<std::string>& imported_types,
-      const DirectiveImportedUnits& units);
+      const DirectiveImportedUnits& units,
+      const std::vector<std::string>& current_used_units = {},
+      const std::vector<std::pair<std::string, std::string>>& current_aliases = {});
 
  private:
   struct Impl;

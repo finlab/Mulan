@@ -28,6 +28,7 @@
 #include "base/string_interner.hpp"
 #include "hir/hir_references.hpp"
 #include "load/unit_loader.hpp"
+#include "source/unit_name.hpp"
 
 namespace muc {
 
@@ -44,7 +45,8 @@ HirBuilder::HirBuilder(std::vector<const ast::Program*> programs,
                        StringInterner& interner, TypeTable& types, DiagnosticSink& diag,
                        bool single_threaded, std::uint32_t max_nesting,
                        std::vector<std::uint32_t> lazy_bodies_units,
-                       std::optional<std::uint32_t> entry_unit)
+                       std::optional<std::uint32_t> entry_unit,
+                       std::vector<std::vector<std::pair<std::string, std::size_t>>> use_aliases)
     : max_nesting_(max_nesting == 0 ? 1 : max_nesting),
       programs_(std::move(programs)),
       uses_(std::move(uses)),
@@ -59,23 +61,114 @@ HirBuilder::HirBuilder(std::vector<const ast::Program*> programs,
       diag_(diag),
       lazy_bodies_units_(std::move(lazy_bodies_units)) {
   uses_.resize(programs_.size());
+  unit_aliases_.resize(programs_.size());
+  imported_unit_names_.resize(programs_.size());
   for (std::size_t i = 0; i < programs_.size(); ++i) {
     if (!programs_[i]->unit_name.empty()) {
       unit_by_name_.emplace(programs_[i]->unit_name, static_cast<std::uint32_t>(i));
     }
   }
-  // Relative imports (`use .b` / `use ..b`) are commonly referenced by the imported
-  // unit's short stem (`b.Value`); expose the last segment as a fallback qualifier when it
-  // is unambiguous and not already a full unit name.
   for (std::size_t i = 0; i < programs_.size(); ++i) {
-    const std::string& full = programs_[i]->unit_name;
-    if (full.empty()) continue;
-    const std::size_t dot = full.rfind('.');
-    if (dot == std::string::npos) continue;
-    const std::string short_name = full.substr(dot + 1);
-    if (!short_name.empty() && !unit_by_name_.contains(short_name)) {
-      unit_by_name_.emplace(short_name, static_cast<std::uint32_t>(i));
+    std::vector<std::string>& imported = imported_unit_names_[i];
+    if (!programs_[i]->unit_name.empty()) imported.push_back(programs_[i]->unit_name);
+    for (const std::size_t used : uses_[i]) {
+      if (used >= programs_.size() || programs_[used] == nullptr) continue;
+      const std::string& name = programs_[used]->unit_name;
+      if (!name.empty() && std::find(imported.begin(), imported.end(), name) ==
+                               imported.end()) {
+        imported.push_back(name);
+      }
     }
+    if (i < use_aliases.size()) {
+      for (const auto& [alias, target] : use_aliases[i]) {
+        if (target >= programs_.size() || programs_[target] == nullptr) continue;
+        unit_aliases_[i].emplace_back(alias, programs_[target]->unit_name);
+      }
+    }
+  }
+}
+
+HirBuilder::UnitPrefixResolution HirBuilder::resolve_unit_prefix(
+    std::string_view prefix) const {
+  UnitPrefixResolution result;
+  if (current_unit_ >= programs_.size() || programs_[current_unit_] == nullptr) {
+    return result;
+  }
+  const auto resolved = unit_name::resolve_qualifier(
+      prefix, unit_aliases_[current_unit_], imported_unit_names_[current_unit_]);
+  if (resolved.kind == unit_name::QualifierResolution::Kind::Unique) {
+    const auto found = unit_by_name_.find(resolved.targets.front());
+    if (found == unit_by_name_.end()) return result;
+    result.unit = found->second;
+    result.full_name = resolved.targets.front();
+    if (programs_[result.unit]->unit_visibility == ast::Visibility::Private &&
+        result.unit != current_unit_) {
+      result.status = UnitPrefixResolution::Status::Private;
+      return result;
+    }
+    result.status = UnitPrefixResolution::Status::Found;
+    return result;
+  }
+  if (resolved.kind == unit_name::QualifierResolution::Kind::Ambiguous) {
+    result.status = UnitPrefixResolution::Status::Ambiguous;
+    result.candidates = resolved.targets;
+    return result;
+  }
+  std::vector<std::string> loaded;
+  loaded.reserve(unit_by_name_.size());
+  for (const auto& [name, index] : unit_by_name_) {
+    (void)index;
+    loaded.push_back(name);
+  }
+  const auto unimported = unit_name::resolve_qualifier(prefix, {}, loaded);
+  if (unimported.kind != unit_name::QualifierResolution::Kind::NotFound) {
+    result.status = UnitPrefixResolution::Status::NotImported;
+    result.candidates = unimported.targets;
+  }
+  return result;
+}
+
+void HirBuilder::report_unit_prefix_error(const UnitPrefixResolution& resolution,
+                                          std::string_view prefix, Span span,
+                                          std::optional<DiagId> not_unit_id) {
+  const auto candidates_text = [&]() {
+    std::string text;
+    for (std::size_t i = 0; i < resolution.candidates.size(); ++i) {
+      if (i > 0) text += ", ";
+      text += "'" + resolution.candidates[i] + "'";
+    }
+    return text;
+  };
+  switch (resolution.status) {
+    case UnitPrefixResolution::Status::Ambiguous:
+      error(span, DiagId::SemaUnknownName,
+            "ambiguous unit qualifier '" + std::string(prefix) + "': matches " +
+                candidates_text() +
+                "; write a longer unit suffix or the full unit name");
+      return;
+    case UnitPrefixResolution::Status::NotImported:
+      if (resolution.candidates.size() == 1) {
+        error(span, DiagId::SemaUnknownName,
+              "unit '" + resolution.candidates.front() + "' is not imported; add 'use " +
+                  resolution.candidates.front() + ";'");
+      } else {
+        error(span, DiagId::SemaUnknownName,
+              "unit qualifier '" + std::string(prefix) + "' is not imported; matches " +
+                  candidates_text() + "; add a 'use' for the intended unit");
+      }
+      return;
+    case UnitPrefixResolution::Status::Private:
+      error(span, DiagId::SemaUnknownName,
+            "private unit '" + resolution.full_name + "' is not accessible");
+      return;
+    case UnitPrefixResolution::Status::NotUnit:
+      if (not_unit_id.has_value()) {
+        error(span, *not_unit_id,
+              "unknown unit '" + std::string(prefix) + "'");
+      }
+      return;
+    case UnitPrefixResolution::Status::Found:
+      return;
   }
 }
 

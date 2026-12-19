@@ -23,6 +23,7 @@
 #include "config/builtin_layout.hpp"
 #include "source/directive.hpp"
 #include "source/source_manager.hpp"
+#include "source/unit_name.hpp"
 #include "syntax/lex/token.hpp"
 
 namespace muc {
@@ -81,7 +82,8 @@ class Evaluator {
             const BuildConfig& build, const std::map<std::string, std::string>& defines,
             const std::map<std::string, DirectiveValue>& user_consts,
             const UnitConstMap& unit_consts,
-            const std::unordered_set<std::string>& active_units, bool comptime_visible,
+            const std::unordered_set<std::string>& active_units,
+            const UnitAliasMap& active_aliases, bool comptime_visible,
             std::size_t begin, std::size_t end, DiagnosticSink& diag,
             const DirectiveTypeResolver& type_resolver, const TokenStream& prefix_source,
             std::size_t prefix_end, bool quiet = false)
@@ -93,6 +95,9 @@ class Evaluator {
         user_consts_(user_consts),
         unit_consts_(unit_consts),
         active_units_(active_units),
+        active_aliases_(active_aliases),
+        alias_bindings_(active_aliases.begin(), active_aliases.end()),
+        imported_unit_keys_(active_units.begin(), active_units.end()),
         comptime_visible_(comptime_visible),
         end_(end),
         diag_(diag),
@@ -872,38 +877,61 @@ class Evaluator {
       if (is_predicate_name(first_name) && at(TokenKind::LParen)) {
         return parse_predicate(token);
       }
+      std::vector<std::string> segments;
+      segments.emplace_back(first_name);
       std::string qualified(first_name);
-      std::size_t dot_count = 0;
       while (at(TokenKind::Dot) && index_ + 1 < end_ &&
              tokens_.tokens[index_ + 1].kind == TokenKind::Identifier) {
         advance();  // '.'
         qualified.push_back('.');
-        qualified += sources_.text(advance().span);
-        ++dot_count;
+        const std::string_view segment = sources_.text(advance().span);
+        qualified += segment;
+        segments.emplace_back(segment);
       }
-      if (dot_count > 0) {
-        // A unit-qualified constant: `unit.name.CONST` (unit names may contain dots).
-        // Try every active unit prefix so dotted unit names and `unit.Enum.Member` work.
-        for (const std::string& unit_name : active_units_) {
-          const std::string prefix = unit_name + ".";
-          if (qualified.compare(0, prefix.size(), prefix) != 0) continue;
-          const auto unit = unit_consts_.find(unit_name);
-          if (unit == unit_consts_.end()) continue;
-          const auto constant =
-              unit->second.find(qualified.substr(prefix.size()));
-          if (constant != unit->second.end()) {
-            return unit_const_value(constant->second);
+      if (segments.size() > 1) {
+        // A unit-qualified constant (`unit.CONST` / `unit.Enum.Member`). The unit prefix
+        // is resolved by the shared strict suffix/alias rule (S15.3.R03).
+        for (std::size_t len = segments.size() - 1; len >= 1; --len) {
+          std::string prefix = segments[0];
+          for (std::size_t i = 1; i < len; ++i) {
+            prefix += ".";
+            prefix += segments[i];
           }
+          const unit_name::QualifierResolution resolved =
+              unit_name::resolve_qualifier(prefix, alias_bindings_, imported_unit_keys_);
+          if (resolved.kind == unit_name::QualifierResolution::Kind::NotFound) continue;
+          if (resolved.kind == unit_name::QualifierResolution::Kind::Ambiguous) {
+            std::string message = "ambiguous unit qualifier '" + prefix +
+                                  "' in directive condition; matches";
+            for (const std::string& candidate : resolved.targets) {
+              message += " '" + candidate + "'";
+            }
+            fail(token.span, message);
+            return DirectiveValue{};
+          }
+          std::string trailing = segments[len];
+          for (std::size_t i = len + 1; i < segments.size(); ++i) {
+            trailing += ".";
+            trailing += segments[i];
+          }
+          const auto unit = unit_consts_.find(resolved.targets.front());
+          if (unit != unit_consts_.end()) {
+            const auto constant = unit->second.find(trailing);
+            if (constant != unit->second.end()) {
+              return unit_const_value(constant->second);
+            }
+          }
+          break;
         }
         if (const auto direct = user_consts_.find(qualified);
             direct != user_consts_.end()) {
           return direct->second;
         }
-        if (dot_count == 1) {
+        if (segments.size() == 2) {
           DirectiveValue value;
           value.kind = DirectiveValue::Kind::Enum;
-          value.enum_type = std::string(first_name);
-          value.text = qualified.substr(qualified.find('.') + 1);
+          value.enum_type = segments[0];
+          value.text = segments[1];
           if (!known_comptime_enum(value.enum_type, value.text)) {
             fail(token.span, "unknown comptime enum '" + qualified + "'");
           } else if (!comptime_visible_) {
@@ -1092,6 +1120,9 @@ class Evaluator {
   const std::map<std::string, DirectiveValue>& user_consts_;
   const UnitConstMap& unit_consts_;
   const std::unordered_set<std::string>& active_units_;
+  const UnitAliasMap& active_aliases_;
+  std::vector<std::pair<std::string, std::string>> alias_bindings_;
+  std::vector<std::string> imported_unit_keys_;
   bool comptime_visible_ = false;
   std::size_t end_ = 0;
   DiagnosticSink& diag_;
@@ -1112,13 +1143,14 @@ bool evaluate_directive_expression(
     const TokenStream& tokens, const SourceManager& sources, const TargetInfo& target,
     const BuildConfig& build, const std::map<std::string, std::string>& defines,
     const std::map<std::string, DirectiveValue>& user_consts, const UnitConstMap& unit_consts,
-    const std::unordered_set<std::string>& active_units, bool comptime_visible,
+    const std::unordered_set<std::string>& active_units,
+    const UnitAliasMap& active_aliases, bool comptime_visible,
     std::size_t begin, std::size_t end, DiagnosticSink& diag,
     const DirectiveTypeResolver& type_resolver, const TokenStream& prefix_source,
     std::size_t prefix_end, bool quiet, DirectiveValue& out) {
   Evaluator evaluator(tokens, sources, target, build, defines, user_consts, unit_consts,
-                      active_units, comptime_visible, begin, end, diag, type_resolver,
-                      prefix_source, prefix_end, quiet);
+                      active_units, active_aliases, comptime_visible, begin, end, diag,
+                      type_resolver, prefix_source, prefix_end, quiet);
   return evaluator.evaluate(out);
 }
 
