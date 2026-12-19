@@ -32,6 +32,14 @@ public extend Result<T, E> {
         return fallback;
     }
 
+    T unwrap_or_else(delegate () => T fallback) move {
+        match move this {
+            Ok(item): { return item; }
+            Err(_): { }
+        }
+        return fallback();
+    }
+
     T unwrap() move {
         match move this {
             Ok(item): { return item; }
@@ -40,14 +48,65 @@ public extend Result<T, E> {
         throw InvalidOperationError();
     }
 
-    Result<U, E> map<U>((T) => U f) move {
-        if not this.is_ok() {
+    E unwrap_error() move {
+        match move this {
+            Ok(_): { throw InvalidOperationError(); }
+            Err(error): { return error; }
+        }
+        throw InvalidOperationError();
+    }
+
+    Result<U, E> map<U>(delegate (T) => U f) move {
+        if this.is_ok() { return Ok(f((move this).unwrap())); }
+        match move this {
+            Ok(_): { throw InvalidOperationError(); }
+            Err(error): { return Err(error); }
+        }
+        throw InvalidOperationError();
+    }
+
+    Result<T, F> map_err<F>(delegate (E) => F f) move {
+        if not this.is_ok() { return Err(f((move this).unwrap_error())); }
+        match move this {
+            Ok(item): { return Ok(item); }
+            Err(_): { throw InvalidOperationError(); }
+        }
+        throw InvalidOperationError();
+    }
+
+    Result<U, E> and_then<U>(delegate (T) => Result<U, E> f) move {
+        if this.is_ok() { return f((move this).unwrap()); }
+        match move this {
+            Ok(_): { throw InvalidOperationError(); }
+            Err(error): { return Err(error); }
+        }
+        throw InvalidOperationError();
+    }
+
+    Result<T, F> or_else<F>(delegate (E) => Result<T, F> f) move {
+        if this.is_ok() {
             match move this {
-                Ok(_): { throw InvalidOperationError(); }
-                Err(error): { return Err(error); }
+                Ok(item): { return Ok(item); }
+                Err(_): { throw InvalidOperationError(); }
             }
             throw InvalidOperationError();
         }
-        return Ok(f((move this).unwrap()));
+        return f((move this).unwrap_error());
+    }
+
+    Option<T> ok() move {
+        match move this {
+            Ok(item): { return Some(item); }
+            Err(_): { return None; }
+        }
+        return None;
+    }
+
+    Option<E> err() move {
+        match move this {
+            Ok(_): { return None; }
+            Err(error): { return Some(error); }
+        }
+        return None;
     }
 }

@@ -2,14 +2,15 @@
 // before the ambiguity check.
 unit generic_arity_disambig;
 
-use std.result;
 use cstd.stdio;
+
+int pick<T>(T value) { return 1; }
+int pick<T, U>(T value) { return 2; }
 
 int main() {
     // SAFETY: the test driver only writes to stdout through C stdio.
     unsafe {
-        Result<int, int> e = Err(7);
-        if unwrap_or<int, int>(e, 0) != 0 { puts(c"unwrap"); return 1; }
+        if pick<int, int>(7) != 2 { puts(c"arity"); return 1; }
         puts(c"generic arity disambig ok");
     }
     return 0;
