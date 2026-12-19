@@ -28,7 +28,7 @@ extend Pair {
 }
 
 extend Option<T> {
-    Option<U> map<U>((T) => U f) const {
+    Option<U> local_map<U>((T) => U f) const {
         match this {
             Some(item): { return Some(f(item)); }
             None: { return None; }
@@ -56,13 +56,13 @@ int main() {
     if (one.first(8) != 8) { return 5; }
 
     Option<int> some = Some(21);
-    Option<int> mapped = some.map(double_it);
+    Option<int> mapped = some.local_map(double_it);
     match mapped {
         Some(v): { if (v != 42) { return 6; } }
         None: { return 7; }
     }
     Option<int> none = None;
-    Option<int> none_mapped = none.map(double_it);
+    Option<int> none_mapped = none.local_map(double_it);
     match none_mapped {
         Some(_): { return 8; }
         None: { }

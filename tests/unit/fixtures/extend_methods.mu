@@ -45,50 +45,6 @@ extend Shape {
     }
 }
 
-extend Option<T> {
-    bool is_some() const {
-        match this {
-            Some(_): { return true; }
-            None: { return false; }
-        }
-        return false;
-    }
-
-    T unwrap_or(T fallback) const {
-        match this {
-            Some(item): { return item; }
-            None: { return fallback; }
-        }
-        return fallback;
-    }
-
-    T unwrap() const {
-        match this {
-            Some(item): { return item; }
-            None: { throw InvalidOperationError(); }
-        }
-        throw InvalidOperationError();
-    }
-}
-
-extend Result<T, E> {
-    bool is_ok() const {
-        match this {
-            Ok(_): { return true; }
-            Err(_): { return false; }
-        }
-        return false;
-    }
-
-    T unwrap_or(T fallback) const {
-        match this {
-            Ok(item): { return item; }
-            Err(_): { return fallback; }
-        }
-        return fallback;
-    }
-}
-
 int main() {
     Point p = {1, 2};
     p.shift(3);
