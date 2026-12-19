@@ -94,6 +94,44 @@ public extend Result<T, E> {
         return f((move this).unwrap_error());
     }
 
+    bool is_ok_and(delegate (const ref T) => bool predicate) move {
+        match move this {
+            Ok(item): { return predicate(item); }
+            Err(_): { return false; }
+        }
+        return false;
+    }
+
+    bool is_err_and(delegate (const ref E) => bool predicate) move {
+        match move this {
+            Ok(_): { return false; }
+            Err(error): { return predicate(error); }
+        }
+        return false;
+    }
+
+    Result<T, E> inspect(delegate (const ref T) => void f) move {
+        match move this {
+            Ok(item): {
+                f(item);
+                return Ok(item);
+            }
+            Err(error): { return Err(error); }
+        }
+        throw InvalidOperationError();
+    }
+
+    Result<T, E> inspect_err(delegate (const ref E) => void f) move {
+        match move this {
+            Ok(item): { return Ok(item); }
+            Err(error): {
+                f(error);
+                return Err(error);
+            }
+        }
+        throw InvalidOperationError();
+    }
+
     Option<T> ok() move {
         match move this {
             Ok(item): { return Some(item); }
