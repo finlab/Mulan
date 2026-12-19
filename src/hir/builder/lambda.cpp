@@ -189,8 +189,15 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
       error(param.span, DiagId::SemaUnsupported,
             "move parameters are not supported on lambdas");
     }
+    const bool by_ref = param.mode == ast::ParamMode::Ref ||
+                        param.mode == ast::ParamMode::ConstRef;
+    const TypeId local_type = by_ref ? types_.pointer_to(type) : type;
+    const hir::ParamMode stored_mode =
+        by_ref ? param_mode(param.mode) : hir::ParamMode::Value;
     const LocalId local{static_cast<std::uint32_t>(lowered.locals.size())};
-    lowered.locals.push_back({param.name, type, true, false, param.span, false});
+    lowered.locals.push_back({param.name, local_type, true,
+                              param_is_const(param.mode), param.span, by_ref,
+                              stored_mode});
     lowered.params.push_back(local);
   }
   const FuncId id = unit_.add_function(std::move(apply_returns_ref(lowered)));
@@ -383,14 +390,29 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
   if (saved_func.valid()) current_ = &unit_.function(saved_func);
 
   std::vector<TypeId> params;
+  std::vector<CallableParamMode> param_modes;
   for (LocalId param : unit_.function(id).params) {
-    params.push_back(unit_.function(id).locals[param.value()].type);
+    const hir::HirLocal& local = unit_.function(id).locals[param.value()];
+    if (local.is_ref && types_.is_pointer(local.type)) {
+      params.push_back(types_.info(local.type).element);
+      param_modes.push_back(local.mode == hir::ParamMode::Ref
+                                ? CallableParamMode::Ref
+                                : CallableParamMode::ConstRef);
+    } else {
+      params.push_back(local.type);
+      param_modes.push_back(CallableParamMode::Value);
+    }
   }
   if (!capture_infos.empty()) {
     std::vector<TypeId> user_params;
-    for (std::size_t i = 1; i < params.size(); ++i) user_params.push_back(params[i]);
+    std::vector<CallableParamMode> user_modes;
+    for (std::size_t i = 1; i < params.size(); ++i) {
+      user_params.push_back(params[i]);
+      user_modes.push_back(param_modes[i]);
+    }
     const TypeId delegate_type =
-        types_.delegate_type(user_params, return_type, false, lambda.is_noexcept);
+        types_.delegate_type(user_params, return_type, false, lambda.is_noexcept,
+                             user_modes);
     std::vector<HirExprId> capture_values;
     for (const CaptureInfo& capture : capture_infos) {
       if (capture.struct_this) {
@@ -435,7 +457,8 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
                   expected, lambda.span);
   }
   const TypeId function_type =
-      types_.function_pointer_type(params, return_type, false, lambda.is_noexcept);
+      types_.function_pointer_type(params, return_type, false, lambda.is_noexcept,
+                                   param_modes);
   return coerce(unit_.add_expr(function_type, lambda.span, hir::HirFunctionValue{id}),
                 expected, lambda.span);
 }

@@ -125,8 +125,14 @@ llvm::DIType* DebugInfoBuilder::di_type(TypeId id) {
       std::vector<llvm::Metadata*> signature;
       signature.reserve(info.fields.size() + 1);
       signature.push_back(di_type(info.element));
-      for (const StructField& parameter : info.fields) {
-        signature.push_back(di_type(parameter.type));
+      for (std::size_t i = 0; i < info.fields.size(); ++i) {
+        const StructField& parameter = info.fields[i];
+        const CallableParamMode mode =
+            i < info.param_modes.size() ? info.param_modes[i]
+                                        : CallableParamMode::Value;
+        signature.push_back(di_type(mode == CallableParamMode::Value
+                                        ? parameter.type
+                                        : types_.pointer_to(parameter.type)));
       }
       llvm::DISubroutineType* subroutine =
           builder_.createSubroutineType(builder_.getOrCreateTypeArray(signature));

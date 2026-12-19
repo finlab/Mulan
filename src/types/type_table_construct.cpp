@@ -362,11 +362,17 @@ void TypeTable::set_enum_variants(
 
 TypeId TypeTable::function_pointer_type(const std::vector<TypeId>& params,
                                            TypeId return_type, bool is_unsafe,
-                                           bool is_noexcept) const {
+                                           bool is_noexcept,
+                                           const std::vector<CallableParamMode>& param_modes) const {
+  std::vector<CallableParamMode> modes(param_modes.begin(), param_modes.end());
+  if (modes.size() != params.size()) modes.resize(params.size(), CallableParamMode::Value);
   std::string key = "function-pointer:" + std::to_string(return_type.value()) + ":" +
                     (is_unsafe ? "1" : "0") + ":" + (is_noexcept ? "1" : "0") + ":" +
                     std::to_string(params.size());
-  for (TypeId param : params) key += ":" + std::to_string(param.value());
+  for (std::size_t i = 0; i < params.size(); ++i) {
+    key += ":" + std::to_string(params[i].value()) + ":" +
+           std::to_string(static_cast<int>(modes[i]));
+  }
   if (const auto found = callable_types_.find(key); found != callable_types_.end()) {
     return found->second;
   }
@@ -378,6 +384,7 @@ TypeId TypeTable::function_pointer_type(const std::vector<TypeId>& params,
   info.element = return_type;
   info.is_unsafe = is_unsafe;
   info.is_noexcept = is_noexcept;
+  info.param_modes = std::move(modes);
   for (TypeId param : params) {
     info.fields.push_back({std::string(), param, 0, false});
   }
@@ -388,11 +395,17 @@ TypeId TypeTable::function_pointer_type(const std::vector<TypeId>& params,
 }
 
 TypeId TypeTable::delegate_type(const std::vector<TypeId>& params, TypeId return_type,
-                                bool is_unsafe, bool is_noexcept) const {
+                                bool is_unsafe, bool is_noexcept,
+                                const std::vector<CallableParamMode>& param_modes) const {
+  std::vector<CallableParamMode> modes(param_modes.begin(), param_modes.end());
+  if (modes.size() != params.size()) modes.resize(params.size(), CallableParamMode::Value);
   std::string key = "delegate:" + std::to_string(return_type.value()) + ":" +
                     (is_unsafe ? "1" : "0") + ":" + (is_noexcept ? "1" : "0") + ":" +
                     std::to_string(params.size());
-  for (TypeId param : params) key += ":" + std::to_string(param.value());
+  for (std::size_t i = 0; i < params.size(); ++i) {
+    key += ":" + std::to_string(params[i].value()) + ":" +
+           std::to_string(static_cast<int>(modes[i]));
+  }
   if (const auto found = callable_types_.find(key); found != callable_types_.end()) {
     return found->second;
   }
@@ -404,6 +417,7 @@ TypeId TypeTable::delegate_type(const std::vector<TypeId>& params, TypeId return
   info.element = return_type;
   info.is_unsafe = is_unsafe;
   info.is_noexcept = is_noexcept;
+  info.param_modes = std::move(modes);
   for (TypeId param : params) {
     info.fields.push_back({std::string(), param, 0, false});
   }

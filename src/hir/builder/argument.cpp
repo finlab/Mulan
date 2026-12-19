@@ -228,6 +228,33 @@ HirExprId HirBuilder::build_argument(const ast::Expr& argument,
   return unit_.add_expr(parameter.type, span, hir::HirAddressOf{*place});
 }
 
+std::vector<HirExprId> HirBuilder::build_callable_call_arguments(
+    const TypeInfo& signature, const std::vector<ast::Expr*>& call_args, Span span) {
+  std::vector<HirExprId> args;
+  args.reserve(call_args.size());
+  for (std::size_t i = 0; i < call_args.size(); ++i) {
+    const TypeId referent = i < signature.fields.size()
+                                ? signature.fields[i].type
+                                : types_.error_type();
+    const CallableParamMode mode =
+        i < signature.param_modes.size() ? signature.param_modes[i]
+                                         : CallableParamMode::Value;
+    const hir::ParamMode parameter_mode =
+        mode == CallableParamMode::Ref
+            ? hir::ParamMode::Ref
+            : mode == CallableParamMode::ConstRef ? hir::ParamMode::ConstRef
+                                                  : hir::ParamMode::Value;
+    const bool by_ref = parameter_mode != hir::ParamMode::Value;
+    const TypeId local_type = by_ref ? types_.pointer_to(referent) : referent;
+    const hir::HirLocal parameter{InternedString{}, local_type, true,
+                                  parameter_mode == hir::ParamMode::ConstRef, span,
+                                  by_ref, parameter_mode};
+    args.push_back(materialize_copy(
+        build_argument(*call_args[i], parameter, span), span));
+  }
+  return args;
+}
+
 std::optional<std::uint32_t> HirBuilder::place_alignment(
     const hir::HirPlace& place) const {
   if (current_ == nullptr || !place.local.valid() ||

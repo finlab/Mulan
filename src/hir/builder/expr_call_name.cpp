@@ -257,16 +257,8 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
                       std::to_string(signature.fields.size()) + " argument(s), got " +
                       std::to_string(call.args.size()));
           }
-          std::vector<HirExprId> args;
-          for (std::size_t i = 0; i < call.args.size(); ++i) {
-            const TypeId expected = i < signature.fields.size()
-                                        ? signature.fields[i].type
-                                        : types_.error_type();
-            const hir::HirLocal parameter{InternedString{}, expected, true, false,
-                                          expr.span, false, hir::ParamMode::Value};
-            args.push_back(materialize_copy(
-                build_argument(*call.args[i], parameter, expr.span), expr.span));
-          }
+          std::vector<HirExprId> args =
+              build_callable_call_arguments(signature, call.args, expr.span);
           const HirExprId callee_value = unit_.add_expr(
               current_->locals[local->value()].type, expr.span,
               hir::HirPlaceRead{hir::HirPlace{*local, {}}});
@@ -290,16 +282,8 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
                       std::to_string(signature.fields.size()) + " argument(s), got " +
                       std::to_string(call.args.size()));
           }
-          std::vector<HirExprId> args;
-          for (std::size_t i = 0; i < call.args.size(); ++i) {
-            const TypeId expected = i < signature.fields.size()
-                                        ? signature.fields[i].type
-                                        : types_.error_type();
-            const hir::HirLocal parameter{InternedString{}, expected, true, false,
-                                          expr.span, false, hir::ParamMode::Value};
-            args.push_back(materialize_copy(
-                build_argument(*call.args[i], parameter, expr.span), expr.span));
-          }
+          std::vector<HirExprId> args =
+              build_callable_call_arguments(signature, call.args, expr.span);
           const HirExprId callee_value =
               external->is_runtime_object
                   ? build_unit_object_read(*external, expr.span)
@@ -327,16 +311,8 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
                         std::to_string(signature.fields.size()) + " argument(s), got " +
                         std::to_string(call.args.size()));
             }
-            std::vector<HirExprId> args;
-            for (std::size_t i = 0; i < call.args.size(); ++i) {
-              const TypeId expected = i < signature.fields.size()
-                                          ? signature.fields[i].type
-                                          : types_.error_type();
-              const hir::HirLocal parameter{InternedString{}, expected, true, false,
-                                            expr.span, false, hir::ParamMode::Value};
-              args.push_back(materialize_copy(
-                  build_argument(*call.args[i], parameter, expr.span), expr.span));
-            }
+            std::vector<HirExprId> args =
+                build_callable_call_arguments(signature, call.args, expr.span);
             note_unknown_call_arguments(args, expr.span);
             return finish(add(signature.element,
                               hir::HirIndirectCall{callee_value, std::move(args)}));

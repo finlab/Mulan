@@ -952,8 +952,14 @@ namespace mir_verify_detail {
               }
               for (std::size_t i = 0; i < data.args.size(); ++i) {
                 if (!check_operand(function, data.args[i], "indirect call argument")) return;
-                if (!types_.implicitly_convertible(data.args[i].type,
-                                                   signature.fields[i].type)) {
+                const CallableParamMode mode =
+                    i < signature.param_modes.size() ? signature.param_modes[i]
+                                                     : CallableParamMode::Value;
+                const TypeId expected =
+                    mode == CallableParamMode::Value
+                        ? signature.fields[i].type
+                        : types_.pointer_to(signature.fields[i].type);
+                if (!types_.implicitly_convertible(data.args[i].type, expected)) {
                   fail("indirect call: argument type mismatch");
                   return;
                 }

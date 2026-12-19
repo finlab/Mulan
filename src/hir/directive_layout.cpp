@@ -1120,19 +1120,33 @@ class LayoutProbe {
       case ast::NodeKind::FunctionType: {
         const auto& function = static_cast<const ast::FunctionType&>(expr);
         std::vector<TypeId> params;
-        for (const ast::TypeExpr* param : function.params) {
+        std::vector<CallableParamMode> param_modes;
+        for (std::size_t i = 0; i < function.params.size(); ++i) {
+          const ast::TypeExpr* param = function.params[i];
           const auto type = param != nullptr ? lower(*param) : std::nullopt;
           if (!type.has_value()) return std::nullopt;
           params.push_back(*type);
+          const ast::ParamMode mode =
+              i < function.param_modes.size() ? function.param_modes[i]
+                                              : ast::ParamMode::Value;
+          if (mode == ast::ParamMode::Ref) {
+            param_modes.push_back(CallableParamMode::Ref);
+          } else if (mode == ast::ParamMode::ConstRef) {
+            param_modes.push_back(CallableParamMode::ConstRef);
+          } else if (mode == ast::ParamMode::Move) {
+            return std::nullopt;
+          } else {
+            param_modes.push_back(CallableParamMode::Value);
+          }
         }
         const auto result =
             function.return_type != nullptr ? lower(*function.return_type) : std::nullopt;
         if (!result.has_value()) return std::nullopt;
         base = function.is_delegate
                    ? types_.delegate_type(params, *result, function.is_unsafe,
-                                          function.is_noexcept)
+                                          function.is_noexcept, param_modes)
                    : types_.function_pointer_type(params, *result, function.is_unsafe,
-                                                  function.is_noexcept);
+                                                  function.is_noexcept, param_modes);
         break;
       }
       default: return std::nullopt;

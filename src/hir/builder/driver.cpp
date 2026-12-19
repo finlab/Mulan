@@ -215,6 +215,10 @@ std::string HirBuilder::type_name(TypeId type) const {
     text += "(";
     for (std::size_t i = 0; i < info.fields.size(); ++i) {
       if (i != 0) text += ", ";
+      const CallableParamMode mode =
+          i < info.param_modes.size() ? info.param_modes[i] : CallableParamMode::Value;
+      if (mode == CallableParamMode::Ref) text += "ref ";
+      else if (mode == CallableParamMode::ConstRef) text += "const ref ";
       text += type_name(info.fields[i].type);
     }
     text += ") => ";

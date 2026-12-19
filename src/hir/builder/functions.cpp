@@ -326,6 +326,12 @@ void HirBuilder::declare_functions() {
         error(param.span, DiagId::SemaUnsupported,
               "'move' parameters are not part of the C ABI");
       }
+      if ((function->is_extern || function->is_export) &&
+          (param.mode == ast::ParamMode::Ref ||
+           param.mode == ast::ParamMode::ConstRef)) {
+        error(param.span, DiagId::SemaUnsupported,
+              "'ref' and 'const ref' parameters are not part of the C ABI");
+      }
       const LocalId local{static_cast<std::uint32_t>(lowered.locals.size())};
       const bool by_ref = param.mode == ast::ParamMode::Ref ||
                           param.mode == ast::ParamMode::ConstRef ||

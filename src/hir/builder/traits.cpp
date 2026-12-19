@@ -616,9 +616,10 @@ TypeId HirBuilder::substitute_self_type(TypeId type, TypeId concrete) {
     if (!changed) return type;
     if (kind == TypeKind::FunctionPointer) {
       return types_.function_pointer_type(params, return_type, info.is_unsafe,
-                                          info.is_noexcept);
+                                          info.is_noexcept, info.param_modes);
     }
-    return types_.delegate_type(params, return_type, info.is_unsafe, info.is_noexcept);
+    return types_.delegate_type(params, return_type, info.is_unsafe, info.is_noexcept,
+                                info.param_modes);
   }
   const auto instance = generic_instance_args_.find(type.value());
   if (instance == generic_instance_args_.end()) return type;
@@ -912,8 +913,15 @@ bool HirBuilder::c_abi_compatible(TypeId type) const {
     case TypeKind::Pointer:
     case TypeKind::Enum: return true;
     // C ABI function pointers are always the `unsafe (...)` form (S17.3.R01.8);
-    // a safe function pointer uses the Mulan ABI.
-    case TypeKind::FunctionPointer: return types_.info(type).is_unsafe;
+    // a safe function pointer uses the Mulan ABI. C function types carry values only.
+    case TypeKind::FunctionPointer: {
+      const TypeInfo& info = types_.info(type);
+      if (!info.is_unsafe) return false;
+      for (CallableParamMode mode : info.param_modes) {
+        if (mode != CallableParamMode::Value) return false;
+      }
+      return true;
+    }
     // `void` returns are C-compatible; void parameters are rejected by the parameter checks.
     case TypeKind::Void: return true;
     case TypeKind::Array:

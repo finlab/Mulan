@@ -461,14 +461,31 @@ TypeId HirBuilder::lower_type_impl(const ast::TypeExpr& type) {
         return lowered;
       };
       std::vector<TypeId> params;
-      for (const ast::TypeExpr* param : function.params) {
+      std::vector<CallableParamMode> param_modes;
+      for (std::size_t i = 0; i < function.params.size(); ++i) {
+        const ast::TypeExpr* param = function.params[i];
+        const ast::ParamMode mode =
+            i < function.param_modes.size() ? function.param_modes[i] : ast::ParamMode::Value;
         TypeId lowered_param = param != nullptr ? lower_type(*param) : types_.error_type();
         if (types_.is_void(lowered_param)) {
           error(type.span, DiagId::SemaVoidValue,
                 "function pointer parameter cannot be 'void'");
           lowered_param = types_.error_type();
         }
-        params.push_back(signature_type(lowered_param));
+        if (mode == ast::ParamMode::Ref) {
+          param_modes.push_back(CallableParamMode::Ref);
+          params.push_back(lowered_param);
+        } else if (mode == ast::ParamMode::ConstRef) {
+          param_modes.push_back(CallableParamMode::ConstRef);
+          params.push_back(lowered_param);
+        } else {
+          if (mode == ast::ParamMode::Move) {
+            error(type.span, DiagId::SemaUnsupported,
+                  "'move' parameters are not supported in function types");
+          }
+          param_modes.push_back(CallableParamMode::Value);
+          params.push_back(signature_type(lowered_param));
+        }
       }
       TypeId return_type = function.return_type != nullptr
                                ? lower_type(*function.return_type)
@@ -481,10 +498,10 @@ TypeId HirBuilder::lower_type_impl(const ast::TypeExpr& type) {
       }
       if (function.is_delegate) {
         return types_.delegate_type(params, return_type, function.is_unsafe,
-                                    function.is_noexcept);
+                                    function.is_noexcept, param_modes);
       }
       return types_.function_pointer_type(params, return_type, function.is_unsafe,
-                                          function.is_noexcept);
+                                          function.is_noexcept, param_modes);
     }
     case ast::NodeKind::PointerType: {
       const auto& pointer = static_cast<const ast::PointerType&>(type);

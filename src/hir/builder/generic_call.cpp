@@ -249,7 +249,22 @@ std::optional<FuncId> HirBuilder::resolve_generic_call(
         return;
       }
       const TypeInfo& info = types_.info(actual);
+      const auto callable_mode = [](ast::ParamMode mode) {
+        if (mode == ast::ParamMode::Ref) return CallableParamMode::Ref;
+        if (mode == ast::ParamMode::ConstRef) return CallableParamMode::ConstRef;
+        return CallableParamMode::Value;
+      };
       for (std::size_t i = 0; i < function.params.size() && i < info.fields.size(); ++i) {
+        const CallableParamMode pattern_mode =
+            i < function.param_modes.size() ? callable_mode(function.param_modes[i])
+                                            : CallableParamMode::Value;
+        const CallableParamMode actual_mode =
+            i < info.param_modes.size() ? info.param_modes[i]
+                                        : CallableParamMode::Value;
+        if (pattern_mode != actual_mode) {
+          record_shape_failure(pattern, actual);
+          return;
+        }
         self(self, function.params[i], info.fields[i].type);
       }
       self(self, function.return_type, info.element);
