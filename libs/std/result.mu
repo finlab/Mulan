@@ -5,6 +5,10 @@ public unit;
 
 // std.result — helpers over the builtin `Result<T, E>` variant.
 
+// Unit type: one zero-sized value, used as the success payload when a Result carries no
+// value (`Result<Void, E>`).
+public struct Void {}
+
 public extend Result<T, E> {
     bool is_ok() const {
         match this {
