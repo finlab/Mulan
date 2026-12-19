@@ -17,7 +17,7 @@ int add(int a, int b) { return a + b; }
 const Op ADD = add;
 
 unsafe int counter = 4;
-unsafe String label = String.from_bytes([111 as byte, 107 as byte]);
+unsafe String label = String.from_bytes([111 as byte, 107 as byte]).unwrap();
 
 int main() {
     // SAFETY: the test driver only writes to stdout and owns these globals.

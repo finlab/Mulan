@@ -362,14 +362,22 @@ std::vector<HirBuilder::CallArgumentInfo> HirBuilder::classify_call_arguments(
       info.category = CallArgumentCategory::Prvalue;
       info.type = *enum_type;
       info.has_type = true;
+    } else if (argument != nullptr && argument->kind == ast::NodeKind::Index &&
+               [&]() {
+                 const auto& index_expr = static_cast<const ast::IndexExpr&>(*argument);
+                 if (!index_expr.extra_indices.empty()) return false;
+                 const auto base = guess_expr_type(*index_expr.base);
+                 return base.has_value() &&
+                        is_string_type(types_.unqualified(*base));
+               }()) {
+      // `String[i]` is an immutable byte read (a prvalue), never an assignable place;
+      // classifying it must not call resolve_place (which reports the const-assignment
+      // diagnostic and builds subscript expressions as a side effect).
+      info.category = CallArgumentCategory::Prvalue;
+      info.type = types_.byte_type();
+      info.has_type = true;
     } else if (place_capable_expr(*argument)) {
-      bool is_const = false;
-      if (const auto place = resolve_place(*argument);
-          place.has_value() && place->local.valid() && current_ != nullptr &&
-          place->local.value() < current_->locals.size()) {
-        is_const = types_.is_const(place_type(*place)) ||
-                   current_->locals[place->local.value()].is_const;
-      }
+      const bool is_const = guess_place_is_const(*argument);
       info.category = is_const ? CallArgumentCategory::ConstLvalue
                                : CallArgumentCategory::MutableLvalue;
       if (const auto type = guess_expr_type(*argument); type.has_value()) {

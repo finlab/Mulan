@@ -45,6 +45,10 @@ private struct StringHeap {
     byte* data;
 }
 
+public struct Utf8Error {
+    public isize offset;
+}
+
 public const struct String {
 private:
     isize meta;
@@ -270,8 +274,7 @@ public:
         return String((count << 2) | __KIND_HEAP, owner_ref, pointer);
     }
 
-    // Copies a byte slice into a String (SSO when short; UTF-8 is not validated).
-    public static String from_bytes(const byte[] bytes) {
+    private static String __from_bytes_raw(const byte[] bytes) {
         const isize count = bytes.length();
         if count == 0 { return String(); }
         if count > __MAX_LENGTH { throw OutOfMemoryError(); }
@@ -288,6 +291,61 @@ public:
             StringBuffer owner = new StringBuffer(move buffer);
             return String((count << 2) | __KIND_HEAP, owner, pointer);
         }
+    }
+
+    // First byte offset of an invalid UTF-8 sequence, or -1 when the bytes are valid.
+    private static isize __invalid_utf8_offset(const byte[] bytes) {
+        const isize len = bytes.length();
+        isize offset = 0;
+        while offset < len {
+            const int lead = bytes[offset] as int;
+            if lead < 0x80 {
+                offset += 1;
+                continue;
+            }
+            isize width = 0;
+            if lead >= 0xC2 and lead <= 0xDF {
+                width = 2;
+            } else if lead >= 0xE0 and lead <= 0xEF {
+                width = 3;
+            } else if lead >= 0xF0 and lead <= 0xF4 {
+                width = 4;
+            } else {
+                return offset;
+            }
+            if offset > len - width { return offset; }
+            const int second = bytes[offset + 1] as int;
+            if second < 0x80 or second > 0xBF { return offset; }
+            if lead == 0xE0 and second < 0xA0 { return offset; }
+            if lead == 0xED and second > 0x9F { return offset; }
+            if lead == 0xF0 and second < 0x90 { return offset; }
+            if lead == 0xF4 and second > 0x8F { return offset; }
+            if width >= 3 {
+                const int third = bytes[offset + 2] as int;
+                if third < 0x80 or third > 0xBF { return offset; }
+            }
+            if width == 4 {
+                const int fourth = bytes[offset + 3] as int;
+                if fourth < 0x80 or fourth > 0xBF { return offset; }
+            }
+            offset += width;
+        }
+        return -1;
+    }
+
+    // Validated constructor: copies bytes into a String (SSO when short); returns
+    // Err(Utf8Error.offset) at the first invalid UTF-8 byte offset.
+    public static Result<String, Utf8Error> from_bytes(const byte[] bytes) {
+        const isize invalid = String.__invalid_utf8_offset(bytes);
+        if invalid >= 0 { return Err(Utf8Error(offset = invalid)); }
+        return Ok(String.__from_bytes_raw(bytes));
+    }
+
+    /// # Safety
+    /// `bytes` is not validated as UTF-8; every Unicode/UTF-8 operation requires the caller
+    /// to guarantee valid UTF-8.
+    public static unsafe String from_bytes_unchecked(const byte[] bytes) {
+        return String.__from_bytes_raw(bytes);
     }
 
     public isize length() const { return meta >> 2; }

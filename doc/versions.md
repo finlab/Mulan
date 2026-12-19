@@ -6034,6 +6034,30 @@ views of `String`.
   adds O(1) boundary checks. No layout/ABI change; no L1 benchmark or linked-size comparison
   was run, so no faster/smaller claim is made.
 
+#### build 854 — 2026-12-20
+
+Validate `String.from_bytes` and fix argument classification / String index expression typing.
+
+- `std.core.string`: `String.from_bytes(byte[]) -> Result<String, Utf8Error>` validates UTF-8
+  and returns the first invalid byte offset in `Utf8Error.offset`; new
+  `unsafe String.from_bytes_unchecked(byte[])` performs the raw copy. Existing callers/tests
+  updated to unwrap or handle the `Result`.
+- Compiler: `classify_call_arguments` no longer calls `resolve_place` (which emitted
+  `E_SEMA_CONST_ASSIGNMENT` for `String[i]` and leaked subscript HIR expressions for array
+  index arguments in qualified calls). Added AST-only `guess_place_is_const` for overload
+  ranking and classify `String[i]` as a `byte` prvalue.
+- Compiler: `guess_expr_type` now resolves `This`, implicit field identifiers in methods, and
+  `String[i] -> byte`; reads of `text[i]`/`this.text[i]` on String fields now lower.
+- Specs: `lib_spec/string-api.md`, `lang_spec/zh/13-memory.md`, and the discussion record
+  updated for the validated/unchecked constructors and compiler fixes.
+- Tests: new `string_qualified_index`, negative `from_bytes_unchecked_unsafe`; updated
+  `string_api`, `string_tools`, `const_step3_fixes`, `unit_init_basic`. String subset 29/29;
+  unit 649/649; CTest 340/340; clean build zero warnings.
+- Performance/size: `from_bytes` adds one linear UTF-8 validation scan before copying;
+  `from_bytes_unchecked` keeps the previous raw-copy cost. The compiler fixes affect overload
+  classification only (no codegen change). No layout/ABI change; no L1 benchmark or
+  linked-size comparison was run.
+
 #### build 850 — 2026-12-18
 
 Align parser and interface lowering with the 0.1 grammar and spec chapters.

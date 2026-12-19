@@ -77,7 +77,7 @@ int main() {
     if read_const_ptr(cp) != 1 { return 15; }
 
     const byte[] raw = [65 as byte];
-    if String.from_bytes(raw).length() != 1 { return 16; }
+    if String.from_bytes(raw).unwrap().length() != 1 { return 16; }
 
     // SAFETY: test writes fixed text through C stdio.
     unsafe { puts(c"const step3 ok"); }

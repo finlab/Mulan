@@ -84,8 +84,15 @@ int main() {
     if not rejected { return 36; }
 
     byte[] malformed = [0xC3 as byte, 0x28 as byte];
-    String bad = String.from_bytes(malformed);
-    if utf8.is_valid(bad) or utf8.decode_at(bad, 0).is_some() { return 37; }
+    Result<String, Utf8Error> malformed_result = String.from_bytes(malformed);
+    match malformed_result {
+        Ok(_): { return 37; }
+        Err(error): { if error.offset != 0 { return 37; } }
+    }
+    String bad = "";
+    // SAFETY: the bytes are deliberately invalid; only utf8 validation inspects this String.
+    unsafe { bad = String.from_bytes_unchecked(malformed); }
+    if utf8.is_valid(bad) or utf8.decode_at(bad, 0).is_some() { return 38; }
 
     // SAFETY: the test driver only writes to stdout through C stdio.
     unsafe { puts(c"string tools ok"); }

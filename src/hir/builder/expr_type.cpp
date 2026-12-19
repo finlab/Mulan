@@ -69,6 +69,9 @@ std::optional<TypeId> HirBuilder::guess_expr_type(const ast::Expr& expr) {
     case ast::NodeKind::NullLiteral: return types_.null_type();
     case ast::NodeKind::Paren:
       return guess_expr_type(*static_cast<const ast::ParenExpr&>(expr).inner);
+    case ast::NodeKind::This:
+      if (!current_this_.valid() || !current_method_owner_.valid()) return std::nullopt;
+      return current_method_owner_;
     case ast::NodeKind::Identifier: {
       const auto& identifier = static_cast<const ast::IdentifierExpr&>(expr);
       if (const auto local = find_local(identifier.name); local.has_value()) {
@@ -86,6 +89,13 @@ std::optional<TypeId> HirBuilder::guess_expr_type(const ast::Expr& expr) {
       }
       if (const auto builtin = comptime_constant(identifier.name); builtin.has_value()) {
         return builtin->type;
+      }
+      if (current_this_.valid() &&
+          (types_.is_struct(current_method_owner_) ||
+           types_.is_class(current_method_owner_))) {
+        for (const StructField& field : types_.info(current_method_owner_).fields) {
+          if (field.name == interner_.view(identifier.name)) return field.type;
+        }
       }
       return std::nullopt;
     }
@@ -437,6 +447,9 @@ std::optional<TypeId> HirBuilder::guess_expr_type(const ast::Expr& expr) {
       const auto& index = static_cast<const ast::IndexExpr&>(expr);
       auto base = guess_expr_type(*index.base);
       if (!base.has_value()) return std::nullopt;
+      if (index.extra_indices.empty() && is_string_type(types_.unqualified(*base))) {
+        return types_.byte_type();
+      }
       const std::size_t count = 1 + index.extra_indices.size();
       for (std::size_t i = 0; i < count; ++i) {
         if (!types_.is_pointer(*base) && !types_.is_dynamic_array(*base) &&

@@ -28,12 +28,23 @@ int main() {
     if whole.length() != 1 or whole[0] != lower { return 8; }
 
     byte[] raw = [104, 105];
-    String from = String.from_bytes(raw);
+    String from = String.from_bytes(raw).unwrap();
     if from != "hi" { return 16; }
-    if String.from_bytes(raw) != "hi" { return 18; }
+    if String.from_bytes(raw).unwrap() != "hi" { return 18; }
     byte[] none = [];
-    String empty = String.from_bytes(none);
+    String empty = String.from_bytes(none).unwrap();
     if empty != "" { return 17; }
+
+    byte[] malformed = [105 as byte, 0xC3 as byte, 0x28 as byte];
+    Result<String, Utf8Error> malformed_result = String.from_bytes(malformed);
+    match malformed_result {
+        Ok(_): { return 26; }
+        Err(error): { if error.offset != 1 { return 26; } }
+    }
+    String unchecked = "";
+    // SAFETY: this only checks raw length; no Unicode operation consumes the invalid bytes.
+    unsafe { unchecked = String.from_bytes_unchecked(malformed); }
+    if unchecked.length() != 3 { return 27; }
 
     byte[] short_owner = new byte[1];
     bool owner_rejected = false;

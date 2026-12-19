@@ -76,6 +76,88 @@ TypeId HirBuilder::place_type(const hir::HirPlace& place) {
   return type;
 }
 
+bool HirBuilder::guess_place_is_const(const ast::Expr& expr) {
+  switch (expr.kind) {
+    case ast::NodeKind::Paren:
+      return guess_place_is_const(*static_cast<const ast::ParenExpr&>(expr).inner);
+    case ast::NodeKind::This:
+      return current_method_is_const_;
+    case ast::NodeKind::Identifier: {
+      const auto& identifier = static_cast<const ast::IdentifierExpr&>(expr);
+      if (const auto local = find_local(identifier.name); local.has_value()) {
+        const hir::HirLocal& info = current_->locals[local->value()];
+        return info.is_const || types_.is_const(info.type);
+      }
+      if (current_this_.valid() &&
+          (types_.is_struct(current_method_owner_) ||
+           types_.is_class(current_method_owner_))) {
+        if (current_method_is_const_) return true;
+        const TypeInfo& info = types_.info(current_method_owner_);
+        for (const StructField& field : info.fields) {
+          if (field.name == interner_.view(identifier.name)) {
+            return types_.is_const(field.type);
+          }
+        }
+      }
+      return false;
+    }
+    case ast::NodeKind::Field: {
+      const auto& field = static_cast<const ast::FieldExpr&>(expr);
+      if (guess_place_is_const(*field.base)) return true;
+      const auto base_type = guess_expr_type(*field.base);
+      if (!base_type.has_value()) return false;
+      const TypeId base = types_.unqualified(*base_type);
+      const TypeKind kind = types_.kind(base);
+      if (kind != TypeKind::Struct && kind != TypeKind::Class &&
+          kind != TypeKind::Union) {
+        return false;
+      }
+      const TypeInfo& info = types_.info(base);
+      for (const StructField& candidate : info.fields) {
+        if (candidate.name == interner_.view(field.field)) {
+          return types_.is_const(candidate.type);
+        }
+      }
+      if (const auto promoted = find_promoted_field(base, interner_.view(field.field));
+          promoted.has_value()) {
+        return types_.is_const(promoted->type);
+      }
+      return false;
+    }
+    case ast::NodeKind::Index: {
+      const auto& index_expr = static_cast<const ast::IndexExpr&>(expr);
+      if (guess_place_is_const(*index_expr.base)) return true;
+      const auto base_type = guess_expr_type(*index_expr.base);
+      if (!base_type.has_value()) return false;
+      TypeId type = types_.unqualified(*base_type);
+      const std::size_t count = 1 + index_expr.extra_indices.size();
+      for (std::size_t i = 0; i < count; ++i) {
+        if (!types_.is_pointer(type) && !types_.is_dynamic_array(type) &&
+            types_.kind(type) != TypeKind::Array && !types_.is_elements(type)) {
+          return false;
+        }
+        const bool element_view = types_.is_elements(type);
+        type = types_.info(type).element;
+        if (element_view || types_.is_const(type)) return true;
+      }
+      return false;
+    }
+    case ast::NodeKind::Unary: {
+      const auto& unary = static_cast<const ast::UnaryExpr&>(expr);
+      if (unary.op != ast::UnaryOp::Deref) return false;
+      if (guess_place_is_const(*unary.operand)) return true;
+      const auto operand_type = guess_expr_type(*unary.operand);
+      if (!operand_type.has_value()) return false;
+      if (types_.is_pointer(*operand_type) ||
+          types_.kind(*operand_type) == TypeKind::Array) {
+        return types_.is_const(types_.info(*operand_type).element);
+      }
+      return false;
+    }
+    default: return false;
+  }
+}
+
 bool HirBuilder::place_is_const(const hir::HirPlace& place) {
   if (!place.local.valid() || place.local.value() >= current_->locals.size()) {
     return false;

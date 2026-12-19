@@ -519,6 +519,8 @@ class HirBuilder {
   // Whether the projected place is a const view, following the root local and the
   // field/index/class-deref path without changing `place_type` (11 S11.1.R01.3).
   [[nodiscard]] bool place_is_const(const hir::HirPlace& place);
+  // AST-only constness probe for overload ranking; never builds HIR or reports diagnostics.
+  [[nodiscard]] bool guess_place_is_const(const ast::Expr& expr);
   // Declaration-level readonly class/struct (`const class` / `const struct`, decision 109).
   [[nodiscard]] bool is_const_object_type(TypeId type) const;
   [[nodiscard]] bool is_this_object_place(const hir::HirPlace& place) const;
