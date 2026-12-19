@@ -114,7 +114,7 @@ struct TypeInfo {
   bool layout_valid = true;              // false when aggregate layout exceeds stored limits
   bool is_elements = false;              // built-in read-only `Elements<T>` view
   bool is_niche_variant = false;         // Option<nullable type>: null payload = None, no tag
-  std::vector<CallableParamMode> param_modes;  // FunctionPointer/Delegate only; parallel to fields
+  std::vector<CallableParamMode> param_modes{};  // FunctionPointer/Delegate only; parallel to fields
   TypeId underlying = TypeId{};          // Enum only: underlying integer scalar type
 };
 
