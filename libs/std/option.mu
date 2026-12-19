@@ -62,6 +62,44 @@ public extend Option<T> {
         return None;
     }
 
+    Option<T> filter(delegate (const ref T) => bool predicate) move {
+        match move this {
+            Some(item): {
+                if predicate(item) { return Some(item); }
+                return None;
+            }
+            None: { return None; }
+        }
+        return None;
+    }
+
+    bool is_some_and(delegate (const ref T) => bool predicate) move {
+        match move this {
+            Some(item): { return predicate(item); }
+            None: { return false; }
+        }
+        return false;
+    }
+
+    bool is_none_or(delegate (const ref T) => bool predicate) move {
+        match move this {
+            Some(item): { return predicate(item); }
+            None: { return true; }
+        }
+        return false;
+    }
+
+    Option<T> inspect(delegate (const ref T) => void f) move {
+        match move this {
+            Some(item): {
+                f(item);
+                return Some(item);
+            }
+            None: { return None; }
+        }
+        return None;
+    }
+
     Result<T, E> ok_or<E>(E error) move {
         if this.is_some() { return Ok((move this).unwrap()); }
         return Err(error);
