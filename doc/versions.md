@@ -6086,6 +6086,28 @@ Adopt the single-method `Option<T> next()` value cursor protocol and add `std.cu
   delegate call only for lambda adapters; concrete cursors (String etc.) remain direct calls.
   No storage layout/ABI change; no L1 benchmark or linked-size comparison was run.
 
+#### build 856 — 2026-12-20
+
+Make by-value lambda capture copies mutable across calls (decision 147).
+
+- Lambda lowering (`src/hir/builder/lambda.cpp`): ordinary `[x]` by-value captures now bind a
+  ref alias to the closure environment field instead of copying the field into a per-call local,
+  so mutations persist across calls while the outer variable stays unchanged. Struct `[this]`
+  points `this` directly at the environment copy (field mutations persist in the closure copy);
+  nested lambdas copy the current environment value when capturing an outer capture by value.
+  `[ref x]`, weak captures, class `[this]` and non-alias ref-binding capture rules are unchanged.
+- `HirLocal` gains `capture_env_alias` to distinguish these environment aliases from user ref
+  bindings.
+- Specs: 00 decision 147; 06 S06.4.R03.3; discussion record
+  `discuss/2026-12-20-lambda-capture-mutation.md`; cursor note updated.
+- Tests: new `lambda_capture_mutation` (ordinary capture, struct `[this, by]`, outer unchanged);
+  `std_cursors` uses natural `[x]` state capture. Callable call resolution handles ref-local
+  captures (`delegate` captured by value and invoked through its env alias). Lambda 16/16,
+  delegate 22/22; unit 649/649; CTest 340/340; clean build zero warnings.
+- Performance/size: by-value captures no longer copy the captured value into a local temp on
+  every call or retain/release a second handle; access goes through the environment field.
+  No layout/ABI change for delegates; no L1 benchmark or linked-size comparison was run.
+
 #### build 850 — 2026-12-18
 
 Align parser and interface lowering with the 0.1 grammar and spec chapters.

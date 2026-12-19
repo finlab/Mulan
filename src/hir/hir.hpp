@@ -520,6 +520,10 @@ struct HirLocal {
   Span span;
   bool is_ref = false;  // the local holds a pointer; name access dereferences it
   ParamMode mode = ParamMode::Value;
+  // A by-value lambda capture bound as a pointer to its environment field (mutable
+  // across calls). Nested lambdas may copy the referent value, but it is not a
+  // user-visible ref binding and cannot be re-captured by reference.
+  bool capture_env_alias = false;
 };
 
 struct GlobalInitializer {

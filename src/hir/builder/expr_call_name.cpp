@@ -242,29 +242,39 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
 
       if (call.type_args.empty()) {
         const auto local = find_local(callee_name);
-        if (local.has_value() &&
-            (types_.is_function_pointer(current_->locals[local->value()].type) ||
-             types_.is_delegate(current_->locals[local->value()].type))) {
-          const TypeInfo& signature =
-              types_.info(current_->locals[local->value()].type);
-          if (signature.is_unsafe && unsafe_depth_ == 0) {
-            error(expr.span, DiagId::SemaUnsafeRequired,
-                  "calling an unsafe function value requires an 'unsafe' block");
+        if (local.has_value()) {
+          const hir::HirLocal& local_info = current_->locals[local->value()];
+          const bool local_is_ref =
+              local_info.is_ref && types_.is_pointer(local_info.type);
+          const TypeId callee_type =
+              local_is_ref ? types_.info(local_info.type).element : local_info.type;
+          if ((types_.is_function_pointer(callee_type) ||
+               types_.is_delegate(callee_type))) {
+            const TypeInfo& signature = types_.info(callee_type);
+            if (signature.is_unsafe && unsafe_depth_ == 0) {
+              error(expr.span, DiagId::SemaUnsafeRequired,
+                    "calling an unsafe function value requires an 'unsafe' block");
+            }
+            if (call.args.size() != signature.fields.size()) {
+              error(expr.span, DiagId::SemaArgumentCount,
+                    "function value expects " +
+                        std::to_string(signature.fields.size()) + " argument(s), got " +
+                        std::to_string(call.args.size()));
+            }
+            std::vector<HirExprId> args =
+                build_callable_call_arguments(signature, call.args, expr.span);
+            hir::HirPlace callee_place{*local, {}};
+            if (local_is_ref) {
+              callee_place.projections.push_back(hir::HirProjection{
+                  hir::HirProjection::Kind::Deref, HirExprId{}, 0});
+            }
+            const HirExprId callee_value =
+                unit_.add_expr(callee_type, expr.span,
+                               hir::HirPlaceRead{callee_place});
+            note_unknown_call_arguments(args, expr.span);
+            return finish(add(signature.element,
+                              hir::HirIndirectCall{callee_value, std::move(args)}));
           }
-          if (call.args.size() != signature.fields.size()) {
-            error(expr.span, DiagId::SemaArgumentCount,
-                  "function value expects " +
-                      std::to_string(signature.fields.size()) + " argument(s), got " +
-                      std::to_string(call.args.size()));
-          }
-          std::vector<HirExprId> args =
-              build_callable_call_arguments(signature, call.args, expr.span);
-          const HirExprId callee_value = unit_.add_expr(
-              current_->locals[local->value()].type, expr.span,
-              hir::HirPlaceRead{hir::HirPlace{*local, {}}});
-          note_unknown_call_arguments(args, expr.span);
-          return finish(add(signature.element,
-                            hir::HirIndirectCall{callee_value, std::move(args)}));
         }
         if (const auto external = find_extern_var(callee_name, expr.span);
             external.has_value() &&

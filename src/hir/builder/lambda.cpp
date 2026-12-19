@@ -79,14 +79,21 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
         }
         // A moved-from local cannot be captured (it is no longer a value).
         check_moved_place(hir::HirPlace{*local, {}}, lambda.span);
-        if (!capture.is_this && current_->locals[local->value()].is_ref) {
+        const hir::HirLocal& captured_local = current_->locals[local->value()];
+        if (!capture.is_this && captured_local.is_ref &&
+            (!captured_local.capture_env_alias || is_ref || is_weak)) {
           error(lambda.span, DiagId::SemaUnsupported,
                 "a ref binding cannot be captured by a lambda");
           continue;
         }
         local_id = *local;
       }
-      const TypeId type = current_->locals[local_id.value()].type;
+      const bool captures_alias = !capture.is_this &&
+          current_->locals[local_id.value()].capture_env_alias;
+      const TypeId stored_type = current_->locals[local_id.value()].type;
+      const TypeId type = captures_alias && types_.is_pointer(stored_type)
+                              ? types_.info(stored_type).element
+                              : stored_type;
       // A capture list may name each outer variable once; duplicates and conflicting
       // modifiers are errors (06 S06.4.R03.10).
       if (const auto [previous, inserted] =
@@ -263,44 +270,60 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
   std::vector<HirStmtId> prologue;
   for (std::size_t i = 0; i < capture_infos.size(); ++i) {
     const CaptureInfo& capture = capture_infos[i];
-    const TypeId local_type =
-        capture.is_ref ? types_.pointer_to(capture.type) : capture.type;
-    // A struct `[ref this]` already stores a pointer; it must not become a ref-to-pointer binding.
-    const bool binding_is_ref = capture.is_ref && !capture.struct_this;
-    // The binding is a real local: the prologue assigns it (releasing its previous value),
-    // so it must start zero-initialized and be released when the hidden function returns.
-    const LocalId copy = add_local(capture.name, local_type, false, false,
-                                   lambda.span, binding_is_ref);
-    merge_origins(copy, capture.origins);
+    const bool struct_this_copy =
+        capture.is_this && capture.struct_this && !capture.is_ref;
     hir::HirPlace place{
         env_local,
         {hir::HirProjection{hir::HirProjection::Kind::Deref, HirExprId{}, 0},
          hir::HirProjection{hir::HirProjection::Kind::Field, HirExprId{},
                             static_cast<std::uint32_t>(i + 2)}}};
-    const HirExprId value =
-        unit_.add_expr(local_type, lambda.span, hir::HirPlaceRead{place});
-    if (capture.is_weak) {
-      prologue.push_back(
-          unit_.add_stmt(lambda.span, hir::HirWeakBind{copy, value}));
-    } else {
+    if (struct_this_copy) {
+      // The environment holds the struct copy; `this` points directly at that field so
+      // field mutations persist in the closure copy (the original struct is unchanged).
+      const TypeId self_type = types_.pointer_to(capture.type);
+      const LocalId self = add_local(interner_.intern("$self"), self_type, false, false,
+                                     lambda.span, false);
+      merge_origins(self, capture.origins);
+      const HirExprId address =
+          unit_.add_expr(self_type, lambda.span, hir::HirAddressOf{place});
       prologue.push_back(unit_.add_stmt(
-          lambda.span, hir::HirAssign{hir::HirPlace{copy, {}}, value}));
+          lambda.span, hir::HirAssign{hir::HirPlace{self, {}}, address}));
+      current_this_ = self;
+      current_method_owner_ = types_.unqualified(capture.type);
+      continue;
+    }
+    // Ordinary by-value captures alias the environment field: mutating the captured name
+    // updates the closure's own copy (persisting across calls) without writing the outer
+    // variable. Weak and `[this]` captures keep their dedicated local bindings.
+    const bool alias_env = !capture.is_ref && !capture.is_weak && !capture.is_this;
+    const TypeId local_type = (capture.is_ref || alias_env)
+                                  ? types_.pointer_to(capture.type)
+                                  : capture.type;
+    // A struct `[ref this]` already stores a pointer; it must not become a ref-to-pointer binding.
+    const bool binding_is_ref =
+        (capture.is_ref && !capture.struct_this) || alias_env;
+    const LocalId copy = add_local(capture.name, local_type, false, false,
+                                   lambda.span, binding_is_ref);
+    merge_origins(copy, capture.origins);
+    if (alias_env) {
+      const HirExprId address =
+          unit_.add_expr(local_type, lambda.span, hir::HirAddressOf{place});
+      prologue.push_back(unit_.add_stmt(
+          lambda.span, hir::HirAssign{hir::HirPlace{copy, {}}, address}));
+      current_->locals[copy.value()].capture_env_alias = true;
+    } else {
+      const HirExprId value =
+          unit_.add_expr(local_type, lambda.span, hir::HirPlaceRead{place});
+      if (capture.is_weak) {
+        prologue.push_back(
+            unit_.add_stmt(lambda.span, hir::HirWeakBind{copy, value}));
+      } else {
+        prologue.push_back(unit_.add_stmt(
+            lambda.span, hir::HirAssign{hir::HirPlace{copy, {}}, value}));
+      }
     }
     if (capture.is_this) {
-      if (capture.struct_this && !capture.is_ref) {
-        // The environment holds a struct copy; implicit member access needs its address.
-        const LocalId self = add_local(interner_.intern("$self"),
-                                       types_.pointer_to(capture.type), false,
-                                       false, lambda.span, false);
-        const HirExprId address = unit_.add_expr(
-            types_.pointer_to(capture.type), lambda.span,
-            hir::HirAddressOf{hir::HirPlace{copy, {}}});
-        prologue.push_back(unit_.add_stmt(
-            lambda.span, hir::HirAssign{hir::HirPlace{self, {}}, address}));
-        current_this_ = self;
-      } else {
-        current_this_ = copy;
-      }
+      current_this_ = copy;
       // Implicit field access resolves against the captured receiver's type.
       current_method_owner_ = types_.unqualified(capture.type);
     }
@@ -436,9 +459,15 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
                 : unit_.add_expr(pointer_type, lambda.span,
                                  hir::HirAddressOf{hir::HirPlace{capture.local, {}}}));
       } else {
+        hir::HirPlace source{capture.local, {}};
+        const hir::HirLocal& outer_local =
+            current_->locals[capture.local.value()];
+        if (outer_local.is_ref && types_.is_pointer(outer_local.type)) {
+          source.projections.push_back(
+              hir::HirProjection{hir::HirProjection::Kind::Deref, HirExprId{}, 0});
+        }
         capture_values.push_back(unit_.add_expr(
-            capture.type, lambda.span,
-            hir::HirPlaceRead{hir::HirPlace{capture.local, {}}}));
+            capture.type, lambda.span, hir::HirPlaceRead{source}));
       }
     }
     bool has_frame_ref = false;

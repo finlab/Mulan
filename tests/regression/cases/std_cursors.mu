@@ -91,7 +91,7 @@ int bump_index<T: IIndex<int>>(ref T items) {
 
 int main() {
     int counter = 1;
-    Cursor<int> cursor = Cursor<int>(lambda [ref counter] () => {
+    Cursor<int> cursor = Cursor<int>(lambda [counter] () => {
         if counter > 3 { return None; }
         const int value = counter;
         counter += 1;
@@ -104,13 +104,14 @@ int main() {
     if sum_cursor(copy) != 0 { return 2; }
 
     int base = 1;
-    Cursor<int> second = Cursor<int>(lambda [ref base] () => {
+    Cursor<int> second = Cursor<int>(lambda [base] () => {
         if base > 2 { return None; }
         const int value = base * 10;
         base += 1;
         return Some(value);
     });
     if sum_cursor(second) != 30 { return 3; }
+    if counter != 1 or base != 1 { return 10; }
 
     RefCursorInt refs = {};
     refs.data[0] = 4;
