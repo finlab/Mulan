@@ -41,15 +41,3 @@ public extend Option<T> {
         return Some(f((move this).unwrap()));
     }
 }
-
-public bool is_some<T>(Option<T> value) {
-    return value.is_some();
-}
-
-public bool is_none<T>(Option<T> value) {
-    return value.is_none();
-}
-
-public T unwrap_or<T>(Option<T> value, T fallback) {
-    return (move value).unwrap_or(move fallback);
-}

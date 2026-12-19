@@ -22,7 +22,7 @@ int main() {
             None: 1;
         };
         if none != 0 { puts(c"target arg across unit"); return 4; }
-        if unwrap_or(o, -1) != 7 { puts(c"target arg value"); return 5; }
+        if o.unwrap_or(-1) != 7 { puts(c"target arg value"); return 5; }
 
         puts(c"generic infer xunit ok");
     }

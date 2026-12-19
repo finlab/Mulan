@@ -32,8 +32,8 @@ int main() {
     }
     if caught != 7 { return 12; }
 
-    if not is_some(some) { return 13; }
-    if unwrap_or(none, 9) != 9 { return 14; }
+    if not some.is_some() { return 13; }
+    if none.unwrap_or(9) != 9 { return 14; }
 
     Option<int> mapped_some = some.map(double_it);
     match mapped_some {

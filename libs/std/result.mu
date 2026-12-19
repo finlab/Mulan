@@ -51,15 +51,3 @@ public extend Result<T, E> {
         return Ok(f((move this).unwrap()));
     }
 }
-
-public bool is_ok<T, E>(Result<T, E> value) {
-    return value.is_ok();
-}
-
-public bool is_err<T, E>(Result<T, E> value) {
-    return value.is_err();
-}
-
-public T unwrap_or<T, E>(Result<T, E> value, T fallback) {
-    return (move value).unwrap_or(move fallback);
-}
