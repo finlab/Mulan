@@ -630,6 +630,11 @@ class HirBuilder {
       std::vector<HirExprId>& args,
       const std::vector<TypeId>* explicit_types = nullptr,
       TypeId expected = TypeId{});
+  // Converts arguments built before generic inference completed to the instantiated
+  // parameter types (for example a function pointer passed to a `delegate` parameter).
+  void coerce_generic_call_args(FuncId instance, const ast::CallExpr& call,
+                                std::vector<HirExprId>& args,
+                                std::size_t ast_arg_offset, Span span);
   void check_type_constraints(const std::vector<InternedString>& params,
                               const std::vector<ast::ConstraintExpr*>& constraints,
                               const std::vector<TypeId>& arguments, Span span,

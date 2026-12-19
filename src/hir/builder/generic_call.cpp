@@ -682,6 +682,7 @@ std::optional<FuncId> HirBuilder::resolve_generic_call(
   }
   if (const auto cached = generic_func_instances_.find(instance_key);
       cached != generic_func_instances_.end()) {
+    coerce_generic_call_args(cached->second, call, args, 0, span);
     type_bindings_ = saved_bindings;
     value_bindings_ = saved_values;
     return cached->second;
@@ -749,9 +750,33 @@ std::optional<FuncId> HirBuilder::resolve_generic_call(
                          std::move(instance_notes)});
     }
   }
+  coerce_generic_call_args(id, call, args, 0, span);
   type_bindings_ = saved_bindings;
   value_bindings_ = saved_values;
   return id;
+}
+
+void HirBuilder::coerce_generic_call_args(FuncId instance, const ast::CallExpr& call,
+                                          std::vector<HirExprId>& args,
+                                          std::size_t ast_arg_offset, Span span) {
+  const hir::HirFunction& function = unit_.function(instance);
+  for (std::size_t i = ast_arg_offset;
+       i < args.size() && i < function.params.size(); ++i) {
+    const hir::HirLocal& parameter =
+        function.locals[function.params[i].value()];
+    if (parameter.mode != hir::ParamMode::Value) continue;
+    if (convert_to(args[i], parameter.type, true)) continue;
+    const TypeId actual = unit_.expr(args[i]).type;
+    if (types_.is_error(actual) || types_.is_error(parameter.type)) continue;
+    const std::size_t ast_index = i - ast_arg_offset;
+    const Span at = ast_index < call.args.size() && call.args[ast_index] != nullptr
+                        ? call.args[ast_index]->span
+                        : span;
+    error(at, DiagId::SemaTypeMismatch,
+          "argument of type `" + type_name(actual) +
+              "` cannot be converted to parameter type `" +
+              type_name(parameter.type) + "`");
+  }
 }
 
 
