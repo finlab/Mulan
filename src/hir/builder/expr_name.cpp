@@ -33,6 +33,89 @@ namespace muc {
 
 using namespace hir_detail;
 
+HirExprId HirBuilder::build_function_value(FuncId function, Span span) {
+  const hir::HirFunction& lowered = unit_.function(function);
+  std::vector<TypeId> params;
+  std::vector<CallableParamMode> param_modes;
+  bool has_move_param = false;
+  for (LocalId param : lowered.params) {
+    const hir::HirLocal& local = lowered.locals[param.value()];
+    if (local.mode == hir::ParamMode::Move) has_move_param = true;
+    if (local.is_ref && types_.is_pointer(local.type)) {
+      params.push_back(types_.info(local.type).element);
+      param_modes.push_back(local.mode == hir::ParamMode::Ref ? CallableParamMode::Ref
+                                                             : CallableParamMode::ConstRef);
+    } else {
+      params.push_back(local.type);
+      param_modes.push_back(CallableParamMode::Value);
+    }
+  }
+  if (has_move_param) {
+    error(span, DiagId::SemaUnsupported,
+          "a function with 'move' parameters cannot be used as a value");
+  }
+  return unit_.add_expr(
+      types_.function_pointer_type(
+          params, lowered.return_type,
+          lowered.is_unsafe || lowered.is_extern || lowered.is_export,
+          lowered.is_noexcept, param_modes),
+      span, hir::HirFunctionValue{function});
+}
+
+HirExprId HirBuilder::build_static_method_value(TypeId owner, InternedString name,
+                                                Span span) {
+  const std::uint64_t key = method_key(owner, name);
+  const std::string owner_name = std::string(types_.name(owner));
+  const std::string method_name = std::string(interner_.view(name));
+  std::vector<FuncId> candidates;
+  if (const auto primary = find_static_method(owner, name); primary.has_value()) {
+    candidates.push_back(*primary);
+    if (const auto extras = static_method_overloads_.find(key);
+        extras != static_method_overloads_.end()) {
+      candidates.insert(candidates.end(), extras->second.begin(), extras->second.end());
+    }
+  }
+  std::size_t generic_static = 0;
+  const auto count_generic = [&](const GenericMethodDecl& generic) {
+    if (generic.declaration != nullptr && generic.declaration->is_static_method) {
+      ++generic_static;
+    }
+  };
+  if (const auto primary = generic_methods_.find(key);
+      primary != generic_methods_.end()) {
+    count_generic(primary->second);
+  }
+  if (const auto extras = extra_generic_methods_.find(key);
+      extras != extra_generic_methods_.end()) {
+    for (const GenericMethodDecl& generic : extras->second) count_generic(generic);
+  }
+  const std::size_t total = candidates.size() + generic_static;
+  if (total == 0) {
+    error(span, DiagId::SemaUnknownName,
+          "type '" + owner_name + "' has no static method '" + method_name + "'");
+    return make_error(span);
+  }
+  if (total > 1) {
+    error(span, DiagId::SemaUnsupported,
+          "overloaded static method '" + owner_name + "." + method_name +
+              "' cannot be used as a value");
+    return make_error(span);
+  }
+  if (generic_static != 0) {
+    error(span, DiagId::SemaUnsupported,
+          "generic static method '" + owner_name + "." + method_name +
+              "' cannot be used as a value");
+    return make_error(span);
+  }
+  if (static_method_private_.contains(key) && static_method_private_.at(key) &&
+      current_method_owner_ != owner) {
+    error(span, DiagId::SemaPrivateAccess,
+          "static method '" + method_name + "' of '" + owner_name + "' is private");
+    return make_error(span);
+  }
+  return build_function_value(candidates.front(), span);
+}
+
 HirExprId HirBuilder::build_identifier_expression(const ast::Expr& expr, TypeId expected) {
   const auto finish = [&](HirExprId id) { return coerce(id, expected, expr.span); };
   const auto add = [&](TypeId type, hir::HirExprData data) {
@@ -93,33 +176,7 @@ HirExprId HirBuilder::build_identifier_expression(const ast::Expr& expr, TypeId 
             }
             if (const auto function = find_function(identifier.name);
                 function.has_value()) {
-              const hir::HirFunction& lowered = unit_.function(*function);
-              std::vector<TypeId> params;
-              std::vector<CallableParamMode> param_modes;
-              bool has_move_param = false;
-              for (LocalId param : lowered.params) {
-                const hir::HirLocal& local = lowered.locals[param.value()];
-                if (local.mode == hir::ParamMode::Move) has_move_param = true;
-                if (local.is_ref && types_.is_pointer(local.type)) {
-                  params.push_back(types_.info(local.type).element);
-                  param_modes.push_back(local.mode == hir::ParamMode::Ref
-                                            ? CallableParamMode::Ref
-                                            : CallableParamMode::ConstRef);
-                } else {
-                  params.push_back(local.type);
-                  param_modes.push_back(CallableParamMode::Value);
-                }
-              }
-              if (has_move_param) {
-                error(expr.span, DiagId::SemaUnsupported,
-                      "a function with 'move' parameters cannot be used as a value");
-              }
-              return finish(add(
-                  types_.function_pointer_type(
-                      params, lowered.return_type,
-                      lowered.is_unsafe || lowered.is_extern || lowered.is_export,
-                      lowered.is_noexcept, param_modes),
-                  hir::HirFunctionValue{*function}));
+              return finish(build_function_value(*function, expr.span));
             }
           }
         }
@@ -224,6 +281,11 @@ HirExprId HirBuilder::build_field_expression(const ast::Expr& expr, TypeId expec
                   "variant '" + std::string(info.name) + "' has no alternative '" +
                       std::string(interner_.view(field_expr.field)) + "'");
             return make_error(expr.span);
+          }
+          if (const auto owner = static_call_owner(*field_expr.base);
+              owner.has_value() &&
+              (types_.is_struct(*owner) || types_.is_class(*owner))) {
+            return finish(build_static_method_value(*owner, field_expr.field, expr.span));
           }
         }
         if (const auto qualified = split_qualified_name(expr, expr.span);

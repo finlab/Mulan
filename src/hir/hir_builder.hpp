@@ -332,6 +332,11 @@ class HirBuilder {
   [[nodiscard]] HirExprId build_literal_expression(const ast::Expr& expr, TypeId expected);
   [[nodiscard]] HirExprId build_string_expression(const ast::Expr& expr, TypeId expected);
   [[nodiscard]] HirExprId build_identifier_expression(const ast::Expr& expr, TypeId expected);
+  // A named function used as a value: one-word function pointer carrying the function id.
+  [[nodiscard]] HirExprId build_function_value(FuncId function, Span span);
+  // `Type.method` / `Type<Args>.method` in value position (06 S06.2.R04.4).
+  [[nodiscard]] HirExprId build_static_method_value(TypeId owner, InternedString name,
+                                                   Span span);
   [[nodiscard]] HirExprId build_this_expression(const ast::Expr& expr, TypeId expected);
   [[nodiscard]] HirExprId build_field_expression(const ast::Expr& expr, TypeId expected);
   [[nodiscard]] HirExprId build_index_expression(const ast::Expr& expr, TypeId expected);

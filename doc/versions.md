@@ -5973,6 +5973,35 @@ Support strict unit-name suffix qualification and `use ... as` aliases (decision
   faster/smaller claim is made. The default-initialized `TypeInfo::param_modes` silences a
   missing-field-initializer warning without changing layout or codegen.
 
+#### build 852 — 2026-12-20
+
+Allow non-overloaded, non-generic struct/class static methods as function values (decision 145).
+
+- HIR: `Type.method` / `Type<Args>.method` in value position resolves the unique static
+  method of a struct/class and lowers it to the same `fn` function pointer value as a free
+  function (`HirFunctionValue` + shared `build_function_value`), so `fn → delegate` implicit
+  conversion (env = null), assignment, arguments, returns, fields, arrays, unit variables and
+  comparisons work unchanged. Default arguments do not enter the function type; `noexcept`,
+  `unsafe`, `ref`/`const ref` parameter modes come from the lowered declaration; `Type<Args>`
+  uses the instantiated type's static method.
+- Diagnostics: overloaded static methods (including alongside a generic overload) and
+  method-level generic static methods report `E_SEMA_UNSUPPORTED`; static methods with `move`
+  parameters report `E_SEMA_UNSUPPORTED`; private static methods used as values outside the
+  declaring type report `E_SEMA_PRIVATE_ACCESS`; missing names report `E_SEMA_UNKNOWN_NAME`.
+  Instance methods (`obj.m`) and interface static members remain non-values.
+- Specs: 00 decision 145; 06 S06.2.R01.8, S06.2.R04.4, S06.4.R02.1/R02.4/R02.5;
+  10 S10.3.R05.8; 15 S15.5.R04.6; 09 S09.3.R02.10.
+- Tests: new regression `static_method_value` (struct/class/generic-instance static methods,
+  fn/delegate targets, direct argument conversion, private static method value inside the
+  type, `ref` parameter mode, `noexcept`, `unsafe`, default-argument signature) and negative
+  cases `static_method_value_overload`, `static_method_value_generic`,
+  `static_method_value_private`, `static_method_value_move`, `static_method_value_missing`.
+  Targeted run 6/6; full suite results in the commit verification.
+- Performance/size: front-end HIR lowering only. A static method value lowers to the same
+  function pointer and delegate thunk as the equivalent free function; no new runtime code,
+  layout, or ABI change. No L1 benchmark or linked-size comparison was run, so no
+  faster/smaller claim is made.
+
 #### build 850 — 2026-12-18
 
 Align parser and interface lowering with the 0.1 grammar and spec chapters.
