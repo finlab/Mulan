@@ -15,7 +15,10 @@ int main() {
     String sub = lower.substr(0, 5);
     if sub != "hello" { return 3; }
     if sub.length() != 5 { return 4; }
-    if lower.substr(-5, 100) != lower { return 5; }
+    bool rejected = false;
+    try { String bad = lower.substr(-5, 100); }
+    catch (IndexError e) { rejected = true; }
+    if not rejected { return 5; }
 
     String[] parts = lower.split(" ");
     if parts.length() != 2 { return 6; }
@@ -32,11 +35,11 @@ int main() {
     String empty = String.from_bytes(none);
     if empty != "" { return 17; }
 
-    char[] short_owner = new char[1];
-    bool rejected = false;
+    byte[] short_owner = new byte[1];
+    bool owner_rejected = false;
     try { String invalid = String.__from_owned(short_owner, 2); }
-    catch (IndexError e) { rejected = true; }
-    if not rejected { return 19; }
+    catch (IndexError e) { owner_rejected = true; }
+    if not owner_rejected { return 19; }
 
     char marker = 'x';
     String huge = "";

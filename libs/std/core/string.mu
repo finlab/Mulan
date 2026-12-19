@@ -12,12 +12,12 @@ use cstd.stdio;
 // `__format_uint`, `__format_float`, `__pad`, and `__message_len`/`__message_data`.
 //
 // SSO layout (24 bytes, 8-byte aligned):
-//   { isize meta; union { char[16] inline_buf; char* static_data; StringHeap heap; }; }
+//   { isize meta; union { byte[16] inline_buf; byte* static_data; StringHeap heap; }; }
 //   - meta low 2 bits: kind (0 = inline, 1 = static literal view, 2 = heap owner)
 //   - meta >> 2: byte length
 //   - inline kind: bytes live in the 16-byte inline_buf
 //   - static kind: static_data points at immortal static bytes
-//   - heap kind: heap.owner is a shared-class StringBuffer holding the char[] bytes
+//   - heap kind: heap.owner is a shared-class StringBuffer holding the byte[] bytes
 //     (atomic ARC in parallel builds); heap.data points into it
 // String is an `unsafe union` member: the union has no automatic lifecycle. String
 // implements its own copy/move/assignment/destructor hooks and manages the RC owner
@@ -35,22 +35,22 @@ private const isize __MAX_LENGTH = 0x7FFFFFFFFFFFFFFF as isize >> 2;
 // S13.4.R02.5). The class owns the byte buffer; only the last handle releases it.
 private shared class StringBuffer {
 private:
-    char[] bytes;
+    byte[] bytes;
 public:
-    StringBuffer(char[] b) { bytes = move b; }
+    StringBuffer(byte[] b) { bytes = move b; }
 }
 
 private struct StringHeap {
     StringBuffer owner;
-    char* data;
+    byte* data;
 }
 
 public const struct String {
 private:
     isize meta;
     unsafe union {
-        char[16] inline_buf;
-        char* static_data;
+        byte[16] inline_buf;
+        byte* static_data;
         StringHeap heap;
     };
 
@@ -60,14 +60,20 @@ private:
         const isize k = kind();
         if k == __KIND_INLINE {
             // SAFETY: the inline kind keeps its bytes in the union's inline_buf member.
-            unsafe { return inline_buf[index] as byte; }
+            unsafe { return inline_buf[index]; }
         }
         if k == __KIND_STATIC {
             // SAFETY: the static kind keeps a readable pointer in static_data.
-            unsafe { return static_data[index] as byte; }
+            unsafe { return static_data[index]; }
         }
         // SAFETY: the heap kind keeps a readable pointer in heap.data for length() bytes.
-        unsafe { return heap.data[index] as byte; }
+        unsafe { return heap.data[index]; }
+    }
+
+    private bool is_boundary(isize offset) const {
+        if offset == 0 or offset == length() { return true; }
+        const byte value = byte_unchecked(offset);
+        return ((value as int) & 0xC0) != 0x80;
     }
 
 public:
@@ -75,13 +81,13 @@ public:
         meta = 0;
     }
 
-    private String(isize meta_value, char[16] inline_value) {
+    private String(isize meta_value, byte[16] inline_value) {
         meta = meta_value;
         // SAFETY: caller selects the inline representation; inline_buf is the active member.
         unsafe { inline_buf = inline_value; }
     }
 
-    private String(isize meta_value, StringBuffer owner_value, char* data_value) {
+    private String(isize meta_value, StringBuffer owner_value, byte* data_value) {
         meta = meta_value;
         // SAFETY: zero the union before selecting the heap member; heap is then active.
         unsafe {
@@ -91,7 +97,7 @@ public:
         }
     }
 
-    private String(isize meta_value, char* data_value) {
+    private String(isize meta_value, byte* data_value) {
         meta = meta_value;
         // SAFETY: caller selects the static representation; static_data is active.
         unsafe { static_data = data_value; }
@@ -202,8 +208,8 @@ public:
         }
     }
 
-    private static String __make_inline(const char* bytes, isize count) {
-        char[16] local = [];
+    private static String __make_inline(const byte* bytes, isize count) {
+        byte[16] local = [];
         // SAFETY: count <= __SSO_CAPACITY and bytes is readable for count bytes.
         unsafe {
             for i in 0..count { local[i] = bytes[i]; }
@@ -211,14 +217,14 @@ public:
         return String((count << 2) | __KIND_INLINE, local);
     }
 
-    private static String __copy_bytes(const char* bytes, isize count) {
+    private static String __copy_bytes(const byte* bytes, isize count) {
         if count <= 0 { return String(); }
         if count <= __SSO_CAPACITY { return String.__make_inline(bytes, count); }
         // SAFETY: fresh buffer holds count bytes; every byte is copied below.
         unsafe {
-            char[] buffer = new char[count];
+            byte[] buffer = new byte[count];
             for i in 0..count { buffer[i] = bytes[i]; }
-            char* pointer = &buffer[0];
+            byte* pointer = &buffer[0];
             StringBuffer owner = new StringBuffer(move buffer);
             return String((count << 2) | __KIND_HEAP, owner, pointer);
         }
@@ -233,26 +239,31 @@ public:
         if count > 0 and bytes == null { throw NullReferenceError(); }
         if count == 0 { return String(); }
         if count > __MAX_LENGTH { throw OutOfMemoryError(); }
-        if count <= __SSO_CAPACITY { return String.__make_inline(bytes, count); }
-        char* pointer = null;
+        if count <= __SSO_CAPACITY {
+            byte* inline_bytes = null;
+            // SAFETY: `__from_static` requires `bytes` readable for `count` bytes; only the pointee type changes.
+            unsafe { inline_bytes = bytes as byte*; }
+            return String.__make_inline(inline_bytes, count);
+        }
+        byte* pointer = null;
         // SAFETY: `bytes` is readable for the program lifetime by contract; String never writes through it.
-        unsafe { pointer = bytes as char*; }
+        unsafe { pointer = bytes as byte*; }
         return String((count << 2) | __KIND_STATIC, pointer);
     }
 
     // Library-internal constructor for an owned byte buffer (formatting, builders).
     // Short buffers are copied inline (the passed owner is released by the caller);
     // longer buffers keep the owner.
-    public static String __from_owned(char[] owner, isize count) {
+    public static String __from_owned(byte[] owner, isize count) {
         if count < 0 or count > owner.length() { throw IndexError(); }
         if count == 0 { return String(); }
         if count > __MAX_LENGTH { throw OutOfMemoryError(); }
         if count <= __SSO_CAPACITY {
-            char[16] local = [];
-            for i in 0..count { local[i] = owner[i] as char; }
+            byte[16] local = [];
+            for i in 0..count { local[i] = owner[i]; }
             return String((count << 2) | __KIND_INLINE, local);
         }
-        char* pointer = null;
+        byte* pointer = null;
         // SAFETY: `owner` has at least `count` bytes and is stored in the result.
         unsafe { pointer = &owner[0]; }
         StringBuffer owner_ref = new StringBuffer(move owner);
@@ -265,15 +276,15 @@ public:
         if count == 0 { return String(); }
         if count > __MAX_LENGTH { throw OutOfMemoryError(); }
         if count <= __SSO_CAPACITY {
-            char[16] local = [];
-            for i in 0..count { local[i] = bytes[i] as char; }
+            byte[16] local = [];
+            for i in 0..count { local[i] = bytes[i]; }
             return String((count << 2) | __KIND_INLINE, local);
         }
         // SAFETY: the fresh buffer is exactly `bytes.length()` bytes; every byte is copied.
         unsafe {
-            char[] buffer = new char[count];
-            for i in 0..count { buffer[i] = bytes[i] as char; }
-            char* pointer = &buffer[0];
+            byte[] buffer = new byte[count];
+            for i in 0..count { buffer[i] = bytes[i]; }
+            byte* pointer = &buffer[0];
             StringBuffer owner = new StringBuffer(move buffer);
             return String((count << 2) | __KIND_HEAP, owner, pointer);
         }
@@ -295,10 +306,10 @@ public:
         }
         if k == __KIND_STATIC {
             // SAFETY: static views store an immortal readable pointer.
-            unsafe { return static_data; }
+            unsafe { return static_data as char*; }
         }
         // SAFETY: heap views store a readable data pointer inside the owned buffer.
-        unsafe { return heap.data; }
+        unsafe { return heap.data as char*; }
     }
 
     public bool is_empty() const { return length() == 0; }
@@ -316,36 +327,36 @@ public:
     }
 
     // Byte substring view. Heap/static backing is shared O(1); inline backing is copied
-    // (and becomes inline again when it fits).
-    public String substr(isize start, isize count) const {
-        isize from = start;
-        if from < 0 { from = 0; }
-        if from > length() { from = length(); }
-        const isize remaining = length() - from;
-        isize take = count;
-        if take < 0 { take = 0; }
-        if take > remaining { take = remaining; }
-        if take == 0 { return String(); }
+    // (and becomes inline again when it fits). The byte range must be in bounds and
+    // both ends must lie on UTF-8 character boundaries; otherwise `IndexError`.
+    public String substr(isize offset, isize count) const {
+        const isize len = length();
+        if offset < 0 or count < 0 or offset > len or count > len - offset {
+            throw IndexError();
+        }
+        const isize end = offset + count;
+        if not is_boundary(offset) or not is_boundary(end) { throw IndexError(); }
+        if count == 0 { return String(); }
         const isize k = kind();
         if k == __KIND_INLINE {
-            // SAFETY: from + take <= length(), so the inline slice is readable.
-            unsafe { return String.__copy_bytes(&inline_buf[from], take); }
+            // SAFETY: offset + count <= length(), so the inline slice is readable.
+            unsafe { return String.__copy_bytes(&inline_buf[offset], count); }
         }
         if k == __KIND_STATIC {
-            char* view = null;
+            byte* view = null;
             // SAFETY: static views store an immortal readable pointer.
             unsafe { view = static_data; }
-            if from > 0 {
-                // SAFETY: from < length(), so the offset stays inside the static bytes.
-                unsafe { view = static_data + from; }
+            if offset > 0 {
+                // SAFETY: offset < length(), so the offset stays inside the static bytes.
+                unsafe { view = static_data + offset; }
             }
-            return String((take << 2) | __KIND_STATIC, view);
+            return String((count << 2) | __KIND_STATIC, view);
         }
         // SAFETY: heap views store an owned readable buffer and a data pointer inside it.
         unsafe {
             StringBuffer shared_owner = heap.owner;
-            char* view = heap.data + from;
-            return String((take << 2) | __KIND_HEAP, shared_owner, view);
+            byte* view = heap.data + offset;
+            return String((count << 2) | __KIND_HEAP, shared_owner, view);
         }
     }
 
@@ -358,17 +369,17 @@ public:
         const isize total = left + right;
         if total > __MAX_LENGTH { throw OutOfMemoryError(); }
         if total <= __SSO_CAPACITY {
-            char[16] local = [];
-            for i in 0..left { local[i] = a.byte_unchecked(i) as char; }
-            for i in 0..right { local[left + i] = b.byte_unchecked(i) as char; }
+            byte[16] local = [];
+            for i in 0..left { local[i] = a.byte_unchecked(i); }
+            for i in 0..right { local[left + i] = b.byte_unchecked(i); }
             return String((total << 2) | __KIND_INLINE, local);
         }
         // SAFETY: the fresh buffer is exactly `total` bytes; both sides are copied.
         unsafe {
-            char[] buffer = new char[total];
-            for i in 0..left { buffer[i] = a.byte_unchecked(i) as char; }
-            for i in 0..right { buffer[left + i] = b.byte_unchecked(i) as char; }
-            char* pointer = &buffer[0];
+            byte[] buffer = new byte[total];
+            for i in 0..left { buffer[i] = a.byte_unchecked(i); }
+            for i in 0..right { buffer[left + i] = b.byte_unchecked(i); }
+            byte* pointer = &buffer[0];
             StringBuffer owner = new StringBuffer(move buffer);
             return String((total << 2) | __KIND_HEAP, owner, pointer);
         }
@@ -456,12 +467,14 @@ public:
 
             isize size = width + 64;
             if size < 64 { size = 64; }
-            char[] buffer = new char[size];
+            byte[] buffer = new byte[size];
             int written = 0;
             if is_unsigned {
-                written = snprintf(&buffer[0], size as usize, &format_buffer[0], bits);
+                written = snprintf((&buffer[0]) as char*, size as usize,
+                                   &format_buffer[0], bits);
             } else {
-                written = snprintf(&buffer[0], size as usize, &format_buffer[0], bits as long);
+                written = snprintf((&buffer[0]) as char*, size as usize,
+                                   &format_buffer[0], bits as long);
             }
             isize actual = written;
             if actual < 0 { actual = 0; }
@@ -532,8 +545,9 @@ public:
             isize extra = 0;
             if precision > 0 { extra = precision; }
             isize size = width + extra + 512;
-            char[] buffer = new char[size];
-            int written = snprintf(&buffer[0], size as usize, &format_buffer[0], value);
+            byte[] buffer = new byte[size];
+            int written = snprintf((&buffer[0]) as char*, size as usize,
+                                   &format_buffer[0], value);
             isize actual = written;
             if actual < 0 { actual = 0; }
             if actual >= size { actual = size - 1; }
@@ -546,8 +560,8 @@ public:
         if width <= value.length() { return value; }
         // SAFETY: the fresh buffer is exactly `width` bytes; every byte is written below.
         unsafe {
-            char[] buffer = new char[width];
-            for i in 0..width { buffer[i] = fill; }
+            byte[] buffer = new byte[width];
+            for i in 0..width { buffer[i] = fill as byte; }
             const isize left_over = width - value.length();
             isize offset = 0;
             if align == 1 {
@@ -555,7 +569,7 @@ public:
             } else if align == 2 {
                 offset = left_over / 2;
             }
-            for i in 0..value.length() { buffer[offset + i] = value.byte_unchecked(i) as char; }
+            for i in 0..value.length() { buffer[offset + i] = value.byte_unchecked(i); }
             return String.__from_owned(buffer, width);
         }
     }

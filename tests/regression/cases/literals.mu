@@ -13,7 +13,7 @@ int main() {
         int n = 0;
         String hi = "hi";
         for i in 0..hi.length() {
-            n += hi.char_at(i);
+            n += hi.codepoint_at(i);
         }
         if n == 209 {
             puts(c"iter literal ok");

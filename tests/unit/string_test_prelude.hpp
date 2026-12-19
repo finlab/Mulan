@@ -39,7 +39,7 @@ struct String {
     /// # Safety
     /// The caller guarantees the index is in range.
     unsafe byte at(isize index) const { return 0 as byte; }
-    int char_at(isize index) const { return 0; }
+    int codepoint_at(isize index) const { return 0; }
     char* cstr() const { return null; }
     String concat(String other) const { return {}; }
     static String operator+(String a, String b) { return {}; }

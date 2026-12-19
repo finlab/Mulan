@@ -6002,6 +6002,38 @@ Allow non-overloaded, non-generic struct/class static methods as function values
   layout, or ABI change. No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 853 — 2026-12-20
+
+Split table-free ASCII/UTF-8 helpers out of `std.string` and add the byte/codepoint
+views of `String`.
+
+- `std.string.ascii` (new unit): free byte predicates/transforms (`is_ascii`, `is_digit`,
+  `is_alpha`, `is_alphanumeric`, `is_hex_digit`, `is_whitespace`, `is_upper`, `is_lower`,
+  `to_lower`, `to_upper`).
+- `std.string.utf8` (new unit): `Codepoint` alias (`int`), `DecodedCodepoint`, `decode_at`,
+  `is_char_boundary`, `is_valid`, `encode_into`; table-free and independent of `std.unicode`.
+- `String` storage/API now uses `byte` throughout (`inline_buf`, backing buffers, helpers);
+  `char` remains only at C ABI boundaries (`cstr`, literals, compiler `__from_static` contract).
+  The 24-byte SSO layout is unchanged.
+- `std.string`: `char_at` renamed `codepoint_at`; added `codepoint_count`, `codepoints()`
+  (`CodepointCursor`), `bytes()` (`ByteCursor`), `is_ascii`, `trim_start`, `trim_end`,
+  `to_ascii_upper`; `trim`/`to_ascii_lower`/`to_ascii_upper` delegate to `std.string.ascii`;
+  `index_of` returns `Option<isize>` instead of `-1`.
+- `std.core.string`: `substr(offset, count)` is a byte offset/count with strict bounds and
+  UTF-8 character-boundary checks (`IndexError` otherwise, no clamping); `__from_owned` and
+  `StringBuilder` buffers are `byte[]`.
+- Specs: `spec/lib_spec/string-api.md`, `scope.md`, `unit-map.md`, `style.md`,
+  `implementation-policy.md`, `security.md`, `layers.md`, `lang_spec/zh/13-memory.md`,
+  glossary, and `discuss/2026-12-20-std-string-split.md`.
+- Tests: updated `string_char_at`, `string_api`, `string_methods`, `stdlib_string`,
+  `literals`, `string_layout` and the HIR String prelude stub; new regressions
+  `string_tools`, `string_codepoints`. String regression subset 28/28; unit 649/649;
+  CTest 340/340; clean build zero warnings.
+- Performance/size: ASCII/UTF-8 helpers are inlineable free functions; existing String
+  operations call the same byte loops (or `decode_at` for codepoint decoding). `substr`
+  adds O(1) boundary checks. No layout/ABI change; no L1 benchmark or linked-size comparison
+  was run, so no faster/smaller claim is made.
+
 #### build 850 — 2026-12-18
 
 Align parser and interface lowering with the 0.1 grammar and spec chapters.

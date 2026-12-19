@@ -15,7 +15,7 @@ int main() {
         printf(c"%d %d\n", sizeof(String) as int, sizeof(joined) as int);
         printf(c"%d %d %d %d\n", small.length() as int, large.length() as int,
                joined.length() as int, empty.length() as int);
-        printf(c"%d %d\n", small[0] as int, large.char_at(0));
+        printf(c"%d %d\n", small[0] as int, large.codepoint_at(0));
         printf(c"%s\n", joined.cstr());
 
         String[] parts = new String[2];

@@ -5,72 +5,127 @@ public unit;
 
 use std.mem;
 use std.core.string;
+use std.string.ascii as ascii;
+use std.string.utf8 as utf8;
 
 // std.string — high-level String API, free byte helpers, and StringBuilder (S02/S13).
 // Explicit `use std.string;` only: the implicit prelude is std.core.string, which owns
 // `String`'s layout (including SSO) and the compiler-facing contract.
 
+// Byte view cursor. Mulan's cursor protocol is next() -> bool + current() -> T.
+public struct ByteCursor {
+    private String source;
+    private isize index;
+    private byte current_byte;
+
+    public ByteCursor(String source) {
+        this.source = move source;
+        this.index = 0;
+        this.current_byte = 0 as byte;
+    }
+
+    public bool next() {
+        if index >= this.source.length() { return false; }
+        // SAFETY: index < length() was checked above; the cursor owns its String copy.
+        unsafe { current_byte = this.source.at(index); }
+        index += 1;
+        return true;
+    }
+
+    public byte current() const {
+        return current_byte;
+    }
+}
+
+// Code-point view cursor over valid UTF-8. Malformed input throws `IndexError`.
+public struct CodepointCursor {
+    private String source;
+    private isize offset;
+    private utf8.Codepoint current_codepoint;
+
+    public CodepointCursor(String source) {
+        this.source = move source;
+        this.offset = 0;
+        this.current_codepoint = 0;
+    }
+
+    public bool next() {
+        if offset >= source.length() { return false; }
+        Option<utf8.DecodedCodepoint> decoded = utf8.decode_at(source, offset);
+        match decoded {
+            Some(value): {
+                current_codepoint = value.codepoint;
+                offset += value.width;
+                return true;
+            }
+            None: { throw IndexError(); }
+        }
+        return false;
+    }
+
+    public utf8.Codepoint current() const {
+        return current_codepoint;
+    }
+}
+
 public extend String {
-    // UTF-8 code point at a code-point index. Out-of-range, truncated, overlong,
+    // Unicode code point at a code-point index. Out-of-range, truncated, overlong,
     // surrogate, and otherwise malformed sequences throw `IndexError`.
-    int char_at(isize index) const {
+    utf8.Codepoint codepoint_at(isize index) const {
         if index < 0 { throw IndexError(); }
         isize offset = 0;
-        isize count = 0;
+        isize position = 0;
         const isize len = this.length();
-        // SAFETY: every read is guarded by `offset + width <= len` before it happens.
-        unsafe {
-            while offset < len {
-                int first = this[offset] as int;
-                isize width = 1;
-                int code_point = first;
-                if first >= 0x80 {
-                    if first >= 0xC2 and first <= 0xDF {
-                        width = 2;
-                    } else if first >= 0xE0 and first <= 0xEF {
-                        width = 3;
-                    } else if first >= 0xF0 and first <= 0xF4 {
-                        width = 4;
-                    } else {
-                        throw IndexError();
-                    }
+        while offset < len {
+            Option<utf8.DecodedCodepoint> decoded = utf8.decode_at(this, offset);
+            match decoded {
+                Some(value): {
+                    if position == index { return value.codepoint; }
+                    position += 1;
+                    offset += value.width;
                 }
-                if offset + width > len { throw IndexError(); }
-                if width >= 2 {
-                    const int second = this[offset + 1] as int;
-                    if second < 0x80 or second > 0xBF { throw IndexError(); }
-                    if first == 0xE0 and second < 0xA0 { throw IndexError(); }
-                    if first == 0xED and second > 0x9F { throw IndexError(); }
-                    if first == 0xF0 and second < 0x90 { throw IndexError(); }
-                    if first == 0xF4 and second > 0x8F { throw IndexError(); }
-                }
-                if width >= 3 {
-                    const int third = this[offset + 2] as int;
-                    if third < 0x80 or third > 0xBF { throw IndexError(); }
-                }
-                if width == 4 {
-                    const int fourth = this[offset + 3] as int;
-                    if fourth < 0x80 or fourth > 0xBF { throw IndexError(); }
-                }
-                if width == 2 {
-                    code_point = ((first & 0x1F) << 6) |
-                                 ((this[offset + 1] as int) & 0x3F);
-                } else if width == 3 {
-                    code_point = ((first & 0x0F) << 12) |
-                                 (((this[offset + 1] as int) & 0x3F) << 6) |
-                                 ((this[offset + 2] as int) & 0x3F);
-                } else if width == 4 {
-                    code_point = ((first & 0x07) << 18) |
-                                 (((this[offset + 1] as int) & 0x3F) << 12) |
-                                 (((this[offset + 2] as int) & 0x3F) << 6) |
-                                 ((this[offset + 3] as int) & 0x3F);
-                }
-                if count == index { return code_point; }
-                count += 1;
-                offset += width;
+                None: { throw IndexError(); }
             }
         }
         throw IndexError();
+    }
+
+    isize codepoint_count() const {
+        isize offset = 0;
+        isize count = 0;
+        const isize len = this.length();
+        while offset < len {
+            Option<utf8.DecodedCodepoint> decoded = utf8.decode_at(this, offset);
+            match decoded {
+                Some(value): {
+                    count += 1;
+                    offset += value.width;
+                }
+                None: { throw IndexError(); }
+            }
+        }
+        return count;
+    }
+
+    // Iterates Unicode code points. The cursor owns a copy of the string.
+    CodepointCursor codepoints() const {
+        // SAFETY: the receiver is live for this call; the cursor stores its own copy.
+        unsafe { return CodepointCursor(*this); }
+    }
+
+    // Iterates raw bytes. `for b in s` also yields bytes through the index protocol.
+    ByteCursor bytes() const {
+        // SAFETY: the receiver is live for this call; the cursor stores its own copy.
+        unsafe { return ByteCursor(*this); }
+    }
+
+    bool is_ascii() const {
+        const isize len = this.length();
+        for i in 0..len {
+            const byte value = this[i];
+            if not ascii.is_ascii(value) { return false; }
+        }
+        return true;
     }
 
     // NUL-terminated C copy; the caller owns the returned buffer (S13.4.R02.6).
@@ -102,16 +157,38 @@ public extend String {
         isize begin = 0;
         isize end = len;
         while begin < end {
-            const byte b = this[begin];
-            if b != 32 and b != 9 and b != 10 and b != 13 and b != 11 and b != 12 { break; }
+            const byte value = this[begin];
+            if not ascii.is_whitespace(value) { break; }
             begin += 1;
         }
         while end > begin {
-            const byte b = this[end - 1];
-            if b != 32 and b != 9 and b != 10 and b != 13 and b != 11 and b != 12 { break; }
+            const byte value = this[end - 1];
+            if not ascii.is_whitespace(value) { break; }
             end -= 1;
         }
         return this.substr(begin, end - begin);
+    }
+
+    String trim_start() const {
+        const isize len = this.length();
+        isize begin = 0;
+        while begin < len {
+            const byte value = this[begin];
+            if not ascii.is_whitespace(value) { break; }
+            begin += 1;
+        }
+        return this.substr(begin, len - begin);
+    }
+
+    String trim_end() const {
+        const isize len = this.length();
+        isize end = len;
+        while end > 0 {
+            const byte value = this[end - 1];
+            if not ascii.is_whitespace(value) { break; }
+            end -= 1;
+        }
+        return this.substr(0, end);
     }
 
     String to_ascii_lower() const {
@@ -119,14 +196,24 @@ public extend String {
         if len == 0 { return ""; }
         // SAFETY: the fresh buffer is exactly `len` bytes and every byte is filled below.
         unsafe {
-            char[] buffer = new char[len];
+            byte[] buffer = new byte[len];
             for i in 0..len {
-                const byte b = this[i];
-                if b >= 65 and b <= 90 {
-                    buffer[i] = (b + 32) as char;
-                } else {
-                    buffer[i] = b as char;
-                }
+                const byte value = this[i];
+                buffer[i] = ascii.to_lower(value);
+            }
+            return String.__from_owned(buffer, len);
+        }
+    }
+
+    String to_ascii_upper() const {
+        const isize len = this.length();
+        if len == 0 { return ""; }
+        // SAFETY: the fresh buffer is exactly `len` bytes and every byte is filled below.
+        unsafe {
+            byte[] buffer = new byte[len];
+            for i in 0..len {
+                const byte value = this[i];
+                buffer[i] = ascii.to_upper(value);
             }
             return String.__from_owned(buffer, len);
         }
@@ -210,12 +297,14 @@ public bool ends_with(String s, String suffix) {
     return true;
 }
 
-public isize index_of(String s, String needle) {
-    return find_from(s, 0, needle);
+public Option<isize> index_of(String s, String needle) {
+    const isize found = find_from(s, 0, needle);
+    if found < 0 { return None; }
+    return Some(found);
 }
 
 public bool contains(String s, String needle) {
-    return index_of(s, needle) >= 0;
+    return find_from(s, 0, needle) >= 0;
 }
 
 public String repeat(String s, isize count) {
@@ -225,11 +314,11 @@ public String repeat(String s, isize count) {
     const isize total = s.length() * count;
     // SAFETY: the fresh buffer holds `total` bytes and every byte is filled below.
     unsafe {
-        char[] buffer = new char[total];
+        byte[] buffer = new byte[total];
         isize at = 0;
         for i in 0..count {
             for j in 0..s.length() {
-                buffer[at + j] = s[j] as char;
+                buffer[at + j] = s[j];
             }
             at += s.length();
         }
@@ -239,7 +328,7 @@ public String repeat(String s, isize count) {
 
 // Amortized append-only byte builder; `to_string` copies the used prefix.
 public struct StringBuilder {
-    private char[] buffer;
+    private byte[] buffer;
     private isize used;
 
     public StringBuilder() {
@@ -253,7 +342,7 @@ public struct StringBuilder {
         if used > 0 {
             // SAFETY: other.buffer holds used initialized bytes and the fresh buffer matches.
             unsafe {
-                buffer = new char[used];
+                buffer = new byte[used];
                 for i in 0..used { buffer[i] = other.buffer[i]; }
             }
         }
@@ -268,11 +357,11 @@ public struct StringBuilder {
 
     public void operator=(const ref StringBuilder other) {
         isize copied = other.used;
-        char[] fresh = [];
+        byte[] fresh = [];
         if copied > 0 {
             // SAFETY: copy the source prefix before replacing this builder's buffer.
             unsafe {
-                fresh = new char[copied];
+                fresh = new byte[copied];
                 for i in 0..copied { fresh[i] = other.buffer[i]; }
             }
         }
@@ -293,7 +382,7 @@ public struct StringBuilder {
         StringBuilder builder = StringBuilder();
         if capacity > 0 {
             // SAFETY: the fresh buffer is owned by the builder and never read unwritten.
-            unsafe { builder.buffer = new char[capacity]; }
+            unsafe { builder.buffer = new byte[capacity]; }
         }
         return builder;
     }
@@ -321,7 +410,7 @@ public struct StringBuilder {
         }
         // SAFETY: the fresh buffer is owned by the builder; the used prefix is copied.
         unsafe {
-            char[] grown = new char[capacity];
+            byte[] grown = new byte[capacity];
             for i in 0..used { grown[i] = buffer[i]; }
             buffer = grown;
         }
@@ -332,7 +421,7 @@ public struct StringBuilder {
         // SAFETY: `reserve` guarantees room for `text.length()` bytes after `used`.
         unsafe {
             for i in 0..text.length() {
-                buffer[used + i] = text[i] as char;
+                buffer[used + i] = text[i];
             }
         }
         used += text.length();
@@ -341,7 +430,7 @@ public struct StringBuilder {
     public void append_char(char value) {
         reserve(1);
         // SAFETY: `reserve` guarantees room for one more byte.
-        unsafe { buffer[used] = value; }
+        unsafe { buffer[used] = value as byte; }
         used += 1;
     }
 
@@ -349,7 +438,7 @@ public struct StringBuilder {
         if used == 0 { return ""; }
         // SAFETY: the fresh buffer is exactly `used` bytes and the prefix is copied.
         unsafe {
-            char[] copy = new char[used];
+            byte[] copy = new byte[used];
             for i in 0..used { copy[i] = buffer[i]; }
             return String.__from_owned(copy, used);
         }
