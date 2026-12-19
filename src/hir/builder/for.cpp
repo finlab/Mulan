@@ -104,10 +104,10 @@ HirStmtId HirBuilder::build_for_in_cursor(const ast::ForInStmt& for_in,
     cursor_place = hir::HirPlace{temp, {}};
   }
   const auto next = find_method(cursor_type, interner_.intern("next"));
-  const auto current = find_method(cursor_type, interner_.intern("current"));
-  if (!next.has_value() || !current.has_value()) {
+  if (!next.has_value()) {
     error(for_in.iterable->span, DiagId::SemaTypeMismatch,
-          "for-in cursor requires next() and current()");
+          "for-in cursor requires Option<T> next() (value cursor) or bool next() with "
+          "ref current() (ref cursor)");
     return {};
   }
   if (for_in.index_name.valid()) {
@@ -115,10 +115,176 @@ HirStmtId HirBuilder::build_for_in_cursor(const ast::ForInStmt& for_in,
           "a cursor for-in has no index binding");
   }
   const hir::HirFunction& next_fn = unit_.function(*next);
+  const TypeId next_return = types_.unqualified(next_fn.return_type);
+  const std::optional<std::uint32_t> some_alt =
+      types_.is_variant(next_return) && variant_alt(next_return, "None").has_value()
+          ? variant_alt(next_return, "Some")
+          : std::nullopt;
+  if (some_alt.has_value()) {
+    const VariantAlt& some = types_.info(next_return).alternatives[*some_alt];
+    if (some.payload.size() != 1) {
+      error(for_in.iterable->span, DiagId::SemaTypeMismatch,
+            "value cursor next() must return Option<T> with one payload");
+      return {};
+    }
+    const TypeId element = some.payload[0];
+    if (types_.is_void(element) || types_.is_error(element)) {
+      error(for_in.iterable->span, DiagId::SemaTypeMismatch,
+            "cursor next() has no element type");
+      return {};
+    }
+    if (for_in.by_reference) {
+      error(for_in.iterable->span, DiagId::SemaTypeMismatch,
+            "for ref requires a ref cursor: bool next() with current() returning ref");
+      return {};
+    }
+    if (!check_for_in_copy(element, false, for_in.by_move, for_in.iterable->span)) {
+      return {};
+    }
+    if (for_in.by_move) {
+      std::unordered_set<std::uint32_t> movable_seen;
+      if (!type_movable(types_.unqualified(element), movable_seen)) {
+        error(span, DiagId::SemaUnsupported,
+              "for move requires a movable element type");
+        return {};
+      }
+    }
+    const bool hookable_element =
+        types_.is_struct(element) || types_.kind(element) == TypeKind::Array ||
+        types_.is_variant(element);
+    const std::optional<FuncId> move_ctor_hook =
+        for_in.by_move && hookable_element ? hook_for(element, true, false)
+                                           : std::nullopt;
+    const std::optional<LocalId> previous_value = find_local(for_in.value_name);
+    const LocalId value_local = add_local(for_in.value_name, element, false, false,
+                                          span, false);
+    scope_[for_in.value_name] = value_local;
+
+    const LocalId next_temp = add_local(
+        interner_.intern("$next" + std::to_string(match_counter_++)), next_return,
+        false, false, span, false);
+    hir::HirBlock iter_block;
+    std::vector<HirExprId> next_args{receiver(cursor_type, cursor_place)};
+    note_call_arguments(*next, 0, next_args, span);
+    const HirExprId next_call =
+        unit_.add_expr(next_fn.return_type, span,
+                       hir::HirCall{*next, std::move(next_args)});
+    iter_block.stmts.push_back(
+        unit_.add_stmt(span, hir::HirLocalDecl{next_temp, next_call}));
+    hir::HirPlace tag_place{next_temp,
+                            {hir::HirProjection{hir::HirProjection::Kind::VariantTag,
+                                                HirExprId{}, 0, 0}}};
+    const HirExprId tag_value =
+        unit_.add_expr(types_.int_type(), span, hir::HirPlaceRead{tag_place});
+    const HirExprId expected_tag =
+        unit_.add_expr(types_.int_type(), span, hir::HirIntLiteral{*some_alt});
+    const HirExprId is_some =
+        unit_.add_expr(types_.bool_type(), span,
+                       hir::HirBinary{BinaryOp::Equal, tag_value, expected_tag});
+    const HirExprId is_none =
+        unit_.add_expr(types_.bool_type(), span,
+                       hir::HirUnary{UnaryOp::LogicalNot, is_some});
+    const HirStmtId break_stmt = unit_.add_stmt(span, hir::HirBreak{});
+    iter_block.stmts.push_back(
+        unit_.add_stmt(span, hir::HirIf{is_none, break_stmt, HirStmtId{}}));
+    const hir::HirPlace payload_place{
+        next_temp,
+        {hir::HirProjection{hir::HirProjection::Kind::VariantPayload, HirExprId{},
+                            *some_alt, 0}}};
+    if (for_in.by_move) {
+      const LocalId pointer_local = add_local(
+          interner_.intern("$move_cur" + std::to_string(match_counter_++)),
+          types_.pointer_to(element), false, false, span, false);
+      const HirExprId address = unit_.add_expr(
+          types_.pointer_to(element), span, hir::HirAddressOf{payload_place});
+      iter_block.stmts.push_back(
+          unit_.add_stmt(span, hir::HirLocalDecl{pointer_local, address}));
+      const hir::HirPlace move_place{
+          pointer_local,
+          {hir::HirProjection{hir::HirProjection::Kind::Deref, HirExprId{}, 0}}};
+      const bool handle_move = types_.is_class(element) ||
+                               types_.is_interface_value(element) ||
+                               types_.is_delegate(element) ||
+                               types_.is_dynamic_array(element) ||
+                               types_.is_weak(element) ||
+                               types_.is_variant(element);
+      if (move_ctor_hook.has_value()) {
+        const HirExprId slot = unit_.add_expr(
+            types_.pointer_to(element), span,
+            hir::HirAddressOf{hir::HirPlace{value_local, {}}});
+        const HirExprId source = unit_.add_expr(
+            element, span, hir::HirPlaceRead{move_place});
+        const HirExprId argument = ref_argument(source, *move_ctor_hook, span);
+        const HirExprId call = unit_.add_expr(
+            types_.void_type(), span, hir::HirCall{*move_ctor_hook, {slot, argument}});
+        note_call_arguments(*move_ctor_hook, 0, {slot, argument}, span);
+        hir::HirStmtGroup group;
+        group.stmts.push_back(unit_.add_stmt(
+            span, hir::HirLocalDecl{value_local, zero_expr(element, span)}));
+        group.stmts.push_back(unit_.add_stmt(span, hir::HirExprStmt{call}));
+        iter_block.stmts.push_back(unit_.add_stmt(span, std::move(group)));
+      } else if (handle_move) {
+        const HirExprId moved =
+            unit_.add_expr(element, span, hir::HirMove{move_place});
+        iter_block.stmts.push_back(unit_.add_stmt(
+            span, hir::HirLocalDecl{value_local, moved}));
+      } else {
+        const HirExprId source = unit_.add_expr(
+            element, span, hir::HirPlaceRead{move_place});
+        iter_block.stmts.push_back(unit_.add_stmt(
+            span, hir::HirLocalDecl{value_local, source}));
+        iter_block.stmts.push_back(unit_.add_stmt(
+            span, hir::HirAssign{move_place, zero_expr(element, span)}));
+      }
+    } else {
+      const HirExprId element_value =
+          unit_.add_expr(element, span, hir::HirPlaceRead{payload_place});
+      iter_block.stmts.push_back(unit_.add_stmt(
+          span, hir::HirAssign{hir::HirPlace{value_local, {}}, element_value}));
+    }
+    ++loop_depth_;
+    ++control_depth_;
+    ++move_barrier_depth_;
+    if (para_for_ctx_.has_value()) {
+      build_para_for_body(for_in, value_local, LocalId{}, span, iter_block);
+    } else if (for_in.body != nullptr) {
+      for (const ast::Stmt* statement : for_in.body->stmts) {
+        const HirStmtId id = build_stmt(*statement);
+        if (id.valid()) iter_block.stmts.push_back(id);
+      }
+    }
+    --move_barrier_depth_;
+    --control_depth_;
+    --loop_depth_;
+    if (previous_value.has_value()) {
+      scope_[for_in.value_name] = *previous_value;
+    } else {
+      scope_.erase(for_in.value_name);
+    }
+    const HirStmtId loop_body = unit_.add_stmt(span, std::move(iter_block));
+    hir::HirBlock outer;
+    if (!for_in.by_move) {
+      outer.stmts.push_back(unit_.add_stmt(
+          span, hir::HirLocalDecl{value_local, zero_expr(element, span)}));
+    }
+    if (cursor_init.valid()) outer.stmts.push_back(cursor_init);
+    const HirStmtId loop = unit_.add_stmt(
+        span, hir::HirFor{HirStmtId{}, HirExprId{}, HirStmtId{}, loop_body});
+    if (outer.stmts.empty()) return loop;
+    outer.stmts.push_back(loop);
+    return unit_.add_stmt(span, std::move(outer));
+  }
+  const auto current = find_method(cursor_type, interner_.intern("current"));
+  if (!current.has_value()) {
+    error(for_in.iterable->span, DiagId::SemaTypeMismatch,
+          "for-in cursor requires Option<T> next() (value cursor) or bool next() with "
+          "ref current() (ref cursor)");
+    return {};
+  }
   const hir::HirFunction& current_fn = unit_.function(*current);
   if (next_fn.return_type != types_.bool_type()) {
     error(for_in.iterable->span, DiagId::SemaTypeMismatch,
-          "cursor next() must return bool");
+          "cursor next() must return Option<T> or bool");
     return {};
   }
   const TypeId element = current_fn.returns_ref &&
@@ -920,19 +1086,27 @@ HirStmtId HirBuilder::build_for_in(const ast::ForInStmt& for_in) {
   }
   if (types_.kind(array_type) != TypeKind::Array && !dynamic) {
     if (types_.is_struct(array_type) || types_.is_class(array_type)) {
-      const bool has_next =
-          find_method(array_type, interner_.intern("next")).has_value();
+      const auto next_method = find_method(array_type, interner_.intern("next"));
+      const bool has_next = next_method.has_value();
       const bool has_current =
           find_method(array_type, interner_.intern("current")).has_value();
       const bool has_iterator =
           find_method(array_type, interner_.intern("iterator")).has_value();
-      if (has_iterator || (has_next && has_current)) {
+      bool option_next = false;
+      if (next_method.has_value()) {
+        const TypeId next_return =
+            types_.unqualified(unit_.function(*next_method).return_type);
+        option_next = types_.is_variant(next_return) &&
+                      variant_alt(next_return, "Some").has_value() &&
+                      variant_alt(next_return, "None").has_value();
+      }
+      if (has_iterator || (has_next && (has_current || option_next))) {
         return build_for_in_cursor(for_in, *iterable, array_type);
       }
       return build_for_in_container(for_in, *iterable, array_type);
     }
     error(for_in.iterable->span, DiagId::SemaTypeMismatch,
-          "for-in requires an array, a dynamic array, or a container with length()/operator[] or next()/current()");
+          "for-in requires an array, a dynamic array, or a container with length()/operator[] or an Option<T> next() / bool next()+current() cursor");
     return {};
   }
   const TypeInfo& array = types_.info(array_type);

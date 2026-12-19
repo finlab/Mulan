@@ -20,14 +20,13 @@ class Item {
 struct Cursor {
     Item[] items;
     int i;
-    bool next() {
+    Option<Item> next() {
         if i < items.length() as int {
             i += 1;
-            return true;
+            return Some(items[i - 1]);
         }
-        return false;
+        return None;
     }
-    Item current() { return items[i - 1]; }
 }
 
 class Src {

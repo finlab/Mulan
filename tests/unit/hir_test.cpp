@@ -2297,20 +2297,23 @@ MU_TEST(hir, hooks_and_operators_use_ref_parameters) {
 MU_TEST(hir, iterates_cursor_containers) {
   Lowered direct(
       "struct C { int i; C(int x) { i = x; } "
-      "bool next() { if i >= 3 { return false; } i = i + 1; return true; } "
-      "int current() { return i; } }\n"
+      "Option<int> next() { if i >= 3 { return None; } i = i + 1; return Some(i); } }\n"
       "int main() { C c = C(0); int s = 0; for x in c { s = s + x; } "
       "return s - 6; }\n");
   CHECK(!direct.diag.has_errors());
   CHECK(!direct.verify().has_value());
   Lowered with_iterator(
       "struct C { int i; C(int x) { i = x; } "
-      "bool next() { if i >= 3 { return false; } i = i + 1; return true; } "
-      "int current() { return i; } C iterator() { return C(0); } }\n"
+      "Option<int> next() { if i >= 3 { return None; } i = i + 1; return Some(i); } "
+      "C iterator() { return C(0); } }\n"
       "int main() { C c = C(0); int s = 0; for x in c { s = s + x; } "
       "return s - 6; }\n");
   CHECK(!with_iterator.diag.has_errors());
   CHECK(!with_iterator.verify().has_value());
+  Lowered option_without_current(
+      "struct C { int i; C(int x) { i = x; } Option<int> next() { return Some(i); } }\n"
+      "int main() { C c = C(1); int s = 0; for x in c { s = s + x; } return 0; }\n");
+  CHECK(!option_without_current.diag.has_errors());
   Lowered missing_current(
       "struct C { bool next() { return false; } }\n"
       "int main() { C c = C(); for x in c { } return 0; }\n");

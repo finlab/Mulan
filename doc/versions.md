@@ -6058,6 +6058,34 @@ Validate `String.from_bytes` and fix argument classification / String index expr
   classification only (no codegen change). No layout/ABI change; no L1 benchmark or
   linked-size comparison was run.
 
+#### build 855 — 2026-12-20
+
+Adopt the single-method `Option<T> next()` value cursor protocol and add `std.cursors` /
+`std.interfaces`.
+
+- Compiler (`src/hir/builder/for.cpp`): value cursors are recognized by `next() -> Option<T>`
+  and lowered as a tag-checked loop whose `Some` payload binds the loop variable (`for x`
+  reads/copies; `for move x` moves out of the payload, including move-only types); `for ref` /
+  `for const ref` require ref cursors (`bool next()` + `current() -> ref/const ref T`);
+  `build_for_in` dispatch accepts Option cursors without `current()`.
+- New `std.cursors`: `ICursor<T>` (`Option<T> next()`), `IRefCursor<T>` (`bool next(); ref T
+  current()`), `IConstRefCursor<T>` (`bool next(); const ref T current()`), and `struct
+  Cursor<T>` adapting `delegate () => Option<T>` (copies share the closure environment).
+- New `std.interfaces`: `IConstIndex<T>` (read-only `length()` + `operator[]`) and
+  `IIndex<T> : IConstIndex<T>` (adds `ref T operator[]`), replacing the old read-only
+  `IIndex` / mutable `IMutIndex` naming.
+- `std.string`: `ByteCursor` and `CodepointCursor` drop their cached `current_*` fields and
+  implement `Option<T> next()`.
+- Specs: 00 decision 146, 02/05/06/09/10/11/glossary, rule-map; lib_spec scope/unit-map/style/
+  layers/string-api; discussion record `discuss/2026-12-20-cursors-and-index-interfaces.md`.
+- Tests: migrated `cursor_basic`, `cursor_rc_release`, `para_for_cursor_expr`, `cursor_forin`,
+  `cursor_step_unsupported`, `hir_test`; new `std_cursors`, `cursor_value_move`. Cursor
+  subset 7/7; unit 649/649; CTest 340/340; clean build zero warnings.
+- Performance/size: value cursors no longer cache a current element; the Option loop adds one
+  tag check per iteration compared with the bool+current protocol. `Cursor<T>` adds an indirect
+  delegate call only for lambda adapters; concrete cursors (String etc.) remain direct calls.
+  No storage layout/ABI change; no L1 benchmark or linked-size comparison was run.
+
 #### build 850 — 2026-12-18
 
 Align parser and interface lowering with the 0.1 grammar and spec chapters.

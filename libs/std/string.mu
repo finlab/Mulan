@@ -12,59 +12,47 @@ use std.string.utf8 as utf8;
 // Explicit `use std.string;` only: the implicit prelude is std.core.string, which owns
 // `String`'s layout (including SSO) and the compiler-facing contract.
 
-// Byte view cursor. Mulan's cursor protocol is next() -> bool + current() -> T.
+// Byte view cursor: `next()` returns the next byte or `None` at the end.
 public struct ByteCursor {
     private String source;
     private isize index;
-    private byte current_byte;
 
     public ByteCursor(String source) {
         this.source = move source;
         this.index = 0;
-        this.current_byte = 0 as byte;
     }
 
-    public bool next() {
-        if index >= this.source.length() { return false; }
+    public Option<byte> next() {
+        if index >= this.source.length() { return None; }
+        byte value = 0 as byte;
         // SAFETY: index < length() was checked above; the cursor owns its String copy.
-        unsafe { current_byte = this.source.at(index); }
+        unsafe { value = this.source.at(index); }
         index += 1;
-        return true;
-    }
-
-    public byte current() const {
-        return current_byte;
+        return Some(value);
     }
 }
 
-// Code-point view cursor over valid UTF-8. Malformed input throws `IndexError`.
+// Code-point view cursor over UTF-8. Malformed input throws `IndexError`.
 public struct CodepointCursor {
     private String source;
     private isize offset;
-    private utf8.Codepoint current_codepoint;
 
     public CodepointCursor(String source) {
         this.source = move source;
         this.offset = 0;
-        this.current_codepoint = 0;
     }
 
-    public bool next() {
-        if offset >= source.length() { return false; }
-        Option<utf8.DecodedCodepoint> decoded = utf8.decode_at(source, offset);
+    public Option<utf8.Codepoint> next() {
+        if offset >= this.source.length() { return None; }
+        Option<utf8.DecodedCodepoint> decoded = utf8.decode_at(this.source, offset);
         match decoded {
             Some(value): {
-                current_codepoint = value.codepoint;
                 offset += value.width;
-                return true;
+                return Some(value.codepoint);
             }
             None: { throw IndexError(); }
         }
-        return false;
-    }
-
-    public utf8.Codepoint current() const {
-        return current_codepoint;
+        return None;
     }
 }
 

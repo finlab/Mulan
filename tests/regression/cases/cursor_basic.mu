@@ -4,11 +4,11 @@ use cstd.stdio;
 
 struct Counter {
     int i;
-    bool next() {
+    Option<int> next() {
+        if i >= 3 { return None; }
         i = i + 1;
-        return i <= 3;
+        return Some(i * 10);
     }
-    int current() { return i * 10; }
 }
 
 struct Source {

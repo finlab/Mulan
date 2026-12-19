@@ -2,8 +2,11 @@ unit cursor_step_unsupported;
 struct Cur {
     int[] data;
     isize at;
-    bool next() { if at >= data.length() { return false; } at += 1; return true; }
-    int current() { return data[at - 1]; }
+    Option<int> next() {
+        if at >= data.length() { return None; }
+        at += 1;
+        return Some(data[at - 1]);
+    }
 }
 int main() {
     Cur c = {};

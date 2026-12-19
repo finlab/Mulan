@@ -2,12 +2,11 @@ struct Cur {
     int i;
 
     Cur(int x) { i = x; }
-    bool next() {
-        if i >= 3 { return false; }
+    Option<int> next() {
+        if i >= 3 { return None; }
         i = i + 1;
-        return true;
+        return Some(i);
     }
-    int current() { return i; }
 }
 
 int main() {
