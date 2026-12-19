@@ -28,6 +28,14 @@ public extend Option<T> {
         return fallback;
     }
 
+    T unwrap_or_else(delegate () => T fallback) move {
+        match move this {
+            Some(item): { return item; }
+            None: { }
+        }
+        return fallback();
+    }
+
     T unwrap() move {
         match move this {
             Some(item): { return item; }
@@ -36,8 +44,31 @@ public extend Option<T> {
         throw InvalidOperationError();
     }
 
-    Option<U> map<U>((T) => U f) move {
+    Option<U> map<U>(delegate (T) => U f) move {
         if not this.is_some() { return None; }
         return Some(f((move this).unwrap()));
+    }
+
+    Option<U> and_then<U>(delegate (T) => Option<U> f) move {
+        if not this.is_some() { return None; }
+        return f((move this).unwrap());
+    }
+
+    Option<T> or_else(delegate () => Option<T> fallback) move {
+        match move this {
+            Some(item): { return Some(item); }
+            None: { return fallback(); }
+        }
+        return None;
+    }
+
+    Result<T, E> ok_or<E>(E error) move {
+        if this.is_some() { return Ok((move this).unwrap()); }
+        return Err(error);
+    }
+
+    Result<T, E> ok_or_else<E>(delegate () => E error) move {
+        if this.is_some() { return Ok((move this).unwrap()); }
+        return Err(error());
     }
 }
