@@ -36,8 +36,10 @@ struct UnitSource {
 
 // Compiler-coupled core units implicitly imported by every unit. The prelude is a fixed
 // set of units (not a single file): String core and the compiler literal/f-string contract
-// live in std.core.string; future compiler-related units join std.core.*.
-inline constexpr std::string_view kPreludeUnitNames[] = {"std.core.string"};
+// live in std.core.string; Option/Result helper methods (and std.result.Void) are provided
+// by std.option / std.result. Future compiler-related units join std.core.*.
+inline constexpr std::string_view kPreludeUnitNames[] = {
+    "std.core.string", "std.option", "std.result"};
 
 struct LoadedUnits {
   std::vector<UnitSource> units;  // dependencies first, entry last
