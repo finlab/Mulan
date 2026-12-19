@@ -662,8 +662,14 @@ bool HirBuilder::convert_to(HirExprId& value, TypeId expected, bool allow_implic
                 source.fields.size() == target.fields.size() &&
                 source.is_unsafe == target.is_unsafe &&
                 source.is_noexcept == target.is_noexcept;
+    if (!same) return false;
     for (std::size_t i = 0; same && i < source.fields.size(); ++i) {
       same = source.fields[i].type == target.fields[i].type;
+      const CallableParamMode source_mode =
+          i < source.param_modes.size() ? source.param_modes[i] : CallableParamMode::Value;
+      const CallableParamMode target_mode =
+          i < target.param_modes.size() ? target.param_modes[i] : CallableParamMode::Value;
+      same = same && source_mode == target_mode;
     }
     if (!same) return false;
     const auto* function_value =

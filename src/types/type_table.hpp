@@ -83,6 +83,8 @@ struct EnumVariant {
   std::int64_t value = 0;
 };
 
+enum class CallableParamMode : std::uint8_t { Value = 0, Ref = 1, ConstRef = 2 };
+
 struct TypeInfo {
   TypeKind kind = TypeKind::Error;
   std::uint64_t bits = 0;   // storage width in bits; 0 for void/null/error
@@ -112,6 +114,7 @@ struct TypeInfo {
   bool layout_valid = true;              // false when aggregate layout exceeds stored limits
   bool is_elements = false;              // built-in read-only `Elements<T>` view
   bool is_niche_variant = false;         // Option<nullable type>: null payload = None, no tag
+  std::vector<CallableParamMode> param_modes;  // FunctionPointer/Delegate only; parallel to fields
   TypeId underlying = TypeId{};          // Enum only: underlying integer scalar type
 };
 
@@ -238,9 +241,11 @@ class TypeTable {
   TypeId interface_type(std::string key, std::string display_name) const;
   TypeId dynamic_interface_type(TypeId interface_type) const;
   TypeId function_pointer_type(const std::vector<TypeId>& params, TypeId return_type,
-                               bool is_unsafe = false, bool is_noexcept = false) const;
+                               bool is_unsafe = false, bool is_noexcept = false,
+                               const std::vector<CallableParamMode>& param_modes = {}) const;
   TypeId delegate_type(const std::vector<TypeId>& params, TypeId return_type,
-                       bool is_unsafe = false, bool is_noexcept = false) const;
+                       bool is_unsafe = false, bool is_noexcept = false,
+                       const std::vector<CallableParamMode>& param_modes = {}) const;
   // Underlying type defaults to `int` when omitted (03 S03.3.R01).
   TypeId enum_type(std::string name,
                    const std::vector<std::pair<std::string, std::int64_t>>& variants) const;

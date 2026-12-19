@@ -547,8 +547,8 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
               continue;
             }
             mir::Operand operand = lower_expr(arg);
-            // Function types carry no parameter modes: every aggregate argument to an
-            // indirectly called function is by value.
+            // Ref-mode callable parameters arrive as pointer operands from the call builder;
+            // by-value aggregate arguments keep the owned-value transfer path.
             hir::HirLocal parameter{};
             parameter.type = hir_.expr(arg).type;
             parameter.mode = hir::ParamMode::Value;

@@ -95,12 +95,20 @@ HirExprId HirBuilder::build_identifier_expression(const ast::Expr& expr, TypeId 
                 function.has_value()) {
               const hir::HirFunction& lowered = unit_.function(*function);
               std::vector<TypeId> params;
+              std::vector<CallableParamMode> param_modes;
               bool has_move_param = false;
               for (LocalId param : lowered.params) {
-                params.push_back(lowered.locals[param.value()].type);
-                has_move_param =
-                    has_move_param ||
-                    lowered.locals[param.value()].mode == hir::ParamMode::Move;
+                const hir::HirLocal& local = lowered.locals[param.value()];
+                if (local.mode == hir::ParamMode::Move) has_move_param = true;
+                if (local.is_ref && types_.is_pointer(local.type)) {
+                  params.push_back(types_.info(local.type).element);
+                  param_modes.push_back(local.mode == hir::ParamMode::Ref
+                                            ? CallableParamMode::Ref
+                                            : CallableParamMode::ConstRef);
+                } else {
+                  params.push_back(local.type);
+                  param_modes.push_back(CallableParamMode::Value);
+                }
               }
               if (has_move_param) {
                 error(expr.span, DiagId::SemaUnsupported,
@@ -110,7 +118,7 @@ HirExprId HirBuilder::build_identifier_expression(const ast::Expr& expr, TypeId 
                   types_.function_pointer_type(
                       params, lowered.return_type,
                       lowered.is_unsafe || lowered.is_extern || lowered.is_export,
-                      lowered.is_noexcept),
+                      lowered.is_noexcept, param_modes),
                   hir::HirFunctionValue{*function}));
             }
           }

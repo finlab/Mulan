@@ -224,11 +224,24 @@ ast::TypeExpr* Parser::parse_type_core() {
   const Span start = peek().span;
   if (match(TokenKind::LParen)) {
     std::vector<ast::TypeExpr*> params;
+    std::vector<ast::ParamMode> param_modes;
     if (!at(TokenKind::RParen)) {
       do {
+        ast::ParamMode mode = ast::ParamMode::Value;
+        if (match(TokenKind::KwRef)) {
+          mode = ast::ParamMode::Ref;
+        } else if (match(TokenKind::KwMove)) {
+          error(peek(), DiagId::SemaUnsupported,
+                "'move' parameters are not supported in function types");
+        } else if (at(TokenKind::KwConst) && peek(1).kind == TokenKind::KwRef) {
+          advance();
+          advance();
+          mode = ast::ParamMode::ConstRef;
+        }
         ast::TypeExpr* param = parse_type();
         if (param == nullptr) break;
         params.push_back(param);
+        param_modes.push_back(mode);
       } while (match(TokenKind::Comma));
     }
     if (!expect(TokenKind::RParen, "')'")) return nullptr;
@@ -237,7 +250,8 @@ ast::TypeExpr* Parser::parse_type_core() {
     if (return_type == nullptr) return nullptr;
     const bool is_noexcept = match(TokenKind::KwNoexcept);
     return program_.make<ast::FunctionType>(finish(start), std::move(params),
-                                            return_type, false, is_noexcept);
+                                            return_type, false, is_noexcept, false,
+                                            std::move(param_modes));
   }
   if (at_primitive_type() || at(TokenKind::KwSelf)) {
     const Token& token = peek();

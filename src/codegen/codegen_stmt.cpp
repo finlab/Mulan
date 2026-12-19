@@ -1153,9 +1153,15 @@ namespace codegen_detail {
             std::vector<TypeId> arg_types;
             arg_types.reserve(data.args.size());
             for (std::size_t i = 0; i < data.args.size(); ++i) {
+              const CallableParamMode mode =
+                  i < signature.param_modes.size() ? signature.param_modes[i]
+                                                   : CallableParamMode::Value;
               const TypeId arg_type =
-                  i < signature.fields.size() ? signature.fields[i].type
-                                              : data.args[i].type;
+                  i < signature.fields.size()
+                      ? (mode == CallableParamMode::Value
+                             ? signature.fields[i].type
+                             : types_.pointer_to(signature.fields[i].type))
+                      : data.args[i].type;
               arg_types.push_back(arg_type);
               llvm::Value* value = operand(builder, data.args[i]);
               const CAggregate coercion =
