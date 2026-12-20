@@ -6171,6 +6171,27 @@ Make `String.split` / `lines` lazy cursors, add `ICursor.to_array` and `String.j
   `StringBuilder`. Compiler change affects declaration lowering context only. No layout/ABI
   change; no L1 benchmark or linked-size comparison was run.
 
+#### build 860 — 2026-12-20
+
+Add `String.split_any` and `String.split_whitespace` cursor methods.
+
+- `split_any(separators) -> SplitAnyCursor`: splits at any Unicode code point present in
+  `separators` using code-point decoding/comparison (multibyte separator sets work
+  correctly); empty separator set yields the whole string once; consecutive/trailing
+  separators produce empty pieces consistent with `split`.
+- `split_whitespace() -> SplitWhitespaceCursor`: splits into non-empty fields on runs of
+  ASCII whitespace (space, `\t`, `\r`, `\n`, `\v`, `\f`); non-ASCII whitespace stays data.
+- Both are concrete cursor structs implementing `ICursor<String>` (no lambda adapter
+  allocation/indirection or shared closure state).
+- Specs: `lib_spec/string-api.md`, `lib_spec/style.md`, discussion record updated.
+- Tests: new regression `string_split_any` (multibyte separator sets, consecutive/trailing/
+  empty cases, cursor loop, whitespace collapse, all-whitespace, non-ASCII U+3000).
+  Unit 649/649; CTest 340/340; clean build zero warnings.
+- Performance/size: lazy single-pass cursors owning String copies; `split_any` compares
+  source code points against the separator set (typically tiny), `split_whitespace` scans
+  bytes with the ASCII predicate. No layout/ABI change; no L1 benchmark or linked-size
+  comparison was run.
+
 #### build 850 — 2026-12-18
 
 Align parser and interface lowering with the 0.1 grammar and spec chapters.

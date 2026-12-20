@@ -93,6 +93,106 @@ public struct SplitCursor : ICursor<String> {
     }
 }
 
+// Splits `source` at any Unicode code point that appears in `separators`.
+public struct SplitAnyCursor : ICursor<String> {
+    private String source;
+    private String separators;
+    private isize offset;
+    private bool done;
+
+    public SplitAnyCursor(String source, String separators) {
+        this.source = move source;
+        this.separators = move separators;
+        this.offset = 0;
+        this.done = false;
+    }
+
+    private bool in_separators(int codepoint) {
+        isize at = 0;
+        const isize len = this.separators.length();
+        while at < len {
+            Option<utf8.DecodedCodepoint> decoded = utf8.decode_at(this.separators, at);
+            match decoded {
+                Some(value): {
+                    if value.codepoint == codepoint { return true; }
+                    at += value.width;
+                }
+                None: { throw IndexError(); }
+            }
+        }
+        return false;
+    }
+
+    public Option<String> next() {
+        if done { return None; }
+        const isize len = this.source.length();
+        if this.separators.length() == 0 {
+            done = true;
+            return Some(this.source);
+        }
+        const isize start = offset;
+        isize i = offset;
+        while i < len {
+            Option<utf8.DecodedCodepoint> decoded = utf8.decode_at(this.source, i);
+            int codepoint = 0;
+            isize width = 0;
+            match decoded {
+                Some(value): {
+                    codepoint = value.codepoint;
+                    width = value.width;
+                }
+                None: { throw IndexError(); }
+            }
+            if this.in_separators(codepoint) {
+                offset = i + width;
+                return Some(this.source.substr(start, i - start));
+            }
+            i += width;
+        }
+        done = true;
+        offset = len;
+        return Some(this.source.substr(start, len - start));
+    }
+}
+
+// Splits into non-empty fields on runs of ASCII whitespace (space, \t, \n, \r, \v, \f),
+// omitting leading and trailing empty pieces.
+public struct SplitWhitespaceCursor : ICursor<String> {
+    private String source;
+    private isize offset;
+    private bool done;
+
+    public SplitWhitespaceCursor(String source) {
+        this.source = move source;
+        this.offset = 0;
+        this.done = false;
+    }
+
+    public Option<String> next() {
+        if done { return None; }
+        const isize len = this.source.length();
+        isize start = offset;
+        while start < len {
+            const byte b = this.source[start];
+            if not ascii.is_whitespace(b) { break; }
+            start += 1;
+        }
+        if start >= len {
+            done = true;
+            offset = len;
+            return None;
+        }
+        isize end = start;
+        while end < len {
+            const byte b = this.source[end];
+            if ascii.is_whitespace(b) { break; }
+            end += 1;
+        }
+        offset = end;
+        return Some(this.source.substr(start, end - start));
+    }
+}
+
 // Iterates lines split on LF or CRLF; a trailing terminator adds no empty line.
 public struct LineCursor : ICursor<String> {
     private String source;
@@ -291,6 +391,23 @@ public extend String {
         // SAFETY: the receiver is a live value for the duration of this call.
         unsafe { self = *this; }
         return SplitCursor(move self, move separator);
+    }
+
+    // Splits at any Unicode code point present in `separators`; an empty separator set
+    // yields the whole string once.
+    SplitAnyCursor split_any(String separators) const {
+        String self = String();
+        // SAFETY: the receiver is a live value for the duration of this call.
+        unsafe { self = *this; }
+        return SplitAnyCursor(move self, move separators);
+    }
+
+    // Splits into non-empty fields on runs of ASCII whitespace.
+    SplitWhitespaceCursor split_whitespace() const {
+        String self = String();
+        // SAFETY: the receiver is a live value for the duration of this call.
+        unsafe { self = *this; }
+        return SplitWhitespaceCursor(move self);
     }
 
     // First/last `n` bytes; `n` beyond the string returns the whole string, and a byte
