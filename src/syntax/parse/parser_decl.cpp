@@ -805,7 +805,8 @@ ast::TypeAliasDecl* Parser::parse_type_alias(ast::Visibility visibility) {
       }
       value_params.push_back(is_value_param);
     } while (match(TokenKind::Comma));
-    if (!expect(TokenKind::Greater, "'>'")) {
+    if (!consume_greater()) {
+      error_expected("'>'");
       skip_top_item();
       return nullptr;
     }
