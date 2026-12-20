@@ -48,17 +48,17 @@ int main() {
     catch (InvalidOperationError e) { rejected = true; }
     if not rejected { return 15; }
 
-    Option<isize> last = last_index_of("banana", "ana");
+    Option<isize> last = "banana".last_index_of("ana");
     match last {
         Some(position): { if position != 3 { return 20; } }
         None: { return 21; }
     }
-    if last_index_of("banana", "xyz").is_some() { return 22; }
-    match last_index_of("abc", "") {
+    if "banana".last_index_of("xyz").is_some() { return 22; }
+    match "abc".last_index_of("") {
         Some(position): { if position != 3 { return 23; } }
         None: { return 24; }
     }
-    if index_of("banana", "ana").unwrap() != 1 { return 25; }
+    if "banana".index_of("ana").unwrap() != 1 { return 25; }
 
     // SAFETY: the test driver only writes to stdout through C stdio.
     unsafe { puts(c"string more ok"); }

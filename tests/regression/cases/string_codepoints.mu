@@ -62,12 +62,12 @@ int main() {
     }
     if "aBc".to_ascii_upper() != "ABC" { return 13; }
 
-    Option<isize> found = index_of(s, "中");
+    Option<isize> found = s.index_of("中");
     match found {
         Some(position): { if position != 3 { return 14; } }
         None: { return 15; }
     }
-    if index_of(s, "x").is_some() { return 16; }
+    if s.index_of("x").is_some() { return 16; }
 
     rejected = false;
     try { int missing = s.codepoint_at(3); }

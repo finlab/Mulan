@@ -658,6 +658,166 @@ public extend String {
         }
         return builder.to_string();
     }
+
+    bool starts_with(String prefix) const {
+        if prefix.length() > this.length() { return false; }
+        isize i = 0;
+        while i < prefix.length() {
+            if this[i] != prefix[i] { return false; }
+            i += 1;
+        }
+        return true;
+    }
+
+    bool ends_with(String suffix) const {
+        if suffix.length() > this.length() { return false; }
+        const isize offset = this.length() - suffix.length();
+        isize i = 0;
+        while i < suffix.length() {
+            if this[offset + i] != suffix[i] { return false; }
+            i += 1;
+        }
+        return true;
+    }
+
+    Option<isize> index_of(String needle) const {
+        const isize found = find_from(this, 0, needle);
+        if found < 0 { return None; }
+        return Some(found);
+    }
+
+    Option<isize> last_index_of(String needle) const {
+        const isize needle_len = needle.length();
+        const isize len = this.length();
+        if needle_len == 0 { return Some(len); }
+        if needle_len > len { return None; }
+        isize start = len - needle_len;
+        while start >= 0 {
+            bool matched = true;
+            isize j = 0;
+            while j < needle_len {
+                if this[start + j] != needle[j] { matched = false; break; }
+                j += 1;
+            }
+            if matched { return Some(start); }
+            start -= 1;
+        }
+        return None;
+    }
+
+    bool contains(String needle) const {
+        return find_from(this, 0, needle) >= 0;
+    }
+
+    String repeat(isize count) const {
+        if count <= 0 or this.length() == 0 { return ""; }
+        const isize len = this.length();
+        const isize maximum = 0x7FFFFFFFFFFFFFFF as isize >> 2;
+        if len > maximum / count { throw OutOfMemoryError(); }
+        const isize total = len * count;
+        // SAFETY: the fresh buffer holds `total` bytes and every byte is filled below.
+        unsafe {
+            byte[] buffer = new byte[total];
+            isize at = 0;
+            for i in 0..count {
+                for j in 0..len {
+                    buffer[at + j] = this[j];
+                }
+                at += len;
+            }
+            return String.__from_owned(buffer, total);
+        }
+    }
+
+    byte[] to_bytes() const {
+        const isize len = this.length();
+        byte[] bytes = new byte[len];
+        for i in 0..len { bytes[i] = this[i]; }
+        return bytes;
+    }
+
+    bool is_blank() const {
+        const isize len = this.length();
+        for i in 0..len {
+            const byte value = this[i];
+            if not ascii.is_whitespace(value) { return false; }
+        }
+        return true;
+    }
+
+    Option<String> strip_prefix(String prefix) const {
+        if not this.starts_with(prefix) { return None; }
+        const isize plen = prefix.length();
+        return Some(this.substr(plen, this.length() - plen));
+    }
+
+    Option<String> strip_suffix(String suffix) const {
+        if not this.ends_with(suffix) { return None; }
+        return Some(this.substr(0, this.length() - suffix.length()));
+    }
+
+    // Centers in a byte target width (extra padding byte goes on the right).
+    String center_pad(isize width, char fill = ' ') const {
+        if width < 0 { throw IndexError(); }
+        const int raw_fill = fill as int;
+        if raw_fill < 0 or raw_fill > 0x7F { throw InvalidOperationError(); }
+        const isize len = this.length();
+        if width <= len {
+            String copy = String();
+            // SAFETY: the receiver is a live value for the duration of this call.
+            unsafe { copy = *this; }
+            return copy;
+        }
+        const isize pad = width - len;
+        const isize left = pad / 2;
+        const isize right = pad - left;
+        // SAFETY: the fresh buffer is exactly `width` bytes and every byte is written below.
+        unsafe {
+            byte[] buffer = new byte[width];
+            const byte fill_byte = fill as byte;
+            for i in 0..left { buffer[i] = fill_byte; }
+            for i in 0..len { buffer[left + i] = this[i]; }
+            for i in 0..right { buffer[left + len + i] = fill_byte; }
+            return String.__from_owned(buffer, width);
+        }
+    }
+
+    // Centers in a code-point target width (extra padding code point goes on the right).
+    String codepoint_center_pad(isize width, utf8.Codepoint fill = 32) const {
+        if width < 0 { throw IndexError(); }
+        const isize count = this.codepoint_count();
+        if width <= count {
+            String copy = String();
+            // SAFETY: the receiver is a live value for the duration of this call.
+            unsafe { copy = *this; }
+            return copy;
+        }
+        const isize pad = width - count;
+        const isize left_pad = pad / 2;
+        const isize right_pad = pad - left_pad;
+        byte[] fill_bytes = new byte[4];
+        const isize fill_width = utf8.encode_into(fill_bytes, 0, fill);
+        const isize len = this.length();
+        const isize maximum = 0x7FFFFFFFFFFFFFFF as isize >> 2;
+        if pad > (maximum - len) / fill_width { throw OutOfMemoryError(); }
+        const isize total = len + pad * fill_width;
+        // SAFETY: the fresh buffer is exactly `total` bytes and every byte is written below.
+        unsafe {
+            byte[] buffer = new byte[total];
+            isize at = 0;
+            for i in 0..left_pad {
+                for j in 0..fill_width { buffer[at + j] = fill_bytes[j]; }
+                at += fill_width;
+            }
+            for i in 0..len { buffer[at + i] = this[i]; }
+            at += len;
+            for i in 0..right_pad {
+                for j in 0..fill_width { buffer[at + j] = fill_bytes[j]; }
+                at += fill_width;
+            }
+            return String.__from_owned(buffer, total);
+        }
+    }
 }
 
 // The first occurrence of `needle` in `s` at or after `from`, or -1.
@@ -678,77 +838,6 @@ private isize find_from(const ref String s, isize from, const ref String needle)
         start = start + 1;
     }
     return -1;
-}
-
-// std.string — byte-oriented helpers (UTF-8/byte API, S02).
-
-public bool starts_with(String s, String prefix) {
-    if prefix.length() > s.length() { return false; }
-    isize i = 0;
-    while i < prefix.length() {
-        if s[i] != prefix[i] { return false; }
-        i = i + 1;
-    }
-    return true;
-}
-
-public bool ends_with(String s, String suffix) {
-    if suffix.length() > s.length() { return false; }
-    const isize offset = s.length() - suffix.length();
-    isize i = 0;
-    while i < suffix.length() {
-        if s[offset + i] != suffix[i] { return false; }
-        i = i + 1;
-    }
-    return true;
-}
-
-public Option<isize> index_of(String s, String needle) {
-    const isize found = find_from(s, 0, needle);
-    if found < 0 { return None; }
-    return Some(found);
-}
-
-public Option<isize> last_index_of(String s, String needle) {
-    const isize needle_len = needle.length();
-    if needle_len == 0 { return Some(s.length()); }
-    const isize len = s.length();
-    if needle_len > len { return None; }
-    isize start = len - needle_len;
-    while start >= 0 {
-        bool matched = true;
-        isize j = 0;
-        while j < needle_len {
-            if s[start + j] != needle[j] { matched = false; break; }
-            j = j + 1;
-        }
-        if matched { return Some(start); }
-        start = start - 1;
-    }
-    return None;
-}
-
-public bool contains(String s, String needle) {
-    return find_from(s, 0, needle) >= 0;
-}
-
-public String repeat(String s, isize count) {
-    if count <= 0 or s.length() == 0 { return ""; }
-    const isize maximum = 0x7FFFFFFFFFFFFFFF as isize >> 2;
-    if s.length() > maximum / count { throw OutOfMemoryError(); }
-    const isize total = s.length() * count;
-    // SAFETY: the fresh buffer holds `total` bytes and every byte is filled below.
-    unsafe {
-        byte[] buffer = new byte[total];
-        isize at = 0;
-        for i in 0..count {
-            for j in 0..s.length() {
-                buffer[at + j] = s[j];
-            }
-            at += s.length();
-        }
-        return String.__from_owned(buffer, total);
-    }
 }
 
 // Amortized append-only byte builder; `to_string` copies the used prefix.
@@ -809,14 +898,27 @@ public struct StringBuilder {
             // SAFETY: the fresh buffer is owned by the builder and never read unwritten.
             unsafe { builder.buffer = new byte[capacity]; }
         }
-        return builder;
+        return move builder;
     }
 
     public isize length() const { return used; }
 
+    public isize capacity() const { return buffer.length(); }
+
     public void clear() { used = 0; }
 
-    private void reserve(isize extra) {
+    // Ensures room for `additional` more bytes after the current used length.
+    public void reserve(isize additional) {
+        ensure_extra(additional);
+    }
+
+    // Keeps the first `new_length` bytes; values beyond the current length are ignored.
+    public void truncate(isize new_length) {
+        if new_length < 0 { throw IndexError(); }
+        if new_length < used { used = new_length; }
+    }
+
+    private void ensure_extra(isize extra) {
         const isize maximum = 0x7FFFFFFFFFFFFFFF as isize;
         const isize max_length = maximum >> 2;
         if extra < 0 or used < 0 or extra > max_length or used > max_length - extra {
@@ -842,8 +944,8 @@ public struct StringBuilder {
     }
 
     public void append(String text) {
-        reserve(text.length());
-        // SAFETY: `reserve` guarantees room for `text.length()` bytes after `used`.
+        ensure_extra(text.length());
+        // SAFETY: `ensure_extra` guarantees room for `text.length()` bytes after `used`.
         unsafe {
             for i in 0..text.length() {
                 buffer[used + i] = text[i];
@@ -853,8 +955,8 @@ public struct StringBuilder {
     }
 
     public void append_char(char value) {
-        reserve(1);
-        // SAFETY: `reserve` guarantees room for one more byte.
+        ensure_extra(1);
+        // SAFETY: `ensure_extra` guarantees room for one more byte.
         unsafe { buffer[used] = value as byte; }
         used += 1;
     }

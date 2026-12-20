@@ -8,15 +8,15 @@ int main() {
     unsafe {
         String t = "hello world";
         if t.length() != 11 { return 2; }
-        Option<isize> found = index_of(t, "world");
+        Option<isize> found = t.index_of("world");
         match found {
             Some(position): { if position != 6 { return 3; } }
             None: { return 3; }
         }
-        if index_of(t, "xyz").is_some() { return 4; }
-        if not starts_with(t, "hello") { return 5; }
-        if not ends_with(t, "world") { return 6; }
-        if starts_with(t, "world") { return 7; }
+        if t.index_of("xyz").is_some() { return 4; }
+        if not t.starts_with("hello") { return 5; }
+        if not t.ends_with("world") { return 6; }
+        if t.starts_with("world") { return 7; }
         if t.length() == 0 { return 8; }
 
         String e = String();

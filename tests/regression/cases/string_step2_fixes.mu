@@ -25,10 +25,10 @@ int main() {
     if b.to_string() != "abcXYZ" { return 3; }
     if a.to_string() != "abcdef" { return 4; }
 
-    String none = repeat("", 100000000);
+    String none = "".repeat(100000000);
     if none.length() != 0 { return 5; }
     bool oom = false;
-    try { String bad = repeat("ab", 0x7FFFFFFFFFFFFFFF as isize); }
+    try { String bad = "ab".repeat(0x7FFFFFFFFFFFFFFF as isize); }
     catch (OutOfMemoryError e) { oom = true; }
     if not oom { return 6; }
 

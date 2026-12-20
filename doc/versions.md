@@ -6192,6 +6192,31 @@ Add `String.split_any` and `String.split_whitespace` cursor methods.
   bytes with the ASCII predicate. No layout/ABI change; no L1 benchmark or linked-size
   comparison was run.
 
+#### build 861 — 2026-12-20
+
+Fill out basic String methods and StringBuilder operations.
+
+- `String`: add `center_pad(width, fill = ' ')` (byte width) and
+  `codepoint_center_pad(width, fill = 32)` (code-point width), with extra padding on the
+  right matching f-string centering; `to_bytes()` copying the byte content;
+  `is_blank()` (empty or ASCII whitespace only); `strip_prefix` / `strip_suffix`
+  returning `Option<String>`.
+- Move the basic String helpers `starts_with`, `ends_with`, `contains`, `index_of`,
+  `last_index_of`, `repeat` into `extend String` and remove the free-function spellings;
+  update callers/tests to method calls.
+- `StringBuilder`: add `capacity()`, `reserve(additional)`, and `truncate(new_length)`;
+  fix `with_capacity` losing reserved capacity when returned by value (`return move`).
+- Specs: `lib_spec/string-api.md`, `lib_spec/style.md`, discussion record updated.
+- Tests: new regression `string_extra` (byte/code-point centering, to_bytes, is_blank,
+  strip_prefix/suffix, builder capacity/reserve/truncate); migrated `assert_basic`,
+  `assert_debug_prefix`, `string_codepoints`, `string_methods`, `string_more`,
+  `string_step2_fixes`, `use_list`, `stdlib_string`. Unit 649/649; CTest 340/340; clean
+  build zero warnings.
+- Performance/size: `to_bytes` and center padding allocate one exact-size buffer;
+  `center_pad` returns a shared copy when no padding is needed. The `with_capacity` fix
+  preserves the intended preallocation instead of dropping it on return. No layout/ABI
+  change; no L1 benchmark or linked-size comparison was run.
+
 #### build 850 — 2026-12-18
 
 Align parser and interface lowering with the 0.1 grammar and spec chapters.

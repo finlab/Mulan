@@ -19,7 +19,7 @@ int main() {
         if error.source.file.length() == 0 {
             return 3;
         }
-        if not contains(error.message, "boom") {
+        if not error.message.contains("boom") {
             return 4;
         }
         // SAFETY: the test writes to stdout only.

@@ -8,7 +8,7 @@ int main() {
     try {
         debug_assert(false);
     } catch (AssertionError error) {
-        if not starts_with(error.message, "debug assertion failed") {
+        if not error.message.starts_with("debug assertion failed") {
             return 1;
         }
         // SAFETY: the test writes to stdout only.

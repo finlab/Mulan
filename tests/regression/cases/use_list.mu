@@ -9,7 +9,7 @@ int main() {
     // SAFETY: the test driver only writes to stdout through C stdio.
     unsafe {
         String s = "ok";
-        if not starts_with(s, "o") { puts(c"string unit missing"); return 1; }
+        if not s.starts_with("o") { puts(c"string unit missing"); return 1; }
         printf(c"%s %ld\n", s.cstr(), s.length());
     }
     return 0;
