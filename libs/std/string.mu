@@ -240,6 +240,96 @@ public extend String {
         result[index] = self.substr(at, len - at);
         return result;
     }
+
+    // Splits into lines on LF or CRLF; a trailing line terminator does not produce an extra
+    // empty line. A lone CR is kept as data.
+    String[] lines() const {
+        String self = String();
+        // SAFETY: the receiver is a live value for the duration of this call.
+        unsafe { self = *this; }
+        const isize len = self.length();
+        String[] empty = new String[0];
+        if len == 0 { return empty; }
+        isize count = 1;
+        for i in 0..len {
+            if self[i] == 10 and i + 1 < len {
+                count += 1;
+            }
+        }
+        String[] result = new String[count];
+        isize line_index = 0;
+        isize start = 0;
+        isize i = 0;
+        while i < len {
+            if self[i] == 10 {
+                isize end = i;
+                if end > start and self[end - 1] == 13 {
+                    end -= 1;
+                }
+                result[line_index] = self.substr(start, end - start);
+                line_index += 1;
+                start = i + 1;
+            }
+            i += 1;
+        }
+        if start < len {
+            result[line_index] = self.substr(start, len - start);
+        }
+        return result;
+    }
+
+    // Replaces every occurrence of `needle` with `replacement`. An empty needle is
+    // rejected with `InvalidOperationError`.
+    String replace(String needle, String replacement) const {
+        String self = String();
+        // SAFETY: the receiver is a live value for the duration of this call.
+        unsafe { self = *this; }
+        const isize needle_len = needle.length();
+        if needle_len == 0 { throw InvalidOperationError(); }
+        const isize repl_len = replacement.length();
+        const isize len = self.length();
+        isize occurrences = 0;
+        isize at = 0;
+        while at <= len {
+            isize found = find_from(self, at, needle);
+            if found < 0 { break; }
+            if occurrences == 0x7FFFFFFFFFFFFFFF as isize { throw OutOfMemoryError(); }
+            occurrences += 1;
+            at = found + needle_len;
+        }
+        if occurrences == 0 { return self; }
+        isize total = len;
+        if repl_len >= needle_len {
+            const isize growth = repl_len - needle_len;
+            const isize maximum = 0x7FFFFFFFFFFFFFFF as isize >> 2;
+            if growth > 0 and occurrences > (maximum - total) / growth {
+                throw OutOfMemoryError();
+            }
+            total += occurrences * growth;
+        } else {
+            total -= occurrences * (needle_len - repl_len);
+        }
+        // SAFETY: the fresh buffer is exactly `total` bytes; every byte is written below.
+        unsafe {
+            byte[] buffer = new byte[total];
+            isize out = 0;
+            at = 0;
+            while at <= len {
+                isize found = find_from(self, at, needle);
+                if found < 0 { break; }
+                const isize before = found - at;
+                for i in 0..before { buffer[out + i] = self[at + i]; }
+                out += before;
+                for i in 0..repl_len { buffer[out + i] = replacement[i]; }
+                out += repl_len;
+                at = found + needle_len;
+            }
+            const isize remaining = len - at;
+            for i in 0..remaining { buffer[out + i] = self[at + i]; }
+            out += remaining;
+            return String.__from_owned(buffer, out);
+        }
+    }
 }
 
 // The first occurrence of `needle` in `s` at or after `from`, or -1.
@@ -289,6 +379,25 @@ public Option<isize> index_of(String s, String needle) {
     const isize found = find_from(s, 0, needle);
     if found < 0 { return None; }
     return Some(found);
+}
+
+public Option<isize> last_index_of(String s, String needle) {
+    const isize needle_len = needle.length();
+    if needle_len == 0 { return Some(s.length()); }
+    const isize len = s.length();
+    if needle_len > len { return None; }
+    isize start = len - needle_len;
+    while start >= 0 {
+        bool matched = true;
+        isize j = 0;
+        while j < needle_len {
+            if s[start + j] != needle[j] { matched = false; break; }
+            j = j + 1;
+        }
+        if matched { return Some(start); }
+        start = start - 1;
+    }
+    return None;
 }
 
 public bool contains(String s, String needle) {

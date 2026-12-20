@@ -6108,6 +6108,26 @@ Make by-value lambda capture copies mutable across calls (decision 147).
   every call or retain/release a second handle; access goes through the environment field.
   No layout/ABI change for delegates; no L1 benchmark or linked-size comparison was run.
 
+#### build 857 — 2026-12-20
+
+Add `String.lines`, `String.replace` and `last_index_of` to `std.string`.
+
+- `String.lines()` splits byte text on LF or CRLF, strips the CR of a CRLF terminator,
+  keeps a lone CR as data, and does not emit an extra empty line for a trailing
+  terminator (empty string yields an empty array).
+- `String.replace(needle, replacement)` replaces every occurrence of a non-empty needle
+  (empty needle throws `InvalidOperationError`), computes the output size with overflow
+  checks and builds the resulting byte buffer directly.
+- `last_index_of(s, needle) -> Option<isize>` returns the last byte offset; empty needle
+  returns `Some(s.length())`, matching `index_of`'s empty-needle `Some(0)`.
+- Specs: `lib_spec/string-api.md`, `lib_spec/style.md`, discussion record updated.
+- Tests: new regression `string_more` (empty/LF/CRLF/trailing/blank/lone-CR lines, replace
+  multibyte/shrink/growth/no-match/empty error, last_index_of cases). Unit 649/649;
+  CTest 340/340; clean build zero warnings.
+- Performance/size: pure Mulan byte loops; `replace` performs one count scan and one
+  write scan, returning a shared copy when no occurrence exists. No layout/ABI change; no
+  L1 benchmark or linked-size comparison was run.
+
 #### build 850 — 2026-12-18
 
 Align parser and interface lowering with the 0.1 grammar and spec chapters.
