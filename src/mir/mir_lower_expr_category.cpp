@@ -83,13 +83,20 @@ bool MirLowering::emit_hook_construct(const mir::Place& destination,
   zero.place = destination;
   zero.rvalue = mir::ZeroRvalue{type};
   emit(mir::Stmt{span, std::move(zero)});
-  const TypeId pointer_type = types_.pointer_to(type);
-  const MirLocalId self = new_temp(pointer_type);
+  // Hooks take `this` and the source as `T*`. The address locals keep each place's own
+  // (possibly const-qualified) pointer type and the call operands are retyped to the
+  // unqualified pointer, like destructor_self.
+  const TypeId pointer_type = types_.pointer_to(base);
+  const TypeId self_pointer_type =
+      types_.pointer_to(declared_place_type(*function_, destination));
+  const MirLocalId self = new_temp(self_pointer_type);
   mir::AssignStmt self_address;
   self_address.place = mir::Place{self, {}};
   self_address.rvalue = mir::AddressRvalue{destination};
   emit(mir::Stmt{span, std::move(self_address)});
-  const MirLocalId source_pointer = new_temp(pointer_type);
+  const TypeId source_pointer_type =
+      types_.pointer_to(declared_place_type(*function_, *place));
+  const MirLocalId source_pointer = new_temp(source_pointer_type);
   mir::AssignStmt source_address;
   source_address.place = mir::Place{source_pointer, {}};
   source_address.rvalue = mir::AddressRvalue{*place};
@@ -101,6 +108,54 @@ bool MirLowering::emit_hook_construct(const mir::Place& destination,
   emit(mir::Stmt{span, std::move(call)});
   emit_exception_check();
   return true;
+}
+
+void MirLowering::emit_member_init(const mir::Place& destination, HirExprId source_id,
+                                   Span span, bool fresh) {
+  const hir::HirExpr& source_expr = hir_.expr(source_id);
+  mir::Operand value = lower_expr(source_id);
+  emit_member_store(destination, source_expr, std::move(value), span, fresh);
+}
+
+void MirLowering::emit_member_store(const mir::Place& destination,
+                                    const hir::HirExpr& source_expr, mir::Operand value,
+                                    Span span, bool fresh) {
+  const bool moving = std::holds_alternative<hir::HirMove>(source_expr.data);
+  const TypeId type = value.type;
+  if (types_.is_struct(type) && contains_user_destructor(type)) {
+    const auto* place = std::get_if<mir::Place>(&value.value);
+    if (place != nullptr && place->projections.empty() && place->local.valid() &&
+        place->local.value() < function_->locals.size() &&
+        function_->locals[place->local.value()].is_temp) {
+      // Mirrors local declaration initialization: a returned manual-lifecycle value moves
+      // through the move hook; an in-place prvalue transfers its storage.
+      if (std::holds_alternative<hir::HirCall>(source_expr.data) &&
+          emit_hook_construct(destination, value, type, true, span,
+                              /*allow_temp=*/true)) {
+        return;
+      }
+      const mir::Place source = *place;
+      const TypeId source_type = function_->locals[source.local.value()].type;
+      mir::AssignStmt moved;
+      moved.place = destination;
+      moved.rvalue = mir::Operand{type, source};
+      moved.moves = true;
+      moved.fresh = fresh;
+      emit(mir::Stmt{span, std::move(moved)});
+      mir::AssignStmt zero;
+      zero.place = source;
+      zero.rvalue = mir::ZeroRvalue{source_type};
+      emit(mir::Stmt{span, std::move(zero)});
+      function_->locals[place->local.value()].is_transferred = true;
+      return;
+    }
+  }
+  if (emit_hook_construct(destination, value, type, moving, span)) return;
+  mir::AssignStmt store;
+  store.place = destination;
+  store.rvalue = std::move(value);
+  store.fresh = fresh;
+  emit(mir::Stmt{span, std::move(store)});
 }
 
 mir::Operand MirLowering::lower_expr_construct(const hir::HirExpr& expr,

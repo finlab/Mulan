@@ -12,6 +12,7 @@
 #include <string>
 #include <unordered_set>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "hir/hir_builder.hpp"
@@ -368,6 +369,42 @@ FuncId HirBuilder::synthesize_derived_hook(TypeId type, bool is_move, bool assig
   initialized_locals_ = saved_initialized;
   synthesizing_derived_hooks_.erase(key);
   return id;
+}
+
+void HirBuilder::emit_fresh_init(std::vector<HirStmtId>& out,
+                                 const hir::HirPlace& destination, HirExprId value,
+                                 TypeId type, bool moving, Span span) {
+  const TypeId base = types_.unqualified(type);
+  const bool aggregate =
+      types_.is_struct(base) || types_.is_variant(base) ||
+      types_.kind(base) == TypeKind::Union || types_.kind(base) == TypeKind::Array;
+  // A prvalue of a hook-bearing type moves into the fresh destination when a move hook
+  // exists; a borrowed source copies through the copy hook.
+  bool effective_move = moving;
+  if (!effective_move && (types_.is_struct(base) || types_.is_variant(base)) &&
+      !std::holds_alternative<hir::HirPlaceRead>(unit_.expr(value).data) &&
+      hook_for(base, true, false).has_value()) {
+    effective_move = true;
+  }
+  if ((types_.is_struct(base) || types_.is_variant(base))) {
+    if (const auto hook = hook_for(base, effective_move, false)) {
+      const HirExprId slot = unit_.add_expr(types_.pointer_to(base), span,
+                                            hir::HirAddressOf{destination});
+      const HirExprId argument = ref_argument(value, *hook, span);
+      const HirExprId call = unit_.add_expr(types_.void_type(), span,
+                                            hir::HirCall{*hook, {slot, argument}});
+      note_call_arguments(*hook, 0, {slot, argument}, span);
+      out.push_back(unit_.add_stmt(span, hir::HirExprStmt{call}));
+      return;
+    }
+  }
+  if (effective_move && aggregate) {
+    if (auto* read = std::get_if<hir::HirPlaceRead>(&unit_.expr(value).data)) {
+      const hir::HirPlace moved_place = read->place;
+      unit_.expr(value).data = hir::HirMove{moved_place};
+    }
+  }
+  out.push_back(unit_.add_stmt(span, hir::HirAssign{destination, value}));
 }
 
 HirStmtId HirBuilder::build_variant_assignment(const hir::HirPlace& destination,

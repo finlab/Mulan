@@ -518,59 +518,84 @@ namespace mir_verify_detail {
         edge_states[{b, i}] = top_state;
       }
     }
+    // Worklist propagation from the universal state downward: a block is revisited only
+    // after a predecessor edge's state shrinks, so large functions converge quickly.
+    std::vector<std::vector<std::size_t>> normal_successors(blocks);
+    std::vector<std::map<EdgeKey, std::vector<std::size_t>>> edge_successors(blocks);
+    for (std::size_t b = 0; b < blocks; ++b) {
+      for (const auto& pred : predecessors[b]) {
+        if (pred.second.has_value()) {
+          edge_successors[pred.first][{pred.first, *pred.second}].push_back(b);
+        } else {
+          normal_successors[pred.first].push_back(b);
+        }
+      }
+    }
+    std::vector<std::size_t> worklist;
+    std::vector<bool> queued(blocks, false);
+    const auto enqueue = [&](std::size_t b) {
+      if (!queued[b]) {
+        queued[b] = true;
+        worklist.push_back(b);
+      }
+    };
     if (function.entry.valid() && function.entry.value() < blocks) {
       in_sets[function.entry.value()] = CheckState{};
     }
-
-    bool changed = true;
+    // Seed every block: landing-pad/cleanup blocks have no graph predecessor here but
+    // their out-state (constants, availability) still flows into their successors.
+    for (std::size_t b = 0; b < blocks; ++b) enqueue(b);
+    std::vector<bool> processed(blocks, false);
+    std::size_t head = 0;
     std::size_t iterations = 0;
-    while (changed) {
-      changed = false;
-      for (std::size_t b = 0; b < blocks; ++b) {
-        CheckState state = in_sets[b];
-        const mir::BasicBlock& block = function.blocks[b];
-        for (std::size_t i = 0; i < block.stmts.size(); ++i) {
-          for_each_fail_block(block.stmts[i], [&](BlockId) {
-            if (!same_flow_state(edge_states[{b, i}], state)) {
-              edge_states[{b, i}] = state;
-              changed = true;
-            }
-          });
-          state = simulate_out(function, block.stmts[i], std::move(state));
-        }
-        if (!same_flow_state(out_sets[b], state)) {
-          out_sets[b] = std::move(state);
-          changed = true;
-        }
-      }
-      for (std::size_t b = 0; b < blocks; ++b) {
-        CheckState next = top_state;
-        if (function.entry.valid() && function.entry.value() == b) {
-          next = CheckState{};
-        } else {
-          bool first = true;
-          for (const auto& predecessor : predecessors[b]) {
-            const CheckState& source =
-                predecessor.second.has_value()
-                    ? edge_states[{predecessor.first, *predecessor.second}]
-                    : out_sets[predecessor.first];
-            if (first) {
-              next = source;
-              first = false;
-            } else {
-              next = join_flow_states(next, source);
-            }
-          }
-        }
-        if (!same_flow_state(in_sets[b], next)) {
-          in_sets[b] = std::move(next);
-          changed = true;
-        }
-      }
-      if (++iterations > blocks * 2 + 8) {
+    while (head < worklist.size()) {
+      const std::size_t b = worklist[head++];
+      queued[b] = false;
+      if (++iterations > blocks * 64 + 1024) {
         fail("function " + std::to_string(function_index) +
              ": check availability analysis did not converge");
         return;
+      }
+      CheckState next = top_state;
+      if (function.entry.valid() && function.entry.value() == b) {
+        next = CheckState{};
+      } else {
+        bool first = true;
+        for (const auto& predecessor : predecessors[b]) {
+          const CheckState& source =
+              predecessor.second.has_value()
+                  ? edge_states[{predecessor.first, *predecessor.second}]
+                  : out_sets[predecessor.first];
+          if (first) {
+            next = source;
+            first = false;
+          } else {
+            next = join_flow_states(next, source);
+          }
+        }
+      }
+      const bool in_changed = !same_flow_state(in_sets[b], next);
+      in_sets[b] = next;
+      if (!in_changed && processed[b]) continue;
+      processed[b] = true;
+      CheckState state = std::move(next);
+      const mir::BasicBlock& block = function.blocks[b];
+      for (std::size_t i = 0; i < block.stmts.size(); ++i) {
+        for_each_fail_block(block.stmts[i], [&](BlockId) {
+          if (!same_flow_state(edge_states[{b, i}], state)) {
+            edge_states[{b, i}] = state;
+            for (std::size_t target : edge_successors[b][{b, i}]) {
+              enqueue(target);
+            }
+          }
+        });
+        state = simulate_out(function, block.stmts[i], std::move(state));
+      }
+      if (!same_flow_state(out_sets[b], state)) {
+        out_sets[b] = std::move(state);
+        for (std::size_t succ : normal_successors[b]) {
+          enqueue(succ);
+        }
       }
     }
 

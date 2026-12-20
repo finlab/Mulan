@@ -83,11 +83,7 @@ void MirLowering::lower_init_place(const hir::HirInitPlace& data, Span span) {
       place.projections.push_back(mir::Projection{
           mir::Projection::Kind::Field, MirLocalId{},
           static_cast<std::uint32_t>(i)});
-      const bool moving =
-          std::holds_alternative<hir::HirMove>(hir_.expr(literal->fields[i]).data);
-      mir::Operand value = lower_expr(literal->fields[i]);
-      if (emit_hook_construct(place, value, value.type, moving, span)) continue;
-      emit_fresh_store(place, std::move(value), false);
+      emit_member_init(place, literal->fields[i], span, /*fresh=*/true);
     }
     return;
   }
@@ -108,11 +104,7 @@ void MirLowering::lower_init_place(const hir::HirInitPlace& data, Span span) {
       mir::Place place = destination;
       place.projections.push_back(
           mir::Projection{mir::Projection::Kind::Index, index});
-      const bool moving =
-          std::holds_alternative<hir::HirMove>(hir_.expr(literal->elements[i]).data);
-      mir::Operand value = lower_expr(literal->elements[i]);
-      if (emit_hook_construct(place, value, value.type, moving, span)) continue;
-      emit_fresh_store(place, std::move(value), false);
+      emit_member_init(place, literal->elements[i], span, /*fresh=*/true);
     }
     return;
   }

@@ -1112,10 +1112,33 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
       checked_ref_bindings_[local.value()] = {*ref_scrutinee, root_alternative};
     }
     bindings.emplace_back(pattern.name, local);
+    if (by_ref) {
+      const HirExprId value =
+          unit_.add_expr(binding_type, span, hir::HirAddressOf{ref_place});
+      merge_origins(local, expr_origins(value));
+      initializers.push_back(unit_.add_stmt(span, hir::HirLocalDecl{local, value}));
+      return;
+    }
+    const TypeId payload_base = types_.unqualified(payload_type);
+    const bool aggregate_payload =
+        types_.is_struct(payload_base) || types_.is_variant(payload_base) ||
+        types_.kind(payload_base) == TypeKind::Union ||
+        types_.kind(payload_base) == TypeKind::Array;
+    if ((types_.is_struct(payload_base) || types_.is_variant(payload_base)) &&
+        hook_for(payload_base, moving_match, false).has_value()) {
+      const HirExprId read = unit_.add_expr(payload_type, span,
+                                            hir::HirPlaceRead{value_place});
+      merge_origins(local, expr_origins(read));
+      initializers.push_back(unit_.add_stmt(
+          span, hir::HirLocalDecl{local, zero_expr(binding_type, span)}));
+      emit_fresh_init(initializers, hir::HirPlace{local, {}}, read, binding_type,
+                      moving_match, span);
+      return;
+    }
     const HirExprId value =
-        by_ref ? unit_.add_expr(binding_type, span, hir::HirAddressOf{ref_place})
-               : unit_.add_expr(payload_type, span,
-                                hir::HirPlaceRead{value_place});
+        moving_match && aggregate_payload
+            ? unit_.add_expr(payload_type, span, hir::HirMove{value_place})
+            : unit_.add_expr(payload_type, span, hir::HirPlaceRead{value_place});
     merge_origins(local, expr_origins(value));
     initializers.push_back(unit_.add_stmt(span, hir::HirLocalDecl{local, value}));
   };
@@ -1192,11 +1215,8 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
         // A normally completed arm releases its bindings before the scope exit.
         for (const auto& [binding_name, binding_local] : bindings) {
           (void)binding_name;
-          const TypeId binding_type = current_->locals[binding_local.value()].type;
           wrapped.stmts.push_back(unit_.add_stmt(
-              arm.span,
-              hir::HirAssign{hir::HirPlace{binding_local, {}},
-                             zero_expr(binding_type, arm.span)}));
+              arm.span, hir::HirRelease{hir::HirPlace{binding_local, {}}}));
         }
         body = unit_.add_stmt(arm.span, std::move(wrapped));
 
@@ -1437,39 +1457,47 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
   HirStmtId init;
   bool hook_init = false;
   bool declaration_init = false;
-  if (variant_match && member_hooks_needed(type, false, false)) {
-    // The scrutinee temporary is an owned value. A borrowed place is copied through the
-    // derived copy operation; a temporary value transfers into the temporary declaration.
-    if (std::holds_alternative<hir::HirPlaceRead>(unit_.expr(scrutinee).data)) {
+  const bool moved_scrutinee =
+      moving_match || move_exprs_.contains(scrutinee.value()) ||
+      std::holds_alternative<hir::HirMove>(unit_.expr(scrutinee).data);
+  if (variant_match &&
+      (member_hooks_needed(type, false, false) ||
+       member_hooks_needed(type, true, false))) {
+    // The scrutinee temporary is an owned value. A `move` scrutinee moves through the
+    // derived move operation; a borrowed place is copied through the derived copy
+    // operation; a temporary value transfers into the temporary declaration.
+    if (moved_scrutinee) {
+      if (const auto* move = std::get_if<hir::HirMove>(&unit_.expr(scrutinee).data)) {
+        const hir::HirPlace move_place = move->place;
+        unit_.expr(scrutinee).data = hir::HirPlaceRead{move_place};
+      }
+      if (const auto hook = hook_for(type, true, false)) {
+        const HirExprId slot = unit_.add_expr(types_.pointer_to(temp_type), span,
+                                              hir::HirAddressOf{hir::HirPlace{temp, {}}});
+        const HirExprId argument = ref_argument(scrutinee, *hook, span);
+        const HirExprId call = unit_.add_expr(types_.void_type(), span,
+                                              hir::HirCall{*hook, {slot, argument}});
+        note_call_arguments(*hook, 0, {slot, argument}, span);
+        init = unit_.add_stmt(span, hir::HirExprStmt{call});
+        hook_init = true;
+      } else {
+        error(span, DiagId::SemaUnsupported,
+              "this variant has no derived move operation");
+        declaration_init = true;
+      }
+    } else if (std::holds_alternative<hir::HirPlaceRead>(unit_.expr(scrutinee).data)) {
       if (const auto hook = hook_for(type, false, false)) {
         const HirExprId slot = unit_.add_expr(types_.pointer_to(temp_type), span,
                                               hir::HirAddressOf{hir::HirPlace{temp, {}}});
         const HirExprId argument = ref_argument(scrutinee, *hook, span);
         const HirExprId call = unit_.add_expr(types_.void_type(), span,
                                               hir::HirCall{*hook, {slot, argument}});
+        note_call_arguments(*hook, 0, {slot, argument}, span);
         init = unit_.add_stmt(span, hir::HirExprStmt{call});
         hook_init = true;
       } else {
         error(span, DiagId::SemaUnsupported,
               "this variant has no derived copy operation");
-        declaration_init = true;
-      }
-    } else if (const auto* move = std::get_if<hir::HirMove>(&unit_.expr(scrutinee).data)) {
-      // `match move v`: move-construct the owned temporary from v (the move hook leaves v
-      // in its moved-from state), then match that temporary.
-      const hir::HirPlace move_place = move->place;
-      if (const auto hook = hook_for(type, true, false)) {
-        unit_.expr(scrutinee).data = hir::HirPlaceRead{move_place};
-        const HirExprId slot = unit_.add_expr(types_.pointer_to(temp_type), span,
-                                              hir::HirAddressOf{hir::HirPlace{temp, {}}});
-        const HirExprId argument = ref_argument(scrutinee, *hook, span);
-        const HirExprId call = unit_.add_expr(types_.void_type(), span,
-                                              hir::HirCall{*hook, {slot, argument}});
-        init = unit_.add_stmt(span, hir::HirExprStmt{call});
-        hook_init = true;
-      } else {
-        error(span, DiagId::SemaUnsupported,
-              "this variant has no derived move operation");
         declaration_init = true;
       }
     } else {

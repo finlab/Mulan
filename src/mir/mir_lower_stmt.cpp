@@ -159,9 +159,16 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
           mir::Place place = lower_place(data.place, &place_type, statement.span);
           // Destroy the value (manual hooks and managed leaves), then leave a zeroed shell
           // for the construction that follows.
-          emit(mir::Stmt{statement.span,
-                         mir::ReleaseStmt{mir::Operand{place_type, place}}});
-          emit(mir::Stmt{statement.span, mir::ClearStmt{std::move(place), place_type}});
+          if (types_.needs_lifecycle(place_type) || contains_user_destructor(place_type)) {
+            emit(mir::Stmt{statement.span,
+                           mir::ReleaseStmt{mir::Operand{place_type, place}}});
+            emit(mir::Stmt{statement.span, mir::ClearStmt{std::move(place), place_type}});
+          } else {
+            mir::AssignStmt zero;
+            zero.place = std::move(place);
+            zero.rvalue = mir::ZeroRvalue{place_type};
+            emit(mir::Stmt{statement.span, std::move(zero)});
+          }
         } else if constexpr (std::is_same_v<T, hir::HirZeroPlace>) {
           TypeId place_type = types_.error_type();
           mir::Place place = lower_place(data.place, &place_type, statement.span);
@@ -493,16 +500,7 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
                   MirLocalId{data.local.value()},
                   {mir::Projection{mir::Projection::Kind::Field, MirLocalId{},
                                    static_cast<std::uint32_t>(i)}}};
-              const bool moving =
-                  std::holds_alternative<hir::HirMove>(hir_.expr(literal->fields[i]).data);
-              mir::Operand value = lower_expr(literal->fields[i]);
-              if (emit_hook_construct(place, value, value.type, moving, statement.span)) {
-                continue;
-              }
-              mir::AssignStmt store;
-              store.place = std::move(place);
-              store.rvalue = std::move(value);
-              emit(mir::Stmt{statement.span, std::move(store)});
+              emit_member_init(place, literal->fields[i], statement.span);
             }
             return;
           }
@@ -543,17 +541,7 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
 
               mir::Place place{MirLocalId{data.local.value()},
                                {mir::Projection{mir::Projection::Kind::Index, index}}};
-              const bool moving =
-                  std::holds_alternative<hir::HirMove>(hir_.expr(literal->elements[i]).data);
-              mir::Operand value = lower_expr(literal->elements[i]);
-              if (emit_hook_construct(place, value, value.type, moving, statement.span)) {
-                bump_count();
-                continue;
-              }
-              mir::AssignStmt store;
-              store.place = std::move(place);
-              store.rvalue = std::move(value);
-              emit(mir::Stmt{statement.span, std::move(store)});
+              emit_member_init(place, literal->elements[i], statement.span);
               bump_count();
             }
             return;

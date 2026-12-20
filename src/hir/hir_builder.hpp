@@ -479,6 +479,11 @@ class HirBuilder {
   // copy/move-constructs the new one (07 S07.4.R07.5).
   [[nodiscard]] HirStmtId build_variant_assignment(const hir::HirPlace& destination,
                                                    HirExprId value, bool moving, Span span);
+  // Initializes a fresh (zero-initialized) aggregate member/variable `destination` from
+  // `value`: hook-bearing structs and variants use their copy/move constructor hook;
+  // a move of a hook-free aggregate transfers the storage and zeroes the source.
+  void emit_fresh_init(std::vector<HirStmtId>& out, const hir::HirPlace& destination,
+                       HirExprId value, TypeId type, bool moving, Span span);
   // Wraps `value` in an implicit conversion when allowed; false means the types do not unify.
   bool convert_to(HirExprId& value, TypeId expected, bool allow_implicit = true);
   [[nodiscard]] bool implicit_conversion_allowed() const {

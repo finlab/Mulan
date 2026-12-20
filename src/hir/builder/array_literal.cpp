@@ -415,8 +415,8 @@ HirExprId HirBuilder::build_bracketed_array_literal(const ast::ArrayLiteralExpr&
           isize, span, hir::HirIntLiteral{static_cast<std::uint64_t>(i)});
       const hir::HirPlace place{
           temp, {hir::HirProjection{hir::HirProjection::Kind::Index, index, 0}}};
-      pending_stmts_.push_back(
-          unit_.add_stmt(span, hir::HirAssign{place, values[i]}));
+      emit_fresh_init(pending_stmts_, place, values[i], element,
+                      move_exprs_.contains(values[i].value()), span);
     }
     return add(expected, hir::HirPlaceRead{hir::HirPlace{temp, {}}});
   }

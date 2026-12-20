@@ -343,16 +343,36 @@ HirStmtId HirBuilder::build_variant_guarded_match(
       checked_ref_bindings_[local.value()] = {*ref_scrutinee, root_alternative};
     }
     scope_[pattern.name] = local;
-    const HirExprId value =
-        by_ref ? unit_.add_expr(binding_type, pattern.span,
-                                hir::HirAddressOf{source_place})
-               : unit_.add_expr(payload_type, pattern.span,
-                                hir::HirPlaceRead{source_place});
-    if (moving_match && !by_ref) {
-      merge_origins(local, expr_origins(value));
+    if (by_ref) {
+      const HirExprId value = unit_.add_expr(binding_type, pattern.span,
+                                             hir::HirAddressOf{source_place});
+      initializers.push_back(unit_.add_stmt(
+          pattern.span, hir::HirLocalDecl{local, value}));
+      return;
+    }
+    const HirExprId read = unit_.add_expr(payload_type, pattern.span,
+                                          hir::HirPlaceRead{source_place});
+    const TypeId payload_base = types_.unqualified(payload_type);
+    const bool aggregate_payload =
+        types_.is_struct(payload_base) || types_.is_variant(payload_base) ||
+        types_.kind(payload_base) == TypeKind::Union ||
+        types_.kind(payload_base) == TypeKind::Array;
+    if (moving_match) {
+      merge_origins(local, expr_origins(read));
+    }
+    if ((types_.is_struct(payload_base) || types_.is_variant(payload_base)) &&
+        hook_for(payload_base, moving_match, false).has_value()) {
+      initializers.push_back(unit_.add_stmt(
+          pattern.span, hir::HirLocalDecl{local, zero_expr(binding_type, pattern.span)}));
+      emit_fresh_init(initializers, hir::HirPlace{local, {}}, read, binding_type,
+                      moving_match, pattern.span);
+      return;
+    }
+    if (moving_match && aggregate_payload) {
+      unit_.expr(read).data = hir::HirMove{source_place};
     }
     initializers.push_back(unit_.add_stmt(
-        pattern.span, hir::HirLocalDecl{local, value}));
+        pattern.span, hir::HirLocalDecl{local, read}));
   };
 
   const std::function<bool(TypeId, const std::vector<const GuardedPayloadPattern*>&,
@@ -578,35 +598,27 @@ HirStmtId HirBuilder::build_is_pattern_if(const ast::IfStmt& statement) {
     const LocalId temp = add_local(
         interner_.intern("$tmp_is" + std::to_string(match_counter_++)), from, false, false,
         statement.condition->span, false);
+    const bool moving_is =
+        is_expr.value != nullptr && is_expr.value->kind == ast::NodeKind::Unary &&
+        static_cast<const ast::UnaryExpr&>(*is_expr.value).op == ast::UnaryOp::Move;
+    const bool moved_is =
+        moving_is || move_exprs_.contains(value.value()) ||
+        std::holds_alternative<hir::HirMove>(unit_.expr(value).data);
     bool hook_init = false;
-    bool needs_hooks = member_hooks_needed(from, false, false);
+    bool needs_hooks = member_hooks_needed(from, false, false) ||
+                       member_hooks_needed(from, true, false);
     if (needs_hooks) {
-      // The temp is an owned value: a borrowed place is copied through the derived copy
-      // operation; a temporary transfers into the declaration below.
-      if (std::holds_alternative<hir::HirPlaceRead>(unit_.expr(value).data)) {
-        if (const auto hook = hook_for(from, false, false)) {
-          pending_stmts_.push_back(unit_.add_stmt(
-              statement.condition->span,
-              hir::HirLocalDecl{temp, zero_expr(from, statement.condition->span)}));
-          const HirExprId slot = unit_.add_expr(
-              types_.pointer_to(from), statement.condition->span,
-              hir::HirAddressOf{hir::HirPlace{temp, {}}});
-          const HirExprId argument = ref_argument(value, *hook, statement.condition->span);
-          const HirExprId call = unit_.add_expr(
-              types_.void_type(), statement.condition->span,
-              hir::HirCall{*hook, {slot, argument}});
-          pending_stmts_.push_back(
-              unit_.add_stmt(statement.condition->span, hir::HirExprStmt{call}));
-          hook_init = true;
-        } else {
-          error(statement.condition->span, DiagId::SemaUnsupported,
-                "this variant has no derived copy operation");
-        }
-      } else if (const auto* move = std::get_if<hir::HirMove>(&unit_.expr(value).data)) {
-        // `move v is Alt(...)`: move-construct the owned temporary from v.
-        const hir::HirPlace move_place = move->place;
-        if (const auto hook = hook_for(from, true, false)) {
+      // The temp is an owned value: a moved scrutinee moves through the derived move
+      // operation, a borrowed place copies through the copy operation, and a temporary
+      // transfers into the declaration below.
+      if (std::holds_alternative<hir::HirPlaceRead>(unit_.expr(value).data) ||
+          std::holds_alternative<hir::HirMove>(unit_.expr(value).data)) {
+        if (const auto* move_expr = std::get_if<hir::HirMove>(&unit_.expr(value).data)) {
+          const hir::HirPlace move_place = move_expr->place;
           unit_.expr(value).data = hir::HirPlaceRead{move_place};
+        }
+        const bool moving = moved_is;
+        if (const auto hook = hook_for(from, moving, false)) {
           pending_stmts_.push_back(unit_.add_stmt(
               statement.condition->span,
               hir::HirLocalDecl{temp, zero_expr(from, statement.condition->span)}));
@@ -622,7 +634,8 @@ HirStmtId HirBuilder::build_is_pattern_if(const ast::IfStmt& statement) {
           hook_init = true;
         } else {
           error(statement.condition->span, DiagId::SemaUnsupported,
-                "this variant has no derived move operation");
+                moving ? "this variant has no derived move operation"
+                       : "this variant has no derived copy operation");
         }
       }
     }
@@ -643,9 +656,6 @@ HirStmtId HirBuilder::build_is_pattern_if(const ast::IfStmt& statement) {
     hir::HirBlock then_block;
     const auto saved_scope = scope_;
     std::vector<std::pair<LocalId, TypeId>> owned_bindings;
-    const bool moving_is =
-        is_expr.value != nullptr && is_expr.value->kind == ast::NodeKind::Unary &&
-        static_cast<const ast::UnaryExpr&>(*is_expr.value).op == ast::UnaryOp::Move;
     for (std::size_t b = 0;
          b < is_expr.bindings.size() && b < alt.payload.size(); ++b) {
       if (!is_expr.bindings[b].valid()) continue;
@@ -675,8 +685,25 @@ HirStmtId HirBuilder::build_is_pattern_if(const ast::IfStmt& statement) {
                                     static_cast<std::uint32_t>(b)}}};
       const HirExprId read = unit_.add_expr(payload_type, statement.condition->span,
                                             hir::HirPlaceRead{payload_place});
-      then_block.stmts.push_back(unit_.add_stmt(
-          statement.condition->span, hir::HirLocalDecl{local, read}));
+      const TypeId payload_base = types_.unqualified(payload_type);
+      const bool aggregate_payload =
+          types_.is_struct(payload_base) || types_.is_variant(payload_base) ||
+          types_.kind(payload_base) == TypeKind::Union ||
+          types_.kind(payload_base) == TypeKind::Array;
+      if ((types_.is_struct(payload_base) || types_.is_variant(payload_base)) &&
+          hook_for(payload_base, moving_is, false).has_value()) {
+        then_block.stmts.push_back(unit_.add_stmt(
+            statement.condition->span,
+            hir::HirLocalDecl{local, zero_expr(binding_type, statement.condition->span)}));
+        emit_fresh_init(then_block.stmts, hir::HirPlace{local, {}}, read, binding_type,
+                        moving_is, statement.condition->span);
+      } else {
+        if (moving_is && aggregate_payload) {
+          unit_.expr(read).data = hir::HirMove{payload_place};
+        }
+        then_block.stmts.push_back(unit_.add_stmt(
+            statement.condition->span, hir::HirLocalDecl{local, read}));
+      }
     }
     ++control_depth_;
     if (statement.then_branch != nullptr) {
@@ -688,9 +715,9 @@ HirStmtId HirBuilder::build_is_pattern_if(const ast::IfStmt& statement) {
     --control_depth_;
     // The bound payload owns a reference for the duration of the branch.
     for (const auto& [local, type] : owned_bindings) {
+      (void)type;
       then_block.stmts.push_back(unit_.add_stmt(
-          statement.condition->span,
-          hir::HirAssign{hir::HirPlace{local, {}}, zero_expr(type, statement.condition->span)}));
+          statement.condition->span, hir::HirRelease{hir::HirPlace{local, {}}}));
     }
     scope_ = saved_scope;
     const HirStmtId then_id =
@@ -797,8 +824,7 @@ HirStmtId HirBuilder::build_is_pattern_if(const ast::IfStmt& statement) {
       // The narrowed view owns a reference for the duration of the branch.
       then_block.stmts.push_back(unit_.add_stmt(
           statement.condition->span,
-          hir::HirAssign{hir::HirPlace{bound_local, {}},
-                         zero_expr(bound_type, statement.condition->span)}));
+          hir::HirRelease{hir::HirPlace{bound_local, {}}}));
     }
     scope_ = saved_scope;
     const HirStmtId then_id =

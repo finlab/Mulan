@@ -87,6 +87,16 @@ class MirLowering {
                                          const mir::Operand& source, TypeId type,
                                          bool is_move, Span span,
                                          bool allow_temp = false);
+  // Initializes a fresh aggregate member (struct field, array element, union member, or
+  // variant payload) from `source_id`. Unlike emit_hook_construct, this also consumes a
+  // temporary source of a manual-lifecycle struct (user destructor): it runs the move hook
+  // or transfers the storage and keeps the temporary's cleanup from destroying it.
+  void emit_member_init(const mir::Place& destination, HirExprId source_id, Span span,
+                        bool fresh = false);
+  // Same as emit_member_init for an already-lowered operand; `source_expr` is still
+  // inspected for `HirMove` / `HirCall`.
+  void emit_member_store(const mir::Place& destination, const hir::HirExpr& source_expr,
+                         mir::Operand value, Span span, bool fresh = false);
   void lower_stmt(const hir::HirStmt& statement);
   // Marks locals that hold a borrowed reference: ref-returning call results and copies /
   // casts of them. Dereferencing such a local is safe (the reference is valid by contract).

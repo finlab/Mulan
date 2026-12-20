@@ -6243,6 +6243,45 @@ Implement the `std.unicode` property core and generated property table.
   ranges (12 steps), combining class over ~290 non-zero ranges. `std.string` does not
   pull the table. No L1 benchmark or linked-size comparison was run.
 
+#### build 863 — 2026-12-20
+
+Implement `std.unicode.convert` and fix manual-lifecycle temporaries in aggregate/match paths.
+
+- New `libs/std/unicode/convert.mu`: `Utf16Error { index }` and `Utf32Error { index }`;
+  `extend String` encoders `to_utf16()` (`ushort[]` code units), `to_utf32()`
+  (`Codepoint[]`), and byte-order forms `to_utf16_le/be()`, `to_utf32_le/be()`;
+  free-function decoders `from_utf16(ushort[])`, `from_utf32(Codepoint[])`,
+  `from_utf16_le/be(byte[])`, `from_utf32_le/be(byte[])` returning
+  `Result<String, Utf16Error|Utf32Error>` with the code-unit index of the first
+  ill-formed unit/scalar (truncated trailing bytes at `length / unit_width`);
+  validators `is_valid_utf16`, `is_valid_utf32`, and `_le/_be` byte forms.
+  No BOM is added or stripped; malformed UTF-8 in a `String` receiver throws `IndexError`.
+- Compiler fixes exposed by heap `String` results:
+  - Aggregate member initialization (struct/array/union literals and variant payloads)
+    now runs copy/move constructor hooks for hook-bearing `String`/struct values and
+    transfers temporary manual-lifecycle storage instead of bit-copying and destroying the
+    temporary (which freed the shared buffer). Variant payloads now use the same path;
+    `emit_hook_construct` passes each operand's actual place pointer type and retypes call
+    operands to the unqualified hook pointer.
+  - Dynamic array literal elements use the same fresh-initialization helper, running
+    copy/move hooks instead of raw `HirAssign`.
+  - Variant `match` now moves a moved scrutinee through the derived move hook, binds
+    payloads through copy/move hooks (or storage transfer) and releases bindings with
+    `HirRelease` instead of zero-assignment (which leaked manual-lifecycle owners);
+    `is` bindings/temporaries use the same path.
+  - MIR initialization and check-availability dataflow are worklist-based (bitset
+    initialization sets) and borrow-guard analysis skips functions without guards, so large
+    functions with many match/cleanup blocks verify in linear time.
+- Tests: new regression `std_unicode_convert` (empty/ASCII, mixed widths, exact byte
+  orders, scalar boundaries, BOM, UTF-16/UTF-32 unit and byte errors with indices,
+  malformed UTF-8) and `managed_temp_init` (struct field, dynamic array literal, Result
+  payload unwrap/match copy+move, leak checker clean). Unit 649/649; CTest 340/340;
+  clean build zero warnings.
+- Performance/size: conversion is two-pass (count then exact-size allocate), no Unicode
+  tables; byte-order forms wrap the unit encoders. Compiler lowering adds no runtime
+  overhead beyond the hooks already required by value semantics; verifier changes only
+  affect compile time. No L1 benchmark or linked-size comparison was run.
+
 #### build 850 — 2026-12-18
 
 Align parser and interface lowering with the 0.1 grammar and spec chapters.

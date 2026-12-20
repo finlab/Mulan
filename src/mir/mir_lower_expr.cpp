@@ -65,16 +65,7 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
             mir::Place place{destination,
                              {mir::Projection{mir::Projection::Kind::Field, MirLocalId{},
                                               static_cast<std::uint32_t>(i)}}};
-            const bool moving =
-                std::holds_alternative<hir::HirMove>(hir_.expr(data.fields[i]).data);
-            mir::Operand value = lower_expr(data.fields[i]);
-            if (emit_hook_construct(place, value, value.type, moving, expr.span)) {
-              continue;
-            }
-            mir::AssignStmt store;
-            store.place = std::move(place);
-            store.rvalue = std::move(value);
-            emit(mir::Stmt{expr.span, std::move(store)});
+            emit_member_init(place, data.fields[i], expr.span);
           }
           return copy_of(destination, expr.type);
         } else if constexpr (std::is_same_v<T, hir::HirVariantConstruct>) {
@@ -101,13 +92,12 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
               data.alternative < variant_info.alternatives.size() &&
               variant_info.alternatives[data.alternative].name == "Some";
           for (std::size_t i = 0; i < data.args.size(); ++i) {
-            mir::AssignStmt payload;
-            payload.place = mir::Place{
+            const mir::Place payload{
                 destination,
                 {mir::Projection{mir::Projection::Kind::VariantPayload, MirLocalId{},
                                  data.alternative, static_cast<std::uint32_t>(i)}}};
             const hir::HirExpr& argument = hir_.expr(data.args[i]);
-            const mir::Operand value = lower_expr(data.args[i]);
+            mir::Operand value = lower_expr(data.args[i]);
             if (niche_some && i == 0) {
               mir::CheckNullStmt check;
               check.pointer = value;
@@ -115,8 +105,6 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
                                       "null reference");
               emit(mir::Stmt{expr.span, std::move(check)});
             }
-            payload.rvalue = value;
-            emit(mir::Stmt{expr.span, std::move(payload)});
             // The payload store retained a freshly constructed managed temporary; release the
             // source shell now instead of leaving it to function teardown (which never runs for
             // a returned variant).
@@ -125,14 +113,19 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
                 std::holds_alternative<hir::HirCall>(argument.data) ||
                 std::holds_alternative<hir::HirVariantConstruct>(argument.data) ||
                 std::holds_alternative<hir::HirArrayLiteral>(argument.data);
-            if (temporary && managed_value(value.type) &&
+            const bool release_source =
+                temporary && managed_value(value.type) &&
                 (types_.is_class(value.type) || types_.is_interface_value(value.type) ||
                  types_.is_delegate(value.type) || types_.is_dynamic_array(value.type)) &&
-                std::holds_alternative<mir::Place>(value.value)) {
-              const mir::Place source = std::get<mir::Place>(value.value);
+                std::holds_alternative<mir::Place>(value.value);
+            const mir::Place source =
+                release_source ? std::get<mir::Place>(value.value) : mir::Place{};
+            const TypeId source_type = value.type;
+            emit_member_store(payload, argument, std::move(value), expr.span);
+            if (release_source) {
               emit(mir::Stmt{expr.span,
-                             mir::ReleaseStmt{mir::Operand{value.type, source}}});
-              emit(mir::Stmt{expr.span, mir::ClearStmt{source, value.type}});
+                             mir::ReleaseStmt{mir::Operand{source_type, source}}});
+              emit(mir::Stmt{expr.span, mir::ClearStmt{source, source_type}});
             }
           }
           return copy_of(destination, expr.type);
@@ -146,10 +139,7 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
           mir::Place place{destination,
                            {mir::Projection{mir::Projection::Kind::Field, MirLocalId{},
                                             data.member}}};
-          mir::AssignStmt store;
-          store.place = std::move(place);
-          store.rvalue = lower_expr(data.value);
-          emit(mir::Stmt{expr.span, std::move(store)});
+          emit_member_init(place, data.value, expr.span);
           return copy_of(destination, expr.type);
         } else if constexpr (std::is_same_v<T, hir::HirArrayLiteral>) {
           const MirLocalId destination = new_temp(expr.type);
@@ -165,16 +155,7 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
             emit(mir::Stmt{expr.span, std::move(store_index)});
             mir::Place element{destination,
                                {mir::Projection{mir::Projection::Kind::Index, index}}};
-            const bool moving =
-                std::holds_alternative<hir::HirMove>(hir_.expr(data.elements[i]).data);
-            mir::Operand value = lower_expr(data.elements[i]);
-            if (emit_hook_construct(element, value, value.type, moving, expr.span)) {
-              continue;
-            }
-            mir::AssignStmt store;
-            store.place = std::move(element);
-            store.rvalue = std::move(value);
-            emit(mir::Stmt{expr.span, std::move(store)});
+            emit_member_init(element, data.elements[i], expr.span);
           }
           return copy_of(destination, expr.type);
         } else if constexpr (std::is_same_v<T, hir::HirMakeDynamic>) {

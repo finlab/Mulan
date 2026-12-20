@@ -123,128 +123,165 @@ namespace mir_verify_detail {
           *block.terminator);
     }
 
-    // Must-analysis: start from the universal set (everything initialized) and intersect down.
-    // Starting from false would compute the wrong (least) fixpoint at loop headers.
-    std::vector<std::vector<bool>> in_sets(blocks, std::vector<bool>(locals, false));
-    std::vector<std::vector<bool>> out_sets(blocks, std::vector<bool>(locals, true));
-    bool changed = true;
-    std::size_t iterations = 0;
-    while (changed) {
-      changed = false;
-      for (std::size_t b = 0; b < blocks; ++b) {
-        std::vector<bool> in(locals, false);
-        if (function.entry.value() == b) {
-          for (std::size_t i = 0; i < locals; ++i) in[i] = is_param[i];
-        } else {
-          // Dead blocks (no predecessors) start from the universal set: they cannot run, and
-          // an all-false seed would poison must-analysis joins downstream of them.
-          in.assign(locals, true);
-          for (BlockId pred : predecessors[b]) {
-            for (std::size_t i = 0; i < locals; ++i) {
-              in[i] = in[i] && out_sets[pred.value()][i];
-            }
-          }
-        }
-        in_sets[b] = in;
-
-        std::vector<bool> out = in;
-        for (const mir::Stmt& statement : function.blocks[b].stmts) {
-          std::visit(
-              [&](const auto& data) {
-                using T = std::decay_t<decltype(data)>;
-                if constexpr (std::is_same_v<T, mir::AssignStmt>) {
-                  if (data.place.local.valid()) out[data.place.local.value()] = true;
-                } else if constexpr (std::is_same_v<T, mir::ClearStmt>) {
-                  if (data.place.local.valid()) out[data.place.local.value()] = true;
-                } else if constexpr (std::is_same_v<T, mir::CallStmt>) {
-                  if (data.has_destination && data.destination.local.valid()) {
-                    out[data.destination.local.value()] = true;
-                  }
-                } else if constexpr (std::is_same_v<T, mir::DynamicCallStmt>) {
-                  if (data.has_destination && data.destination.valid()) {
-                    out[data.destination.value()] = true;
-                  }
-                } else if constexpr (std::is_same_v<T, mir::IndirectCallStmt>) {
-                  if (data.has_destination && data.destination.valid()) {
-                    out[data.destination.value()] = true;
-                  }
-                } else if constexpr (std::is_same_v<T, mir::WeakUpgradeStmt>) {
-                  if (data.destination.valid()) {
-                    out[data.destination.value()] = true;
-                  }
-                } else if constexpr (std::is_same_v<T, mir::BorrowAcquireStmt>) {
-                  if (data.destination.valid()) {
-                    out[data.destination.value()] = true;
-                  }
-                } else if constexpr (std::is_same_v<T, mir::LockEnterStmt>) {
-                  if (data.destination.valid()) {
-                    out[data.destination.value()] = true;
-                  }
-                } else if constexpr (std::is_same_v<T, mir::DynamicUpcastStmt>) {
-                  if (data.destination.valid()) {
-                    out[data.destination.value()] = true;
-                  }
-                } else if constexpr (std::is_same_v<T, mir::DynamicIsStmt> ||
-                                     std::is_same_v<T, mir::DynamicCastStmt>) {
-                  if (data.destination.valid()) {
-                    out[data.destination.value()] = true;
-                  }
-                } else if constexpr (std::is_same_v<T, mir::TaskSpawnStmt>) {
-                  if (data.destination.valid()) {
-                    out[data.destination.value()] = true;
-                  }
-                } else if constexpr (std::is_same_v<T, mir::TaskListCreateStmt>) {
-                  if (data.destination.valid()) out[data.destination.value()] = true;
-                } else if constexpr (std::is_same_v<T, mir::TaskListJoinStmt>) {
-                  if (data.exception_type.valid()) out[data.exception_type.value()] = true;
-                  if (data.exception_payload.valid()) out[data.exception_payload.value()] = true;
-                } else if constexpr (std::is_same_v<T, mir::TaskJoinStmt>) {
-                  if (data.exception_type.valid()) {
-                    out[data.exception_type.value()] = true;
-                  }
-                  if (data.exception_payload.valid()) {
-                    out[data.exception_payload.value()] = true;
-                  }
-                } else if constexpr (std::is_same_v<T, mir::TaskExceptionPresentStmt>) {
-                  if (data.destination.valid()) {
-                    out[data.destination.value()] = true;
-                  }
-                } else if constexpr (std::is_same_v<T, mir::AllocateStmt> ||
-                                     std::is_same_v<T, mir::MakeDynamicStmt> ||
-                                     std::is_same_v<T, mir::DynamicLengthStmt> ||
-                                     std::is_same_v<T, mir::ArrayElementAddressStmt> ||
-                                     std::is_same_v<T, mir::ExceptionPendingStmt> ||
-                                     std::is_same_v<T, mir::CatchMatchStmt> ||
-                                     std::is_same_v<T, mir::CatchBindStmt> ||
-                                     std::is_same_v<T, mir::LandingPadStmt>) {
-                  if (data.destination.valid()) {
-                    out[data.destination.value()] = true;
-                  }
-                  if constexpr (std::is_same_v<T, mir::CatchBindStmt>) {
-                    if (data.value_destination.valid()) {
-                      out[data.value_destination.value()] = true;
-                    }
-                    if (data.tag_destination.valid()) {
-                      out[data.tag_destination.value()] = true;
-                    }
-                  }
-                }},
-              statement.data);
-        }
-        if (out != out_sets[b]) {
-          out_sets[b] = out;
-          changed = true;
-        }
+    // Must-analysis as a bitset: start from the universal set (everything initialized)
+    // and intersect down. Starting from false would compute the wrong (least) fixpoint
+    // at loop headers. A worklist revisits a block only after a predecessor's out-set
+    // shrinks.
+    const std::size_t words = (locals + 63) / 64;
+    using Words = std::vector<std::uint64_t>;
+    const auto mask_last = [&](Words& bits) {
+      if (locals % 64 != 0) bits.back() &= (std::uint64_t{1} << (locals % 64)) - 1;
+    };
+    Words universal(words, ~std::uint64_t{0});
+    if (words > 0) mask_last(universal);
+    Words entry_bits(words, 0);
+    for (std::size_t i = 0; i < locals; ++i) {
+      if (is_param[i]) entry_bits[i >> 6] |= std::uint64_t{1} << (i & 63);
+    }
+    std::vector<Words> in_sets(blocks, Words(words, 0));
+    std::vector<Words> out_sets(blocks, universal);
+    std::vector<std::vector<std::size_t>> successors(blocks);
+    for (std::size_t b = 0; b < blocks; ++b) {
+      for (BlockId pred : predecessors[b]) {
+        successors[pred.value()].push_back(b);
       }
-      if (++iterations > blocks * 2 + 8) {
+    }
+    std::vector<bool> queued(blocks, true);
+    std::vector<bool> processed(blocks, false);
+    std::vector<std::size_t> worklist;
+    worklist.reserve(blocks);
+    for (std::size_t b = 0; b < blocks; ++b) worklist.push_back(b);
+    std::size_t head = 0;
+    std::size_t iterations = 0;
+    while (head < worklist.size()) {
+      const std::size_t b = worklist[head++];
+      queued[b] = false;
+      if (++iterations > blocks * 32 + 256) {
         fail("function " + std::to_string(function_index) +
              ": initialization analysis did not converge");
         return;
       }
+      Words in(words, 0);
+      if (function.entry.value() == b) {
+        in = entry_bits;
+      } else {
+        // Dead blocks (no predecessors) start from the universal set: they cannot run,
+        // and an all-false seed would poison must-analysis joins downstream of them.
+        in = universal;
+        for (BlockId pred : predecessors[b]) {
+          const Words& pred_out = out_sets[pred.value()];
+          for (std::size_t w = 0; w < words; ++w) in[w] &= pred_out[w];
+        }
+      }
+      const bool in_changed = in != in_sets[b];
+      in_sets[b] = in;
+      if (!in_changed && processed[b]) continue;
+      processed[b] = true;
+
+      Words out = in;
+      for (const mir::Stmt& statement : function.blocks[b].stmts) {
+        std::visit(
+            [&](const auto& data) {
+              using T = std::decay_t<decltype(data)>;
+              const auto set_bit = [&](std::uint32_t index) {
+                if (index < locals) out[index >> 6] |= std::uint64_t{1} << (index & 63);
+              };
+              if constexpr (std::is_same_v<T, mir::AssignStmt>) {
+                if (data.place.local.valid()) set_bit(data.place.local.value());
+              } else if constexpr (std::is_same_v<T, mir::ClearStmt>) {
+                if (data.place.local.valid()) set_bit(data.place.local.value());
+              } else if constexpr (std::is_same_v<T, mir::CallStmt>) {
+                if (data.has_destination && data.destination.local.valid()) {
+                  set_bit(data.destination.local.value());
+                }
+              } else if constexpr (std::is_same_v<T, mir::DynamicCallStmt>) {
+                if (data.has_destination && data.destination.valid()) {
+                  set_bit(data.destination.value());
+                }
+              } else if constexpr (std::is_same_v<T, mir::IndirectCallStmt>) {
+                if (data.has_destination && data.destination.valid()) {
+                  set_bit(data.destination.value());
+                }
+              } else if constexpr (std::is_same_v<T, mir::WeakUpgradeStmt>) {
+                if (data.destination.valid()) {
+                  set_bit(data.destination.value());
+                }
+              } else if constexpr (std::is_same_v<T, mir::BorrowAcquireStmt>) {
+                if (data.destination.valid()) {
+                  set_bit(data.destination.value());
+                }
+              } else if constexpr (std::is_same_v<T, mir::LockEnterStmt>) {
+                if (data.destination.valid()) {
+                  set_bit(data.destination.value());
+                }
+              } else if constexpr (std::is_same_v<T, mir::DynamicUpcastStmt>) {
+                if (data.destination.valid()) {
+                  set_bit(data.destination.value());
+                }
+              } else if constexpr (std::is_same_v<T, mir::DynamicIsStmt> ||
+                                   std::is_same_v<T, mir::DynamicCastStmt>) {
+                if (data.destination.valid()) {
+                  set_bit(data.destination.value());
+                }
+              } else if constexpr (std::is_same_v<T, mir::TaskSpawnStmt>) {
+                if (data.destination.valid()) {
+                  set_bit(data.destination.value());
+                }
+              } else if constexpr (std::is_same_v<T, mir::TaskListCreateStmt>) {
+                if (data.destination.valid()) set_bit(data.destination.value());
+              } else if constexpr (std::is_same_v<T, mir::TaskListJoinStmt>) {
+                if (data.exception_type.valid()) set_bit(data.exception_type.value());
+                if (data.exception_payload.valid()) set_bit(data.exception_payload.value());
+              } else if constexpr (std::is_same_v<T, mir::TaskJoinStmt>) {
+                if (data.exception_type.valid()) {
+                  set_bit(data.exception_type.value());
+                }
+                if (data.exception_payload.valid()) {
+                  set_bit(data.exception_payload.value());
+                }
+              } else if constexpr (std::is_same_v<T, mir::TaskExceptionPresentStmt>) {
+                if (data.destination.valid()) {
+                  set_bit(data.destination.value());
+                }
+              } else if constexpr (std::is_same_v<T, mir::AllocateStmt> ||
+                                   std::is_same_v<T, mir::MakeDynamicStmt> ||
+                                   std::is_same_v<T, mir::DynamicLengthStmt> ||
+                                   std::is_same_v<T, mir::ArrayElementAddressStmt> ||
+                                   std::is_same_v<T, mir::ExceptionPendingStmt> ||
+                                   std::is_same_v<T, mir::CatchMatchStmt> ||
+                                   std::is_same_v<T, mir::CatchBindStmt> ||
+                                   std::is_same_v<T, mir::LandingPadStmt>) {
+                if (data.destination.valid()) {
+                  set_bit(data.destination.value());
+                }
+                if constexpr (std::is_same_v<T, mir::CatchBindStmt>) {
+                  if (data.value_destination.valid()) {
+                    set_bit(data.value_destination.value());
+                  }
+                  if (data.tag_destination.valid()) {
+                    set_bit(data.tag_destination.value());
+                  }
+                }
+              }},
+              statement.data);
+      }
+      if (out != out_sets[b]) {
+        out_sets[b] = std::move(out);
+        for (std::size_t succ : successors[b]) {
+          if (!queued[succ]) {
+            queued[succ] = true;
+            worklist.push_back(succ);
+          }
+        }
+      }
     }
 
     for (std::size_t b = 0; b < blocks; ++b) {
-      std::vector<bool> initialized = in_sets[b];
+      std::vector<bool> initialized(locals, false);
+      for (std::size_t i = 0; i < locals; ++i) {
+        initialized[i] =
+            (in_sets[b][i >> 6] & (std::uint64_t{1} << (i & 63))) != 0;
+      }
       const mir::BasicBlock& block = function.blocks[b];
       for (const mir::Stmt& statement : block.stmts) {
         std::visit(
@@ -547,6 +584,14 @@ namespace mir_verify_detail {
     const std::size_t blocks = function.blocks.size();
     const std::size_t locals = function.locals.size();
     if (blocks == 0) return;
+    bool has_guard = false;
+    for (const mir::MirLocal& local : function.locals) {
+      if (local.is_borrow_guard) {
+        has_guard = true;
+        break;
+      }
+    }
+    if (!has_guard) return;
 
     const auto for_fail_target = [&](const mir::Stmt& statement, auto&& apply) {
       std::visit(
@@ -612,60 +657,68 @@ namespace mir_verify_detail {
     }
 
     std::vector<std::vector<bool>> in_maybe(blocks, std::vector<bool>(locals, false));
-    bool changed = true;
-    std::size_t iterations = 0;
-    while (changed) {
-      changed = false;
-      std::vector<std::vector<bool>> next(blocks, std::vector<bool>(locals, false));
-      const auto merge = [&](BlockId target, const std::vector<bool>& state) {
-        if (!target.valid() || target.value() >= blocks) return;
-        std::vector<bool>& target_state = next[target.value()];
-        for (std::size_t i = 0; i < locals; ++i) {
-          target_state[i] = target_state[i] || state[i];
-        }
-      };
-      for (std::size_t b = 0; b < blocks; ++b) {
-        if (!reachable[b]) continue;
-        std::vector<bool> state = in_maybe[b];
-        for (const mir::Stmt& statement : function.blocks[b].stmts) {
-          for_fail_target(statement, [&](BlockId target) { merge(target, state); });
-          if (const auto* acquire =
-                  std::get_if<mir::BorrowAcquireStmt>(&statement.data)) {
-            if (acquire->destination.valid() &&
-                acquire->destination.value() < locals) {
-              state[acquire->destination.value()] = true;
-            }
-          } else if (const auto* release =
-                         std::get_if<mir::BorrowReleaseStmt>(&statement.data)) {
-            const auto* place = std::get_if<mir::Place>(&release->value.value);
-            if (place != nullptr && place->projections.empty() &&
-                place->local.valid() && place->local.value() < locals) {
-              state[place->local.value()] = false;
-            }
-          }
-        }
-        if (!function.blocks[b].terminator) continue;
-        std::visit(
-            [&](const auto& terminator) {
-              using T = std::decay_t<decltype(terminator)>;
-              if constexpr (std::is_same_v<T, mir::GotoTerminator>) {
-                merge(terminator.target, state);
-              } else if constexpr (std::is_same_v<T, mir::BranchTerminator>) {
-                merge(terminator.then_block, state);
-                merge(terminator.else_block, state);
-              }
-            },
-            *function.blocks[b].terminator);
+    std::vector<bool> queued(blocks, false);
+    std::vector<std::size_t> guard_worklist;
+    const auto enqueue_block = [&](BlockId target) {
+      if (!target.valid() || target.value() >= blocks || !reachable[target.value()]) return;
+      if (!queued[target.value()]) {
+        queued[target.value()] = true;
+        guard_worklist.push_back(target.value());
       }
-      if (next != in_maybe) {
-        in_maybe = std::move(next);
-        changed = true;
+    };
+    const auto merge = [&](BlockId target, const std::vector<bool>& state) {
+      if (!target.valid() || target.value() >= blocks || !reachable[target.value()]) return;
+      std::vector<bool>& target_state = in_maybe[target.value()];
+      bool grew = false;
+      for (std::size_t i = 0; i < locals; ++i) {
+        if (state[i] && !target_state[i]) {
+          target_state[i] = true;
+          grew = true;
+        }
       }
-      if (++iterations > blocks * 4 + 16) {
+      if (grew) enqueue_block(target);
+    };
+    enqueue_block(function.entry);
+    std::size_t guard_head = 0;
+    std::size_t guard_iterations = 0;
+    while (guard_head < guard_worklist.size()) {
+      const std::size_t b = guard_worklist[guard_head++];
+      queued[b] = false;
+      if (++guard_iterations > blocks * 64 + 1024) {
         fail("function " + std::to_string(function_index) +
              ": borrow guard analysis did not converge");
         return;
       }
+      std::vector<bool> state = in_maybe[b];
+      for (const mir::Stmt& statement : function.blocks[b].stmts) {
+        for_fail_target(statement, [&](BlockId target) { merge(target, state); });
+        if (const auto* acquire =
+                std::get_if<mir::BorrowAcquireStmt>(&statement.data)) {
+          if (acquire->destination.valid() &&
+              acquire->destination.value() < locals) {
+            state[acquire->destination.value()] = true;
+          }
+        } else if (const auto* release =
+                       std::get_if<mir::BorrowReleaseStmt>(&statement.data)) {
+          const auto* place = std::get_if<mir::Place>(&release->value.value);
+          if (place != nullptr && place->projections.empty() &&
+              place->local.valid() && place->local.value() < locals) {
+            state[place->local.value()] = false;
+          }
+        }
+      }
+      if (!function.blocks[b].terminator) continue;
+      std::visit(
+          [&](const auto& terminator) {
+            using T = std::decay_t<decltype(terminator)>;
+            if constexpr (std::is_same_v<T, mir::GotoTerminator>) {
+              merge(terminator.target, state);
+            } else if constexpr (std::is_same_v<T, mir::BranchTerminator>) {
+              merge(terminator.then_block, state);
+              merge(terminator.else_block, state);
+            }
+          },
+          *function.blocks[b].terminator);
     }
 
     for (std::size_t b = 0; b < blocks; ++b) {
