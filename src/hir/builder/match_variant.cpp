@@ -611,7 +611,7 @@ HirStmtId HirBuilder::build_is_pattern_if(const ast::IfStmt& statement) {
       // The temp is an owned value: a moved scrutinee moves through the derived move
       // operation, a borrowed place copies through the copy operation, and a temporary
       // transfers into the declaration below.
-      if (std::holds_alternative<hir::HirPlaceRead>(unit_.expr(value).data) ||
+      if (is_place_value(value) ||
           std::holds_alternative<hir::HirMove>(unit_.expr(value).data)) {
         if (const auto* move_expr = std::get_if<hir::HirMove>(&unit_.expr(value).data)) {
           const hir::HirPlace move_place = move_expr->place;

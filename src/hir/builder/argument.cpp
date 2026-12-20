@@ -53,7 +53,7 @@ HirExprId HirBuilder::build_argument(const ast::Expr& argument,
     HirExprId value = build_expr(argument, parameter.type);
     if ((types_.is_struct(parameter.type) || types_.is_variant(parameter.type) ||
          types_.kind(parameter.type) == TypeKind::Array) &&
-        std::holds_alternative<hir::HirPlaceRead>(unit_.expr(value).data) &&
+        is_place_value(value) &&
         !move_exprs_.contains(value.value())) {
       std::unordered_set<std::uint32_t> copy_seen;
       if (!type_copyable(parameter.type, copy_seen)) {
@@ -351,24 +351,13 @@ HirExprId HirBuilder::ref_argument_for(HirExprId value,
   const TypeId pointer_type =
       types_.is_pointer(parameter.type) ? parameter.type
                                         : types_.pointer_to(parameter.type);
-  if (auto* read = std::get_if<hir::HirPlaceRead>(&unit_.expr(value).data)) {
-    require_aligned_place(read->place, types_.info(pointer_type).element, span,
+  HirExprId source_value = value;
+  if (const auto resolved = value_reference_place(value, span, &source_value);
+      resolved.has_value()) {
+    require_aligned_place(*resolved, types_.info(pointer_type).element, span,
                           "ref argument");
-    bool indexed = false;
-    for (const hir::HirProjection& projection : read->place.projections) {
-      if ((projection.kind == hir::HirProjection::Kind::Index ||
-           projection.kind == hir::HirProjection::Kind::PtrIndex) &&
-          projection.index.valid()) {
-        indexed = true;
-        break;
-      }
-    }
-    hir::HirPlace address_place = read->place;
-    if (indexed) {
-      address_place = compound_write_place(&read->place, span);
-    }
     return unit_.add_expr(pointer_type, span,
-                          hir::HirAddressOfRead{value, std::move(address_place)});
+                          hir::HirAddressOfRead{source_value, *resolved});
   }
   const LocalId temp = add_local(interner_.intern("$refarg"), unit_.expr(value).type,
                                  false, false, span, false);
@@ -436,24 +425,13 @@ HirExprId HirBuilder::ref_argument(HirExprId value, FuncId callee, Span span) {
   const TypeId pointer_type =
       types_.is_pointer(parameter.type) ? parameter.type
                                         : types_.pointer_to(parameter.type);
-  if (auto* read = std::get_if<hir::HirPlaceRead>(&unit_.expr(value).data)) {
-    require_aligned_place(read->place, types_.info(pointer_type).element, span,
+  HirExprId source_value = value;
+  if (const auto resolved = value_reference_place(value, span, &source_value);
+      resolved.has_value()) {
+    require_aligned_place(*resolved, types_.info(pointer_type).element, span,
                           "ref argument");
-    bool indexed = false;
-    for (const hir::HirProjection& projection : read->place.projections) {
-      if ((projection.kind == hir::HirProjection::Kind::Index ||
-           projection.kind == hir::HirProjection::Kind::PtrIndex) &&
-          projection.index.valid()) {
-        indexed = true;
-        break;
-      }
-    }
-    hir::HirPlace address_place = read->place;
-    if (indexed) {
-      address_place = compound_write_place(&read->place, span);
-    }
     return unit_.add_expr(pointer_type, span,
-                          hir::HirAddressOfRead{value, std::move(address_place)});
+                          hir::HirAddressOfRead{source_value, *resolved});
   }
   const LocalId temp = add_local(interner_.intern("$refarg"), unit_.expr(value).type,
                                  false, false, span, false);

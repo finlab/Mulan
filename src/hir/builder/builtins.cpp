@@ -564,7 +564,7 @@ HirExprId HirBuilder::build_builtin_construct_at(const ast::CallExpr& call, Span
   // A prvalue is materialized first, then moved/copied into the destination. Its
   // lifetime ends with this call, not with the enclosing scope.
   std::optional<LocalId> value_temp;
-  if (!std::holds_alternative<hir::HirPlaceRead>(unit_.expr(value).data) &&
+  if (!is_place_value(value) &&
       !std::holds_alternative<hir::HirMove>(unit_.expr(value).data)) {
     const LocalId temp =
         add_local(interner_.intern("$construct_value"), type, false, false, span);

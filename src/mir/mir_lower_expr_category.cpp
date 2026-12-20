@@ -73,8 +73,10 @@ bool MirLowering::emit_hook_construct(const mir::Place& destination,
   if (hook == hooks.end()) return false;
   const auto* place = std::get_if<mir::Place>(&source.value);
   if (place == nullptr) return false;
-  // A temporary transfers its storage; only a borrowed place needs the copy/move hook.
-  if (!allow_temp && place->local.valid() &&
+  // A whole temporary transfers its storage; only a borrowed place needs the copy/move
+  // hook. A projected place is never a temporary value even when its root local is one
+  // (for example `*p` lowers through a temporary pointer local).
+  if (!allow_temp && place->projections.empty() && place->local.valid() &&
       place->local.value() < function_->locals.size() &&
       function_->locals[place->local.value()].is_temp) {
     return false;

@@ -1485,7 +1485,7 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
               "this variant has no derived move operation");
         declaration_init = true;
       }
-    } else if (std::holds_alternative<hir::HirPlaceRead>(unit_.expr(scrutinee).data)) {
+    } else if (is_place_value(scrutinee)) {
       if (const auto hook = hook_for(type, false, false)) {
         const HirExprId slot = unit_.add_expr(types_.pointer_to(temp_type), span,
                                               hir::HirAddressOf{hir::HirPlace{temp, {}}});

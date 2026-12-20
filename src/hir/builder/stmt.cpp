@@ -293,8 +293,7 @@ HirStmtId HirBuilder::build_local_declaration(TypeId type, bool is_const,
   const LocalId local = add_local(name, type, false, is_const, span);
   if (!has_initializer) initialized_locals_.erase(local.value());
   merge_origins(local, expr_origins(init));
-  const bool from_lvalue = init.valid() &&
-                           std::holds_alternative<hir::HirPlaceRead>(unit_.expr(init).data);
+  const bool from_lvalue = init.valid() && is_place_value(init);
   if (types_.is_union(type) && from_lvalue && union_has_lifecycle_members(type)) {
     error(span, DiagId::SemaUnsupported,
           "a union with hook-bearing members cannot be initialized from another value; "
@@ -570,7 +569,7 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
           if (!implicit_move) raw = build_expr(*ret.value, expected);
           if ((types_.is_struct(expected) ||
                types_.kind(expected) == TypeKind::Array) &&
-              std::holds_alternative<hir::HirPlaceRead>(unit_.expr(raw).data) &&
+              is_place_value(raw) &&
               !move_exprs_.contains(raw.value())) {
             std::unordered_set<std::uint32_t> return_copy_seen;
             if (!type_copyable(expected, return_copy_seen)) {

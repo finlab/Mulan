@@ -474,6 +474,12 @@ class HirBuilder {
                                std::size_t offset);
   void fill_default_arguments(FuncId function, std::vector<HirExprId>& args, Span span);
   [[nodiscard]] HirExprId materialize_copy(HirExprId value, Span span);
+  // True when a value expression denotes a readable place (place read, pointer deref, or a
+  // const-only conversion around one); such values still have an owner and must be copied.
+  [[nodiscard]] bool is_place_value(HirExprId value) const;
+  // Resolves a place-valued expression to its underlying place for reference arguments.
+  [[nodiscard]] std::optional<hir::HirPlace> value_reference_place(
+      HirExprId value, Span span, HirExprId* source_value = nullptr);
   // Assignment into a variant whose payload declares hooks: same-alternative assignment
   // calls member assignment hooks; a different alternative destroys the old payload and
   // copy/move-constructs the new one (07 S07.4.R07.5).

@@ -238,7 +238,7 @@ HirStmtId HirBuilder::build_assignment(const ast::AssignStmt& assign) {
     if ((types_.is_struct(target_type) || types_.is_variant(target_type) ||
          types_.is_union(target_type) ||
          types_.kind(target_type) == TypeKind::Array) &&
-        std::holds_alternative<hir::HirPlaceRead>(unit_.expr(value).data) &&
+        is_place_value(value) &&
         !move_exprs_.contains(value.value())) {
       std::unordered_set<std::uint32_t> copy_seen;
       if (!type_copyable(target_type, copy_seen)) {
@@ -277,8 +277,7 @@ HirStmtId HirBuilder::build_assignment(const ast::AssignStmt& assign) {
         merge_origins(place->local, origins);
       }
     }
-    const bool from_lvalue =
-        std::holds_alternative<hir::HirPlaceRead>(unit_.expr(value).data);
+    const bool from_lvalue = is_place_value(value);
     clear_moved_place(place_key(*place));
     if (place->projections.empty()) initialized_locals_.insert(place->local.value());
     bool value_from_place = from_lvalue;

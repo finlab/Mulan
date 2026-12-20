@@ -382,7 +382,7 @@ void HirBuilder::emit_fresh_init(std::vector<HirStmtId>& out,
   // exists; a borrowed source copies through the copy hook.
   bool effective_move = moving;
   if (!effective_move && (types_.is_struct(base) || types_.is_variant(base)) &&
-      !std::holds_alternative<hir::HirPlaceRead>(unit_.expr(value).data) &&
+      !is_place_value(value) &&
       hook_for(base, true, false).has_value()) {
     effective_move = true;
   }
@@ -430,6 +430,27 @@ HirStmtId HirBuilder::build_variant_assignment(const hir::HirPlace& destination,
   } else if (const auto* read = std::get_if<hir::HirPlaceRead>(&unit_.expr(value).data)) {
     source = read->place;
     reuse_value_expr = true;
+  } else if (is_place_value(value)) {
+    // A dereferenced or converted place is copied/moved through its constructor into a
+    // statement temporary before reading the source tag and payloads.
+    const LocalId temp = add_local(interner_.intern("$tmp_variant_assign"), type, false,
+                                   false, span);
+    const auto hook = hook_for(type, source_is_move, false);
+    if (!hook.has_value()) {
+      error(span, DiagId::SemaUnsupported,
+            "this variant has no derived copy or move constructor");
+      return {};
+    }
+    pending_stmts_.push_back(unit_.add_stmt(
+        span, hir::HirLocalDecl{temp, zero_expr(type, span)}));
+    const HirExprId slot = unit_.add_expr(
+        types_.pointer_to(type), span,
+        hir::HirAddressOf{hir::HirPlace{temp, {}}});
+    const HirExprId argument = ref_argument(value, *hook, span);
+    const HirExprId call = unit_.add_expr(types_.void_type(), span,
+                                          hir::HirCall{*hook, {slot, argument}});
+    pending_stmts_.push_back(unit_.add_stmt(span, hir::HirExprStmt{call}));
+    source = hir::HirPlace{temp, {}};
   } else {
     // A prvalue construct becomes a statement-scoped temporary first: the assignment reads
     // the source tag and payloads more than once.

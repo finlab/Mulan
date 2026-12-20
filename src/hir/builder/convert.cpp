@@ -515,8 +515,7 @@ bool HirBuilder::try_implicit_conversion(HirExprId& value, TypeId expected, Span
       rank = 1;
     }
     if (rank < 0) continue;
-    if (by_ref && rank == 0 &&
-        !std::holds_alternative<hir::HirPlaceRead>(unit_.expr(value).data) &&
+    if (by_ref && rank == 0 && !is_place_value(value) &&
         !can_convert_to_elements(source, param_type)) {
       continue;
     }
@@ -545,13 +544,15 @@ bool HirBuilder::try_implicit_conversion(HirExprId& value, TypeId expected, Span
   HirExprId argument = value;
   if (by_ref) {
     const TypeId pointer_type = types_.pointer_to(param_type);
-    const auto* read = std::get_if<hir::HirPlaceRead>(&unit_.expr(argument).data);
-    if (read != nullptr &&
-        (unit_.expr(argument).type == param_type ||
-         !can_convert_to_elements(unit_.expr(argument).type, param_type))) {
+    const TypeId argument_type = unit_.expr(argument).type;
+    const bool elements_view = can_convert_to_elements(argument_type, param_type);
+    HirExprId source_value = argument;
+    if (argument_type == param_type || !elements_view) {
+      const auto resolved = value_reference_place(argument, span, &source_value);
+      if (!resolved.has_value()) return false;
       argument = unit_.add_expr(pointer_type, span,
-                                hir::HirAddressOfRead{argument, read->place});
-    } else if (can_convert_to_elements(unit_.expr(argument).type, param_type)) {
+                                hir::HirAddressOfRead{source_value, *resolved});
+    } else {
       if (unit_.expr(argument).type != param_type) {
         argument = build_elements_view_conversion(argument, param_type, span);
       }
@@ -562,8 +563,6 @@ bool HirBuilder::try_implicit_conversion(HirExprId& value, TypeId expected, Span
           unit_.add_stmt(span, hir::HirLocalDecl{temp, argument}));
       argument = unit_.add_expr(pointer_type, span,
                                 hir::HirAddressOf{hir::HirPlace{temp, {}}});
-    } else {
-      return false;
     }
   } else {
     if (unit_.expr(argument).type != param_type) {

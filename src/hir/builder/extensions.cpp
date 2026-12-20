@@ -751,13 +751,104 @@ void HirBuilder::validate_generic_manual_lifecycle() {
   }
 }
 
+bool HirBuilder::is_place_value(HirExprId value) const {
+  if (!value.valid()) return false;
+  const hir::HirExpr& expr = unit_.expr(value);
+  if (std::holds_alternative<hir::HirPlaceRead>(expr.data) ||
+      std::holds_alternative<hir::HirDeref>(expr.data)) {
+    return true;
+  }
+  if (const auto* convert = std::get_if<hir::HirConvert>(&expr.data)) {
+    if (types_.unqualified(unit_.expr(convert->value).type) !=
+        types_.unqualified(expr.type)) {
+      return false;
+    }
+    return is_place_value(convert->value);
+  }
+  return false;
+}
+
+std::optional<hir::HirPlace> HirBuilder::value_reference_place(
+    HirExprId value, Span span, HirExprId* source_value) {
+  if (!value.valid()) return std::nullopt;
+  if (source_value != nullptr) *source_value = value;
+  // Peel const-only conversions to locate the underlying place expression. The original
+  // expression (with its conversions) stays as the ref-arg value so no node is orphaned.
+  HirExprId base = value;
+  while (true) {
+    const hir::HirExpr& expr = unit_.expr(base);
+    const auto* convert = std::get_if<hir::HirConvert>(&expr.data);
+    if (convert == nullptr ||
+        !types_.const_compatible(unit_.expr(convert->value).type, expr.type)) {
+      break;
+    }
+    base = convert->value;
+  }
+  const auto has_index = [](const hir::HirPlace& place) {
+    for (const hir::HirProjection& projection : place.projections) {
+      if ((projection.kind == hir::HirProjection::Kind::Index ||
+           projection.kind == hir::HirProjection::Kind::PtrIndex) &&
+          projection.index.valid()) {
+        return true;
+      }
+    }
+    return false;
+  };
+  if (auto* read = std::get_if<hir::HirPlaceRead>(&unit_.expr(base).data)) {
+    if (!has_index(read->place)) return read->place;
+    // Split index expressions between the source read and the address place: HIR is a tree,
+    // so the source place keeps the first fresh index read and the address gets the second.
+    return compound_write_place(&read->place, span);
+  }
+  if (auto* deref = std::get_if<hir::HirDeref>(&unit_.expr(base).data)) {
+    const HirExprId original_pointer = deref->pointer;
+    HirExprId pointer = original_pointer;
+    while (true) {
+      const hir::HirExpr& pointer_expr = unit_.expr(pointer);
+      const auto* convert = std::get_if<hir::HirConvert>(&pointer_expr.data);
+      if (convert == nullptr ||
+          !types_.const_compatible(unit_.expr(convert->value).type,
+                                   pointer_expr.type)) {
+        break;
+      }
+      pointer = convert->value;
+    }
+    if (auto* pointer_read = std::get_if<hir::HirPlaceRead>(&unit_.expr(pointer).data)) {
+      if (!types_.is_pointer(place_type(pointer_read->place))) return std::nullopt;
+      hir::HirPlace address_place = pointer_read->place;
+      if (has_index(pointer_read->place)) {
+        address_place = compound_write_place(&pointer_read->place, span);
+      }
+      address_place.projections.push_back(
+          hir::HirProjection{hir::HirProjection::Kind::Deref, HirExprId{}, 0});
+      return address_place;
+    }
+    const TypeId pointer_type = unit_.expr(original_pointer).type;
+    if (!types_.is_pointer(pointer_type)) return std::nullopt;
+    const LocalId temp = add_local(
+        interner_.intern("$tmp_deref_place" + std::to_string(match_counter_++)),
+        pointer_type, false, false, span, false);
+    pending_stmts_.push_back(
+        unit_.add_stmt(span, hir::HirLocalDecl{temp, original_pointer}));
+    const HirExprId temp_read = unit_.add_expr(
+        pointer_type, span, hir::HirPlaceRead{hir::HirPlace{temp, {}}});
+    // Rebind the deref to the materialized pointer so the original pointer expression is
+    // consumed once by the temp declaration and no enclosing conversion becomes orphaned.
+    unit_.expr(base).data = hir::HirDeref{temp_read};
+    return hir::HirPlace{temp,
+                         {hir::HirProjection{hir::HirProjection::Kind::Deref,
+                                             HirExprId{}, 0}}};
+  }
+  return std::nullopt;
+}
+
 HirExprId HirBuilder::materialize_copy(HirExprId value, Span span) {
   if (!value.valid()) return value;
   const TypeId value_type = unit_.expr(value).type;
   const TypeId type = types_.unqualified(value_type);
   if ((!types_.is_struct(type) && !types_.is_variant(type) &&
        types_.kind(type) != TypeKind::Array) ||
-      !std::holds_alternative<hir::HirPlaceRead>(unit_.expr(value).data)) {
+      !is_place_value(value)) {
     return value;
   }
   const bool is_move = move_exprs_.contains(value.value());

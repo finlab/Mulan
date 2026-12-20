@@ -521,8 +521,7 @@ void HirBuilder::build_unit_init_body(const BodyEntry& entry) {
     if (init_ok) {
       current_ = &unit_.function(entry_id);
       const bool moving = move_exprs_.contains(init.value());
-      const bool from_lvalue =
-          std::holds_alternative<hir::HirPlaceRead>(unit_.expr(init).data);
+      const bool from_lvalue = is_place_value(init);
       if (types_.is_union(type) && from_lvalue && union_has_lifecycle_members(type)) {
         error(object_span, DiagId::SemaUnsupported,
               "a union with hook-bearing members cannot be initialized from another value");

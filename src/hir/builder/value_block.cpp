@@ -127,8 +127,7 @@ bool HirBuilder::emit_value_into_local(LocalId destination, TypeId type, HirExpr
                                        Span span, std::vector<HirStmtId>& out) {
   if (!value.valid() || !destination.valid()) return false;
   const TypeId unqualified = types_.unqualified(type);
-  const bool from_lvalue =
-      std::holds_alternative<hir::HirPlaceRead>(unit_.expr(value).data);
+  const bool from_lvalue = is_place_value(value);
   const bool moving = from_lvalue && move_exprs_.contains(value.value());
   if (types_.is_union(unqualified) && from_lvalue &&
       union_has_lifecycle_members(unqualified)) {

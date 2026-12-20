@@ -617,7 +617,8 @@ class Verifier {
             verify_expr(function, data.value);
             if (!error_.empty()) return;
             const TypeId value_type = unit_.expr(data.value).type;
-            bool value_matches = value_type == *place;
+            bool value_matches =
+                value_type == *place || types_.const_compatible(value_type, *place);
             if (!value_matches && types_.valid(value_type)) {
               const TypeId base = types_.unqualified(value_type);
               if (types_.kind(base) == TypeKind::Array &&
