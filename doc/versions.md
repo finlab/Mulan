@@ -6578,6 +6578,36 @@ for dereferenced/converted place values and tighten stdlib edge-case validation.
   adds one fill encode before the no-op return. No ABI/layout change; no L1 benchmark or
   linked-size comparison was run, so no faster/smaller claim is made.
 
+#### build 875 — 2026-12-21
+
+Allow interface extension methods (`extend I { ... }` / `extend I<T, ...> { ... }`).
+
+- HIR: `extend` with a non-generic or generic interface target records static-dispatch,
+  non-contract extension methods (not part of interface signatures/itable, invisible to
+  `dynamic I`, no conformance/layout/ABI change). `Self` and target interface type
+  parameters bind to the concrete receiver type and interface instance arguments;
+  method-level type parameters and constraints are supported.
+- Resolution and instantiation: `resolve_method` / `resolve_generic_method_decl`
+  materialize matching interface extensions lazily per `(concrete receiver type, method
+  declaration)` on first use, walking visible conformed interfaces and their supers.
+  Concrete receiver members (including contract/default methods) shadow extension
+  methods; hidden extension units report the missing `use` hint; duplicate declarations
+  in one unit, arity mismatches, concrete generic interface instance targets, builtin
+  type arguments to generic extension targets, `move` receivers on class receivers, and
+  calls through `dynamic I` are rejected. Generic method bodies are instantiated through
+  the existing generic method machinery, so `Self`-parameterized struct adapters such as
+  `FilterCursor<T, Self>` chain finitely without recursive expansion.
+- Tests: new `iface_extend_cursor` (struct cursor adapters `.filter(...).map(...)
+  .to_array()`, move-receiver temporary chain, nested adapters, constrained generic
+  code), `iface_extend_basic` (non-generic/inherited interfaces, const/class receivers,
+  shadowing, `Self` return), `iface_extend_xunit` (cross-unit visibility), and negative
+  `iface_extend_duplicate`/`iface_extend_arity`/`iface_extend_concrete_instance`/
+  `iface_extend_dynamic`/`iface_extend_move_class`. Full CTest 340/340 and regression
+  1364/1364.
+- Performance/size: front-end-only; interface extension methods lower to ordinary
+  monomorphized functions at call sites, with no itable/codegen/runtime changes. No L1
+  benchmark or linked-size comparison was run.
+
 #### build 874 — 2026-12-20
 
 Allow `implicit` conversion constructors on classes.

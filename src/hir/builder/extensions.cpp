@@ -87,7 +87,8 @@ void HirBuilder::record_builtin_extensions() {
       bool ok = true;
       for (std::size_t i = 0; i < generic.args.size(); ++i) {
         const ast::TypeExpr* argument = generic.args[i];
-        if (argument == nullptr || argument->kind != ast::NodeKind::NamedType) {
+        if (argument == nullptr || argument->kind != ast::NodeKind::NamedType ||
+            static_cast<const ast::NamedType&>(*argument).builtin) {
           ok = false;
           break;
         }
@@ -465,10 +466,23 @@ void HirBuilder::declare_extensions() {
       }
       const TypeId target = lower_type(*declaration->target);
       if (types_.is_error(target)) continue;
+      if (types_.is_interface(target)) {
+        if (interface_instance_decls_.contains(target.value()) ||
+            generic_instance_args_.contains(target.value())) {
+          error(declaration->target->span, DiagId::SemaTypeMismatch,
+                "extending a concrete generic interface instance is not supported; "
+                "write the interface with type parameters (for example "
+                "'extend ICursor<T>')");
+          continue;
+        }
+        collect_interface_extensions_for_type(declaration, target,
+                                              static_cast<std::uint32_t>(unit));
+        continue;
+      }
       if (!types_.is_struct(target) && !types_.is_class(target) &&
           !types_.is_variant(target)) {
         error(declaration->target->span, DiagId::SemaTypeMismatch,
-              "'extend' target must be a struct, class, or variant");
+              "'extend' target must be a struct, class, variant, or interface");
         continue;
       }
       auto& methods = extension_methods_[target.value()];
@@ -485,6 +499,14 @@ void HirBuilder::declare_extensions() {
   for (const auto& [name, extensions] : builtin_extensions_) {
     const bool builtin = name == "Option" || name == "Result";
     const auto generic = generic_decls_.find(name);
+    if (generic == generic_decls_.end()) {
+      if (const auto iface = generic_interfaces_.find(name);
+          iface != generic_interfaces_.end()) {
+        collect_interface_extensions_for_template(extensions, iface->second.first,
+                                                  iface->second.second);
+        continue;
+      }
+    }
     for (const BuiltinExtension& extension : extensions) {
       if (builtin) {
         if (extension.has_target_unit) {

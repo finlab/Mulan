@@ -126,6 +126,7 @@ TypeId HirBuilder::instantiate_interface(
                          interner_.view(declaration->name));
   const TypeId interface_type = types_.interface_type(instance_key, display);
   type_decl_units_[interface_type.value()] = unit;
+  interface_decl_by_type_[interface_type.value()] = {declaration, unit};
   if (declaration->is_sealed) sealed_interfaces_.insert(interface_type.value());
   interface_instances_[instance_key] = interface_type;
   generic_instance_args_[interface_type.value()] = {

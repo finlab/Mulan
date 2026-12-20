@@ -794,6 +794,7 @@ void HirBuilder::declare_interfaces() {
     }
     type_symbols_[declaration->name].push_back({type, current_unit_, visibility});
     type_decl_units_[type.value()] = current_unit_;
+    interface_decl_by_type_[type.value()] = {declaration, current_unit_};
     interface_decls_.emplace(name, std::pair<const ast::InterfaceDecl*, std::uint32_t>{
                                        declaration, current_unit_});
     all_interfaces_.emplace_back(type, declaration);

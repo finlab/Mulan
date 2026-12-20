@@ -1548,6 +1548,33 @@ class HirBuilder {
   };
   std::unordered_map<std::string, std::vector<BuiltinExtension>> builtin_extensions_;
   std::unordered_set<std::uint32_t> builtin_extensions_ready_;
+  // `extend I { ... }` / `extend I<T> { ... }`: default-like methods attached to an
+  // interface and materialized lazily per concrete receiver type and method name. They
+  // are not part of the interface contract or itable (static-only, never on `dynamic I`).
+  struct InterfaceExtensionMethod {
+    const ast::FuncDecl* declaration = nullptr;
+    std::uint32_t unit = 0;
+    ast::Visibility visibility = ast::Visibility::None;
+    // Target type parameter names written in `extend I<T, ...>` (empty for non-generic I).
+    std::vector<InternedString> target_type_params;
+  };
+  std::unordered_map<const ast::InterfaceDecl*, std::vector<InterfaceExtensionMethod>>
+      interface_extensions_;
+  std::unordered_map<std::uint32_t,
+                     std::pair<const ast::InterfaceDecl*, std::uint32_t>>
+      interface_decl_by_type_;
+  std::unordered_map<const ast::FuncDecl*, std::unordered_set<std::uint32_t>>
+      materialized_interface_extensions_;
+  std::unordered_set<std::string> interface_extension_materializing_;
+  std::uint32_t interface_extension_instance_counter_ = 0;
+  void collect_interface_extensions_for_type(const ast::ExtendDecl* declaration,
+                                             TypeId interface_type, std::uint32_t unit);
+  void collect_interface_extensions_for_template(
+      const std::vector<BuiltinExtension>& extensions,
+      const ast::InterfaceDecl* interface_decl, std::uint32_t interface_unit);
+  void ensure_interface_extensions(TypeId owner, InternedString name);
+  void materialize_interface_extension(TypeId owner, const InterfaceExtensionMethod& ext,
+                                       const std::vector<TypeId>& interface_arguments);
   // Effective visibility of extension declarations: keyed by the AST method declaration
   // and by the lowered function id for the dispatch-time visibility check.
   std::unordered_map<const ast::FuncDecl*, ast::Visibility> extension_decl_visibility_;

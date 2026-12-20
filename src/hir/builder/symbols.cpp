@@ -220,6 +220,7 @@ bool HirBuilder::method_visible(std::uint64_t key) const {
 
 HirBuilder::MethodResolution HirBuilder::resolve_method(TypeId owner, InternedString name) {
   const TypeId base_owner = types_.unqualified(owner);
+  ensure_interface_extensions(base_owner, name);
   const std::uint64_t key = method_key(base_owner, name);
   // A move method on a copyable value can be called through a const view: the receiver is
   // copied and the const source is not modified. A move-only value cannot be consumed.
@@ -785,7 +786,9 @@ std::optional<TypeId> HirBuilder::variant_type_of_base(const ast::Expr& base) {
 
 HirBuilder::GenericMethodResolution HirBuilder::resolve_generic_method_decl(
     TypeId owner, InternedString name) {
-  const std::uint64_t key = method_key(types_.unqualified(owner), name);
+  const TypeId base_owner = types_.unqualified(owner);
+  ensure_interface_extensions(base_owner, name);
+  const std::uint64_t key = method_key(base_owner, name);
   GenericMethodResolution resolution;
   const auto primary = generic_methods_.find(key);
   if (primary == generic_methods_.end()) return resolution;

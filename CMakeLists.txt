@@ -139,6 +139,7 @@ add_library(muc_core STATIC
   src/hir/builder/conformance.cpp
   src/hir/builder/symbols.cpp
   src/hir/builder/extensions.cpp
+  src/hir/builder/interface_extensions.cpp
   src/hir/builder/extension_evidence.cpp
   src/hir/builder/functions.cpp
   src/hir/builder/globals.cpp
