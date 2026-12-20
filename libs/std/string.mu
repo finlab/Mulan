@@ -5,6 +5,7 @@ public unit;
 
 use std.mem;
 use std.core.string;
+use std.cursors;
 use std.string.ascii as ascii;
 use std.string.utf8 as utf8;
 
@@ -53,6 +54,82 @@ public struct CodepointCursor {
             None: { throw IndexError(); }
         }
         return None;
+    }
+}
+
+// Splits `source` on `separator`; an empty separator yields the whole string once.
+public struct SplitCursor : ICursor<String> {
+    private String source;
+    private String separator;
+    private isize offset;
+    private bool done;
+
+    public SplitCursor(String source, String separator) {
+        this.source = move source;
+        this.separator = move separator;
+        this.offset = 0;
+        this.done = false;
+    }
+
+    public Option<String> next() {
+        if done { return None; }
+        const isize len = this.source.length();
+        const isize sep_len = this.separator.length();
+        if sep_len == 0 {
+            done = true;
+            return Some(this.source);
+        }
+        const isize found = find_from(this.source, offset, this.separator);
+        if found < 0 {
+            const isize start = offset;
+            const isize remaining = len - start;
+            done = true;
+            offset = len;
+            return Some(this.source.substr(start, remaining));
+        }
+        const String piece = this.source.substr(offset, found - offset);
+        offset = found + sep_len;
+        return Some(piece);
+    }
+}
+
+// Iterates lines split on LF or CRLF; a trailing terminator adds no empty line.
+public struct LineCursor : ICursor<String> {
+    private String source;
+    private isize offset;
+    private bool done;
+
+    public LineCursor(String source) {
+        this.source = move source;
+        this.offset = 0;
+        this.done = false;
+    }
+
+    public Option<String> next() {
+        if done { return None; }
+        const isize len = this.source.length();
+        if offset >= len {
+            done = true;
+            return None;
+        }
+        isize at = offset;
+        while at < len and this.source[at] != 10 {
+            at += 1;
+        }
+        if at >= len {
+            const isize start = offset;
+            done = true;
+            offset = len;
+            return Some(this.source.substr(start, len - start));
+        }
+        isize end = at;
+        if end > offset and this.source[end - 1] == 13 {
+            end -= 1;
+        }
+        const isize start = offset;
+        offset = at + 1;
+        if offset >= len { done = true; }
+        return Some(this.source.substr(start, end - start));
     }
 }
 
@@ -207,38 +284,13 @@ public extend String {
         }
     }
 
-    // Splits on every occurrence of `separator`. An empty separator returns the whole
-    // string as a single element.
-    String[] split(String separator) const {
+    // Splits on every occurrence of `separator`; an empty separator yields the whole
+    // string once. The returned cursor is lazy and owns copies of both strings.
+    SplitCursor split(String separator) const {
         String self = String();
         // SAFETY: the receiver is a live value for the duration of this call.
         unsafe { self = *this; }
-        if separator.length() == 0 {
-            String[] single = new String[1];
-            single[0] = self;
-            return single;
-        }
-        const isize len = self.length();
-        isize parts = 1;
-        isize at = 0;
-        while at <= len {
-            isize found = find_from(self, at, separator);
-            if found < 0 { break; }
-            if parts == 0x7FFFFFFFFFFFFFFF as isize { throw OutOfMemoryError(); }
-            parts += 1;
-            at = found + separator.length();
-        }
-        String[] result = new String[parts];
-        isize index = 0;
-        at = 0;
-        while index < parts - 1 {
-            isize found = find_from(self, at, separator);
-            result[index] = self.substr(at, found - at);
-            index += 1;
-            at = found + separator.length();
-        }
-        result[index] = self.substr(at, len - at);
-        return result;
+        return SplitCursor(move self, move separator);
     }
 
     // First/last `n` bytes; `n` beyond the string returns the whole string, and a byte
@@ -410,39 +462,11 @@ public extend String {
 
     // Splits into lines on LF or CRLF; a trailing line terminator does not produce an extra
     // empty line. A lone CR is kept as data.
-    String[] lines() const {
+    LineCursor lines() const {
         String self = String();
         // SAFETY: the receiver is a live value for the duration of this call.
         unsafe { self = *this; }
-        const isize len = self.length();
-        String[] empty = new String[0];
-        if len == 0 { return empty; }
-        isize count = 1;
-        for i in 0..len {
-            if self[i] == 10 and i + 1 < len {
-                count += 1;
-            }
-        }
-        String[] result = new String[count];
-        isize line_index = 0;
-        isize start = 0;
-        isize i = 0;
-        while i < len {
-            if self[i] == 10 {
-                isize end = i;
-                if end > start and self[end - 1] == 13 {
-                    end -= 1;
-                }
-                result[line_index] = self.substr(start, end - start);
-                line_index += 1;
-                start = i + 1;
-            }
-            i += 1;
-        }
-        if start < len {
-            result[line_index] = self.substr(start, len - start);
-        }
-        return result;
+        return LineCursor(move self);
     }
 
     // Replaces every occurrence of `needle` with `replacement`. An empty needle is
@@ -497,10 +521,30 @@ public extend String {
             return String.__from_owned(buffer, out);
         }
     }
+
+    // Joins cursor elements with this string as the separator; the cursor is consumed.
+    String join<T: ICursor<String>>(T parts) const {
+        String self = String();
+        // SAFETY: the receiver is a live value for the duration of this call.
+        unsafe { self = *this; }
+        StringBuilder builder = StringBuilder();
+        bool first = true;
+        while true {
+            match parts.next() {
+                Some(part): {
+                    if not first { builder.append(self); }
+                    builder.append(part);
+                    first = false;
+                }
+                None: { break; }
+            }
+        }
+        return builder.to_string();
+    }
 }
 
 // The first occurrence of `needle` in `s` at or after `from`, or -1.
-private isize find_from(String s, isize from, String needle) {
+private isize find_from(const ref String s, isize from, const ref String needle) {
     if needle.length() == 0 { return from; }
     isize start = from;
     if start < 0 { start = 0; }

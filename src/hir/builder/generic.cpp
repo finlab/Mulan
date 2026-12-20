@@ -935,6 +935,10 @@ std::optional<FuncId> HirBuilder::resolve_generic_method(
   }
   for (HirExprId argument : args) call_args.push_back(argument);
 
+  // Declaration types, constraints, and parameter types are resolved in the template's
+  // declaring unit, not the caller's unit.
+  const std::uint32_t saved_declaration_unit = current_unit_;
+  current_unit_ = generic.unit;
   const TypeId return_type =
       declaration->return_type != nullptr ? lower_type(*declaration->return_type)
                                           : types_.void_type();
@@ -974,6 +978,7 @@ std::optional<FuncId> HirBuilder::resolve_generic_method(
                  std::to_string(generic.unit) + "." + instance_key;
   if (const auto cached = generic_method_instances_.find(instance_key);
       cached != generic_method_instances_.end()) {
+    current_unit_ = saved_declaration_unit;
     coerce_generic_call_args(cached->second, call, call_args, is_static ? 0 : 1, span);
     type_bindings_ = saved_bindings;
     value_bindings_ = saved_values;
@@ -1012,6 +1017,7 @@ std::optional<FuncId> HirBuilder::resolve_generic_method(
     lowered.params.push_back(local);
   }
   (void)validate_default_arguments(declaration->params, false, declaration->span);
+  current_unit_ = saved_declaration_unit;
   const FuncId id = unit_.add_function(std::move(apply_returns_ref(lowered)));
   if (current_func_id_.valid()) current_ = &unit_.function(current_func_id_);
   generic_method_instances_.emplace(instance_key, id);

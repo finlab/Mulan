@@ -33,7 +33,7 @@ int main() {
 
     String padded = "  hi  ";
     if padded.trim() != "hi" or padded.to_ascii_lower() != "  hi  " { return 9; }
-    String[] parts = "a,b,c".split(",");
+    String[] parts = "a,b,c".split(",").to_array();
     if parts.length() != 3 or parts[1] != "b" { return 10; }
 
     StringBuilder builder = StringBuilder.with_capacity(2);

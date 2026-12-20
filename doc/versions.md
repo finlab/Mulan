@@ -6149,6 +6149,28 @@ Add byte/code-point slicing and padding helpers to `std.string`.
   codepoint slicing scans only to the boundary; padding allocates one exact-size byte
   buffer. No layout/ABI change; no L1 benchmark or linked-size comparison was run.
 
+#### build 859 — 2026-12-20
+
+Make `String.split` / `lines` lazy cursors, add `ICursor.to_array` and `String.join`.
+
+- `std.cursors`: `ICursor<T: has_default(T) & movable(T)>` gains default `to_array()` collecting
+  the remaining elements into a dense `T[]` using `match move` (works for nocopy movable
+  elements; non-default/non-movable concrete cursors can still use `for move` without conforming).
+- `std.string`: `split(separator) -> SplitCursor` and `lines() -> LineCursor` return lazy
+  `ICursor<String>` implementations that own copies of their strings; array callers migrate to
+  `.to_array()`. `String.join<T: ICursor<String>>(parts)` joins a cursor with the receiver as
+  separator.
+- Compiler: generic method instantiation now lowers declaration types/constraints/parameters
+  in the template's declaring unit instead of the caller's unit, fixing visibility of
+  `ICursor` from `std.string.join` for callers that only `use std.string`.
+- Tests: `string_more` (split/lines cursors, to_array, join), migrated `string_api`/`sso_string`,
+  `cursor_value_move` exercises move-only `to_array`. Unit 649/649; CTest 340/340; clean
+  build zero warnings.
+- Performance/size: split/lines no longer allocate result arrays or perform a counting pass;
+  each cursor owns two retained String handles and yields substring views. `join` builds one
+  `StringBuilder`. Compiler change affects declaration lowering context only. No layout/ABI
+  change; no L1 benchmark or linked-size comparison was run.
+
 #### build 850 — 2026-12-18
 
 Align parser and interface lowering with the 0.1 grammar and spec chapters.

@@ -20,11 +20,11 @@ int main() {
     catch (IndexError e) { rejected = true; }
     if not rejected { return 5; }
 
-    String[] parts = lower.split(" ");
+    String[] parts = lower.split(" ").to_array();
     if parts.length() != 2 { return 6; }
     if parts[0] != "hello" or parts[1] != "world" { return 7; }
 
-    String[] whole = lower.split("");
+    String[] whole = lower.split("").to_array();
     if whole.length() != 1 or whole[0] != lower { return 8; }
 
     byte[] raw = [104, 105];
