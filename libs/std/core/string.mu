@@ -372,6 +372,12 @@ public:
 
     public bool is_empty() const { return length() == 0; }
 
+    // Identity text view (IFormattable witness): copies the value so heap/static backing is
+    // shared and inline bytes are copied.
+    public String to_string() const {
+        return substr(0, length());
+    }
+
     // Checked byte access (S13.4.R02.11): out of range throws `IndexError`.
     public byte operator[](isize index) const {
         if index < 0 or index >= length() { throw IndexError(); }

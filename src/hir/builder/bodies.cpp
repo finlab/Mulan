@@ -183,6 +183,8 @@ void HirBuilder::build_function_body(const BodyEntry& entry) {
   move_barrier_depth_ = 0;
   const auto saved_bindings = type_bindings_;
   const auto saved_values = value_bindings_;
+  const bool saved_generic_body = building_generic_body_;
+  building_generic_body_ = !entry_bindings.empty() || !entry_value_bindings.empty();
   for (const auto& [param, argument] : entry_bindings) {
     type_bindings_[param] = argument;
   }
@@ -226,6 +228,7 @@ void HirBuilder::build_function_body(const BodyEntry& entry) {
   current_method_is_static_ = false;
   type_bindings_ = saved_bindings;
   value_bindings_ = saved_values;
+  building_generic_body_ = saved_generic_body;
   current_receiver_by_value_ = false;
   current_instance_notes_.clear();
 }

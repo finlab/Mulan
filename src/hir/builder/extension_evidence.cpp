@@ -59,10 +59,32 @@ bool HirBuilder::check_sealed_conformance(TypeId concrete, TypeId interface_type
   return violated;
 }
 
+bool HirBuilder::is_formattable_builtin(TypeId type) const {
+  const TypeId base = types_.unqualified(type);
+  if (is_string_type(base) || types_.is_enum(base)) return true;
+  switch (types_.kind(base)) {
+    case TypeKind::Bool:
+    case TypeKind::Byte:
+    case TypeKind::Char:
+    case TypeKind::Short:
+    case TypeKind::UShort:
+    case TypeKind::Int:
+    case TypeKind::UInt:
+    case TypeKind::Long:
+    case TypeKind::ULong:
+    case TypeKind::Float:
+    case TypeKind::Double:
+    case TypeKind::USize:
+    case TypeKind::ISize: return true;
+    default: return false;
+  }
+}
+
 bool HirBuilder::class_conforms_from(std::uint32_t consumer, TypeId concrete,
                                      TypeId interface_type) const {
   const TypeId base = types_.unqualified(concrete);
   const TypeId iface = types_.unqualified(interface_type);
+  if (is_formattable_interface(iface) && is_formattable_builtin(base)) return true;
   if (const auto found = class_interfaces_.find(base.value());
       found != class_interfaces_.end() &&
       std::find(found->second.begin(), found->second.end(), iface) != found->second.end()) {
@@ -101,6 +123,9 @@ std::vector<TypeId> HirBuilder::visible_conformed_interfaces_from(
       result.push_back(iface);
     }
   };
+  if (is_formattable_interface(base) && is_formattable_builtin(base)) {
+    append(formattable_interface_);
+  }
   if (const auto found = class_interfaces_.find(base.value());
       found != class_interfaces_.end()) {
     for (TypeId iface : found->second) append(iface);

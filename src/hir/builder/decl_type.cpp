@@ -788,6 +788,10 @@ void HirBuilder::declare_interfaces() {
     }
     const TypeId type =
         types_.interface_type(type_key(current_unit_, name, visibility), name);
+    if (name == "IFormattable" && programs_[current_unit_] != nullptr &&
+        programs_[current_unit_]->unit_name == "std.core.fmt") {
+      formattable_interface_ = type;
+    }
     type_symbols_[declaration->name].push_back({type, current_unit_, visibility});
     type_decl_units_[type.value()] = current_unit_;
     interface_decls_.emplace(name, std::pair<const ast::InterfaceDecl*, std::uint32_t>{

@@ -1107,6 +1107,18 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
           return finish(add(types_.isize_type(),
                             hir::HirPlaceRead{len_place}));
         }
+        if (building_generic_body_ && call.args.empty() &&
+            interner_.view(member.field) == "to_string" &&
+            is_formattable_builtin(receiver_type)) {
+          if (!call.type_args.empty()) {
+            error(expr.span, DiagId::SemaTypeMismatch,
+                  "method 'to_string' is not generic");
+            return make_error(expr.span);
+          }
+          const HirExprId receiver_value = unit_.add_expr(
+              receiver_type, member.base->span, hir::HirPlaceRead{*receiver});
+          return finish(build_builtin_to_string(receiver_value, expr.span));
+        }
         if (!types_.is_struct(receiver_type) && !types_.is_class(receiver_type) &&
             !types_.is_variant(receiver_type)) {
           error(expr.span, DiagId::SemaTypeMismatch,

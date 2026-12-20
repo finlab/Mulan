@@ -6578,6 +6578,39 @@ for dereferenced/converted place values and tighten stdlib edge-case validation.
   adds one fill encode before the no-op return. No ABI/layout change; no L1 benchmark or
   linked-size comparison was run, so no faster/smaller claim is made.
 
+#### build 872 — 2026-12-20
+
+Add the generic typed formatting contract (`std.core.fmt.IFormattable`) and `std.fmt` free
+functions, and wire custom types into f-string lowering.
+
+- New prelude unit `libs/std/core/fmt.mu`: `public interface IFormattable { String
+  to_string() const; }`; added to the implicit prelude set (`std.core.string`,
+  `std.core.fmt`, `std.option`, `std.result`) so every unit can conform without an
+  explicit `use`.
+- New `libs/std/fmt.mu`: `to_string` free-function overloads for `String`, `bool`, all
+  integer types, `char`, `float`, `double`, plus the generic
+  `to_string<T: IFormattable>(T value)` entry. Default output matches the existing
+  f-string defaults (decimal integers, `true`/`false`, enum underlying integer, `f`
+  floating format).
+- `libs/std/core/string.mu`: `String.to_string() const` identity copy (heap/static
+  backing shared), used as the `String` `IFormattable` witness.
+- Compiler: builtin formattable types (`String`, scalars, enum) satisfy
+  `IFormattable` through intrinsic conformance; generic constraint checking accepts
+  them; a generic body's `value.to_string()` is lowered to builtin formatting only in
+  the instantiated-generic context, while ordinary code still rejects method calls on
+  scalars. f-string interpolation of a user type checks visible `IFormattable`
+  conformance, calls its member `String to_string() const` (address/borrow for lvalue
+  values, materialized temporary for rvalues, handle for classes), then applies the
+  existing generic fill/align/width layout. Custom-type-specific format specifiers
+  remain compile-time errors; missing conformance reports `E_SEMA_UNSUPPORTED` with an
+  implementation hint.
+- Tests: new `std_fmt` and cross-unit `std_fmt_xunit` regressions, negative
+  `fstring_custom_spec_rejected`; existing `issue279_fstring_struct_rejected` continues
+  to reject unformattable structs. Full regression and CTest run before commit.
+- Performance/size: no L1 benchmark or linked-size comparison was run; builtin f-string
+  lowering still uses the existing `String.__format_*` / `__pad` helpers, and
+  `std.fmt` functions are linked only when the unit is used. No ABI/layout change.
+
 #### build 850 — 2026-12-18
 
 Align parser and interface lowering with the 0.1 grammar and spec chapters.

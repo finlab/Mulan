@@ -1,0 +1,171 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Zhang Guolong
+
+// owns:      typed formatting lowering (`std.fmt` / f-string / IFormattable)
+// not:       general expression lowering or string literal decoding
+// pass:      sema → hir
+// concept:   formatting
+
+#include "hir/hir_builder.hpp"
+#include "hir/builder/detail.hpp"
+
+#include <cstdint>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "base/string_interner.hpp"
+#include "hir/hir_references.hpp"
+#include "load/unit_loader.hpp"
+
+namespace muc {
+
+using namespace hir_detail;
+
+HirExprId HirBuilder::call_string_helper(FuncId callee, Span span,
+                                         std::vector<HirExprId> args) {
+  if (!callee.valid() || callee.value() >= unit_.function_count()) {
+    return make_error(span);
+  }
+  const hir::HirFunction& function = unit_.function(callee);
+  for (std::size_t i = 0; i < args.size() && i < function.params.size(); ++i) {
+    const TypeId target = function.locals[function.params[i].value()].type;
+    if (unit_.expr(args[i]).type == target) continue;
+    if (!convert_to(args[i], target)) {
+      args[i] = unit_.add_expr(target, span, hir::HirCast{args[i]});
+    }
+  }
+  note_call_arguments(callee, 0, args, span);
+  return unit_.add_expr(function.return_type, span,
+                        hir::HirCall{callee, std::move(args)});
+}
+
+HirExprId HirBuilder::build_builtin_to_string(HirExprId value, Span span) {
+  if (!value.valid()) return make_error(span);
+  resolve_string_contract();
+  TypeId raw_type = unit_.expr(value).type;
+  const TypeId type = types_.unqualified(raw_type);
+  if (types_.is_error(type)) return value;
+  if (raw_type != type) {
+    HirExprId converted = value;
+    if (convert_to(converted, type)) {
+      value = converted;
+      raw_type = type;
+    }
+  }
+  if (is_string_type(type)) {
+    if (raw_type != string_type_) {
+      if (!convert_to(value, string_type_)) return make_error(span);
+    }
+    return value;
+  }
+  if (types_.is_bool(type)) {
+    const HirExprId yes = build_string_literal("true", span);
+    const HirExprId no = build_string_literal("false", span);
+    return unit_.add_expr(string_type_, span, hir::HirConditional{value, yes, no});
+  }
+  if (types_.is_integer(type) || types_.is_enum(type)) {
+    const TypeId format_type =
+        types_.is_enum(type) ? types_.enum_underlying(type) : type;
+    HirExprId formatted = value;
+    if (types_.is_enum(type)) {
+      formatted = unit_.add_expr(format_type, span, hir::HirCast{value});
+    }
+    const bool signed_value = types_.is_signed_integer(format_type);
+    const FuncId helper = signed_value ? string_format_int_ : string_format_uint_;
+    return call_string_helper(
+        helper, span,
+        {formatted,
+         unit_.add_expr(types_.int_type(), span, hir::HirIntLiteral{10}),
+         unit_.add_expr(types_.bool_type(), span, hir::HirBoolLiteral{false}),
+         unit_.add_expr(types_.isize_type(), span, hir::HirIntLiteral{0}),
+         unit_.add_expr(types_.bool_type(), span, hir::HirBoolLiteral{false}),
+         unit_.add_expr(types_.bool_type(), span, hir::HirBoolLiteral{false})});
+  }
+  if (types_.is_float(type)) {
+    return call_string_helper(
+        string_format_float_, span,
+        {value,
+         unit_.add_expr(types_.char_type(), span, hir::HirCharLiteral{'f'}),
+         unit_.add_expr(types_.int_type(), span,
+                        hir::HirIntLiteral{static_cast<std::uint64_t>(-1)}),
+         unit_.add_expr(types_.isize_type(), span, hir::HirIntLiteral{0}),
+         unit_.add_expr(types_.bool_type(), span, hir::HirBoolLiteral{false}),
+         unit_.add_expr(types_.bool_type(), span, hir::HirBoolLiteral{false})});
+  }
+  error(span, DiagId::SemaUnsupported,
+        "type '" + type_name(type) + "' has no builtin string formatting");
+  return make_error(span);
+}
+
+HirExprId HirBuilder::build_formattable_to_string(HirExprId value, TypeId type,
+                                                  Span span) {
+  const TypeId base = types_.unqualified(type);
+  if (!is_formattable_interface(formattable_interface_) ||
+      !class_conforms(base, formattable_interface_)) {
+    error(span, DiagId::SemaUnsupported,
+          "type '" + type_name(base) +
+              "' does not implement 'IFormattable'; declare a 'String to_string() const' "
+              "member and ': IFormattable'");
+    return make_error(span);
+  }
+  const std::vector<InterfaceSig>* signatures =
+      interface_signatures(formattable_interface_);
+  const InterfaceSig* target = nullptr;
+  const InternedString method_name = interner_.intern("to_string");
+  if (signatures != nullptr) {
+    for (const InterfaceSig& signature : *signatures) {
+      if (!signature.is_static && !signature.is_operator &&
+          signature.name == method_name && signature.params.empty()) {
+        target = &signature;
+        break;
+      }
+    }
+  }
+  if (target == nullptr) {
+    error(span, DiagId::SemaUnsupported,
+          "the prelude interface 'IFormattable' has no 'to_string()' member");
+    return make_error(span);
+  }
+  const std::optional<FuncId> method = find_interface_implementation(base, *target);
+  if (!method.has_value()) {
+    error(span, DiagId::SemaUnsupported,
+          "type '" + type_name(base) +
+              "' is missing the 'String to_string() const' implementation of "
+              "'IFormattable'");
+    return make_error(span);
+  }
+  const hir::HirFunction& function = unit_.function(*method);
+  if (function.params.empty()) return make_error(span);
+  const TypeId this_param = function.locals[function.params[0].value()].type;
+  std::vector<HirExprId> args;
+  if (types_.is_class(base)) {
+    HirExprId receiver = value;
+    if (unit_.expr(receiver).type != this_param && !convert_to(receiver, this_param)) {
+      return make_error(span);
+    }
+    args.push_back(receiver);
+  } else {
+    HirExprId source_value = value;
+    if (is_place_value(value)) {
+      const auto resolved = value_reference_place(value, span, &source_value);
+      if (!resolved.has_value()) return make_error(span);
+      args.push_back(unit_.add_expr(
+          this_param, span, hir::HirAddressOfRead{source_value, *resolved}));
+    } else {
+      const LocalId temp = add_local(
+          interner_.intern("$fmt_receiver" + std::to_string(match_counter_++)),
+          base, false, false, span, false);
+      merge_origins(temp, expr_origins(value));
+      pending_stmts_.push_back(unit_.add_stmt(
+          span, hir::HirAssign{hir::HirPlace{temp, {}}, value}));
+      args.push_back(unit_.add_expr(
+          this_param, span, hir::HirAddressOf{hir::HirPlace{temp, {}}}));
+    }
+  }
+  note_call_arguments(*method, 0, args, span);
+  return unit_.add_expr(function.return_type, span,
+                        hir::HirCall{*method, std::move(args)});
+}
+
+}  // namespace muc

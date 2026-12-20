@@ -816,6 +816,15 @@ class HirBuilder {
   FuncId string_format_uint_{};
   FuncId string_format_float_{};
   FuncId string_pad_{};
+  // Invokes one of the prelude String formatting contract functions, adapting arguments.
+  [[nodiscard]] HirExprId call_string_helper(FuncId callee, Span span,
+                                             std::vector<HirExprId> args);
+  // The prelude IFormattable interface (std.core.fmt), or invalid when unavailable.
+  TypeId formattable_interface_{};
+  [[nodiscard]] bool is_formattable_builtin(TypeId type) const;
+  [[nodiscard]] HirExprId build_builtin_to_string(HirExprId value, Span span);
+  [[nodiscard]] HirExprId build_formattable_to_string(HirExprId value, TypeId type,
+                                                      Span span);
   [[nodiscard]] HirExprId build_string_literal(std::string_view bytes, Span span);
   [[nodiscard]] std::optional<FuncId> string_static_method(std::string_view name);
   // Type of a `sizeof`/`alignof` expression operand, resolved as a type name or as a value.
@@ -1057,6 +1066,10 @@ class HirBuilder {
     bool validated = false;
   };
   [[nodiscard]] bool class_conforms(TypeId concrete, TypeId interface_type) const;
+  [[nodiscard]] bool is_formattable_interface(TypeId interface_type) const {
+    return formattable_interface_.valid() &&
+           types_.unqualified(interface_type) == formattable_interface_;
+  }
   [[nodiscard]] bool class_conforms_from(std::uint32_t consumer, TypeId concrete,
                                          TypeId interface_type) const;
   [[nodiscard]] std::vector<TypeId> visible_conformed_interfaces_from(
@@ -1718,6 +1731,9 @@ class HirBuilder {
   std::unordered_map<std::uint32_t, BodyEntry> lazy_extension_bodies_;
   // Whether the current method body has a move receiver (`this` points at an owned value).
   bool current_receiver_by_value_ = false;
+  // True while lowering an instantiated generic body: builtin intrinsic interface methods
+  // (currently IFormattable.to_string) are materialized only in that constrained context.
+  bool building_generic_body_ = false;
   // Set while a generic instance body is built; error() copies these notes (innermost first).
   std::vector<std::string> current_instance_notes_;
   // Nesting depth of generic type instantiations currently being expanded (S10.5.R03.4).

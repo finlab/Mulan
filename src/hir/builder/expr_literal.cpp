@@ -289,25 +289,6 @@ HirExprId HirBuilder::build_string_expression(const ast::Expr& expr, TypeId expe
   if (expr.kind == ast::NodeKind::FString) {
         const auto& fstring = static_cast<const ast::FString&>(expr);
         resolve_string_contract();
-        // Builds a call to a prelude formatting helper; arguments are converted to the
-        // declared parameter types (integer widening, const unqualification).
-        const auto call_string_helper = [&](FuncId callee, Span span,
-                                            std::vector<HirExprId> args) -> HirExprId {
-          if (!callee.valid() || callee.value() >= unit_.function_count()) {
-            return make_error(span);
-          }
-          const hir::HirFunction& function = unit_.function(callee);
-          for (std::size_t i = 0; i < args.size() && i < function.params.size(); ++i) {
-            const TypeId target = function.locals[function.params[i].value()].type;
-            if (unit_.expr(args[i]).type == target) continue;
-            if (!convert_to(args[i], target)) {
-              args[i] = unit_.add_expr(target, span, hir::HirCast{args[i]});
-            }
-          }
-          note_call_arguments(callee, 0, args, span);
-          return unit_.add_expr(function.return_type, span,
-                                hir::HirCall{callee, std::move(args)});
-        };
         // Parses a decimal width/precision; rejects values above INT_MAX instead of letting
         // std::stoi throw an internal error.
         const auto parse_format_int = [&](std::size_t& pos, const std::string& spec,
@@ -557,10 +538,18 @@ HirExprId HirBuilder::build_string_expression(const ast::Expr& expr, TypeId expe
                                      hir::HirConditional{piece, yes, no});
               piece = pad_formatted(piece, part.format, part.expression->span);
             } else {
-              error(part.expression->span, DiagId::SemaUnsupported,
-                    "f-string interpolation supports String, integers, bool, and enum "
-                    "values; formatting user-defined types awaits std.fmt");
-              piece = make_error(expr.span);
+              piece = build_formattable_to_string(piece, type, part.expression->span);
+              if (piece.valid() && !types_.is_error(unit_.expr(piece).type)) {
+                if (unit_.expr(piece).type != string_type_ &&
+                    !convert_to(piece, string_type_)) {
+                  error(part.expression->span, DiagId::SemaTypeMismatch,
+                        "IFormattable.to_string() must return String");
+                  piece = make_error(expr.span);
+                }
+                if (!types_.is_error(unit_.expr(piece).type)) {
+                  piece = pad_formatted(piece, part.format, part.expression->span);
+                }
+              }
             }
           }
           if (first) {

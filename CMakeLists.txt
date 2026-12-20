@@ -169,6 +169,7 @@ add_library(muc_core STATIC
   src/hir/builder/lambda.cpp
   src/hir/builder/expr.cpp
   src/hir/builder/expr_literal.cpp
+  src/hir/builder/format.cpp
   src/hir/builder/expr_name.cpp
   src/hir/builder/expr_ops.cpp
   src/hir/builder/expr_aggregate.cpp
