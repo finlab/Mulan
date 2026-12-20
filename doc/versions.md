@@ -6578,6 +6578,25 @@ for dereferenced/converted place values and tighten stdlib edge-case validation.
   adds one fill encode before the no-op return. No ABI/layout change; no L1 benchmark or
   linked-size comparison was run, so no faster/smaller claim is made.
 
+#### build 873 — 2026-12-20
+
+Support grouped `use` declarations such as `use std.{vector, map};`.
+
+- Parser: each `use` item may be a unit path (optionally `as alias`) or a grouped
+  import `prefix.{seg, ...}` with an optional trailing comma. A group expands to one
+  independent import per listed unit, so it can appear in the existing comma-separated
+  list (for example `use cstd.stdio, std.{mem, interfaces};`). Leading relative dots
+  apply to the prefix, group items must be single unit segments, and a group cannot
+  carry an `as` alias.
+- Directive splicer: records every expanded unit in text order for later `#if` unit
+  constants/type probes and `std.comptime` visibility; group braces are no longer
+  mistaken for a top-level content scope.
+- Tests: new `use_group` and directory-based `use_group_rel` regressions; negative
+  `use_group_alias` and `use_group_empty`. Full regression 1356/1356 and CTest 340/340.
+- Performance/size: front-end-only syntax expansion; existing programs emit identical
+  tokens/HIR and no runtime or codegen change. No L1 benchmark or linked-size comparison
+  was run.
+
 #### build 872 — 2026-12-20
 
 Add the generic typed formatting contract (`std.core.fmt.IFormattable`) and `std.fmt` free

@@ -316,6 +316,19 @@ DirectiveSpliceResult splice_impl(const TokenStream& tokens, const SourceManager
       ++begin;
     }
     if (begin >= end || out.tokens[begin].kind != TokenKind::KwUse) return;
+    const auto emit_use = [&](const std::string& name, const std::string& alias,
+                              std::size_t dots, Span use_span) {
+      if (name == "std.comptime") comptime_visible = true;
+      std::string target;
+      if (on_use) {
+        std::string raw(dots, '.');
+        raw += name;
+        target = on_use(raw, alias, use_span);
+      }
+      if (target.empty()) target = name;
+      active_units.insert(target);
+      if (!alias.empty()) active_aliases[alias] = target;
+    };
     std::size_t i = begin + 1;
     while (i < end) {
       std::size_t dots = 0;
@@ -337,30 +350,48 @@ DirectiveSpliceResult splice_impl(const TokenStream& tokens, const SourceManager
       const Span use_span = out.tokens[i].span;
       std::string name(sources.text(use_span));
       ++i;
-      while (i + 1 < end && out.tokens[i].kind == TokenKind::Dot &&
-             out.tokens[i + 1].kind == TokenKind::Identifier) {
+      bool grouped = false;
+      while (i + 1 < end && out.tokens[i].kind == TokenKind::Dot) {
+        if (out.tokens[i + 1].kind == TokenKind::LBrace) {
+          grouped = true;
+          i += 2;
+          break;
+        }
+        if (out.tokens[i + 1].kind != TokenKind::Identifier) break;
         name += ".";
         name += sources.text(out.tokens[i + 1].span);
         i += 2;
       }
-      std::string alias;
-      if (i < end && out.tokens[i].kind == TokenKind::KwAs) {
-        ++i;
-        if (i < end && out.tokens[i].kind == TokenKind::Identifier) {
-          alias = std::string(sources.text(out.tokens[i].span));
+      if (grouped) {
+        // `use std.{vector, map};` imports each listed unit with the shared prefix.
+        while (i < end && out.tokens[i].kind != TokenKind::RBrace) {
+          if (out.tokens[i].kind == TokenKind::Comma) {
+            ++i;
+            continue;
+          }
+          if (out.tokens[i].kind != TokenKind::Identifier) break;
+          const Span segment_span = out.tokens[i].span;
+          std::string item = name + "." + std::string(sources.text(segment_span));
           ++i;
+          emit_use(item, {}, dots, segment_span);
+          while (i < end && out.tokens[i].kind != TokenKind::Comma &&
+                 out.tokens[i].kind != TokenKind::RBrace) {
+            ++i;
+          }
+          if (i < end && out.tokens[i].kind == TokenKind::Comma) ++i;
         }
+        if (i < end && out.tokens[i].kind == TokenKind::RBrace) ++i;
+      } else {
+        std::string alias;
+        if (i < end && out.tokens[i].kind == TokenKind::KwAs) {
+          ++i;
+          if (i < end && out.tokens[i].kind == TokenKind::Identifier) {
+            alias = std::string(sources.text(out.tokens[i].span));
+            ++i;
+          }
+        }
+        emit_use(name, alias, dots, use_span);
       }
-      if (name == "std.comptime") comptime_visible = true;
-      std::string target;
-      if (on_use) {
-        std::string raw(dots, '.');
-        raw += name;
-        target = on_use(raw, alias, use_span);
-      }
-      if (target.empty()) target = name;
-      active_units.insert(target);
-      if (!alias.empty()) active_aliases[alias] = target;
       while (i < end && out.tokens[i].kind != TokenKind::Comma &&
              out.tokens[i].kind != TokenKind::Semicolon) {
         ++i;
@@ -374,12 +405,27 @@ DirectiveSpliceResult splice_impl(const TokenStream& tokens, const SourceManager
   };
 
   // Observe complete declarations in the selected token stream. Only ordinary braces
-  // introduce a scope; arm boundary braces never reach this stream.
+  // introduce a scope; arm boundary braces never reach this stream. Grouped `use
+  // std.{a, b};` has braces that belong to the import list, not to a content scope.
   std::size_t statement_begin = 0;
+  bool in_top_level_use = false;
   const auto emit = [&](const Token& token, std::uint32_t arm = 0) {
     Token emitted = token;
     emitted.directive_arm = arm;
     out.tokens.push_back(emitted);
+    if (token.kind == TokenKind::KwUse && content_depth == 0) {
+      in_top_level_use = true;
+    }
+    if (in_top_level_use) {
+      if (token.kind == TokenKind::Semicolon) {
+        top_level_end = out.tokens.size();
+        note_use_units(statement_begin, out.tokens.size());
+        record_user_const(statement_begin, out.tokens.size());
+        statement_begin = out.tokens.size();
+        in_top_level_use = false;
+      }
+      return;
+    }
     if (token.kind == TokenKind::LBrace) {
       ++content_depth;
     } else if (token.kind == TokenKind::RBrace) {

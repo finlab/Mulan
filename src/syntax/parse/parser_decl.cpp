@@ -159,15 +159,109 @@ void Parser::parse_top_item() {
         break;
       }
     };
-    if (is_use) skip_relative_dots();
+    if (is_use) {
+      // `use a.b [as x], c.d, ...;` with an accepted trailing comma, plus grouped
+      // `use std.{vector, map};` expanding to one import per item (S15.3.R02.1).
+      const auto parse_use_item = [&]() -> bool {
+        skip_relative_dots();
+        if (!at(TokenKind::Identifier)) {
+          error(peek(), DiagId::ParseExpectedToken,
+                "expected a unit name after 'use' or ','");
+          return false;
+        }
+        const Span name_span = peek().span;
+        std::string name(token_text(peek()));
+        advance();
+        while (at(TokenKind::Dot)) {
+          if (peek(1).kind == TokenKind::LBrace) {
+            advance();  // '.'
+            advance();  // '{'
+            if (at(TokenKind::RBrace)) {
+              error(peek(), DiagId::ParseExpectedToken,
+                    "expected a unit name inside grouped 'use'");
+              return false;
+            }
+            while (true) {
+              if (!at(TokenKind::Identifier)) {
+                error(peek(), DiagId::ParseExpectedToken,
+                      "expected a unit name inside grouped 'use'");
+                return false;
+              }
+              const Span segment_span = peek().span;
+              std::string item = name + "." + std::string(token_text(peek()));
+              advance();
+              if (at(TokenKind::Dot)) {
+                error(peek(), DiagId::ParseExpectedToken,
+                      "grouped 'use' items must be single unit name segments");
+                return false;
+              }
+              program_.uses.push_back(
+                  ast::UseDecl{std::move(item), std::string(), segment_span, Span{}});
+              if (match(TokenKind::Comma)) {
+                if (at(TokenKind::RBrace)) break;
+                continue;
+              }
+              break;
+            }
+            if (!expect(TokenKind::RBrace, "'}'")) return false;
+            if (at(TokenKind::KwAs)) {
+              error(peek(), DiagId::SemaUnsupported,
+                    "a grouped 'use' cannot take an alias");
+              return false;
+            }
+            return true;
+          }
+          advance();  // '.'
+          if (!at(TokenKind::Identifier)) {
+            error(peek(), DiagId::ParseExpectedToken,
+                  "expected a unit name segment after '.'");
+            return false;
+          }
+          name += ".";
+          name += std::string(token_text(peek()));
+          advance();
+        }
+        std::string alias;
+        Span alias_span{};
+        if (match(TokenKind::KwAs)) {
+          if (!at(TokenKind::Identifier)) {
+            error(peek(), DiagId::ParseExpectedToken,
+                  "expected an alias name after 'as'");
+            return false;
+          }
+          alias_span = peek().span;
+          alias = std::string(token_text(peek()));
+          advance();
+        }
+        program_.uses.push_back(ast::UseDecl{std::move(name), std::move(alias), name_span,
+                                             alias_span});
+        return true;
+      };
+      if (!parse_use_item()) {
+        skip_top_item();
+        return;
+      }
+      while (match(TokenKind::Comma)) {
+        if (at(TokenKind::Semicolon)) break;
+        if (!parse_use_item()) {
+          skip_top_item();
+          return;
+        }
+      }
+      if (!expect(TokenKind::Semicolon, "';'")) {
+        skip_top_item();
+      } else {
+        program_.last_use_end = finish(use_start.span).end;
+      }
+      return;
+    }
     std::string name;
     Span name_span{};
     // `unit;` / `public unit;` omit the name (it defaults to the file stem, S15.3.R01.3).
-    if (is_use || !at(TokenKind::Semicolon)) {
+    if (!at(TokenKind::Semicolon)) {
       if (!at(TokenKind::Identifier)) {
         error(peek(), DiagId::ParseExpectedToken,
-              is_use ? "expected a unit name after 'use'"
-                     : "expected a unit name or ';' after 'unit'");
+              "expected a unit name or ';' after 'unit'");
         skip_top_item();
         return;
       }
@@ -185,70 +279,6 @@ void Parser::parse_top_item() {
         name += std::string(token_text(peek()));
         advance();
       }
-    }
-    if (is_use) {
-      std::string alias;
-      Span alias_span{};
-      if (match(TokenKind::KwAs)) {
-        if (!at(TokenKind::Identifier)) {
-          error(peek(), DiagId::ParseExpectedToken,
-                "expected an alias name after 'as'");
-          skip_top_item();
-          return;
-        }
-        alias_span = peek().span;
-        alias = std::string(token_text(peek()));
-        advance();
-      }
-      program_.uses.push_back(ast::UseDecl{std::move(name), std::move(alias), name_span,
-                                           alias_span});
-      // `use a.b [as x], c.d, ...;` — a comma list with an accepted trailing comma
-      // (S15.3.R02.1).
-      while (match(TokenKind::Comma)) {
-        if (at(TokenKind::Semicolon)) break;
-        skip_relative_dots();
-        if (!at(TokenKind::Identifier)) {
-          error(peek(), DiagId::ParseExpectedToken,
-                "expected a unit name after ','");
-          skip_top_item();
-          return;
-        }
-        Span next_span = peek().span;
-        std::string next(token_text(peek()));
-        advance();
-        while (match(TokenKind::Dot)) {
-          if (!at(TokenKind::Identifier)) {
-            error(peek(), DiagId::ParseExpectedToken,
-                  "expected a unit name segment after '.'");
-            skip_top_item();
-            return;
-          }
-          next += ".";
-          next += std::string(token_text(peek()));
-          advance();
-        }
-        std::string next_alias;
-        Span next_alias_span{};
-        if (match(TokenKind::KwAs)) {
-          if (!at(TokenKind::Identifier)) {
-            error(peek(), DiagId::ParseExpectedToken,
-                  "expected an alias name after 'as'");
-            skip_top_item();
-            return;
-          }
-          next_alias_span = peek().span;
-          next_alias = std::string(token_text(peek()));
-          advance();
-        }
-        program_.uses.push_back(ast::UseDecl{std::move(next), std::move(next_alias),
-                                             next_span, next_alias_span});
-      }
-      if (!expect(TokenKind::Semicolon, "';'")) {
-        skip_top_item();
-      } else {
-        program_.last_use_end = finish(use_start.span).end;
-      }
-      return;
     }
     if (!expect(TokenKind::Semicolon, "';'")) {
       skip_top_item();
