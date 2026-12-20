@@ -6412,6 +6412,42 @@ Implement `std.unicode.line_break` (UAX #14 line break opportunities).
   for SP* / number / RI contexts. No layout/ABI change; no L1 benchmark or
   linked-size comparison was run.
 
+#### build 868 — 2026-12-20
+
+Implement `std.unicode.bidi` (UAX #9 bidirectional algorithm).
+
+- New `libs/std/unicode/bidi.mu` with embedded `libs/std/unicode/bidi.bin`
+  (15,891 bytes, Unicode 15.0.0, sha256
+  `c89cd77041e22a4e834e52ed8d60409349804d925bd95339ef416f8b763741b9`):
+  - `enum BidiClass` (23 UAX #9 classes) and `bidi_class(cp)`;
+  - `to_mirrored(cp)` for Bidi_Mirroring_Glyph (rule L4);
+  - `enum BidiDirection { Auto, Ltr, Rtl }`; `struct BidiResolution`
+    (`paragraph_level`, `levels` with -1 for X9-removed characters,
+    `visual_order` input indices);
+  - `extend String`: `resolve_bidi(direction = Auto)` and
+    `to_visual(direction = Auto)` (reorders per L2, omits X9-removed
+    characters, does not mirror); malformed UTF-8 throws `IndexError`;
+  - implements P2/P3 (isolate skipping), X1-X10 (embeddings, overrides,
+    isolates, overflow counters, FSI first-strong, X9 removal), BD13 isolating
+    run sequences, W1-W7, N0 paired brackets (BD16 with 63-element stack and
+    canonical-equivalence keys), N1/N2, I1/I2, L1, and L2.
+- New `tools/unicodegen/gen_bidi.py`; vendored compact source extract
+  `tools/unicodegen/ucd/bidi-15.0.0.txt` (resolved Bidi_Class ranges from
+  Unicode 15.0.0 DerivedBidiClass.txt incl. @missing defaults, BidiBrackets.txt,
+  BidiMirroring.txt with source checksums); `--check` passes; README updated.
+- Tests: new regression `std_unicode_bidi` (all class lookups, mirroring,
+  Auto/Ltr/Rtl cases, mixed scripts/numbers, UAX #9 bracket pair example,
+  explicit embedding removal, isolates/FSI, empty and malformed input). The
+  implementation passed all 91,707 rows of Unicode 15.0.0
+  `BidiCharacterTest.txt` and all 490,846 rows / 770,241 direction checks of
+  `BidiTest.txt` in temporary file-reading harnesses. Unit 649/649; CTest
+  340/340 (unwind and pending).
+- Performance/size: `bidi.bin` adds ~16 KB read-only static data only to
+  programs that `use std.unicode.bidi`; resolution allocates per-codepoint
+  arrays and processes isolating run sequences with binary-search property
+  lookups. No layout/ABI change; no L1 benchmark or linked-size comparison was
+  run.
+
 #### build 850 — 2026-12-18
 
 Align parser and interface lowering with the 0.1 grammar and spec chapters.

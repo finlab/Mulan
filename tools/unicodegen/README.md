@@ -61,9 +61,19 @@ language `embed(...)` builtin.
   comes from the pinned segmentation extract. The implementation uses the UAX
   #14 Example 7 regular-expression number tailoring (the one used by the official
   `LineBreakTest.txt`) and passed all 7,654 test rows.
+- `gen_bidi.py` → `libs/std/unicode/bidi.bin` (embedded by
+  `libs/std/unicode/bidi.mu`): Bidi_Class ranges, paired-bracket mappings with
+  canonical-equivalence keys, and Bidi_Mirroring_Glyph pairs. Input is the
+  compact pinned extract `tools/unicodegen/ucd/bidi-15.0.0.txt` (resolved
+  Bidi_Class ranges from Unicode 15.0.0 `DerivedBidiClass.txt` including
+  `@missing` defaults, plus `BidiBrackets.txt` and `BidiMirroring.txt`; source
+  checksums in its header). The implementation passed all 91,707 rows of
+  `BidiCharacterTest.txt` and all 490,846 rows (770,241 direction checks) of
+  `BidiTest.txt` (classes mapped to non-bracket representative code points).
 - Regenerate with `python tools/unicodegen/gen_unicode.py` /
   `python tools/unicodegen/gen_case.py` /
   `python tools/unicodegen/gen_normalize.py` /
   `python tools/unicodegen/gen_segment.py` /
-  `python tools/unicodegen/gen_line_break.py`; verify the committed files with
+  `python tools/unicodegen/gen_line_break.py` /
+  `python tools/unicodegen/gen_bidi.py`; verify the committed files with
   `--check` (prints the SHA-256 digest).
