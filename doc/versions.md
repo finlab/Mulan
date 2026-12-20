@@ -6377,6 +6377,41 @@ Implement `std.unicode.segment` (UAX #29 grapheme, word, and sentence segmentati
   token context). No layout/ABI change; no L1 benchmark or linked-size comparison
   was run.
 
+#### build 867 — 2026-12-20
+
+Implement `std.unicode.line_break` (UAX #14 line break opportunities).
+
+- New `libs/std/unicode/line_break.mu` with embedded
+  `libs/std/unicode/line_break.bin` (22,855 bytes, Unicode 15.0.0, sha256
+  `8cdefcc092feac0ca3dfb087629f711d64bd5c87ab6aface290f849f046f0192`):
+  - `extend String`: `line_breaks() -> LineBreakCursor`; `LineBreakCursor`
+    implements `ICursor<String>`, owns a source copy, and yields consecutive
+    chunks split at every allowed UAX #14 break opportunity (mandatory or
+    optional), covering the whole source; empty strings yield no segments;
+    malformed UTF-8 from an unchecked string throws `IndexError` on cursor
+    construction;
+  - rules LB4-LB31 with LB1 resolved at table generation time, LB9/LB10
+    base+CM/ZWJ tokenization, LB8a ZWJ, LB14-17 `SP*` contexts, LB21a Hebrew
+    hyphen, LB30 EAW F/W/H parenthesis exclusion, LB30a RI parity, LB30b emoji
+    modifiers (`EB` and `ExtPict & Cn` x `EM`);
+  - uses the UAX #14 Example 7 regular-expression number tailoring (the one
+    used by the official LineBreakTest): tailored LB25 number rules and
+    matching tailored LB13.
+- New `tools/unicodegen/gen_line_break.py`; vendored compact source extract
+  `tools/unicodegen/ucd/linebreak-15.0.0.txt` (from Unicode 15.0.0
+  `LineBreak.txt`, source SHA-256 recorded in its header); generator resolves
+  LB1 and packs EAW/ExtPict&Cn flags; `--check` passes; README updated.
+- Tests: new regression `std_unicode_line_break` (basic Latin/numbers/parentheses,
+  hard breaks LF/CRLF/CR/BK, ZW space break, ZWJ, CJK, RI flags, emoji ZWJ,
+  cursor ownership/lifecycle, malformed UTF-8). The implementation passed all
+  7,654 rows of Unicode 15.0.0 `LineBreakTest.txt` in a temporary conformance
+  harness. Unit 649/649; CTest 340/340 (unwind and pending).
+- Performance/size: `line_break.bin` adds ~23 KB read-only static data only to
+  programs that `use std.unicode.line_break`; cursors decode and tokenize once,
+  then boundary checks use binary-search property lookups with bounded scans
+  for SP* / number / RI contexts. No layout/ABI change; no L1 benchmark or
+  linked-size comparison was run.
+
 #### build 850 — 2026-12-18
 
 Align parser and interface lowering with the 0.1 grammar and spec chapters.

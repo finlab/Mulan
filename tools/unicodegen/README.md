@@ -50,8 +50,20 @@ language `embed(...)` builtin.
   are recorded in that file's header). The Mulan implementation was verified
   against all rows of Unicode 15.0.0 `GraphemeBreakTest.txt` (602),
   `WordBreakTest.txt` (1,823), and `SentenceBreakTest.txt` (502).
+- `gen_line_break.py` → `libs/std/unicode/line_break.bin` (embedded by
+  `libs/std/unicode/line_break.mu`): resolved Line_Break property ranges with
+  LB1 applied (`AI`/`SG`/`XX` -> `AL`, `SA` -> `CM` for `Mn`/`Mc` else `AL`,
+  `CJ` -> `NS`), plus flag bits for `Extended_Pictographic & Cn` (LB30b) and
+  `East_Asian_Width` F/W/H on `OP`/`CP` (LB30). Input is the compact pinned
+  extract `tools/unicodegen/ucd/linebreak-15.0.0.txt` (from Unicode 15.0.0
+  `LineBreak.txt`, checksum in its header); General_Category and
+  East_Asian_Width come from Python's UCD 15.0.0 database; Extended_Pictographic
+  comes from the pinned segmentation extract. The implementation uses the UAX
+  #14 Example 7 regular-expression number tailoring (the one used by the official
+  `LineBreakTest.txt`) and passed all 7,654 test rows.
 - Regenerate with `python tools/unicodegen/gen_unicode.py` /
   `python tools/unicodegen/gen_case.py` /
   `python tools/unicodegen/gen_normalize.py` /
-  `python tools/unicodegen/gen_segment.py`; verify the committed files with
+  `python tools/unicodegen/gen_segment.py` /
+  `python tools/unicodegen/gen_line_break.py`; verify the committed files with
   `--check` (prints the SHA-256 digest).
