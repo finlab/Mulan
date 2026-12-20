@@ -6282,6 +6282,36 @@ Implement `std.unicode.convert` and fix manual-lifecycle temporaries in aggregat
   overhead beyond the hooks already required by value semantics; verifier changes only
   affect compile time. No L1 benchmark or linked-size comparison was run.
 
+#### build 864 — 2026-12-20
+
+Implement `std.unicode.case` (locale-independent full case mapping and case folding).
+
+- New `libs/std/unicode/case.mu` bound to embedded `libs/std/unicode/case.bin`
+  (151,700 bytes, Unicode 15.0.0, sha256
+  `cf07619006095b131900ad7641c73d0258f12ccfee952230f581a20f1515628d`):
+  - scalar simple mappings `to_lowercase`, `to_uppercase`, `to_titlecase`, `case_fold`
+    (UnicodeData Simple_* and CaseFolding statuses C/S; out-of-range throws
+    `InvalidOperationError`);
+  - `extend String`: `to_lower()` (full lowercase with the Final_Sigma context rule,
+    using `Cased` and `Case_Ignorable`), `to_upper()`, `to_title()` (per-codepoint full
+    titlecase, no word segmentation), `case_fold()` (full C+F folding); malformed UTF-8
+    in the receiver throws `IndexError`;
+  - locale-tailored tr/az/lt SpecialCasing rules and Turkic casefold `T` entries excluded.
+- New `tools/unicodegen/gen_case.py` + README update: deterministic generator pinned to
+  Python 3.12's UCD 15.0.0 (`str.lower/upper/title/casefold`; simple-mapping exception
+  tables pinned from UnicodeData/CaseFolding 15.0.0; `Cased` from
+  `islower/isupper/istitle`; `Case_Ignorable` from categories plus 17 Word_Break
+  MidLetter/MidNumLet/Single_Quote code points); `--check` verifies the committed binary;
+  tables were cross-checked against the official Unicode 15.0.0 UCD files.
+- Tests: new regression `std_unicode_case` (scalar simple mappings and range errors,
+  full expansions, Final_Sigma contexts including Cased/Case_Ignorable overlaps,
+  folding examples, malformed UTF-8, heap output). Unit 649/649; CTest 340/340 (unwind
+  and pending); `gen_case.py --check` passes.
+- Performance/size: `case.bin` adds ~152 KB of read-only static data only to programs
+  that `use std.unicode.case`; string conversions do two passes (size then fill) with
+  binary searches over sorted mapping tables and an exact-size output buffer. No
+  layout/ABI change; no L1 benchmark or linked-size comparison was run.
+
 #### build 850 — 2026-12-18
 
 Align parser and interface lowering with the 0.1 grammar and spec chapters.
