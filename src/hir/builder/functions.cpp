@@ -554,9 +554,10 @@ void HirBuilder::declare_functions() {
           error(method->span, DiagId::SemaUnsupported,
                 "copy/move constructors cannot be declared 'implicit'");
           invalid = true;
-        } else if (!types_.is_struct(owner_base) || types_.is_elements(owner_base)) {
+        } else if ((!types_.is_struct(owner_base) && !types_.is_class(owner_base)) ||
+                   types_.is_elements(owner_base)) {
           error(method->span, DiagId::SemaUnsupported,
-                "'implicit' constructors are only supported on structs");
+                "'implicit' constructors are only supported on structs and classes");
           invalid = true;
         } else if (method->params.size() != 1) {
           error(method->span, DiagId::SemaArgumentCount,

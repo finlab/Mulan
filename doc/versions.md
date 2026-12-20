@@ -6578,6 +6578,29 @@ for dereferenced/converted place values and tighten stdlib edge-case validation.
   adds one fill encode before the no-op return. No ABI/layout change; no L1 benchmark or
   linked-size comparison was run, so no faster/smaller claim is made.
 
+#### build 874 — 2026-12-20
+
+Allow `implicit` conversion constructors on classes.
+
+- HIR: `implicit` single-parameter constructors are accepted on classes as well as
+  structs (union/variant still rejected; the parameter must be by value or `const ref`).
+  Explicit class construction spelling is unchanged: only `new C(...)` constructs a
+  class object; an implicit conversion site allocates and constructs through the
+  existing class `HirConstruct` lowering, equivalent to `new C(arg)`.
+- Conversion lowering: `can_implicitly_convert` and `try_implicit_conversion` now accept
+  class targets, including `Elements<T>` view construction and empty array literals
+  (`Vector<int> v = [1, 2, 3];` / `[]`). Private implicit constructors are skipped
+  outside the owning type. Assignment, operators, generic constraints, `as`, interface
+  conformance, and `auto` remain excluded; class conversion temporaries follow normal
+  handle RC cleanup.
+- Tests: new `implicit_class` regression (local/argument/return/array/const-ref/int/
+  explicit construction, Elements and empty literals, generic class implicit
+  constructor, leak check) and negative `implicit_class_assignment` /
+  `implicit_class_chain`. Full regression 1356/1356 and CTest 340/340.
+- Performance/size: front-end-only; existing programs emit the same IR. An implicit
+  class conversion lowers to the same allocation + constructor call as an explicit
+  `new C(arg)`. No L1 benchmark or linked-size comparison was run.
+
 #### build 873 — 2026-12-20
 
 Support grouped `use` declarations such as `use std.{vector, map};`.

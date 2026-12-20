@@ -462,12 +462,20 @@ bool HirBuilder::can_implicitly_convert(TypeId from, TypeId to) const {
   if (types_.implicitly_convertible(from, to)) return true;
   if (types_.is_elements(to) && can_convert_to_elements(from, to)) return true;
   const TypeId target = types_.unqualified(to);
-  if (!types_.is_struct(target) || types_.is_elements(target)) return false;
+  if ((!types_.is_struct(target) && !types_.is_class(target)) ||
+      types_.is_elements(target)) {
+    return false;
+  }
   const auto found = ctor_lists_.find(target.value());
   if (found == ctor_lists_.end()) return false;
   for (FuncId id : found->second) {
     const hir::HirFunction& function = unit_.function(id);
     if (!function.is_implicit || function.params.size() != 2) continue;
+    if (const auto visibility = ctor_private_by_id_.find(id.value());
+        visibility != ctor_private_by_id_.end() && visibility->second &&
+        current_method_owner_ != target) {
+      continue;
+    }
     const hir::HirLocal& param = function.locals[function.params[1].value()];
     const bool by_ref = param.mode == hir::ParamMode::ConstRef;
     if (param.mode != hir::ParamMode::Value && !by_ref) continue;
@@ -488,7 +496,10 @@ bool HirBuilder::try_implicit_conversion(HirExprId& value, TypeId expected, Span
   if (!value.valid() || !types_.valid(expected)) return false;
   const TypeId source = unit_.expr(value).type;
   const TypeId target = types_.unqualified(expected);
-  if (!types_.is_struct(target) || types_.is_elements(target)) return false;
+  if ((!types_.is_struct(target) && !types_.is_class(target)) ||
+      types_.is_elements(target)) {
+    return false;
+  }
   const auto found = ctor_lists_.find(target.value());
   if (found == ctor_lists_.end()) return false;
   struct Candidate {
@@ -499,6 +510,11 @@ bool HirBuilder::try_implicit_conversion(HirExprId& value, TypeId expected, Span
   for (FuncId id : found->second) {
     const hir::HirFunction& function = unit_.function(id);
     if (!function.is_implicit || function.params.size() != 2) continue;
+    if (const auto visibility = ctor_private_by_id_.find(id.value());
+        visibility != ctor_private_by_id_.end() && visibility->second &&
+        current_method_owner_ != target) {
+      continue;
+    }
     const hir::HirLocal& param = function.locals[function.params[1].value()];
     const bool by_ref = param.mode == hir::ParamMode::ConstRef;
     if (param.mode != hir::ParamMode::Value && !by_ref) continue;

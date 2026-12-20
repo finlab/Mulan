@@ -432,7 +432,8 @@ HirExprId HirBuilder::build_bracketed_array_literal(const ast::ArrayLiteralExpr&
   const InferredArray inferred = infer_array(literal);
   if (!inferred.ok) return make_error(span);
   if (inferred.count == 0 && literal.elements.empty() &&
-      types_.valid(expected_base) && types_.is_struct(expected_base) &&
+      types_.valid(expected_base) &&
+      (types_.is_struct(expected_base) || types_.is_class(expected_base)) &&
       !types_.is_elements(expected_base)) {
     TypeId element_type{};
     bool ambiguous = false;
