@@ -567,7 +567,7 @@ std::optional<std::vector<std::pair<int, int>>> HirBuilder::rank_candidate(
       return std::nullopt;
     }
     for (std::size_t i = first_param + arguments.size(); i < function.params.size(); ++i) {
-      if (defaults->second[i] == nullptr) return std::nullopt;
+      if (defaults->second[i].expr == nullptr) return std::nullopt;
     }
   } else if (arguments.size() > fixed && !function.is_variadic) {
     return std::nullopt;

@@ -1689,7 +1689,11 @@ class HirBuilder {
   std::unordered_map<std::string, TypeId> generic_instances_;
   std::unordered_set<std::string> generic_in_progress_;
   std::unordered_map<InternedString, TypeId> type_bindings_;
-  std::unordered_map<std::uint32_t, std::vector<const ast::Expr*>> parameter_defaults_;
+  struct DefaultArgument {
+    std::uint32_t unit = 0;
+    const ast::Expr* expr = nullptr;
+  };
+  std::unordered_map<std::uint32_t, std::vector<DefaultArgument>> parameter_defaults_;
   bool allow_self_in_types_ = false;
   std::unordered_map<InternedString, std::vector<ExternVarSymbol>> extern_vars_;
   [[nodiscard]] std::optional<ExternVarRef> find_extern_var(InternedString name, Span span,

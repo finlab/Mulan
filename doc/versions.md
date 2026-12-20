@@ -6482,6 +6482,60 @@ Implement `std.unicode.collate` (Unicode Collation Algorithm with DUCET 15.0.0).
   arrays with binary-search table lookups. No layout/ABI change; no L1 benchmark
   or linked-size comparison was run.
 
+#### build 870 — 2026-12-20
+
+Implement `std.locale` Phase 1 (explicit locale identity, locale-aware case, CLDR 42
+collation tailoring) and fix default-argument resolution across units.
+
+- New `libs/std/locale.mu` with embedded `libs/std/locale/case.bin` (276 bytes,
+  Unicode 15.0.0, sha256
+  `f4f3c46c02e1307647873a994d726115cbf5bb5c1552217f9aa48d5c515638b0`):
+  - `struct LocaleParseError { isize offset; }` and `struct Locale` with
+    `invariant()`, `parse(tag)`, `tag()/language()/script()/region()`,
+    `is_invariant()`, `parent()` (region → script → `und` fallback), and
+    explicit locale-aware `to_lower`/`to_upper`/`to_title`;
+  - BCP 47 subset `language[-Script][-Region]` parsing/canonicalization and
+    validation; no process-global locale or environment lookup;
+  - Turkic `tr`/`az` (`I/ı`, `İ/i`, `Before_Dot`/`Not_Before_Dot`/`After_I`
+    rules) and Lithuanian `lt` (`More_Above`, `After_Soft_Dotted`,
+    unconditional SpecialCasing) case mappings; generic locales delegate to
+    `std.unicode.case`; malformed UTF-8 throws `IndexError`.
+- New `libs/std/locale/collate.mu` with embedded
+  `libs/std/locale/collate.bin` (469,680 bytes, CLDR 42.0 / Unicode 15.0.0,
+  sha256 `f9f8491c2346a5b7dee18946db4ac3c65ed118f95f26ee76bbd3baa0a14c5147`):
+  - `extend Locale` with
+    `collate(a, b, strength = Tertiary, alternate = Shifted) -> int`;
+  - CLDR 42 root collation plus compiled default locale tailorings for 50
+    language/script locales (default collation rules: chains, `[before N]`,
+    starred/range abbreviations, contractions/expansions, `/` extensions,
+    imports, reorder, suppressContractions, logical ignorable resets);
+  - fixed-point tailored weights (scale 16384), reorder remaps, longest
+    contraction matching up to 8 code points with discontiguous non-starter
+    matching, NFD normalization, same strength/variable/identical semantics as
+    `std.unicode.collate`; locales without a table use the CLDR root.
+- New shared `libs/std/collation.mu` for `CollationStrength` /
+  `CollationAlternate`; `std.unicode.collate` now imports them instead of
+  defining them locally (keeps locale collation from linking the DUCET table;
+  minimal program linked size ~2.01 MB → ~1.50 MB).
+- New `tools/localegen/gen_locale_case.py` and `gen_locale_collate.py` with
+  pinned extracts `tools/localegen/ucd/soft-dotted-15.0.0.txt` and
+  `tools/localegen/cldr/collation-42.txt` (source checksums recorded);
+  `--check` passes; README added.
+- Compiler fix: default-argument expressions now resolve in the declaring
+  unit (`parameter_defaults_` records the unit; `fill_default_arguments` and
+  overload ranking use it), so cross-unit imported default types work without
+  requiring the caller to import them.
+- Tests: new regressions `std_locale`, `std_locale_collate`, and
+  `std_locale_collate_defaults`; existing `std_unicode_collate` updated to
+  import `std.collation` for option enums. Differential verification against
+  ICU4J 72.1 (CLDR 42, tertiary, both alternate modes) passed on hand-written
+  vocabularies for 27 languages and on seeded random mixed-script/combining
+  strings for every covered locale. Unit 649/649; CTest 340/340 (unwind and
+  pending).
+- Performance/size: `case.bin` 276 bytes and `collate.bin` 469,680 bytes are
+  linked only when `std.locale` / `std.locale.collate` is used; no existing
+  program changes. No ABI/layout change; no L1 benchmark was run.
+
 #### build 850 — 2026-12-18
 
 Align parser and interface lowering with the 0.1 grammar and spec chapters.

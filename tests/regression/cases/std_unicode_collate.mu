@@ -1,6 +1,7 @@
 unit std_unicode_collate;
 
 use cstd.stdio;
+use std.collation;
 use std.unicode.collate;
 
 int check_strengths() {

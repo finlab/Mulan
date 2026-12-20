@@ -505,10 +505,10 @@ bool HirBuilder::validate_default_arguments(
 void HirBuilder::store_default_arguments(FuncId function,
                                          const std::vector<ast::Param>& params,
                                          std::size_t offset) {
-  std::vector<const ast::Expr*> defaults(offset + params.size(), nullptr);
+  std::vector<DefaultArgument> defaults(offset + params.size());
   bool any = false;
   for (std::size_t i = 0; i < params.size(); ++i) {
-    defaults[offset + i] = params[i].default_value;
+    defaults[offset + i] = {current_unit_, params[i].default_value};
     any = any || params[i].default_value != nullptr;
   }
   if (any) parameter_defaults_[function.value()] = std::move(defaults);
@@ -526,16 +526,20 @@ void HirBuilder::fill_default_arguments(FuncId function, std::vector<HirExprId>&
               std::to_string(args.size()));
     return;
   }
-  const std::vector<const ast::Expr*>& defaults = found->second;
+  const std::vector<DefaultArgument>& defaults = found->second;
+  const std::uint32_t saved_unit = current_unit_;
   for (std::size_t i = args.size(); i < callee.params.size(); ++i) {
-    if (i >= defaults.size() || defaults[i] == nullptr) {
+    if (i >= defaults.size() || defaults[i].expr == nullptr) {
+      current_unit_ = saved_unit;
       error(span, DiagId::SemaArgumentCount,
             "function '" + std::string(interner_.view(callee.name)) +
                 "' is missing argument " + std::to_string(i + 1));
       return;
     }
     const hir::HirLocal& parameter = callee.locals[callee.params[i].value()];
-    HirExprId value = build_expr(*defaults[i], parameter.type);
+    current_unit_ = defaults[i].unit;
+    HirExprId value = build_expr(*defaults[i].expr, parameter.type);
+    current_unit_ = saved_unit;
     args.push_back(materialize_copy(value, span));
   }
 }
