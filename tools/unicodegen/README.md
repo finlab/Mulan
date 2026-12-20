@@ -39,7 +39,19 @@ language `embed(...)` builtin.
   against Unicode 15.0.0 `DerivedNormalizationProps.txt` (sha256
   `d5687a48…12a29`), and the Mulan implementation was verified against all
   19,069 unique rows of `NormalizationTest.txt` (sha256 `fb9ac8cc…d57f326`).
+- `gen_segment.py` → `libs/std/unicode/segment.bin` (embedded by
+  `libs/std/unicode/segment.mu`): Grapheme_Cluster_Break, Word_Break, and
+  Sentence_Break range tables plus `Extended_Pictographic` ranges for UAX #29
+  segmentation. Python's built-in `unicodedata` does not expose break properties,
+  so the generator reads the compact pinned extract
+  `tools/unicodegen/ucd/segmentation-15.0.0.txt` (ranges from Unicode 15.0.0
+  `GraphemeBreakProperty.txt`, `WordBreakProperty.txt`,
+  `SentenceBreakProperty.txt`, and `emoji-data.txt`; source SHA-256 checksums
+  are recorded in that file's header). The Mulan implementation was verified
+  against all rows of Unicode 15.0.0 `GraphemeBreakTest.txt` (602),
+  `WordBreakTest.txt` (1,823), and `SentenceBreakTest.txt` (502).
 - Regenerate with `python tools/unicodegen/gen_unicode.py` /
   `python tools/unicodegen/gen_case.py` /
-  `python tools/unicodegen/gen_normalize.py`; verify the committed files with
+  `python tools/unicodegen/gen_normalize.py` /
+  `python tools/unicodegen/gen_segment.py`; verify the committed files with
   `--check` (prints the SHA-256 digest).

@@ -6342,6 +6342,41 @@ Implement `std.unicode.normalize` (NFC / NFD / NFKC / NFKD and quick check).
   and insertion-sort canonical ordering. No layout/ABI change; no L1 benchmark or
   linked-size comparison was run.
 
+#### build 866 — 2026-12-20
+
+Implement `std.unicode.segment` (UAX #29 grapheme, word, and sentence segmentation).
+
+- New `libs/std/unicode/segment.mu` with embedded `libs/std/unicode/segment.bin`
+  (54,342 bytes, Unicode 15.0.0, sha256
+  `384b889dbd128b6b55f4852c83e3086bb1612126da64f4e20db9df7dc8477742`):
+  - `extend String`: `graphemes() -> GraphemeCursor`, `words() -> WordCursor`,
+    `sentences() -> SentenceCursor`; cursors implement `ICursor<String>`, own a
+    source copy, decode once, and yield substrings covering the whole source;
+    malformed UTF-8 from an unchecked string throws `IndexError` on cursor
+    construction; empty strings yield no segments;
+  - Grapheme rules GB1-GB13/GB999 (Extended_Pictographic ZWJ sequences, RI
+    pairing, Hangul, Prepend/SpacingMark/Extend); Word rules WB1-WB16/WB999
+    (WB4 ignore tokens, WB3c ZWJ x ExtPict, MidLetter/MidNum lookahead,
+    ExtendNumLet, RI parity); Sentence rules SB1-SB11/SB998 (SB5 ignore tokens,
+    ParaSep breaks, terminal Close*/Sp* context with SB8 lowercase lookahead).
+- New `tools/unicodegen/gen_segment.py`; vendored compact source extract
+  `tools/unicodegen/ucd/segmentation-15.0.0.txt` (derived from Unicode 15.0.0
+  GraphemeBreakProperty/WordBreakProperty/SentenceBreakProperty/emoji-data
+  with source SHA-256 checksums in its header); `--check` passes; README
+  updated.
+- Tests: new regression `std_unicode_segment` (grapheme clusters incl. CRLF,
+  combining marks, Hangul, emoji ZWJ, flags; word boundaries; sentence
+  boundaries; cursor ownership/lifecycle; malformed UTF-8). The implementation
+  passed every row of Unicode 15.0.0 `GraphemeBreakTest.txt` (602),
+  `WordBreakTest.txt` (1,823), and `SentenceBreakTest.txt` (502) in a temporary
+  conformance harness. Unit 649/649; CTest 340/340 (unwind and pending).
+- Performance/size: `segment.bin` adds ~54 KB of read-only static data only to
+  programs that `use std.unicode.segment`; cursors decode the source string once
+  and find each next boundary by scanning properties with binary-search range
+  lookups (word/sentence boundary checks re-scan bounded lookbehind/lookahead
+  token context). No layout/ABI change; no L1 benchmark or linked-size comparison
+  was run.
+
 #### build 850 — 2026-12-18
 
 Align parser and interface lowering with the 0.1 grammar and spec chapters.
