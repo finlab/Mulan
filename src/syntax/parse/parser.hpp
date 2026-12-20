@@ -119,7 +119,8 @@ class Parser {
                                            bool is_sealed = false);
   ast::TypeAliasDecl* parse_type_alias(ast::Visibility visibility);
   [[nodiscard]] bool type_alias_ahead() const;
-  std::vector<ast::FuncDecl*> parse_extend_methods();
+  std::vector<ast::FuncDecl*> parse_extend_methods(
+      const std::vector<InternedString>& target_type_params);
   [[nodiscard]] bool at_function_start() const;
   [[nodiscard]] bool at_greater() const;
   [[nodiscard]] bool generic_call_ahead() const;

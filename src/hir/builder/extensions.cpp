@@ -864,6 +864,20 @@ std::optional<hir::HirPlace> HirBuilder::value_reference_place(
   return std::nullopt;
 }
 
+HirExprId HirBuilder::build_variant_payload(const ast::Expr& argument, TypeId payload) {
+  HirExprId value = build_expr(argument, payload);
+  if (!value.valid() || !move_exprs_.contains(value.value())) return value;
+  const TypeId base = types_.unqualified(payload);
+  if (!types_.is_struct(base) && !types_.is_variant(base) && !types_.is_union(base)) {
+    return value;
+  }
+  if (auto* read = std::get_if<hir::HirPlaceRead>(&unit_.expr(value).data)) {
+    const hir::HirPlace place = read->place;
+    unit_.expr(value).data = hir::HirMove{place};
+  }
+  return value;
+}
+
 HirExprId HirBuilder::materialize_copy(HirExprId value, Span span) {
   if (!value.valid()) return value;
   const TypeId value_type = unit_.expr(value).type;

@@ -6578,6 +6578,40 @@ for dereferenced/converted place values and tighten stdlib edge-case validation.
   adds one fill encode before the no-op return. No ABI/layout change; no L1 benchmark or
   linked-size comparison was run, so no faster/smaller claim is made.
 
+#### build 876 — 2026-12-21
+
+Add the first standard-library collection (`std.vector`) with lazy cursor chains and expose the
+compiler fixes needed to support it.
+
+- New flat std units: `libs/std/vector.mu` (`Vector<T>` class handle over `VectorState<T>` raw
+  storage, `VectorItemsCursor<T>` / `VectorItemsMutCursor<T>` with manual copy/move/drop guard
+  hooks, checked dual-view `operator[]`, `unsafe at`, `push_back`/`pop_back`/`insert_at`/
+  `remove_at`/`swap_remove_at`/`remove_value`/`retain`/`split_off`/`truncate`/`clear`/`reserve`/
+  `try_reserve`/`shrink_to_fit`/`with_capacity`, `clone`, `to_array`, queries, implicit
+  `Elements<T>` construction), `libs/std/algorithm.mu` (cursor terminal extensions `count`, `fold`,
+  `for_each`, `any`, `all`, `find_index`), and expanded `libs/std/cursors.mu` (value/ref lazy
+  adapters, `extend ICursor<T>` / `extend IConstRefCursor<T>` chain methods, `to_array` on ref
+  cursors, unconstrained cursor protocols).
+- Borrow guarding: `VectorState<T>` tracks shared/mutable borrow counts; cursors increment on
+  copy, transfer on move, release on drop; structural mutation rejects active borrows with
+  `BorrowConflictError`; `items()`/`items_mut()` hold the state handle so a cursor can outlive the
+  `Vector` handle.
+- Compiler: mark `std.cursors`/`std.algorithm`/`std.vector` lazy units by iterating the moved
+  `units` vector; build newly instantiated hooks and newly appended non-lazy bodies dynamically
+  in `build_bodies`; scope `extend I<T>` target type parameters while parsing extension method
+  bodies; transfer `$mhook`/`$hook` by-value argument temporaries in MIR without double-destroy;
+  mark moved variant payload arguments as `HirMove` so payload construction invokes element move
+  hooks; recognize the `operator[]` spelling as a borrow-only class method.
+- Tests: `std_vector_core`, `std_vector_cursors`, `std_vector_lifecycle` (copyable and move-only
+  element hook counts, pop/retain/split_off/clone, live count zero), `std_vector_zst`,
+  `iface_extend_target_local`, `move_by_value_hooks`, `variant_move_payload_hook`; full
+  regression 1372/1372 and CTest 340/340; clean build zero warnings.
+- Performance/size: new std units are built lazily on demand, so programs that do not import
+  them are unchanged; cursor chains are concrete structs with interface-extension static dispatch
+  (no itable changes). Compiler edits are front-end/MIR lowering fixes that preserve existing
+  program IR. No L1 benchmark or linked-size comparison was run, so no faster/smaller claim is
+  made.
+
 #### build 875 — 2026-12-21
 
 Allow interface extension methods (`extend I { ... }` / `extend I<T, ...> { ... }`).

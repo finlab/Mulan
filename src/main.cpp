@@ -288,10 +288,15 @@ struct FrontEnd {
         lazy_bodies_units.push_back(index);
       }
     }
-    // Explicitly imported high-level std.string is built on demand too, so using one helper
-    // does not compile every extension method body.
-    for (std::size_t i = 0; i < loaded.units.size(); ++i) {
-      if (i == loaded.entry_index || loaded.units[i].unit_name != "std.string") continue;
+    // Explicitly imported high-level std units are built on demand too, so using one
+    // helper does not compile every method/extension body.
+    for (std::size_t i = 0; i < units.size(); ++i) {
+      if (i == loaded.entry_index) continue;
+      const std::string_view unit_name = units[i].unit_name;
+      const bool lazy_std_unit =
+          unit_name == "std.string" || unit_name == "std.cursors" ||
+          unit_name == "std.algorithm" || unit_name == "std.vector";
+      if (!lazy_std_unit) continue;
       const auto index = static_cast<std::uint32_t>(i);
       if (std::find(lazy_bodies_units.begin(), lazy_bodies_units.end(), index) ==
           lazy_bodies_units.end()) {

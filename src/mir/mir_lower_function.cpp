@@ -209,11 +209,13 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
       const std::string_view full = interner_.view(function.name);
       const std::size_t dot = full.rfind('.');
       const std::string_view method = dot == std::string_view::npos ? full : full.substr(dot + 1);
-      // `__op_index_<n>` is the mangled `operator[]`: the borrow-only subscript role
-      // (S05.2.R04.16); cursor protocol and construction/destruction are structure-neutral.
+      // `operator[]` (or its legacy `__op_index_<n>` spelling) is the borrow-only
+      // subscript role (S05.2.R04.16); cursor protocol and construction/destruction are
+      // structure-neutral.
       const bool borrow_only =
-          method.starts_with("__op_index") || method == "next" || method == "current" ||
-          method == "iterator" || method == "__ctor" || method == "__dtor";
+          method == "operator[]" || method.starts_with("__op_index") ||
+          method == "next" || method == "current" || method == "iterator" ||
+          method == "__ctor" || method == "__dtor";
       if (!borrow_only) {
         const LocalId self = function.params.front();
         borrow_check(lowered.locals[self.value()].type,

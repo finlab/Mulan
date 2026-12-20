@@ -61,32 +61,40 @@ void HirBuilder::synthesize_default_constructors() {
 void HirBuilder::build_bodies() {
   // Hooks, destructors, and conformance slots are reached through HirUnit tables during MIR
   // lowering, not through HIR expression references, so a body scan cannot discover them.
-  // They stay eager; the prelude defines none today.
-  std::unordered_set<std::uint32_t> forced_eager;
-  if (!lazy_bodies_units_.empty()) {
-    for (const auto& entry : dtor_ids_) forced_eager.insert(entry.second.value());
-    for (const auto& entry : copy_ctor_ids_) forced_eager.insert(entry.second.value());
-    for (const auto& entry : move_ctor_ids_) forced_eager.insert(entry.second.value());
-    for (const auto& entry : copy_assign_ids_) forced_eager.insert(entry.second.value());
-    for (const auto& entry : move_assign_ids_) forced_eager.insert(entry.second.value());
+  // Generic instances created while building other lazy bodies add new hooks; check the
+  // tables dynamically instead of snapshotting them before the loop.
+  const auto is_forced_eager = [&](FuncId id) {
+    if (lazy_bodies_units_.empty()) return true;
+    for (const auto& entry : dtor_ids_) {
+      if (entry.second == id) return true;
+    }
+    for (const auto& entry : copy_ctor_ids_) {
+      if (entry.second == id) return true;
+    }
+    for (const auto& entry : move_ctor_ids_) {
+      if (entry.second == id) return true;
+    }
+    for (const auto& entry : copy_assign_ids_) {
+      if (entry.second == id) return true;
+    }
+    for (const auto& entry : move_assign_ids_) {
+      if (entry.second == id) return true;
+    }
     for (const hir::HirUnit::Conformance& conformance : unit_.conformances) {
-      for (FuncId id : conformance.methods) forced_eager.insert(id.value());
+      for (FuncId method : conformance.methods) {
+        if (method == id) return true;
+      }
     }
     // Codegen's uncaught-exception reporter calls these String contract methods directly;
     // that call is invisible to HIR body reference scanning, so keep their bodies eager.
-    for (std::size_t i = 0; i < unit_.function_count(); ++i) {
-      const std::string_view name =
-          interner_.view(unit_.function(FuncId{static_cast<std::uint32_t>(i)}).name);
-      if (name == "String.__message_data" || name == "String.__message_len") {
-        forced_eager.insert(static_cast<std::uint32_t>(i));
-      }
-    }
-  }
+    const std::string_view name = interner_.view(unit_.function(id).name);
+    return name == "String.__message_data" || name == "String.__message_len";
+  };
   const auto is_lazy = [&](const BodyEntry& entry) {
     return entry.kind == BodyEntry::Kind::Ast && !lazy_bodies_units_.empty() &&
            std::find(lazy_bodies_units_.begin(), lazy_bodies_units_.end(), entry.unit) !=
                lazy_bodies_units_.end() &&
-           !forced_eager.contains(entry.id.value()) &&
+           !is_forced_eager(entry.id) &&
            !unit_.function(entry.id).is_export;
   };
 
@@ -122,8 +130,10 @@ void HirBuilder::build_bodies() {
     progress = false;
     for (std::size_t i = 0; i < bodies_.size(); ++i) {
       const BodyEntry entry = bodies_[i];
-      if (!is_lazy(entry) || built.contains(entry.id.value())) continue;
-      if (!referenced.contains(entry.id.value())) continue;
+      if (built.contains(entry.id.value())) continue;
+      // Newly appended bodies from non-lazy units are always built; lazy bodies wait
+      // until an eager body references them.
+      if (is_lazy(entry) && !referenced.contains(entry.id.value())) continue;
       build_and_scan(entry);
       progress = true;
     }

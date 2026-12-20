@@ -474,6 +474,9 @@ class HirBuilder {
                                std::size_t offset);
   void fill_default_arguments(FuncId function, std::vector<HirExprId>& args, Span span);
   [[nodiscard]] HirExprId materialize_copy(HirExprId value, Span span);
+  // Builds a variant-constructor payload argument; a `move` of a struct/variant/union
+  // place becomes HirMove so MIR runs the move hook instead of a bitwise payload store.
+  HirExprId build_variant_payload(const ast::Expr& argument, TypeId payload);
   // True when a value expression denotes a readable place (place read, pointer deref, or a
   // const-only conversion around one); such values still have an owner and must be copied.
   [[nodiscard]] bool is_place_value(HirExprId value) const;

@@ -588,7 +588,14 @@ mir::Operand MirLowering::lower_expr_call(const hir::HirExpr& expr,
           temp_name.rfind("$mhook", 0) == 0 ||
           temp_name.rfind("$hook", 0) == 0;
       if (move_temp) {
-        // A move-only compiler temporary is consumed by the call.
+        // A move-only compiler temporary is consumed by the call; the callee owns the
+        // by-value parameter and drops it, so the caller must not also destroy it.
+        const std::uint32_t id = read->place.local.value();
+        statement_temps_.erase(
+            std::remove_if(statement_temps_.begin(), statement_temps_.end(),
+                           [id](MirLocalId candidate) { return candidate.value() == id; }),
+            statement_temps_.end());
+        function_->locals[id].is_transferred = true;
         TypeId source_type = types_.error_type();
         mir::Place source = lower_place(read->place, &source_type, expr.span);
         args.push_back(mir::Operand{hir_.expr(arg).type, source});

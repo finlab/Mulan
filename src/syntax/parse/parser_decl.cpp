@@ -395,7 +395,17 @@ void Parser::parse_top_item() {
       return;
     }
     if (at(TokenKind::LBrace)) {
-      std::vector<ast::FuncDecl*> methods = parse_extend_methods();
+      std::vector<InternedString> target_type_params;
+      if (target->kind == ast::NodeKind::GenericType) {
+        const auto& generic = static_cast<const ast::GenericType&>(*target);
+        for (const ast::TypeExpr* argument : generic.args) {
+          if (argument != nullptr && argument->kind == ast::NodeKind::NamedType) {
+            const auto& named = static_cast<const ast::NamedType&>(*argument);
+            if (!named.builtin) target_type_params.push_back(named.name);
+          }
+        }
+      }
+      std::vector<ast::FuncDecl*> methods = parse_extend_methods(target_type_params);
       program_.extends.push_back(program_.make<ast::ExtendDecl>(
           finish(peek().span), target, std::vector<ast::TypeExpr*>{},
           std::move(methods), visibility));
@@ -834,9 +844,11 @@ ast::TypeAliasDecl* Parser::parse_type_alias(ast::Visibility visibility) {
   return declaration;
 }
 
-std::vector<ast::FuncDecl*> Parser::parse_extend_methods() {
+std::vector<ast::FuncDecl*> Parser::parse_extend_methods(
+    const std::vector<InternedString>& target_type_params) {
   std::vector<ast::FuncDecl*> methods;
   if (!expect(TokenKind::LBrace, "'{'")) return methods;
+  ScopedTypeParams target_type_params_scope(*this, target_type_params, interner_);
   while (!at(TokenKind::RBrace) && !at_end()) {
     if (at(TokenKind::KwStatic)) {
       error(peek(), DiagId::SemaUnsupported,

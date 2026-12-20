@@ -48,7 +48,7 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
             types_.info(expected).alternatives[*alt].payload.size() == call.args.size()) {
           std::vector<HirExprId> args;
           for (std::size_t i = 0; i < call.args.size(); ++i) {
-            args.push_back(build_expr(
+            args.push_back(build_variant_payload(
                 *call.args[i],
                 types_.info(expected).alternatives[*alt].payload[i]));
           }

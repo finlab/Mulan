@@ -398,7 +398,7 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
             for (std::size_t i = 0; i < call.args.size(); ++i) {
               const TypeId expected_arg =
                   i < alt.payload.size() ? alt.payload[i] : types_.error_type();
-              args.push_back(build_expr(*call.args[i], expected_arg));
+              args.push_back(build_variant_payload(*call.args[i], expected_arg));
             }
             if (!validate_niche_option_some(*variant_type, *alternative, args,
                                             expr.span)) {
