@@ -6448,6 +6448,40 @@ Implement `std.unicode.bidi` (UAX #9 bidirectional algorithm).
   lookups. No layout/ABI change; no L1 benchmark or linked-size comparison was
   run.
 
+#### build 869 — 2026-12-20
+
+Implement `std.unicode.collate` (Unicode Collation Algorithm with DUCET 15.0.0).
+
+- New `libs/std/unicode/collate.mu` with embedded `libs/std/unicode/collate.bin`
+  (409,150 bytes, Unicode 15.0.0, sha256
+  `fe56d99c4cbfb5d11ca35a1d4cf1b9d7c43ee75707c7e49b21928360f2e52d70`):
+  - `enum CollationStrength { Primary, Secondary, Tertiary, Quaternary,
+    Identical }` and `enum CollationAlternate { NonIgnorable, Shifted }`;
+  - `collate(a, b, strength = Tertiary, alternate = Shifted) -> int` returning
+    -1 / 0 / 1; malformed UTF-8 in either argument throws `IndexError`;
+  - implements UCA NFD normalization via `std.unicode.normalize`, longest
+    contiguous contraction matching (up to 3 code points) with discontiguous
+    non-starter lookahead (S2.1.1-S2.1.3), implicit weights for Siniform
+    scripts, core/other Han unified ideographs, and other code points,
+    non-ignorable and shifted variable weighting, and levels through the
+    identical tie-break (S3.10 NFD code-point order).
+- New `tools/unicodegen/gen_collate.py`; vendored pinned source extract
+  `tools/unicodegen/ucd/collate-15.0.0.txt` (Unicode 15.0.0
+  `allkeys-15.0.0.txt` entries and `@implicitweights` directives plus
+  `PropList.txt` `Unified_Ideograph` ranges; source SHA-256 checksums in its
+  header); `--check` passes; README updated.
+- Tests: new regression `std_unicode_collate` (strength levels, canonical
+  equivalence, identical tie-break, shifted/non-ignorable variable weighting,
+  implicit Han/Siniform/unassigned ordering, empty and malformed input). The
+  implementation passed all 180,079 valid rows (30 surrogate rows filtered) of
+  Unicode 15.0.0 `CollationTest_NON_IGNORABLE.txt` and all 196,413 valid rows of
+  `CollationTest_SHIFTED.txt` at identical strength in a temporary file-reading
+  harness. Unit 649/649; CTest 340/340 (unwind and pending).
+- Performance/size: `collate.bin` adds ~409 KB read-only static data only to
+  programs that `use std.unicode.collate`; comparison builds per-level weight
+  arrays with binary-search table lookups. No layout/ABI change; no L1 benchmark
+  or linked-size comparison was run.
+
 #### build 850 — 2026-12-18
 
 Align parser and interface lowering with the 0.1 grammar and spec chapters.

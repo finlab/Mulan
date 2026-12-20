@@ -70,10 +70,23 @@ language `embed(...)` builtin.
   checksums in its header). The implementation passed all 91,707 rows of
   `BidiCharacterTest.txt` and all 490,846 rows (770,241 direction checks) of
   `BidiTest.txt` (classes mapped to non-bracket representative code points).
+- `gen_collate.py` → `libs/std/unicode/collate.bin` (embedded by
+  `libs/std/unicode/collate.mu`): DUCET single-code-point entries, 2/3-code-point
+  contraction entries, a collation-element pool (primary plus packed
+  secondary/tertiary/variable weights), Siniform implicit-weight assigned ranges
+  from the `@implicitweights` directives (unassigned code points excluded using
+  Python's UCD 15.0.0 general category), and core/other Han Unified_Ideograph
+  ranges from `PropList.txt`. Input is the pinned extract
+  `tools/unicodegen/ucd/collate-15.0.0.txt` (Unicode 15.0.0
+  `allkeys-15.0.0.txt` entries/directives and `PropList.txt` ranges; source
+  SHA-256 checksums in its header). The implementation passed all 180,079 valid
+  rows (30 surrogate rows filtered) of `CollationTest_NON_IGNORABLE.txt` and all
+  196,413 valid rows of `CollationTest_SHIFTED.txt` at identical strength.
 - Regenerate with `python tools/unicodegen/gen_unicode.py` /
   `python tools/unicodegen/gen_case.py` /
   `python tools/unicodegen/gen_normalize.py` /
   `python tools/unicodegen/gen_segment.py` /
   `python tools/unicodegen/gen_line_break.py` /
-  `python tools/unicodegen/gen_bidi.py`; verify the committed files with
+  `python tools/unicodegen/gen_bidi.py` /
+  `python tools/unicodegen/gen_collate.py`; verify the committed files with
   `--check` (prints the SHA-256 digest).
