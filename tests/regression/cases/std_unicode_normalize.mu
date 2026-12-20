@@ -1,6 +1,7 @@
 unit std_unicode_normalize;
 
 use cstd.stdio;
+use std.string;
 use std.unicode.normalize;
 
 bool check_all(String input, String nfc, String nfd, String nfkc, String nfkd) {
@@ -231,6 +232,38 @@ int check_malformed_utf8() {
     try { bool n = bad.is_normalized(NormalizationForm.Nfc); }
     catch (IndexError e) { rejected = true; }
     if not rejected { return 3; }
+    // A quick-check No before malformed bytes still scans the whole receiver and throws.
+    byte[] no_prefix = "\u{212B}".to_bytes();
+    byte[] ordering = "A\u{301}\u{323}".to_bytes();
+    byte[] no_tail = new byte[no_prefix.length() + 1];
+    for i in 0..no_prefix.length() { no_tail[i] = no_prefix[i]; }
+    no_tail[no_prefix.length()] = 0xFF as byte;
+    byte[] order_tail = new byte[ordering.length() + 1];
+    for i in 0..ordering.length() { order_tail[i] = ordering[i]; }
+    order_tail[ordering.length()] = 0xFF as byte;
+    String bad_no = "";
+    String bad_order = "";
+    // SAFETY: the test appends malformed bytes to exercise error scanning.
+    unsafe {
+        bad_no = String.from_bytes_unchecked(no_tail);
+        bad_order = String.from_bytes_unchecked(order_tail);
+    }
+    rejected = false;
+    try { NormalizationQuickCheck q = bad_no.quick_check(NormalizationForm.Nfc); }
+    catch (IndexError e) { rejected = true; }
+    if not rejected { return 4; }
+    rejected = false;
+    try { bool n = bad_no.is_normalized(NormalizationForm.Nfd); }
+    catch (IndexError e) { rejected = true; }
+    if not rejected { return 5; }
+    rejected = false;
+    try { NormalizationQuickCheck q = bad_order.quick_check(NormalizationForm.Nfd); }
+    catch (IndexError e) { rejected = true; }
+    if not rejected { return 6; }
+    rejected = false;
+    try { bool n = bad_order.is_normalized(NormalizationForm.Nfc); }
+    catch (IndexError e) { rejected = true; }
+    if not rejected { return 7; }
     return 0;
 }
 

@@ -85,6 +85,14 @@ int main() {
     try { String bad = "a".codepoint_right_pad(-1); }
     catch (IndexError e) { rejected = true; }
     if not rejected { return 34; }
+    rejected = false;
+    try { String bad = "a".codepoint_left_pad(1, 0xD800); }
+    catch (InvalidOperationError e) { rejected = true; }
+    if not rejected { return 35; }
+    rejected = false;
+    try { String bad = "a".codepoint_right_pad(1, 0xD800); }
+    catch (InvalidOperationError e) { rejected = true; }
+    if not rejected { return 36; }
 
     // SAFETY: the test driver only writes to stdout through C stdio.
     unsafe { puts(c"string slices ok"); }

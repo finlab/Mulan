@@ -70,7 +70,7 @@ int main() {
        not is_format(0x200B) or is_format(0x41) {
         return 9;
     }
-    if not is_ascii(0x7F) or is_ascii(0x80) or is_ascii(-1) { return 10; }
+    if not is_ascii(0x7F) or is_ascii(0x80) { return 10; }
 
     if not is_whitespace(0x09) or not is_whitespace(0x0D) or
        not is_whitespace(0x20) or not is_whitespace(0x85) or
@@ -102,6 +102,14 @@ int main() {
     try { int bad = combining_class(0x110000); }
     catch (InvalidOperationError e) { rejected = true; }
     if not rejected { return 16; }
+    rejected = false;
+    try { bool bad = is_ascii(-1); }
+    catch (InvalidOperationError e) { rejected = true; }
+    if not rejected { return 17; }
+    rejected = false;
+    try { bool bad = is_ascii(0x110000); }
+    catch (InvalidOperationError e) { rejected = true; }
+    if not rejected { return 18; }
 
     // SAFETY: the test driver only writes to stdout through C stdio.
     unsafe { puts(c"unicode props ok"); }

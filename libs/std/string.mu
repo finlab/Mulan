@@ -528,11 +528,11 @@ public extend String {
         // SAFETY: the receiver is a live value for the duration of this call.
         unsafe { self = *this; }
         if width < 0 { throw IndexError(); }
+        byte[] fill_bytes = new byte[4];
+        const isize fill_width = utf8.encode_into(fill_bytes, 0, fill);
         const isize count = self.codepoint_count();
         if width <= count { return self; }
         const isize pad = width - count;
-        byte[] fill_bytes = new byte[4];
-        const isize fill_width = utf8.encode_into(fill_bytes, 0, fill);
         const isize len = self.length();
         const isize maximum = 0x7FFFFFFFFFFFFFFF as isize >> 2;
         if pad > (maximum - len) / fill_width { throw OutOfMemoryError(); }
@@ -555,11 +555,11 @@ public extend String {
         // SAFETY: the receiver is a live value for the duration of this call.
         unsafe { self = *this; }
         if width < 0 { throw IndexError(); }
+        byte[] fill_bytes = new byte[4];
+        const isize fill_width = utf8.encode_into(fill_bytes, 0, fill);
         const isize count = self.codepoint_count();
         if width <= count { return self; }
         const isize pad = width - count;
-        byte[] fill_bytes = new byte[4];
-        const isize fill_width = utf8.encode_into(fill_bytes, 0, fill);
         const isize len = self.length();
         const isize maximum = 0x7FFFFFFFFFFFFFFF as isize >> 2;
         if pad > (maximum - len) / fill_width { throw OutOfMemoryError(); }
@@ -785,6 +785,8 @@ public extend String {
     // Centers in a code-point target width (extra padding code point goes on the right).
     String codepoint_center_pad(isize width, utf8.Codepoint fill = 32) const {
         if width < 0 { throw IndexError(); }
+        byte[] fill_bytes = new byte[4];
+        const isize fill_width = utf8.encode_into(fill_bytes, 0, fill);
         const isize count = this.codepoint_count();
         if width <= count {
             String copy = String();
@@ -795,8 +797,6 @@ public extend String {
         const isize pad = width - count;
         const isize left_pad = pad / 2;
         const isize right_pad = pad - left_pad;
-        byte[] fill_bytes = new byte[4];
-        const isize fill_width = utf8.encode_into(fill_bytes, 0, fill);
         const isize len = this.length();
         const isize maximum = 0x7FFFFFFFFFFFFFFF as isize >> 2;
         if pad > (maximum - len) / fill_width { throw OutOfMemoryError(); }

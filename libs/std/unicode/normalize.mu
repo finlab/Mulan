@@ -360,6 +360,7 @@ private NormalizationQuickCheck __quick_check_text(const ref String text,
     const isize form_offset = __quick_form_offset(layout, form);
     const RangeSet no_set = __range_set_at(form_offset);
     const RangeSet maybe_set = __range_set_at(form_offset + 4 + no_set.count * 8);
+    bool has_no = false;
     bool has_maybe = false;
     isize last_class = 0;
     isize offset = 0;
@@ -372,17 +373,17 @@ private NormalizationQuickCheck __quick_check_text(const ref String text,
                 const int codepoint = value.codepoint as int;
                 const NormalizationQuickCheck check =
                     __quick_codepoint(no_set, maybe_set, codepoint);
-                if check == NormalizationQuickCheck.No {
-                    return NormalizationQuickCheck.No;
-                }
+                if check == NormalizationQuickCheck.No { has_no = true; }
                 if check == NormalizationQuickCheck.Maybe { has_maybe = true; }
                 const int cc = combining_class(codepoint);
-                if cc != 0 and last_class > cc { return NormalizationQuickCheck.No; }
+                if cc != 0 and last_class > cc { has_no = true; }
                 last_class = cc;
             }
             None: { throw IndexError(); }
         }
     }
+    // Scan the whole receiver even after finding No so malformed UTF-8 still throws.
+    if has_no { return NormalizationQuickCheck.No; }
     if has_maybe { return NormalizationQuickCheck.Maybe; }
     return NormalizationQuickCheck.Yes;
 }

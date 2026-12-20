@@ -27,6 +27,10 @@ int main() {
     try { String bad = "a".codepoint_center_pad(2, 0xD800); }
     catch (InvalidOperationError e) { rejected = true; }
     if not rejected { return 5; }
+    rejected = false;
+    try { String bad = "a".codepoint_center_pad(1, 0xD800); }
+    catch (InvalidOperationError e) { rejected = true; }
+    if not rejected { return 18; }
 
     byte[] bytes = "aé".to_bytes();
     if bytes.length() != 3 or (bytes[0] as int) != 97 or

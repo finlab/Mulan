@@ -168,8 +168,8 @@ public bool is_format(utf8.Codepoint codepoint) {
 }
 
 public bool is_ascii(utf8.Codepoint codepoint) {
-    const int value = codepoint as int;
-    return value >= 0 and value <= 0x7F;
+    const int value = __checked(codepoint);
+    return value <= 0x7F;
 }
 
 // Unicode White_Space property (fixed set; independent of the property table).

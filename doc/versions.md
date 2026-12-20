@@ -6536,6 +6536,48 @@ collation tailoring) and fix default-argument resolution across units.
   linked only when `std.locale` / `std.locale.collate` is used; no existing
   program changes. No ABI/layout change; no L1 benchmark was run.
 
+#### build 871 — 2026-12-20
+
+Deep audit of string, Unicode, and locale functionality; fix compiler copy semantics
+for dereferenced/converted place values and tighten stdlib edge-case validation.
+
+- Compiler place-value ownership fix: `HirDeref` and const-only `HirConvert` around a
+  readable place are now recognized as place values (`HirBuilder::is_place_value` /
+  `value_reference_place`) instead of prvalues. Previously `String a = *p;`, `*this`
+  copies, by-value arguments, assignment, struct-field initialization, returns,
+  conditionals, variant match/assignment, `construct_at`, and implicit const-ref
+  conversions could bit-copy a managed value without calling its copy hook, leaving
+  two owners of one buffer (use-after-free after one side reassigned). `ref_argument`
+  keeps the original converted/dereferenced expression as the ref-arg value, splits
+  indexed place expressions with `compound_write_place` on the underlying place, and
+  materializes non-place deref pointers into a temporary; HIR verifier accepts a
+  const-compatible ref-arg value type. MIR `emit_hook_construct` only treats a whole
+  temporary (no projections) as storage to transfer, so `*p` lowered through a
+  temporary pointer local still invokes the copy/move hook.
+- `std.unicode.normalize`: `quick_check` / `is_normalized` scan the whole receiver even
+  after a `No` (Quick_Check=No or combining-order violation), so malformed UTF-8 in
+  the tail still throws `IndexError`.
+- `std.string`: `codepoint_left_pad` / `codepoint_right_pad` / `codepoint_center_pad`
+  validate the fill scalar before the width-no-op check, matching byte pad methods
+  and `InvalidOperationError` on invalid fills even when width does not exceed the
+  current count.
+- `std.unicode`: `is_ascii` checks the scalar domain with `__checked` and throws
+  `InvalidOperationError` outside `0..0x10FFFF`, matching the other scalar functions.
+- Tests: new regressions `deref_place_copy` (extension `this`, deref locals/assignment/
+  arguments/returns, struct field init, implicit const-ref conversion) and
+  `deref_variant_copy` (variant copy/assign/match through pointers); updated
+  `std_unicode_props`, `std_unicode_normalize`, `string_extra`, `string_slices` for
+  the new error paths. Audit differential checks passed: all 1,114,112 scalar
+  properties and case mappings vs Unicode/Python, 730 randomized String vectors, 2,948
+  codec vectors, official `NormalizationTest.txt` plus 8,035 random normalization /
+  Quick_Check vectors vs UCD 15.0.0, malformed-input probe, and locale collation/case
+  vs ICU4J 72.1 (CLDR 42). Regression 1342/1342; CTest 340/340; clean build zero
+  warnings.
+- Performance/size: compiler-only ownership fix plus validation checks in stdlib;
+  valid string/unicode programs keep the same runtime behavior; the codepoint pad validation
+  adds one fill encode before the no-op return. No ABI/layout change; no L1 benchmark or
+  linked-size comparison was run, so no faster/smaller claim is made.
+
 #### build 850 — 2026-12-18
 
 Align parser and interface lowering with the 0.1 grammar and spec chapters.
