@@ -1,0 +1,1 @@
+@error E_SEMA_CONST_METHOD

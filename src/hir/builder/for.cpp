@@ -466,13 +466,38 @@ HirStmtId HirBuilder::build_for_in_container(const ast::ForInStmt& for_in,
   }
   const std::vector<FuncId> index_ops =
       matching_operators(owner, interner_.intern("[]"), isize, true);
-  if (index_ops.size() != 1) {
+  // S02.2.R05 dual-view subscript: a const receiver only sees const overloads; a mutable
+  // receiver prefers the mutable view and falls back to the const one (same selection as
+  // `c[i]`). `for ref`/`for move` validate that the selected view yields a mutable ref.
+  const bool receiver_const = types_.is_const(owner) || place_is_const(iterable);
+  std::vector<FuncId> mutable_ops;
+  std::vector<FuncId> const_ops;
+  for (FuncId id : index_ops) {
+    if (unit_.function(id).is_const_method) {
+      const_ops.push_back(id);
+    } else {
+      mutable_ops.push_back(id);
+    }
+  }
+  std::vector<FuncId> selected_ops;
+  if (receiver_const) {
+    selected_ops = const_ops;
+    if (selected_ops.empty() && !mutable_ops.empty()) {
+      error(for_in.iterable->span, DiagId::SemaConstMethod,
+            "const view cannot call a non-const operator[]");
+      return {};
+    }
+  } else {
+    selected_ops = mutable_ops.empty() ? const_ops : mutable_ops;
+  }
+  if (selected_ops.size() != 1) {
     error(for_in.iterable->span, DiagId::SemaTypeMismatch,
-          index_ops.empty() ? "for-in container requires operator[](isize)"
-                            : "container operator[](isize) is ambiguous");
+          selected_ops.empty() ? "for-in container requires operator[](isize)"
+                               : "container operator[](isize) is ambiguous");
     return {};
   }
-  const hir::HirFunction& index_fn = unit_.function(index_ops.front());
+  const FuncId index_op = selected_ops.front();
+  const hir::HirFunction& index_fn = unit_.function(index_op);
   if (for_in.by_reference && !index_fn.returns_ref) {
     error(for_in.iterable->span, DiagId::SemaTypeMismatch,
           "for ref requires a container operator[](isize) that returns ref");
@@ -577,9 +602,9 @@ HirStmtId HirBuilder::build_for_in_container(const ast::ForInStmt& for_in,
       unit_.add_stmt(span, hir::HirAssign{hir::HirPlace{hidden_length, {}}, length_value});
 
   std::vector<HirExprId> index_args{receiver(), read(hidden_index, isize)};
-  note_call_arguments(index_ops.front(), 0, index_args, span);
+  note_call_arguments(index_op, 0, index_args, span);
   HirExprId element_value = unit_.add_expr(
-      index_return, span, hir::HirCall{index_ops.front(), std::move(index_args)});
+      index_return, span, hir::HirCall{index_op, std::move(index_args)});
   if (for_in.by_move) {
     std::unordered_set<std::uint32_t> movable_seen;
     if (!type_movable(types_.unqualified(element), movable_seen)) {
