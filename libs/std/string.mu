@@ -241,6 +241,173 @@ public extend String {
         return result;
     }
 
+    // First/last `n` bytes; `n` beyond the string returns the whole string, and a byte
+    // boundary inside a UTF-8 sequence or a negative `n` throws `IndexError`.
+    String left(isize n) const {
+        String self = String();
+        // SAFETY: the receiver is a live value for the duration of this call.
+        unsafe { self = *this; }
+        if n < 0 { throw IndexError(); }
+        if n >= self.length() { return self; }
+        return self.substr(0, n);
+    }
+
+    String right(isize n) const {
+        String self = String();
+        // SAFETY: the receiver is a live value for the duration of this call.
+        unsafe { self = *this; }
+        if n < 0 { throw IndexError(); }
+        const isize len = self.length();
+        if n >= len { return self; }
+        return self.substr(len - n, n);
+    }
+
+    // First/last `n` Unicode code points; `n` beyond the count returns the whole string.
+    String codepoint_left(isize n) const {
+        String self = String();
+        // SAFETY: the receiver is a live value for the duration of this call.
+        unsafe { self = *this; }
+        if n < 0 { throw IndexError(); }
+        if n == 0 { return ""; }
+        const isize len = self.length();
+        isize offset = 0;
+        isize count = 0;
+        while offset < len and count < n {
+            Option<utf8.DecodedCodepoint> decoded = utf8.decode_at(self, offset);
+            match decoded {
+                Some(value): {
+                    offset += value.width;
+                    count += 1;
+                }
+                None: { throw IndexError(); }
+            }
+        }
+        if offset >= len { return self; }
+        return self.substr(0, offset);
+    }
+
+    String codepoint_right(isize n) const {
+        String self = String();
+        // SAFETY: the receiver is a live value for the duration of this call.
+        unsafe { self = *this; }
+        if n < 0 { throw IndexError(); }
+        if n == 0 { return ""; }
+        const isize total = self.codepoint_count();
+        if n >= total { return self; }
+        const isize skip = total - n;
+        const isize len = self.length();
+        isize offset = 0;
+        isize count = 0;
+        while offset < len and count < skip {
+            Option<utf8.DecodedCodepoint> decoded = utf8.decode_at(self, offset);
+            match decoded {
+                Some(value): {
+                    offset += value.width;
+                    count += 1;
+                }
+                None: { throw IndexError(); }
+            }
+        }
+        return self.substr(offset, len - offset);
+    }
+
+    // Byte-width padding; `fill` is a single ASCII character so the result stays valid
+    // UTF-8. A width smaller than the current byte length returns the string unchanged.
+    String left_pad(isize width, char fill = ' ') const {
+        String self = String();
+        // SAFETY: the receiver is a live value for the duration of this call.
+        unsafe { self = *this; }
+        if width < 0 { throw IndexError(); }
+        const int raw_fill = fill as int;
+        if raw_fill < 0 or raw_fill > 0x7F { throw InvalidOperationError(); }
+        const isize len = self.length();
+        if width <= len { return self; }
+        const isize pad = width - len;
+        // SAFETY: the fresh buffer is exactly `width` bytes and every byte is written below.
+        unsafe {
+            byte[] buffer = new byte[width];
+            const byte fill_byte = fill as byte;
+            for i in 0..pad { buffer[i] = fill_byte; }
+            for i in 0..len { buffer[pad + i] = self[i]; }
+            return String.__from_owned(buffer, width);
+        }
+    }
+
+    String right_pad(isize width, char fill = ' ') const {
+        String self = String();
+        // SAFETY: the receiver is a live value for the duration of this call.
+        unsafe { self = *this; }
+        if width < 0 { throw IndexError(); }
+        const int raw_fill = fill as int;
+        if raw_fill < 0 or raw_fill > 0x7F { throw InvalidOperationError(); }
+        const isize len = self.length();
+        if width <= len { return self; }
+        // SAFETY: the fresh buffer is exactly `width` bytes and every byte is written below.
+        unsafe {
+            byte[] buffer = new byte[width];
+            for i in 0..len { buffer[i] = self[i]; }
+            const byte fill_byte = fill as byte;
+            for i in 0..(width - len) { buffer[len + i] = fill_byte; }
+            return String.__from_owned(buffer, width);
+        }
+    }
+
+    // Code-point-width padding; `width` counts Unicode code points and `fill` is any
+    // valid Unicode scalar. A width not exceeding the current count returns the string.
+    String codepoint_left_pad(isize width, utf8.Codepoint fill = 32) const {
+        String self = String();
+        // SAFETY: the receiver is a live value for the duration of this call.
+        unsafe { self = *this; }
+        if width < 0 { throw IndexError(); }
+        const isize count = self.codepoint_count();
+        if width <= count { return self; }
+        const isize pad = width - count;
+        byte[] fill_bytes = new byte[4];
+        const isize fill_width = utf8.encode_into(fill_bytes, 0, fill);
+        const isize len = self.length();
+        const isize maximum = 0x7FFFFFFFFFFFFFFF as isize >> 2;
+        if pad > (maximum - len) / fill_width { throw OutOfMemoryError(); }
+        const isize total = len + pad * fill_width;
+        // SAFETY: the fresh buffer is exactly `total` bytes and every byte is written below.
+        unsafe {
+            byte[] buffer = new byte[total];
+            isize at = 0;
+            for i in 0..pad {
+                for j in 0..fill_width { buffer[at + j] = fill_bytes[j]; }
+                at += fill_width;
+            }
+            for i in 0..len { buffer[at + i] = self[i]; }
+            return String.__from_owned(buffer, total);
+        }
+    }
+
+    String codepoint_right_pad(isize width, utf8.Codepoint fill = 32) const {
+        String self = String();
+        // SAFETY: the receiver is a live value for the duration of this call.
+        unsafe { self = *this; }
+        if width < 0 { throw IndexError(); }
+        const isize count = self.codepoint_count();
+        if width <= count { return self; }
+        const isize pad = width - count;
+        byte[] fill_bytes = new byte[4];
+        const isize fill_width = utf8.encode_into(fill_bytes, 0, fill);
+        const isize len = self.length();
+        const isize maximum = 0x7FFFFFFFFFFFFFFF as isize >> 2;
+        if pad > (maximum - len) / fill_width { throw OutOfMemoryError(); }
+        const isize total = len + pad * fill_width;
+        // SAFETY: the fresh buffer is exactly `total` bytes and every byte is written below.
+        unsafe {
+            byte[] buffer = new byte[total];
+            for i in 0..len { buffer[i] = self[i]; }
+            isize at = len;
+            for i in 0..pad {
+                for j in 0..fill_width { buffer[at + j] = fill_bytes[j]; }
+                at += fill_width;
+            }
+            return String.__from_owned(buffer, total);
+        }
+    }
+
     // Splits into lines on LF or CRLF; a trailing line terminator does not produce an extra
     // empty line. A lone CR is kept as data.
     String[] lines() const {

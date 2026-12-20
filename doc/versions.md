@@ -6128,6 +6128,27 @@ Add `String.lines`, `String.replace` and `last_index_of` to `std.string`.
   write scan, returning a shared copy when no occurrence exists. No layout/ABI change; no
   L1 benchmark or linked-size comparison was run.
 
+#### build 858 — 2026-12-20
+
+Add byte/code-point slicing and padding helpers to `std.string`.
+
+- `left(n)` / `right(n)`: byte slicing; `n` beyond the length returns the whole string,
+  negative `n` or cuts inside a UTF-8 sequence throw `IndexError`.
+- `codepoint_left(n)` / `codepoint_right(n)`: code-point slicing with the same clamping
+  and error rules (malformed input throws `IndexError`).
+- `left_pad(width, fill = ' ')` / `right_pad`: byte target width with a single ASCII
+  `char` fill (non-ASCII fill throws `InvalidOperationError`); width below the byte length
+  returns the string unchanged.
+- `codepoint_left_pad(width, fill = 32)` / `codepoint_right_pad`: code-point target width
+  with any valid `Codepoint` fill; invalid scalar throws `InvalidOperationError`.
+- Specs: `lib_spec/string-api.md`, `lib_spec/style.md`, discussion record updated.
+- Tests: new regression `string_slices` (ASCII/multibyte slicing and boundary errors,
+  codepoint slicing, byte/codepoint padding, non-ASCII fill rejection, invalid fill).
+  Unit 649/649; CTest 340/340; clean build zero warnings.
+- Performance/size: slicing returns shared substrings via `substr` (O(1) backing share);
+  codepoint slicing scans only to the boundary; padding allocates one exact-size byte
+  buffer. No layout/ABI change; no L1 benchmark or linked-size comparison was run.
+
 #### build 850 — 2026-12-18
 
 Align parser and interface lowering with the 0.1 grammar and spec chapters.
