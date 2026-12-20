@@ -6312,6 +6312,36 @@ Implement `std.unicode.case` (locale-independent full case mapping and case fold
   binary searches over sorted mapping tables and an exact-size output buffer. No
   layout/ABI change; no L1 benchmark or linked-size comparison was run.
 
+#### build 865 — 2026-12-20
+
+Implement `std.unicode.normalize` (NFC / NFD / NFKC / NFKD and quick check).
+
+- New `libs/std/unicode/normalize.mu` with embedded `libs/std/unicode/normalize.bin`
+  (126,712 bytes, Unicode 15.0.0, sha256
+  `5b0a3175ae8fedb12d56a5182e2c70f0137a9dfcb8a6a5b5958d8c557e595174`):
+  - `NormalizationForm { Nfc, Nfd, Nfkc, Nfkd }` and
+    `NormalizationQuickCheck { Yes, No, Maybe }`;
+  - `extend String`: `normalize(form)`, `is_normalized(form)`, `quick_check(form)`;
+    malformed UTF-8 in the receiver throws `IndexError`;
+  - recursive canonical/compatibility decomposition tables (Hangul LV/LVT
+    algorithmic), canonical ordering via `std.unicode.combining_class`, standard
+    canonical composition with blocking and Full_Composition_Exclusion handling,
+    quick-check tri-state property ranges.
+- New `tools/unicodegen/gen_normalize.py` + README update: deterministic generator
+  pinned to Python 3.12's UCD 15.0.0; generated tables verified against
+  DerivedNormalizationProps.txt; `--check` passes.
+- Tests: new regression `std_unicode_normalize` (canonical/compatibility/Hangul,
+  canonical ordering, composition blocking and exclusions, quick check states,
+  `is_normalized`, malformed UTF-8). Additionally the implementation passed all
+  19,069 unique rows of Unicode 15.0.0 `NormalizationTest.txt` in a temporary
+  conformance harness. Unit 649/649; CTest 340/340 (unwind and pending).
+- Performance/size: `normalize.bin` adds ~127 KB read-only static data only to
+  programs using `std.unicode.normalize` (plus core `properties.bin` for combining
+  classes); normalization does count/fill passes with exact-size code-point and
+  byte buffers, binary searches for decompositions/compositions/quick-check ranges,
+  and insertion-sort canonical ordering. No layout/ABI change; no L1 benchmark or
+  linked-size comparison was run.
+
 #### build 850 — 2026-12-18
 
 Align parser and interface lowering with the 0.1 grammar and spec chapters.

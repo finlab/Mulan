@@ -27,6 +27,19 @@ language `embed(...)` builtin.
   sha256 `806e9aed…376a73`, `SpecialCasing.txt` `78b29c64…d710f494`,
   `CaseFolding.txt` `cdd49e55…4808a56f7`, `DerivedCoreProperties.txt`
   `d367290b…83e05628d`).
+- `gen_normalize.py` → `libs/std/unicode/normalize.bin` (embedded by
+  `libs/std/unicode/normalize.mu`): fully recursive canonical (NFD) and
+  compatibility (NFKD) decomposition tables (Hangul syllables are algorithmic
+  and excluded), canonical composition pairs `(starter, second) -> composite`
+  derived from two-code-point canonical decompositions that `NFC(a + b)` maps
+  back to the composite (so Full_Composition_Exclusion entries are omitted),
+  and Quick_Check No/Maybe ranges for NFC/NFD/NFKC/NFKD. No is
+  `not is_normalized(form, chr(cp))`; Maybe (NFC/NFKC) is the composition
+  second-element set plus the Hangul V/T jamo ranges. Tables were cross-checked
+  against Unicode 15.0.0 `DerivedNormalizationProps.txt` (sha256
+  `d5687a48…12a29`), and the Mulan implementation was verified against all
+  19,069 unique rows of `NormalizationTest.txt` (sha256 `fb9ac8cc…d57f326`).
 - Regenerate with `python tools/unicodegen/gen_unicode.py` /
-  `python tools/unicodegen/gen_case.py`; verify the committed files with
+  `python tools/unicodegen/gen_case.py` /
+  `python tools/unicodegen/gen_normalize.py`; verify the committed files with
   `--check` (prints the SHA-256 digest).
