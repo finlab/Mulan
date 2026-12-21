@@ -16,6 +16,7 @@ Expected files support two marker lines (stripped before comparison):
 
 Negative cases live in ``tests/regression/errors`` and must fail ``muc --check``.
 Their expected files contain one ``@error <DIAG_ID>`` line per required diagnostic.
+``@error-exact <DIAG_ID> <N>`` additionally requires exactly ``N`` occurrences.
 
 Usage:
     python tests/regression/run.py [--filter SUBSTR] [--muc PATH] [--jobs N] [-v]
@@ -188,22 +189,28 @@ def run_case(muc: Path, libs: Path, name: str, entry: Path, include_dir: Path | 
     return False, lines
 
 
-def parse_error_expected(path: Path) -> tuple[list[str], list[str]]:
+def parse_error_expected(path: Path) -> tuple[list[str], list[str], list[tuple[str, int]]]:
     tokens: list[str] = []
     requires: list[str] = []
+    exact: list[tuple[str, int]] = []
     for line in path.read_text(encoding="utf-8").splitlines():
         if line.startswith("@error "):
             token = line[len("@error ") :].strip()
             if token and token not in tokens:
                 tokens.append(token)
+        elif line.startswith("@error-exact "):
+            parts = line[len("@error-exact ") :].split()
+            if len(parts) == 2 and parts[0] and parts[0] not in tokens:
+                tokens.append(parts[0])
+                exact.append((parts[0], int(parts[1])))
         elif line.startswith("@requires "):
             requires.extend(line[len("@requires ") :].split())
-    return tokens, requires
+    return tokens, requires, exact
 
 
 def run_error_case(muc: Path, libs: Path, name: str, entry: Path, include_dir: Path | None,
                    expected: Path, verbose: bool) -> bool:
-    want, _ = parse_error_expected(expected)
+    want, _, exact = parse_error_expected(expected)
     if not want:
         return False, [f"FAIL {name}: no @error marker in {expected}"]
     cmd = [str(muc), "-I", str(libs)]
@@ -216,9 +223,16 @@ def run_error_case(muc: Path, libs: Path, name: str, entry: Path, include_dir: P
         return False, [f"FAIL {name}: timed out after {RUN_TIMEOUT}s"]
     output = (stdout_bytes + stderr_bytes).decode("utf-8", errors="replace")
     missing = [token for token in want if token not in output]
-    ok = returncode != 0 and not missing
+    wrong_counts = [
+        f"{token} (got {output.count(token)}, want {count})"
+        for token, count in exact
+        if output.count(token) != count
+    ]
+    ok = returncode != 0 and not missing and not wrong_counts
     if ok:
         return True, [f"PASS {name}"]
+    if wrong_counts:
+        missing = missing + wrong_counts
     lines = [f"FAIL {name} (exit {returncode}, missing {missing})"]
     if verbose or missing:
         lines += ["--- diagnostics ---", output.rstrip("\n")]
@@ -314,7 +328,7 @@ def main() -> int:
             expected = ERRORS_EXPECTED / (name + ".txt")
             if not expected.is_file():
                 return "fail", [f"FAIL {name}: missing {expected}"]
-            _, requires = parse_error_expected(expected)
+            _, requires, _ = parse_error_expected(expected)
             missing = [feature for feature in requires if feature not in features]
             if missing:
                 return "skip", skip_lines(name, missing)

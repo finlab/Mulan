@@ -1,0 +1,1 @@
+@error-exact E_BORROW_ROOT_MOVED 2

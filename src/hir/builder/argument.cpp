@@ -715,9 +715,6 @@ std::optional<hir::HirPlace> HirBuilder::resolve_ref_assignment_place(
           pointer_type, span,
           hir::HirDynamicCall{receiver_value, interface_type, *slot,
                               std::move(index_values)});
-      if (receiver.has_value()) {
-        check_local_borrow_access(*receiver, span, for_write);
-      }
       const LocalId temp = add_local(interner_.intern("$ref"), pointer_type, false,
                                      false, span, false);
       if (receiver.has_value()) {
@@ -791,9 +788,6 @@ std::optional<hir::HirPlace> HirBuilder::resolve_ref_assignment_place(
       error(span, DiagId::SemaConstAssignment,
             "cannot assign through a const ref operator[]");
       return std::nullopt;
-    }
-    if (receiver.has_value()) {
-      check_local_borrow_access(*receiver, span, for_write);
     }
     const HirExprId pointer = build_operator_call_multi(selected, receiver, base_value,
                                                         index_values, span);
