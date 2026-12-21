@@ -13,7 +13,7 @@ use std.cursors;
 // object shared with item cursors, so cursors keep the storage alive and carry a
 // borrow count that blocks structural mutation (BorrowConflictError).
 
-public class VectorState<T: movable(T) & is_value(T)> {
+public class VectorState<T: movable(T) & (is_value(T) | is_reference(T))> {
 private:
     isize read_borrows;
     isize mut_borrows;
@@ -542,7 +542,7 @@ public:
 
 // Read-only borrowed item cursor. Copying a cursor keeps both positions and retains the
 // shared borrow count; moving transfers the cursor and its guard.
-public struct VectorItemsCursor<T: movable(T) & is_value(T)> : IConstRefCursor<T> {
+public struct VectorItemsCursor<T: movable(T) & (is_value(T) | is_reference(T))> : IConstRefCursor<T> {
 private:
     VectorState<T> state;
     isize index;
@@ -617,7 +617,7 @@ public:
 }
 
 // Mutable borrowed item cursor.
-public struct VectorItemsMutCursor<T: movable(T) & is_value(T)> : IRefCursor<T> {
+public struct VectorItemsMutCursor<T: movable(T) & (is_value(T) | is_reference(T))> : IRefCursor<T> {
 private:
     VectorState<T> state;
     isize index;
@@ -691,7 +691,7 @@ public:
     }
 }
 
-public class Vector<T: movable(T) & is_value(T)> {
+public class Vector<T: movable(T) & (is_value(T) | is_reference(T))> {
 private:
     VectorState<T> state;
 

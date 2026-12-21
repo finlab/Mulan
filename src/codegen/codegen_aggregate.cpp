@@ -331,25 +331,23 @@ namespace codegen_detail {
       const TypeId element = types_.unqualified(types_.info(base).element);
       llvm::Value* element_size = llvm::ConstantInt::get(
           llvm::Type::getInt64Ty(context_), (types_.info(element).bits + 7) / 8);
-      const bool struct_dtor = types_.kind(element) == TypeKind::Struct &&
-                               unit_.destructors.contains(element.value());
-      const bool element_aggregate = !struct_dtor && aggregate_lifecycle(element);
+      const bool element_aggregate = aggregate_lifecycle(element);
       const bool interface_element = types_.is_interface_value(element);
-      llvm::Function* hook =
-          struct_dtor || element_aggregate
-              ? array_release_struct_hook_
-              : interface_element ? array_release_interface_hook_
-                                  : array_release_hook_;
+      const bool class_element = types_.is_class(element);
+      const bool other_handle_element =
+          !element_aggregate && !interface_element && !class_element &&
+          types_.needs_lifecycle(element);
+      llvm::Function* hook = array_release_hook_;
       llvm::Value* element_drop =
-          struct_dtor
-              ? static_cast<llvm::Value*>(
-                    llvm_functions_.at(unit_.destructors.at(element.value()).value()))
-              : types_.is_class(element)
-                          ? static_cast<llvm::Value*>(class_drop(element))
-                          : element_aggregate
-                                ? static_cast<llvm::Value*>(aggregate_release_fn(element))
-                                : llvm::ConstantPointerNull::get(
-                                      llvm::PointerType::getUnqual(context_));
+          llvm::ConstantPointerNull::get(llvm::PointerType::getUnqual(context_));
+      if (element_aggregate || other_handle_element) {
+        hook = array_release_struct_hook_;
+        element_drop = aggregate_release_fn(element);
+      } else if (interface_element) {
+        hook = array_release_interface_hook_;
+      } else if (class_element) {
+        element_drop = class_drop(element);
+      }
       builder.CreateCall(
           hook, {value, element_size, element_drop,
                  llvm::ConstantInt::get(
@@ -478,6 +476,22 @@ namespace codegen_detail {
     if (const auto found = aggregate_release_fn_.find(base.value());
         found != aggregate_release_fn_.end()) {
       return found->second;
+    }
+    const TypeKind kind = types_.kind(base);
+    if (kind != TypeKind::Struct && kind != TypeKind::Array &&
+        kind != TypeKind::Variant) {
+      // Handle-like element (dynamic array, delegate, weak, ...): a release-at-address
+      // thunk so dynamic arrays can release every handle element when their RC drops.
+      llvm::Type* ptr = llvm::PointerType::getUnqual(context_);
+      llvm::Function* function = llvm::Function::Create(
+          llvm::FunctionType::get(llvm::Type::getVoidTy(context_), {ptr}, false),
+          llvm::GlobalValue::InternalLinkage,
+          "muc_rt_release_value_" + std::to_string(id.value()), *module_);
+      aggregate_release_fn_[base.value()] = function;
+      llvm::IRBuilder<> builder(llvm::BasicBlock::Create(context_, "entry", function));
+      emit_release_at(builder, base, function->getArg(0));
+      builder.CreateRetVoid();
+      return function;
     }
     return build_aggregate_fn(base, false, aggregate_release_fn_);
   }

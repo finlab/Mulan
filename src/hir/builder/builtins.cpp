@@ -331,9 +331,9 @@ HirExprId HirBuilder::build_builtin_construct_at(const ast::CallExpr& call, Span
           "'construct_at' pointer does not point to the requested type");
     return make_error(span);
   }
-  if (types_.is_class(type) || types_.is_interface_value(type) || types_.is_void(type)) {
+  if (types_.is_void(type) || types_.is_elements(type)) {
     error(span, DiagId::SemaUnsupported,
-          "'construct_at' supports value types (struct, array, scalar), not class handles");
+          "'construct_at' requires a storable type (not 'void' or 'Elements<T>')");
     return make_error(span);
   }
 
@@ -373,10 +373,16 @@ HirExprId HirBuilder::build_builtin_construct_at(const ast::CallExpr& call, Span
       [&](const PlaceBuilder& make_place, TypeId current) {
         current = types_.unqualified(current);
         if (!types_.valid(current) || types_.is_error(current)) return;
-        if (types_.is_class(current) || types_.is_interface_value(current) ||
-            types_.is_void(current)) {
+        if (types_.is_void(current) || types_.is_elements(current)) {
           error(span, DiagId::SemaUnsupported,
                 "'construct_at' cannot default-construct this type");
+          return;
+        }
+        if (types_.is_class(current) || types_.is_interface_value(current) ||
+            types_.is_dynamic_array(current) || types_.is_delegate(current) ||
+            types_.is_weak(current)) {
+          // Handle/reference slots default to null.
+          zero_place(make_place(), current);
           return;
         }
         if (types_.is_struct(current) || types_.is_variant(current) ||
@@ -663,9 +669,9 @@ HirStmtId HirBuilder::build_builtin_destroy_at(const ast::CallExpr& call, Span s
           "'destroy_at' pointer does not point to the requested type");
     return unit_.add_stmt(span, hir::HirBlock{});
   }
-  if (types_.is_class(type) || types_.is_interface_value(type) || types_.is_void(type)) {
+  if (types_.is_void(type) || types_.is_elements(type)) {
     error(span, DiagId::SemaUnsupported,
-          "'destroy_at' supports value types (struct, array, scalar), not class handles");
+          "'destroy_at' requires a storable type (not 'void' or 'Elements<T>')");
     return unit_.add_stmt(span, hir::HirBlock{});
   }
   const LocalId pointer_local =

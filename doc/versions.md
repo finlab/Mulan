@@ -6612,6 +6612,28 @@ compiler fixes needed to support it.
   program IR. No L1 benchmark or linked-size comparison was run, so no faster/smaller claim is
   made.
 
+#### build 879 — 2026-12-21
+
+Support reference/handle element types in `std.vector`.
+
+- `Vector`/`VectorState`/cursor constraints accept every storable movable type:
+  `T: movable(T) & (is_value(T) | is_reference(T))` (value types, class handles, interface/`dynamic I`
+  values, dynamic arrays `T[]`, delegates, `Weak<T>`; `void`/`Elements<T>` still rejected).
+- `construct_at`/`destroy_at` builtins accept handle slots: default construction writes null; value
+  form copies (retains) or moves (transfers and zeroes source) handles; destruction releases the
+  handle and clears the slot. `std.mem.alloc_object`/`free_object`/`alloc_object_array`/
+  `free_object_array` drop the `is_value(T)` constraint so raw storage can hold handle slots.
+- Codegen: dynamic-array release releases lifecycle handle elements through address-based
+  release-at-address thunks (also fixing nested dynamic arrays and delegate/weak element leaks), and
+  user-destructor struct array elements now go through the full destructor-plus-fields release path.
+- Regression: `std_vector_handles` covers class handles (copy/first/find/clone/to_array/pop_back/clear,
+  handle lifetime and validity after clear), dynamic-array elements (nested array release), capturing
+  delegates (env release), weak handles and `dynamic I` interface values; all live/allocator counts
+  return to zero. Full CTest 340/340, regression 1397/1397; `muc --version` reports build 879.
+- Performance/size: handle-slot construction/destruction uses existing retain/release/RC paths;
+  dynamic-array release adds a per-element release thunk only for lifecycle handle elements. No L1
+  benchmark or linked-size comparison was run, so no faster/smaller claim is made.
+
 #### build 878 — 2026-12-21
 
 Close the remaining build-876 diagnostics and lifecycle findings across the compiler, stdlib, and

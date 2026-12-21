@@ -68,7 +68,7 @@ public unsafe void free_aligned(void* pointer) {
 // The caller initializes the object and releases the storage with `free_object<T>`.
 /// # Safety
 /// The returned storage is uninitialized and must be constructed before it is read.
-public unsafe T* alloc_object<T: is_value(T)>() {
+public unsafe T* alloc_object<T: is_value(T) | is_reference(T)>() {
     if sizeof(T) == 0 {
         // Zero-sized objects need no storage; return a non-null, aligned pointer that is
         // never dereferenced for a memory access (00 decision 107).
@@ -86,7 +86,7 @@ public unsafe T* alloc_object<T: is_value(T)>() {
 // Frees storage returned by `alloc_object<T>`; storage only, no destructor (C `free`).
 /// # Safety
 /// `pointer` must come from `alloc_object<T>` and be freed exactly once.
-public unsafe void free_object<T: is_value(T)>(T* pointer) {
+public unsafe void free_object<T: is_value(T) | is_reference(T)>(T* pointer) {
     if sizeof(T) == 0 { return; }
     // SAFETY: the pointer must come from alloc_object<T> and be freed exactly once.
     unsafe {
@@ -109,7 +109,7 @@ public builtin void destroy_at<T>(T* pointer);
 // Allocates raw storage for `n` values of T. No construction, no zero initialization.
 /// # Safety
 /// The returned storage is uninitialized; the caller constructs the elements before use.
-public unsafe T* alloc_object_array<T: is_value(T)>(isize n) {
+public unsafe T* alloc_object_array<T: is_value(T) | is_reference(T)>(isize n) {
     if n < 0 { throw InvalidOperationError(); }
     if n == 0 { return null; }
     if sizeof(T) == 0 {
@@ -137,7 +137,7 @@ public unsafe T* alloc_object_array<T: is_value(T)>(isize n) {
 // Frees storage returned by `alloc_object_array<T>`; storage only, no destructor.
 /// # Safety
 /// `pointer` must come from `alloc_object_array<T>` and be freed exactly once.
-public unsafe void free_object_array<T: is_value(T)>(T* pointer, isize n) {
+public unsafe void free_object_array<T: is_value(T) | is_reference(T)>(T* pointer, isize n) {
     if pointer == null or sizeof(T) == 0 { return; }
     // SAFETY: the pointer must come from alloc_object_array<T> and be freed exactly once.
     unsafe {
