@@ -407,9 +407,9 @@ void HirBuilder::emit_fresh_init(std::vector<HirStmtId>& out,
   out.push_back(unit_.add_stmt(span, hir::HirAssign{destination, value}));
 }
 
-HirStmtId HirBuilder::build_variant_assignment(const hir::HirPlace& destination,
+HirStmtId HirBuilder::build_variant_assignment(const hir::HirPlace& destination_in,
                                                HirExprId value, bool moving, Span span) {
-  const TypeId type = place_type(destination);
+  const TypeId type = place_type(destination_in);
   // Copy: interning pointer types below can reallocate the type table's storage.
   const TypeInfo info = types_.info(type);
   if (moving) {
@@ -467,9 +467,35 @@ HirStmtId HirBuilder::build_variant_assignment(const hir::HirPlace& destination,
         unit_.add_stmt(span, hir::HirLocalDecl{temp, value}));
     source = hir::HirPlace{temp, {}};
   }
-  if (source_is_move && place_key(destination) == place_key(source)) {
+  // Compare the full place: runtime-indexed projections share a local but address
+  // distinct slots, so the lossy place_key must not drive the self-move check.
+  if (source_is_move && hir_detail::same_place(destination_in, source)) {
     error(span, DiagId::SemaUnsupported, "cannot move a value into itself");
     return {};
+  }
+  // A runtime-indexed place copied into the tag/payload/release places would reuse the
+  // same index expression node under several parents (HIR is a tree), and evaluating the
+  // index once is the language semantics. Stabilize such places to a pointer temporary.
+  const auto stabilize_place = [&](const hir::HirPlace& place) {
+    if (!place_has_dynamic_projection(place)) return place;
+    const TypeId place_t = place_type(place);
+    const TypeId pointer_t = types_.pointer_to(place_t);
+    const HirExprId address = unit_.add_expr(pointer_t, span, hir::HirAddressOf{place});
+    const LocalId temp = add_local(interner_.intern("$tmp_variant_place"), pointer_t,
+                                   false, false, span);
+    pending_stmts_.push_back(unit_.add_stmt(span, hir::HirLocalDecl{temp, address}));
+    return hir::HirPlace{temp, {hir::HirProjection{
+                                   hir::HirProjection::Kind::Deref, HirExprId{}, 0}}};
+  };
+  const hir::HirPlace destination = stabilize_place(destination_in);
+  if (reuse_value_expr && place_has_dynamic_projection(source)) {
+    source = stabilize_place(source);
+    hir::HirExpr& source_expr = unit_.expr(value);
+    if (auto* move = std::get_if<hir::HirMove>(&source_expr.data)) {
+      move->place = source;
+    } else if (auto* read = std::get_if<hir::HirPlaceRead>(&source_expr.data)) {
+      read->place = source;
+    }
   }
   const auto with_tag = [](hir::HirPlace place) {
     place.projections.push_back(hir::HirProjection{

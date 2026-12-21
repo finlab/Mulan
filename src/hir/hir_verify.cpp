@@ -46,7 +46,9 @@ class Verifier {
     }
     for (std::size_t i = 0; i < unit_.function_count(); ++i) {
       verify_function(unit_.function(FuncId{static_cast<std::uint32_t>(i)}));
-      if (!error_.empty()) return error_;
+      if (!error_.empty()) {
+        return error_ + " (function " + std::to_string(i) + ")";
+      }
     }
     for (std::size_t i = 0; i < expr_seen_.size(); ++i) {
       if (!expr_seen_[i]) {
@@ -557,7 +559,8 @@ class Verifier {
       return;
     }
     if (expr_seen_[id.value()]) {
-      fail("expression " + std::to_string(id.value()) + ": referenced twice");
+      fail("expression " + std::to_string(id.value()) + ": referenced twice (span " +
+           std::to_string(unit_.expr(id).span.begin) + ")");
       return;
     }
     expr_seen_[id.value()] = true;
