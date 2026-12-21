@@ -185,108 +185,26 @@ std::optional<FuncId> HirBuilder::resolve_generic_call(
     }
     return false;
   };
-  struct InferenceConflict {
-    InternedString param;
-    TypeId first = TypeId{};
-    TypeId second = TypeId{};
-    std::size_t first_arg = 0;
-    std::size_t second_arg = 0;
-    bool target = false;
-  };
-  struct ShapeFailure {
-    std::size_t argument = 0;
-    const ast::TypeExpr* pattern = nullptr;
-    TypeId actual = TypeId{};
-    std::vector<InternedString> unbound;
-  };
-  std::vector<ShapeFailure> shape_failures;
-  std::optional<InferenceConflict> inference_conflict;
-  // `infer_argument` is the current argument index; `infer_target` marks target-type inference.
-  std::size_t infer_argument = std::string::npos;
-  bool infer_target = false;
-  std::unordered_set<InternedString> inferred_params;
-  std::unordered_map<InternedString, std::size_t> inferred_at;
-  std::unordered_set<InternedString> target_bound;
-  const auto collect_pattern_params = [&](const auto& self, const ast::TypeExpr* type,
-                                          std::vector<InternedString>& out) -> void {
-    if (type == nullptr) return;
-    if (const auto param = is_type_param(type); param.has_value()) {
-      if (std::find(out.begin(), out.end(), *param) == out.end()) out.push_back(*param);
-      return;
-    }
-    if (type->kind == ast::NodeKind::GenericType) {
-      for (const ast::TypeExpr* argument :
-           static_cast<const ast::GenericType&>(*type).args) {
-        self(self, argument, out);
-      }
-      return;
-    }
-    if (type->kind == ast::NodeKind::PointerType) {
-      self(self, static_cast<const ast::PointerType&>(*type).element, out);
-      return;
-    }
-    if (type->kind == ast::NodeKind::ArrayType) {
-      self(self, static_cast<const ast::ArrayType&>(*type).element, out);
-      return;
-    }
-    if (type->kind == ast::NodeKind::FunctionType) {
-      const auto& function = static_cast<const ast::FunctionType&>(*type);
-      for (const ast::TypeExpr* parameter : function.params) self(self, parameter, out);
-      self(self, function.return_type, out);
-    }
-  };
-  const auto record_shape_failure = [&](const ast::TypeExpr* pattern, TypeId actual) {
-    if (infer_target || infer_argument == std::string::npos) return;
-    if (types_.is_error(actual) || types_.is_void(actual) || types_.is_null(actual)) return;
-    std::vector<InternedString> parameters;
-    collect_pattern_params(collect_pattern_params, pattern, parameters);
-    std::vector<InternedString> unbound;
-    for (InternedString parameter : parameters) {
-      // A parameter the target type bound still names the expected argument shape.
-      if (!type_bindings_.contains(parameter) || target_bound.contains(parameter)) {
-        unbound.push_back(parameter);
-      }
-    }
-    if (unbound.empty()) return;  // all parameters are fixed by arguments: a plain mismatch
-    for (const ShapeFailure& existing : shape_failures) {
-      if (existing.argument == infer_argument) return;
-    }
-    shape_failures.push_back({infer_argument, pattern, actual, std::move(unbound)});
-  };
-  // Structural inference: binds type parameters inside `Option<T>` / `Result<T, E>`,
-  // pointers, arrays, and function/delegate types from the argument's type.
+  // Binds type parameters in an AST parameter pattern from an untyped argument type.
+  // Used only for ref/move and value-parameter arguments, whose formal type cannot be
+  // lowered until value parameters are known.
   const auto infer_bindings = [&](const auto& self, const ast::TypeExpr* pattern,
                                   TypeId actual) -> void {
     if (pattern == nullptr || types_.is_error(actual)) return;
-    // A const-qualified target still names the same instantiated type for inference.
-    if (types_.is_const(actual)) actual = types_.unqualified(actual);
+    actual = types_.unqualified(actual);
     if (const auto param = is_type_param(pattern); param.has_value()) {
       if (types_.is_void(actual) || types_.is_null(actual)) return;
       const auto existing = type_bindings_.find(*param);
       if (existing == type_bindings_.end()) {
         type_bindings_[*param] = actual;
-      } else if (inference_active() && types_.is_infer(existing->second)) {
-        if (!unify_inference(existing->second, actual, InferenceOrigin::Argument,
-                             Span{})) {
-          if (InferenceVar* var = inference_->find(existing->second);
-              var != nullptr && !var->conflict_type.has_value()) {
-            var->conflict_type = actual;
-          }
-        }
-      } else if (existing->second != actual) {
-        if (!inference_conflict) {
-          inference_conflict = InferenceConflict{*param, existing->second, actual, 0, 0,
-                                                 infer_target};
-        }
+      } else if (inference_active()) {
+        (void)unify_inference(existing->second, actual, InferenceOrigin::Argument, Span{});
       }
       return;
     }
     if (pattern->kind == ast::NodeKind::FunctionType) {
       const auto& function = static_cast<const ast::FunctionType&>(*pattern);
-      if (!types_.is_function_pointer(actual) && !types_.is_delegate(actual)) {
-        record_shape_failure(pattern, actual);
-        return;
-      }
+      if (!types_.is_function_pointer(actual) && !types_.is_delegate(actual)) return;
       const TypeInfo& info = types_.info(actual);
       const auto callable_mode = [](ast::ParamMode mode) {
         if (mode == ast::ParamMode::Ref) return CallableParamMode::Ref;
@@ -300,88 +218,52 @@ std::optional<FuncId> HirBuilder::resolve_generic_call(
         const CallableParamMode actual_mode =
             i < info.param_modes.size() ? info.param_modes[i]
                                         : CallableParamMode::Value;
-        if (pattern_mode != actual_mode) {
-          record_shape_failure(pattern, actual);
-          return;
-        }
+        if (pattern_mode != actual_mode) return;
         self(self, function.params[i], info.fields[i].type);
       }
       self(self, function.return_type, info.element);
       return;
     }
     if (pattern->kind == ast::NodeKind::PointerType) {
-      if (types_.is_pointer(actual)) {
+      if (types_.is_pointer(actual) || types_.kind(actual) == TypeKind::Array) {
         self(self, static_cast<const ast::PointerType&>(*pattern).element,
              types_.info(actual).element);
-        return;
       }
-      // A static array decays to a pointer; inference uses the element type (S10.4.R03.2).
-      if (types_.kind(actual) == TypeKind::Array) {
-        self(self, static_cast<const ast::PointerType&>(*pattern).element,
-             types_.info(actual).element);
-        return;
-      }
-      record_shape_failure(pattern, actual);
       return;
     }
     if (pattern->kind == ast::NodeKind::ArrayType) {
       const auto& array_pattern = static_cast<const ast::ArrayType&>(*pattern);
       const bool pattern_dynamic = array_pattern.length == nullptr;
-      const bool matches =
-          pattern_dynamic ? types_.is_dynamic_array(actual)
-                          : types_.kind(actual) == TypeKind::Array;
-      if (matches) {
-        self(self, array_pattern.element, types_.info(actual).element);
-      } else {
-        record_shape_failure(pattern, actual);
-      }
+      const bool matches = pattern_dynamic ? types_.is_dynamic_array(actual)
+                                           : types_.kind(actual) == TypeKind::Array;
+      if (matches) self(self, array_pattern.element, types_.info(actual).element);
       return;
     }
-    if (pattern->kind == ast::NodeKind::GenericType) {
-      const auto& generic = static_cast<const ast::GenericType&>(*pattern);
-      std::string_view pattern_name = interner_.view(generic.name);
-      if (const std::size_t dot = pattern_name.rfind('.');
-          dot != std::string_view::npos) {
-        pattern_name = pattern_name.substr(dot + 1);
-      }
-      if (pattern_name == "Elements" && generic.args.size() == 1 &&
-          generic.args[0] != nullptr) {
-        TypeId element{};
-        if (types_.is_elements(actual)) {
-          element = types_.info(actual).element;
-        } else if (types_.kind(actual) == TypeKind::Array ||
-                   types_.is_dynamic_array(actual)) {
-          element = types_.info(actual).element;
-        }
-        if (types_.valid(element) && !types_.is_error(element)) {
-          self(self, generic.args[0], element);
-          return;
-        }
-      }
-      if (const auto found = generic_instance_args_.find(actual.value());
-          found != generic_instance_args_.end()) {
-        std::string_view pattern_name = interner_.view(generic.name);
-        if (const std::size_t dot = pattern_name.rfind('.');
-            dot != std::string_view::npos) {
-          pattern_name = pattern_name.substr(dot + 1);
-        }
-        if (found->second.name == pattern_name) {
-          std::size_t type_index = 0;
-          for (const ast::TypeExpr* argument : generic.args) {
-            if (argument == nullptr) continue;  // value argument position
-            if (type_index >= found->second.type_arguments.size()) break;
-            self(self, argument, found->second.type_arguments[type_index++]);
-          }
-          return;
-        }
-      }
-    }
-    if (pattern->kind != ast::NodeKind::GenericType || !types_.is_variant(actual)) {
-      record_shape_failure(pattern, actual);
-      return;
-    }
+    if (pattern->kind != ast::NodeKind::GenericType) return;
     const auto& generic = static_cast<const ast::GenericType&>(*pattern);
-    const std::string_view name = interner_.view(generic.name);
+    std::string_view pattern_name = interner_.view(generic.name);
+    if (const std::size_t dot = pattern_name.rfind('.');
+        dot != std::string_view::npos) {
+      pattern_name = pattern_name.substr(dot + 1);
+    }
+    if (pattern_name == "Elements" && generic.args.size() == 1 &&
+        generic.args[0] != nullptr &&
+        (types_.is_elements(actual) || types_.kind(actual) == TypeKind::Array ||
+         types_.is_dynamic_array(actual))) {
+      self(self, generic.args[0], types_.info(actual).element);
+      return;
+    }
+    if (const auto found = generic_instance_args_.find(actual.value());
+        found != generic_instance_args_.end() && found->second.name == pattern_name) {
+      std::size_t type_index = 0;
+      for (const ast::TypeExpr* argument : generic.args) {
+        if (argument == nullptr) continue;  // value argument position
+        if (type_index >= found->second.type_arguments.size()) break;
+        self(self, argument, found->second.type_arguments[type_index++]);
+      }
+      return;
+    }
+    if (!types_.is_variant(actual)) return;
     const TypeInfo& info = types_.info(actual);
     const auto payload_of = [&](std::string_view alternative_name,
                                 std::size_t index) -> std::optional<TypeId> {
@@ -392,24 +274,18 @@ std::optional<FuncId> HirBuilder::resolve_generic_call(
       }
       return std::nullopt;
     };
-    if (name == "Option" && generic.args.size() == 1) {
+    if (pattern_name == "Option" && generic.args.size() == 1) {
       if (const auto some = payload_of("Some", 0); some.has_value()) {
         self(self, generic.args[0], *some);
-        return;
       }
-    } else if (name == "Result" && generic.args.size() == 2) {
-      bool matched = false;
+    } else if (pattern_name == "Result" && generic.args.size() == 2) {
       if (const auto ok = payload_of("Ok", 0); ok.has_value()) {
         self(self, generic.args[0], *ok);
-        matched = true;
       }
       if (const auto err = payload_of("Err", 0); err.has_value()) {
         self(self, generic.args[1], *err);
-        matched = true;
       }
-      if (matched) return;
     }
-    record_shape_failure(pattern, actual);
   };
   const auto value_param_at = [&](InternedString candidate) -> bool {
     for (std::size_t i = 0; i < declaration->type_params.size(); ++i) {
@@ -487,7 +363,6 @@ std::optional<FuncId> HirBuilder::resolve_generic_call(
       args.push_back(build_expr(*call.args[i], TypeId{}));
       continue;
     }
-    infer_argument = i;
     const ast::Param& param = declaration->params[i];
     const std::optional<InternedString> parameter = is_type_param(param.type);
     if (param.mode == ast::ParamMode::Ref ||
@@ -553,7 +428,6 @@ std::optional<FuncId> HirBuilder::resolve_generic_call(
       }
     }
   }
-  infer_argument = std::string::npos;
   const bool exact_arity = call.args.size() >= required_params &&
                            call.args.size() <= declaration->params.size();
   bool inference_failed = !exact_arity;
