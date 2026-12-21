@@ -259,6 +259,8 @@ class HirBuilder {
   void build_function_body(const BodyEntry& entry);
 
   [[nodiscard]] HirStmtId build_block(const ast::BlockStmt& block);
+  // Lowers a block's statements into an existing block with the block's lexical scope.
+  void build_block_into(const ast::BlockStmt& block, hir::HirBlock& out);
   [[nodiscard]] HirStmtId build_stmt(const ast::Stmt& stmt);
   [[nodiscard]] HirStmtId build_stmt_impl(const ast::Stmt& stmt);
   // Statements emitted while lowering an expression (rvalue materialization).

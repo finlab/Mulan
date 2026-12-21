@@ -248,10 +248,7 @@ HirStmtId HirBuilder::build_for_in_cursor(const ast::ForInStmt& for_in,
     if (para_for_ctx_.has_value()) {
       build_para_for_body(for_in, value_local, LocalId{}, span, iter_block);
     } else if (for_in.body != nullptr) {
-      for (const ast::Stmt* statement : for_in.body->stmts) {
-        const HirStmtId id = build_stmt(*statement);
-        if (id.valid()) iter_block.stmts.push_back(id);
-      }
+      build_block_into(*for_in.body, iter_block);
     }
     --move_barrier_depth_;
     --control_depth_;
@@ -415,10 +412,7 @@ HirStmtId HirBuilder::build_for_in_cursor(const ast::ForInStmt& for_in,
   if (para_for_ctx_.has_value()) {
     build_para_for_body(for_in, value_local, LocalId{}, span, body_block);
   } else if (for_in.body != nullptr) {
-    for (const ast::Stmt* statement : for_in.body->stmts) {
-      const HirStmtId id = build_stmt(*statement);
-      if (id.valid()) body_block.stmts.push_back(id);
-    }
+    build_block_into(*for_in.body, body_block);
   }
   --move_barrier_depth_;
   --control_depth_;
@@ -712,10 +706,7 @@ HirStmtId HirBuilder::build_for_in_container(const ast::ForInStmt& for_in,
   if (para_for_ctx_.has_value()) {
     build_para_for_body(for_in, value_local, index_local, span, body_block);
   } else if (for_in.body != nullptr) {
-    for (const ast::Stmt* statement : for_in.body->stmts) {
-      const HirStmtId id = build_stmt(*statement);
-      if (id.valid()) body_block.stmts.push_back(id);
-    }
+    build_block_into(*for_in.body, body_block);
   }
   --move_barrier_depth_;
   --control_depth_;
@@ -911,10 +902,7 @@ HirStmtId HirBuilder::build_for_in_range(const ast::ForInStmt& for_in) {
   if (para_for_ctx_.has_value()) {
     build_para_for_body(for_in, value_local, index_local, span, body_block);
   } else if (for_in.body != nullptr) {
-    for (const ast::Stmt* statement : for_in.body->stmts) {
-      const HirStmtId id = build_stmt(*statement);
-      if (id.valid()) body_block.stmts.push_back(id);
-    }
+    build_block_into(*for_in.body, body_block);
   }
   --move_barrier_depth_;
   --control_depth_;
@@ -1097,17 +1085,10 @@ HirStmtId HirBuilder::build_for_in(const ast::ForInStmt& for_in) {
     return {};
   }
   if (for_in.range_end != nullptr) return build_for_in_range(for_in);
-  // S05.2.R04.8: a borrowed binding needs addressable element storage. Materializing a
-  // temporary would make every write through the binding disappear into the hidden copy.
-  if (for_in.by_reference && !place_capable_expr(*for_in.iterable)) {
-    error(for_in.iterable->span, DiagId::SemaTypeMismatch,
-          "a 'for ref' binding requires an addressable sequence, not a temporary");
-    return {};
-  }
+  const bool iterable_is_place = place_capable_expr(*for_in.iterable);
   std::optional<hir::HirPlace> iterable =
-      place_capable_expr(*for_in.iterable)
-          ? resolve_place(*for_in.iterable)
-          : materialize_place(*for_in.iterable);
+      iterable_is_place ? resolve_place(*for_in.iterable)
+                        : materialize_place(*for_in.iterable);
   if (!iterable) return {};
   check_moved_place(*iterable, for_in.span);
   check_union_field_read(*iterable, for_in.span);
@@ -1158,6 +1139,8 @@ HirStmtId HirBuilder::build_for_in(const ast::ForInStmt& for_in) {
                       variant_alt(next_return, "None").has_value();
       }
       if (has_iterator || (has_next && (has_current || option_next))) {
+        // A cursor temporary is materialized once as a hidden local whose lifetime covers
+        // the loop (05 S05.2.R04.8), so a borrowed binding over it is sound.
         return build_for_in_cursor(for_in, *iterable, array_type);
       }
       if (has_next && !has_current && !option_next) {
@@ -1169,10 +1152,22 @@ HirStmtId HirBuilder::build_for_in(const ast::ForInStmt& for_in) {
                   type_name(actual) + "'");
         return {};
       }
+      // S05.2.R04.8: a borrowed binding needs addressable element storage. Materializing a
+      // temporary would make every write through the binding disappear into the hidden copy.
+      if (for_in.by_reference && !iterable_is_place) {
+        error(for_in.iterable->span, DiagId::SemaTypeMismatch,
+              "a 'for ref' binding requires an addressable sequence, not a temporary");
+        return {};
+      }
       return build_for_in_container(for_in, *iterable, array_type);
     }
     error(for_in.iterable->span, DiagId::SemaTypeMismatch,
           "for-in requires an array, a dynamic array, or a container with length()/operator[] or an Option<T> next() / bool next()+current() cursor");
+    return {};
+  }
+  if (for_in.by_reference && !iterable_is_place) {
+    error(for_in.iterable->span, DiagId::SemaTypeMismatch,
+          "a 'for ref' binding requires an addressable sequence, not a temporary");
     return {};
   }
   const TypeInfo& array = types_.info(array_type);
@@ -1357,10 +1352,7 @@ HirStmtId HirBuilder::build_for_in(const ast::ForInStmt& for_in) {
   if (para_for_ctx_.has_value()) {
     build_para_for_body(for_in, value_local, index_local, span, body_block);
   } else if (for_in.body != nullptr) {
-    for (const ast::Stmt* statement : for_in.body->stmts) {
-      const HirStmtId id = build_stmt(*statement);
-      if (id.valid()) body_block.stmts.push_back(id);
-    }
+    build_block_into(*for_in.body, body_block);
   }
   --move_barrier_depth_;
   --control_depth_;

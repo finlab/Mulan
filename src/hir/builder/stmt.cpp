@@ -34,22 +34,26 @@ namespace muc {
 using namespace hir_detail;
 
 HirStmtId HirBuilder::build_block(const ast::BlockStmt& block) {
+  hir::HirBlock lowered;
+  build_block_into(block, lowered);
+  return unit_.add_stmt(block.span, std::move(lowered));
+}
+
+void HirBuilder::build_block_into(const ast::BlockStmt& block, hir::HirBlock& out) {
   auto saved_scope = scope_;
   scope_marks_.push_back(static_cast<std::uint32_t>(current_->locals.size()));
   scope_declared_.push_back({});
   const std::size_t saved_borrows = active_local_borrows_.size();
   ++block_depth_;
-  hir::HirBlock lowered;
   for (const ast::Stmt* statement : block.stmts) {
     const HirStmtId id = build_stmt(*statement);
-    if (id.valid()) lowered.stmts.push_back(id);
+    if (id.valid()) out.stmts.push_back(id);
   }
   --block_depth_;
   active_local_borrows_.resize(saved_borrows);
   scope_marks_.pop_back();
   scope_declared_.pop_back();
   scope_ = std::move(saved_scope);
-  return unit_.add_stmt(block.span, std::move(lowered));
 }
 
 HirStmtId HirBuilder::build_stmt(const ast::Stmt& statement) {

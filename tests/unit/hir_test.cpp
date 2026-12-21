@@ -528,6 +528,18 @@ MU_TEST(hir, lowers_for_in_with_loop_scoped_bindings) {
   CHECK(lowered.dump().find("$iter") != std::string::npos);
 }
 
+MU_TEST(hir, scopes_for_in_body_locals) {
+  Lowered good(
+      "int f() { int outer = 0; int[2] a = [1, 2]; "
+      "for x in a { int outer = x; int tmp = x; outer = outer + tmp; } "
+      "for x in a { int tmp = x + 1; outer = outer + tmp; } return outer; }\n");
+  CHECK(!good.diag.has_errors());
+  CHECK(!good.verify().has_value());
+  CHECK(Lowered("int f() { int[2] a = [1, 2]; for x in a { int item = x; } "
+                "return item; }\n")
+            .reports(muc::DiagId::SemaUnknownName));
+}
+
 MU_TEST(hir, rejects_for_in_over_a_non_array) {
   CHECK(Lowered("int f() { int x = 1; for v in x { } return 0; }\n")
             .reports(muc::DiagId::SemaTypeMismatch));
