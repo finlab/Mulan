@@ -55,10 +55,13 @@ HirExprId HirBuilder::build_literal_expression(const ast::Expr& expr, TypeId exp
             }
             break;
           case IntSuffix::UL: type = types_.ulong_type(); break;
-          case IntSuffix::None:
-            if (expected.valid() && types_.is_integer(expected) &&
-                types_.integer_fits(expected, literal.value)) {
-              type = expected;
+          case IntSuffix::None: {
+            // A bare inference variable resolves to its bound type (the first argument
+            // fixed it); adapt to that binding like any other expected integer type.
+            const TypeId literal_expected = resolve_target_expected(expected);
+            if (literal_expected.valid() && types_.is_integer(literal_expected) &&
+                types_.integer_fits(literal_expected, literal.value)) {
+              type = literal_expected;
             } else if (literal.value <=
                        static_cast<std::uint64_t>(std::numeric_limits<std::int32_t>::max())) {
               type = types_.int_type();
@@ -70,6 +73,7 @@ HirExprId HirBuilder::build_literal_expression(const ast::Expr& expr, TypeId exp
                     "integer literal does not fit in any integer type");
             }
             break;
+          }
         }
         return finish(add(type, hir::HirIntLiteral{literal.value,
                                                    literal.suffix == IntSuffix::None}));

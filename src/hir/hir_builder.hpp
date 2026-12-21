@@ -275,6 +275,10 @@ class HirBuilder {
   [[nodiscard]] bool inference_mentions_type(TypeId type, TypeId var) const;
   [[nodiscard]] bool inference_needs_deferred_argument(TypeId expected,
                                                        const ast::Expr& expr) const;
+  // Whether a later argument can bind the parameter with non-literal evidence (lets an
+  // earlier unsuffixed integer literal defer instead of fixing its default int).
+  [[nodiscard]] bool inference_later_nonliteral_evidence(
+      const std::vector<ast::Expr*>& args, std::size_t index) const;
   [[nodiscard]] HirExprId build_deferred_argument(const ast::Expr& expr, TypeId expected,
                                                   std::size_t pending_position);
   [[nodiscard]] HirStmtId build_block(const ast::BlockStmt& block);

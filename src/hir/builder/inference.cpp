@@ -603,6 +603,21 @@ bool HirBuilder::inference_needs_deferred_argument(TypeId expected,
   }
   switch (expr.kind) {
     case ast::NodeKind::NullLiteral: return true;
+    case ast::NodeKind::IntLiteral: {
+      // An unsuffixed integer literal adapts to whatever type the other arguments bind;
+      // binding it first would fix T to its default int before the variable arrives.
+      const auto& literal = static_cast<const ast::IntLiteral&>(expr);
+      return literal.suffix == IntSuffix::None;
+    }
+    case ast::NodeKind::Unary: {
+      const auto& unary = static_cast<const ast::UnaryExpr&>(expr);
+      if (unary.op == UnaryOp::Negate && unary.operand != nullptr &&
+          unary.operand->kind == ast::NodeKind::IntLiteral) {
+        return static_cast<const ast::IntLiteral&>(*unary.operand).suffix ==
+               IntSuffix::None;
+      }
+      return false;
+    }
     case ast::NodeKind::Identifier: {
       const auto& identifier = static_cast<const ast::IdentifierExpr&>(expr);
       return interner_.view(identifier.name) == "None";
@@ -622,6 +637,32 @@ bool HirBuilder::inference_needs_deferred_argument(TypeId expected,
     }
     default: return false;
   }
+}
+
+bool HirBuilder::inference_later_nonliteral_evidence(const std::vector<ast::Expr*>& args,
+                                                    std::size_t index) const {
+  for (std::size_t j = index + 1; j < args.size(); ++j) {
+    const ast::Expr* inner = args[j];
+    while (inner != nullptr && inner->kind == ast::NodeKind::Paren) {
+      inner = static_cast<const ast::ParenExpr*>(inner)->inner;
+    }
+    if (inner != nullptr && inner->kind == ast::NodeKind::Unary) {
+      const auto& unary = static_cast<const ast::UnaryExpr&>(*inner);
+      if (unary.op == ast::UnaryOp::Negate) inner = unary.operand;
+    }
+    if (inner == nullptr) continue;
+    switch (inner->kind) {
+      case ast::NodeKind::IntLiteral:
+      case ast::NodeKind::FloatLiteral:
+      case ast::NodeKind::BoolLiteral:
+      case ast::NodeKind::CharLiteral:
+      case ast::NodeKind::StringLiteral:
+      case ast::NodeKind::NullLiteral: continue;
+      default: break;
+    }
+    return true;
+  }
+  return false;
 }
 
 HirExprId HirBuilder::build_deferred_argument(const ast::Expr& expr, TypeId expected,
