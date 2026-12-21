@@ -203,7 +203,7 @@ mir::Operand MirLowering::lower_expr_construct(const hir::HirExpr& expr,
     if (parameter.mode != hir::ParamMode::Value) return;
     const TypeId operand_base = types_.unqualified(operand.type);
     if (!types_.is_struct(operand_base) ||
-        !hir_.destructors.contains(operand_base.value())) {
+        !contains_user_destructor(operand_base)) {
       return;
     }
     const auto* place = std::get_if<mir::Place>(&operand.value);
@@ -559,7 +559,7 @@ mir::Operand MirLowering::lower_expr_call(const hir::HirExpr& expr,
     }
     const TypeId operand_base = types_.unqualified(operand.type);
     if (!types_.is_struct(operand_base) ||
-        !hir_.destructors.contains(operand_base.value())) {
+        !contains_user_destructor(operand_base)) {
       return;
     }
     const auto* place = std::get_if<mir::Place>(&operand.value);
