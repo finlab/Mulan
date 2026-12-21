@@ -907,7 +907,12 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
           receiver = pointer_place;
           receiver_type = types_.info(pointer_type).element;
         } else {
-          if (member.base->kind == ast::NodeKind::Call) {
+          const ast::Expr* base_expr = member.base;
+          while (base_expr->kind == ast::NodeKind::Paren) {
+            base_expr = static_cast<const ast::ParenExpr&>(*base_expr).inner;
+          }
+          if (base_expr->kind == ast::NodeKind::Call ||
+              base_expr->kind == ast::NodeKind::Index) {
             bool ref_handled = false;
             std::optional<hir::HirPlace> ref_receiver = resolve_ref_assignment_place(
                 *member.base, expr.span, &ref_handled, false);
@@ -1320,6 +1325,21 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
             // The extension was found and rejected during materialization; the primary
             // diagnostic is already reported.
             return make_error(expr.span);
+          }
+          // std.algorithm is not loaded unless imported, so its hidden cursor terminal
+          // extensions cannot be discovered the way std.cursors' extensions are. Point at
+          // the missing import instead of claiming the method does not exist.
+          {
+            static constexpr std::string_view kAlgorithmTerminals[] = {
+                "count", "fold", "for_each", "any", "all", "find_index"};
+            const std::string_view method_name = interner_.view(member.field);
+            if (std::find(std::begin(kAlgorithmTerminals), std::end(kAlgorithmTerminals),
+                          method_name) != std::end(kAlgorithmTerminals)) {
+              error(expr.span, DiagId::SemaUnknownName,
+                    "extension method '" + std::string(method_name) +
+                        "' is not visible; add 'use std.algorithm;'");
+              return make_error(expr.span);
+            }
           }
           const TypeId display_type = types_.unqualified(receiver_type);
           const char* kind_label = types_.is_class(display_type) ? "class"
