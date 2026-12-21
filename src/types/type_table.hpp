@@ -53,6 +53,7 @@ enum class TypeKind : std::uint8_t {
   DynamicArray,
   Weak,
   Const,
+  Inference,
 };
 
 struct VariantAlt {
@@ -116,6 +117,7 @@ struct TypeInfo {
   bool is_niche_variant = false;         // Option<nullable type>: null payload = None, no tag
   std::vector<CallableParamMode> param_modes{};  // FunctionPointer/Delegate only; parallel to fields
   TypeId underlying = TypeId{};          // Enum only: underlying integer scalar type
+  bool contains_infer = false;           // contains builder-local inference variables
 };
 
 class TypeTable {
@@ -206,6 +208,14 @@ class TypeTable {
   [[nodiscard]] bool has_layout(TypeId id) const;
   [[nodiscard]] bool layout_valid(TypeId id) const {
     return valid(id) && info(id).layout_valid;
+  }
+  // Builder-local inference variable (never spelled in source, never reaches final HIR).
+  TypeId infer_var(std::string display_name) const;
+  [[nodiscard]] bool is_infer(TypeId id) const {
+    return valid(id) && kind(id) == TypeKind::Inference;
+  }
+  [[nodiscard]] bool contains_infer(TypeId id) const {
+    return valid(id) && info(id).contains_infer;
   }
 
   // Registers a named struct type with C-style layout (natural alignment, padded size).

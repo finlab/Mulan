@@ -109,6 +109,7 @@ TypeId TypeTable::const_type(TypeId base) const {
   wrapper.kind = TypeKind::Const;
   wrapper.element = base;
   wrapper.name = "const " + std::string(name(base));
+  wrapper.contains_infer = contains_infer(base);
   const TypeId id{static_cast<std::uint32_t>(types_.size())};
   types_.push_back(std::move(wrapper));
   const_types_.emplace(base.value(), id);

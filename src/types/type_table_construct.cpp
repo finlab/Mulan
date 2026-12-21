@@ -27,6 +27,20 @@ std::optional<TypeId> TypeTable::builtin_from(std::string_view name) const {
   return std::nullopt;
 }
 
+TypeId TypeTable::infer_var(std::string display_name) const {
+  TypeInfo info;
+  info.kind = TypeKind::Inference;
+  info.name = std::move(display_name);
+  info.bits = 0;
+  info.align = 1;
+  info.layout_valid = false;
+  info.is_complete = false;
+  info.contains_infer = true;
+  const TypeId id{static_cast<std::uint32_t>(types_.size())};
+  types_.push_back(std::move(info));
+  return id;
+}
+
 TypeId TypeTable::pointer_to(TypeId element) const {
   if (auto found = pointer_types_.find(element.value()); found != pointer_types_.end()) {
     return found->second;
@@ -37,6 +51,7 @@ TypeId TypeTable::pointer_to(TypeId element) const {
   info.align = static_cast<std::uint32_t>(pointer_align_);
   info.element = element;
   info.name = std::string(types_[element.value()].name) + "*";
+  info.contains_infer = contains_infer(element);
   const TypeId id{static_cast<std::uint32_t>(types_.size())};
   types_.push_back(std::move(info));
   pointer_types_.emplace(element.value(), id);
@@ -52,6 +67,7 @@ TypeId TypeTable::weak_to(TypeId element) const {
   info.align = static_cast<std::uint32_t>(pointer_align_);
   info.element = element;
   info.name = "weak " + types_[element.value()].name;
+  info.contains_infer = contains_infer(element);
   const TypeId id{static_cast<std::uint32_t>(types_.size())};
   types_.push_back(std::move(info));
   weak_types_.emplace(element.value(), id);
@@ -74,7 +90,15 @@ TypeId TypeTable::array_of(TypeId element, std::uint64_t length) const {
   info.bits = overflowed ? 0 : layout.bits * length;
   info.align = layout.align;
   // A class handle has a known width even while its object fields are being declared.
-  info.is_complete = !overflowed && (layout.is_complete || layout.kind == TypeKind::Class);
+  info.contains_infer = contains_infer(element);
+  info.is_complete =
+      !info.contains_infer && !overflowed &&
+      (layout.is_complete || layout.kind == TypeKind::Class);
+  if (info.contains_infer) {
+    info.layout_valid = false;
+    info.bits = 0;
+    info.align = 1;
+  }
   // Nested arrays read outermost-first: `T[2][4]` is two `T[4]` rows.
   const std::string suffix = "[" + std::to_string(length) + "]";
   const std::string& base = types_[element.value()].name;
@@ -103,6 +127,7 @@ TypeId TypeTable::dynamic_array_of(TypeId element) const {
   info.name = bracket == std::string::npos
                   ? base + suffix
                   : base.substr(0, bracket) + suffix + base.substr(bracket);
+  info.contains_infer = contains_infer(element);
   const TypeId id{static_cast<std::uint32_t>(types_.size())};
   types_.push_back(std::move(info));
   dynamic_array_types_.emplace(element.value(), id);
@@ -118,6 +143,7 @@ TypeId TypeTable::elements_type(TypeId element) const {
   info.is_elements = true;
   info.element = element;
   info.name = "Elements<" + std::string(types_[element.value()].name) + ">";
+  info.contains_infer = contains_infer(element);
   const std::vector<StructFieldSpec> fields{
       {"$data", pointer_to(element), true, false, false},
       {"$len", isize_type(), true, false, false}};
@@ -385,8 +411,10 @@ TypeId TypeTable::function_pointer_type(const std::vector<TypeId>& params,
   info.is_unsafe = is_unsafe;
   info.is_noexcept = is_noexcept;
   info.param_modes = std::move(modes);
+  info.contains_infer = contains_infer(return_type);
   for (TypeId param : params) {
     info.fields.push_back({std::string(), param, 0, false});
+    info.contains_infer = info.contains_infer || contains_infer(param);
   }
   const TypeId id{static_cast<std::uint32_t>(types_.size())};
   types_.push_back(std::move(info));
@@ -418,8 +446,10 @@ TypeId TypeTable::delegate_type(const std::vector<TypeId>& params, TypeId return
   info.is_unsafe = is_unsafe;
   info.is_noexcept = is_noexcept;
   info.param_modes = std::move(modes);
+  info.contains_infer = contains_infer(return_type);
   for (TypeId param : params) {
     info.fields.push_back({std::string(), param, 0, false});
+    info.contains_infer = info.contains_infer || contains_infer(param);
   }
   const TypeId id{static_cast<std::uint32_t>(types_.size())};
   types_.push_back(std::move(info));
@@ -560,6 +590,23 @@ void TypeTable::complete_struct(TypeId id, const std::vector<StructFieldSpec>& f
   info.is_nocopy = is_nocopy;
   info.is_nomove = is_nomove;
   info.fields.clear();
+  bool has_infer = false;
+  for (const StructFieldSpec& spec : fields) {
+    has_infer = has_infer || contains_infer(spec.type);
+  }
+  if (has_infer) {
+    info.contains_infer = true;
+    info.layout_valid = false;
+    info.is_complete = false;
+    info.bits = 0;
+    info.align = 1;
+    for (const StructFieldSpec& spec : fields) {
+      info.fields.push_back({spec.name, spec.type, 0, spec.is_private, spec.is_weak,
+                             spec.is_const});
+    }
+    return;
+  }
+  info.contains_infer = false;
   std::uint64_t bits = 0;
   std::uint32_t align = 1;
   info.layout_valid =
@@ -581,6 +628,28 @@ void TypeTable::complete_class(TypeId id, const std::vector<StructFieldSpec>& fi
   info.kind = TypeKind::Class;
   info.fields.clear();
   info.is_shared = is_shared;
+  bool has_infer = false;
+  for (const StructFieldSpec& spec : fields) {
+    has_infer = has_infer || contains_infer(spec.type);
+  }
+  if (has_infer) {
+    info.contains_infer = true;
+    info.layout_valid = false;
+    info.is_complete = false;
+    info.bits = pointer_bits_;
+    info.align = pointer_align_;
+    info.object_bits = 0;
+    info.object_align = pointer_align_;
+    info.borrow_bits = 32;
+    info.borrow_offset = is_shared ? 4 : 8;
+    info.gate_offset = is_shared ? 8 : 0;
+    for (const StructFieldSpec& spec : fields) {
+      info.fields.push_back({spec.name, spec.type, 0, spec.is_private, spec.is_weak,
+                             spec.is_const});
+    }
+    return;
+  }
+  info.contains_infer = false;
   info.borrow_bits = 32;
   // Header: [strong:u32 | weak:u32 | borrow:u32 | flags:u32] for a normal class, or
   // [strong:u32 | borrow:u32 | gate:u64] for a shared class. Fields start at offset 16.
@@ -652,6 +721,26 @@ void TypeTable::complete_variant(TypeId id,
   TypeInfo& info = types_[id.value()];
   info.kind = TypeKind::Variant;
   info.alternatives.clear();
+  bool has_infer = false;
+  for (const VariantAlt& alt : alternatives) {
+    for (TypeId payload : alt.payload) {
+      if (contains_infer(payload)) has_infer = true;
+    }
+  }
+  if (has_infer) {
+    info.contains_infer = true;
+    info.alternatives = alternatives;
+    for (VariantAlt& alt : info.alternatives) {
+      alt.payload_offsets.assign(alt.payload.size(), 0);
+    }
+    info.layout_valid = false;
+    info.is_complete = false;
+    info.bits = 0;
+    info.align = 1;
+    info.payload_offset = 0;
+    return;
+  }
+  info.contains_infer = false;
   std::uint64_t max_payload_size = 0;
   std::uint32_t max_payload_align = 1;
   bool valid_layout = true;
@@ -750,10 +839,11 @@ TypeId TypeTable::niche_variant_type(std::string key, std::string display_name,
   info.is_niche_variant = true;
   info.element = element;
   info.payload_offset = 0;
-  info.layout_valid = payload.layout_valid;
-  info.bits = payload.bits;
+  info.contains_infer = contains_infer(element) || payload.contains_infer;
+  info.layout_valid = !info.contains_infer && payload.layout_valid;
+  info.bits = info.contains_infer ? 0 : payload.bits;
   info.align = payload.align;
-  info.is_complete = payload.layout_valid;
+  info.is_complete = info.layout_valid;
   return id;
 }
 }  // namespace muc

@@ -58,7 +58,8 @@ llvm::DIType* DebugInfoBuilder::di_type(TypeId id) {
     case TypeKind::Void:
     case TypeKind::Null:
     case TypeKind::Self:
-    case TypeKind::Const: result = nullptr; break;
+    case TypeKind::Const:
+    case TypeKind::Inference: result = nullptr; break;
     case TypeKind::Bool:
       result = builder_.createBasicType(name, info.bits, llvm::dwarf::DW_ATE_boolean);
       break;

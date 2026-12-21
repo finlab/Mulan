@@ -528,6 +528,18 @@ MU_TEST(hir, lowers_for_in_with_loop_scoped_bindings) {
   CHECK(lowered.dump().find("$iter") != std::string::npos);
 }
 
+MU_TEST(hir, infers_generic_lambda_return_types) {
+  Lowered good(
+      "U apply<T, U>(T value, (T) => U f) { return f(value); }\n"
+      "int main() { Option<int> a = apply(1, lambda (int x) => Some(x + 1)); "
+      "Result<int, int> b = apply(2, lambda (int x) => Ok(x + 1)); return 0; }\n");
+  CHECK(!good.diag.has_errors());
+  CHECK(!good.verify().has_value());
+  CHECK(Lowered("U apply<T, U>(T value, (T) => U f) { return f(value); }\n"
+                "int main() { auto r = apply(1, lambda (int x) => None); return 0; }\n")
+            .reports(muc::DiagId::SemaTypeMismatch));
+}
+
 MU_TEST(hir, scopes_for_in_body_locals) {
   Lowered good(
       "int f() { int outer = 0; int[2] a = [1, 2]; "

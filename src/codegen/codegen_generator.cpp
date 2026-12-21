@@ -420,6 +420,8 @@ namespace codegen_detail {
       case TypeKind::Null:
       case TypeKind::Pointer: return llvm::PointerType::getUnqual(context_);
       case TypeKind::Const: return type(info.element);
+      // Builder-local variables are substituted before HIR is finalized.
+      case TypeKind::Inference: return llvm::Type::getInt8Ty(context_);
       case TypeKind::Array:
         return llvm::ArrayType::get(type(info.element), static_cast<std::uint64_t>(info.length));
       case TypeKind::Class: return llvm::PointerType::getUnqual(context_);

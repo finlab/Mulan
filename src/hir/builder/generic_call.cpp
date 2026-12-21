@@ -73,6 +73,23 @@ std::optional<FuncId> HirBuilder::resolve_generic_call(
   }
   const auto saved_bindings = type_bindings_;
   const auto saved_values = value_bindings_;
+  const InferenceOrigin saved_evidence_origin = inference_evidence_origin_;
+  const bool inference_root = !inference_active();
+  if (inference_root) begin_inference();
+  struct InferenceScopeGuard {
+    HirBuilder* builder;
+    bool root;
+    InferenceOrigin origin;
+    std::unordered_map<InternedString, TypeId> bindings;
+    std::unordered_map<InternedString, std::int64_t> values;
+    ~InferenceScopeGuard() {
+      builder->inference_evidence_origin_ = origin;
+      builder->type_bindings_ = std::move(bindings);
+      builder->value_bindings_ = std::move(values);
+      builder->finish_inference(root);
+    }
+  } inference_guard{this, inference_root, saved_evidence_origin,
+                    type_bindings_, value_bindings_};
   args.clear();
   if (explicit_types != nullptr) {
     if (explicit_types->size() > declaration->type_params.size()) {
@@ -108,6 +125,29 @@ std::optional<FuncId> HirBuilder::resolve_generic_call(
         }
       }
     }
+  }
+  for (std::size_t i = 0; i < declaration->type_params.size(); ++i) {
+    const bool is_value =
+        i < declaration->value_params.size() && declaration->value_params[i];
+    if (is_value) continue;
+    const InternedString parameter = declaration->type_params[i];
+    if (!type_bindings_.contains(parameter)) {
+      type_bindings_[parameter] = add_inference_var(parameter, declaration->span);
+    }
+  }
+  const auto lower_decl_type = [&](const ast::TypeExpr* type) -> TypeId {
+    if (type == nullptr) return types_.error_type();
+    const std::uint32_t saved_unit = current_unit_;
+    current_unit_ = generic.unit;
+    const TypeId lowered = lower_type(*type);
+    current_unit_ = saved_unit;
+    return lowered;
+  };
+  if (expected.valid() && !types_.is_error(expected) &&
+      declaration->return_type != nullptr) {
+    inference_evidence_origin_ = InferenceOrigin::Expected;
+    const TypeId return_pattern = lower_decl_type(declaration->return_type);
+    (void)unify_inference(return_pattern, expected, InferenceOrigin::Expected, span);
   }
   const auto is_type_param = [&](const ast::TypeExpr* type) -> std::optional<InternedString> {
     if (type == nullptr || type->kind != ast::NodeKind::NamedType) return std::nullopt;
@@ -223,28 +263,21 @@ std::optional<FuncId> HirBuilder::resolve_generic_call(
     if (types_.is_const(actual)) actual = types_.unqualified(actual);
     if (const auto param = is_type_param(pattern); param.has_value()) {
       if (types_.is_void(actual) || types_.is_null(actual)) return;
-      if (!type_bindings_.contains(*param)) {
+      const auto existing = type_bindings_.find(*param);
+      if (existing == type_bindings_.end()) {
         type_bindings_[*param] = actual;
-        if (infer_target) {
-          target_bound.insert(*param);
-        } else if (infer_argument != std::string::npos) {
-          inferred_params.insert(*param);
-          inferred_at.emplace(*param, infer_argument);
-        }
-      } else if (!inference_conflict) {
-        const TypeId bound = type_bindings_[*param];
-        if (bound != actual) {
-          if (infer_target) {
-            // Two parts of the target disagree. (A later argument does not override an earlier
-            // target binding; see the TODO on target inference.)
-            if (target_bound.contains(*param)) {
-              inference_conflict = InferenceConflict{*param, bound, actual, 0, 0, true};
-            }
-          } else if (infer_argument != std::string::npos &&
-                     inferred_params.contains(*param)) {
-            inference_conflict = InferenceConflict{*param, bound, actual,
-                                                   inferred_at[*param], infer_argument, false};
+      } else if (inference_active() && types_.is_infer(existing->second)) {
+        if (!unify_inference(existing->second, actual, InferenceOrigin::Argument,
+                             Span{})) {
+          if (InferenceVar* var = inference_->find(existing->second);
+              var != nullptr && !var->conflict_type.has_value()) {
+            var->conflict_type = actual;
           }
+        }
+      } else if (existing->second != actual) {
+        if (!inference_conflict) {
+          inference_conflict = InferenceConflict{*param, existing->second, actual, 0, 0,
+                                                 infer_target};
         }
       }
       return;
@@ -454,47 +487,14 @@ std::optional<FuncId> HirBuilder::resolve_generic_call(
     infer_bindings(infer_bindings, declaration->return_type, expected);
     infer_target = false;
   }
-  // Whether a parameter type still mentions an unbound type/value parameter; only then is it
-  // necessary to build the argument untyped.
-  const auto has_unbound_param = [&](const auto& self,
-                                     const ast::TypeExpr* type) -> bool {
-    if (type == nullptr) return false;
-    if (const auto param = is_type_param(type); param.has_value()) {
-      return !type_bindings_.contains(*param);
-    }
-    if (type->kind == ast::NodeKind::NamedType) {
-      const auto& named = static_cast<const ast::NamedType&>(*type);
-      return value_param_at(named.name) && !value_bindings_.contains(named.name);
-    }
-    if (type->kind == ast::NodeKind::GenericType) {
-      for (const ast::TypeExpr* argument :
-           static_cast<const ast::GenericType&>(*type).args) {
-        if (self(self, argument)) return true;
-      }
-      return false;
-    }
-    if (type->kind == ast::NodeKind::PointerType) {
-      return self(self, static_cast<const ast::PointerType&>(*type).element);
-    }
-    if (type->kind == ast::NodeKind::ArrayType) {
-      const auto& array = static_cast<const ast::ArrayType&>(*type);
-      if (array.length != nullptr && array.length->kind == ast::NodeKind::Identifier) {
-        const auto& length = static_cast<const ast::IdentifierExpr&>(*array.length);
-        if (value_param_at(length.name) && !value_bindings_.contains(length.name)) {
-          return true;
-        }
-      }
-      return self(self, array.element);
-    }
-    if (type->kind == ast::NodeKind::FunctionType) {
-      const auto& function = static_cast<const ast::FunctionType&>(*type);
-      for (const ast::TypeExpr* parameter : function.params) {
-        if (self(self, parameter)) return true;
-      }
-      return self(self, function.return_type);
-    }
-    return false;
+  struct DeferredArgument {
+    std::size_t index;
+    const ast::Expr* expr;
+    TypeId expected;
+    std::size_t pending_position;
   };
+  std::vector<DeferredArgument> deferred_arguments;
+  inference_evidence_origin_ = InferenceOrigin::Argument;
   for (std::size_t i = 0; i < call.args.size(); ++i) {
     if (i >= declaration->params.size()) {
       args.push_back(build_expr(*call.args[i], TypeId{}));
@@ -506,9 +506,6 @@ std::optional<FuncId> HirBuilder::resolve_generic_call(
     if (param.mode == ast::ParamMode::Ref ||
         param.mode == ast::ParamMode::ConstRef ||
         param.mode == ast::ParamMode::Move) {
-      // A structured ref parameter (`ref T[N]`) binds its type/value parameters from the
-      // argument's place type before the signature is lowered. The guess is side-effect
-      // free, so the real argument build resolves the place exactly once.
       if (!parameter.has_value() && param.type != nullptr &&
           (mentions_type_param(mentions_type_param, param.type) ||
            mentions_value_param(mentions_value_param, param.type))) {
@@ -520,89 +517,7 @@ std::optional<FuncId> HirBuilder::resolve_generic_call(
       args.push_back(build_generic_ref_argument(*call.args[i], param, parameter, span));
       continue;
     }
-    if (parameter.has_value()) {
-      if (const auto bound = type_bindings_.find(*parameter);
-          bound != type_bindings_.end()) {
-        // The parameter is already fixed; still detect a conflicting argument type so the
-        // diagnostic explains that inference stopped (the build below reports the conversion).
-        if (const auto actual = guess_expr_type(*call.args[i]); actual.has_value()) {
-          infer_bindings(infer_bindings, param.type, *actual);
-        }
-        args.push_back(build_expr(*call.args[i], bound->second));
-        continue;
-      }
-      const HirExprId argument = build_expr(*call.args[i], TypeId{});
-      const TypeId actual = unit_.expr(argument).type;
-      if (!types_.is_error(actual) && !types_.is_void(actual) &&
-          !types_.is_null(actual)) {
-        type_bindings_[*parameter] = actual;
-        inferred_params.insert(*parameter);
-        inferred_at.emplace(*parameter, i);
-      }
-      args.push_back(argument);
-      continue;
-    }
-    if (mentions_type_param(mentions_type_param, param.type) ||
-        mentions_value_param(mentions_value_param, param.type)) {
-      if (!has_unbound_param(has_unbound_param, param.type)) {
-        // All parameters are fixed, but the target may have fixed them: still check the
-        // argument's shape so a mismatch names the inference step instead of only the
-        // conversion (the guess is side-effect free; the real build below resolves it once).
-        if (const auto actual = guess_expr_type(*call.args[i]); actual.has_value()) {
-          infer_bindings(infer_bindings, param.type, *actual);
-          bind_array_values(bind_array_values, param.type, *actual);
-        }
-        const TypeId expected_arg =
-            param.type != nullptr ? lower_type(*param.type) : types_.error_type();
-        args.push_back(build_expr(*call.args[i], expected_arg));
-        continue;
-      }
-      // A bare `Some(x)` / `Ok(x)` / `Err(x)` constructor needs an expected variant type;
-      // infer the payload type first so the argument can be built with that target.
-      if (param.type != nullptr && param.type->kind == ast::NodeKind::GenericType &&
-          call.args[i]->kind == ast::NodeKind::Call) {
-        const auto& pattern = static_cast<const ast::GenericType&>(*param.type);
-        const auto& arg_call = static_cast<const ast::CallExpr&>(*call.args[i]);
-        if (arg_call.callee != nullptr &&
-            arg_call.callee->kind == ast::NodeKind::Identifier &&
-            arg_call.args.size() == 1) {
-          std::string_view pattern_name = interner_.view(pattern.name);
-          if (const std::size_t dot = pattern_name.rfind('.');
-              dot != std::string_view::npos) {
-            pattern_name = pattern_name.substr(dot + 1);
-          }
-          const std::string_view callee_name = interner_.view(
-              static_cast<const ast::IdentifierExpr&>(*arg_call.callee).name);
-          const ast::TypeExpr* target = nullptr;
-          if (pattern_name == "Option" && callee_name == "Some" &&
-              pattern.args.size() == 1) {
-            target = pattern.args[0];
-          } else if (pattern_name == "Result" && pattern.args.size() == 2) {
-            if (callee_name == "Ok") target = pattern.args[0];
-            if (callee_name == "Err") target = pattern.args[1];
-          }
-          if (target != nullptr && is_type_param(target).has_value()) {
-            const InternedString type_param = *is_type_param(target);
-            if (!type_bindings_.contains(type_param)) {
-              if (const auto payload = guess_expr_type(*arg_call.args[0]);
-                  payload.has_value() && !types_.is_error(*payload) &&
-                  !types_.is_void(*payload) && !types_.is_null(*payload)) {
-                type_bindings_[type_param] = *payload;
-                inferred_params.insert(type_param);
-                inferred_at.emplace(type_param, i);
-              }
-            }
-          }
-        }
-      }
-      if (!has_unbound_param(has_unbound_param, param.type)) {
-        const TypeId expected_arg =
-            param.type != nullptr ? lower_type(*param.type) : types_.error_type();
-        args.push_back(build_expr(*call.args[i], expected_arg));
-        continue;
-      }
-      // Build untyped first, then bind the type/value parameters from the argument's type
-      // (`Option<T>` / `Result<T, E>` / `T[N]`, S10).
+    if (param.type != nullptr && mentions_value_param(mentions_value_param, param.type)) {
       const HirExprId argument = build_expr(*call.args[i], TypeId{});
       const TypeId actual = unit_.expr(argument).type;
       infer_bindings(infer_bindings, param.type, actual);
@@ -610,109 +525,108 @@ std::optional<FuncId> HirBuilder::resolve_generic_call(
       args.push_back(argument);
       continue;
     }
-    const TypeId expected = param.type != nullptr ? lower_type(*param.type)
-            : types_.error_type();
-    args.push_back(build_expr(*call.args[i], expected));
-  }
-
-  {
-    std::unordered_map<InternedString, TypeId> inferred;
-    for (const auto& [parameter, type] : type_bindings_) {
-      if (std::find(declaration->type_params.begin(), declaration->type_params.end(),
-                    parameter) != declaration->type_params.end()) {
-        inferred.emplace(parameter, type);
+    const TypeId expected_arg = lower_decl_type(param.type);
+    if (inference_needs_deferred_argument(expected_arg, *call.args[i])) {
+      deferred_arguments.push_back(
+          {i, call.args[i], expected_arg, pending_stmts_.size()});
+      args.push_back(HirExprId{});
+      continue;
+    }
+    HirExprId argument = build_expr(*call.args[i], expected_arg);
+    const TypeId actual = unit_.expr(argument).type;
+    if (!types_.is_error(actual) &&
+        (types_.contains_infer(expected_arg) || types_.contains_infer(actual))) {
+      if (!unify_inference(expected_arg, actual, InferenceOrigin::Argument,
+                           call.args[i]->span)) {
+        error(call.args[i]->span, DiagId::SemaTypeMismatch,
+              "argument of type `" + type_name(actual) +
+                  "` does not match inferred parameter type `" +
+                  type_name(expected_arg) + "`");
       }
     }
-    infer_constraint_bindings(*declaration, inferred);
-    for (const auto& [parameter, type] : inferred) {
-      if (!type_bindings_.contains(parameter)) type_bindings_[parameter] = type;
+    args.push_back(argument);
+  }
+  inference_evidence_origin_ = saved_evidence_origin;
+
+  if (inference_active()) {
+    std::unordered_map<InternedString, TypeId> concrete;
+    for (const auto& [parameter, type] : type_bindings_) {
+      if (const auto resolved = inference_->resolve_bound(type); resolved.has_value()) {
+        concrete.emplace(parameter, *resolved);
+      } else if (!types_.is_infer(type)) {
+        concrete.emplace(parameter, type);
+      }
+    }
+    infer_constraint_bindings(*declaration, concrete);
+    for (const auto& [parameter, type] : concrete) {
+      const auto existing = type_bindings_.find(parameter);
+      if (existing == type_bindings_.end()) continue;
+      if (types_.is_infer(existing->second)) {
+        (void)unify_inference(existing->second, type, InferenceOrigin::Argument, span);
+      }
     }
   }
   infer_argument = std::string::npos;
   const bool exact_arity = call.args.size() >= required_params &&
                            call.args.size() <= declaration->params.size();
   bool inference_failed = !exact_arity;
-  if (inference_conflict.has_value()) {
-    inference_failed = true;
-    const InferenceConflict& conflict = *inference_conflict;
-    const std::string parameter = std::string(interner_.view(conflict.param));
-    if (conflict.target) {
-      error(span, DiagId::SemaTypeMismatch,
-            "the target type requires the type argument `" + parameter +
-                "` to be both `" + type_name(conflict.first) + "` and `" +
-                type_name(conflict.second) +
-                "`; write the type argument explicitly (`" +
-                std::string(interner_.view(name)) + "<...>(...)`)");
-    } else {
-      error(call.args[conflict.second_arg]->span, DiagId::SemaTypeMismatch,
-            "the type argument `" + parameter + "` inferred from argument " +
-                std::to_string(conflict.first_arg + 1) + " is `" +
-                type_name(conflict.first) + "`, but argument " +
-                std::to_string(conflict.second_arg + 1) + " gives `" +
-                type_name(conflict.second) + "`; write the type argument explicitly (`" +
-                std::string(interner_.view(name)) + "<...>(...)`)");
-    }
-  }
-  if (exact_arity) {
-    const auto parameter_list = [&](const std::vector<InternedString>& parameters) {
-      std::string list;
-      for (std::size_t i = 0; i < parameters.size(); ++i) {
-        if (i != 0) list += ", ";
-        list += "`" + std::string(interner_.view(parameters[i])) + "`";
+  for (std::size_t i = 0; i < declaration->type_params.size(); ++i) {
+    const InternedString parameter = declaration->type_params[i];
+    const bool is_value =
+        i < declaration->value_params.size() && declaration->value_params[i];
+    if (is_value) {
+      if (!value_bindings_.contains(parameter)) {
+        inference_failed = true;
+        error(span, DiagId::SemaTypeMismatch,
+              "cannot infer the value argument `" +
+                  std::string(interner_.view(parameter)) +
+                  "`; write it explicitly (`" + std::string(interner_.view(name)) +
+                  "<...>(...)`)");
       }
-      return list;
-    };
-    std::vector<std::string> template_note;
-    if (declaration->span.file.valid()) {
-      const LineColumn location = sources_.line_column(declaration->span);
-      template_note.push_back("the template is declared at " +
-                              sources_.file(declaration->span.file).path + ":" +
-                              std::to_string(location.line));
+      continue;
     }
-    std::unordered_set<InternedString> reported;
-    for (const ShapeFailure& failure : shape_failures) {
-      inference_failed = true;
-      bool already = false;
-      for (InternedString parameter : failure.unbound) {
-        if (reported.contains(parameter)) already = true;
-      }
-      if (already) continue;
-      for (InternedString parameter : failure.unbound) reported.insert(parameter);
-      error(call.args[failure.argument]->span, DiagId::SemaTypeMismatch,
-            "cannot infer the type argument" +
-                std::string(failure.unbound.size() == 1 ? "" : "s") + " " +
-                parameter_list(failure.unbound) + " from argument " +
-                std::to_string(failure.argument + 1) + ": `" +
-                type_name(failure.actual) + "` does not match the parameter type `" +
-                std::string(sources_.text(failure.pattern->span)) + "`",
-            template_note);
-    }
-    for (std::size_t i = 0; i < declaration->type_params.size(); ++i) {
-      const InternedString parameter = declaration->type_params[i];
-      const bool is_value =
-          i < declaration->value_params.size() && declaration->value_params[i];
-      if (is_value) {
-        if (!value_bindings_.contains(parameter) && !reported.contains(parameter)) {
-          inference_failed = true;
-          error(span, DiagId::SemaTypeMismatch,
-                "cannot infer the value argument `" +
-                    std::string(interner_.view(parameter)) +
-                    "`; write it explicitly (`" + std::string(interner_.view(name)) +
-                    "<...>(...)`)");
-        }
-        continue;
-      }
-      if (type_bindings_.contains(parameter) || reported.contains(parameter)) continue;
+    const auto bound = type_bindings_.find(parameter);
+    if (bound == type_bindings_.end()) {
       inference_failed = true;
       error(span, DiagId::SemaTypeMismatch,
             "cannot infer the type argument `" + std::string(interner_.view(parameter)) +
                 "`; write the type argument explicitly (`" +
-                std::string(interner_.view(name)) + "<...>(...)`)",
-            template_note);
+                std::string(interner_.view(name)) + "<...>(...)`)");
+      type_bindings_[parameter] = types_.error_type();
+      continue;
+    }
+    if (inference_active()) {
+      if (InferenceVar* var = inference_->find(bound->second); var != nullptr) {
+        if (var->conflict_type.has_value()) {
+          inference_failed = true;
+          error(span, DiagId::SemaTypeMismatch,
+                "the type argument `" + std::string(interner_.view(parameter)) +
+                    "` is inferred as `" + type_name(*var->binding) +
+                    "`, but another source gives `" + type_name(*var->conflict_type) +
+                    "`; write the type argument explicitly (`" +
+                    std::string(interner_.view(name)) + "<...>(...)`)");
+          type_bindings_[parameter] = types_.error_type();
+          continue;
+        }
+        if (!var->binding.has_value()) {
+          inference_failed = true;
+          error(span, DiagId::SemaTypeMismatch,
+                "cannot infer the type argument `" +
+                    std::string(interner_.view(parameter)) +
+                    "`; write the type argument explicitly (`" +
+                    std::string(interner_.view(name)) + "<...>(...)`)");
+          type_bindings_[parameter] = types_.error_type();
+          continue;
+        }
+      }
+      type_bindings_[parameter] = substitute_inference_type(bound->second);
     }
   }
-  // A failed call still instantiates so the rest of the HIR stays well-formed; bind the
-  // missing parameters to the error type so lowering does not report a second, derived error.
+  for (auto it = deferred_arguments.rbegin(); it != deferred_arguments.rend(); ++it) {
+    args[it->index] =
+        build_deferred_argument(*it->expr, it->expected, it->pending_position);
+  }
+  refresh_inference_journal();
   for (std::size_t i = 0; i < declaration->type_params.size(); ++i) {
     const InternedString parameter = declaration->type_params[i];
     if (i < declaration->value_params.size() && declaration->value_params[i]) {

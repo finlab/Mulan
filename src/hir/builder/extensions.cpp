@@ -932,6 +932,17 @@ std::optional<hir::HirPlace> HirBuilder::value_reference_place(
 HirExprId HirBuilder::build_variant_payload(const ast::Expr& argument, TypeId payload) {
   HirExprId value = build_expr(argument, payload);
   if (!value.valid()) return value;
+  if (inference_active() &&
+      (types_.contains_infer(payload) || types_.contains_infer(unit_.expr(value).type))) {
+    if (!unify_inference(payload, unit_.expr(value).type, inference_evidence_origin_,
+                         argument.span)) {
+      error(argument.span, DiagId::SemaTypeMismatch,
+            "variant payload of type `" + type_name(unit_.expr(value).type) +
+                "` does not match `" + type_name(payload) + "`");
+      return value;
+    }
+    if (types_.contains_infer(payload)) payload = substitute_inference_type(payload);
+  }
   const TypeId base = types_.unqualified(payload);
   const bool moving = move_exprs_.contains(value.value());
   if (!moving && is_place_value(value) &&

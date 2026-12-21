@@ -119,8 +119,14 @@ TypeId HirBuilder::instantiate_generic_class(
       ++type_index;
     }
   }
-  check_type_constraints(type_param_names, type_constraints, arguments, span,
-                         interner_.view(declaration->name));
+  bool has_infer_argument = false;
+  for (TypeId argument : arguments) {
+    if (types_.contains_infer(argument)) has_infer_argument = true;
+  }
+  if (!has_infer_argument) {
+    check_type_constraints(type_param_names, type_constraints, arguments, span,
+                           interner_.view(declaration->name));
+  }
   // Register an incomplete instance before lowering fields so a pointer, class handle, or
   // dynamic array element can refer to the instance being defined.
   const TypeId instance =
@@ -186,7 +192,7 @@ TypeId HirBuilder::instantiate_generic_class(
             "'Elements<T>' is a borrowed view and cannot be stored in a field");
       field_type = types_.error_type();
     }
-    if (!storage_type_complete(field_type)) {
+    if (!types_.contains_infer(field_type) && !storage_type_complete(field_type)) {
       error(field.span, DiagId::SemaTypeMismatch,
             "field '" + std::string(interner_.view(field.name)) +
                 "' has incomplete type '" +
@@ -220,18 +226,25 @@ TypeId HirBuilder::instantiate_generic_class(
   if (declaration->is_class) {
     types_.complete_class(instance, fields, declaration->is_shared);
   } else {
-    validate_layout(fields, layout, declaration->span);
+    if (!has_infer_argument) validate_layout(fields, layout, declaration->span);
     register_promoted_fields(instance, fields, std::move(promoted), types_.name(instance),
                              declaration->span);
-    if (layout.packed) {
+    if (!has_infer_argument && layout.packed) {
       pending_packed_checks_.push_back({instance, declaration->span, true, false});
     }
     types_.complete_struct(instance, fields, layout.packed, layout.align,
                            declaration->is_nocopy, declaration->is_nomove);
   }
-  if (!types_.layout_valid(instance)) {
+  if (!has_infer_argument && !types_.layout_valid(instance)) {
     error(declaration->span, DiagId::SemaTypeMismatch,
           "generic class or struct layout exceeds the supported offset or size representation");
+  }
+  if (has_infer_argument) {
+    // A pattern instance carrying inference variables is only a type shape; concrete
+    // substitution instantiates the real type (and its methods/bodies) again.
+    type_bindings_ = saved_bindings;
+    value_bindings_ = saved_values;
+    return instance;
   }
   if (declaration->is_const_decl) types_.mark_const_decl(instance);
   for (const ast::FuncDecl* method : declaration->methods) {

@@ -117,6 +117,7 @@ HirExprId HirBuilder::build_static_method_value(TypeId owner, InternedString nam
 }
 
 HirExprId HirBuilder::build_identifier_expression(const ast::Expr& expr, TypeId expected) {
+  expected = resolve_target_expected(expected);
   const auto finish = [&](HirExprId id) { return coerce(id, expected, expr.span); };
   const auto add = [&](TypeId type, hir::HirExprData data) {
     return unit_.add_expr(type, expr.span, std::move(data));

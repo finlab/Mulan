@@ -149,6 +149,7 @@ add_library(muc_core STATIC
   src/hir/builder/builtins.cpp
   src/hir/builder/bodies.cpp
   src/hir/builder/derived.cpp
+  src/hir/builder/inference.cpp
   src/hir/builder/generic.cpp
   src/hir/builder/generic_call.cpp
   src/hir/builder/traits.cpp
@@ -336,6 +337,7 @@ if(MUC_BUILD_TESTS)
     tests/unit/lexer_test.cpp
     tests/unit/parser_test.cpp
     tests/unit/type_table_test.cpp
+    tests/unit/inference_test.cpp
     tests/unit/hir_test.cpp
     tests/unit/mir_test.cpp
     tests/unit/codegen_test.cpp

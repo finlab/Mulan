@@ -169,6 +169,24 @@ HirExprId HirBuilder::build_argument(const ast::Expr& argument,
       types_.is_pointer(parameter.type) ? types_.info(parameter.type).element
                                         : parameter.type;
   const TypeId actual_type = place_type(*place);
+  if (inference_active() &&
+      (types_.contains_infer(actual_type) || types_.contains_infer(referent))) {
+    if (!unify_inference(referent, actual_type, inference_evidence_origin_, span)) {
+      error(span, DiagId::SemaTypeMismatch,
+            "an argument of type '" + type_name(actual_type) +
+                "' cannot bind a parameter of type '" + type_name(referent) + "'");
+      return make_error(span);
+    }
+    const TypeId resolved = substitute_inference_type(referent);
+    if (!types_.contains_infer(resolved) &&
+        types_.unqualified(actual_type) != types_.unqualified(resolved)) {
+      error(span, DiagId::SemaTypeMismatch,
+            "an argument of type '" + type_name(actual_type) +
+                "' cannot bind a parameter of type '" + type_name(resolved) + "'");
+      return make_error(span);
+    }
+    return unit_.add_expr(parameter.type, span, hir::HirAddressOf{*place});
+  }
   if (types_.unqualified(actual_type) != types_.unqualified(referent)) {
     if (parameter.mode == hir::ParamMode::ConstRef &&
         can_implicitly_convert(types_.unqualified(actual_type),

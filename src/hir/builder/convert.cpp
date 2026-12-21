@@ -599,6 +599,56 @@ bool HirBuilder::convert_to(HirExprId& value, TypeId expected, bool allow_implic
   if (!value.valid() || !expected.valid()) return true;
   const TypeId actual = unit_.expr(value).type;
   if (actual == expected || types_.is_error(actual) || types_.is_error(expected)) return true;
+  if (inference_active() &&
+      (types_.contains_infer(actual) || types_.contains_infer(expected))) {
+    // Constrain unresolved inference variables and defer the concrete conversion check
+    // to the post-solve validation pass.
+    if (!unify_inference(expected, actual, inference_evidence_origin_,
+                         unit_.expr(value).span)) {
+      return false;
+    }
+    const TypeId resolved_expected = substitute_inference_type(expected);
+    const TypeId resolved_actual = substitute_inference_type(actual);
+    if (types_.contains_infer(resolved_expected) ||
+        types_.contains_infer(resolved_actual)) {
+      return true;
+    }
+    // Function pointer values convert to delegates by wrapping the function entry.
+    if (types_.is_delegate(resolved_expected) &&
+        types_.is_function_pointer(resolved_actual)) {
+      const TypeInfo& source = types_.info(resolved_actual);
+      const TypeInfo& target = types_.info(resolved_expected);
+      bool same = source.element == target.element &&
+                  source.fields.size() == target.fields.size() &&
+                  source.is_unsafe == target.is_unsafe &&
+                  source.is_noexcept == target.is_noexcept;
+      for (std::size_t i = 0; same && i < source.fields.size(); ++i) {
+        same = source.fields[i].type == target.fields[i].type;
+        const CallableParamMode source_mode =
+            i < source.param_modes.size() ? source.param_modes[i] : CallableParamMode::Value;
+        const CallableParamMode target_mode =
+            i < target.param_modes.size() ? target.param_modes[i] : CallableParamMode::Value;
+        same = same && source_mode == target_mode;
+      }
+      if (!same) return false;
+      const auto* function_value =
+          std::get_if<hir::HirFunctionValue>(&unit_.expr(value).data);
+      if (function_value == nullptr) {
+        error(unit_.expr(value).span, DiagId::SemaUnsupported,
+              "converting a function pointer to delegate needs a named function");
+        return false;
+      }
+      const Span span = unit_.expr(value).span;
+      value = unit_.add_expr(
+          resolved_expected, span,
+          hir::HirMakeDelegate{value, function_value->function});
+      return true;
+    }
+    if (resolved_expected == resolved_actual) return true;
+    // Other concrete conversions continue through the normal rules below.
+    expected = resolved_expected;
+    return convert_to(value, expected, allow_implicit);
+  }
   // A string literal initializes a `char[N]`: copy the bytes, append NUL, zero the rest.
   if (actual == string_type_ && types_.kind(expected) == TypeKind::Array &&
       types_.info(expected).element == types_.char_type()) {

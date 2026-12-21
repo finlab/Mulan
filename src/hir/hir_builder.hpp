@@ -29,6 +29,7 @@
 #include <cstdint>
 #include <deque>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string_view>
@@ -44,6 +45,7 @@
 #include "source/source_manager.hpp"
 #include "syntax/ast/ast.hpp"
 #include "types/type_table.hpp"
+#include "hir/builder/inference.hpp"
 
 namespace muc {
 
@@ -258,6 +260,23 @@ class HirBuilder {
   void finalize_shared_classes();
   void build_function_body(const BodyEntry& entry);
 
+  // Builder-local generic inference (issue 451): inference variables live for the
+  // duration of one enclosing expression lowering and are substituted before HIR is
+  // finalized.
+  void begin_inference();
+  void finish_inference(bool root);
+  [[nodiscard]] TypeId add_inference_var(InternedString param, Span span);
+  [[nodiscard]] bool inference_active() const { return inference_ != nullptr; }
+  [[nodiscard]] bool unify_inference(TypeId pattern, TypeId actual,
+                                     InferenceOrigin origin, Span span);
+  [[nodiscard]] TypeId substitute_inference_type(TypeId type);
+  [[nodiscard]] TypeId resolve_target_expected(TypeId expected);
+  void refresh_inference_journal();
+  [[nodiscard]] bool inference_mentions_type(TypeId type, TypeId var) const;
+  [[nodiscard]] bool inference_needs_deferred_argument(TypeId expected,
+                                                       const ast::Expr& expr) const;
+  [[nodiscard]] HirExprId build_deferred_argument(const ast::Expr& expr, TypeId expected,
+                                                  std::size_t pending_position);
   [[nodiscard]] HirStmtId build_block(const ast::BlockStmt& block);
   // Lowers a block's statements into an existing block with the block's lexical scope.
   void build_block_into(const ast::BlockStmt& block, hir::HirBlock& out);
@@ -689,7 +708,8 @@ class HirBuilder {
       TypeId owner, const GenericMethodDecl& generic, const ast::FieldExpr& member,
       const hir::HirPlace& receiver, bool via_pointer, const ast::CallExpr& call, Span span,
       std::vector<HirExprId>& args,
-      const std::vector<TypeId>* explicit_types = nullptr, bool is_static = false);
+      const std::vector<TypeId>* explicit_types = nullptr, bool is_static = false,
+      TypeId expected = TypeId{});
   [[nodiscard]] std::optional<FuncId> resolve_generic_call(
       const GenericFuncDecl& generic, InternedString name, const ast::CallExpr& call, Span span,
       std::vector<HirExprId>& args,
@@ -1819,6 +1839,14 @@ class HirBuilder {
   std::unordered_map<std::string, TypeId> generic_instances_;
   std::unordered_set<std::string> generic_in_progress_;
   std::unordered_map<InternedString, TypeId> type_bindings_;
+  InferenceOrigin inference_evidence_origin_ = InferenceOrigin::Expected;
+  std::unique_ptr<InferenceContext> inference_;
+  std::size_t infer_expr_mark_ = 0;
+  std::size_t infer_stmt_mark_ = 0;
+  std::size_t infer_func_mark_ = 0;
+  std::size_t infer_body_mark_ = 0;
+  FuncId infer_owner_func_;
+  std::size_t infer_owner_local_mark_ = 0;
   struct DefaultArgument {
     std::uint32_t unit = 0;
     const ast::Expr* expr = nullptr;

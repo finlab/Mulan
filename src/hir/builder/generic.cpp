@@ -698,7 +698,7 @@ std::optional<FuncId> HirBuilder::resolve_generic_method(
     TypeId owner, const GenericMethodDecl& generic, const ast::FieldExpr& member,
     const hir::HirPlace& receiver, bool via_pointer, const ast::CallExpr& call, Span span,
     std::vector<HirExprId>& args, const std::vector<TypeId>* explicit_types,
-    bool is_static) {
+    bool is_static, TypeId expected) {
   const ast::FuncDecl* declaration = generic.declaration;
   {
     std::string unmet;
@@ -729,6 +729,14 @@ std::optional<FuncId> HirBuilder::resolve_generic_method(
   }
   const auto saved_bindings = type_bindings_;
   const auto saved_values = value_bindings_;
+  const InferenceOrigin saved_evidence_origin = inference_evidence_origin_;
+  const bool inference_root = !inference_active();
+  if (inference_root) begin_inference();
+  struct InferenceScopeGuard {
+    HirBuilder* builder;
+    bool root;
+    ~InferenceScopeGuard() { builder->finish_inference(root); }
+  } inference_guard{this, inference_root};
   for (const auto& [parameter, argument] : generic.owner_bindings) {
     type_bindings_[parameter] = argument;
   }
@@ -766,6 +774,29 @@ std::optional<FuncId> HirBuilder::resolve_generic_method(
         type_bindings_[declaration->type_params[i]] = (*explicit_types)[i];
       }
     }
+  }
+  for (std::size_t i = 0; i < declaration->type_params.size(); ++i) {
+    const bool is_value =
+        i < declaration->value_params.size() && declaration->value_params[i];
+    if (is_value) continue;
+    const InternedString parameter = declaration->type_params[i];
+    if (!type_bindings_.contains(parameter)) {
+      type_bindings_[parameter] = add_inference_var(parameter, declaration->span);
+    }
+  }
+  const auto lower_decl_type = [&](const ast::TypeExpr* type) -> TypeId {
+    if (type == nullptr) return types_.error_type();
+    const std::uint32_t saved_unit = current_unit_;
+    current_unit_ = generic.unit;
+    const TypeId lowered = lower_type(*type);
+    current_unit_ = saved_unit;
+    return lowered;
+  };
+  if (expected.valid() && !types_.is_error(expected) &&
+      declaration->return_type != nullptr) {
+    inference_evidence_origin_ = InferenceOrigin::Expected;
+    const TypeId return_pattern = lower_decl_type(declaration->return_type);
+    (void)unify_inference(return_pattern, expected, InferenceOrigin::Expected, span);
   }
   args.clear();
   const auto is_type_param = [&](const ast::TypeExpr* type) -> std::optional<InternedString> {
@@ -963,6 +994,14 @@ std::optional<FuncId> HirBuilder::resolve_generic_method(
            types_.info(actual).element);
     }
   };
+  struct DeferredArgument {
+    std::size_t index;
+    const ast::Expr* expr;
+    TypeId expected;
+    std::size_t pending_position;
+  };
+  std::vector<DeferredArgument> deferred_arguments;
+  inference_evidence_origin_ = InferenceOrigin::Argument;
   for (std::size_t i = 0; i < call.args.size(); ++i) {
     const ast::Param& param = declaration->params[i];
     const std::optional<InternedString> parameter = is_type_param(param.type);
@@ -983,22 +1022,8 @@ std::optional<FuncId> HirBuilder::resolve_generic_method(
       args.push_back(build_generic_ref_argument(*call.args[i], param, parameter, span));
       continue;
     }
-    if (parameter.has_value()) {
-      if (const auto bound = type_bindings_.find(*parameter);
-          bound != type_bindings_.end()) {
-        args.push_back(build_expr(*call.args[i], bound->second));
-        continue;
-      }
-      const HirExprId argument = build_expr(*call.args[i], TypeId{});
-      const TypeId actual = unit_.expr(argument).type;
-      if (!types_.is_error(actual)) type_bindings_[*parameter] = actual;
-      args.push_back(argument);
-      continue;
-    }
-    if (mentions_type_param(mentions_type_param, param.type) ||
-        mentions_value_param(mentions_value_param, param.type)) {
-      // Build untyped first, then bind the type/value parameters from the argument's type
-      // (`Option<T>` / `Result<T, E>` / `T[N]`, S10).
+    if (param.type != nullptr && mentions_value_param(mentions_value_param, param.type)) {
+      // Static-array length value parameters are bound from the argument's array type.
       const HirExprId argument = build_expr(*call.args[i], TypeId{});
       const TypeId actual = unit_.expr(argument).type;
       infer_bindings(infer_bindings, param.type, actual);
@@ -1006,10 +1031,83 @@ std::optional<FuncId> HirBuilder::resolve_generic_method(
       args.push_back(argument);
       continue;
     }
-    const TypeId expected = param.type != nullptr ? lower_type(*param.type)
-            : types_.error_type();
-    args.push_back(build_expr(*call.args[i], expected));
+    const TypeId expected_arg = lower_decl_type(param.type);
+    if (inference_needs_deferred_argument(expected_arg, *call.args[i])) {
+      deferred_arguments.push_back(
+          {i, call.args[i], expected_arg, pending_stmts_.size()});
+      args.push_back(HirExprId{});
+      continue;
+    }
+    HirExprId argument = build_expr(*call.args[i], expected_arg);
+    const TypeId actual = unit_.expr(argument).type;
+    if (!types_.is_error(actual) &&
+        (types_.contains_infer(expected_arg) || types_.contains_infer(actual))) {
+      if (!unify_inference(expected_arg, actual, InferenceOrigin::Argument,
+                           call.args[i]->span)) {
+        error(call.args[i]->span, DiagId::SemaTypeMismatch,
+              "argument of type `" + type_name(actual) +
+                  "` does not match inferred parameter type `" +
+                  type_name(expected_arg) + "`");
+      }
+    }
+    args.push_back(argument);
   }
+  inference_evidence_origin_ = saved_evidence_origin;
+
+  if (inference_active()) {
+    std::unordered_map<InternedString, TypeId> concrete;
+    for (const auto& [parameter, type] : type_bindings_) {
+      if (const auto resolved = inference_->resolve_bound(type); resolved.has_value()) {
+        concrete.emplace(parameter, *resolved);
+      } else if (!types_.is_infer(type)) {
+        concrete.emplace(parameter, type);
+      }
+    }
+    infer_constraint_bindings(*declaration, concrete);
+    for (const auto& [parameter, type] : concrete) {
+      const auto existing = type_bindings_.find(parameter);
+      if (existing == type_bindings_.end()) continue;
+      if (types_.is_infer(existing->second)) {
+        (void)unify_inference(existing->second, type, InferenceOrigin::Argument, span);
+      }
+    }
+  }
+  // Resolve inference variables before lowering the instantiated signature.
+  bool inference_failed = false;
+  for (std::size_t i = 0; i < declaration->type_params.size(); ++i) {
+    const bool is_value =
+        i < declaration->value_params.size() && declaration->value_params[i];
+    if (is_value) continue;
+    const InternedString parameter = declaration->type_params[i];
+    const auto bound = type_bindings_.find(parameter);
+    if (bound == type_bindings_.end()) continue;
+    if (inference_active()) {
+      if (InferenceVar* var = inference_->find(bound->second); var != nullptr) {
+        if (var->conflict_type.has_value()) {
+          error(span, DiagId::SemaTypeMismatch,
+                "the type argument `" + std::string(interner_.view(parameter)) +
+                    "` is inferred as `" + type_name(*var->binding) +
+                    "`, but another source gives `" + type_name(*var->conflict_type) +
+                    "`; write the type argument explicitly");
+          inference_failed = true;
+        } else if (!var->binding.has_value()) {
+          error(span, DiagId::SemaTypeMismatch,
+                "cannot infer the type argument `" +
+                    std::string(interner_.view(parameter)) +
+                    "`; write the type argument explicitly");
+          type_bindings_[parameter] = types_.error_type();
+          inference_failed = true;
+          continue;
+        }
+      }
+      type_bindings_[parameter] = substitute_inference_type(bound->second);
+    }
+  }
+  for (auto it = deferred_arguments.rbegin(); it != deferred_arguments.rend(); ++it) {
+    args[it->index] =
+        build_deferred_argument(*it->expr, it->expected, it->pending_position);
+  }
+  refresh_inference_journal();
 
   const TypeId this_type = types_.is_class(owner) ? owner : types_.pointer_to(owner);
   std::vector<HirExprId> call_args;
@@ -1028,6 +1126,7 @@ std::optional<FuncId> HirBuilder::resolve_generic_method(
     }
   }
   for (HirExprId argument : args) call_args.push_back(argument);
+
 
   // Declaration types, constraints, and parameter types are resolved in the template's
   // declaring unit, not the caller's unit.
@@ -1076,6 +1175,7 @@ std::optional<FuncId> HirBuilder::resolve_generic_method(
     coerce_generic_call_args(cached->second, call, call_args, is_static ? 0 : 1, span);
     type_bindings_ = saved_bindings;
     value_bindings_ = saved_values;
+    inference_evidence_origin_ = saved_evidence_origin;
     args = std::move(call_args);
     return cached->second;
   }
@@ -1163,7 +1263,9 @@ std::optional<FuncId> HirBuilder::resolve_generic_method(
   coerce_generic_call_args(id, call, call_args, is_static ? 0 : 1, span);
   type_bindings_ = saved_bindings;
   value_bindings_ = saved_values;
+  inference_evidence_origin_ = saved_evidence_origin;
   args = std::move(call_args);
+  (void)inference_failed;
   return id;
 }
 }  // namespace muc

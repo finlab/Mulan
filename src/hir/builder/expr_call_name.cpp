@@ -34,6 +34,7 @@ namespace muc {
 using namespace hir_detail;
 
 HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call, const ast::Expr& expr, TypeId expected, bool want_ref_pointer) {
+  expected = resolve_target_expected(expected);
   const auto finish = [&](HirExprId id) { return coerce(id, expected, expr.span); };
   const auto add = [&](TypeId type, hir::HirExprData data) {
     return unit_.add_expr(type, expr.span, std::move(data));
@@ -69,7 +70,8 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
       // A bare `Some(x)` without a target type is unambiguous: the payload type fixes
       // `Option<payload>` (useful in lambda bodies and other inferred-return contexts).
       if (call.callee->kind == ast::NodeKind::Identifier &&
-          (!types_.valid(expected) || types_.is_error(expected)) &&
+          (!types_.valid(expected) || types_.is_error(expected) ||
+           types_.is_infer(expected)) &&
           call.args.size() == 1) {
         const auto& callee = static_cast<const ast::IdentifierExpr&>(*call.callee);
         if (interner_.view(callee.name) == "Some") {
@@ -81,6 +83,14 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
                 std::vector<HirExprId> args{payload};
                 if (!validate_niche_option_some(option, *alt, args, expr.span)) {
                   return make_error(expr.span);
+                }
+                if (types_.is_infer(expected) && inference_active()) {
+                  if (!unify_inference(expected, option, InferenceOrigin::Argument,
+                                       expr.span)) {
+                    error(expr.span, DiagId::SemaTypeMismatch,
+                          "cannot unify inferred type `" + type_name(expected) +
+                              "` with `" + type_name(option) + "`");
+                  }
                 }
                 return finish(add(option, hir::HirVariantConstruct{*alt, std::move(args)}));
               }
@@ -807,7 +817,7 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
             const auto instance = resolve_generic_method(
                 current_method_owner_, *chosen.declaration, member,
                 hir::HirPlace{current_this_, {}}, true, call, expr.span, generic_args,
-                call.type_args.empty() ? nullptr : &explicit_types);
+                call.type_args.empty() ? nullptr : &explicit_types, false, expected);
             if (!instance.has_value()) return make_error(expr.span);
             fill_default_arguments(*instance, generic_args, expr.span);
             const hir::HirFunction& function = unit_.function(*instance);

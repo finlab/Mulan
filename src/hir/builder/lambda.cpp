@@ -371,6 +371,17 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
     }
     note_escape(returned);
     return_type = unit_.expr(body).type;
+    if (return_hint.valid() && !types_.is_error(return_hint) &&
+        inference_active() &&
+        (types_.contains_infer(return_hint) ||
+         types_.contains_infer(return_type))) {
+      if (!unify_inference(return_hint, return_type, InferenceOrigin::Argument,
+                           lambda.span)) {
+        error(lambda.span, DiagId::SemaTypeMismatch,
+              "lambda return type `" + type_name(return_type) +
+                  "` does not match expected `" + type_name(return_hint) + "`");
+      }
+    }
     const HirStmtId ret = unit_.add_stmt(lambda.span, hir::HirReturn{body});
     std::vector<HirStmtId> body_stmts = std::move(pending_stmts_);
     pending_stmts_ = std::move(saved_pending);
@@ -381,6 +392,18 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
     block_id = unit_.add_stmt(lambda.span, std::move(block));
   }
 
+  if (return_hint.valid() && !types_.is_error(return_hint) && inference_active() &&
+      (types_.contains_infer(return_hint) || types_.contains_infer(return_type))) {
+    if (!unify_inference(return_hint, return_type, InferenceOrigin::Argument,
+                         lambda.span)) {
+      error(lambda.span, DiagId::SemaTypeMismatch,
+            "lambda return type `" + type_name(return_type) +
+                "` does not match expected `" + type_name(return_hint) + "`");
+    }
+  }
+  if (inference_active() && types_.contains_infer(return_type)) {
+    return_type = substitute_inference_type(return_type);
+  }
   if (types_.is_elements(types_.unqualified(return_type))) {
     error(lambda.span, DiagId::SemaTypeMismatch,
           "'Elements<T>' is a borrowed view and cannot be returned");

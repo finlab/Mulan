@@ -190,6 +190,7 @@ HirExprId HirBuilder::build_new_expression(const ast::Expr& expr, TypeId expecte
 }
 
 HirExprId HirBuilder::build_array_literal_expression(const ast::Expr& expr, TypeId expected) {
+  expected = resolve_target_expected(expected);
   if (expr.kind != ast::NodeKind::ArrayLiteral) return make_error(expr.span);
   const auto& literal = static_cast<const ast::ArrayLiteralExpr&>(expr);
   if (literal.bracketed) {

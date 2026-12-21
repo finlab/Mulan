@@ -34,6 +34,7 @@ namespace muc {
 using namespace hir_detail;
 
 HirExprId HirBuilder::build_literal_expression(const ast::Expr& expr, TypeId expected) {
+  expected = resolve_target_expected(expected);
   const auto finish = [&](HirExprId id) { return coerce(id, expected, expr.span); };
   const auto add = [&](TypeId type, hir::HirExprData data) {
     return unit_.add_expr(type, expr.span, std::move(data));
