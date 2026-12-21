@@ -42,6 +42,10 @@ bool MirLowering::prepare_owned_aggregate_argument(
   // callee drops the parameter through the array destructor walk.
   if (kind == TypeKind::Array) {
     if (!managed_value(type) && !contains_user_destructor(type)) return false;
+  } else if (types_.is_variant(type)) {
+    // A variant with a managed or destructible payload transfers/copies like a managed
+    // aggregate: the callee drops its by-value parameter.
+    if (!release_needed(type)) return false;
   } else if (!managed_value(type) || contains_user_destructor(type)) {
     return false;
   }
@@ -149,6 +153,30 @@ void MirLowering::emit_member_store(const mir::Place& destination,
       zero.rvalue = mir::ZeroRvalue{source_type};
       emit(mir::Stmt{span, std::move(zero)});
       function_->locals[place->local.value()].is_transferred = true;
+      return;
+    }
+  }
+  // A variant with a managed or destructible payload is owned by its value: moving a
+  // temporary into a member/element transfers the storage and leaves a zeroed source
+  // shell (otherwise the source cleanup drops the payload the destination now owns).
+  if (types_.is_variant(type) && release_needed(type)) {
+    const auto* place = std::get_if<mir::Place>(&value.value);
+    if (place != nullptr && place->projections.empty() && place->local.valid() &&
+        place->local.value() < function_->locals.size() &&
+        function_->locals[place->local.value()].is_temp) {
+      const mir::Place source = *place;
+      const TypeId source_type = function_->locals[source.local.value()].type;
+      mir::AssignStmt moved;
+      moved.place = destination;
+      moved.rvalue = mir::Operand{type, source};
+      moved.moves = true;
+      moved.fresh = fresh;
+      emit(mir::Stmt{span, std::move(moved)});
+      mir::AssignStmt zero;
+      zero.place = source;
+      zero.rvalue = mir::ZeroRvalue{source_type};
+      emit(mir::Stmt{span, std::move(zero)});
+      function_->locals[source.local.value()].is_transferred = true;
       return;
     }
   }

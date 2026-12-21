@@ -572,6 +572,9 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
               moved.place = mir::Place{MirLocalId{data.local.value()}, {}};
               moved.rvalue = mir::Operand{init_expr.type, source};
               moved.moves = true;
+              // The declared local is fresh (zero-initialized): move into it without
+              // releasing the zero shell first.
+              moved.fresh = true;
               emit(mir::Stmt{statement.span, std::move(moved)});
               // The source place keeps its own (possibly unqualified) type; a const
               // conversion only changed the operand view.
@@ -614,6 +617,7 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
               moved.place = mir::Place{MirLocalId{data.local.value()}, {}};
               moved.rvalue = mir::Operand{init_expr.type, source};
               moved.moves = true;
+              moved.fresh = true;
               emit(mir::Stmt{statement.span, std::move(moved)});
               const TypeId source_type = function_->locals[source.local.value()].type;
               mir::AssignStmt zero;

@@ -456,6 +456,24 @@ std::optional<hir::HirPlace> HirBuilder::prepare_move_receiver(
   const LocalId temp = add_local(
       interner_.intern("$move_receiver" + std::to_string(match_counter_++)), base,
       false, false, span, false);
+  if (is_place_value(value)) {
+    // A copyable lvalue receiver is copied into the receiver temporary (the source stays
+    // owned by the caller); copying the bytes would drop the retain and unbalance the
+    // reference count of managed payloads.
+    if (const auto hook = hook_for(base, false, false)) {
+      const hir::HirPlace destination{temp, {}};
+      const HirExprId slot = unit_.add_expr(types_.pointer_to(base), span,
+                                            hir::HirAddressOf{destination});
+      const HirExprId argument = ref_argument(value, *hook, span);
+      const HirExprId call = unit_.add_expr(types_.void_type(), span,
+                                            hir::HirCall{*hook, {slot, argument}});
+      note_call_arguments(*hook, 0, {slot, argument}, span);
+      pending_stmts_.push_back(
+          unit_.add_stmt(span, hir::HirLocalDecl{temp, zero_expr(base, span)}));
+      pending_stmts_.push_back(unit_.add_stmt(span, hir::HirExprStmt{call}));
+      return hir::HirPlace{temp, {}};
+    }
+  }
   pending_stmts_.push_back(unit_.add_stmt(span, hir::HirLocalDecl{temp, value}));
   return hir::HirPlace{temp, {}};
 }
