@@ -598,6 +598,10 @@ std::optional<hir::HirPlace> HirBuilder::resolve_ref_assignment_place(
         }
         const LocalId temp = add_local(interner_.intern("$ref"), pointer_type, false,
                                        false, span, false);
+        if (const auto call_root = ref_call_root(target, &unit_.expr(pointer), span);
+            call_root.has_value()) {
+          local_ref_roots_[temp.value()] = effective_ref_root(*call_root);
+        }
         pending_stmts_.push_back(
             unit_.add_stmt(span, hir::HirLocalDecl{temp, pointer}));
         return hir::HirPlace{temp, {hir::HirProjection{
@@ -622,6 +626,10 @@ std::optional<hir::HirPlace> HirBuilder::resolve_ref_assignment_place(
     }
     const LocalId temp = add_local(interner_.intern("$ref"), pointer_type, false, false,
                                    span, false);
+    if (const auto call_root = ref_call_root(target, &unit_.expr(pointer), span);
+        call_root.has_value()) {
+      local_ref_roots_[temp.value()] = effective_ref_root(*call_root);
+    }
     pending_stmts_.push_back(
         unit_.add_stmt(span, hir::HirLocalDecl{temp, pointer}));
     return hir::HirPlace{temp, {hir::HirProjection{
@@ -689,8 +697,14 @@ std::optional<hir::HirPlace> HirBuilder::resolve_ref_assignment_place(
           pointer_type, span,
           hir::HirDynamicCall{receiver_value, interface_type, *slot,
                               std::move(index_values)});
+      if (receiver.has_value()) {
+        check_local_borrow_access(*receiver, span, for_write);
+      }
       const LocalId temp = add_local(interner_.intern("$ref"), pointer_type, false,
                                      false, span, false);
+      if (receiver.has_value()) {
+        local_ref_roots_[temp.value()] = effective_ref_root(receiver->local);
+      }
       pending_stmts_.push_back(
           unit_.add_stmt(span, hir::HirLocalDecl{temp, pointer}));
       return hir::HirPlace{temp, {hir::HirProjection{
@@ -735,9 +749,13 @@ std::optional<hir::HirPlace> HirBuilder::resolve_ref_assignment_place(
       }
     }
     if (!selected.valid()) {
-      error(span, DiagId::SemaTypeMismatch,
-            found.empty() ? "no matching operator '[]' for assignment"
-                          : "call to operator '[]' is ambiguous");
+      if (found.empty()) {
+        error(span, DiagId::SemaTypeMismatch,
+              "no matching operator '[]' for assignment");
+      } else {
+        error(span, DiagId::SemaAmbiguous,
+              "call to operator '[]' is ambiguous");
+      }
       return std::nullopt;
     }
     const hir::HirFunction& function = unit_.function(selected);
@@ -756,6 +774,9 @@ std::optional<hir::HirPlace> HirBuilder::resolve_ref_assignment_place(
             "cannot assign through a const ref operator[]");
       return std::nullopt;
     }
+    if (receiver.has_value()) {
+      check_local_borrow_access(*receiver, span, for_write);
+    }
     const HirExprId pointer = build_operator_call_multi(selected, receiver, base_value,
                                                         index_values, span);
     const TypeId pointer_type = unit_.expr(pointer).type;
@@ -766,6 +787,9 @@ std::optional<hir::HirPlace> HirBuilder::resolve_ref_assignment_place(
     }
     const LocalId temp = add_local(interner_.intern("$ref"), pointer_type, false, false,
                                    span, false);
+    if (receiver.has_value()) {
+      local_ref_roots_[temp.value()] = effective_ref_root(receiver->local);
+    }
     pending_stmts_.push_back(
         unit_.add_stmt(span, hir::HirLocalDecl{temp, pointer}));
     return hir::HirPlace{temp, {hir::HirProjection{
