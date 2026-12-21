@@ -155,11 +155,14 @@ public struct SkipCursor<T, C> : ICursor<T> {
 
     public Option<T> next() {
         while this.to_skip > 0 {
-            if not this.inner.next() {
-                this.to_skip = 0;
-                return None;
+            Option<T> skipped = this.inner.next();
+            match move skipped {
+                Some(_): { this.to_skip -= 1; }
+                None: {
+                    this.to_skip = 0;
+                    return None;
+                }
             }
-            this.to_skip -= 1;
         }
         return this.inner.next();
     }
