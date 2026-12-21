@@ -866,8 +866,21 @@ std::optional<hir::HirPlace> HirBuilder::value_reference_place(
 
 HirExprId HirBuilder::build_variant_payload(const ast::Expr& argument, TypeId payload) {
   HirExprId value = build_expr(argument, payload);
-  if (!value.valid() || !move_exprs_.contains(value.value())) return value;
+  if (!value.valid()) return value;
   const TypeId base = types_.unqualified(payload);
+  const bool moving = move_exprs_.contains(value.value());
+  if (!moving && is_place_value(value) &&
+      (types_.is_struct(base) || types_.is_variant(base) ||
+       types_.kind(base) == TypeKind::Array)) {
+    std::unordered_set<std::uint32_t> copy_seen;
+    if (!type_copyable(payload, copy_seen)) {
+      error(argument.span, DiagId::SemaUnsupported,
+            "cannot copy a value of a move-only type into a variant payload");
+    } else {
+      check_large_array_copy(payload, argument.span);
+    }
+  }
+  if (!moving) return value;
   if (!types_.is_struct(base) && !types_.is_variant(base) && !types_.is_union(base)) {
     return value;
   }

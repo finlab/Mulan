@@ -6612,6 +6612,46 @@ compiler fixes needed to support it.
   program IR. No L1 benchmark or linked-size comparison was run, so no faster/smaller claim is
   made.
 
+#### build 877 — 2026-12-21
+
+Fix ownership, move, and reentrancy gaps in generic calls, variant payloads, match, Option/Result,
+and `std.vector`.
+
+- Generic by-value parameters now run the same argument adaptation as non-generic calls:
+  copyability check, derived-aggregate move marker, and copy/move-hook materialization
+  (`adapt_value_argument` shared by `build_argument` and `coerce_generic_call_args`). Passing a
+  move-only lvalue to a generic by-value parameter is now a diagnostic instead of a bit copy.
+- Variant payload construction checks copyability for non-move lvalues
+  (`build_variant_payload`); `Some(lvalue)` of a move-only payload is a compile error.
+- Const-ref arguments materialize a call-lifetime temporary when an `implicit` conversion applies
+  (struct and class targets), and overload ranking accepts that conversion instead of reaching the
+  HIR verifier with a mismatched address-of type.
+- Variant match without by-value payload bindings (tag-only/wildcard/ref patterns, including
+  const `is_some`/`is_none`) reads the scrutinee place directly instead of requiring a derived copy;
+  short-circuit RHS temporaries are released inside the RHS block.
+- Variant assignment from a prvalue uses the derived move constructor when available, enabling
+  move-only payload reassignment (`q = Some(owned)`) including field destinations.
+- MIR lifecycle fixes: call results of destructible variants/arrays are statement temporaries and
+  dropped at statement end; local and compiler-temp transfers move variant/array shells; unwind
+  pads drop owned manual-lifecycle parameters; return-path destructor detection recurses through
+  variant/array fields; `HirRelease` clears the initialized bit to avoid double drops; indirect
+  calls transfer manual-lifecycle temporaries.
+- `std.option`/`std.result`: re-wrapped match bindings move their payload back into `Some`/`Ok`/
+  `Err` so combinators work with move-only payloads (`option.mu`/`result.mu`).
+- `std.vector`: `Vector`/`VectorState` require `T: movable(T) & is_value(T)` (class handles are
+  rejected at the type argument with a user-level diagnostic); cursor self-move-assignment keeps
+  its borrow guard; `retain` and `find` hold a read guard while predicates run so reentrant
+  structural mutation throws `BorrowConflictError` and releases the guard on exceptions.
+- Tests: new regression cases `issue429_generic_value_hooks`, `issue430_variant_nocopy_move`,
+  `issue431_variant_array_temp_drop`, `issue432_implicit_const_ref`, `issue433_option_nocopy`,
+  `issue434_variant_nocopy_assign`, `issue435_cursor_self_move`, `issue436_retain_guard`,
+  `issue437_find_guard`; negative cases `generic_nocopy_arg`, `variant_nocopy_payload`,
+  `vector_class_element`; `callable_ref_modes` updated to `move payload` for a move-only generic
+  by-value argument. Full CTest 340/340, regression 1384/1384; `muc --version` reports build 877.
+- Performance/size: front-end/MIR lowering and stdlib lifecycle fixes; generated IR for unaffected
+  programs is unchanged apart from the extra read guards in `retain`/`find`. No L1 benchmark or
+  linked-size comparison was run, so no faster/smaller claim is made.
+
 #### build 875 — 2026-12-21
 
 Allow interface extension methods (`extend I { ... }` / `extend I<T, ...> { ... }`).

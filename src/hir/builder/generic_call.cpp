@@ -780,17 +780,25 @@ void HirBuilder::coerce_generic_call_args(FuncId instance, const ast::CallExpr& 
     const hir::HirLocal& parameter =
         function.locals[function.params[i].value()];
     if (parameter.mode != hir::ParamMode::Value) continue;
-    if (convert_to(args[i], parameter.type, true)) continue;
-    const TypeId actual = unit_.expr(args[i]).type;
-    if (types_.is_error(actual) || types_.is_error(parameter.type)) continue;
+    if (!convert_to(args[i], parameter.type, true)) {
+      const TypeId actual = unit_.expr(args[i]).type;
+      if (types_.is_error(actual) || types_.is_error(parameter.type)) continue;
+      const std::size_t ast_index = i - ast_arg_offset;
+      const Span at = ast_index < call.args.size() && call.args[ast_index] != nullptr
+                          ? call.args[ast_index]->span
+                          : span;
+      error(at, DiagId::SemaTypeMismatch,
+            "argument of type `" + type_name(actual) +
+                "` cannot be converted to parameter type `" +
+                type_name(parameter.type) + "`");
+      continue;
+    }
     const std::size_t ast_index = i - ast_arg_offset;
     const Span at = ast_index < call.args.size() && call.args[ast_index] != nullptr
                         ? call.args[ast_index]->span
                         : span;
-    error(at, DiagId::SemaTypeMismatch,
-          "argument of type `" + type_name(actual) +
-              "` cannot be converted to parameter type `" +
-              type_name(parameter.type) + "`");
+    args[i] = materialize_copy(
+        adapt_value_argument(args[i], parameter.type, at), at);
   }
 }
 

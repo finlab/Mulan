@@ -48,7 +48,7 @@ int main() {
     if h.reader(v) != 6 { return 8; }
     if apply(read, v) != 6 { return 9; }
     if apply(lambda (const ref int x) => x * 2, v) != 12 { return 10; }
-    if apply(lambda (const ref P x) => x.v, payload) != 9 { return 11; }
+    if apply(lambda (const ref P x) => x.v, move payload) != 9 { return 11; }
 
     const int cv = 5;
     if not p(cv) { return 12; }

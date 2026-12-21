@@ -13,7 +13,7 @@ use std.cursors;
 // object shared with item cursors, so cursors keep the storage alive and carry a
 // borrow count that blocks structural mutation (BorrowConflictError).
 
-public class VectorState<T: movable(T)> {
+public class VectorState<T: movable(T) & is_value(T)> {
 private:
     isize read_borrows;
     isize mut_borrows;
@@ -357,6 +357,9 @@ public:
     public void retain(delegate (const ref T) => bool predicate) {
         __check_mutation();
         if len == 0 { return; }
+        // Hold a read guard while the predicate runs so structural edits attempted from
+        // the callback are rejected instead of invalidating the in-progress migration.
+        __acquire_read();
         const isize old_len = len;
         T* fresh = null;
         isize written = 0;
@@ -385,6 +388,7 @@ public:
                 while j < written { destroy_at<T>(fresh + j); j += 1; }
                 if fresh != null { free_object_array<T>(fresh, old_len); }
             }
+            __release_read();
             throw;
         } catch (Exception e) {
             // SAFETY: cleans up the partially built fresh buffer; old slots stay valid.
@@ -393,6 +397,7 @@ public:
                 while j < written { destroy_at<T>(fresh + j); j += 1; }
                 if fresh != null { free_object_array<T>(fresh, old_len); }
             }
+            __release_read();
             throw;
         }
         // SAFETY: survivors were moved into fresh; destroy every old slot and free old.
@@ -404,6 +409,7 @@ public:
             len = written;
             cap = old_len;
         }
+        __release_read();
     }
 
     public VectorState<T> split_off(isize index) {
@@ -501,24 +507,40 @@ public:
     }
 
     public Option<T> find(delegate (const ref T) => bool predicate) const {
+        // Hold a read guard while the predicate runs so structural edits attempted from
+        // the callback are rejected instead of leaving a dangling matched element.
+        __acquire_read();
         isize i = 0;
-        while i < len {
-            bool keep = false;
-            // SAFETY: i < len; slot is constructed.
-            unsafe { keep = predicate(data_ptr[i]); }
-            if keep {
-                // SAFETY: i < len; copies the matched element out.
-                unsafe { return Some(data_ptr[i]); }
+        try {
+            while i < len {
+                bool keep = false;
+                // SAFETY: i < len; slot is constructed.
+                unsafe { keep = predicate(data_ptr[i]); }
+                if keep {
+                    // SAFETY: i < len; copies the matched element out.
+                    unsafe {
+                        Option<T> matched = Some(data_ptr[i]);
+                        __release_read();
+                        return move matched;
+                    }
+                }
+                i += 1;
             }
-            i += 1;
+        } catch (Error e) {
+            __release_read();
+            throw;
+        } catch (Exception e) {
+            __release_read();
+            throw;
         }
+        __release_read();
         return None;
     }
 }
 
 // Read-only borrowed item cursor. Copying a cursor keeps both positions and retains the
 // shared borrow count; moving transfers the cursor and its guard.
-public struct VectorItemsCursor<T: movable(T)> : IConstRefCursor<T> {
+public struct VectorItemsCursor<T: movable(T) & is_value(T)> : IConstRefCursor<T> {
 private:
     VectorState<T> state;
     isize index;
@@ -562,6 +584,11 @@ public:
     }
 
     public void operator=(move VectorItemsCursor<T> other) {
+        if state == other.state {
+            index = other.index;
+            end = other.end;
+            return;
+        }
         if state != null { state.__release_read(); }
         state = other.state;
         index = other.index;
@@ -588,7 +615,7 @@ public:
 }
 
 // Mutable borrowed item cursor.
-public struct VectorItemsMutCursor<T: movable(T)> : IRefCursor<T> {
+public struct VectorItemsMutCursor<T: movable(T) & is_value(T)> : IRefCursor<T> {
 private:
     VectorState<T> state;
     isize index;
@@ -632,6 +659,11 @@ public:
     }
 
     public void operator=(move VectorItemsMutCursor<T> other) {
+        if state == other.state {
+            index = other.index;
+            end = other.end;
+            return;
+        }
         if state != null { state.__release_mut(); }
         state = other.state;
         index = other.index;
@@ -657,7 +689,7 @@ public:
     }
 }
 
-public class Vector<T: movable(T)> {
+public class Vector<T: movable(T) & is_value(T)> {
 private:
     VectorState<T> state;
 

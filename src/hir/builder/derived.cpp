@@ -423,6 +423,13 @@ HirStmtId HirBuilder::build_variant_assignment(const hir::HirPlace& destination,
   hir::HirPlace source;
   bool source_is_move = moving;
   bool reuse_value_expr = false;
+  if (!source_is_move && !is_place_value(value) &&
+      (types_.is_struct(type) || types_.is_variant(type)) &&
+      hook_for(type, true, false).has_value()) {
+    // A prvalue source is a temporary: move from it rather than copying, so a variant
+    // whose payload is move-only still has a derived move constructor for the transfer.
+    source_is_move = true;
+  }
   if (const auto* move = std::get_if<hir::HirMove>(&unit_.expr(value).data)) {
     source = move->place;
     source_is_move = true;

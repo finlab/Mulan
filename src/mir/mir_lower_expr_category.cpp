@@ -662,11 +662,17 @@ mir::Operand MirLowering::lower_expr_call(const hir::HirExpr& expr,
     statement_temps_.push_back(destination);
   }
   emit(mir::Stmt{expr.span, std::move(call)});
-  if (types_.is_struct(expr.type) && contains_user_destructor(expr.type)) {
-    // A returned manual-lifecycle value is a temporary too: drop it (user destructor
-    // and owned fields) at statement end. Registration happens after the call so the
-    // exception edge never destroys a value that was never constructed; the local is
-    // zero-initialized at entry, so a zeroed shell is still safe to drop.
+  const TypeId result_base = types_.unqualified(expr.type);
+  const bool aggregate_destructor =
+      (types_.is_struct(result_base) || types_.is_variant(result_base) ||
+       types_.kind(result_base) == TypeKind::Array) &&
+      contains_user_destructor(expr.type);
+  if (aggregate_destructor && !managed_value(expr.type)) {
+    // A returned manual-lifecycle or destructible aggregate value is a temporary too:
+    // drop it (user destructor / active payload / elements) at statement end.
+    // Registration happens after the call so the exception edge never destroys a value
+    // that was never constructed; the local is zero-initialized at entry, so a zeroed
+    // shell is still safe to drop.
     function_->locals[destination.value()].block_scoped = true;
     statement_temps_.push_back(destination);
   }
@@ -773,9 +779,13 @@ mir::Operand MirLowering::lower_expr_binary(const hir::HirExpr& expr,
     set_terminator(mir::GotoTerminator{join_block});
 
     current_block_ = rhs_block;
+    const std::size_t rhs_temp_mark = statement_temps_.size();
     mir::Operand rhs = lower_expr(data.rhs);
     emit(mir::Stmt{expr.span,
                    mir::AssignStmt{mir::Place{destination, {}}, std::move(rhs)}});
+    // Temporaries created while lowering the right operand only exist on this branch;
+    // release them here so the skip path never touches uninitialized locals.
+    emit_statement_temp_releases(rhs_temp_mark, expr.span);
     set_terminator(mir::GotoTerminator{join_block});
 
     current_block_ = join_block;

@@ -534,7 +534,14 @@ std::optional<std::vector<std::pair<int, int>>> HirBuilder::rank_call_arguments(
       }
       if (!natural.valid() || target != natural) conversion_rank = 1;
     } else if (arguments[i].has_type && !exact) {
-      if (pointer_binding || types_.implicitly_convertible(arguments[i].type, referent)) {
+      if (parameters[i].mode == hir::ParamMode::ConstRef &&
+          arguments[i].category != CallArgumentCategory::Prvalue &&
+          arguments[i].category != CallArgumentCategory::MoveArg &&
+          can_implicitly_convert(arguments[i].type, referent)) {
+        // A const ref parameter accepts an implicitly converted lvalue through a
+        // call-lifetime temporary.
+        conversion_rank = 0;
+      } else if (pointer_binding || types_.implicitly_convertible(arguments[i].type, referent)) {
         if (!types_.implicitly_convertible(arguments[i].type, referent) || pointer_binding) {
           return std::nullopt;
         }

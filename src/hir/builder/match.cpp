@@ -778,12 +778,67 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
   }
 
   const std::string temp_name = "$match" + std::to_string(match_counter_++);
+  const TypeId temp_type = types_.unqualified(type);
+  // A non-moving variant match whose patterns only inspect tags, wildcards, or ref
+  // bindings never copies a payload. It can read the scrutinee place directly instead of
+  // materializing an owned copy (which would require a derived copy operation even for a
+  // move-only payload).
+  std::function<bool(const ast::Expr&)> pattern_binds_by_value =
+      [&](const ast::Expr& pattern) -> bool {
+    if (pattern.kind != ast::NodeKind::Call) return false;
+    const auto& call = static_cast<const ast::CallExpr&>(pattern);
+    for (const ast::Expr* argument : call.args) {
+      if (argument == nullptr) continue;
+      if (argument->kind == ast::NodeKind::BindingRefExpr) continue;
+      if (argument->kind == ast::NodeKind::Identifier) {
+        const auto& identifier = static_cast<const ast::IdentifierExpr&>(*argument);
+        if (interner_.view(identifier.name) != "_") return true;
+        continue;
+      }
+      if (argument->kind == ast::NodeKind::Call &&
+          pattern_binds_by_value(*argument)) {
+        return true;
+      }
+    }
+    return false;
+  };
+  bool needs_payload_copy = false;
+  if (variant_match) {
+    for (const ast::MatchArmAst& arm : arm_list) {
+      if (arm.pattern != nullptr && pattern_binds_by_value(*arm.pattern)) {
+        needs_payload_copy = true;
+        break;
+      }
+    }
+  }
+  const bool moved_scrutinee =
+      moving_match || move_exprs_.contains(scrutinee.value()) ||
+      std::holds_alternative<hir::HirMove>(unit_.expr(scrutinee).data);
+  std::optional<hir::HirPlace> alias_scrutinee;
+  if (variant_match && !moved_scrutinee && !needs_payload_copy) {
+    if (const auto* read = std::get_if<hir::HirPlaceRead>(&unit_.expr(scrutinee).data)) {
+      // Index projections carry resolved expression nodes; reusing the place for every
+      // arm would reference the same expression node more than once, so only alias
+      // index-free places (locals, fields, deref/ref-parameter chains).
+      const bool has_index_projection = std::any_of(
+          read->place.projections.begin(), read->place.projections.end(),
+          [](const hir::HirProjection& projection) {
+            return projection.kind == hir::HirProjection::Kind::Index;
+          });
+      if (!has_index_projection) alias_scrutinee = read->place;
+    }
+  }
   // The owned scrutinee copy is mutable storage even when the source is a const view
   // (copy/move hooks receive a mutable destination and a const/mutable source).
-  const TypeId temp_type = types_.unqualified(type);
-  const LocalId temp =
-      add_local(interner_.intern(temp_name), temp_type, false, false, span);
-  merge_origins(temp, expr_origins(scrutinee));
+  LocalId temp{};
+  if (!alias_scrutinee.has_value()) {
+    temp = add_local(interner_.intern(temp_name), temp_type, false, false, span);
+    merge_origins(temp, expr_origins(scrutinee));
+  }
+  const auto scrutinee_base = [&]() -> hir::HirPlace {
+    return alias_scrutinee.has_value() ? *alias_scrutinee : hir::HirPlace{temp, {}};
+  };
+  const std::size_t scrutinee_base_projections = scrutinee_base().projections.size();
   bool has_ref_payload = false;
   if (variant_match) {
     std::function<bool(const ast::Expr&)> contains_ref_binding =
@@ -1102,9 +1157,11 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
     if (by_ref && ref_scrutinee.has_value()) {
       // A ref binding points into the original scrutinee, not the match temporary.
       ref_place = *ref_scrutinee;
-      ref_place.projections.insert(ref_place.projections.end(),
-                                   value_place.projections.begin(),
-                                   value_place.projections.end());
+      ref_place.projections.insert(
+          ref_place.projections.end(),
+          value_place.projections.begin() +
+              static_cast<std::ptrdiff_t>(scrutinee_base_projections),
+          value_place.projections.end());
       const std::uint32_t root_alternative =
           value_place.projections.empty()
               ? 0
@@ -1182,7 +1239,7 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
         if (scoped_bindings) scope_declared_.push_back({});
         for (std::size_t b = 0; b < pattern.payload.size(); ++b) {
           const hir::HirPlace value_place = variant_payload_place(
-              hir::HirPlace{temp, {}}, *alternative,
+              scrutinee_base(), *alternative,
               static_cast<std::uint32_t>(b));
           bind_variant_payload(pattern.payload[b], alt.payload[b], value_place, 0,
                                bindings, initializers, arm.span);
@@ -1407,11 +1464,11 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
       for (auto it = groups[alternative].rbegin(); it != groups[alternative].rend();
            ++it) {
         const std::size_t i = *it;
+        hir::HirPlace tag_place = scrutinee_base();
+        tag_place.projections.push_back(hir::HirProjection{
+            hir::HirProjection::Kind::VariantTag, HirExprId{}, 0, 0});
         const HirExprId tag = unit_.add_expr(
-            types_.int_type(), arm_list[i].span,
-            hir::HirPlaceRead{hir::HirPlace{
-                temp, {hir::HirProjection{hir::HirProjection::Kind::VariantTag,
-                                          HirExprId{}, 0, 0}}}});
+            types_.int_type(), arm_list[i].span, hir::HirPlaceRead{tag_place});
         const HirExprId tag_value = unit_.add_expr(
             types_.int_type(), arm_list[i].span,
             hir::HirIntLiteral{static_cast<std::uint64_t>(alternative)});
@@ -1457,10 +1514,7 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
   HirStmtId init;
   bool hook_init = false;
   bool declaration_init = false;
-  const bool moved_scrutinee =
-      moving_match || move_exprs_.contains(scrutinee.value()) ||
-      std::holds_alternative<hir::HirMove>(unit_.expr(scrutinee).data);
-  if (variant_match &&
+  if (!alias_scrutinee.has_value() && variant_match &&
       (member_hooks_needed(type, false, false) ||
        member_hooks_needed(type, true, false))) {
     // The scrutinee temporary is an owned value. A `move` scrutinee moves through the
@@ -1505,19 +1559,24 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
       declaration_init = true;
     }
   }
-  if (!hook_init && !declaration_init) {
+  if (!alias_scrutinee.has_value() && !hook_init && !declaration_init) {
     init = unit_.add_stmt(span, hir::HirAssign{hir::HirPlace{temp, {}}, scrutinee});
   }
   hir::HirBlock block;
   // Declaring the scrutinee temporary in the match block lets every exit path
   // (including continue/break/return from an arm) release it through scope drops.
-  if (declaration_init) {
-    block.stmts.push_back(
-        unit_.add_stmt(span, hir::HirLocalDecl{temp, scrutinee}));
+  if (!alias_scrutinee.has_value()) {
+    if (declaration_init) {
+      block.stmts.push_back(
+          unit_.add_stmt(span, hir::HirLocalDecl{temp, scrutinee}));
+    } else {
+      block.stmts.push_back(unit_.add_stmt(
+          span, hir::HirLocalDecl{temp, zero_expr(temp_type, span)}));
+      block.stmts.push_back(init);
+    }
   } else {
-    block.stmts.push_back(unit_.add_stmt(
-        span, hir::HirLocalDecl{temp, zero_expr(temp_type, span)}));
-    block.stmts.push_back(init);
+    // The alias path does not materialize the scrutinee expression; keep it reachable.
+    block.stmts.push_back(unit_.add_stmt(span, hir::HirExprStmt{scrutinee}));
   }
   block.stmts.push_back(chain);
   return unit_.add_stmt(span, std::move(block));

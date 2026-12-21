@@ -438,6 +438,11 @@ class HirBuilder {
   [[nodiscard]] HirExprId coerce(HirExprId value, TypeId expected, Span span);
   [[nodiscard]] HirExprId build_argument(const ast::Expr& argument,
                                          const hir::HirLocal& parameter, Span span);
+  // Applies the by-value argument rules to a converted argument: copyability checks, the
+  // derived-aggregate move marker, and the temporary materialization that lets a moved
+  // handle or derived aggregate transfer into the callee.
+  [[nodiscard]] HirExprId adapt_value_argument(HirExprId value, TypeId parameter_type,
+                                               Span span);
   // Builds arguments for a call through a function pointer or delegate, applying the
   // callable type's parameter modes (by-value vs ref / const ref) at the call site.
   [[nodiscard]] std::vector<HirExprId> build_callable_call_arguments(

@@ -9,6 +9,7 @@
 #include "mir/mir_lower.hpp"
 #include "mir/mir_lower_detail.hpp"
 
+#include <algorithm>
 #include <cassert>
 #include <functional>
 #include <stdexcept>
@@ -536,6 +537,33 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
             if (prepare_owned_aggregate_argument(&parameter, operand, move_sources)) {
               retain_before_call.push_back(
                   mir::Operand{operand.type, *std::get_if<mir::Place>(&operand.value)});
+            }
+            const TypeId arg_base = types_.unqualified(operand.type);
+            if (const auto* place = std::get_if<mir::Place>(&operand.value);
+                place != nullptr && place->projections.empty() &&
+                place->local.valid() &&
+                place->local.value() < function_->locals.size() &&
+                types_.is_struct(arg_base) &&
+                contains_user_destructor(operand.type)) {
+              // A manual-lifecycle temporary (call result or `$hook` copy/move temporary)
+              // is handed to the callee by value; transfer it so the caller's temp
+              // cleanup does not destroy the value the callee owns.
+              const std::uint32_t id = place->local.value();
+              const InternedString local_name = function_->locals[id].name;
+              const std::string_view temp_name =
+                  local_name.valid() ? interner_.view(local_name) : std::string_view{};
+              const bool hook_temp =
+                  temp_name.rfind("$hook", 0) == 0 || temp_name.rfind("$mhook", 0) == 0;
+              if (function_->locals[id].is_temp || hook_temp) {
+                statement_temps_.erase(
+                    std::remove_if(statement_temps_.begin(), statement_temps_.end(),
+                                   [id](MirLocalId candidate) {
+                                     return candidate.value() == id;
+                                   }),
+                    statement_temps_.end());
+                function_->locals[id].is_transferred = true;
+                move_sources.emplace_back(*place, function_->locals[id].type);
+              }
             }
             args.push_back(std::move(operand));
           }

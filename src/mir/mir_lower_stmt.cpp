@@ -169,6 +169,11 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
             zero.rvalue = mir::ZeroRvalue{place_type};
             emit(mir::Stmt{statement.span, std::move(zero)});
           }
+          // The local now holds a zeroed shell; a scope drop at block exit must not
+          // destroy it a second time.
+          if (data.place.projections.empty() && data.place.local.valid()) {
+            initialized_locals_.erase(data.place.local.value());
+          }
         } else if constexpr (std::is_same_v<T, hir::HirZeroPlace>) {
           TypeId place_type = types_.error_type();
           mir::Place place = lower_place(data.place, &place_type, statement.span);
@@ -572,9 +577,11 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
               // conversion only changed the operand view.
               const TypeId source_type =
                   function_->locals[source.local.value()].type;
-              if (types_.is_variant(source_type)) {
-                // A moved-out variant temp leaves a zeroed shell; marking it transferred
-                // keeps every cleanup path from destroying the newly owned payload twice.
+              if (types_.is_variant(source_type) ||
+                  types_.kind(source_type) == TypeKind::Array) {
+                // A moved-out variant/array temp leaves a zeroed shell; marking it
+                // transferred keeps every cleanup path from destroying the newly owned
+                // payload/elements twice.
                 mir::AssignStmt zero;
                 zero.place = source;
                 zero.rvalue = mir::ZeroRvalue{source_type};
@@ -675,8 +682,15 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
           if (std::holds_alternative<mir::VoidValue>(value.value)) {
             internal("assignment of a void value");
           }
-          if (types_.is_struct(value_expr.type) &&
-              contains_user_destructor(value_expr.type) &&
+          const TypeId value_base_type = types_.unqualified(value_expr.type);
+          const bool manual_struct_assignment =
+              types_.is_struct(value_expr.type) &&
+              contains_user_destructor(value_expr.type);
+          const bool variant_array_assignment =
+              (types_.is_variant(value_expr.type) ||
+               types_.kind(value_expr.type) == TypeKind::Array) &&
+              contains_user_destructor(value_expr.type);
+          if ((manual_struct_assignment || variant_array_assignment) &&
               data.place.projections.empty() && data.place.local.valid() &&
               data.place.local.value() < function_->locals.size()) {
             const InternedString destination_name =
@@ -690,14 +704,15 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
                 function_->locals[source_place->local.value()].is_temp) {
               // A returned manual-lifecycle value moves through the user move hook; an
               // in-place prvalue construction is elided instead (S07.4.R02.9).
-              if (std::holds_alternative<hir::HirCall>(value_expr.data) &&
+              if (manual_struct_assignment &&
+                  std::holds_alternative<hir::HirCall>(value_expr.data) &&
                   emit_hook_construct(place, value, value.type, true, statement.span,
                                       /*allow_temp=*/true)) {
                 mark_assigned_initialized();
                 return;
               }
-              // No move hook (or elided construction): storage transfer; keep the source
-              // from being dropped as a zeroed shell.
+              // Storage transfer into a compiler temporary: moves the value and keeps
+              // the source from being dropped as a shell by a later temp release.
               mir::Place source = *source_place;
               mir::AssignStmt moved;
               moved.place = std::move(place);
@@ -708,6 +723,8 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
               mir::AssignStmt zero;
               zero.place = std::move(source);
               zero.rvalue = mir::ZeroRvalue{source_type};
+              zero.moves = types_.is_variant(source_type) ||
+                           types_.kind(source_type) == TypeKind::Array;
               emit(mir::Stmt{statement.span, std::move(zero)});
               function_->locals[source_place->local.value()].is_transferred = true;
               mark_assigned_initialized();
@@ -1118,11 +1135,11 @@ void MirLowering::emit_temp_releases_from(std::size_t mark, Span span) {
       emit_struct_drop(id, span);
       continue;
     }
-    if (!managed_value(type)) continue;
+    if (!release_needed(type)) continue;
     mir::Place place{id, {}};
     emit(mir::Stmt{span, mir::ReleaseStmt{mir::Operand{type, place}}});
     if (types_.is_variant(type) || types_.kind(type) == TypeKind::Array) {
-      // ClearStmt accepts only handle-like locals; zero a variant bitwise without RC.
+      // ClearStmt accepts only handle-like locals; zero a variant/array bitwise without RC.
       mir::AssignStmt zero;
       zero.place = place;
       zero.rvalue = mir::ZeroRvalue{type};

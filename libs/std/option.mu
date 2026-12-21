@@ -56,7 +56,7 @@ public extend Option<T> {
 
     Option<T> or_else(delegate () => Option<T> fallback) move {
         match move this {
-            Some(item): { return Some(item); }
+            Some(item): { return Some(move item); }
             None: { return fallback(); }
         }
         return None;
@@ -65,7 +65,7 @@ public extend Option<T> {
     Option<T> filter(delegate (const ref T) => bool predicate) move {
         match move this {
             Some(item): {
-                if predicate(item) { return Some(item); }
+                if predicate(item) { return Some(move item); }
                 return None;
             }
             None: { return None; }
@@ -93,7 +93,7 @@ public extend Option<T> {
         match move this {
             Some(item): {
                 f(item);
-                return Some(item);
+                return Some(move item);
             }
             None: { return None; }
         }

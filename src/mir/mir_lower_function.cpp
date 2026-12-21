@@ -89,9 +89,23 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
     };
     const std::function<bool(TypeId)> has_dtor_field = [&](TypeId type) -> bool {
       const TypeId base = types_.unqualified(type);
-      if (!types_.is_struct(base)) return false;
-      for (const StructField& field : types_.info(base).fields) {
-        if (has_struct_dtor(field.type) || has_dtor_field(field.type)) return true;
+      if (types_.is_struct(base)) {
+        for (const StructField& field : types_.info(base).fields) {
+          if (has_struct_dtor(field.type) || has_dtor_field(field.type)) return true;
+        }
+        return false;
+      }
+      if (types_.is_variant(base)) {
+        for (const VariantAlt& alternative : types_.info(base).alternatives) {
+          for (TypeId payload : alternative.payload) {
+            if (has_struct_dtor(payload) || has_dtor_field(payload)) return true;
+          }
+        }
+        return false;
+      }
+      if (types_.kind(base) == TypeKind::Array) {
+        const TypeId element = types_.info(base).element;
+        return has_struct_dtor(element) || has_dtor_field(element);
       }
       return false;
     };
@@ -288,8 +302,10 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
                  types_.is_variant(type) ||
                  types_.kind(type) == TypeKind::Array) &&
                 managed_value(type) && !contains_user_destructor(type);
+            const bool owned_manual =
+                dtor_value(type) && !lifecycle_hook;
             if (local.is_receiver || local.is_ref ||
-                (!owned_handle && !owned_aggregate)) {
+                (!owned_handle && !owned_aggregate && !owned_manual)) {
               continue;
             }
           } else if (i >= top_level_locals_.size() || !top_level_locals_[i]) {

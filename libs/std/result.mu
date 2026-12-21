@@ -60,7 +60,7 @@ public extend Result<T, E> {
         if this.is_ok() { return Ok(f((move this).unwrap())); }
         match move this {
             Ok(_): { throw InvalidOperationError(); }
-            Err(error): { return Err(error); }
+            Err(error): { return Err(move error); }
         }
         throw InvalidOperationError();
     }
@@ -68,7 +68,7 @@ public extend Result<T, E> {
     Result<T, F> map_err<F>(delegate (E) => F f) move {
         if not this.is_ok() { return Err(f((move this).unwrap_error())); }
         match move this {
-            Ok(item): { return Ok(item); }
+            Ok(item): { return Ok(move item); }
             Err(_): { throw InvalidOperationError(); }
         }
         throw InvalidOperationError();
@@ -78,7 +78,7 @@ public extend Result<T, E> {
         if this.is_ok() { return f((move this).unwrap()); }
         match move this {
             Ok(_): { throw InvalidOperationError(); }
-            Err(error): { return Err(error); }
+            Err(error): { return Err(move error); }
         }
         throw InvalidOperationError();
     }
@@ -86,7 +86,7 @@ public extend Result<T, E> {
     Result<T, F> or_else<F>(delegate (E) => Result<T, F> f) move {
         if this.is_ok() {
             match move this {
-                Ok(item): { return Ok(item); }
+                Ok(item): { return Ok(move item); }
                 Err(_): { throw InvalidOperationError(); }
             }
             throw InvalidOperationError();
@@ -114,19 +114,19 @@ public extend Result<T, E> {
         match move this {
             Ok(item): {
                 f(item);
-                return Ok(item);
+                return Ok(move item);
             }
-            Err(error): { return Err(error); }
+            Err(error): { return Err(move error); }
         }
         throw InvalidOperationError();
     }
 
     Result<T, E> inspect_err(delegate (const ref E) => void f) move {
         match move this {
-            Ok(item): { return Ok(item); }
+            Ok(item): { return Ok(move item); }
             Err(error): {
                 f(error);
-                return Err(error);
+                return Err(move error);
             }
         }
         throw InvalidOperationError();
@@ -134,7 +134,7 @@ public extend Result<T, E> {
 
     Option<T> ok() move {
         match move this {
-            Ok(item): { return Some(item); }
+            Ok(item): { return Some(move item); }
             Err(_): { return None; }
         }
         return None;
@@ -143,7 +143,7 @@ public extend Result<T, E> {
     Option<E> err() move {
         match move this {
             Ok(_): { return None; }
-            Err(error): { return Some(error); }
+            Err(error): { return Some(move error); }
         }
         return None;
     }
