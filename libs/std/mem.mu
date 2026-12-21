@@ -242,7 +242,7 @@ public void fill<T>(T[] dst, T value) {
 // Element-wise copy from `src` into `dst`. A destination shorter than the source raises
 // `IndexError` at the first out-of-range index (S02.2.R04.6).
 public void copy<T>(T[] dst, const T[] src) {
-    if src == null { return; }
+    if src == null or dst == null { return; }
     for i in 0..src.length() {
         dst[i] = src[i];
     }

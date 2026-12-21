@@ -314,12 +314,27 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
               error(expr.span, DiagId::SemaUnsafeRequired,
                     "calling an extern function requires an 'unsafe' block");
             }
-            if ((!function.is_variadic && call.args.size() > function.params.size()) ||
-                (function.is_variadic && call.args.size() < function.params.size())) {
-              error(expr.span, DiagId::SemaArgumentCount,
-                    "function '" + segments.back() + "' expects " +
-                        std::to_string(function.params.size()) + " argument(s), got " +
-                        std::to_string(call.args.size()));
+            {
+              const std::string_view raw_name = interner_.view(function.name);
+              std::string display_name(segments.back());
+              const std::size_t ext = raw_name.find(".__iface_ext_");
+              if (ext != std::string_view::npos) {
+                display_name = std::string(raw_name.substr(0, ext));
+              }
+              const bool instance_method =
+                  !function.params.empty() &&
+                  interner_.view(function.locals[function.params[0].value()].name) == "this";
+              const std::size_t expected_args =
+                  function.params.size() - (instance_method ? 1 : 0);
+              const std::size_t got_args =
+                  call.args.size() + (instance_method ? 1 : 0);
+              if ((!function.is_variadic && got_args > function.params.size()) ||
+                  (function.is_variadic && got_args < function.params.size())) {
+                error(expr.span, DiagId::SemaArgumentCount,
+                      "method '" + display_name + "' expects " +
+                          std::to_string(expected_args) + " argument(s), got " +
+                          std::to_string(call.args.size()));
+              }
             }
             std::vector<TypeId> param_types;
             std::vector<hir::ParamMode> param_modes;
@@ -1246,9 +1261,14 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
             // diagnostic is already reported.
             return make_error(expr.span);
           }
+          const TypeId display_type = types_.unqualified(receiver_type);
+          const char* kind_label = types_.is_class(display_type) ? "class"
+                                   : types_.is_interface_value(display_type) ? "interface"
+                                   : types_.is_variant(display_type) ? "variant"
+                                   : "struct";
           error(expr.span, DiagId::SemaUnknownName,
-                "struct '" + std::string(types_.name(receiver_type)) + "' has no method '" +
-                    std::string(interner_.view(member.field)) + "'");
+                std::string(kind_label) + " '" + std::string(types_.name(display_type)) +
+                    "' has no method '" + std::string(interner_.view(member.field)) + "'");
           return make_error(expr.span);
         }
         const FuncId callee = resolved.id;

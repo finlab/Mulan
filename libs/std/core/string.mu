@@ -81,7 +81,7 @@ private:
     }
 
 public:
-    public String() {
+    public String() noexcept {
         meta = 0;
     }
 
@@ -107,7 +107,7 @@ public:
         unsafe { static_data = data_value; }
     }
 
-    public String(const ref String other) {
+    public String(const ref String other) noexcept {
         meta = other.meta;
         // SAFETY: zero the union before selecting the active representation.
         unsafe { inline_buf = []; }
@@ -127,7 +127,7 @@ public:
         }
     }
 
-    public String(move String other) {
+    public String(move String other) noexcept {
         meta = other.meta;
         // SAFETY: zero the union before selecting the active representation.
         unsafe { inline_buf = []; }
@@ -150,7 +150,7 @@ public:
         unsafe { other.meta = 0; }
     }
 
-    public void operator=(const ref String other) {
+    public void operator=(const ref String other) noexcept {
         String copy = other;
         if ((meta & __KIND_MASK) == __KIND_HEAP) {
             // SAFETY: release the current heap owner before replacing the representation.
@@ -178,7 +178,7 @@ public:
         unsafe { copy.meta = 0; }
     }
 
-    public void operator=(move String other) {
+    public void operator=(move String other) noexcept {
         if (&other == this) { return; }
         if ((meta & __KIND_MASK) == __KIND_HEAP) {
             // SAFETY: release the current heap owner before replacing the representation.
@@ -206,7 +206,7 @@ public:
         unsafe { other.meta = 0; }
     }
 
-    ~String() {
+    ~String() noexcept {
         if ((meta & __KIND_MASK) == __KIND_HEAP) {
             // SAFETY: heap kind owns an active owner handle; assigning null releases it.
             unsafe { heap.owner = null; }

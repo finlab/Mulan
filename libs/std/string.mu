@@ -865,12 +865,12 @@ public struct StringBuilder {
     private byte[] buffer;
     private isize used;
 
-    public StringBuilder() {
+    public StringBuilder() noexcept {
         buffer = [];
         used = 0;
     }
 
-    public StringBuilder(const ref StringBuilder other) {
+    public StringBuilder(const ref StringBuilder other) noexcept {
         buffer = [];
         used = other.used;
         if used > 0 {
@@ -882,14 +882,14 @@ public struct StringBuilder {
         }
     }
 
-    public StringBuilder(move StringBuilder other) {
+    public StringBuilder(move StringBuilder other) noexcept {
         buffer = other.buffer;
         used = other.used;
         other.buffer = [];
         other.used = 0;
     }
 
-    public void operator=(const ref StringBuilder other) {
+    public void operator=(const ref StringBuilder other) noexcept {
         isize copied = other.used;
         byte[] fresh = [];
         if copied > 0 {
@@ -903,7 +903,7 @@ public struct StringBuilder {
         used = copied;
     }
 
-    public void operator=(move StringBuilder other) {
+    public void operator=(move StringBuilder other) noexcept {
         if (&other == this) { return; }
         buffer = other.buffer;
         used = other.used;
@@ -911,7 +911,7 @@ public struct StringBuilder {
         other.used = 0;
     }
 
-    ~StringBuilder() { }
+    ~StringBuilder() noexcept { }
 
     public static StringBuilder with_capacity(isize capacity) {
         if capacity < 0 { throw InvalidOperationError(); }

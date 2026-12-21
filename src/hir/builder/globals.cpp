@@ -519,11 +519,22 @@ void HirBuilder::fill_default_arguments(FuncId function, std::vector<HirExprId>&
   const hir::HirFunction& callee = unit_.function(function);
   const auto found = parameter_defaults_.find(function.value());
   if (args.size() >= callee.params.size()) return;
+  const bool instance_method =
+      !callee.params.empty() && callee.locals[callee.params[0].value()].name.valid() &&
+      interner_.view(callee.locals[callee.params[0].value()].name) == "this";
+  const std::size_t expected_args = callee.params.size() - (instance_method ? 1 : 0);
+  const std::size_t got_args = args.size() - (instance_method ? 1 : 0);
+  const std::string_view raw_callee_name = interner_.view(callee.name);
+  std::string callee_display(raw_callee_name);
+  if (const std::size_t ext = raw_callee_name.find(".__iface_ext_");
+      ext != std::string_view::npos) {
+    callee_display = std::string(raw_callee_name.substr(0, ext));
+  }
   if (found == parameter_defaults_.end()) {
     error(span, DiagId::SemaArgumentCount,
-          "function '" + std::string(interner_.view(callee.name)) + "' expects " +
-              std::to_string(callee.params.size()) + " argument(s), got " +
-              std::to_string(args.size()));
+          std::string(instance_method ? "method '" : "function '") + callee_display +
+              "' expects " + std::to_string(expected_args) + " argument(s), got " +
+              std::to_string(got_args));
     return;
   }
   const std::vector<DefaultArgument>& defaults = found->second;
@@ -532,7 +543,7 @@ void HirBuilder::fill_default_arguments(FuncId function, std::vector<HirExprId>&
     if (i >= defaults.size() || defaults[i].expr == nullptr) {
       current_unit_ = saved_unit;
       error(span, DiagId::SemaArgumentCount,
-            "function '" + std::string(interner_.view(callee.name)) +
+            std::string(instance_method ? "method '" : "function '") + callee_display +
                 "' is missing argument " + std::to_string(i + 1));
       return;
     }
