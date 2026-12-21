@@ -45,6 +45,14 @@ public:
     Wrapper(T v) { value = v; }
     int outer_kind() const where T: is_value(T) { return 5; }
     int outer_kind() const where T: is_reference(T) { return 6; }
+    static int outer_static() where T: is_value(T) { return 13; }
+    static int outer_static() where T: is_reference(T) { return 14; }
+}
+
+struct ExtBox<T> { T value; }
+extend ExtBox<T> {
+    int ext_kind() const where T: is_value(T) { return 15; }
+    int ext_kind() const where T: is_reference(T) { return 16; }
 }
 
 // `where` on a type alias, union, variant, and interface method.
@@ -57,6 +65,14 @@ interface IMake<T> where T: is_value(T) {
 
 class Widget { public int v; Widget(int x) { v = x; } }
 struct IntMaker : IMake<int> { public int make() { return 7; } }
+
+interface IDefault<T> {
+    int pick() where T: is_value(T) { return 11; }
+    int pick() where T: is_reference(T) { return 12; }
+}
+struct DefaultVal : IDefault<int> { }
+struct DefaultRef : IDefault<Widget> { }
+class DefaultClass : IDefault<int> { }
 
 int main() {
     SA sa = {};
@@ -71,9 +87,18 @@ int main() {
     Holder h = {};
     Wrapper<int> wi = Wrapper<int>(1);
     Wrapper<Widget> ww = Wrapper<Widget>(w);
+    ExtBox<int> ei = {2};
+    ExtBox<Widget> ew = {w};
+    DefaultVal dv = {};
+    DefaultRef dr = {};
+    DefaultClass dc = new DefaultClass();
     int total = ba.which() + bb.which() + classify(1) + classify(w) + h.pick(2) +
-                h.pick(w) + wi.outer_kind() + ww.outer_kind();
-    if total != 1 + 2 + 1 + 2 + 3 + 4 + 5 + 6 { return 3; }
+                h.pick(w) + wi.outer_kind() + ww.outer_kind() +
+                Wrapper<int>.outer_static() + Wrapper<Widget>.outer_static() +
+                ei.ext_kind() + ew.ext_kind() + dv.pick() + dr.pick() + dc.pick();
+    if total != 1 + 2 + 1 + 2 + 3 + 4 + 5 + 6 + 13 + 14 + 15 + 16 + 11 + 12 + 11 {
+        return 3;
+    }
     Pair<int> p = 8;
     Bits<int> bits = {9};
     Choice<int> ch = Choice<int>.Some(10);

@@ -1,13 +1,9 @@
 unit generic_method_overload_duplicate;
 
-// Type-parameter names do not distinguish generic method signatures (S06.3.R01).
-
 struct Holder {
-    byte _;
-    X id<X>(X x) { return x; }
-    Y id<Y>(Y y) { return y; }
+    int pick<U>(U value) where U: is_value(U) { return 1; }
+    int pick<U>(U value) where U: is_reference(U) { return 2; }
+    int pick<U>(U value) where U: is_reference(U) { return 3; }
 }
 
-int main() {
-    return 0;
-}
+int main() { return 0; }

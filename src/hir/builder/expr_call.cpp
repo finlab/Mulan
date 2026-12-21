@@ -598,6 +598,7 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
               }
             }
             const bool generic_static_available = !generic_static_candidates.empty();
+            std::string static_constraint_message;
             if (static_id.has_value()) {
               std::vector<FuncId> candidates{*static_id};
               if (const auto extras = static_method_overloads_.find(key);
@@ -605,21 +606,71 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
                 candidates.insert(candidates.end(), extras->second.begin(),
                                   extras->second.end());
               }
-              if (generic_static_available) {
-                bool any_viable = false;
-                for (FuncId candidate : candidates) {
-                  if (function_accepts_arguments(candidate, call.args, 0)) {
-                    any_viable = true;
+              std::vector<FuncId> viable;
+              for (FuncId candidate : candidates) {
+                std::string unmet;
+                if (!method_constraints_hold(candidate, &unmet)) {
+                  if (static_constraint_message.empty()) {
+                    static_constraint_message = unmet;
+                  }
+                  continue;
+                }
+                viable.push_back(candidate);
+              }
+              std::vector<FuncId> collapsed;
+              std::vector<bool> used(viable.size(), false);
+              for (std::size_t i = 0; i < viable.size(); ++i) {
+                if (used[i]) continue;
+                std::vector<std::size_t> members;
+                for (std::size_t j = i; j < viable.size(); ++j) {
+                  if (used[j]) continue;
+                  if (j == i ||
+                      same_mulan_signature(unit_.function(viable[i]),
+                                           unit_.function(viable[j]))) {
+                    used[j] = true;
+                    members.push_back(j);
+                  }
+                }
+                std::size_t winner = members.front();
+                for (std::size_t member : members) {
+                  if (!method_outer_keys_[viable[member].value()].empty()) {
+                    winner = member;
                     break;
                   }
                 }
-                if (!any_viable) static_id.reset();
+                collapsed.push_back(viable[winner]);
               }
-              if (static_id.has_value() && candidates.size() > 1) {
-                const auto chosen = choose_overload(candidates, call.args, 0, expr.span,
-                                                    interner_.view(member.field));
-                if (!chosen.has_value()) return make_error(expr.span);
-                static_id = chosen;
+              if (collapsed.size() == 1) {
+                static_id = collapsed.front();
+                if (generic_static_available &&
+                    !function_accepts_arguments(*static_id, call.args, 0)) {
+                  static_id.reset();
+                }
+              } else if (collapsed.size() > 1) {
+                if (generic_static_available) {
+                  bool any_viable = false;
+                  for (FuncId candidate : collapsed) {
+                    if (function_accepts_arguments(candidate, call.args, 0)) {
+                      any_viable = true;
+                      break;
+                    }
+                  }
+                  if (!any_viable) static_id.reset();
+                }
+                if (static_id.has_value()) {
+                  const auto chosen = choose_overload(collapsed, call.args, 0, expr.span,
+                                                      interner_.view(member.field));
+                  if (!chosen.has_value()) return make_error(expr.span);
+                  static_id = chosen;
+                }
+              } else {
+                static_id.reset();
+                if (!generic_static_available && !static_constraint_message.empty()) {
+                  error(expr.span, DiagId::SemaUnsupported,
+                        "method '" + std::string(interner_.view(member.field)) + "' " +
+                            static_constraint_message);
+                  return make_error(expr.span);
+                }
               }
             }
             if (!static_id.has_value() && generic_static_available) {

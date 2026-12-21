@@ -493,7 +493,10 @@ std::optional<std::vector<std::pair<int, int>>> HirBuilder::generic_candidate_qu
     if (!viable) break;
     if (constraint == nullptr) continue;
     const auto bound = bindings.find(param);
-    if (bound == bindings.end()) continue;
+    if (bound == bindings.end()) {
+      viable = false;
+      break;
+    }
     if (evaluate_constraint(bound->second, *constraint) ==
         ConstraintOutcome::Unsatisfied) {
       viable = false;

@@ -128,6 +128,12 @@ TypeId HirBuilder::instantiate_interface(
   check_type_constraints(type_param_names, type_constraints, arguments, span,
                          interner_.view(declaration->name));
   const TypeId interface_type = types_.interface_type(instance_key, display);
+  const auto saved_override = current_generic_type_override_;
+  GenericTypeOverride type_override{
+      GenericTypeOverride::Kind::Interface,
+      std::string(interner_.view(declaration->name)), unit, ordinal, declaration};
+  current_generic_type_override_ = type_override;
+  generic_type_origins_[interface_type.value()] = type_override;
   type_decl_units_[interface_type.value()] = unit;
   interface_decl_by_type_[interface_type.value()] = {declaration, unit};
   if (declaration->is_sealed) sealed_interfaces_.insert(interface_type.value());
@@ -140,7 +146,9 @@ TypeId HirBuilder::instantiate_interface(
   const auto same_signature = [](const InterfaceSig& left, const InterfaceSig& right) {
     if (left.name != right.name) return false;
     if (left.is_static != right.is_static) return false;
-    if (!left.is_operator) return true;
+    if (!left.is_operator) {
+      return left.params == right.params && left.param_modes == right.param_modes;
+    }
     return left.params == right.params && left.return_type == right.return_type &&
            left.is_const == right.is_const;
   };
@@ -153,7 +161,8 @@ TypeId HirBuilder::instantiate_interface(
         for (const InterfaceSig& signature : *inherited) {
           if (std::none_of(signatures.begin(), signatures.end(),
                            [&](const InterfaceSig& existing) {
-                             return same_signature(existing, signature);
+                             return same_signature(existing, signature) &&
+                                    same_interface_constraints(existing, signature);
                            })) {
             signatures.push_back(signature);
           }
@@ -218,10 +227,23 @@ TypeId HirBuilder::instantiate_interface(
     if (const auto existing = std::find_if(
             signatures.begin(), signatures.end(),
             [&](const InterfaceSig& candidate) {
-              return same_signature(candidate, signature);
+              return same_signature(candidate, signature) &&
+                     same_interface_constraints(candidate, signature);
             });
         existing != signatures.end()) {
-      *existing = std::move(signature);
+      const bool declared_here =
+          existing->declaration != nullptr &&
+          std::any_of(declaration->methods.begin(), declaration->methods.end(),
+                      [&](const ast::InterfaceMethodDecl& own) {
+                        return &own == existing->declaration;
+                      });
+      if (declared_here) {
+        error(method.span, DiagId::SemaDuplicateName,
+              "duplicate interface method '" +
+                  std::string(interner_.view(method.name)) + "'");
+      } else {
+        *existing = std::move(signature);
+      }
     } else {
       signatures.push_back(std::move(signature));
     }
@@ -237,6 +259,7 @@ TypeId HirBuilder::instantiate_interface(
   value_bindings_ = saved_values;
   current_unit_ = saved_unit;
   interface_instances_in_progress_.erase(instance_key);
+  current_generic_type_override_ = saved_override;
   return interface_type;
 }
 
@@ -679,30 +702,36 @@ void HirBuilder::synthesize_interface_defaults(
         // A synthesized default from an unrelated interface with the same signature is an
         // explicit ambiguity (same rule as static defaults), never first-declaration-wins.
         const auto source = default_method_sources_.find(existing->value());
-        if (source != default_method_sources_.end() &&
-            source->second.interface_type != interface_type &&
-            source->second.declaration != signature.declaration) {
-          std::vector<TypeId> existing_supers;
-          collect_supers(source->second.interface_type, existing_supers);
-          const bool existing_derived =
-              std::find(existing_supers.begin(), existing_supers.end(), interface_type) !=
-              existing_supers.end();
-          std::vector<TypeId> current_supers;
-          collect_supers(interface_type, current_supers);
-          const bool current_derived =
-              std::find(current_supers.begin(), current_supers.end(),
-                        source->second.interface_type) != current_supers.end();
-          if (!existing_derived && !current_derived) {
-            error(signature.declaration != nullptr ? signature.declaration->span : Span{},
-                  DiagId::SemaDuplicateName,
-                  "ambiguous interface default '" +
-                      std::string(interner_.view(signature.name)) + "' for '" +
-                      type_name(instance) + "' from '" + type_name(interface_type) +
-                      "' and '" + type_name(source->second.interface_type) +
-                      "'; provide a matching method");
+        const bool same_interface_overload =
+            source != default_method_sources_.end() &&
+            source->second.interface_type == interface_type &&
+            source->second.declaration != signature.declaration;
+        if (!same_interface_overload) {
+          if (source != default_method_sources_.end() &&
+              source->second.interface_type != interface_type &&
+              source->second.declaration != signature.declaration) {
+            std::vector<TypeId> existing_supers;
+            collect_supers(source->second.interface_type, existing_supers);
+            const bool existing_derived =
+                std::find(existing_supers.begin(), existing_supers.end(), interface_type) !=
+                existing_supers.end();
+            std::vector<TypeId> current_supers;
+            collect_supers(interface_type, current_supers);
+            const bool current_derived =
+                std::find(current_supers.begin(), current_supers.end(),
+                          source->second.interface_type) != current_supers.end();
+            if (!existing_derived && !current_derived) {
+              error(signature.declaration != nullptr ? signature.declaration->span : Span{},
+                    DiagId::SemaDuplicateName,
+                    "ambiguous interface default '" +
+                        std::string(interner_.view(signature.name)) + "' for '" +
+                        type_name(instance) + "' from '" + type_name(interface_type) +
+                        "' and '" + type_name(source->second.interface_type) +
+                        "'; provide a matching method");
+            }
           }
+          continue;
         }
-        continue;
       }
       if (!has_default) {
         missing("method");

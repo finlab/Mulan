@@ -125,6 +125,13 @@ TypeId HirBuilder::instantiate_generic_class(
   // dynamic array element can refer to the instance being defined.
   const TypeId instance =
       types_.declare_aggregate_type(instance_key, display, declaration->is_class);
+  const auto saved_override = current_generic_type_override_;
+  GenericTypeOverride type_override{
+      GenericTypeOverride::Kind::Class,
+      std::string(interner_.view(declaration->name)), generic.unit, generic.ordinal,
+      declaration};
+  current_generic_type_override_ = type_override;
+  generic_type_origins_[instance.value()] = type_override;
   type_decl_units_[instance.value()] = generic.unit;
   if (declaration->is_class && declaration->is_shared) {
     shared_classes_[instance.value()] = SharedClassState{};
@@ -262,11 +269,24 @@ TypeId HirBuilder::instantiate_generic_class(
         const std::uint64_t key = method_key(instance, method->name);
         if (const auto existing = generic_methods_.find(key);
             existing != generic_methods_.end()) {
-          if (same_generic_signature(*existing->second.declaration, *method) &&
-              same_constraint_list(existing->second.declaration->type_constraints,
-                                   method->type_constraints) &&
-              same_outer_constraint_list(existing->second.declaration->outer_constraints,
-                                         method->outer_constraints)) {
+          const auto same_decl = [&](const GenericMethodDecl& candidate) {
+            return candidate.declaration != nullptr &&
+                   same_generic_signature(*candidate.declaration, *method) &&
+                   same_constraint_list(candidate.declaration->type_constraints,
+                                        method->type_constraints) &&
+                   same_outer_constraint_list(candidate.declaration->outer_constraints,
+                                              method->outer_constraints);
+          };
+          bool duplicate = same_decl(existing->second);
+          if (!duplicate) {
+            if (const auto extras = extra_generic_methods_.find(key);
+                extras != extra_generic_methods_.end()) {
+              for (const GenericMethodDecl& candidate : extras->second) {
+                if (same_decl(candidate)) { duplicate = true; break; }
+              }
+            }
+          }
+          if (duplicate) {
             error(method->span, DiagId::SemaDuplicateName,
                   "duplicate generic static method '" +
                       std::string(interner_.view(method->name)) + "'");
@@ -285,11 +305,24 @@ TypeId HirBuilder::instantiate_generic_class(
       const std::uint64_t key = method_key(instance, method->name);
       if (const auto existing = generic_methods_.find(key);
           existing != generic_methods_.end()) {
-        if (same_generic_signature(*existing->second.declaration, *method) &&
-            same_constraint_list(existing->second.declaration->type_constraints,
-                                 method->type_constraints) &&
-            same_outer_constraint_list(existing->second.declaration->outer_constraints,
-                                       method->outer_constraints)) {
+        const auto same_decl = [&](const GenericMethodDecl& candidate) {
+          return candidate.declaration != nullptr &&
+                 same_generic_signature(*candidate.declaration, *method) &&
+                 same_constraint_list(candidate.declaration->type_constraints,
+                                      method->type_constraints) &&
+                 same_outer_constraint_list(candidate.declaration->outer_constraints,
+                                            method->outer_constraints);
+        };
+        bool duplicate = same_decl(existing->second);
+        if (!duplicate) {
+          if (const auto extras = extra_generic_methods_.find(key);
+              extras != extra_generic_methods_.end()) {
+            for (const GenericMethodDecl& candidate : extras->second) {
+              if (same_decl(candidate)) { duplicate = true; break; }
+            }
+          }
+        }
+        if (duplicate) {
           error(method->span, DiagId::SemaDuplicateName,
                 "duplicate generic method '" +
                     std::string(interner_.view(method->name)) + "'");
@@ -563,6 +596,7 @@ TypeId HirBuilder::instantiate_generic_class(
     pending_promotes_.push_back({instance, declaration, generic.unit});
   }
   generic_in_progress_.erase(instance_key);
+  current_generic_type_override_ = saved_override;
   type_bindings_ = saved_bindings;
   value_bindings_ = saved_values;
   return instance;
@@ -621,6 +655,13 @@ TypeId HirBuilder::instantiate_generic_variant(
   // Register an empty instance first so a payload can point at the variant being defined
   // (`Node Tree<T>*`).
   const TypeId instance = types_.declare_variant(instance_key, display);
+  const auto saved_override = current_generic_type_override_;
+  GenericTypeOverride type_override{
+      GenericTypeOverride::Kind::Variant,
+      std::string(interner_.view(declaration->name)), generic.unit, generic.ordinal,
+      declaration};
+  current_generic_type_override_ = type_override;
+  generic_type_origins_[instance.value()] = type_override;
   type_decl_units_[instance.value()] = generic.unit;
   generic_instances_[instance_key] = instance;
   generic_instance_args_[instance.value()] = {
@@ -662,6 +703,7 @@ TypeId HirBuilder::instantiate_generic_variant(
           "variant payload layout exceeds the supported offset or size representation");
   }
   generic_in_progress_.erase(instance_key);
+  current_generic_type_override_ = saved_override;
   type_bindings_ = saved_bindings;
   return instance;
 }
@@ -751,6 +793,13 @@ TypeId HirBuilder::instantiate_generic_union(
   }
   check_type_constraints(type_param_names, type_constraints, arguments, span);
   const TypeId instance = types_.declare_union(instance_key, display);
+  const auto saved_override = current_generic_type_override_;
+  GenericTypeOverride type_override{
+      GenericTypeOverride::Kind::Union,
+      std::string(interner_.view(declaration->name)), generic.unit, generic.ordinal,
+      declaration};
+  current_generic_type_override_ = type_override;
+  generic_type_origins_[instance.value()] = type_override;
   type_decl_units_[instance.value()] = generic.unit;
   generic_instances_[instance_key] = instance;
   generic_instance_args_[instance.value()] = {
@@ -821,6 +870,7 @@ TypeId HirBuilder::instantiate_generic_union(
           "generic union layout exceeds the supported size representation");
   }
   generic_in_progress_.erase(instance_key);
+  current_generic_type_override_ = saved_override;
   type_bindings_ = saved_bindings;
   value_bindings_ = saved_values;
   return instance;

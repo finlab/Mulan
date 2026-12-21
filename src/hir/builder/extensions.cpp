@@ -502,8 +502,11 @@ void HirBuilder::declare_extensions() {
     if (generic == generic_decls_.end()) {
       if (const auto iface = generic_interfaces_.find(name);
           iface != generic_interfaces_.end() && !iface->second.empty()) {
-        collect_interface_extensions_for_template(
-            extensions, iface->second.front().declaration, iface->second.front().unit);
+        for (const GenericInterfaceDecl& interface_decl : iface->second) {
+          collect_interface_extensions_for_template(extensions,
+                                                    interface_decl.declaration,
+                                                    interface_decl.unit);
+        }
         continue;
       }
     }
@@ -590,14 +593,47 @@ void HirBuilder::declare_builtin_extension_methods(std::string_view base_name,
     }
     const std::uint64_t key = method_key(instance, method->name);
     if (method_ids_.contains(key)) {
-      if (!is_extension_method(key) ||
-          extension_method_units_.at(key) == extension.unit) {
+      if (!is_extension_method(key)) {
         error(method->span, DiagId::SemaDuplicateName,
               "duplicate method '" + display + "." +
                   std::string(interner_.view(method->name)) + "'");
         continue;
       }
-      // A same-named extension from another unit coexists; resolution picks by use.
+      const std::string new_outer_key = outer_where_key(method->outer_constraints);
+      const auto same_existing = [&](FuncId existing, std::uint32_t existing_unit) {
+        if (existing_unit != extension.unit) return false;
+        if (!same_method_signature(*method, unit_.function(existing),
+                                   method->is_static_method)) {
+          return false;
+        }
+        const auto key_found = method_outer_keys_.find(existing.value());
+        const std::string existing_key =
+            key_found == method_outer_keys_.end() ? std::string() : key_found->second;
+        return existing_key == new_outer_key;
+      };
+      bool duplicate = false;
+      if (extension_method_units_.at(key) == extension.unit) {
+        duplicate = same_existing(method_ids_.at(key), extension_method_units_.at(key));
+      }
+      if (!duplicate) {
+        if (const auto extras = extra_extension_methods_.find(key);
+            extras != extra_extension_methods_.end()) {
+          for (const ExtensionMethodInstance& candidate : extras->second) {
+            if (same_existing(candidate.id, candidate.unit)) {
+              duplicate = true;
+              break;
+            }
+          }
+        }
+      }
+      if (duplicate) {
+        error(method->span, DiagId::SemaDuplicateName,
+              "duplicate method '" + display + "." +
+                  std::string(interner_.view(method->name)) + "'");
+        continue;
+      }
+      // A same-named extension with a different signature/where or from another unit
+      // coexists; resolution picks by overload/order rules.
     }
     if (!method->type_params.empty()) {
       GenericMethodDecl generic;
@@ -610,29 +646,38 @@ void HirBuilder::declare_builtin_extension_methods(std::string_view base_name,
       }
       if (const auto existing = generic_methods_.find(key);
           existing != generic_methods_.end()) {
-        if (!existing->second.is_extension ||
-            existing->second.unit == extension.unit) {
-          if (!existing->second.is_extension) {
-            error(method->span, DiagId::SemaDuplicateName,
-                  "duplicate method '" + display + "." +
-                      std::string(interner_.view(method->name)) + "'");
-            continue;
-          }
-          if (same_generic_signature(*existing->second.declaration, *method) &&
-              same_constraint_list(existing->second.declaration->type_constraints,
-                                   method->type_constraints) &&
-              same_outer_constraint_list(existing->second.declaration->outer_constraints,
-                                         method->outer_constraints)) {
-            error(method->span, DiagId::SemaDuplicateName,
-                  "duplicate method '" + display + "." +
-                      std::string(interner_.view(method->name)) + "'");
-            continue;
-          }
-          generic.ordinal = 1 + static_cast<std::uint32_t>(
-                                    extra_generic_extension_methods_[key].size());
-          extra_generic_extension_methods_[key].push_back(std::move(generic));
+        if (!existing->second.is_extension) {
+          error(method->span, DiagId::SemaDuplicateName,
+                "duplicate method '" + display + "." +
+                    std::string(interner_.view(method->name)) + "'");
           continue;
         }
+        const auto same_decl = [&](const GenericMethodDecl& candidate) {
+          return candidate.declaration != nullptr &&
+                 candidate.unit == extension.unit &&
+                 same_generic_signature(*candidate.declaration, *method) &&
+                 same_constraint_list(candidate.declaration->type_constraints,
+                                      method->type_constraints) &&
+                 same_outer_constraint_list(candidate.declaration->outer_constraints,
+                                            method->outer_constraints);
+        };
+        bool duplicate = same_decl(existing->second);
+        if (!duplicate) {
+          if (const auto extras = extra_generic_extension_methods_.find(key);
+              extras != extra_generic_extension_methods_.end()) {
+            for (const GenericMethodDecl& candidate : extras->second) {
+              if (same_decl(candidate)) { duplicate = true; break; }
+            }
+          }
+        }
+        if (duplicate) {
+          error(method->span, DiagId::SemaDuplicateName,
+                "duplicate method '" + display + "." +
+                    std::string(interner_.view(method->name)) + "'");
+          continue;
+        }
+        generic.ordinal = 1 + static_cast<std::uint32_t>(
+                                  extra_generic_extension_methods_[key].size());
         extra_generic_extension_methods_[key].push_back(std::move(generic));
         continue;
       }

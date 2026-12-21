@@ -411,7 +411,15 @@ bool HirBuilder::method_constraints_hold(FuncId id, std::string* unmet) {
     for (const auto& [name, type] : check.bindings) {
       if (name == param) { actual = type; break; }
     }
-    if (!types_.valid(actual)) continue;
+    if (!types_.valid(actual)) {
+      ok = false;
+      if (unmet != nullptr) {
+        *unmet = "requires 'where " + std::string(interner_.view(param)) + ": " +
+                 std::string(sources_.text(constraint->span)) +
+                 "' (unbound type parameter)";
+      }
+      break;
+    }
     if (evaluate_constraint(actual, *constraint) == ConstraintOutcome::Unsatisfied) {
       ok = false;
       if (unmet != nullptr) {
@@ -446,7 +454,15 @@ bool HirBuilder::outer_constraints_hold(
     for (const auto& [name, type] : bindings) {
       if (name == param) { actual = type; break; }
     }
-    if (!types_.valid(actual)) continue;
+    if (!types_.valid(actual)) {
+      ok = false;
+      if (unmet != nullptr) {
+        *unmet = "requires 'where " + std::string(interner_.view(param)) + ": " +
+                 std::string(sources_.text(constraint->span)) +
+                 "' (unbound type parameter)";
+      }
+      break;
+    }
     if (evaluate_constraint(actual, *constraint) == ConstraintOutcome::Unsatisfied) {
       ok = false;
       if (unmet != nullptr) {

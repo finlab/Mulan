@@ -629,11 +629,27 @@ void HirBuilder::declare_functions() {
                         std::string(interner_.view(method->name)) + "'");
               continue;
             }
-            if (same_generic_signature(*primary.declaration, *method) &&
-                same_constraint_list(primary.declaration->type_constraints,
-                                     method->type_constraints) &&
-                same_outer_constraint_list(primary.declaration->outer_constraints,
-                                           method->outer_constraints)) {
+            const auto same_decl = [&](const GenericMethodDecl& candidate) {
+              if (candidate.declaration == nullptr) return false;
+              return same_generic_signature(*candidate.declaration, *method) &&
+                     same_constraint_list(candidate.declaration->type_constraints,
+                                          method->type_constraints) &&
+                     same_outer_constraint_list(candidate.declaration->outer_constraints,
+                                                method->outer_constraints);
+            };
+            bool duplicate = same_decl(primary);
+            if (!duplicate) {
+              if (const auto extras = extra_generic_methods_.find(key);
+                  extras != extra_generic_methods_.end()) {
+                for (const GenericMethodDecl& candidate : extras->second) {
+                  if (candidate.unit == current_unit_ && same_decl(candidate)) {
+                    duplicate = true;
+                    break;
+                  }
+                }
+              }
+            }
+            if (duplicate) {
               error(method->span, DiagId::SemaDuplicateName,
                     "duplicate generic method '" + display + "'");
               continue;
@@ -650,18 +666,44 @@ void HirBuilder::declare_functions() {
                    same_outer_constraint_list(left.outer_constraints,
                                               right.outer_constraints);
           };
+          const auto same_decl = [&](const GenericMethodDecl& candidate,
+                                     bool require_same_unit) {
+            if (candidate.declaration == nullptr) return false;
+            if (require_same_unit && candidate.unit != entry.unit) return false;
+            return same_generic_signature(*candidate.declaration, *method) &&
+                   same_constraints(*candidate.declaration, *method);
+          };
+          bool duplicate = false;
           if (!entry.is_extension || !primary.is_extension ||
               primary.unit == entry.unit) {
-            if (same_generic_signature(*primary.declaration, *method) &&
-                same_constraints(*primary.declaration, *method)) {
-              error(method->span, DiagId::SemaDuplicateName,
-                    "duplicate generic method '" + display + "'");
-              continue;
+            duplicate = same_decl(primary, true);
+          }
+          if (!duplicate && entry.is_extension) {
+            if (const auto extras = extra_generic_extension_methods_.find(key);
+                extras != extra_generic_extension_methods_.end()) {
+              for (const GenericMethodDecl& candidate : extras->second) {
+                if (same_decl(candidate, true)) {
+                  duplicate = true;
+                  break;
+                }
+              }
             }
-            if (!entry.is_extension && !primary.is_extension) {
-              // Member overloads are always allowed with distinct shape; same shape
-              // with different constraints was handled above.
+          }
+          if (!duplicate && !entry.is_extension) {
+            if (const auto extras = extra_generic_methods_.find(key);
+                extras != extra_generic_methods_.end()) {
+              for (const GenericMethodDecl& candidate : extras->second) {
+                if (same_decl(candidate, true)) {
+                  duplicate = true;
+                  break;
+                }
+              }
             }
+          }
+          if (duplicate) {
+            error(method->span, DiagId::SemaDuplicateName,
+                  "duplicate generic method '" + display + "'");
+            continue;
           }
           if (primary.is_extension) {
             extra_generic_extension_methods_[key].push_back(

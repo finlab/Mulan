@@ -285,6 +285,62 @@ TypeId HirBuilder::lower_type_impl(const ast::TypeExpr& type) {
                                                 generic.value_args.size())));
             }
           };
+      if (current_generic_type_override_.has_value()) {
+        const GenericTypeOverride& type_override = *current_generic_type_override_;
+        if (type_override.name == std::string(name) &&
+            (!qualified_unit.has_value() || *qualified_unit == type_override.unit)) {
+          std::vector<TypeId> type_arguments;
+          std::vector<std::int64_t> value_arguments;
+          switch (type_override.kind) {
+            case GenericTypeOverride::Kind::Class: {
+              const auto* declaration =
+                  static_cast<const ast::StructDecl*>(type_override.declaration);
+              map_generic_arguments(declaration->type_params, declaration->value_params,
+                                    type_arguments, value_arguments);
+              return instantiate_generic_class(
+                  GenericDecl{declaration, type_override.unit, type_override.ordinal},
+                  type_arguments, value_arguments, type.span);
+            }
+            case GenericTypeOverride::Kind::Variant: {
+              const auto* declaration =
+                  static_cast<const ast::VariantDecl*>(type_override.declaration);
+              map_generic_arguments(declaration->type_params, std::vector<bool>{},
+                                    type_arguments, value_arguments);
+              return instantiate_generic_variant(
+                  GenericVariantDecl{declaration, type_override.unit,
+                                     type_override.ordinal},
+                  type_arguments, type.span);
+            }
+            case GenericTypeOverride::Kind::Union: {
+              const auto* declaration =
+                  static_cast<const ast::UnionDecl*>(type_override.declaration);
+              map_generic_arguments(declaration->type_params, declaration->value_params,
+                                    type_arguments, value_arguments);
+              return instantiate_generic_union(
+                  GenericUnionDecl{declaration, type_override.unit,
+                                   type_override.ordinal},
+                  type_arguments, value_arguments, type.span);
+            }
+            case GenericTypeOverride::Kind::Interface: {
+              const auto* declaration =
+                  static_cast<const ast::InterfaceDecl*>(type_override.declaration);
+              map_generic_arguments(declaration->type_params, declaration->value_params,
+                                    type_arguments, value_arguments);
+              const TypeId base = instantiate_interface(
+                  declaration, type_override.unit, type_arguments, value_arguments,
+                  type.span, type_override.ordinal);
+              if (!type.is_dynamic) return base;
+              if (types_.is_error(base)) return base;
+              if (!types_.is_interface(base)) {
+                error(type.span, DiagId::SemaTypeMismatch,
+                      "'dynamic' applies only to interface types");
+                return types_.error_type();
+              }
+              return types_.dynamic_interface_type(base);
+            }
+          }
+        }
+      }
       if (!qualified_unit.has_value() &&
           generic_variant_decls_.contains(std::string(name)) &&
           !generic_variant_decls_.at(std::string(name)).empty()) {

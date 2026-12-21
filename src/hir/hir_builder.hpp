@@ -1063,7 +1063,9 @@ class HirBuilder {
   // Two interface members are the same declaration when name, staticness, parameter
   // types/modes, return type, and ref/const qualifiers all match (S09.3.R02.11).
   [[nodiscard]] bool same_interface_signature(const InterfaceSig& left,
-                                              const InterfaceSig& right) const;
+                                               const InterfaceSig& right) const;
+  [[nodiscard]] bool same_interface_constraints(const InterfaceSig& left,
+                                                 const InterfaceSig& right) const;
   // Concrete member satisfying one interface signature, matched by full signature among the
   // same-name overloads of `concrete`. Extension methods never satisfy an interface.
   [[nodiscard]] std::optional<FuncId> find_interface_implementation(
@@ -1502,6 +1504,16 @@ class HirBuilder {
   std::unordered_map<std::string, std::pair<const ast::InterfaceDecl*, std::uint32_t>>
       interface_decls_;
   std::unordered_map<std::string, std::vector<GenericInterfaceDecl>> generic_interfaces_;
+  struct GenericTypeOverride {
+    enum class Kind { Class, Variant, Union, Interface };
+    Kind kind = Kind::Class;
+    std::string name;
+    std::uint32_t unit = 0;
+    std::uint32_t ordinal = 0;
+    const void* declaration = nullptr;
+  };
+  std::optional<GenericTypeOverride> current_generic_type_override_;
+  std::unordered_map<std::uint32_t, GenericTypeOverride> generic_type_origins_;
   std::unordered_map<std::string, TypeId> interface_instances_;
   std::unordered_map<std::uint32_t, std::pair<const ast::InterfaceDecl*, std::uint32_t>>
       interface_instance_decls_;

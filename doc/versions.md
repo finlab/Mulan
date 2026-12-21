@@ -6679,7 +6679,12 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
 - Tests: new runtime case `where_overloads`; negative cases `inline_type_constraint`,
   `where_unknown_param`, `generic_type_overload_duplicate`, `vector_clone_nocopy`,
   `vector_to_array_nodefault`, `cursor_to_array_constraints`, `where_no_matching_overload`.
-  Full CTest 340/340, regression 1413/1413; `muc --version` reports build 881.
+  Review follow-up fixes: reject duplicate generic-type/generic-method overloads beyond the
+  first, support interface-default where overloads, static and extension outer-where overload
+  groups, self-reference to the enclosing generic overload, and treat unbound outer constraint
+  parameters as unsatisfied. Extended `where_overloads` with interface-default/static/extension
+  cases and added `generic_method_overload_duplicate`. Full CTest 340/340, regression
+  1414/1414; `muc --version` reports build 881.
 - Performance/size: parser/HIR selection changes only; existing programs emit the same code
   (single constrained method resolution adds a compile-time constraint check; unsatisfied
   methods are not built). No L1 benchmark or linked-size comparison was run, so no

@@ -171,6 +171,13 @@ void HirBuilder::build_function_body(const BodyEntry& entry) {
   current_receiver_by_value_ = current_->is_move_method;
   current_instance_notes_ = entry.instance_notes;
   current_method_owner_ = entry_owner;
+  const auto saved_type_override = current_generic_type_override_;
+  if (entry_owner.valid()) {
+    if (const auto origin = generic_type_origins_.find(entry_owner.value());
+        origin != generic_type_origins_.end()) {
+      current_generic_type_override_ = origin->second;
+    }
+  }
   current_this_ = entry_this;
   current_method_is_const_ = entry_const;
   current_method_is_static_ = entry.is_static_method;
@@ -241,6 +248,7 @@ void HirBuilder::build_function_body(const BodyEntry& entry) {
   building_generic_body_ = saved_generic_body;
   current_receiver_by_value_ = false;
   current_instance_notes_.clear();
+  current_generic_type_override_ = saved_type_override;
 }
 
 bool HirBuilder::always_returns(HirStmtId id) const {

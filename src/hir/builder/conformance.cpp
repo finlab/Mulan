@@ -185,7 +185,8 @@ const std::vector<HirBuilder::InterfaceSig>* HirBuilder::interface_signatures(
     const auto existing = std::find_if(
         signatures.begin(), signatures.end(),
         [&](const InterfaceSig& candidate) {
-          return same_signature(candidate, signature);
+          return same_signature(candidate, signature) &&
+                 same_interface_constraints(candidate, signature);
         });
     if (existing != signatures.end()) {
       const bool declared_here =
@@ -200,8 +201,8 @@ const std::vector<HirBuilder::InterfaceSig>* HirBuilder::interface_signatures(
               "duplicate interface method '" +
                   std::string(interner_.view(method.name)) + "'");
       } else {
-        // Same-signature redeclaration of an inherited member (`override` or a child static
-        // default) replaces the inherited entry.
+        // Same-signature redeclaration of an inherited member (`override` or a child
+        // static default) replaces the inherited entry.
         *existing = std::move(signature);
       }
     } else {
@@ -214,7 +215,8 @@ const std::vector<HirBuilder::InterfaceSig>* HirBuilder::interface_signatures(
           continue;
         }
         if (other.params == signature.params &&
-            other.param_modes == signature.param_modes) {
+            other.param_modes == signature.param_modes &&
+            same_interface_constraints(other, signature)) {
           error(method.span, DiagId::SemaDuplicateName,
                 "interface method '" + std::string(interner_.view(method.name)) +
                     "' cannot be overloaded by return type, ref, or const");
@@ -285,6 +287,17 @@ const std::vector<HirBuilder::InterfaceSig>* HirBuilder::dispatchable_signatures
   auto& entry = dispatchable_sigs_[interface_type.value()];
   entry = std::move(filtered);
   return &entry;
+}
+
+bool HirBuilder::same_interface_constraints(const InterfaceSig& left,
+                                            const InterfaceSig& right) const {
+  if (left.declaration == nullptr || right.declaration == nullptr) {
+    return left.declaration == right.declaration;
+  }
+  return same_constraint_list(left.declaration->type_constraints,
+                              right.declaration->type_constraints) &&
+         same_outer_constraint_list(left.declaration->outer_constraints,
+                                    right.declaration->outer_constraints);
 }
 
 bool HirBuilder::same_interface_signature(const InterfaceSig& left,
@@ -850,6 +863,16 @@ void HirBuilder::check_conformance() {
             }
             if (has_default) {
               if (types_.is_error(owner_type)) continue;
+              if (already_synthesized && existing_default.has_value()) {
+                const auto source =
+                    default_method_sources_.find(existing_default->value());
+                if (source != default_method_sources_.end() &&
+                    source->second.interface_type == interface_type &&
+                    source->second.declaration != required.declaration) {
+                  // Another `where` overload of the same interface default: synthesize it.
+                  already_synthesized = false;
+                }
+              }
               if (already_synthesized) {
                 // A synthesized default from an unrelated interface with the same
                 // signature is an explicit ambiguity (same rule as static defaults).

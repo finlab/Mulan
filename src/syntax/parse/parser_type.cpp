@@ -122,7 +122,21 @@ void Parser::parse_where_clause(
     if (!matched) {
       if (outer_constraints != nullptr &&
           scoped_type_params_.contains(std::string(name_text))) {
-        outer_constraints->emplace_back(name, constraint);
+        bool duplicate_outer = false;
+        for (const auto& [outer_name, outer_constraint] : *outer_constraints) {
+          (void)outer_constraint;
+          if (outer_name == name) {
+            duplicate_outer = true;
+            break;
+          }
+        }
+        if (duplicate_outer) {
+          error(name_token.span, DiagId::SemaDuplicateName,
+                "duplicate constraint for type parameter '" + std::string(name_text) +
+                    "'");
+        } else {
+          outer_constraints->emplace_back(name, constraint);
+        }
       } else {
         error(name_token.span, DiagId::SemaUnknownName,
               "where constraint refers to unknown type parameter '" +
