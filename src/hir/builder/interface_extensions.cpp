@@ -150,7 +150,11 @@ void HirBuilder::collect_interface_extensions_for_template(
           return existing.unit == extension.unit && existing.declaration != nullptr &&
                  existing.declaration->name == extension.declaration->name &&
                  same_interface_extension_signature(*existing.declaration,
-                                                    *extension.declaration);
+                                                    *extension.declaration) &&
+                 same_constraint_list(existing.declaration->type_constraints,
+                                      extension.declaration->type_constraints) &&
+                 same_outer_constraint_list(existing.declaration->outer_constraints,
+                                            extension.declaration->outer_constraints);
         });
     if (duplicate) {
       error(extension.declaration->span, DiagId::SemaDuplicateName,
