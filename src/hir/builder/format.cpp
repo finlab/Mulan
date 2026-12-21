@@ -83,10 +83,11 @@ HirExprId HirBuilder::build_builtin_to_string(HirExprId value, Span span) {
          unit_.add_expr(types_.bool_type(), span, hir::HirBoolLiteral{false})});
   }
   if (types_.is_float(type)) {
+    const bool single = types_.unqualified(type) == types_.float_type();
     return call_string_helper(
-        string_format_float_, span,
+        single ? string_format_float32_ : string_format_float_, span,
         {value,
-         unit_.add_expr(types_.char_type(), span, hir::HirCharLiteral{'f'}),
+         unit_.add_expr(types_.char_type(), span, hir::HirCharLiteral{'g'}),
          unit_.add_expr(types_.int_type(), span,
                         hir::HirIntLiteral{static_cast<std::uint64_t>(-1)}),
          unit_.add_expr(types_.isize_type(), span, hir::HirIntLiteral{0}),

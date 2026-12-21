@@ -79,7 +79,7 @@ int main() {
     if std.fmt.to_string(true) != "true" or std.fmt.to_string(false) != "false" {
         return 14;
     }
-    if std.fmt.to_string(1.5) != "1.500000" { return 15; }
+    if std.fmt.to_string(1.5) != "1.5" { return 15; }
     if std.fmt.to_string(c) != "2" or std.fmt.to_string(Color.Red) != "0" { return 16; }
     if std.fmt.to_string(s) != "abc" { return 17; }
     if std.fmt.to_string(p) != "(3,4)" { return 18; }

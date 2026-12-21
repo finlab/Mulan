@@ -840,6 +840,7 @@ class HirBuilder {
   FuncId string_format_int_{};
   FuncId string_format_uint_{};
   FuncId string_format_float_{};
+  FuncId string_format_float32_{};
   FuncId string_pad_{};
   // Invokes one of the prelude String formatting contract functions, adapting arguments.
   [[nodiscard]] HirExprId call_string_helper(FuncId callee, Span span,

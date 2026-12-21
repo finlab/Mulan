@@ -383,7 +383,7 @@ std::optional<TypeId> HirBuilder::find_type(std::string_view name, Span span) {
       }
       if (symbol.unit == current_unit_) return symbol.type;
       if (result.has_value()) {
-        error(span, DiagId::SemaDuplicateName, "ambiguous type name '" + std::string(name) + "'");
+        error(span, DiagId::SemaAmbiguous, "ambiguous type name '" + std::string(name) + "'");
         return std::nullopt;
       }
       result = symbol.type;
@@ -414,6 +414,7 @@ void HirBuilder::resolve_string_contract() {
   string_format_int_ = string_static_method("__format_int").value_or(FuncId{});
   string_format_uint_ = string_static_method("__format_uint").value_or(FuncId{});
   string_format_float_ = string_static_method("__format_float").value_or(FuncId{});
+  string_format_float32_ = string_static_method("__format_float32").value_or(FuncId{});
   string_pad_ = string_static_method("__pad").value_or(FuncId{});
   const auto check = [&](FuncId id, std::string_view name,
                          const std::vector<TypeId>& expected) {
@@ -447,6 +448,8 @@ void HirBuilder::resolve_string_contract() {
         {types_.ulong_type(), integer, boolean, isize, boolean, boolean});
   check(string_format_float_, "__format_float",
         {types_.double_type(), character, integer, isize, boolean, boolean});
+  check(string_format_float32_, "__format_float32",
+        {types_.double_type(), character, integer, isize, boolean, boolean});
   check(string_pad_, "__pad", {string_type_, isize, character, integer});
 }
 
@@ -475,7 +478,7 @@ std::optional<HirBuilder::ManifestConstant> HirBuilder::find_manifest(InternedSt
     if (!can_see(symbol.unit, symbol.visibility)) continue;
     if (result.has_value()) {
       if (report_ambiguous) {
-        error(span, DiagId::SemaDuplicateName,
+        error(span, DiagId::SemaAmbiguous,
               "ambiguous unit-level constant '" + std::string(interner_.view(name)) + "'");
       }
       return std::nullopt;

@@ -57,11 +57,11 @@ public String to_string(bool value) {
 }
 
 public String to_string(float value) {
-    return String.__format_float(value as double, 'f', -1, 0, false, false);
+    return String.__format_float32(value as double, 'g', -1, 0, false, false);
 }
 
 public String to_string(double value) {
-    return String.__format_float(value, 'f', -1, 0, false, false);
+    return String.__format_float(value, 'g', -1, 0, false, false);
 }
 
 public String to_string(String value) {

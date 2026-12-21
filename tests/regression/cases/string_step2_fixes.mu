@@ -36,7 +36,7 @@ int main() {
     String formatted = f"[{1:<08}][{1.5:08.2f}][{true:>6}][{ab:>4}][{ab:*^6}]";
     if formatted != "[10000000][00001.50][  true][  ab][**ab**]" { return 7; }
     String big = f"{1e300}";
-    if big.length() != 308 { return 8; }
+    if big != "1e+300" { return 8; }
     String frac = f"{1.5:.100f}";
     if frac.length() != 102 { return 9; }
 

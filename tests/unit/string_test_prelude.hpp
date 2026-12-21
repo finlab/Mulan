@@ -27,6 +27,8 @@ struct String {
                                 bool zero_pad, bool left_align) { return {}; }
     static String __format_float(double value, char format, int precision,
                                  isize width, bool zero_pad, bool left_align) { return {}; }
+    static String __format_float32(double value, char format, int precision,
+                                   isize width, bool zero_pad, bool left_align) { return {}; }
     static String __repeat(String s, isize count) { return {}; }
     static String __pad(String value, isize width, char fill, int align) {
         return value;

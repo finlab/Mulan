@@ -4,6 +4,7 @@
 public unit;
 
 use cstd.stdio;
+use cstd.stdlib;
 
 // std.core.string — the compiler-facing `String` core (S13.4.R02).
 //
@@ -549,9 +550,23 @@ public:
         }
     }
 
-    // `format` is 'f', 'e', or 'g'; `precision` -1 means the C default.
+    // `format` is 'f', 'e', or 'g'. Precision -1 with 'g' selects the shortest
+    // round-trippable representation; other -1 formats keep the C printf default.
     public static String __format_float(double value, char format, int precision,
                                         isize width, bool zero_pad, bool left_align) {
+        return String.__format_float_impl(value, format, precision, width, zero_pad,
+                                          left_align, false);
+    }
+
+    public static String __format_float32(double value, char format, int precision,
+                                          isize width, bool zero_pad, bool left_align) {
+        return String.__format_float_impl(value, format, precision, width, zero_pad,
+                                          left_align, true);
+    }
+
+    private static String __format_float_impl(double value, char format, int precision,
+                                              isize width, bool zero_pad,
+                                              bool left_align, bool single) {
         if format != 'f' and format != 'F' and format != 'e' and format != 'E' and
            format != 'g' and format != 'G' {
             throw InvalidOperationError();
@@ -583,9 +598,50 @@ public:
                     at += 1;
                 }
             }
+            const int prefix_end = at;
+            const bool shortest = precision == -1 and (format == 'g' or format == 'G');
+            if shortest {
+                isize size = width + 64;
+                if size < 64 { size = 64; }
+                int max_precision = 17;
+                if single { max_precision = 9; }
+                int digits_wanted = 1;
+                while digits_wanted <= max_precision {
+                    int pos = prefix_end;
+                    format_buffer[pos] = 46 as char;  // '.'
+                    pos += 1;
+                    if digits_wanted >= 10 {
+                        format_buffer[pos] = 49 as char;  // '1'
+                        pos += 1;
+                        format_buffer[pos] = (48 + (digits_wanted - 10) as int) as char;
+                        pos += 1;
+                    } else {
+                        format_buffer[pos] = (48 + digits_wanted) as char;
+                        pos += 1;
+                    }
+                    format_buffer[pos] = format;
+                    pos += 1;
+                    format_buffer[pos] = 0 as char;
+                    byte[] buffer = new byte[size];
+                    int written = snprintf((&buffer[0]) as char*, size as usize,
+                                           &format_buffer[0], value);
+                    isize actual = written;
+                    if actual < 0 { actual = 0; }
+                    if actual >= size { actual = size - 1; }
+                    char* end_ptr = null;
+                    double parsed = strtod((&buffer[0]) as char*, &end_ptr);
+                    bool matches = parsed == value;
+                    if single { matches = (parsed as float) == (value as float); }
+                    if matches or digits_wanted == max_precision {
+                        return String.__from_owned(buffer, actual);
+                    }
+                    digits_wanted += 1;
+                }
+            }
+            int pos = prefix_end;
             if precision >= 0 {
-                format_buffer[at] = 46 as char;  // '.'
-                at += 1;
+                format_buffer[pos] = 46 as char;  // '.'
+                pos += 1;
                 char[16] digits = [];
                 int digit_count = 0;
                 int remaining = precision;
@@ -600,13 +656,13 @@ public:
                 }
                 while digit_count > 0 {
                     digit_count -= 1;
-                    format_buffer[at] = digits[digit_count];
-                    at += 1;
+                    format_buffer[pos] = digits[digit_count];
+                    pos += 1;
                 }
             }
-            format_buffer[at] = format;
-            at += 1;
-            format_buffer[at] = 0 as char;
+            format_buffer[pos] = format;
+            pos += 1;
+            format_buffer[pos] = 0 as char;
 
             isize extra = 0;
             if precision > 0 { extra = precision; }
@@ -619,6 +675,7 @@ public:
             if actual >= size { actual = size - 1; }
             return String.__from_owned(buffer, actual);
         }
+        return "";
     }
 
     // Pads to `width` with `fill`; align 0 = left, 1 = right, 2 = center.

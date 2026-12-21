@@ -457,7 +457,7 @@ HirExprId HirBuilder::build_string_expression(const ast::Expr& expr, TypeId expe
                                     hir::HirIntLiteral{center ? 2u : (left_align ? 0u : 1u)})});
               }
             } else if (types_.is_float(type)) {
-              char format = 'f';
+              char format = 0;
               int width = 0;
               int precision = -1;
               bool zero_pad = false;
@@ -504,10 +504,13 @@ HirExprId HirBuilder::build_string_expression(const ast::Expr& expr, TypeId expe
                         "unsupported f-string format specifier '" + spec + "'");
                 }
               }
+              if (format == 0) format = 'g';
               const bool padded = center || custom_pad || (zero_pad && left_align);
               const char pad_fill = (zero_pad && left_align) ? '0' : fill;
+              const bool single = types_.unqualified(type) == types_.float_type();
               piece = call_string_helper(
-                  string_format_float_, part.expression->span,
+                  single ? string_format_float32_ : string_format_float_,
+                  part.expression->span,
                   {piece,
                    unit_.add_expr(types_.char_type(), part.expression->span,
                                   hir::HirCharLiteral{static_cast<std::uint8_t>(format)}),
