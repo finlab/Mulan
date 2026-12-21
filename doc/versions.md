@@ -6690,6 +6690,32 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 884 — 2026-12-22
+
+Bound release compilation time for oversized single functions.
+
+- MIR verifier: the initialization must-analysis no longer materializes a dense
+  `std::vector<bool>` of all locals per basic block (O(blocks*locals) bit tests). Each
+  block's verification state now copies the already-computed locals bitset (`InitBits`).
+  On the 7,025-case float-format probe (`main`: 28,098 blocks, 119,410 locals), the
+  verification init phase drops from ~31 s to ~0.9 s and `--check` from ~35 s to ~6.5 s.
+- Codegen: defined functions above 50,000 LLVM IR instructions are marked `optnone` +
+  `noinline` before the O1+ pipeline; pass-instrumentation callbacks skip function passes
+  on optnone functions (the rest of the module keeps the selected optimization level).
+  When such a function is present, object emission also uses `CodeGenOptLevel::None` so
+  LLVM's greedy register allocator / machine passes do not run over it. The oversized
+  function trades its optimization level for bounded compile time; semantics are unchanged.
+- Tests: new unit test `codegen.oversized_function_skips_optimization` (10,000-statement
+  `main` at O2 carries `optnone`/`noinline`); existing MIR verifier initialization tests
+  cover the bitset state. Full CTest 340/340, unit 654/654; clean build zero warnings;
+  `muc --version` reports build 884.
+- Performance/size: generated 7,025-case `flt_fmt.mu` (`--release`, one `main`):
+  compile time before >10 min (reproduction aborted at 258 s) → after 10.47 s median of
+  three wall-clock runs (10.45–10.47 s), L1 same-host measurement; linked executable
+  7,991,059 bytes (vs 8,371,173 for `--release -O0`, small functions keep mid-end O2).
+  The fixed executable's output matches the pre-existing reference executable
+  byte-for-byte. No runtime speed claim is made for the oversized function.
+
 #### build 883 — 2026-12-22
 
 Layered reference guards: fixed-storage arrays carry no guards; layout-mutable containers use

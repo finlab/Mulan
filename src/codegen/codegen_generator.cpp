@@ -22,6 +22,7 @@
 #include <variant>
 #include <vector>
 
+#include <llvm/ADT/Any.h>
 #include <llvm/Analysis/CGSCCPassManager.h>
 #include <llvm/Analysis/LoopAnalysisManager.h>
 #include <llvm/BinaryFormat/Dwarf.h>
@@ -37,6 +38,7 @@
 #include <llvm/IR/LegacyPassManager.h>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Module.h>
+#include <llvm/IR/PassInstrumentation.h>
 #include <llvm/IR/Type.h>
 #include <llvm/IR/Verifier.h>
 #include <llvm/MC/TargetRegistry.h>
@@ -211,6 +213,9 @@ namespace codegen_detail {
     if (opt_ != OptLevel::O0) {
       optimize_module();
       if (!verify_module()) return false;
+      // An oversized function keeps optnone for the backend; return allocation / scheduling
+      // for the whole module would still run the O2 machine passes over it.
+      if (oversized_function_) machine_->setOptLevel(llvm::CodeGenOptLevel::None);
     }
     // Statement lowering records unsupported constructs without aborting the walk; surface
     // them before the module is accepted.
@@ -351,12 +356,30 @@ namespace codegen_detail {
   }
 
 
+  namespace {
+  // LLVM's O1+ pipelines have superlinear cost on a single giant function: memcpyopt's
+  // MemorySSA rewriting and the SLP vectorizer can take minutes on a generated function
+  // with tens of thousands of blocks, and O2 backend passes scale the same way. Above
+  // this instruction budget the function keeps optnone for both middle-end and backend;
+  // the rest of the module still runs the selected optimization level normally.
+  constexpr unsigned kOversizedFunctionInstructions = 50000;
+  }  // namespace
+
+
   void Generator::optimize_module() {
     llvm::LoopAnalysisManager loop_analyses;
     llvm::FunctionAnalysisManager function_analyses;
     llvm::CGSCCAnalysisManager cgscc_analyses;
     llvm::ModuleAnalysisManager module_analyses;
-    llvm::PassBuilder builder(machine_.get());
+    llvm::PassInstrumentationCallbacks pic;
+    pic.registerShouldRunOptionalPassCallback([](llvm::StringRef, llvm::Any ir) {
+      if (const auto* function = llvm::any_cast<const llvm::Function*>(&ir)) {
+        return !(*function)->hasOptNone();
+      }
+      return true;
+    });
+    llvm::PassBuilder builder(machine_.get(), llvm::PipelineTuningOptions(), std::nullopt,
+                              &pic);
     builder.registerModuleAnalyses(module_analyses);
     builder.registerCGSCCAnalyses(cgscc_analyses);
     builder.registerFunctionAnalyses(function_analyses);
@@ -374,6 +397,17 @@ namespace codegen_detail {
         level == llvm::OptimizationLevel::O0
             ? builder.buildO0DefaultPipeline(level)
             : builder.buildPerModuleDefaultPipeline(level);
+    // Mark oversized functions optnone + noinline so the instrumented pipeline skips
+    // every function pass on them (and the backend lowers them at O0). The attributes
+    // stay for object emission; semantics are unchanged.
+    for (llvm::Function& function : *module_) {
+      if (function.isDeclaration()) continue;
+      if (function.getInstructionCount() > kOversizedFunctionInstructions) {
+        function.addFnAttr(llvm::Attribute::OptimizeNone);
+        function.addFnAttr(llvm::Attribute::NoInline);
+        oversized_function_ = true;
+      }
+    }
     passes.run(*module_, module_analyses);
   }
 

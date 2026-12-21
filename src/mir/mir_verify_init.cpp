@@ -281,11 +281,7 @@ namespace mir_verify_detail {
     }
 
     for (std::size_t b = 0; b < blocks; ++b) {
-      std::vector<bool> initialized(locals, false);
-      for (std::size_t i = 0; i < locals; ++i) {
-        initialized[i] =
-            (in_sets[b][i >> 6] & (std::uint64_t{1} << (i & 63))) != 0;
-      }
+      InitBits initialized(locals, in_sets[b]);
       const mir::BasicBlock& block = function.blocks[b];
       for (const mir::Stmt& statement : block.stmts) {
         std::visit(
@@ -781,7 +777,7 @@ namespace mir_verify_detail {
 
   void Verifier::check_place_initialized(const mir::MirFunction& /*function*/, std::size_t function_index,
                                std::size_t block_index, const mir::Place& place,
-                               const std::vector<bool>& initialized, bool require_root) {
+                               const InitBits& initialized, bool require_root) {
     if (require_root) {
       if (!place.local.valid() || place.local.value() >= initialized.size()) return;
       if (!initialized[place.local.value()]) {
@@ -808,7 +804,7 @@ namespace mir_verify_detail {
 
   void Verifier::check_operand_initialized(const mir::MirFunction& function, std::size_t function_index,
                                  std::size_t block_index, const mir::Operand& operand,
-                                 const std::vector<bool>& initialized) {
+                                 const InitBits& initialized) {
     const auto* place = std::get_if<mir::Place>(&operand.value);
     if (place == nullptr) return;
     check_place_initialized(function, function_index, block_index, *place, initialized, true);
@@ -817,7 +813,7 @@ namespace mir_verify_detail {
 
   void Verifier::check_rvalue_initialized(const mir::MirFunction& function, std::size_t function_index,
                                 std::size_t block_index, const mir::Rvalue& rvalue,
-                                const std::vector<bool>& initialized) {
+                                const InitBits& initialized) {
     std::visit(
         [&](const auto& value) {
           using T = std::decay_t<decltype(value)>;

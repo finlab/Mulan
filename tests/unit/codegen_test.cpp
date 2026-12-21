@@ -117,6 +117,20 @@ MU_TEST(codegen, opt_levels_promote_locals) {
   }
 }
 
+MU_TEST(codegen, oversized_function_skips_optimization) {
+  // Above the instruction budget the middle-end/backend fall back to optnone so a
+  // pathological single function cannot make release compilation superlinear.
+  std::string source = "int main() { int a = 0;\n";
+  for (int i = 0; i < 10000; ++i) source += "a = a + 1;\n";
+  source += "return a & 1; }\n";
+  Emitted emitted(source, muc::host_target(), {}, muc::OptLevel::O2);
+  CHECK(emitted.result.ok);
+  if (!emitted.result.ok) return;
+  CHECK(emitted.result.ir.find("define i32 @main()") != std::string::npos);
+  CHECK(emitted.result.ir.find("optnone") != std::string::npos);
+  CHECK(emitted.result.ir.find("noinline") != std::string::npos);
+}
+
 MU_TEST(codegen, emits_debug_variables_for_params_and_locals) {
   Emitted emitted(
       "struct Point { int x; int y; }\n"

@@ -28,6 +28,44 @@ namespace mir_verify_detail {
 
 class Verifier {
  public:
+  // Bitset of locals for the initialization analysis. Copying a per-block state is a
+  // memcpy of (locals+63)/64 words instead of re-testing one bit per local.
+  class InitBits {
+   public:
+    class Ref {
+     public:
+      Ref(std::uint64_t& word, unsigned bit) : word_(word), bit_(bit) {}
+      operator bool() const { return (word_ & (std::uint64_t{1} << bit_)) != 0; }
+      Ref& operator=(bool value) {
+        if (value) {
+          word_ |= std::uint64_t{1} << bit_;
+        } else {
+          word_ &= ~(std::uint64_t{1} << bit_);
+        }
+        return *this;
+      }
+     private:
+      std::uint64_t& word_;
+      unsigned bit_;
+    };
+    InitBits() = default;
+    InitBits(std::size_t count, const std::vector<std::uint64_t>& words)
+        : count_(count), words_(words) {}
+    InitBits(std::size_t count, std::vector<std::uint64_t>&& words)
+        : count_(count), words_(std::move(words)) {}
+    [[nodiscard]] std::size_t size() const { return count_; }
+    [[nodiscard]] bool test(std::size_t index) const {
+      return index < count_ && ((words_[index >> 6] >> (index & 63)) & 1) != 0;
+    }
+    [[nodiscard]] bool operator[](std::size_t index) const { return test(index); }
+    Ref operator[](std::size_t index) {
+      return Ref{words_[index >> 6], static_cast<unsigned>(index & 63)};
+    }
+   private:
+    std::size_t count_ = 0;
+    std::vector<std::uint64_t> words_;
+  };
+
   Verifier(const mir::MirUnit& unit, const TypeTable& types,
            const std::unordered_set<std::uint32_t>* dtor_types, MirVerifyOptions options);
   std::optional<std::string> run();
@@ -290,13 +328,13 @@ class Verifier {
   void verify_borrow_guards(const mir::MirFunction& function, std::size_t function_index);
   void check_place_initialized(const mir::MirFunction& /*function*/, std::size_t function_index,
                                std::size_t block_index, const mir::Place& place,
-                               const std::vector<bool>& initialized, bool require_root);
+                               const InitBits& initialized, bool require_root);
   void check_operand_initialized(const mir::MirFunction& function, std::size_t function_index,
                                  std::size_t block_index, const mir::Operand& operand,
-                                 const std::vector<bool>& initialized);
+                                 const InitBits& initialized);
   void check_rvalue_initialized(const mir::MirFunction& function, std::size_t function_index,
                                 std::size_t block_index, const mir::Rvalue& rvalue,
-                                const std::vector<bool>& initialized);
+                                const InitBits& initialized);
   const mir::MirUnit& unit_;
   const TypeTable& types_;
   const std::unordered_set<std::uint32_t>* dtor_types_;

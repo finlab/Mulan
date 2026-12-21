@@ -278,6 +278,7 @@ class Generator {
   llvm::LLVMContext context_;
   std::unique_ptr<llvm::Module> module_;
   std::unique_ptr<llvm::TargetMachine> machine_;
+  bool oversized_function_ = false;
   std::string llvm_layout_;
   OptLevel opt_ = OptLevel::O0;
   bool debug_info_ = false;
