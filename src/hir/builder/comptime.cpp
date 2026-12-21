@@ -338,15 +338,36 @@ std::optional<TypeId> HirBuilder::peek_type(std::string_view name) {
   if (name == "String" && string_type_.valid()) return string_type_;
   if (const auto builtin = named_builtin_type(name); builtin.has_value()) return builtin;
   const auto found = type_symbols_.find(interner_.intern(name));
-  if (found == type_symbols_.end()) return std::nullopt;
-  std::optional<TypeId> result;
-  for (const TypeSymbol& symbol : found->second) {
-    if (!can_see(symbol.unit, symbol.visibility)) continue;
-    if (symbol.unit == current_unit_) return symbol.type;
-    if (result.has_value()) return std::nullopt;  // ambiguous
-    result = symbol.type;
+  if (found != type_symbols_.end()) {
+    std::optional<TypeId> result;
+    for (const TypeSymbol& symbol : found->second) {
+      if (!can_see(symbol.unit, symbol.visibility)) continue;
+      if (symbol.unit == current_unit_) return symbol.type;
+      if (result.has_value()) return std::nullopt;  // ambiguous
+      result = symbol.type;
+    }
+    if (result.has_value()) return result;
   }
-  return result;
+  if (const auto alias = aliases_.find(std::string(name)); alias != aliases_.end()) {
+    const AliasSymbol* chosen = nullptr;
+    for (const AliasSymbol& symbol : alias->second) {
+      if (!can_see(symbol.unit, symbol.visibility) ||
+          symbol.declaration == nullptr || !symbol.declaration->type_params.empty()) {
+        continue;
+      }
+      if (symbol.unit == current_unit_) {
+        chosen = &symbol;
+        break;
+      }
+      if (chosen != nullptr) return std::nullopt;  // ambiguous
+      chosen = &symbol;
+    }
+    if (chosen != nullptr) {
+      const TypeId expanded = expand_alias(*chosen, {}, {}, Span{});
+      if (!types_.is_error(expanded)) return expanded;
+    }
+  }
+  return std::nullopt;
 }
 
 std::optional<TypeId> HirBuilder::find_type(std::string_view name, Span span) {

@@ -101,6 +101,7 @@ HirExprId HirBuilder::build_builtin_to_string(HirExprId value, Span span) {
 HirExprId HirBuilder::build_formattable_to_string(HirExprId value, TypeId type,
                                                   Span span) {
   const TypeId base = types_.unqualified(type);
+  if (types_.is_error(base)) return make_error(span);
   if (!is_formattable_interface(formattable_interface_) ||
       !class_conforms(base, formattable_interface_)) {
     error(span, DiagId::SemaUnsupported,

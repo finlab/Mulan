@@ -309,7 +309,10 @@ std::optional<std::vector<std::pair<int, int>>> HirBuilder::generic_candidate_qu
     const std::vector<std::pair<InternedString, TypeId>>& owner_bindings,
     const std::vector<CallArgumentInfo>& arguments,
     const std::vector<TypeId>* explicit_types) {
-  if (arguments.size() != declaration.params.size()) return std::nullopt;
+  if (arguments.size() > declaration.params.size()) return std::nullopt;
+  for (std::size_t i = arguments.size(); i < declaration.params.size(); ++i) {
+    if (declaration.params[i].default_value == nullptr) return std::nullopt;
+  }
   std::vector<std::pair<int, int>> quality;
   quality.reserve(arguments.size());
   for (std::size_t i = 0; i < arguments.size(); ++i) {
@@ -630,9 +633,16 @@ std::optional<FuncId> HirBuilder::resolve_generic_method(
           "a move receiver is only allowed on a struct or variant");
     return std::nullopt;
   }
-  if (call.args.size() != declaration->params.size()) {
+  std::size_t required_params = declaration->params.size();
+  while (required_params > 0 &&
+         declaration->params[required_params - 1].default_value != nullptr) {
+    --required_params;
+  }
+  if (call.args.size() < required_params ||
+      call.args.size() > declaration->params.size()) {
     error(span, DiagId::SemaArgumentCount,
           "method '" + std::string(interner_.view(member.field)) + "' expects " +
+              std::to_string(required_params) + " to " +
               std::to_string(declaration->params.size()) + " argument(s), got " +
               std::to_string(call.args.size()));
   }
@@ -1019,9 +1029,16 @@ std::optional<FuncId> HirBuilder::resolve_generic_method(
                               stored_mode});
     lowered.params.push_back(local);
   }
-  (void)validate_default_arguments(declaration->params, false, declaration->span);
+  const bool defaults_ok =
+      validate_default_arguments(declaration->params, true, declaration->span);
   current_unit_ = saved_declaration_unit;
   const FuncId id = unit_.add_function(std::move(apply_returns_ref(lowered)));
+  if (defaults_ok) {
+    const std::uint32_t saved_default_unit = current_unit_;
+    current_unit_ = generic.unit;
+    store_default_arguments(id, declaration->params, is_static ? 0 : 1);
+    current_unit_ = saved_default_unit;
+  }
   if (current_func_id_.valid()) current_ = &unit_.function(current_func_id_);
   generic_method_instances_.emplace(instance_key, id);
   std::string instance_display =

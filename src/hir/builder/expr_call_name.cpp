@@ -44,7 +44,14 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
         const auto& callee = static_cast<const ast::IdentifierExpr&>(*call.callee);
         const std::string_view callee_name = interner_.view(callee.name);
         // S03.4.R02.3: the target type is known, so any alternative may be written bare.
-        if (const auto alt = variant_alt(expected, callee_name); alt.has_value() &&
+        const auto alt = variant_alt(expected, callee_name);
+        bool payload_unknown = false;
+        if (alt.has_value()) {
+          for (TypeId payload : types_.info(expected).alternatives[*alt].payload) {
+            if (types_.is_error(payload)) payload_unknown = true;
+          }
+        }
+        if (alt.has_value() && !payload_unknown &&
             types_.info(expected).alternatives[*alt].payload.size() == call.args.size()) {
           std::vector<HirExprId> args;
           for (std::size_t i = 0; i < call.args.size(); ++i) {
@@ -57,6 +64,28 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
           }
           return finish(
               add(expected, hir::HirVariantConstruct{*alt, std::move(args)}));
+        }
+      }
+      // A bare `Some(x)` without a target type is unambiguous: the payload type fixes
+      // `Option<payload>` (useful in lambda bodies and other inferred-return contexts).
+      if (call.callee->kind == ast::NodeKind::Identifier &&
+          (!types_.valid(expected) || types_.is_error(expected)) &&
+          call.args.size() == 1) {
+        const auto& callee = static_cast<const ast::IdentifierExpr&>(*call.callee);
+        if (interner_.view(callee.name) == "Some") {
+          HirExprId payload = build_expr(*call.args[0], TypeId{});
+          if (payload.valid() && !types_.is_error(unit_.expr(payload).type)) {
+            const TypeId option = option_variant_type(unit_.expr(payload).type, expr.span);
+            if (types_.is_variant(option)) {
+              if (const auto alt = variant_alt(option, "Some"); alt.has_value()) {
+                std::vector<HirExprId> args{payload};
+                if (!validate_niche_option_some(option, *alt, args, expr.span)) {
+                  return make_error(expr.span);
+                }
+                return finish(add(option, hir::HirVariantConstruct{*alt, std::move(args)}));
+              }
+            }
+          }
         }
       }
   }
@@ -346,6 +375,7 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
           if (auto instance = resolve_generic_call(*generic, callee_name, call,
                                                    expr.span, explicit_args,
                                                    &explicit_types, expected)) {
+            fill_default_arguments(*instance, explicit_args, expr.span);
             const TypeId result = unit_.function(*instance).return_type;
             note_call_arguments(*instance, 0, explicit_args, expr.span);
             HirExprId call =
@@ -695,6 +725,7 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
           if (auto instance = resolve_generic_call(*generic, callee_name, call,
                                                    expr.span, generic_args, nullptr,
                                                    expected)) {
+            fill_default_arguments(*instance, generic_args, expr.span);
             callee = instance;
             generic_resolved = true;
           } else if (rejected_callee.has_value()) {
@@ -767,6 +798,7 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
                 hir::HirPlace{current_this_, {}}, true, call, expr.span, generic_args,
                 call.type_args.empty() ? nullptr : &explicit_types);
             if (!instance.has_value()) return make_error(expr.span);
+            fill_default_arguments(*instance, generic_args, expr.span);
             const hir::HirFunction& function = unit_.function(*instance);
             if (current_method_is_const_ && !function.is_const_method) {
               error(expr.span, DiagId::SemaConstMethod,

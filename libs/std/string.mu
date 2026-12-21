@@ -659,6 +659,22 @@ public extend String {
         return builder.to_string();
     }
 
+    // Joins a borrowed (const-ref) cursor such as Vector<String>.items(); the cursor is
+    // consumed. Elements are copied into the builder through `current()`.
+    String join<T: IConstRefCursor<String>>(T parts) const {
+        String self = String();
+        // SAFETY: the receiver is a live value for the duration of this call.
+        unsafe { self = *this; }
+        StringBuilder builder = StringBuilder();
+        bool first = true;
+        while parts.next() {
+            if not first { builder.append(self); }
+            builder.append(parts.current());
+            first = false;
+        }
+        return builder.to_string();
+    }
+
     bool starts_with(String prefix) const {
         if prefix.length() > this.length() { return false; }
         isize i = 0;
@@ -680,12 +696,15 @@ public extend String {
         return true;
     }
 
+    // Returns the byte offset of the first occurrence (not a code-point index; use
+    // `codepoint_count` / `codepoint_at` for code-point positions).
     Option<isize> index_of(String needle) const {
         const isize found = find_from(this, 0, needle);
         if found < 0 { return None; }
         return Some(found);
     }
 
+    // Returns the byte offset of the last occurrence (byte offsets, not code points).
     Option<isize> last_index_of(String needle) const {
         const isize needle_len = needle.length();
         const isize len = this.length();
@@ -959,6 +978,8 @@ public struct StringBuilder {
     }
 
     public void append_char(char value) {
+        const int raw = value as int;
+        if raw < 0 or raw > 0x7F { throw InvalidOperationError(); }
         ensure_extra(1);
         // SAFETY: `ensure_extra` guarantees room for one more byte.
         unsafe { buffer[used] = value as byte; }

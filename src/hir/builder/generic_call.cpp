@@ -58,9 +58,16 @@ std::optional<FuncId> HirBuilder::resolve_generic_call(
     std::vector<HirExprId>& args, const std::vector<TypeId>* explicit_types,
     TypeId expected) {
   const ast::FuncDecl* declaration = generic.declaration;
-  if (call.args.size() != declaration->params.size()) {
+  std::size_t required_params = declaration->params.size();
+  while (required_params > 0 &&
+         declaration->params[required_params - 1].default_value != nullptr) {
+    --required_params;
+  }
+  if (call.args.size() < required_params ||
+      call.args.size() > declaration->params.size()) {
     error(span, DiagId::SemaArgumentCount,
           "function '" + std::string(interner_.view(name)) + "' expects " +
+              std::to_string(required_params) + " to " +
               std::to_string(declaration->params.size()) + " argument(s), got " +
               std::to_string(call.args.size()));
   }
@@ -300,6 +307,25 @@ std::optional<FuncId> HirBuilder::resolve_generic_call(
     }
     if (pattern->kind == ast::NodeKind::GenericType) {
       const auto& generic = static_cast<const ast::GenericType&>(*pattern);
+      std::string_view pattern_name = interner_.view(generic.name);
+      if (const std::size_t dot = pattern_name.rfind('.');
+          dot != std::string_view::npos) {
+        pattern_name = pattern_name.substr(dot + 1);
+      }
+      if (pattern_name == "Elements" && generic.args.size() == 1 &&
+          generic.args[0] != nullptr) {
+        TypeId element{};
+        if (types_.is_elements(actual)) {
+          element = types_.info(actual).element;
+        } else if (types_.kind(actual) == TypeKind::Array ||
+                   types_.is_dynamic_array(actual)) {
+          element = types_.info(actual).element;
+        }
+        if (types_.valid(element) && !types_.is_error(element)) {
+          self(self, generic.args[0], element);
+          return;
+        }
+      }
       if (const auto found = generic_instance_args_.find(actual.value());
           found != generic_instance_args_.end()) {
         std::string_view pattern_name = interner_.view(generic.name);
@@ -531,6 +557,50 @@ std::optional<FuncId> HirBuilder::resolve_generic_call(
         args.push_back(build_expr(*call.args[i], expected_arg));
         continue;
       }
+      // A bare `Some(x)` / `Ok(x)` / `Err(x)` constructor needs an expected variant type;
+      // infer the payload type first so the argument can be built with that target.
+      if (param.type != nullptr && param.type->kind == ast::NodeKind::GenericType &&
+          call.args[i]->kind == ast::NodeKind::Call) {
+        const auto& pattern = static_cast<const ast::GenericType&>(*param.type);
+        const auto& arg_call = static_cast<const ast::CallExpr&>(*call.args[i]);
+        if (arg_call.callee != nullptr &&
+            arg_call.callee->kind == ast::NodeKind::Identifier &&
+            arg_call.args.size() == 1) {
+          std::string_view pattern_name = interner_.view(pattern.name);
+          if (const std::size_t dot = pattern_name.rfind('.');
+              dot != std::string_view::npos) {
+            pattern_name = pattern_name.substr(dot + 1);
+          }
+          const std::string_view callee_name = interner_.view(
+              static_cast<const ast::IdentifierExpr&>(*arg_call.callee).name);
+          const ast::TypeExpr* target = nullptr;
+          if (pattern_name == "Option" && callee_name == "Some" &&
+              pattern.args.size() == 1) {
+            target = pattern.args[0];
+          } else if (pattern_name == "Result" && pattern.args.size() == 2) {
+            if (callee_name == "Ok") target = pattern.args[0];
+            if (callee_name == "Err") target = pattern.args[1];
+          }
+          if (target != nullptr && is_type_param(target).has_value()) {
+            const InternedString type_param = *is_type_param(target);
+            if (!type_bindings_.contains(type_param)) {
+              if (const auto payload = guess_expr_type(*arg_call.args[0]);
+                  payload.has_value() && !types_.is_error(*payload) &&
+                  !types_.is_void(*payload) && !types_.is_null(*payload)) {
+                type_bindings_[type_param] = *payload;
+                inferred_params.insert(type_param);
+                inferred_at.emplace(type_param, i);
+              }
+            }
+          }
+        }
+      }
+      if (!has_unbound_param(has_unbound_param, param.type)) {
+        const TypeId expected_arg =
+            param.type != nullptr ? lower_type(*param.type) : types_.error_type();
+        args.push_back(build_expr(*call.args[i], expected_arg));
+        continue;
+      }
       // Build untyped first, then bind the type/value parameters from the argument's type
       // (`Option<T>` / `Result<T, E>` / `T[N]`, S10).
       const HirExprId argument = build_expr(*call.args[i], TypeId{});
@@ -559,7 +629,8 @@ std::optional<FuncId> HirBuilder::resolve_generic_call(
     }
   }
   infer_argument = std::string::npos;
-  const bool exact_arity = call.args.size() == declaration->params.size();
+  const bool exact_arity = call.args.size() >= required_params &&
+                           call.args.size() <= declaration->params.size();
   bool inference_failed = !exact_arity;
   if (inference_conflict.has_value()) {
     inference_failed = true;
@@ -726,6 +797,12 @@ std::optional<FuncId> HirBuilder::resolve_generic_call(
   const FuncId id = unit_.add_function(std::move(apply_returns_ref(lowered)));
   if (current_func_id_.valid()) current_ = &unit_.function(current_func_id_);
   generic_func_instances_.emplace(instance_key, id);
+  {
+    const std::uint32_t saved_default_unit = current_unit_;
+    current_unit_ = generic.unit;
+    store_default_arguments(id, declaration->params, 0);
+    current_unit_ = saved_default_unit;
+  }
   std::string instance_display = std::string(interner_.view(name)) + "<";
   for (std::size_t i = 0; i < declaration->type_params.size(); ++i) {
     if (i != 0) instance_display += ", ";

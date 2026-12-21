@@ -145,6 +145,44 @@ TypeId HirBuilder::lower_type_impl(const ast::TypeExpr& type) {
         }
         base = expand_alias(*alias, {}, {}, type.span);
         if (types_.is_error(base)) return base;
+      } else if (const auto generic_hit = [&]() -> bool {
+        const std::string generic_name(name);
+        const auto report_missing = [&](std::size_t count, std::uint32_t unit,
+                                        ast::Visibility visibility) {
+          if (count == 0 || !can_see(unit, effective_visibility(visibility))) {
+            return false;
+          }
+          const std::string key = std::to_string(type.span.file.value()) + ":" +
+                                  std::to_string(sources_.line_column(type.span).line) +
+                                  ":" + generic_name;
+          if (!reported_missing_generic_types_.insert(key).second) return true;
+          error(type.span, DiagId::SemaArgumentCount,
+                "generic type '" + generic_name + "' requires " +
+                    std::to_string(count) + " type argument(s); write '" +
+                    generic_name + "<...>'");
+          return true;
+        };
+        if (const auto found = generic_decls_.find(generic_name);
+            found != generic_decls_.end() && found->second.declaration != nullptr) {
+          return report_missing(found->second.declaration->type_params.size(),
+                                found->second.unit,
+                                found->second.declaration->visibility);
+        }
+        if (const auto found = generic_union_decls_.find(generic_name);
+            found != generic_union_decls_.end() && found->second.declaration != nullptr) {
+          return report_missing(found->second.declaration->type_params.size(),
+                                found->second.unit,
+                                found->second.declaration->visibility);
+        }
+        if (const auto found = generic_variant_decls_.find(generic_name);
+            found != generic_variant_decls_.end() && found->second.declaration != nullptr) {
+          return report_missing(found->second.declaration->type_params.size(),
+                                found->second.unit,
+                                found->second.declaration->visibility);
+        }
+        return false;
+      }(); generic_hit) {
+        return types_.error_type();
       } else if (const auto user = find_type(name, type.span)) {
         base = *user;
       } else {

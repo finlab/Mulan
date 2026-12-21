@@ -1637,6 +1637,10 @@ class HirBuilder {
     const ast::StructDecl* declaration = nullptr;
     std::uint32_t unit = 0;
   };
+  std::unordered_set<std::string> reported_missing_generic_types_;
+  // Interface extension methods rejected during materialization (for example a move
+  // receiver on a class receiver); call sites suppress a cascaded "no method" error.
+  std::unordered_set<std::uint64_t> rejected_interface_extension_methods_;
   std::unordered_map<std::string, GenericDecl> generic_decls_;
   struct GenericVariantDecl {
     const ast::VariantDecl* declaration = nullptr;

@@ -212,7 +212,10 @@ public struct SkipWhileCursor<T, C> : ICursor<T> {
                         return Some(move value);
                     }
                 }
-                None: { return None; }
+                None: {
+                    this.skipping = false;
+                    return None;
+                }
             }
         }
         return this.inner.next();
@@ -395,7 +398,10 @@ public struct SkipWhileRefCursor<T, C> : IConstRefCursor<T> {
 
     public bool next() {
         while this.skipping {
-            if not this.inner.next() { return false; }
+            if not this.inner.next() {
+                this.skipping = false;
+                return false;
+            }
             if not this.predicate(this.inner.current()) {
                 this.skipping = false;
                 // SAFETY: only read through cur_ptr; inner storage is alive while this cursor lives.

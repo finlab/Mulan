@@ -17,12 +17,16 @@ public class VectorState<T: movable(T) & (is_value(T) | is_reference(T))> {
 private:
     isize read_borrows;
     isize mut_borrows;
-public:
     T* data_ptr;
     isize len;
     isize cap;
 
     private void __check_mutation() const {
+        if read_borrows > 0 or mut_borrows > 0 { throw BorrowConflictError(); }
+    }
+
+    // A mutable element write conflicts with any active item cursor borrow.
+    public void __check_element_write() const {
         if read_borrows > 0 or mut_borrows > 0 { throw BorrowConflictError(); }
     }
 
@@ -146,7 +150,7 @@ public:
     }
 
     public void __release_read() const {
-        if read_borrows <= 0 { return; }
+        if read_borrows <= 0 { throw BorrowConflictError(); }
         // SAFETY: interior borrow counter on a live state object.
         unsafe {
             isize* p = (&read_borrows) as isize*;
@@ -172,7 +176,7 @@ public:
     }
 
     public void __release_mut() const {
-        if mut_borrows <= 0 { return; }
+        if mut_borrows <= 0 { throw BorrowConflictError(); }
         // SAFETY: interior borrow counter on a live state object.
         unsafe {
             isize* p = (&mut_borrows) as isize*;
@@ -181,13 +185,23 @@ public:
     }
 
     public const ref T __at(isize index) const {
-        // SAFETY: callers (Vector/cursors) guarantee 0 <= index < len().
+        if index < 0 or index >= len { throw IndexError(); }
+        // SAFETY: bounds checked above.
         unsafe { return data_ptr[index]; }
     }
 
     public ref T __at_mut(isize index) {
-        // SAFETY: callers (Vector/cursors) guarantee 0 <= index < len().
+        if index < 0 or index >= len { throw IndexError(); }
+        __check_element_write();
+        // SAFETY: bounds checked above.
         unsafe { return data_ptr[index]; }
+    }
+
+    /// # Safety
+    /// The caller must guarantee the index is in bounds and no conflicting borrow/mutation
+    /// is active; the returned pointer aliases the element storage.
+    public unsafe T* __raw_data() const {
+        return data_ptr;
     }
 
     public void reserve(isize additional) {
@@ -409,7 +423,7 @@ public:
             free_object_array<T>(data_ptr, cap);
             data_ptr = fresh;
             len = written;
-            cap = old_len;
+            cap = written;
         }
         __release_read();
     }
@@ -547,19 +561,27 @@ private:
     VectorState<T> state;
     isize index;
     isize end;
+    T* cur_ptr;
 
 public:
     public VectorItemsCursor(VectorState<T> state, isize start, isize end) {
         this.state = move state;
         this.index = start;
         this.end = end;
-        if this.state != null { this.state.__acquire_read(); }
+        this.cur_ptr = null;
+        if this.state != null {
+            if start < 0 or end < start or end > this.state.length() {
+                throw IndexError();
+            }
+            this.state.__acquire_read();
+        }
     }
 
     public VectorItemsCursor(const ref VectorItemsCursor<T> other) {
         state = other.state;
         index = other.index;
         end = other.end;
+        cur_ptr = other.cur_ptr;
         if state != null { state.__retain_read_copy(); }
     }
 
@@ -567,21 +589,25 @@ public:
         state = other.state;
         index = other.index;
         end = other.end;
+        cur_ptr = other.cur_ptr;
         other.state = null;
         other.index = 0;
         other.end = 0;
+        other.cur_ptr = null;
     }
 
     public void operator=(const ref VectorItemsCursor<T> other) {
         if state == other.state {
             index = other.index;
             end = other.end;
+            cur_ptr = other.cur_ptr;
             return;
         }
         if state != null { state.__release_read(); }
         state = other.state;
         index = other.index;
         end = other.end;
+        cur_ptr = other.cur_ptr;
         if state != null { state.__retain_read_copy(); }
     }
 
@@ -589,15 +615,18 @@ public:
         if state == other.state {
             index = other.index;
             end = other.end;
+            cur_ptr = other.cur_ptr;
             return;
         }
         if state != null { state.__release_read(); }
         state = other.state;
         index = other.index;
         end = other.end;
+        cur_ptr = other.cur_ptr;
         other.state = null;
         other.index = 0;
         other.end = 0;
+        other.cur_ptr = null;
     }
 
     public ~VectorItemsCursor() {
@@ -605,14 +634,17 @@ public:
     }
 
     public bool next() {
-        if index >= end { return false; }
+        if index >= end or state == null { return false; }
         index += 1;
+        // SAFETY: index-1 is within the validated range and the read guard blocks reallocation.
+        unsafe { cur_ptr = state.__raw_data() + (index - 1); }
         return true;
     }
 
     public const ref T current() {
-        // SAFETY: next() succeeded, index >= 1, and the borrow guard blocks reallocation.
-        unsafe { return state.data_ptr[index - 1]; }
+        if index <= 0 or index > end or cur_ptr == null { throw IndexError(); }
+        // SAFETY: cur_ptr was set by next() to a live element slot.
+        unsafe { return cur_ptr[0]; }
     }
 }
 
@@ -622,19 +654,27 @@ private:
     VectorState<T> state;
     isize index;
     isize end;
+    T* cur_ptr;
 
 public:
     public VectorItemsMutCursor(VectorState<T> state, isize start, isize end) {
         this.state = move state;
         this.index = start;
         this.end = end;
-        if this.state != null { this.state.__acquire_mut(); }
+        this.cur_ptr = null;
+        if this.state != null {
+            if start < 0 or end < start or end > this.state.length() {
+                throw IndexError();
+            }
+            this.state.__acquire_mut();
+        }
     }
 
     public VectorItemsMutCursor(const ref VectorItemsMutCursor<T> other) {
         state = other.state;
         index = other.index;
         end = other.end;
+        cur_ptr = other.cur_ptr;
         if state != null { state.__retain_mut_copy(); }
     }
 
@@ -642,21 +682,25 @@ public:
         state = other.state;
         index = other.index;
         end = other.end;
+        cur_ptr = other.cur_ptr;
         other.state = null;
         other.index = 0;
         other.end = 0;
+        other.cur_ptr = null;
     }
 
     public void operator=(const ref VectorItemsMutCursor<T> other) {
         if state == other.state {
             index = other.index;
             end = other.end;
+            cur_ptr = other.cur_ptr;
             return;
         }
         if state != null { state.__release_mut(); }
         state = other.state;
         index = other.index;
         end = other.end;
+        cur_ptr = other.cur_ptr;
         if state != null { state.__retain_mut_copy(); }
     }
 
@@ -664,15 +708,18 @@ public:
         if state == other.state {
             index = other.index;
             end = other.end;
+            cur_ptr = other.cur_ptr;
             return;
         }
         if state != null { state.__release_mut(); }
         state = other.state;
         index = other.index;
         end = other.end;
+        cur_ptr = other.cur_ptr;
         other.state = null;
         other.index = 0;
         other.end = 0;
+        other.cur_ptr = null;
     }
 
     public ~VectorItemsMutCursor() {
@@ -680,14 +727,17 @@ public:
     }
 
     public bool next() {
-        if index >= end { return false; }
+        if index >= end or state == null { return false; }
         index += 1;
+        // SAFETY: index-1 is within the validated range and the exclusive guard blocks reallocation.
+        unsafe { cur_ptr = state.__raw_data() + (index - 1); }
         return true;
     }
 
     public ref T current() {
-        // SAFETY: next() succeeded, index >= 1, and the guard blocks reallocation.
-        unsafe { return state.data_ptr[index - 1]; }
+        if index <= 0 or index > end or cur_ptr == null { throw IndexError(); }
+        // SAFETY: cur_ptr was set by next() to a live element slot.
+        unsafe { return cur_ptr[0]; }
     }
 }
 
@@ -749,21 +799,20 @@ public:
 
     public ref T operator[](isize index) {
         if index < 0 or index >= state.length() { throw IndexError(); }
-        // SAFETY: bounds checked above.
-        unsafe { return state.data_ptr[index]; }
+        state.__check_element_write();
+        return state.__at_mut(index);
     }
 
     public const ref T operator[](isize index) const {
         if index < 0 or index >= state.length() { throw IndexError(); }
-        // SAFETY: bounds checked above.
-        unsafe { return state.data_ptr[index]; }
+        return state.__at(index);
     }
 
     /// # Safety
     /// The caller must guarantee `0 <= index < length()`.
     public unsafe ref T at(isize index) {
         // SAFETY: the caller guarantees the index is in bounds.
-        unsafe { return state.data_ptr[index]; }
+        return state.__at_mut(index);
     }
 
     public Vector<T> clone() const {

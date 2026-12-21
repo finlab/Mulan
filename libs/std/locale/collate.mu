@@ -726,6 +726,14 @@ private int __compare_levels(const int[] a, isize acount,
 }
 
 public extend Locale {
+    // Whether this locale has a compiled CLDR tailoring table; when false, `collate`
+    // uses the CLDR root order for this locale.
+    bool has_collation_tailoring() const {
+        const Layout layout = __layout();
+        const LocaleConfig config = __find_locale(layout, this);
+        return config.found;
+    }
+
     // Compare two strings with the CLDR 42 root collation plus this locale's
     // tailoring (when present; otherwise the CLDR root order applies). Returns
     // -1 / 0 / 1. Defaults are UCA defaults: tertiary strength and shifted

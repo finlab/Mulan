@@ -178,7 +178,7 @@ void HirBuilder::declare_functions() {
               "a generic declaration cannot be 'export'ed");
         continue;
       }
-      (void)validate_default_arguments(function->params, false, function->span);
+      (void)validate_default_arguments(function->params, true, function->span);
       std::vector<GenericFuncDecl>& symbols = generic_funcs_[name];
       std::uint32_t ordinal = 0;
       bool duplicate_in_unit = false;
@@ -638,14 +638,42 @@ void HirBuilder::declare_functions() {
                 method, current_unit_, owner_type, false, {}, ordinal, {}});
             continue;
           }
+          const auto same_constraints = [&](const ast::FuncDecl& left,
+                                            const ast::FuncDecl& right) {
+            if (left.type_constraints.size() != right.type_constraints.size()) {
+              return false;
+            }
+            for (std::size_t i = 0; i < left.type_constraints.size(); ++i) {
+              const ast::ConstraintExpr* lc = left.type_constraints[i];
+              const ast::ConstraintExpr* rc = right.type_constraints[i];
+              if ((lc == nullptr) != (rc == nullptr)) return false;
+              if (lc == nullptr) continue;
+              if (sources_.text(lc->span) != sources_.text(rc->span)) return false;
+            }
+            return true;
+          };
           if (!entry.is_extension || !primary.is_extension ||
               primary.unit == entry.unit) {
-            error(method->span, DiagId::SemaDuplicateName,
-                  "duplicate generic method '" + display + "'");
-            continue;
+            if (same_generic_signature(*primary.declaration, *method) &&
+                same_constraints(*primary.declaration, *method)) {
+              error(method->span, DiagId::SemaDuplicateName,
+                    "duplicate generic method '" + display + "'");
+              continue;
+            }
+            if (!entry.is_extension && !primary.is_extension) {
+              // Member overloads are always allowed with distinct shape; same shape
+              // with different constraints was handled above.
+            }
           }
-          extra_generic_extension_methods_[key].push_back(
-              GenericMethodDecl{method, entry.unit, owner_type, true, {}, 0, {}});
+          if (primary.is_extension) {
+            extra_generic_extension_methods_[key].push_back(
+                GenericMethodDecl{method, entry.unit, owner_type, true, {}, 0, {}});
+          } else {
+            const std::uint32_t ordinal = static_cast<std::uint32_t>(
+                extra_generic_methods_[key].size()) + 1;
+            extra_generic_methods_[key].push_back(GenericMethodDecl{
+                method, current_unit_, owner_type, false, {}, ordinal, {}});
+          }
           continue;
         }
         generic_methods_.emplace(

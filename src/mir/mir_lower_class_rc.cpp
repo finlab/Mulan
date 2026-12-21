@@ -56,9 +56,14 @@ TypeId MirLowering::declared_place_type(const mir::MirFunction& function,
 
 bool MirLowering::managed_value(TypeId type) const {
   const TypeId base = types_.unqualified(type);
-  // A struct with a user destructor owns its fields: the destructor (emit_struct_drop) is the
-  // single release path, so the whole-value machinery must not release through it as well.
-  if (types_.is_struct(base) && hir_.destructors.contains(base.value())) return false;
+  // A value whose tree owns a user destructor is dropped through emit_struct_drop /
+  // emit_raw_drop (destructor + fields), so the whole-value retain/release machinery must
+  // not also touch it (retaining such a value would not mirror its destructor side effects).
+  if ((types_.is_struct(base) || types_.is_variant(base) ||
+       types_.kind(base) == TypeKind::Array) &&
+      contains_user_destructor(base)) {
+    return false;
+  }
   return types_.needs_lifecycle(base);
 }
 

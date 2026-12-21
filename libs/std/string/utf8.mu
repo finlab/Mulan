@@ -4,7 +4,9 @@
 public unit;
 
 // std.string.utf8 — table-free UTF-8 codec helpers over String bytes.
-// A `Codepoint` is a Unicode scalar value (0..0x10FFFF, excluding surrogates).
+// A `Codepoint` is an integer in 0..0x10FFFF. UTF-8 encoding/decoding rejects the
+// surrogate range 0xD800..0xDFFF, while the Unicode property/case tables accept it
+// (category reports Surrogate) for callers that validate code units separately.
 
 public type Codepoint = int;
 

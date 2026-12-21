@@ -267,6 +267,7 @@ void HirBuilder::materialize_interface_extension(
     return;
   }
   if (method->is_move_method && types_.is_class(base)) {
+    rejected_interface_extension_methods_.insert(key);
     error(method->span, DiagId::SemaUnsupported,
           "a move receiver is only allowed on a struct or variant");
     return;

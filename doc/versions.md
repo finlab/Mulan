@@ -6612,6 +6612,43 @@ compiler fixes needed to support it.
   program IR. No L1 benchmark or linked-size comparison was run, so no faster/smaller claim is
   made.
 
+#### build 880 — 2026-12-21
+
+Close the remaining build-876 audit issues across generics, match, diagnostics, stdlib boundaries,
+and `std.vector` internals.
+
+- Generics: infer `Elements<T>` from arrays/dynamic arrays/views; infer a bare `Some(x)` from its
+  payload type (lambda bodies and inferred-return contexts); pre-bind bare `Some`/`Ok`/`Err`
+  payloads in generic calls; support default arguments on generic functions and generic methods
+  (including interface extension methods) with call-site filling; report generic types used without
+  type arguments as "requires N type argument(s)" (deduplicated per line) instead of unknown type.
+- Match/parser: allow bare class/interface type patterns (`B:`) in addition to `B b:`; a bare
+  `Some(x)` without target type infers `Option<payload>`; suppress cascaded errors after rejected
+  move-receiver interface extensions; fix array literal fill to report a missing default once.
+- Diagnostics: f-string formatting skips the `IFormattable` error when the expression type is
+  already `<error>`; generic call arity messages account for trailing defaults.
+- Codegen/MIR: exclude any aggregate whose tree owns a user destructor from `managed_value` so
+  whole-value retain/release does not run alongside destructor-based drops (fixes borrow-count
+  imbalance in returned cursor adapters); support returning ref-returning calls rooted at `this`
+  (used by `Vector.operator[]`/`at`).
+- `std.vector`: hide raw `VectorState` fields behind bounds-checked accessors (`__raw_data` is
+  `unsafe`), validate cursor constructor ranges, check `current()` bounds, reject mutable element
+  writes while item cursors borrow the state, and throw on borrow-counter underflow; `retain` sets
+  capacity to the survivor count.
+- Stdlib: `SkipWhile*Cursor` clears its skipping state after inner exhaustion; `append_char`
+  validates ASCII; `__format_integer` validates base 8/10/16; `__pad` validates align 0/1/2; add
+  `Result.unwrap_err` alias; `String.join` accepts `IConstRefCursor<String>` (with constraint-based
+  generic extension overloads); `Locale.has_collation_tailoring()`; document `Result<T, E>()`
+  default, `Codepoint` surrogate handling, and byte-offset semantics of `index_of`.
+- `std.result`: remove unreachable trailing throws after exhaustive match in `inspect`/`inspect_err`.
+- Tests: new runtime cases `issue461_475_stdlib`, `issue477_487_generic_defaults`,
+  `issue483_elements_infer`, `issue484_bare_variant_generic`, `issue479_bare_type_pattern`;
+  negative cases `generic_missing_type_args`, `vector_state_private`. Full CTest 340/340,
+  regression 1404/1404; `muc --version` reports build 880.
+- Performance/size: front-end/MIR/stdlib correctness fixes; unaffected programs emit the same
+  code except for destructor-carrying aggregate drops (now excluded from whole-value retain/release).
+  No L1 benchmark or linked-size comparison was run, so no faster/smaller claim is made.
+
 #### build 879 — 2026-12-21
 
 Support reference/handle element types in `std.vector`.

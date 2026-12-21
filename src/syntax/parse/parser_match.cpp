@@ -171,7 +171,18 @@ ast::Stmt* Parser::parse_match_statement() {
       if (at_primitive_type() || at(TokenKind::Identifier)) {
         const std::size_t saved = pos_;
         ast::TypeExpr* pattern_type = parse_type();
-        if (pattern_type != nullptr && at(TokenKind::Identifier) &&
+        const bool named_declared =
+            pattern_type != nullptr &&
+            pattern_type->kind == ast::NodeKind::NamedType &&
+            declared_types_.contains(std::string(interner_.view(
+                static_cast<const ast::NamedType&>(*pattern_type).name)));
+        if (pattern_type != nullptr && named_declared &&
+            (at(TokenKind::Colon) || at(TokenKind::KwIf))) {
+          // Bare class/interface type pattern `B:` (no binding).
+          arm.pattern = program_.make<ast::TypePatternExpr>(
+              finish(pattern_type->span), pattern_type, InternedString{});
+          type_pattern = true;
+        } else if (pattern_type != nullptr && at(TokenKind::Identifier) &&
             (peek(1).kind == TokenKind::Colon || peek(1).kind == TokenKind::KwIf)) {
           const Token& binding_token = peek();
           InternedString binding;
@@ -286,7 +297,18 @@ ast::Expr* Parser::parse_match_expression() {
       if (at_primitive_type() || at(TokenKind::Identifier)) {
         const std::size_t saved = pos_;
         ast::TypeExpr* pattern_type = parse_type();
-        if (pattern_type != nullptr && at(TokenKind::Identifier) &&
+        const bool named_declared =
+            pattern_type != nullptr &&
+            pattern_type->kind == ast::NodeKind::NamedType &&
+            declared_types_.contains(std::string(interner_.view(
+                static_cast<const ast::NamedType&>(*pattern_type).name)));
+        if (pattern_type != nullptr && named_declared &&
+            (at(TokenKind::Colon) || at(TokenKind::KwIf))) {
+          // Bare class/interface type pattern `B:` (no binding).
+          arm.pattern = program_.make<ast::TypePatternExpr>(
+              finish(pattern_type->span), pattern_type, InternedString{});
+          type_pattern = true;
+        } else if (pattern_type != nullptr && at(TokenKind::Identifier) &&
             (peek(1).kind == TokenKind::Colon || peek(1).kind == TokenKind::KwIf)) {
           const Token& binding_token = peek();
           InternedString binding;

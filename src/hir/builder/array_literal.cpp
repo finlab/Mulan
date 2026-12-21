@@ -337,8 +337,16 @@ HirExprId HirBuilder::build_bracketed_array_literal(const ast::ArrayLiteralExpr&
       return false;
     }
     if (fill) {
-      while (out.size() < target_length) {
-        out.push_back(default_value(element_type, span));
+      if (out.size() < target_length) {
+        std::unordered_set<std::uint32_t> default_seen;
+        if (!type_has_default_value(element_type, default_seen)) {
+          error(span, DiagId::SemaMissingInitializer,
+                "type '" + type_name(element_type) + "' has no default value");
+          return false;
+        }
+        while (out.size() < target_length) {
+          out.push_back(default_value(element_type, span));
+        }
       }
     }
     return true;

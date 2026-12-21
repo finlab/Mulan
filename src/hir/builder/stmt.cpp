@@ -375,8 +375,19 @@ std::optional<LocalId> HirBuilder::ref_call_root(const ast::Expr& init,
       case ast::NodeKind::Identifier: {
         const auto& identifier = static_cast<const ast::IdentifierExpr&>(expr);
         const auto local = find_local(identifier.name);
-        if (!local.has_value()) return std::nullopt;
-        return effective_ref_root(*local);
+        if (local.has_value()) return effective_ref_root(*local);
+        if (current_this_.valid() && types_.valid(current_method_owner_)) {
+          const TypeId owner = types_.unqualified(current_method_owner_);
+          if (types_.is_struct(owner) || types_.is_class(owner)) {
+            const TypeInfo& info = types_.info(owner);
+            for (const StructField& field : info.fields) {
+              if (field.name == interner_.view(identifier.name)) {
+                return effective_ref_root(current_this_);
+              }
+            }
+          }
+        }
+        return std::nullopt;
       }
       case ast::NodeKind::This:
         if (!current_this_.valid()) return std::nullopt;
@@ -462,6 +473,40 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
         if (ret.value == nullptr) {
           error(ret.span, DiagId::SemaReturnType,
                 "a ref-returning function must return a place");
+        } else if (!place_capable_expr(*ret.value) &&
+                   ret.value->kind == ast::NodeKind::Call) {
+          // A ref-returning call can be forwarded when its borrow root is `this` (method)
+          // or the unique ref/const ref parameter (free function).
+          HirExprId pointer = build_expr(*ret.value, TypeId{}, /*want_ref_pointer=*/true);
+          if (pointer.valid()) {
+            const TypeId pointer_type = unit_.expr(pointer).type;
+            if (!types_.is_pointer(pointer_type)) {
+              error(ret.span, DiagId::SemaTypeMismatch,
+                    "a ref return must name an addressable place");
+            } else {
+              const TypeId referent = types_.info(pointer_type).element;
+              const hir::HirExpr& pointer_expr = unit_.expr(pointer);
+              const auto* call = std::get_if<hir::HirCall>(&pointer_expr.data);
+              if (call == nullptr || !unit_.function(call->callee).returns_ref) {
+                error(ret.span, DiagId::SemaTypeMismatch,
+                      "a ref return must name an addressable place");
+              } else if (!types_.is_pointer(current_->return_type) ||
+                         types_.unqualified(referent) !=
+                             types_.unqualified(types_.info(current_->return_type).element)) {
+                error(ret.span, DiagId::SemaTypeMismatch,
+                      "ref return type does not match the ref-returning call result");
+              } else if (const auto root = ref_call_root(*ret.value, &pointer_expr, ret.span);
+                         !root.has_value()) {
+                error(ret.span, DiagId::SemaUnsupported,
+                      "a ref return requires a named root place");
+              } else if (current_this_.valid() && *root != current_this_) {
+                error(ret.span, DiagId::RefReturnRoot,
+                      "a method ref return must borrow 'this'");
+              } else {
+                address = pointer;
+              }
+            }
+          }
         } else if (!place_capable_expr(*ret.value)) {
           error(ret.span, DiagId::SemaTypeMismatch,
                 "a ref return must name an addressable place");

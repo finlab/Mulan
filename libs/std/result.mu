@@ -4,6 +4,11 @@
 public unit;
 
 // std.result — helpers over the builtin `Result<T, E>` variant.
+//
+// `Result<T, E>()` follows the builtin variant default rule and constructs the first
+// alternative: `Ok(T())`. Result has no neutral alternative, so an uninitialized/zeroed
+// Result looks like a successful `Ok`; construct `Err(...)` explicitly when a failure
+// value is intended, and do not rely on `Result<T, E>()` as a "missing" marker.
 
 // Unit type: one zero-sized value, used as the success payload when a Result carries no
 // value (`Result<Void, E>`).
@@ -54,6 +59,11 @@ public extend Result<T, E> {
             Err(error): { return error; }
         }
         throw InvalidOperationError();
+    }
+
+    // Alias of `unwrap_error` matching the `unwrap` / `unwrap_or` naming family.
+    E unwrap_err() move {
+        return (move this).unwrap_error();
     }
 
     Result<U, E> map<U>(delegate (T) => U f) move {
@@ -118,7 +128,6 @@ public extend Result<T, E> {
             }
             Err(error): { return Err(move error); }
         }
-        throw InvalidOperationError();
     }
 
     Result<T, E> inspect_err(delegate (const ref E) => void f) move {
@@ -129,7 +138,6 @@ public extend Result<T, E> {
                 return Err(move error);
             }
         }
-        throw InvalidOperationError();
     }
 
     Option<T> ok() move {

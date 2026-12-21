@@ -252,6 +252,7 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
                 if (auto instance = resolve_generic_call(
                         *generic, callee_name, call, expr.span, args,
                         call.type_args.empty() ? nullptr : &explicit_types, expected)) {
+                  fill_default_arguments(*instance, args, expr.span);
                   const TypeId result = unit_.function(*instance).return_type;
                   note_call_arguments(*instance, 0, args, expr.span);
                   HirExprId call_expr =
@@ -506,6 +507,7 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
                     *owner, generic, member, hir::HirPlace{}, false, call, expr.span,
                     args, call.type_args.empty() ? nullptr : &explicit_types, true);
                 if (!instance.has_value()) return make_error(expr.span);
+                fill_default_arguments(*instance, args, expr.span);
                 const hir::HirFunction& function = unit_.function(*instance);
                 if (function.is_unsafe && unsafe_depth_ == 0) {
                   error(expr.span, DiagId::SemaUnsafeRequired,
@@ -624,6 +626,7 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
                     expr.span, args,
                     call.type_args.empty() ? nullptr : &explicit_types, true);
                 if (!instance.has_value()) return make_error(expr.span);
+                fill_default_arguments(*instance, args, expr.span);
                 const hir::HirFunction& function = unit_.function(*instance);
                 if (function.is_unsafe && unsafe_depth_ == 0) {
                   error(expr.span, DiagId::SemaUnsafeRequired,
@@ -721,6 +724,7 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
                     *owner, generic, member, hir::HirPlace{}, false, call, expr.span,
                     args, call.type_args.empty() ? nullptr : &explicit_types, true);
                 if (!instance.has_value()) return make_error(expr.span);
+                fill_default_arguments(*instance, args, expr.span);
                 const hir::HirFunction& function = unit_.function(*instance);
                 if (function.is_unsafe && unsafe_depth_ == 0) {
                   error(expr.span, DiagId::SemaUnsafeRequired,
@@ -1207,6 +1211,7 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
                     call.type_args.empty() ? nullptr : &explicit_types)) {
               check_const_object_call(receiver_type, receiver_place,
                                       unit_.function(*instance).is_const_method, expr.span);
+              fill_default_arguments(*instance, generic_args, expr.span);
               const TypeId result = unit_.function(*instance).return_type;
               note_call_arguments(*instance, 0, generic_args, expr.span);
               HirExprId call =
@@ -1233,6 +1238,12 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
                         "' is not visible; add 'use " +
                         std::string(programs_[unit]->unit_name) + ";'");
             }
+            return make_error(expr.span);
+          }
+          if (rejected_interface_extension_methods_.contains(
+                  method_key(receiver_type, member.field))) {
+            // The extension was found and rejected during materialization; the primary
+            // diagnostic is already reported.
             return make_error(expr.span);
           }
           error(expr.span, DiagId::SemaUnknownName,

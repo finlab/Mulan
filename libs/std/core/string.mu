@@ -489,6 +489,7 @@ public:
 
     private static String __format_integer(ulong bits, int base, bool uppercase, isize width,
                                            bool zero_pad, bool left_align, bool is_unsigned) {
+        if base != 8 and base != 10 and base != 16 { throw InvalidOperationError(); }
         if width > (0x7FFFFFFF - 64) { throw OutOfMemoryError(); }
         char[48] format_buffer = [];
         // SAFETY: the format buffer fits every emitted character; snprintf only writes bounds.
@@ -622,6 +623,7 @@ public:
 
     // Pads to `width` with `fill`; align 0 = left, 1 = right, 2 = center.
     public static String __pad(String value, isize width, char fill, int align) {
+        if align < 0 or align > 2 { throw InvalidOperationError(); }
         if width <= value.length() { return value; }
         // SAFETY: the fresh buffer is exactly `width` bytes; every byte is written below.
         unsafe {
