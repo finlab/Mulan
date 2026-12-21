@@ -42,11 +42,29 @@ bool HirBuilder::type_copyable(TypeId type,
   switch (types_.kind(type)) {
     case TypeKind::Struct: {
       if (types_.info(type).is_nocopy) return false;
-      if (dtor_ids_.contains(type.value()) || copy_ctor_ids_.contains(type.value()) ||
-          move_ctor_ids_.contains(type.value()) ||
-          copy_assign_ids_.contains(type.value()) ||
-          move_assign_ids_.contains(type.value())) {
-        return copy_ctor_ids_.contains(type.value());
+      bool has_dtor = dtor_ids_.contains(type.value());
+      bool has_copy = copy_ctor_ids_.contains(type.value());
+      bool has_move = move_ctor_ids_.contains(type.value());
+      bool has_copy_assign = copy_assign_ids_.contains(type.value());
+      bool has_move_assign = move_assign_ids_.contains(type.value());
+      if (!has_dtor && !has_copy && !has_move && !has_copy_assign && !has_move_assign) {
+        // Declaration-phase instantiation (for example a field type) may run before the
+        // hook tables are populated: inspect the declaration's own lifecycle methods.
+        if (const ast::StructDecl* declaration = find_struct_declaration(type);
+            declaration != nullptr) {
+          if (declaration->is_nocopy) return false;
+          for (const ast::FuncDecl* method : declaration->methods) {
+            if (method == nullptr) continue;
+            has_dtor = has_dtor || method->is_destructor;
+            has_copy = has_copy || method->is_copy_constructor;
+            has_move = has_move || method->is_move_constructor;
+            has_copy_assign = has_copy_assign || method->is_copy_assignment;
+            has_move_assign = has_move_assign || method->is_move_assignment;
+          }
+        }
+      }
+      if (has_dtor || has_copy || has_move || has_copy_assign || has_move_assign) {
+        return has_copy;
       }
       for (const StructField& field : types_.info(type).fields) {
         if (!field_copyable(field.type, seen)) return false;
@@ -138,11 +156,29 @@ bool HirBuilder::type_movable(TypeId type,
   switch (types_.kind(type)) {
     case TypeKind::Struct: {
       if (types_.info(type).is_nomove) return false;
-      if (dtor_ids_.contains(type.value()) || copy_ctor_ids_.contains(type.value()) ||
-          move_ctor_ids_.contains(type.value()) ||
-          copy_assign_ids_.contains(type.value()) ||
-          move_assign_ids_.contains(type.value())) {
-        return move_ctor_ids_.contains(type.value());
+      bool has_dtor = dtor_ids_.contains(type.value());
+      bool has_copy = copy_ctor_ids_.contains(type.value());
+      bool has_move = move_ctor_ids_.contains(type.value());
+      bool has_copy_assign = copy_assign_ids_.contains(type.value());
+      bool has_move_assign = move_assign_ids_.contains(type.value());
+      if (!has_dtor && !has_copy && !has_move && !has_copy_assign && !has_move_assign) {
+        // Declaration-phase instantiation (for example a field type) may run before the
+        // hook tables are populated: inspect the declaration's own lifecycle methods.
+        if (const ast::StructDecl* declaration = find_struct_declaration(type);
+            declaration != nullptr) {
+          if (declaration->is_nomove) return false;
+          for (const ast::FuncDecl* method : declaration->methods) {
+            if (method == nullptr) continue;
+            has_dtor = has_dtor || method->is_destructor;
+            has_copy = has_copy || method->is_copy_constructor;
+            has_move = has_move || method->is_move_constructor;
+            has_copy_assign = has_copy_assign || method->is_copy_assignment;
+            has_move_assign = has_move_assign || method->is_move_assignment;
+          }
+        }
+      }
+      if (has_dtor || has_copy || has_move || has_copy_assign || has_move_assign) {
+        return has_move;
       }
       for (const StructField& field : types_.info(type).fields) {
         if (!type_movable(field.type, seen)) return false;
