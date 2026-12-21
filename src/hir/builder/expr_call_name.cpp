@@ -912,6 +912,38 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
           return finish(default_value(bound, expr.span));
         }
       }
+      if (!callee && call.type_args.empty() &&
+          (!expected.valid() || types_.is_error(expected))) {
+        // A bare generic struct value construction infers its type arguments from the
+        // arguments when no target type is known (10 S10.4.R02.1/R02.3).
+        const std::string generic_name(interner_.view(callee_name));
+        if (const auto generic = generic_decls_.find(generic_name);
+            generic != generic_decls_.end() && !generic->second.empty() &&
+            generic->second.front().declaration != nullptr &&
+            !generic->second.front().declaration->is_class) {
+          const ast::StructDecl& declaration = *generic->second.front().declaration;
+          bool has_value_param = false;
+          for (std::size_t i = 0; i < declaration.type_params.size(); ++i) {
+            if (i < declaration.value_params.size() && declaration.value_params[i]) {
+              has_value_param = true;
+            }
+          }
+          if (!has_value_param) {
+            if (auto inferred = infer_generic_construction_types(declaration, call.args,
+                                                                 expr.span);
+                inferred.has_value()) {
+              const GenericDecl& selected =
+                  select_generic_class(generic->second, *inferred, {}, expr.span);
+              const TypeId instance =
+                  instantiate_generic_class(selected, *inferred, {}, expr.span);
+              if (!types_.is_error(instance)) {
+                return finish(build_generic_struct_value(instance, call, expr.span));
+              }
+            }
+            return make_error(expr.span);
+          }
+        }
+      }
       if (!callee && call.type_args.empty() && expected.valid() &&
           !types_.is_error(expected)) {
         const TypeId target = types_.unqualified(expected);
@@ -1102,4 +1134,238 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
       return finish(call_expr);
   }
 }
+std::optional<std::vector<TypeId>> HirBuilder::infer_generic_construction_types(
+    const ast::StructDecl& declaration, const std::vector<ast::Expr*>& args, Span span) {
+  std::vector<InternedString> type_params;
+  for (std::size_t i = 0; i < declaration.type_params.size(); ++i) {
+    if (i < declaration.value_params.size() && declaration.value_params[i]) continue;
+    type_params.push_back(declaration.type_params[i]);
+  }
+  if (type_params.empty()) return std::nullopt;
+  const std::string name(interner_.view(declaration.name));
+  std::vector<const ast::TypeExpr*> patterns;
+  bool has_ctor = false;
+  for (const ast::FuncDecl* method : declaration.methods) {
+    if (method == nullptr || !method->is_constructor) continue;
+    has_ctor = true;
+    if (method->params.size() != args.size()) continue;
+    for (const ast::Param& param : method->params) patterns.push_back(param.type);
+    break;
+  }
+  if (!has_ctor && !declaration.is_class) {
+    for (const ast::FieldDecl& field : declaration.fields) {
+      if (field.is_anonymous_union) continue;
+      patterns.push_back(field.type);
+    }
+  }
+  if (patterns.empty()) {
+    error(span, DiagId::SemaTypeMismatch,
+          "cannot infer the type argument(s) for generic type '" + name +
+              "'; write them explicitly (`" + name + "<...>(...)`)");
+    return std::nullopt;
+  }
+  std::unordered_map<InternedString, TypeId> bound;
+  bool conflict = false;
+  const auto bind_pattern = [&](const auto& self, const ast::TypeExpr* pattern,
+                                TypeId actual) -> void {
+    if (pattern == nullptr || conflict || types_.is_error(actual)) return;
+    switch (pattern->kind) {
+      case ast::NodeKind::NamedType: {
+        const auto& named = static_cast<const ast::NamedType&>(*pattern);
+        if (std::find(type_params.begin(), type_params.end(), named.name) ==
+            type_params.end()) {
+          return;
+        }
+        if (types_.is_void(actual) || types_.is_null(actual)) return;
+        const TypeId concrete = types_.unqualified(actual);
+        const auto found = bound.find(named.name);
+        if (found == bound.end()) {
+          bound.emplace(named.name, concrete);
+        } else if (types_.unqualified(found->second) != concrete) {
+          conflict = true;
+        }
+        return;
+      }
+      case ast::NodeKind::GenericType: {
+        const auto& generic = static_cast<const ast::GenericType&>(*pattern);
+        const std::string_view pattern_name = interner_.view(generic.name);
+        const TypeId actual_base = types_.unqualified(actual);
+        if (const auto instance = generic_instance_args_.find(actual_base.value());
+            instance != generic_instance_args_.end() &&
+            instance->second.name == pattern_name) {
+          for (std::size_t i = 0;
+               i < generic.args.size() && i < instance->second.type_arguments.size(); ++i) {
+            self(self, generic.args[i], instance->second.type_arguments[i]);
+          }
+          return;
+        }
+        if (!types_.is_variant(actual_base)) return;
+        const TypeInfo& info = types_.info(actual_base);
+        const auto payload = [&](std::string_view alternative) -> std::optional<TypeId> {
+          for (const VariantAlt& alt : info.alternatives) {
+            if (alt.name == alternative && !alt.payload.empty()) return alt.payload[0];
+          }
+          return std::nullopt;
+        };
+        if (pattern_name == "Option" && generic.args.size() == 1) {
+          if (const auto some = payload("Some"); some.has_value()) {
+            self(self, generic.args[0], *some);
+          }
+        } else if (pattern_name == "Result" && generic.args.size() == 2) {
+          if (const auto ok = payload("Ok"); ok.has_value()) {
+            self(self, generic.args[0], *ok);
+          }
+          if (const auto err = payload("Err"); err.has_value()) {
+            self(self, generic.args[1], *err);
+          }
+        }
+        return;
+      }
+      case ast::NodeKind::PointerType: {
+        if (types_.is_pointer(actual) || types_.kind(actual) == TypeKind::Array) {
+          self(self, static_cast<const ast::PointerType&>(*pattern).element,
+               types_.info(types_.unqualified(actual)).element);
+        }
+        return;
+      }
+      case ast::NodeKind::ArrayType: {
+        const auto& array = static_cast<const ast::ArrayType&>(*pattern);
+        const bool matches =
+            array.length != nullptr
+                ? types_.kind(types_.unqualified(actual)) == TypeKind::Array
+                : types_.is_dynamic_array(actual);
+        if (matches) {
+          self(self, array.element, types_.info(types_.unqualified(actual)).element);
+        }
+        return;
+      }
+      case ast::NodeKind::FunctionType: {
+        const auto& function = static_cast<const ast::FunctionType&>(*pattern);
+        const TypeId actual_base = types_.unqualified(actual);
+        if (!types_.is_delegate(actual_base) &&
+            !types_.is_function_pointer(actual_base)) {
+          return;
+        }
+        const TypeInfo& info = types_.info(actual_base);
+        for (std::size_t i = 0; i < function.params.size() && i < info.fields.size(); ++i) {
+          self(self, function.params[i], info.fields[i].type);
+        }
+        if (function.return_type != nullptr) {
+          self(self, function.return_type, info.element);
+        }
+        return;
+      }
+      default: return;
+    }
+  };
+  for (std::size_t i = 0; i < patterns.size() && i < args.size(); ++i) {
+    if (args[i] == nullptr) continue;
+    const auto actual = guess_expr_type(*args[i]);
+    if (!actual.has_value()) continue;
+    bind_pattern(bind_pattern, patterns[i], *actual);
+  }
+  if (conflict) {
+    error(span, DiagId::SemaTypeMismatch,
+          "conflicting argument types for generic type '" + name +
+              "'; write the type argument(s) explicitly (`" + name + "<...>(...)`)");
+    return std::nullopt;
+  }
+  std::vector<TypeId> explicit_types;
+  explicit_types.reserve(type_params.size());
+  for (InternedString parameter : type_params) {
+    const auto found = bound.find(parameter);
+    if (found == bound.end()) {
+      error(span, DiagId::SemaTypeMismatch,
+            "cannot infer the type argument `" + std::string(interner_.view(parameter)) +
+                "` for generic type '" + name + "'; write it explicitly (`" + name +
+                "<...>(...)`)");
+      return std::nullopt;
+    }
+    explicit_types.push_back(found->second);
+  }
+  return explicit_types;
+}
+
+HirExprId HirBuilder::build_generic_struct_value(TypeId struct_type, const ast::CallExpr& call,
+                                                Span span) {
+  const TypeInfo& info = types_.info(struct_type);
+  bool any_named = false;
+  bool any_positional = false;
+  for (std::size_t i = 0; i < call.args.size(); ++i) {
+    const bool named_arg = i < call.arg_names.size() && call.arg_names[i].valid();
+    any_named = any_named || named_arg;
+    any_positional = any_positional || !named_arg;
+  }
+  if (any_named && any_positional) {
+    error(span, DiagId::NamedArgMismatch,
+          "named arguments cannot be mixed with positional arguments");
+  }
+  if (!has_user_constructor(struct_type)) {
+    if (call.args.empty()) return default_value(struct_type, span);
+    return build_struct_aggregate_construction(struct_type, call, span, any_named);
+  }
+  const std::optional<FuncId> ctor_id =
+      select_constructor(struct_type, call.args, call.arg_names, any_named, span);
+  if (!ctor_id.has_value()) return make_error(span);
+  if (ctor_private_by_id_[ctor_id->value()] && current_method_owner_ != struct_type) {
+    error(span, DiagId::SemaPrivateAccess,
+          "constructor of '" + std::string(info.name) + "' is private");
+  }
+  const hir::HirFunction& function = unit_.function(*ctor_id);
+  if (any_named) {
+    std::vector<HirExprId> args(function.params.size() > 0 ? function.params.size() - 1 : 0,
+                               HirExprId{});
+    std::vector<bool> seen(args.size(), false);
+    bool named_ok = true;
+    for (std::size_t i = 0; i < call.args.size(); ++i) {
+      if (i >= call.arg_names.size() || !call.arg_names[i].valid()) continue;
+      const std::string_view name = interner_.view(call.arg_names[i]);
+      std::optional<std::size_t> slot;
+      for (std::size_t p = 0; p + 1 < function.params.size(); ++p) {
+        if (interner_.view(function.locals[function.params[p + 1].value()].name) == name) {
+          slot = p;
+          break;
+        }
+      }
+      if (!slot.has_value() || seen[*slot]) {
+        error(span, DiagId::SemaArgumentCount,
+              "constructor for '" + std::string(info.name) +
+                  "' has no unique parameter named '" + std::string(name) + "'");
+        named_ok = false;
+        continue;
+      }
+      seen[*slot] = true;
+      const hir::HirLocal& parameter = function.locals[function.params[*slot + 1].value()];
+      args[*slot] = materialize_copy(build_argument(*call.args[i], parameter, span), span);
+    }
+    if (std::find(seen.begin(), seen.end(), false) != seen.end() ||
+        call.args.size() != args.size()) {
+      error(span, DiagId::NamedArgMismatch,
+            "constructor named arguments must cover every parameter");
+      named_ok = false;
+    }
+    if (!named_ok) return make_error(span);
+    note_call_arguments(*ctor_id, 1, args, span);
+    return unit_.add_expr(struct_type, span, hir::HirConstruct{*ctor_id, std::move(args)});
+  }
+  if (call.args.size() + 1 != function.params.size()) {
+    error(span, DiagId::SemaArgumentCount,
+          "constructor for '" + std::string(info.name) + "' expects " +
+              std::to_string(function.params.size() - 1) + " argument(s), got " +
+              std::to_string(call.args.size()));
+  }
+  std::vector<HirExprId> args;
+  args.reserve(call.args.size());
+  for (std::size_t i = 0; i < call.args.size(); ++i) {
+    if (i + 1 < function.params.size()) {
+      const hir::HirLocal& parameter = function.locals[function.params[i + 1].value()];
+      args.push_back(materialize_copy(build_argument(*call.args[i], parameter, span), span));
+    } else {
+      args.push_back(build_expr(*call.args[i], types_.error_type()));
+    }
+  }
+  note_call_arguments(*ctor_id, 1, args, span);
+  return unit_.add_expr(struct_type, span, hir::HirConstruct{*ctor_id, std::move(args)});
+}
+
 }  // namespace muc

@@ -404,6 +404,15 @@ class HirBuilder {
                                                            const ast::Expr& expr,
                                                            TypeId expected,
                                                            bool want_ref_pointer);
+  // Builds a generic struct value from a constructor/aggregate call once its instance is
+  // known (shared by explicit/expected targets and argument inference).
+  [[nodiscard]] HirExprId build_generic_struct_value(TypeId struct_type,
+                                                     const ast::CallExpr& call, Span span);
+  // Infers generic type arguments for a bare generic struct/class construction from the
+  // argument types (10 S10.4.R02.3). Reports a diagnostic and returns nullopt when a
+  // type parameter stays unbound or evidence conflicts.
+  [[nodiscard]] std::optional<std::vector<TypeId>> infer_generic_construction_types(
+      const ast::StructDecl& declaration, const std::vector<ast::Expr*>& args, Span span);
   [[nodiscard]] HirExprId build_lambda_expression(const ast::LambdaExpr& lambda, TypeId expected);
   std::optional<TypeId> statement_return_type(HirStmtId statement);
   std::uint32_t lambda_counter_ = 0;
