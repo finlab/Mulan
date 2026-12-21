@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -603,6 +604,9 @@ class HirUnit {
 
   std::vector<HirFunction> functions;
   std::vector<Conformance> conformances;
+  // Concrete types implementing std.borrow.IBorrowManaged/IBorrowGuarded: their methods
+  // manage reference guards themselves, so MIR omits automatic class-header checks.
+  std::unordered_set<std::uint32_t> borrow_managed_types;
   std::unordered_map<std::uint32_t, FuncId> destructors;
   // Member-init statements that construct fields in place: statement id -> field index
   // (kAllFieldsConstructed for a delegation). Only marked fields are destroyed on unwind.

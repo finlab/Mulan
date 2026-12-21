@@ -9,19 +9,17 @@ int main() {
     Vector<int> v = [1, 2, 3];
     int total = 0;
     int guarded = 0;
-    // SAFETY: std.vector item cursors carry a borrow guard for the loop; only elements are written.
-    unsafe {
-        for const ref x in v.items() {
-            total += x;
-            try {
-                v.push_back(9);
-            } catch (BorrowConflictError e) {
-                guarded += 1;
-            }
+    // Cursor protocol conformers carry their own guard; no unsafe is required.
+    for const ref x in v.items() {
+        total += x;
+        try {
+            v.push_back(9);
+        } catch (BorrowConflictError e) {
+            guarded += 1;
         }
-        for ref x in v.items_mut() {
-            x += 10;
-        }
+    }
+    for ref x in v.items_mut() {
+        x += 10;
     }
     int threw = 0;
     try {

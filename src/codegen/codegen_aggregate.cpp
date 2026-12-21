@@ -296,15 +296,14 @@ namespace codegen_detail {
     const TypeId base = types_.unqualified(element);
     const std::uint64_t align =
         std::max<std::uint64_t>(1, types_.valid(base) ? types_.info(base).align : 1);
-    return ((24 + align - 1) / align) * align;
+    return ((16 + align - 1) / align) * align;
   }
 
 
   llvm::Value* Generator::borrow_word_address(llvm::IRBuilder<>& builder, TypeId type_id,
                                    llvm::Value* handle) {
     const TypeId base = types_.unqualified(type_id);
-    const std::uint64_t offset =
-        types_.is_class(base) ? types_.info(base).borrow_offset : 16;
+    const std::uint64_t offset = types_.info(base).borrow_offset;
     return builder.CreateGEP(llvm::Type::getInt8Ty(context_), handle,
                              llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_), offset));
   }

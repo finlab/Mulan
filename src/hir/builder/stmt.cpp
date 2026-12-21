@@ -266,7 +266,8 @@ HirStmtId HirBuilder::build_local_declaration(TypeId type, bool is_const,
     if (root.valid()) {
       const TypeId root_type = types_.unqualified(current_->locals[root.value()].type);
       if (!types_.is_error(root_type) &&
-          (types_.is_class(root_type) || types_.is_dynamic_array(root_type))) {
+          (is_borrow_guarded(root_type) || types_.is_class(root_type) ||
+           types_.is_dynamic_array(root_type))) {
         // Evaluate the initializer (which may call a method on the root) before taking the
         // borrow guard, then keep the pointer in a hidden temporary for the binding.
         const LocalId pointer_temp = add_local(
@@ -276,15 +277,57 @@ HirStmtId HirBuilder::build_local_declaration(TypeId type, bool is_const,
             span, hir::HirLocalDecl{pointer_temp, pointer_init}));
         ref_init_expr = unit_.add_expr(
             pointer_type, span, hir::HirPlaceRead{hir::HirPlace{pointer_temp, {}}});
-        const LocalId guard = add_local(
-            interner_.intern("$borrow" + std::to_string(match_counter_++)), root_type,
-            false, false, span, false);
-        const HirStmtId declare = unit_.add_stmt(
-            span, hir::HirLocalDecl{guard, zero_expr(root_type, span)});
-        const HirStmtId acquire = unit_.add_stmt(
-            span, hir::HirBorrowAcquire{guard, hir::HirPlace{root, {}}});
-        grouped.push_back(declare);
-        grouped.push_back(acquire);
+        if (is_borrow_guarded(root_type)) {
+          const InternedString method_name =
+              interner_.intern(is_const ? "acquire_read" : "acquire_write");
+          const auto acquire_method = find_method(root_type, method_name);
+          if (!acquire_method.has_value()) {
+            error(span, DiagId::SemaTypeMismatch,
+                  "guarded container is missing '" +
+                      std::string(interner_.view(method_name)) + "'");
+          } else {
+            const TypeId guard_type = unit_.function(*acquire_method).return_type;
+            if (types_.is_void(guard_type) || types_.is_error(guard_type)) {
+              error(span, DiagId::SemaTypeMismatch,
+                    "guarded container acquire method has no guard type");
+            } else {
+              const HirExprId guard_receiver =
+                  types_.is_class(root_type)
+                      ? unit_.add_expr(root_type, span,
+                                       hir::HirPlaceRead{hir::HirPlace{root, {}}})
+                      : unit_.add_expr(types_.pointer_to(root_type), span,
+                                       hir::HirAddressOf{hir::HirPlace{root, {}}});
+              std::vector<HirExprId> acquire_args{guard_receiver};
+              note_call_arguments(*acquire_method, 0, acquire_args, span);
+              const HirExprId acquire_call = unit_.add_expr(
+                  guard_type, span, hir::HirCall{*acquire_method, std::move(acquire_args)});
+              const LocalId guard = add_local(
+                  interner_.intern("$borrow" + std::to_string(match_counter_++)),
+                  guard_type, false, false, span, false);
+              grouped.push_back(unit_.add_stmt(
+                  span, hir::HirLocalDecl{guard, acquire_call}));
+            }
+          }
+        } else if (types_.is_class(root_type)) {
+          const LocalId guard = add_local(
+              interner_.intern("$borrow" + std::to_string(match_counter_++)), root_type,
+              false, false, span, false);
+          const HirStmtId declare = unit_.add_stmt(
+              span, hir::HirLocalDecl{guard, zero_expr(root_type, span)});
+          const HirStmtId acquire = unit_.add_stmt(
+              span, hir::HirBorrowAcquire{guard, hir::HirPlace{root, {}}});
+          grouped.push_back(declare);
+          grouped.push_back(acquire);
+        } else {
+          // Fixed-storage dynamic array: keep a handle copy alive; no borrow count.
+          const LocalId guard = add_local(
+              interner_.intern("$borrow" + std::to_string(match_counter_++)), root_type,
+              false, false, span, false);
+          const HirExprId root_value = unit_.add_expr(
+              root_type, span, hir::HirPlaceRead{hir::HirPlace{root, {}}});
+          grouped.push_back(unit_.add_stmt(
+              span, hir::HirLocalDecl{guard, root_value}));
+        }
       }
     }
     const LocalId local = add_local(name, pointer_type, false, is_const, span, true);

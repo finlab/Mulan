@@ -1181,5 +1181,11 @@ void HirBuilder::append_conformance(TypeId concrete, TypeId interface_type) {
     }
   }
   unit_.conformances.push_back(std::move(conformance));
+  // Conformance to the standard managed/guarded protocol suppresses automatic class-header
+  // borrow checks for the concrete type in MIR lowering.
+  if (interface_is_std(interface_type, "std.borrow", "IBorrowManaged") ||
+      interface_is_std(interface_type, "std.borrow", "IBorrowGuarded")) {
+    unit_.borrow_managed_types.insert(types_.unqualified(concrete).value());
+  }
 }
 }  // namespace muc

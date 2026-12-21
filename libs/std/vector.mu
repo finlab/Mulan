@@ -5,15 +5,17 @@ public unit;
 
 use std.mem;
 use std.cursors;
+use std.borrow;
 
 // std.vector — contiguous growable sequence, class handle semantics.
 //
 // `Vector<T>` is a class: copying a handle retains it and shares the same elements;
 // `clone()` makes an independent copy. Elements live in a separate `VectorState<T>`
-// object shared with item cursors, so cursors keep the storage alive and carry a
-// borrow count that blocks structural mutation (BorrowConflictError).
+// object shared with item cursors, so cursors keep the storage alive. The state carries
+// read/mut guard counts that block structural mutation (BorrowConflictError); element
+// reads/writes are shallow aliases and never consult the guard.
 
-public class VectorState<T> where T: movable(T) & (is_value(T) | is_reference(T)) {
+public class VectorState<T> : IBorrowManaged where T: movable(T) & (is_value(T) | is_reference(T)) {
 private:
     isize read_borrows;
     isize mut_borrows;
@@ -22,11 +24,6 @@ private:
     isize cap;
 
     private void __check_mutation() const {
-        if read_borrows > 0 or mut_borrows > 0 { throw BorrowConflictError(); }
-    }
-
-    // A mutable element write conflicts with any active item cursor borrow.
-    public void __check_element_write() const {
         if read_borrows > 0 or mut_borrows > 0 { throw BorrowConflictError(); }
     }
 
@@ -192,14 +189,14 @@ public:
 
     public ref T __at_mut(isize index) {
         if index < 0 or index >= len { throw IndexError(); }
-        __check_element_write();
         // SAFETY: bounds checked above.
         unsafe { return data_ptr[index]; }
     }
 
     /// # Safety
-    /// The caller must guarantee the index is in bounds and no conflicting borrow/mutation
-    /// is active; the returned pointer aliases the element storage.
+    /// The caller must guarantee the index is in bounds and no structural modification
+    /// occurs while the returned pointer aliases the element storage; active protocol
+    /// guards block structural edits on safe paths.
     public unsafe T* __raw_data() const {
         return data_ptr;
     }
@@ -524,8 +521,9 @@ public:
 
     public Option<T> find(delegate (const ref T) => bool predicate) const where T: copyable(T) {
         // Hold a read guard while the predicate runs so structural edits attempted from
-        // the callback are rejected instead of leaving a dangling matched element.
-        __acquire_read();
+        // the callback are rejected; if a guard is already active it already blocks them.
+        const bool held = read_borrows > 0 or mut_borrows > 0;
+        if not held { __acquire_read(); }
         isize i = 0;
         try {
             while i < len {
@@ -536,20 +534,20 @@ public:
                     // SAFETY: i < len; copies the matched element out.
                     unsafe {
                         Option<T> matched = Some(data_ptr[i]);
-                        __release_read();
+                        if not held { __release_read(); }
                         return move matched;
                     }
                 }
                 i += 1;
             }
         } catch (Error e) {
-            __release_read();
+            if not held { __release_read(); }
             throw;
         } catch (Exception e) {
-            __release_read();
+            if not held { __release_read(); }
             throw;
         }
-        __release_read();
+        if not held { __release_read(); }
         return None;
     }
 }
@@ -741,7 +739,71 @@ public:
     }
 }
 
-public class Vector<T> where T: movable(T) & (is_value(T) | is_reference(T)) {
+// Scoped reference guard for Vector. Construction acquires a read or write guard on
+// VectorState; destruction releases it. Copying keeps the same mode and increments the
+// state count; move transfers the guard.
+public struct VectorBorrowGuard<T> where T: movable(T) & (is_value(T) | is_reference(T)) {
+private:
+    VectorState<T> state;
+    bool write;
+
+public:
+    public VectorBorrowGuard(VectorState<T> state_value, bool write_value) {
+        if write_value { state_value.__acquire_mut(); }
+        else { state_value.__acquire_read(); }
+        this.state = move state_value;
+        this.write = write_value;
+    }
+
+    public VectorBorrowGuard(const ref VectorBorrowGuard<T> other) {
+        state = other.state;
+        write = other.write;
+        if state != null {
+            if write { state.__retain_mut_copy(); }
+            else { state.__retain_read_copy(); }
+        }
+    }
+
+    public VectorBorrowGuard(move VectorBorrowGuard<T> other) {
+        state = other.state;
+        write = other.write;
+        other.state = null;
+        other.write = false;
+    }
+
+    public void operator=(const ref VectorBorrowGuard<T> other) {
+        if state != null {
+            if write { state.__release_mut(); }
+            else { state.__release_read(); }
+        }
+        state = other.state;
+        write = other.write;
+        if state != null {
+            if write { state.__retain_mut_copy(); }
+            else { state.__retain_read_copy(); }
+        }
+    }
+
+    public void operator=(move VectorBorrowGuard<T> other) {
+        if state != null {
+            if write { state.__release_mut(); }
+            else { state.__release_read(); }
+        }
+        state = other.state;
+        write = other.write;
+        other.state = null;
+        other.write = false;
+    }
+
+    public ~VectorBorrowGuard() {
+        if state != null {
+            if write { state.__release_mut(); }
+            else { state.__release_read(); }
+        }
+    }
+}
+
+public class Vector<T> : IBorrowGuarded<VectorBorrowGuard<T>> where T: movable(T) & (is_value(T) | is_reference(T)) {
 private:
     VectorState<T> state;
 
@@ -750,6 +812,14 @@ private:
     }
 
 public:
+    public VectorBorrowGuard<T> acquire_read() const {
+        return VectorBorrowGuard<T>(state, false);
+    }
+
+    public VectorBorrowGuard<T> acquire_write() {
+        return VectorBorrowGuard<T>(state, true);
+    }
+
     public Vector() {
         this.state = new VectorState<T>();
     }
@@ -799,7 +869,6 @@ public:
 
     public ref T operator[](isize index) {
         if index < 0 or index >= state.length() { throw IndexError(); }
-        state.__check_element_write();
         return state.__at_mut(index);
     }
 
@@ -832,7 +901,7 @@ public:
         return state.find(predicate);
     }
 
-    // Read-only borrowed item cursor; holds a shared borrow guard on the state.
+    // Read-only borrowed item cursor; holds a shared guard on the state (layout safety).
     public VectorItemsCursor<T> items() const {
         const isize count = state.length();
         return VectorItemsCursor<T>(state, 0, count);

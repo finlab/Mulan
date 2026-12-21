@@ -219,6 +219,9 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
       check.fail = emit_raise(types_.borrow_conflict_error_type(), lowered.span, "borrow conflict");
       emit(mir::Stmt{lowered.span, std::move(check)});
     };
+    const auto borrow_managed = [&](TypeId type) {
+      return hir_.borrow_managed_types.contains(types_.unqualified(type).value());
+    };
     if (function.is_class_method && !function.is_const_method && !function.params.empty()) {
       const std::string_view full = interner_.view(function.name);
       const std::size_t dot = full.rfind('.');
@@ -230,10 +233,10 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
           method == "operator[]" || method.starts_with("__op_index") ||
           method == "next" || method == "current" || method == "iterator" ||
           method == "__ctor" || method == "__dtor";
-      if (!borrow_only) {
-        const LocalId self = function.params.front();
-        borrow_check(lowered.locals[self.value()].type,
-                     mir::Place{MirLocalId{self.value()}, {}});
+      const LocalId self = function.params.front();
+      const TypeId self_type = lowered.locals[self.value()].type;
+      if (!borrow_only && !borrow_managed(self_type)) {
+        borrow_check(self_type, mir::Place{MirLocalId{self.value()}, {}});
       }
     }
     for (LocalId param : function.params) {
@@ -241,7 +244,7 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
       if (!local.is_ref || local.is_const) continue;
       const TypeId owner =
           types_.unqualified(types_.info(lowered.locals[param.value()].type).element);
-      if (!types_.is_class(owner) && !types_.is_dynamic_array(owner)) continue;
+      if (!types_.is_class(owner) || borrow_managed(owner)) continue;
       mir::Place place{MirLocalId{param.value()}, {}};
       place.projections.push_back(
           mir::Projection{mir::Projection::Kind::Deref, MirLocalId{}, 0});

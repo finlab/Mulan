@@ -629,8 +629,14 @@ MU_TEST(mir, verifier_rejects_capturing_delegate_field_count_mismatch_safely) {
 
 MU_TEST(mir, verifier_rejects_double_borrow_acquire) {
   LoweredMir lowered(
+      "class C {\n"
+      "    int v;\n"
+      "    C() { v = 0; }\n"
+      "    int length() const { return 2; }\n"
+      "    ref int operator[](isize i) { return v; }\n"
+      "}\n"
       "int main() {\n"
-      "    int[] a = new int[2];\n"
+      "    C a = new C();\n"
       "    for ref v in a { v = 1; }\n"
       "    return 0;\n"
       "}\n");
@@ -660,8 +666,14 @@ MU_TEST(mir, verifier_rejects_double_borrow_acquire) {
 
 MU_TEST(mir, verifier_rejects_unreleased_borrow_guard) {
   LoweredMir lowered(
+      "class C {\n"
+      "    int v;\n"
+      "    C() { v = 0; }\n"
+      "    int length() const { return 2; }\n"
+      "    ref int operator[](isize i) { return v; }\n"
+      "}\n"
       "int main() {\n"
-      "    int[] a = new int[2];\n"
+      "    C a = new C();\n"
       "    for ref v in a { v = 1; }\n"
       "    return 0;\n"
       "}\n");

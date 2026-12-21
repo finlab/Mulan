@@ -682,7 +682,11 @@ namespace mir_verify_detail {
       }
       if (grew) enqueue_block(target);
     };
-    enqueue_block(function.entry);
+    // Seed every reachable block: a guard may be acquired locally in a block whose entry
+    // state has no active bits, so propagation cannot rely on a changed entry state alone.
+    for (std::size_t b = 0; b < blocks; ++b) {
+      if (reachable[b]) enqueue_block(BlockId{static_cast<std::uint32_t>(b)});
+    }
     std::size_t guard_head = 0;
     std::size_t guard_iterations = 0;
     while (guard_head < guard_worklist.size()) {

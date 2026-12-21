@@ -36,7 +36,10 @@ using namespace hir_detail;
 HirStmtId HirBuilder::borrow_guard(TypeId owner, const hir::HirPlace& source,
                                    bool by_reference, Span span) {
   if (!by_reference) return {};
-  if (!types_.is_class(owner) && !types_.is_dynamic_array(owner)) return {};
+  // Layout-mutable containers manage their own guards through std.borrow.IBorrowGuarded;
+  // fixed-storage sequences (T[N], T[]) require no guard.
+  if (is_borrow_managed(owner)) return {};
+  if (!types_.is_class(owner)) return {};
   const LocalId guard = add_local(
       interner_.intern("$borrow" + std::to_string(match_counter_++)), owner, false,
       false, span, false);
@@ -320,9 +323,11 @@ HirStmtId HirBuilder::build_for_in_cursor(const ast::ForInStmt& for_in,
           "for move requires cursor current() to return ref");
     return {};
   }
-  // S05.2.R04.11: a struct cursor has no borrow guard; a borrowed binding is only sound
-  // when the user takes responsibility through `unsafe` (raw/unsafe views are UB-12).
-  if (for_in.by_reference && types_.is_struct(owner) && unsafe_depth_ == 0) {
+  // S05.2.R04.11: a struct cursor without a recognized guard protocol has no borrow guard;
+  // a borrowed binding is only sound when the user takes responsibility through `unsafe`.
+  // Conforming to std.cursors.IRefCursor / IConstRefCursor is the guarded-cursor contract.
+  if (for_in.by_reference && types_.is_struct(owner) && unsafe_depth_ == 0 &&
+      !is_guarded_cursor(owner)) {
     error(for_in.iterable->span, DiagId::SemaCustomForRefUnsafe,
           "a borrowed for-in binding over a custom cursor requires a borrow guard or "
           "an 'unsafe' block");
@@ -539,9 +544,10 @@ HirStmtId HirBuilder::build_for_in_container(const ast::ForInStmt& for_in,
                          for_in.iterable->span)) {
     return {};
   }
-  // S05.2.R04.11: a struct container has no borrow guard; a borrowed binding is only sound
-  // when the user takes responsibility through `unsafe` (raw/unsafe views are UB-12).
-  if (for_in.by_reference && types_.is_struct(owner) && unsafe_depth_ == 0) {
+  // S05.2.R04.11: a struct container without a guard protocol has no borrow guard; a
+  // borrowed binding is only sound when the user takes responsibility through `unsafe`.
+  if (for_in.by_reference && types_.is_struct(owner) && unsafe_depth_ == 0 &&
+      !is_borrow_guarded(owner)) {
     error(for_in.iterable->span, DiagId::SemaCustomForRefUnsafe,
           "a borrowed for-in binding over a custom container requires a borrow guard or "
           "an 'unsafe' block");
@@ -760,9 +766,44 @@ HirStmtId HirBuilder::build_for_in_container(const ast::ForInStmt& for_in,
   const HirStmtId step = unit_.add_stmt(
       span, hir::HirAssign{hir::HirPlace{hidden_index, {}}, next_index});
   hir::HirBlock outer;
+  if ((for_in.by_reference || for_in.by_move) && is_borrow_guarded(owner)) {
+    const InternedString method_name =
+        interner_.intern(for_in.is_const_ref ? "acquire_read" : "acquire_write");
+    const auto acquire_method = find_method(owner, method_name);
+    if (!acquire_method.has_value()) {
+      error(for_in.iterable->span, DiagId::SemaTypeMismatch,
+            "for-in guarded container is missing '" +
+                std::string(interner_.view(method_name)) + "'");
+      return {};
+    }
+    const hir::HirFunction& acquire_fn = unit_.function(*acquire_method);
+    const TypeId guard_type = acquire_fn.return_type;
+    if (types_.is_void(guard_type) || types_.is_error(guard_type)) {
+      error(for_in.iterable->span, DiagId::SemaTypeMismatch,
+            "guarded container acquire method has no guard type");
+      return {};
+    }
+    const HirExprId guard_receiver =
+        types_.is_class(owner)
+            ? unit_.add_expr(owner, span, hir::HirPlaceRead{iterable})
+            : unit_.add_expr(types_.pointer_to(owner), span, hir::HirAddressOf{iterable});
+    std::vector<HirExprId> acquire_args{guard_receiver};
+    note_call_arguments(*acquire_method, 0, acquire_args, span);
+    const HirExprId acquire_call = unit_.add_expr(
+        guard_type, span, hir::HirCall{*acquire_method, std::move(acquire_args)});
+    const LocalId guard_local = add_local(
+        interner_.intern("$borrow" + std::to_string(match_counter_++)), guard_type, false,
+        false, span, false);
+    outer.stmts.push_back(unit_.add_stmt(
+        span, hir::HirLocalDecl{guard_local, acquire_call}));
+  }
   if (const HirStmtId guard = borrow_guard(owner, iterable, for_in.by_reference, span);
       guard.valid()) {
     outer.stmts.push_back(guard);
+  }
+  if (hidden_receiver.valid()) {
+    outer.stmts.push_back(unit_.add_stmt(
+        span, hir::HirLocalDecl{hidden_receiver, zero_expr(owner, span)}));
   }
   if (!for_in.by_move) {
     outer.stmts.push_back(unit_.add_stmt(

@@ -6690,6 +6690,51 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 883 — 2026-12-22
+
+Layered reference guards: fixed-storage arrays carry no guards; layout-mutable containers use
+the `std.borrow` protocol (decision 155).
+
+- New `libs/std/borrow.mu` unit: `IBorrowManaged` marker and `IBorrowGuarded<G>`
+  (`acquire_read() const` / `acquire_write()` returning a scoped guard value `G`).
+- Compiler: recognizes `std.borrow` conformances (`interface_is_std`/`type_conforms_std`/
+  `is_borrow_managed`/`is_borrow_guarded` in HIR); skips automatic class-header borrow
+  acquisition and entry checks for `IBorrowManaged` types. `for const ref` acquires a read
+  guard via `acquire_read()`, `for ref`/`for move` an write guard via `acquire_write()`,
+  with the returned guard local destroyed on all loop exits; local `ref`/`const ref` bindings
+  with a guarded-container root acquire the corresponding protocol guard. Struct cursors
+  implementing `std.cursors.IRefCursor<T>` / `IConstRefCursor<T>` (including generic
+  constraints) are accepted for borrowed `for-in` without `unsafe`.
+- Fixed-storage `T[]` layout: header `{rc, len}` (16 bytes; element data aligned after 16);
+  removed the array borrow word, `for ref` array guard acquisition, and handle-reassignment
+  `BorrowCheckStmt`. Dynamic-array ref bindings keep a handle copy (keepalive only);
+  `for-in` snapshots handle/length so element writes and source-handle rebinding during the
+  loop are allowed (no `BorrowConflictError`). Static arrays/`Elements<T>`/String remain
+  unguarded.
+- `std.vector`: `Vector<T>` implements `IBorrowGuarded<VectorBorrowGuard<T>>` (guard delegates
+  to `VectorState` read/mut counts); `VectorState<T>` implements `IBorrowManaged`; removed
+  `__check_element_write` and element-write checks from `operator[]`/`__at_mut`. Element
+  reads/writes are shallow aliases and never throw; `for const ref` only forbids writes
+  through the binding. Structural mutators keep the existing `__check_mutation` guard checks;
+  `items()`/`items_mut()` exclusivity remains at guard acquisition; `find` does not acquire a
+  second guard when one is already active.
+- Fixes: for-in class-container hidden receiver is now declared in the outer block so
+  exception unwind releases it (debug allocator leak in `for-in` + throw); MIR borrow-guard
+  verifier seeds every reachable block so guards acquired outside the entry block are
+  checked.
+- Tests: new `vector_borrow_layers`, `vector_guard_acquire_fail`, `for_in_cursor_protocol`,
+  `dynamic_array_no_guard`; updated `for_in_borrow_conflict`, `for_in_temp_cursor_ref`,
+  `std_cursors`, `issue461_475_stdlib`; MIR verifier unit cases now use a legacy class
+  container. Full CTest 340/340 (regression 1435/1435, pending+unwind), unit 653/653;
+  clean build zero warnings; `muc --version` reports build 883.
+- Performance/size: no L1 benchmark or linked-size comparison was run. Analysis only:
+  fixed-storage arrays lose 8 header bytes (16-byte header, data offset aligned after 16) and
+  all array guard checks; `Vector` element reads/writes lose the previous
+  `__check_element_write` call and the automatic class-header check on `VectorState`
+  methods, while `for-in`/local-ref protocol guards cost O(1) counter updates per loop or
+  binding and structural mutators keep their existing O(1) guard check. No "faster/smaller"
+  claim is made without L1 evidence.
+
 #### build 882 — 2026-12-21
 
 Bidirectional generic lambda inference (issue #451, decision 154).

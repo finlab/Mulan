@@ -180,8 +180,9 @@ struct SetArrayLengthStmt {
   Operand array;
   Operand length;
 };
-// Address of one flat element inside a dynamic array's data area (`handle + 24 + i *
-// sizeof(leaf)`), used to construct leaf elements in place.
+// Address of one flat element inside a dynamic array's data area (`handle + data_offset + i *
+// sizeof(leaf)`, data_offset >= 16 aligned to the element), used to construct leaf elements
+// in place.
 struct ArrayElementAddressStmt {
   Operand array;        // dynamic array handle
   Operand index;        // isize flat index
@@ -328,8 +329,10 @@ struct RaiseExceptionStmt {
   std::vector<Operand> message_args;
 };
 
-// Acquire a borrow guard: retain the owner handle, increment its active-borrow word, and
-// store the owned handle in `destination` (a managed guard local released at scope end).
+// Acquire a class-header borrow guard: retain the owner handle, increment its active-borrow
+// word, and store the owned handle in `destination` (a managed guard local released at scope
+// end). IBorrowManaged containers use protocol guard values instead; fixed-storage arrays
+// have no borrow word (dynamic arrays here only keep the handle alive).
 struct BorrowAcquireStmt {
   MirLocalId destination;
   Operand value;
@@ -403,12 +406,15 @@ struct ThrowTransferredStmt {
   UnwindEdge unwind;
 };
 
-// Release a borrow guard: decrement the active-borrow word, then drop the owned handle.
+// Release a class-header borrow guard: decrement the active-borrow word, then drop the owned
+// handle (dynamic arrays only drop the keepalive handle).
 struct BorrowReleaseStmt {
   Operand value;
 };
 
-// Structural mutation entry check: active borrows reject the mutation (BorrowConflictError).
+// Class-header structural mutation entry check: active borrows reject the mutation
+// (BorrowConflictError). IBorrowManaged containers check in library entry methods;
+// fixed-storage arrays have no borrow word and are no-ops.
 struct BorrowCheckStmt {
   Operand value;  // owner handle; null is skipped
   BlockId fail;

@@ -259,18 +259,21 @@ namespace codegen_detail {
             const bool atomic_borrow =
                 types_.is_class(borrow_base) && types_.is_shared_class(borrow_base) &&
                 atomic_counts_;
-            llvm::Value* borrow_word =
-                borrow_word_address(builder, data.value.type, handle);
-            if (atomic_borrow) {
-              builder.CreateAtomicRMW(llvm::AtomicRMWInst::Add, borrow_word,
-                                      llvm::ConstantInt::get(i32, 1),
-                                      llvm::MaybeAlign(4),
-                                      llvm::AtomicOrdering::AcquireRelease);
-            } else {
-              llvm::Value* word = builder.CreateLoad(i32, borrow_word);
-              builder.CreateStore(
-                  builder.CreateAdd(word, llvm::ConstantInt::get(i32, 1)),
-                  borrow_word);
+            // Fixed-storage arrays have no borrow word: keepalive retain only.
+            if (!types_.is_dynamic_array(borrow_base)) {
+              llvm::Value* borrow_word =
+                  borrow_word_address(builder, data.value.type, handle);
+              if (atomic_borrow) {
+                builder.CreateAtomicRMW(llvm::AtomicRMWInst::Add, borrow_word,
+                                        llvm::ConstantInt::get(i32, 1),
+                                        llvm::MaybeAlign(4),
+                                        llvm::AtomicOrdering::AcquireRelease);
+              } else {
+                llvm::Value* word = builder.CreateLoad(i32, borrow_word);
+                builder.CreateStore(
+                    builder.CreateAdd(word, llvm::ConstantInt::get(i32, 1)),
+                    borrow_word);
+              }
             }
             builder.CreateBr(done);
             builder.SetInsertPoint(done);
@@ -292,18 +295,21 @@ namespace codegen_detail {
             const bool atomic_borrow =
                 types_.is_class(borrow_base) && types_.is_shared_class(borrow_base) &&
                 atomic_counts_;
-            llvm::Value* borrow_word =
-                borrow_word_address(builder, data.value.type, handle);
-            if (atomic_borrow) {
-              builder.CreateAtomicRMW(llvm::AtomicRMWInst::Sub, borrow_word,
-                                      llvm::ConstantInt::get(i32, 1),
-                                      llvm::MaybeAlign(4),
-                                      llvm::AtomicOrdering::AcquireRelease);
-            } else {
-              llvm::Value* word = builder.CreateLoad(i32, borrow_word);
-              builder.CreateStore(
-                  builder.CreateSub(word, llvm::ConstantInt::get(i32, 1)),
-                  borrow_word);
+            // Fixed-storage arrays have no borrow word: release the keepalive handle only.
+            if (!types_.is_dynamic_array(borrow_base)) {
+              llvm::Value* borrow_word =
+                  borrow_word_address(builder, data.value.type, handle);
+              if (atomic_borrow) {
+                builder.CreateAtomicRMW(llvm::AtomicRMWInst::Sub, borrow_word,
+                                        llvm::ConstantInt::get(i32, 1),
+                                        llvm::MaybeAlign(4),
+                                        llvm::AtomicOrdering::AcquireRelease);
+              } else {
+                llvm::Value* word = builder.CreateLoad(i32, borrow_word);
+                builder.CreateStore(
+                    builder.CreateSub(word, llvm::ConstantInt::get(i32, 1)),
+                    borrow_word);
+              }
             }
             emit_release_at(builder, data.value.type, address);
             builder.CreateBr(done);
@@ -318,38 +324,41 @@ namespace codegen_detail {
                                              data.alternative)),
                 data.fail);
           } else if constexpr (std::is_same_v<T, mir::BorrowCheckStmt>) {
-            llvm::PointerType* ptr_ty = llvm::PointerType::getUnqual(context_);
-            llvm::Value* address = operand_address(builder, data.value);
-            llvm::Value* handle = builder.CreateLoad(type(data.value.type), address);
-            llvm::BasicBlock* test =
-                llvm::BasicBlock::Create(context_, "borrow.test", current_llvm_function_);
-            llvm::BasicBlock* done =
-                llvm::BasicBlock::Create(context_, "borrow.done", current_llvm_function_);
-            builder.CreateCondBr(
-                builder.CreateICmpEQ(handle, llvm::ConstantPointerNull::get(ptr_ty)),
-                done, test);
-            builder.SetInsertPoint(test);
-            llvm::Type* i32 = llvm::Type::getInt32Ty(context_);
-            const TypeId borrow_base = types_.unqualified(data.value.type);
-            const bool atomic_borrow =
-                types_.is_class(borrow_base) && types_.is_shared_class(borrow_base) &&
-                atomic_counts_;
-            llvm::Value* borrow_word =
-                borrow_word_address(builder, data.value.type, handle);
-            llvm::Value* word = nullptr;
-            if (atomic_borrow) {
-              llvm::LoadInst* load = builder.CreateLoad(i32, borrow_word);
-              load->setAtomic(llvm::AtomicOrdering::Acquire);
-              load->setAlignment(llvm::Align(4));
-              word = load;
-            } else {
-              word = builder.CreateLoad(i32, borrow_word);
+            // Fixed-storage arrays carry no borrow word; only class headers are checked.
+            if (!types_.is_dynamic_array(types_.unqualified(data.value.type))) {
+              llvm::PointerType* ptr_ty = llvm::PointerType::getUnqual(context_);
+              llvm::Value* address = operand_address(builder, data.value);
+              llvm::Value* handle = builder.CreateLoad(type(data.value.type), address);
+              llvm::BasicBlock* test =
+                  llvm::BasicBlock::Create(context_, "borrow.test", current_llvm_function_);
+              llvm::BasicBlock* done =
+                  llvm::BasicBlock::Create(context_, "borrow.done", current_llvm_function_);
+              builder.CreateCondBr(
+                  builder.CreateICmpEQ(handle, llvm::ConstantPointerNull::get(ptr_ty)),
+                  done, test);
+              builder.SetInsertPoint(test);
+              llvm::Type* i32 = llvm::Type::getInt32Ty(context_);
+              const TypeId borrow_base = types_.unqualified(data.value.type);
+              const bool atomic_borrow =
+                  types_.is_class(borrow_base) && types_.is_shared_class(borrow_base) &&
+                  atomic_counts_;
+              llvm::Value* borrow_word =
+                  borrow_word_address(builder, data.value.type, handle);
+              llvm::Value* word = nullptr;
+              if (atomic_borrow) {
+                llvm::LoadInst* load = builder.CreateLoad(i32, borrow_word);
+                load->setAtomic(llvm::AtomicOrdering::Acquire);
+                load->setAlignment(llvm::Align(4));
+                word = load;
+              } else {
+                word = builder.CreateLoad(i32, borrow_word);
+              }
+              branch_on_failure(
+                  builder, builder.CreateICmpNE(word, llvm::ConstantInt::get(i32, 0)),
+                  data.fail);
+              builder.CreateBr(done);
+              builder.SetInsertPoint(done);
             }
-            branch_on_failure(
-                builder, builder.CreateICmpNE(word, llvm::ConstantInt::get(i32, 0)),
-                data.fail);
-            builder.CreateBr(done);
-            builder.SetInsertPoint(done);
           } else if constexpr (std::is_same_v<T, mir::WeakUpgradeStmt>) {
             llvm::Value* weak = operand(builder, data.weak);
             llvm::Value* upgraded = builder.CreateCall(weak_upgrade_hook_, {weak});
@@ -996,7 +1005,7 @@ namespace codegen_detail {
           } else if constexpr (std::is_same_v<T, mir::NewArrayStmt>) {
             llvm::Type* i64 = llvm::Type::getInt64Ty(context_);
             llvm::Type* i8 = llvm::Type::getInt8Ty(context_);
-            // Header: { rc@0, outer length@8, active borrows@16 }, then the element data.
+            // Header: { rc@0, outer length@8 }, then the element data.
             const std::uint64_t data_offset = array_data_offset(data.element);
             llvm::Value* length = operand(builder, data.length);
             const std::uint64_t element_bytes =

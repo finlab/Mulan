@@ -23,8 +23,10 @@ int main() {
             Vector<int> v = [1, 2, 3];
             VectorItemsMutCursor<int> m = v.items_mut();
             bool threw = false;
-            try { v[0] = 9; } catch (BorrowConflictError e) { threw = true; }
+            try { v.push_back(9); } catch (BorrowConflictError e) { threw = true; }
             if not threw { return 2; }
+            v[0] = 9;
+            if v[0] != 9 { return 2; }
         }
         {
             Vector<int> v = [1, 2, 3, 4, 5];

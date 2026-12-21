@@ -1,5 +1,6 @@
-// for_in_borrow_conflict — rebinding a borrowed T[] handle (directly or through an alias)
-// raises BorrowConflictError; writing element values through `for ref` stays legal.
+// for_in_borrow_conflict — fixed-storage dynamic arrays use the loop-start snapshot:
+// rebinding the source handle and writing elements through aliases are shallow aliases
+// and do not raise BorrowConflictError.
 unit for_in_borrow_conflict;
 
 use cstd.stdio;
@@ -7,29 +8,25 @@ use cstd.stdio;
 int main() {
     // SAFETY: test driver.
     unsafe {
-        int[] a = new int[3];
-        a[0] = 1;
-        a[1] = 2;
-        a[2] = 3;
-        int caught = 0;
-        try {
-            for ref x in a { a = new int[6]; }
-        } catch (BorrowConflictError e) {
-            caught = 1;
-        }
+        int[] a = [1, 2, 3];
         int[] b = a;
-        int alias = 0;
-        try {
-            for ref x in a { b = new int[1]; }
-        } catch (BorrowConflictError e) {
-            alias = 1;
-        }
+        int iterations = 0;
         int sum = 0;
         for ref x in a {
-            x = x + 1;
+            iterations += 1;
+            x += 10;
             sum += x;
+            a = new int[5];
+            b = new int[2];
         }
-        printf(c"caught=%d alias=%d sum=%d len=%ld\n", caught, alias, sum, a.length());
+        int[] c = [1, 2, 3];
+        int csum = 0;
+        for ref x in c {
+            x = x + 1;
+            csum += x;
+        }
+        printf(c"iter=%d sum=%d csum=%d a_len=%ld b_len=%ld\n", iterations, sum,
+               csum, a.length(), b.length());
     }
     return 0;
 }

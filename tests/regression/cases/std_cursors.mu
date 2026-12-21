@@ -26,12 +26,9 @@ struct RefCursorInt : IRefCursor<int> {
 
 int bump_ref<T>(ref T cursor) where T: IRefCursor<int> {
     int total = 0;
-    // SAFETY: the cursor owns its inline array; no borrow escapes this loop.
-    unsafe {
-        for ref value in cursor {
-            value += 1;
-            total += value;
-        }
+    for ref value in cursor {
+        value += 1;
+        total += value;
     }
     return total;
 }
@@ -50,11 +47,8 @@ struct ConstRefCursorInt : IConstRefCursor<int> {
 
 int read_const_ref<T>(T cursor) where T: IConstRefCursor<int> {
     int total = 0;
-    // SAFETY: the cursor owns its inline array; no borrow escapes this loop.
-    unsafe {
-        for const ref value in cursor {
-            total += value;
-        }
+    for const ref value in cursor {
+        total += value;
     }
     return total;
 }

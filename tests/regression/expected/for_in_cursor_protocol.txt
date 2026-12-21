@@ -1,0 +1,1 @@
+read=6 write=36 v0=11 generic=18 d0=5

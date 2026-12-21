@@ -1125,6 +1125,14 @@ class HirBuilder {
   [[nodiscard]] std::vector<TypeId> visible_conformed_interfaces_from(
       TypeId concrete, std::uint32_t consumer) const;
   [[nodiscard]] std::vector<TypeId> visible_conformed_interfaces(TypeId concrete) const;
+  // Compiler-recognized standard contracts (std.borrow / std.cursors).
+  [[nodiscard]] bool interface_is_std(TypeId interface_type, std::string_view unit_name,
+                                      std::string_view name) const;
+  [[nodiscard]] bool type_conforms_std(TypeId type, std::string_view unit_name,
+                                       std::string_view name) const;
+  [[nodiscard]] bool is_borrow_managed(TypeId type) const;
+  [[nodiscard]] bool is_borrow_guarded(TypeId type) const;
+  [[nodiscard]] bool is_guarded_cursor(TypeId type) const;
   [[nodiscard]] std::uint32_t conformance_consumer_unit() const;
   // Library of the declaration owning `type` (generic instances use their template's
   // unit; builtin/prelude types without a unit belong to the standard side, "std").

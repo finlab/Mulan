@@ -640,14 +640,6 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
           };
           TypeId place_type = types_.error_type();
           mir::Place place = lower_place(data.place, &place_type, statement.span);
-          // S05.2.R04.3: rebinding a dynamic-array handle counts as a structural
-          // modification of the sequence; an active `for ref` borrow rejects it.
-          if (types_.is_dynamic_array(place_type)) {
-            mir::BorrowCheckStmt check;
-            check.value = mir::Operand{place_type, place};
-            check.fail = emit_raise(types_.borrow_conflict_error_type(), statement.span, "borrow conflict");
-            emit(mir::Stmt{statement.span, std::move(check)});
-          }
           const auto* move = std::get_if<hir::HirMove>(&value_expr.data);
           // An aggregate move transfers storage: bit copy plus a zeroed source. Handle
           // types clear the source instead (ClearStmt accepts handle-like locals).

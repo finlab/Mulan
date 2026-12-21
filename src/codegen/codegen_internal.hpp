@@ -107,12 +107,12 @@ class Generator {
   [[nodiscard]] bool aggregate_lifecycle(TypeId id) const;
   llvm::Value* operand_address(llvm::IRBuilder<>& builder, const mir::Operand& value);
   static llvm::Value* data_pointer_of(llvm::IRBuilder<>& builder, llvm::Value* value);
-  // Byte offset of element data inside an RC dynamic-array block: at least the 24-byte
-  // `{rc, len, borrow}` header, rounded up to the element type's natural alignment so
+  // Byte offset of element data inside an RC dynamic-array block: at least the 16-byte
+  // `{rc, len}` header, rounded up to the element type's natural alignment so
   // over-aligned elements stay aligned (13 S13.3.R02.3).
   [[nodiscard]] std::uint64_t array_data_offset(TypeId element) const;
-  // Address of the active-borrow word: class objects carry it after their fields,
-  // dynamic arrays at [rc, len, borrow, data].
+  // Address of the active-borrow word: class objects only (non-managed classes carry it
+  // in the object header); fixed-storage arrays have no borrow word.
   llvm::Value* borrow_word_address(llvm::IRBuilder<>& builder, TypeId type_id,
                                    llvm::Value* handle);
   // Release the managed subtree stored at `addr` (pointer to a slot of `type_id`).

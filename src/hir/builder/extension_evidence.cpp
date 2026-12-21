@@ -143,6 +143,43 @@ std::vector<TypeId> HirBuilder::visible_conformed_interfaces(TypeId concrete) co
   return visible_conformed_interfaces_from(concrete, conformance_consumer_unit());
 }
 
+bool HirBuilder::interface_is_std(TypeId interface_type, std::string_view unit_name,
+                                  std::string_view name) const {
+  const TypeId base = types_.unqualified(interface_type);
+  const auto found = interface_decl_by_type_.find(base.value());
+  if (found == interface_decl_by_type_.end() || found->second.first == nullptr) {
+    return false;
+  }
+  if (interner_.view(found->second.first->name) != name) return false;
+  const std::uint32_t unit = found->second.second;
+  if (unit >= programs_.size() || programs_[unit] == nullptr) return false;
+  return programs_[unit]->unit_name == unit_name;
+}
+
+bool HirBuilder::type_conforms_std(TypeId type, std::string_view unit_name,
+                                   std::string_view name) const {
+  const TypeId base = types_.unqualified(type);
+  if (!types_.is_struct(base) && !types_.is_class(base)) return false;
+  for (TypeId iface : visible_conformed_interfaces(base)) {
+    if (interface_is_std(iface, unit_name, name)) return true;
+  }
+  return false;
+}
+
+bool HirBuilder::is_borrow_managed(TypeId type) const {
+  return type_conforms_std(type, "std.borrow", "IBorrowManaged") ||
+         type_conforms_std(type, "std.borrow", "IBorrowGuarded");
+}
+
+bool HirBuilder::is_borrow_guarded(TypeId type) const {
+  return type_conforms_std(type, "std.borrow", "IBorrowGuarded");
+}
+
+bool HirBuilder::is_guarded_cursor(TypeId type) const {
+  return type_conforms_std(type, "std.cursors", "IRefCursor") ||
+         type_conforms_std(type, "std.cursors", "IConstRefCursor");
+}
+
 bool HirBuilder::evidence_visibility_overlaps(const ExtensionEvidence& left,
                                               const ExtensionEvidence& right) const {
   for (std::uint32_t unit = 0; unit < programs_.size(); ++unit) {
