@@ -125,8 +125,14 @@ TypeId HirBuilder::instantiate_interface(
                                      : nullptr);
     }
   }
-  check_type_constraints(type_param_names, type_constraints, arguments, span,
-                         interner_.view(declaration->name));
+  bool has_infer_argument = false;
+  for (TypeId argument : arguments) {
+    if (types_.contains_infer(argument)) has_infer_argument = true;
+  }
+  if (!has_infer_argument) {
+    check_type_constraints(type_param_names, type_constraints, arguments, span,
+                           interner_.view(declaration->name));
+  }
   const TypeId interface_type = types_.interface_type(instance_key, display);
   const auto saved_override = current_generic_type_override_;
   GenericTypeOverride type_override{
@@ -140,6 +146,20 @@ TypeId HirBuilder::instantiate_interface(
   interface_instances_[instance_key] = interface_type;
   generic_instance_args_[interface_type.value()] = {
       std::string(interner_.view(declaration->name)), arguments, value_arguments};
+  if (has_infer_argument) {
+    // A pattern interface is only a type shape for unification/substitution; the
+    // concrete interface is built once the inference variables are solved.
+    types_.mark_contains_infer(interface_type);
+    interface_instance_decls_[interface_type.value()] = {declaration, unit};
+    interface_instance_bindings_[interface_type.value()] = type_bindings;
+    interface_instance_value_bindings_[interface_type.value()] = value_bindings;
+    current_unit_ = saved_unit;
+    type_bindings_ = saved_bindings;
+    value_bindings_ = saved_values;
+    interface_instances_in_progress_.erase(instance_key);
+    current_generic_type_override_ = saved_override;
+    return interface_type;
+  }
 
   std::vector<InterfaceSig> signatures;
   std::vector<TypeId> supers;

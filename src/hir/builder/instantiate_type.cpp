@@ -242,6 +242,8 @@ TypeId HirBuilder::instantiate_generic_class(
   if (has_infer_argument) {
     // A pattern instance carrying inference variables is only a type shape; concrete
     // substitution instantiates the real type (and its methods/bodies) again.
+    generic_in_progress_.erase(instance_key);
+    current_generic_type_override_ = saved_override;
     type_bindings_ = saved_bindings;
     value_bindings_ = saved_values;
     return instance;
@@ -664,7 +666,13 @@ TypeId HirBuilder::instantiate_generic_variant(
                               ? declaration->type_constraints[i]
                               : nullptr);
   }
-  check_type_constraints(param_names, constraints, arguments, span);
+  bool has_infer_argument = false;
+  for (TypeId argument : arguments) {
+    if (types_.contains_infer(argument)) has_infer_argument = true;
+  }
+  if (!has_infer_argument) {
+    check_type_constraints(param_names, constraints, arguments, span);
+  }
   // Register an empty instance first so a payload can point at the variant being defined
   // (`Node Tree<T>*`).
   const TypeId instance = types_.declare_variant(instance_key, display);
@@ -711,7 +719,7 @@ TypeId HirBuilder::instantiate_generic_variant(
           "a variant needs at least two alternatives");
   }
   types_.complete_variant(instance, alternatives);
-  if (!types_.layout_valid(instance)) {
+  if (!has_infer_argument && !types_.layout_valid(instance)) {
     error(span, DiagId::SemaTypeMismatch,
           "variant payload layout exceeds the supported offset or size representation");
   }
@@ -804,7 +812,13 @@ TypeId HirBuilder::instantiate_generic_union(
       ++type_index;
     }
   }
-  check_type_constraints(type_param_names, type_constraints, arguments, span);
+  bool has_infer_argument = false;
+  for (TypeId argument : arguments) {
+    if (types_.contains_infer(argument)) has_infer_argument = true;
+  }
+  if (!has_infer_argument) {
+    check_type_constraints(type_param_names, type_constraints, arguments, span);
+  }
   const TypeId instance = types_.declare_union(instance_key, display);
   const auto saved_override = current_generic_type_override_;
   GenericTypeOverride type_override{
@@ -856,7 +870,7 @@ TypeId HirBuilder::instantiate_generic_union(
             "'Elements<T>' is a borrowed view and cannot be stored in a field");
       field_type = types_.error_type();
     }
-    if (!storage_type_complete(field_type)) {
+    if (!types_.contains_infer(field_type) && !storage_type_complete(field_type)) {
       error(field.span, DiagId::SemaTypeMismatch,
             "union member '" + field_name + "' has incomplete type '" +
                 std::string(types_.name(types_.unqualified(field_type))) + "'");
@@ -870,15 +884,15 @@ TypeId HirBuilder::instantiate_generic_union(
       resolved.has_value()) {
     layout = *resolved;
   }
-  validate_layout(fields, layout, declaration->span);
+  if (!has_infer_argument) validate_layout(fields, layout, declaration->span);
   register_promoted_fields(instance, fields, std::move(promoted), display,
                            declaration->span);
-  if (!declaration->is_unsafe) {
+  if (!has_infer_argument && !declaration->is_unsafe) {
     pending_packed_checks_.push_back({instance, declaration->span, layout.packed, true});
   }
   types_.complete_union(instance, fields, layout.packed, layout.align,
                         declaration->is_unsafe);
-  if (!types_.layout_valid(instance)) {
+  if (!has_infer_argument && !types_.layout_valid(instance)) {
     error(declaration->span, DiagId::SemaTypeMismatch,
           "generic union layout exceeds the supported size representation");
   }

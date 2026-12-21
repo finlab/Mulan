@@ -6696,31 +6696,41 @@ Bidirectional generic lambda inference (issue #451, decision 154).
 
 - TypeTable/HIR: add builder-local `TypeKind::Inference` variables and `contains_infer`
   propagation for pointers, arrays, dynamic arrays, `Elements`, delegates/function pointers,
-  variants, and generic struct/class instances (inference-bearing instance shells keep fields
-  without layout and skip method/body emission until substituted). Inference variables never
-  reach final HIR/MIR.
+  variants, unions, generic structs/classes, and generic interface instances (inference-bearing
+  instance shells keep fields/alternatives/declarations without layout or method/body emission
+  until substituted). Substitution preserves outer `const`. Inference variables never reach
+  final HIR/MIR; the HIR verifier rejects any leaked inference type or local/return type.
 - Inference engine (`src/hir/builder/inference.*`): per-call evidence-ranked variable store
   (explicit > argument > expected > receiver), structural unification for pointers, arrays,
-  delegates, variants and generic instances, type substitution, and journaled HIR type-slot
+  delegates, variants and generic instances, variable-equality links that keep lower-priority
+  target bindings tentative until finalization, type substitution, and journaled HIR type-slot
   replacement including expression/local/function types and queued body-entry bindings.
 - Generic calls/methods: `resolve_generic_method` now receives the enclosing expected type;
   both function and method resolution build arguments against formal patterns containing
   inference holes, unify lambda/bare-constructor evidence, substitute bindings before
   signature instantiation, and share deferred target-dependent argument handling
   (`null`, `{}`, `[]`, bare `Ok`/`Err`/`None` when the formal type is a bare unresolved
-  variable) preserving source evaluation order and pending-statement segments. Same-priority
-  conflicts report once; lower-priority expected bindings are overridden by argument evidence
-  and surface as ordinary conversion errors.
+  variable) preserving source evaluation order and pending-statement segments. Nested frames
+  keep tentative bindings unresolved and only the root frame publishes final HIR types;
+  constraints on inference-bearing arguments are deferred and checked against the substituted
+  final type argument. Same-priority conflicts report once; lower-priority expected bindings are
+  overridden by argument evidence and surface as ordinary conversion errors.
 - Lambda/variant/expressions: expected delegate return types (including holes) drive lambda
-  parameter/return checking and expression/block bodies; bare `Some(x)` infers
+  parameter/return checking and expression/block bodies; a bare inference target bound to a
+  concrete delegate/function type supplies the lambda shape; bare `Some(x)` infers
   `Option<payload>` when the target is an inference variable; target-dependent expression
-  builders resolve already-bound expected variables; variant payload checks run after payload
-  substitution; ref/move argument binding and conversions unify inference patterns.
-- Tests: new regression `generic_inference_lambda`, `inference_deferred_args`, negative
+  builders resolve already-bound bare-variable targets without collapsing structured holes;
+  variant payload checks run after payload substitution; ref/move argument binding and
+  conversions unify inference patterns. Unresolved `null` targets are diagnosed instead of
+  binding a type parameter to the null type.
+- Tests: new regression `generic_inference_lambda`, `inference_deferred_args`,
+  `generic_inference_nested`, `generic_inference_generic_types`, negative
   `generic_lambda_unbound`, `generic_inference_target_conflict`,
-  `generic_inference_arg_conflict`; new unit tests `inference.type_table_tracks_inference_leaves`,
+  `generic_inference_arg_conflict`, `generic_inference_nested_constraint`,
+  `generic_inference_target_contradiction`; new unit tests
+  `inference.type_table_tracks_inference_leaves`,
   `inference.bindings_respect_origin_priority`, `hir.infers_generic_lambda_return_types`.
-  Full CTest 340/340 (regression 1427/1427), unit 653/653; `muc --version` reports build 882.
+  Full CTest 340/340 (regression 1431/1431), unit 653/653; `muc --version` reports build 882.
 - Performance/size: lowering-only change; programs without unresolved generic parameters take
   the `contains_infer == false` fast path and emit byte-identical HIR/MIR/code. Inference work
   is a call-local unification/substitution pass; no runtime or stdlib code changes. No L1

@@ -1366,8 +1366,12 @@ class HirBuilder {
     std::unordered_map<InternedString, TypeId> type_bindings;
     std::unordered_map<InternedString, std::int64_t> value_bindings;
     std::uint32_t consumer_unit = 0;
+    std::uint32_t evaluation_unit = 0;
   };
   std::vector<DeferredConstraint> deferred_constraints_;
+  // Constraints encountered while an argument type still contains inference variables;
+  // substituted and moved to deferred_constraints_ when the root frame resolves.
+  std::vector<DeferredConstraint> inference_constraints_;
   // Constructors write into the object under construction, not into caller storage.
   std::unordered_set<std::uint32_t> constructor_functions_;
   std::unordered_map<std::uint32_t, std::uint32_t> ctor_delegate_targets_;
@@ -1840,6 +1844,7 @@ class HirBuilder {
   std::unordered_set<std::string> generic_in_progress_;
   std::unordered_map<InternedString, TypeId> type_bindings_;
   InferenceOrigin inference_evidence_origin_ = InferenceOrigin::Expected;
+  bool inference_resolve_tentative_ = false;
   std::unique_ptr<InferenceContext> inference_;
   std::size_t infer_expr_mark_ = 0;
   std::size_t infer_stmt_mark_ = 0;

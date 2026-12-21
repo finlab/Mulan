@@ -100,6 +100,10 @@ bool TypeTable::const_compatible(TypeId a, TypeId b) const {
   return false;
 }
 
+void TypeTable::mark_contains_infer(TypeId id) const {
+  if (valid(id)) types_[id.value()].contains_infer = true;
+}
+
 TypeId TypeTable::const_type(TypeId base) const {
   if (is_error(base) || is_const(base)) return base;
   if (const auto found = const_types_.find(base.value()); found != const_types_.end()) {

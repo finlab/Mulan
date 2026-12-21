@@ -34,37 +34,46 @@ namespace muc {
 using namespace hir_detail;
 
 HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call, const ast::Expr& expr, TypeId expected, bool want_ref_pointer) {
-  expected = resolve_target_expected(expected);
   const auto finish = [&](HirExprId id) { return coerce(id, expected, expr.span); };
   const auto add = [&](TypeId type, hir::HirExprData data) {
     return unit_.add_expr(type, expr.span, std::move(data));
   };
   {
-      if (call.callee->kind == ast::NodeKind::Identifier && types_.valid(expected) &&
-          types_.is_variant(expected)) {
+      TypeId variant_expected = expected;
+      if (call.callee->kind == ast::NodeKind::Identifier &&
+          types_.is_infer(types_.unqualified(expected))) {
+        const auto& callee = static_cast<const ast::IdentifierExpr&>(*call.callee);
+        // `Some(x)` stays self-inferring from its payload (arguments outrank a target).
+        if (interner_.view(callee.name) != "Some") {
+          variant_expected = resolve_target_expected(expected);
+        }
+      }
+      if (call.callee->kind == ast::NodeKind::Identifier &&
+          types_.valid(variant_expected) && types_.is_variant(variant_expected)) {
         const auto& callee = static_cast<const ast::IdentifierExpr&>(*call.callee);
         const std::string_view callee_name = interner_.view(callee.name);
         // S03.4.R02.3: the target type is known, so any alternative may be written bare.
-        const auto alt = variant_alt(expected, callee_name);
+        const auto alt = variant_alt(variant_expected, callee_name);
         bool payload_unknown = false;
         if (alt.has_value()) {
-          for (TypeId payload : types_.info(expected).alternatives[*alt].payload) {
+          for (TypeId payload : types_.info(variant_expected).alternatives[*alt].payload) {
             if (types_.is_error(payload)) payload_unknown = true;
           }
         }
         if (alt.has_value() && !payload_unknown &&
-            types_.info(expected).alternatives[*alt].payload.size() == call.args.size()) {
+            types_.info(variant_expected).alternatives[*alt].payload.size() ==
+                call.args.size()) {
           std::vector<HirExprId> args;
           for (std::size_t i = 0; i < call.args.size(); ++i) {
             args.push_back(build_variant_payload(
                 *call.args[i],
-                types_.info(expected).alternatives[*alt].payload[i]));
+                types_.info(variant_expected).alternatives[*alt].payload[i]));
           }
-          if (!validate_niche_option_some(expected, *alt, args, expr.span)) {
+          if (!validate_niche_option_some(variant_expected, *alt, args, expr.span)) {
             return make_error(expr.span);
           }
           return finish(
-              add(expected, hir::HirVariantConstruct{*alt, std::move(args)}));
+              add(variant_expected, hir::HirVariantConstruct{*alt, std::move(args)}));
         }
       }
       // A bare `Some(x)` without a target type is unambiguous: the payload type fixes
@@ -90,6 +99,7 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
                     error(expr.span, DiagId::SemaTypeMismatch,
                           "cannot unify inferred type `" + type_name(expected) +
                               "` with `" + type_name(option) + "`");
+                    return make_error(expr.span);
                   }
                 }
                 return finish(add(option, hir::HirVariantConstruct{*alt, std::move(args)}));

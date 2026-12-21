@@ -34,7 +34,6 @@ namespace muc {
 using namespace hir_detail;
 
 HirExprId HirBuilder::build_literal_expression(const ast::Expr& expr, TypeId expected) {
-  expected = resolve_target_expected(expected);
   const auto finish = [&](HirExprId id) { return coerce(id, expected, expr.span); };
   const auto add = [&](TypeId type, hir::HirExprData data) {
     return unit_.add_expr(type, expr.span, std::move(data));
@@ -99,14 +98,20 @@ HirExprId HirBuilder::build_literal_expression(const ast::Expr& expr, TypeId exp
                           hir::HirBoolLiteral{static_cast<const ast::BoolLiteral&>(expr).value}));
   }
   if (expr.kind == ast::NodeKind::NullLiteral) {
-        const TypeId type = types_.valid(expected) &&
-                                    (types_.is_pointer(expected) ||
-                                     types_.is_function_pointer(expected) ||
-                                     types_.is_delegate(expected) ||
-                                     types_.is_dynamic_array(expected) ||
-                                     types_.is_weak(expected) ||
-                                     types_.is_interface_value(expected))
-                                ? expected
+        const TypeId null_expected = resolve_target_expected(expected);
+        if (types_.is_infer(types_.unqualified(null_expected))) {
+          error(expr.span, DiagId::SemaTypeMismatch,
+                "cannot determine the target type for 'null'");
+          return make_error(expr.span);
+        }
+        const TypeId type = types_.valid(null_expected) &&
+                                    (types_.is_pointer(null_expected) ||
+                                     types_.is_function_pointer(null_expected) ||
+                                     types_.is_delegate(null_expected) ||
+                                     types_.is_dynamic_array(null_expected) ||
+                                     types_.is_weak(null_expected) ||
+                                     types_.is_interface_value(null_expected))
+                                ? null_expected
                                 : types_.null_type();
         return finish(add(type, hir::HirNullLiteral{}));
   }

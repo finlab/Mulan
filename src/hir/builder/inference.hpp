@@ -54,11 +54,17 @@ class InferenceContext {
   [[nodiscard]] TypeId resolve(TypeId id) const;
   // Resolves a chain and returns nullopt when any variable along the chain is unbound.
   [[nodiscard]] std::optional<TypeId> resolve_bound(TypeId id) const;
+  // Substitution variant: with `include_tentative == false`, a binding whose evidence is
+  // lower-priority than an argument is left as the inference variable so later argument
+  // evidence can still override it (S10.4.R01.2).
+  [[nodiscard]] TypeId resolve_substitution(TypeId id, bool include_tentative) const;
 
   // Records a binding for `var`. Returns false on an equal-priority conflict; the
   // conflict detail is stored on the variable. Lower-priority bindings never override
   // higher-priority ones (S10.4.R01.2).
   bool bind(TypeId var, TypeId value, InferenceOrigin origin, Span span);
+  // Equates two inference variables without resolving a tentative binding on either side.
+  bool bind_variable(TypeId var, TypeId other, InferenceOrigin origin, Span span);
 
   [[nodiscard]] bool all_bound() const;
   [[nodiscard]] bool empty() const { return vars_.empty(); }

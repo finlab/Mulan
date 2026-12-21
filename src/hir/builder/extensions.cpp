@@ -939,7 +939,7 @@ HirExprId HirBuilder::build_variant_payload(const ast::Expr& argument, TypeId pa
       error(argument.span, DiagId::SemaTypeMismatch,
             "variant payload of type `" + type_name(unit_.expr(value).type) +
                 "` does not match `" + type_name(payload) + "`");
-      return value;
+      return make_error(argument.span);
     }
     if (types_.contains_infer(payload)) payload = substitute_inference_type(payload);
   }

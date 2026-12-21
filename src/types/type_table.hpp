@@ -217,6 +217,7 @@ class TypeTable {
   [[nodiscard]] bool contains_infer(TypeId id) const {
     return valid(id) && info(id).contains_infer;
   }
+  void mark_contains_infer(TypeId id) const;
 
   // Registers a named struct type with C-style layout (natural alignment, padded size).
   // Re-declaring the same name returns the existing type.

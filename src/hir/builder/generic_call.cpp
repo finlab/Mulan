@@ -12,7 +12,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <cstdio>
 #include <cstring>
 #include <functional>
 #include <limits>
@@ -475,18 +474,6 @@ std::optional<FuncId> HirBuilder::resolve_generic_call(
            types_.info(actual).element);
     }
   };
-  // Target inference runs first so arguments that need a parameter type (`Some(3)`, `null`) can
-  // be built against a known type instead of a separate deferral pass. Argument inference below
-  // only fills parameters the target left open.
-  // TODO: S10.4.R01.2 gives arguments priority over the target; that needs deferred-argument
-  //       typing so this pre-pass can go away.
-  if (declaration->return_type != nullptr && expected.valid() &&
-      !types_.is_error(expected) && !types_.is_void(expected)) {
-    infer_target = true;
-    infer_argument = std::string::npos;
-    infer_bindings(infer_bindings, declaration->return_type, expected);
-    infer_target = false;
-  }
   struct DeferredArgument {
     std::size_t index;
     const ast::Expr* expr;
@@ -570,6 +557,7 @@ std::optional<FuncId> HirBuilder::resolve_generic_call(
   const bool exact_arity = call.args.size() >= required_params &&
                            call.args.size() <= declaration->params.size();
   bool inference_failed = !exact_arity;
+  if (inference_root) inference_resolve_tentative_ = true;
   for (std::size_t i = 0; i < declaration->type_params.size(); ++i) {
     const InternedString parameter = declaration->type_params[i];
     const bool is_value =
@@ -601,10 +589,12 @@ std::optional<FuncId> HirBuilder::resolve_generic_call(
           inference_failed = true;
           error(span, DiagId::SemaTypeMismatch,
                 "the type argument `" + std::string(interner_.view(parameter)) +
-                    "` is inferred as `" + type_name(*var->binding) +
+                    "` is inferred as `" +
+                    type_name(var->binding.value_or(types_.error_type())) +
                     "`, but another source gives `" + type_name(*var->conflict_type) +
                     "`; write the type argument explicitly (`" +
                     std::string(interner_.view(name)) + "<...>(...)`)");
+          var->binding = types_.error_type();
           type_bindings_[parameter] = types_.error_type();
           continue;
         }
@@ -615,6 +605,7 @@ std::optional<FuncId> HirBuilder::resolve_generic_call(
                     std::string(interner_.view(parameter)) +
                     "`; write the type argument explicitly (`" +
                     std::string(interner_.view(name)) + "<...>(...)`)");
+          var->binding = types_.error_type();
           type_bindings_[parameter] = types_.error_type();
           continue;
         }
@@ -626,7 +617,9 @@ std::optional<FuncId> HirBuilder::resolve_generic_call(
     args[it->index] =
         build_deferred_argument(*it->expr, it->expected, it->pending_position);
   }
-  refresh_inference_journal();
+  // Only the outermost inference frame publishes final types; a nested frame may still
+  // bind variables that an enclosing argument later overrides.
+  if (inference_root) refresh_inference_journal();
   for (std::size_t i = 0; i < declaration->type_params.size(); ++i) {
     const InternedString parameter = declaration->type_params[i];
     if (i < declaration->value_params.size() && declaration->value_params[i]) {
@@ -820,12 +813,19 @@ void HirBuilder::check_type_constraints(const std::vector<InternedString>& param
                                          std::string_view wrapper_name) {
   for (std::size_t i = 0; i < params.size() && i < arguments.size(); ++i) {
     if (i >= constraints.size() || constraints[i] == nullptr) continue;
+    if (inference_active() && types_.contains_infer(arguments[i])) {
+      inference_constraints_.push_back(
+          DeferredConstraint{span, arguments[i], params[i], constraints[i],
+                             current_instance_notes_, type_bindings_, value_bindings_,
+                             conformance_consumer_unit(), current_unit_});
+      continue;
+    }
     if (!shared_capabilities_final_ &&
         constraint_uses_shared_capability(*constraints[i], interner_)) {
       deferred_constraints_.push_back(
           DeferredConstraint{span, arguments[i], params[i], constraints[i],
                              current_instance_notes_, type_bindings_, value_bindings_,
-                             conformance_consumer_unit()});
+                             conformance_consumer_unit(), current_unit_});
       continue;
     }
     InternedString unknown;
@@ -871,9 +871,11 @@ void HirBuilder::check_type_constraints(const std::vector<InternedString>& param
 void HirBuilder::check_deferred_constraints() {
   const auto saved_type_bindings = type_bindings_;
   const auto saved_value_bindings = value_bindings_;
+  const std::uint32_t saved_unit = current_unit_;
   for (const DeferredConstraint& check : deferred_constraints_) {
     type_bindings_ = check.type_bindings;
     value_bindings_ = check.value_bindings;
+    current_unit_ = check.evaluation_unit;
     const auto saved_consumer = conformance_consumer_override_;
     conformance_consumer_override_ = check.consumer_unit;
     InternedString unknown;
@@ -914,6 +916,7 @@ void HirBuilder::check_deferred_constraints() {
   }
   type_bindings_ = saved_type_bindings;
   value_bindings_ = saved_value_bindings;
+  current_unit_ = saved_unit;
   deferred_constraints_.clear();
 }
 }  // namespace muc

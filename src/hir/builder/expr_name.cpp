@@ -117,7 +117,6 @@ HirExprId HirBuilder::build_static_method_value(TypeId owner, InternedString nam
 }
 
 HirExprId HirBuilder::build_identifier_expression(const ast::Expr& expr, TypeId expected) {
-  expected = resolve_target_expected(expected);
   const auto finish = [&](HirExprId id) { return coerce(id, expected, expr.span); };
   const auto add = [&](TypeId type, hir::HirExprData data) {
     return unit_.add_expr(type, expr.span, std::move(data));
@@ -127,13 +126,17 @@ HirExprId HirBuilder::build_identifier_expression(const ast::Expr& expr, TypeId 
         if (const auto local = find_local(identifier.name); local.has_value()) {
           check_local_initialized(*local, expr.span);
         }
-        if (types_.valid(expected) && types_.is_variant(expected) &&
+        TypeId variant_expected = expected;
+        if (types_.is_infer(types_.unqualified(expected))) {
+          variant_expected = resolve_target_expected(expected);
+        }
+        if (types_.valid(variant_expected) && types_.is_variant(variant_expected) &&
             !find_local(identifier.name)) {
           // S03.4.R02.3: a target-known variant accepts a bare zero-payload alternative.
-          if (const auto alt = variant_alt(expected, interner_.view(identifier.name));
+          if (const auto alt = variant_alt(variant_expected, interner_.view(identifier.name));
               alt.has_value() &&
-              types_.info(expected).alternatives[*alt].payload.empty()) {
-            return finish(add(expected, hir::HirVariantConstruct{*alt, {}}));
+              types_.info(variant_expected).alternatives[*alt].payload.empty()) {
+            return finish(add(variant_expected, hir::HirVariantConstruct{*alt, {}}));
           }
         }
         if (!find_local(identifier.name)) {

@@ -1073,6 +1073,7 @@ std::optional<FuncId> HirBuilder::resolve_generic_method(
     }
   }
   // Resolve inference variables before lowering the instantiated signature.
+  if (inference_root) inference_resolve_tentative_ = true;
   bool inference_failed = false;
   for (std::size_t i = 0; i < declaration->type_params.size(); ++i) {
     const bool is_value =
@@ -1086,15 +1087,21 @@ std::optional<FuncId> HirBuilder::resolve_generic_method(
         if (var->conflict_type.has_value()) {
           error(span, DiagId::SemaTypeMismatch,
                 "the type argument `" + std::string(interner_.view(parameter)) +
-                    "` is inferred as `" + type_name(*var->binding) +
+                    "` is inferred as `" +
+                    type_name(var->binding.value_or(types_.error_type())) +
                     "`, but another source gives `" + type_name(*var->conflict_type) +
                     "`; write the type argument explicitly");
+          var->binding = types_.error_type();
+          type_bindings_[parameter] = types_.error_type();
           inference_failed = true;
-        } else if (!var->binding.has_value()) {
+          continue;
+        }
+        if (!var->binding.has_value()) {
           error(span, DiagId::SemaTypeMismatch,
                 "cannot infer the type argument `" +
                     std::string(interner_.view(parameter)) +
                     "`; write the type argument explicitly");
+          var->binding = types_.error_type();
           type_bindings_[parameter] = types_.error_type();
           inference_failed = true;
           continue;
@@ -1107,7 +1114,7 @@ std::optional<FuncId> HirBuilder::resolve_generic_method(
     args[it->index] =
         build_deferred_argument(*it->expr, it->expected, it->pending_position);
   }
-  refresh_inference_journal();
+  if (inference_root) refresh_inference_journal();
 
   const TypeId this_type = types_.is_class(owner) ? owner : types_.pointer_to(owner);
   std::vector<HirExprId> call_args;

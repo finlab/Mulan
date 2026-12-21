@@ -60,8 +60,38 @@ std::optional<TypeId> InferenceContext::resolve_bound(TypeId id) const {
   return resolved;
 }
 
+TypeId InferenceContext::resolve_substitution(TypeId id, bool include_tentative) const {
+  TypeId current = types_.unqualified(id);
+  for (int guard = 0; guard < 64; ++guard) {
+    const InferenceVar* var = find(current);
+    if (var == nullptr || !var->binding.has_value()) return current;
+    const TypeId next = types_.unqualified(*var->binding);
+    if (types_.is_infer(next) && owns(next)) {
+      if (next == current) return current;
+      current = next;
+      continue;
+    }
+    if (!include_tentative && var->origin > InferenceOrigin::Argument) return current;
+    return next;
+  }
+  return current;
+}
+
 bool InferenceContext::bind(TypeId var_id, TypeId value, InferenceOrigin origin, Span span) {
-  InferenceVar* var = find(var_id);
+  TypeId target = types_.unqualified(var_id);
+  // Follow equality links to the representative variable that owns the effective binding.
+  for (int guard = 0; guard < 64; ++guard) {
+    InferenceVar* current = find(target);
+    if (current == nullptr) return false;
+    if (!current->binding.has_value()) break;
+    const TypeId next = types_.unqualified(*current->binding);
+    if (types_.is_infer(next) && owns(next) && next != target) {
+      target = next;
+      continue;
+    }
+    break;
+  }
+  InferenceVar* var = find(target);
   if (var == nullptr) return false;
   const TypeId incoming = resolve(value);
   if (!var->binding.has_value()) {
@@ -86,6 +116,79 @@ bool InferenceContext::bind(TypeId var_id, TypeId value, InferenceOrigin origin,
   return false;
 }
 
+bool InferenceContext::bind_variable(TypeId var_id, TypeId other_id, InferenceOrigin origin,
+                                     Span span) {
+  const auto root_of = [&](TypeId id) {
+    TypeId current = types_.unqualified(id);
+    for (int guard = 0; guard < 64; ++guard) {
+      const InferenceVar* var = find(current);
+      if (var == nullptr || !var->binding.has_value()) return current;
+      const TypeId next = types_.unqualified(*var->binding);
+      if (!(types_.is_infer(next) && owns(next))) return current;
+      if (next == current) return current;
+      current = next;
+    }
+    return current;
+  };
+  const TypeId ra = root_of(var_id);
+  const TypeId rb = root_of(other_id);
+  if (ra == rb) return true;
+  InferenceVar* a = find(ra);
+  InferenceVar* b = find(rb);
+  if (a == nullptr || b == nullptr) return false;
+  const auto has_concrete = [&](const InferenceVar* var) {
+    if (!var->binding.has_value()) return false;
+    const TypeId next = types_.unqualified(*var->binding);
+    return !(types_.is_infer(next) && owns(next));
+  };
+  const bool a_concrete = has_concrete(a);
+  const bool b_concrete = has_concrete(b);
+  if (!a_concrete && !b_concrete) {
+    a->binding = rb;
+    a->origin = origin;
+    a->evidence_span = span;
+    return true;
+  }
+  if (!a_concrete && b_concrete) {
+    a->binding = rb;
+    a->origin = origin;
+    a->evidence_span = span;
+    return true;
+  }
+  if (a_concrete && !b_concrete) {
+    b->binding = ra;
+    b->origin = origin;
+    b->evidence_span = span;
+    return true;
+  }
+  const TypeId ca = types_.unqualified(*a->binding);
+  const TypeId cb = types_.unqualified(*b->binding);
+  if (ca == cb) {
+    if (b->origin < a->origin) {
+      a->binding = rb;
+      a->origin = origin;
+    } else {
+      b->binding = ra;
+      b->origin = origin;
+    }
+    return true;
+  }
+  if (a->origin < b->origin) {
+    b->binding = ra;
+    b->origin = origin;
+    return true;
+  }
+  if (b->origin < a->origin) {
+    a->binding = rb;
+    a->origin = origin;
+    return true;
+  }
+  b->conflict_type = ca;
+  b->conflict_origin = origin;
+  b->conflict_span = span;
+  return false;
+}
+
 bool InferenceContext::all_bound() const {
   for (const InferenceVar& var : vars_) {
     if (!var.binding.has_value()) return false;
@@ -94,6 +197,8 @@ bool InferenceContext::all_bound() const {
 }
 
 void HirBuilder::begin_inference() {
+  inference_resolve_tentative_ = false;
+  inference_constraints_.clear();
   inference_ = std::make_unique<InferenceContext>(types_);
   infer_expr_mark_ = unit_.expr_count();
   infer_stmt_mark_ = unit_.stmt_count();
@@ -162,16 +267,27 @@ bool HirBuilder::unify_inference(TypeId pattern, TypeId actual, InferenceOrigin 
   const TypeId pbase_raw = types_.unqualified(pattern);
   const TypeId abase_raw = types_.unqualified(actual);
   if (inference_->owns(pbase_raw)) {
+    const auto record = [&](bool ok) {
+      return ok ? true
+                : (origin == InferenceOrigin::Expected ||
+                   origin == InferenceOrigin::Receiver);
+    };
+    if (inference_->owns(abase_raw)) {
+      return record(inference_->bind_variable(pbase_raw, abase_raw, origin, span));
+    }
     const TypeId incoming = inference_->resolve(actual);
     if (incoming == pbase_raw) return true;
     if (inference_mentions_type(incoming, pbase_raw)) return false;
-    return inference_->bind(pbase_raw, incoming, origin, span);
+    return record(inference_->bind(pbase_raw, incoming, origin, span));
   }
   if (inference_->owns(abase_raw)) {
     const TypeId outgoing = inference_->resolve(pattern);
     if (outgoing == abase_raw) return true;
     if (inference_mentions_type(outgoing, abase_raw)) return false;
-    return inference_->bind(abase_raw, outgoing, origin, span);
+    const bool ok = inference_->bind(abase_raw, outgoing, origin, span);
+    return ok ? true
+              : (origin == InferenceOrigin::Expected ||
+                 origin == InferenceOrigin::Receiver);
   }
   const TypeId p = inference_->resolve(pattern);
   const TypeId a = inference_->resolve(actual);
@@ -191,7 +307,10 @@ bool HirBuilder::unify_inference(TypeId pattern, TypeId actual, InferenceOrigin 
     // S10.4.R01.3: a target shape mismatch is ignored; argument mismatches fail.
     return origin == InferenceOrigin::Expected || origin == InferenceOrigin::Receiver;
   };
-  if (pk == TypeKind::Pointer && ak == TypeKind::Pointer) {
+  if (pk == TypeKind::Pointer &&
+      (ak == TypeKind::Pointer || ak == TypeKind::Array)) {
+    // Static arrays decay to pointers for parameter patterns (S10.4.R03.2); the
+    // concrete conversion rules still validate the resulting type after solving.
     if (!unify_inference(types_.info(pb).element, types_.info(ab).element, origin, span)) {
       return mismatch();
     }
@@ -203,7 +322,8 @@ bool HirBuilder::unify_inference(TypeId pattern, TypeId actual, InferenceOrigin 
     }
     return true;
   }
-  if (pk == TypeKind::DynamicArray && ak == TypeKind::DynamicArray) {
+  if (pk == TypeKind::DynamicArray &&
+      (ak == TypeKind::DynamicArray || ak == TypeKind::Array)) {
     if (!unify_inference(types_.info(pb).element, types_.info(ab).element, origin, span)) {
       return mismatch();
     }
@@ -270,12 +390,19 @@ TypeId HirBuilder::substitute_inference_type(TypeId type) {
   if (types_.is_infer(base)) {
     const InferenceVar* var = inference_->find(base);
     if (var == nullptr || !var->binding.has_value()) return type;
-    const TypeId resolved = inference_->resolve(base);
+    const TypeId resolved = inference_->resolve_substitution(
+        base, inference_resolve_tentative_);
     if (resolved == base || types_.is_infer(resolved)) return type;
     const TypeId inner = substitute_inference_type(resolved);
     return types_.is_const(type) ? types_.const_type(inner) : inner;
   }
   if (!types_.contains_infer(base)) return type;
+  if (types_.is_const(type)) {
+    const TypeId inner = substitute_inference_type(base);
+    if (inner == base) return type;
+    if (types_.is_error(inner)) return types_.error_type();
+    return types_.const_type(inner);
+  }
   const TypeInfo& info = types_.info(base);
   if (info.kind == TypeKind::Pointer) {
     const TypeId element = substitute_inference_type(info.element);
@@ -370,11 +497,15 @@ TypeId HirBuilder::substitute_inference_type(TypeId type) {
 }
 
 TypeId HirBuilder::resolve_target_expected(TypeId expected) {
-  if (!inference_active() || !types_.valid(expected) ||
-      !types_.contains_infer(expected)) {
-    return expected;
-  }
+  if (!inference_active() || !types_.valid(expected)) return expected;
+  // A structured expected type keeps its inference holes: variant/aggregate/lambda
+  // construction unifies holes with argument evidence (arguments outrank the target).
+  // Only a bare unbound type parameter needs the target's already-known shape.
+  if (!types_.is_infer(types_.unqualified(expected))) return expected;
+  const bool saved = inference_resolve_tentative_;
+  inference_resolve_tentative_ = true;
   const TypeId resolved = substitute_inference_type(expected);
+  inference_resolve_tentative_ = saved;
   return types_.contains_infer(resolved) ? expected : resolved;
 }
 
@@ -463,10 +594,13 @@ bool HirBuilder::inference_needs_deferred_argument(TypeId expected,
   if (!types_.is_infer(base)) return false;
   const InferenceVar* var = inference_->find(base);
   if (var == nullptr) return false;
-  // A binding fixed by an explicit type argument or another argument is final (up to a
-  // same-priority conflict, which is diagnosed separately); only an unbound or
-  // lower-priority binding depends on later evidence.
-  if (var->binding.has_value() && var->origin <= InferenceOrigin::Argument) return false;
+  // A concrete binding fixed by an explicit type argument or another argument is final
+  // (up to a same-priority conflict, which is diagnosed separately); only an unbound,
+  // unresolved-chain, or lower-priority binding depends on later evidence.
+  if (var->binding.has_value() && var->origin <= InferenceOrigin::Argument &&
+      inference_->resolve_bound(base).has_value()) {
+    return false;
+  }
   switch (expr.kind) {
     case ast::NodeKind::NullLiteral: return true;
     case ast::NodeKind::Identifier: {
@@ -507,8 +641,23 @@ HirExprId HirBuilder::build_deferred_argument(const ast::Expr& expr, TypeId expe
 }
 
 void HirBuilder::finish_inference(bool root) {
+  if (!root) return;
+  inference_resolve_tentative_ = true;
   refresh_inference_journal();
-  if (root && inference_) {
+  for (DeferredConstraint& check : inference_constraints_) {
+    check.argument = substitute_inference_type(check.argument);
+    for (auto& [parameter, type] : check.type_bindings) {
+      (void)parameter;
+      type = substitute_inference_type(type);
+    }
+    if (types_.contains_infer(check.argument) || types_.is_error(check.argument)) {
+      continue;
+    }
+    deferred_constraints_.push_back(std::move(check));
+  }
+  inference_constraints_.clear();
+  inference_resolve_tentative_ = false;
+  if (inference_) {
     inference_.reset();
     infer_expr_mark_ = 0;
     infer_stmt_mark_ = 0;

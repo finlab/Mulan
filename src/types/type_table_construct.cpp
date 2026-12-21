@@ -254,6 +254,23 @@ void TypeTable::complete_union(TypeId id, const std::vector<StructFieldSpec>& fi
   info.packed = packed;
   info.explicit_align = explicit_align != 0;
   info.fields.clear();
+  bool has_infer = false;
+  for (const StructFieldSpec& spec : fields) {
+    has_infer = has_infer || contains_infer(spec.type);
+  }
+  if (has_infer) {
+    info.contains_infer = true;
+    info.layout_valid = false;
+    info.is_complete = false;
+    info.bits = 0;
+    info.align = 1;
+    for (const StructFieldSpec& spec : fields) {
+      info.fields.push_back({spec.name, spec.type, 0, spec.is_private, spec.is_weak,
+                             spec.is_const});
+    }
+    return;
+  }
+  info.contains_infer = false;
   std::uint64_t bits = 0;
   std::uint32_t align = 1;
   info.layout_valid =

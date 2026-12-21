@@ -150,7 +150,6 @@ HirExprId HirBuilder::build_call_expression(const ast::CallExpr& call, const ast
 }
 
 HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, const ast::Expr& expr, TypeId expected, bool want_ref_pointer, bool promoted_receiver) {
-  expected = resolve_target_expected(expected);
   const auto finish = [&](HirExprId id) { return coerce(id, expected, expr.span); };
   const auto add = [&](TypeId type, hir::HirExprData data) {
     return unit_.add_expr(type, expr.span, std::move(data));

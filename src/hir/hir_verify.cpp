@@ -29,6 +29,22 @@ class Verifier {
 
   std::optional<std::string> run() {
     for (std::size_t i = 0; i < unit_.function_count(); ++i) {
+      const hir::HirFunction& function = unit_.function(FuncId{static_cast<std::uint32_t>(i)});
+      if (types_.contains_infer(function.return_type)) {
+        return "inference variable leaked into function return type";
+      }
+      for (const hir::HirLocal& local : function.locals) {
+        if (types_.contains_infer(local.type)) {
+          return "inference variable leaked into local type";
+        }
+      }
+    }
+    for (std::size_t i = 0; i < unit_.expr_count(); ++i) {
+      if (types_.contains_infer(unit_.expr(HirExprId{static_cast<std::uint32_t>(i)}).type)) {
+        return "inference variable leaked into expression type";
+      }
+    }
+    for (std::size_t i = 0; i < unit_.function_count(); ++i) {
       verify_function(unit_.function(FuncId{static_cast<std::uint32_t>(i)}));
       if (!error_.empty()) return error_;
     }

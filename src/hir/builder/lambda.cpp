@@ -36,6 +36,9 @@ using namespace hir_detail;
 
 HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
                                             TypeId expected) {
+  // A bare inference target bound to a concrete delegate/function type supplies the
+  // lambda's expected parameter/return shape (for example a bare `None` body).
+  expected = resolve_target_expected(expected);
   (void)validate_default_arguments(lambda.params, false, lambda.span);
   const std::string name = "_mulan_lambda_" + std::to_string(lambda_counter_++);
   struct CaptureInfo {
