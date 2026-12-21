@@ -1080,7 +1080,10 @@ class Verifier {
               if (i >= callee.params.size()) continue;
               const TypeId param = callee.locals[callee.params[i].value()].type;
               if (!types_.implicitly_convertible(arg, param)) {
-                fail("call: argument type mismatch");
+                fail("call: argument type mismatch (arg " + std::to_string(i) +
+                     ", callee " + std::to_string(data.callee.value()) + ", arg `" +
+                     std::string(types_.name(arg)) + "`, param `" +
+                     std::string(types_.name(param)) + "`)");
                 return;
               }
             }

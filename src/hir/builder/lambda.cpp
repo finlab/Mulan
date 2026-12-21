@@ -514,7 +514,19 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
   const TypeId function_type =
       types_.function_pointer_type(params, return_type, false, lambda.is_noexcept,
                                    param_modes);
-  return coerce(unit_.add_expr(function_type, lambda.span, hir::HirFunctionValue{id}),
-                expected, lambda.span);
+  HirExprId function_value =
+      unit_.add_expr(function_type, lambda.span, hir::HirFunctionValue{id});
+  // A non-capturing lambda in a delegate-typed position becomes a delegate directly;
+  // when the expected delegate type still contains inference variables the deferred
+  // function-pointer-to-delegate conversion would be skipped, leaving a mismatch after
+  // the inference variables resolve.
+  if (expected.valid() && !types_.is_error(expected) &&
+      types_.is_delegate(types_.unqualified(expected))) {
+    const TypeId delegate_type = types_.delegate_type(
+        params, return_type, false, lambda.is_noexcept, param_modes);
+    function_value =
+        unit_.add_expr(delegate_type, lambda.span, hir::HirMakeDelegate{function_value, id});
+  }
+  return coerce(function_value, expected, lambda.span);
 }
 }  // namespace muc
