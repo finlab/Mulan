@@ -4,7 +4,7 @@ interface I { int f(); }
 
 struct S { int x; }
 
-int g<T: I>(T v) { return v.f(); }
+int g<T>(T v) where T: I { return v.f(); }
 
 int main() {
     S s = {1};

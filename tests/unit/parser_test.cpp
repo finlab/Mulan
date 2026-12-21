@@ -569,8 +569,8 @@ MU_TEST(parser, parses_function_pointer_types) {
 MU_TEST(parser, parses_generic_constraints) {
   Parsed parsed(
       "interface I { int f() const; }\n"
-      "T id<T: I>(T v) { return v; }\n"
-      "struct Box<T: I> { T value; }\n"
+      "T id<T>(T v) where T: I { return v; }\n"
+      "struct Box<T> where T: I { T value; }\n"
       "int main() { return 0; }\n");
   CHECK(!parsed.diag.has_errors());
   CHECK_EQ(parsed.program.functions[0]->type_constraints.size(), 1u);
@@ -986,11 +986,11 @@ MU_TEST(parser, rejects_excessive_conditional_expression_nesting) {
 }
 
 MU_TEST(parser, rejects_excessive_nested_constraint_nesting) {
-  std::string text = "struct Box<T: ";
+  std::string text = "struct Box<T> where T: ";
   text.append(300, '(');
   text += "T";
   text.append(300, ')');
-  text += "> { T value; }\n";
+  text += " { T value; }\n";
   Parsed parsed(std::move(text));
   CHECK(parsed.reports(muc::DiagId::ParseNestingTooDeep));
 }
@@ -1071,7 +1071,7 @@ MU_TEST(parser, rejects_chained_comparisons_but_allows_parentheses) {
 
 MU_TEST(parser, parses_interface_generic_constraints_and_value_params) {
   Parsed parsed("interface IMarker { int id(); }\n"
-                "interface I<T: IMarker, N: isize> { T get(); isize len(); }\n"
+                "interface I<T, N: isize> where T: IMarker { T get(); isize len(); }\n"
                 "int main() { return 0; }\n");
   CHECK(!parsed.diag.has_errors());
   CHECK_EQ(parsed.program.interfaces.size(), 2u);

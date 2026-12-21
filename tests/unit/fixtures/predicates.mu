@@ -2,16 +2,16 @@ struct S {
     int v;
 }
 
-void copy_only<T: copyable(T)>(T value) { }
-void move_only<T: movable(T)>(T value) { }
-void pod_only<T: is_pod(T)>(T value) { }
-void nothrow_move<T: nothrow_moveable(T)>(T value) { }
-void nothrow_default<T: nothrow_default(T)>(T value) { }
-void nothrow_assign<T: nothrow_assignable(T)>(T value) { }
-void value_only<T: is_value(T)>(T value) { }
-void reference_only<T: is_reference(T)>(T value) { }
-void send_only<T: sendable(T)>(T value) { }
-void share_only<T: shareable(T)>(T value) { }
+void copy_only<T>(T value) where T: copyable(T) { }
+void move_only<T>(T value) where T: movable(T) { }
+void pod_only<T>(T value) where T: is_pod(T) { }
+void nothrow_move<T>(T value) where T: nothrow_moveable(T) { }
+void nothrow_default<T>(T value) where T: nothrow_default(T) { }
+void nothrow_assign<T>(T value) where T: nothrow_assignable(T) { }
+void value_only<T>(T value) where T: is_value(T) { }
+void reference_only<T>(T value) where T: is_reference(T) { }
+void send_only<T>(T value) where T: sendable(T) { }
+void share_only<T>(T value) where T: shareable(T) { }
 
 int main() {
     S s = S(1);

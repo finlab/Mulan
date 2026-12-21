@@ -467,22 +467,26 @@ void HirBuilder::collect_signature_closure() {
         for (const TypeSymbol& symbol : found->second) record(symbol.unit, symbol.visibility);
       }
       if (const auto found = generic_decls_.find(name); found != generic_decls_.end()) {
-        record(found->second.unit,
-               effective_visibility(found->second.declaration->visibility));
+        for (const GenericDecl& generic : found->second) {
+          record(generic.unit, effective_visibility(generic.declaration->visibility));
+        }
       }
       if (const auto found = generic_interfaces_.find(name); found != generic_interfaces_.end()) {
-        record(found->second.second,
-               effective_visibility(found->second.first->visibility));
+        for (const GenericInterfaceDecl& generic : found->second) {
+          record(generic.unit, effective_visibility(generic.declaration->visibility));
+        }
       }
       if (const auto found = generic_variant_decls_.find(name);
           found != generic_variant_decls_.end()) {
-        record(found->second.unit,
-               effective_visibility(found->second.declaration->visibility));
+        for (const GenericVariantDecl& generic : found->second) {
+          record(generic.unit, effective_visibility(generic.declaration->visibility));
+        }
       }
       if (const auto found = generic_union_decls_.find(name);
           found != generic_union_decls_.end()) {
-        record(found->second.unit,
-               effective_visibility(found->second.declaration->visibility));
+        for (const GenericUnionDecl& generic : found->second) {
+          record(generic.unit, effective_visibility(generic.declaration->visibility));
+        }
       }
     }
 
@@ -525,20 +529,24 @@ void HirBuilder::collect_signature_closure() {
         }
         if (!found_symbol) {
           if (const auto found = generic_decls_.find(name); found != generic_decls_.end()) {
-            consider(found->second.unit,
-                     effective_visibility(found->second.declaration->visibility));
+            for (const GenericDecl& generic : found->second) {
+              consider(generic.unit, effective_visibility(generic.declaration->visibility));
+            }
           } else if (const auto found = generic_interfaces_.find(name);
                      found != generic_interfaces_.end()) {
-            consider(found->second.second,
-                     effective_visibility(found->second.first->visibility));
+            for (const GenericInterfaceDecl& generic : found->second) {
+              consider(generic.unit, effective_visibility(generic.declaration->visibility));
+            }
           } else if (const auto found = generic_variant_decls_.find(name);
                      found != generic_variant_decls_.end()) {
-            consider(found->second.unit,
-                     effective_visibility(found->second.declaration->visibility));
+            for (const GenericVariantDecl& generic : found->second) {
+              consider(generic.unit, effective_visibility(generic.declaration->visibility));
+            }
           } else if (const auto found = generic_union_decls_.find(name);
                      found != generic_union_decls_.end()) {
-            consider(found->second.unit,
-                     effective_visibility(found->second.declaration->visibility));
+            for (const GenericUnionDecl& generic : found->second) {
+              consider(generic.unit, effective_visibility(generic.declaration->visibility));
+            }
           }
         }
         if (found_symbol && lower_visible && !any_visible_ok) {

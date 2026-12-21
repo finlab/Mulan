@@ -13,7 +13,7 @@ use std.cursors;
 // object shared with item cursors, so cursors keep the storage alive and carry a
 // borrow count that blocks structural mutation (BorrowConflictError).
 
-public class VectorState<T: movable(T) & (is_value(T) | is_reference(T))> {
+public class VectorState<T> where T: movable(T) & (is_value(T) | is_reference(T)) {
 private:
     isize read_borrows;
     isize mut_borrows;
@@ -451,7 +451,7 @@ public:
         return move result;
     }
 
-    public VectorState<T> clone() const {
+    public VectorState<T> clone() const where T: copyable(T) {
         VectorState<T> copy = new VectorState<T>(len);
         isize i = 0;
         while i < len {
@@ -463,7 +463,7 @@ public:
         return move copy;
     }
 
-    public T[] to_array() const {
+    public T[] to_array() const where T: copyable(T) & (has_default(T) | is_reference(T)) {
         T[] result = new T[len];
         isize i = 0;
         while i < len {
@@ -474,13 +474,13 @@ public:
         return move result;
     }
 
-    public Option<T> first() const {
+    public Option<T> first() const where T: copyable(T) {
         if len == 0 { return None; }
         // SAFETY: slot 0 is constructed.
         unsafe { return Some(data_ptr[0]); }
     }
 
-    public Option<T> last() const {
+    public Option<T> last() const where T: copyable(T) {
         if len == 0 { return None; }
         // SAFETY: slot len-1 is constructed.
         unsafe { return Some(data_ptr[len - 1]); }
@@ -522,7 +522,7 @@ public:
         return false;
     }
 
-    public Option<T> find(delegate (const ref T) => bool predicate) const {
+    public Option<T> find(delegate (const ref T) => bool predicate) const where T: copyable(T) {
         // Hold a read guard while the predicate runs so structural edits attempted from
         // the callback are rejected instead of leaving a dangling matched element.
         __acquire_read();
@@ -556,7 +556,7 @@ public:
 
 // Read-only borrowed item cursor. Copying a cursor keeps both positions and retains the
 // shared borrow count; moving transfers the cursor and its guard.
-public struct VectorItemsCursor<T: movable(T) & (is_value(T) | is_reference(T))> : IConstRefCursor<T> {
+public struct VectorItemsCursor<T> : IConstRefCursor<T> where T: movable(T) & (is_value(T) | is_reference(T)) {
 private:
     VectorState<T> state;
     isize index;
@@ -649,7 +649,7 @@ public:
 }
 
 // Mutable borrowed item cursor.
-public struct VectorItemsMutCursor<T: movable(T) & (is_value(T) | is_reference(T))> : IRefCursor<T> {
+public struct VectorItemsMutCursor<T> : IRefCursor<T> where T: movable(T) & (is_value(T) | is_reference(T)) {
 private:
     VectorState<T> state;
     isize index;
@@ -741,7 +741,7 @@ public:
     }
 }
 
-public class Vector<T: movable(T) & (is_value(T) | is_reference(T))> {
+public class Vector<T> where T: movable(T) & (is_value(T) | is_reference(T)) {
 private:
     VectorState<T> state;
 
@@ -815,20 +815,20 @@ public:
         return state.__at_mut(index);
     }
 
-    public Vector<T> clone() const {
+    public Vector<T> clone() const where T: copyable(T) {
         VectorState<T> copied = state.clone();
         return new Vector<T>(move copied);
     }
 
-    public T[] to_array() const { return state.to_array(); }
-    public Option<T> first() const { return state.first(); }
-    public Option<T> last() const { return state.last(); }
+    public T[] to_array() const where T: copyable(T) & (has_default(T) | is_reference(T)) { return state.to_array(); }
+    public Option<T> first() const where T: copyable(T) { return state.first(); }
+    public Option<T> last() const where T: copyable(T) { return state.last(); }
     public Option<isize> index_of(T value) const { return state.index_of(move value); }
     public Option<isize> last_index_of(T value) const {
         return state.last_index_of(move value);
     }
     public bool contains(T value) const { return state.contains(move value); }
-    public Option<T> find(delegate (const ref T) => bool predicate) const {
+    public Option<T> find(delegate (const ref T) => bool predicate) const where T: copyable(T) {
         return state.find(predicate);
     }
 

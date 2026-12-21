@@ -163,22 +163,25 @@ TypeId HirBuilder::lower_type_impl(const ast::TypeExpr& type) {
           return true;
         };
         if (const auto found = generic_decls_.find(generic_name);
-            found != generic_decls_.end() && found->second.declaration != nullptr) {
-          return report_missing(found->second.declaration->type_params.size(),
-                                found->second.unit,
-                                found->second.declaration->visibility);
+            found != generic_decls_.end() && !found->second.empty() &&
+            found->second.front().declaration != nullptr) {
+          const GenericDecl& generic = found->second.front();
+          return report_missing(generic.declaration->type_params.size(), generic.unit,
+                                generic.declaration->visibility);
         }
         if (const auto found = generic_union_decls_.find(generic_name);
-            found != generic_union_decls_.end() && found->second.declaration != nullptr) {
-          return report_missing(found->second.declaration->type_params.size(),
-                                found->second.unit,
-                                found->second.declaration->visibility);
+            found != generic_union_decls_.end() && !found->second.empty() &&
+            found->second.front().declaration != nullptr) {
+          const GenericUnionDecl& generic = found->second.front();
+          return report_missing(generic.declaration->type_params.size(), generic.unit,
+                                generic.declaration->visibility);
         }
         if (const auto found = generic_variant_decls_.find(generic_name);
-            found != generic_variant_decls_.end() && found->second.declaration != nullptr) {
-          return report_missing(found->second.declaration->type_params.size(),
-                                found->second.unit,
-                                found->second.declaration->visibility);
+            found != generic_variant_decls_.end() && !found->second.empty() &&
+            found->second.front().declaration != nullptr) {
+          const GenericVariantDecl& generic = found->second.front();
+          return report_missing(generic.declaration->type_params.size(), generic.unit,
+                                generic.declaration->visibility);
         }
         return false;
       }(); generic_hit) {
@@ -283,9 +286,12 @@ TypeId HirBuilder::lower_type_impl(const ast::TypeExpr& type) {
             }
           };
       if (!qualified_unit.has_value() &&
-          generic_variant_decls_.contains(std::string(name))) {
+          generic_variant_decls_.contains(std::string(name)) &&
+          !generic_variant_decls_.at(std::string(name)).empty()) {
         return instantiate_generic_variant(
-            generic_variant_decls_.at(std::string(name)), arguments, type.span);
+            select_generic_variant(generic_variant_decls_.at(std::string(name)),
+                                   arguments, type.span),
+            arguments, type.span);
       }
       if (!qualified_unit.has_value() && name == "Option" && arguments.size() == 1) {
         return option_variant_type(arguments[0], type.span);
@@ -368,34 +374,42 @@ TypeId HirBuilder::lower_type_impl(const ast::TypeExpr& type) {
         return types_.dynamic_interface_type(base);
       } else if (const auto generic_interface =
                      generic_interfaces_.find(std::string(name));
-                 generic_interface != generic_interfaces_.end()) {
+                 generic_interface != generic_interfaces_.end() &&
+                 !generic_interface->second.empty()) {
+        const GenericInterfaceDecl& primary_interface = generic_interface->second.front();
         if (qualified_unit.has_value() &&
-            generic_interface->second.second != *qualified_unit) {
+            primary_interface.unit != *qualified_unit) {
           error(type.span, DiagId::SemaUnknownName,
                 "unit '" + qualified_unit_name + "' has no generic type '" +
                     std::string(name) + "'");
           return types_.error_type();
         }
         {
-          const ast::InterfaceDecl* declaration = generic_interface->second.first;
-          if (!can_see(generic_interface->second.second,
+          const ast::InterfaceDecl* declaration = primary_interface.declaration;
+          if (!can_see(primary_interface.unit,
                        effective_visibility(declaration->visibility))) {
             error(type.span, DiagId::SemaUnknownName,
                   "generic type '" + std::string(name) +
                       "' is not visible; add 'use " +
-                      std::string(programs_[generic_interface->second.second]->unit_name) +
+                      std::string(programs_[primary_interface.unit]->unit_name) +
                       ";'");
             return types_.error_type();
           }
         }
-        const ast::InterfaceDecl* declaration = generic_interface->second.first;
+        const ast::InterfaceDecl* primary_declaration = primary_interface.declaration;
         std::vector<TypeId> type_arguments;
         std::vector<std::int64_t> value_arguments;
-        map_generic_arguments(declaration->type_params, declaration->value_params,
-                              type_arguments, value_arguments);
+        map_generic_arguments(primary_declaration->type_params,
+                              primary_declaration->value_params, type_arguments,
+                              value_arguments);
+        const GenericInterfaceDecl& selected_interface =
+            select_generic_interface(generic_interface->second, type_arguments,
+                                     value_arguments, type.span);
+        const ast::InterfaceDecl* declaration = selected_interface.declaration;
         const TypeId base =
-            instantiate_interface(declaration, generic_interface->second.second,
-                                  type_arguments, value_arguments, type.span);
+            instantiate_interface(declaration, selected_interface.unit,
+                                  type_arguments, value_arguments, type.span,
+                                  selected_interface.ordinal);
         if (!type.is_dynamic) return base;
         if (types_.is_error(base)) return base;
         if (!types_.is_interface(base)) {
@@ -405,55 +419,66 @@ TypeId HirBuilder::lower_type_impl(const ast::TypeExpr& type) {
         }
         return types_.dynamic_interface_type(base);
       } else if (const auto generic_decl = generic_decls_.find(std::string(name));
-                 generic_decl != generic_decls_.end()) {
-        if (qualified_unit.has_value() && generic_decl->second.unit != *qualified_unit) {
+                 generic_decl != generic_decls_.end() && !generic_decl->second.empty()) {
+        const GenericDecl& primary_generic = generic_decl->second.front();
+        if (qualified_unit.has_value() && primary_generic.unit != *qualified_unit) {
           error(type.span, DiagId::SemaUnknownName,
                 "unit '" + qualified_unit_name + "' has no generic type '" +
                     std::string(name) + "'");
           return types_.error_type();
         }
         {
-          const ast::StructDecl* declaration = generic_decl->second.declaration;
-          if (!can_see(generic_decl->second.unit,
+          const ast::StructDecl* declaration = primary_generic.declaration;
+          if (!can_see(primary_generic.unit,
                        effective_visibility(declaration->visibility))) {
             error(type.span, DiagId::SemaUnknownName,
                   "generic type '" + std::string(name) +
                       "' is not visible; add 'use " +
-                      std::string(programs_[generic_decl->second.unit]->unit_name) + ";'");
+                      std::string(programs_[primary_generic.unit]->unit_name) + ";'");
             return types_.error_type();
           }
         }
         // Map arguments to the declared kinds (type vs `<N: isize>` value, S10.3.R10).
-        const ast::StructDecl* declaration = generic_decl->second.declaration;
+        const ast::StructDecl* primary_declaration = primary_generic.declaration;
         std::vector<TypeId> type_arguments;
         std::vector<std::int64_t> value_arguments;
-        map_generic_arguments(declaration->type_params, declaration->value_params,
-                              type_arguments, value_arguments);
-        return instantiate_generic_class(generic_decl->second, type_arguments,
+        map_generic_arguments(primary_declaration->type_params,
+                              primary_declaration->value_params, type_arguments,
+                              value_arguments);
+        const GenericDecl& selected_generic =
+            select_generic_class(generic_decl->second, type_arguments, value_arguments,
+                                 type.span);
+        return instantiate_generic_class(selected_generic, type_arguments,
                                          value_arguments, type.span);
       } else if (const auto generic_union = generic_union_decls_.find(std::string(name));
-                 generic_union != generic_union_decls_.end()) {
-        if (qualified_unit.has_value() && generic_union->second.unit != *qualified_unit) {
+                 generic_union != generic_union_decls_.end() &&
+                 !generic_union->second.empty()) {
+        const GenericUnionDecl& primary_union = generic_union->second.front();
+        if (qualified_unit.has_value() && primary_union.unit != *qualified_unit) {
           error(type.span, DiagId::SemaUnknownName,
                 "unit '" + qualified_unit_name + "' has no generic type '" +
                     std::string(name) + "'");
           return types_.error_type();
         }
-        const ast::UnionDecl* declaration = generic_union->second.declaration;
-        if (!can_see(generic_union->second.unit,
-                     effective_visibility(declaration->visibility))) {
+        const ast::UnionDecl* primary_declaration = primary_union.declaration;
+        if (!can_see(primary_union.unit,
+                     effective_visibility(primary_declaration->visibility))) {
           error(type.span, DiagId::SemaUnknownName,
                 "generic type '" + std::string(name) +
                     "' is not visible; add 'use " +
-                    std::string(programs_[generic_union->second.unit]->unit_name) +
+                    std::string(programs_[primary_union.unit]->unit_name) +
                     ";'");
           return types_.error_type();
         }
         std::vector<TypeId> type_arguments;
         std::vector<std::int64_t> value_arguments;
-        map_generic_arguments(declaration->type_params, declaration->value_params,
-                              type_arguments, value_arguments);
-        return instantiate_generic_union(generic_union->second, type_arguments,
+        map_generic_arguments(primary_declaration->type_params,
+                              primary_declaration->value_params, type_arguments,
+                              value_arguments);
+        const GenericUnionDecl& selected_union =
+            select_generic_union(generic_union->second, type_arguments, value_arguments,
+                                 type.span);
+        return instantiate_generic_union(selected_union, type_arguments,
                                          value_arguments, type.span);
       } else {
         if (qualified_unit.has_value()) {

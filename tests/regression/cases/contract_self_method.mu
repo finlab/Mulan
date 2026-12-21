@@ -13,7 +13,7 @@ struct Acc : IMixed {
     static Acc operator+(Acc a, Acc b) { return Acc(a.n + b.n); }
 }
 
-int getcount<T: IMixed>(T x) {
+int getcount<T>(T x) where T: IMixed {
     return x.count(x);
 }
 

@@ -21,7 +21,7 @@ struct S : Derived<int> {
     static S zero() { return S(0); }
 }
 
-T add_one<T: Derived<int>>(T value) {
+T add_one<T>(T value) where T: Derived<int> {
     return value + 1;
 }
 

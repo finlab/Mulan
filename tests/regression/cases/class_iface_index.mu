@@ -19,7 +19,7 @@ class Store : ISeq {
     int operator[](isize i) { return d[i]; }
 }
 
-int total<T: ISeq>(T s) {
+int total<T>(T s) where T: ISeq {
     int sum = 0;
     for i in 0..(s.length() as int) {
         sum += s[i];

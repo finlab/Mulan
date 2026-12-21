@@ -185,7 +185,9 @@ void HirBuilder::declare_functions() {
       for (const GenericFuncDecl& symbol : symbols) {
         if (symbol.unit != current_unit_) continue;
         if (symbol.declaration != nullptr &&
-            same_generic_signature(*symbol.declaration, *function)) {
+            same_generic_signature(*symbol.declaration, *function) &&
+            same_constraint_list(symbol.declaration->type_constraints,
+                                 function->type_constraints)) {
           error(function->span, DiagId::SemaDuplicateName,
                 "duplicate generic function '" + name + "'");
           duplicate_in_unit = true;
@@ -627,7 +629,11 @@ void HirBuilder::declare_functions() {
                         std::string(interner_.view(method->name)) + "'");
               continue;
             }
-            if (same_generic_signature(*primary.declaration, *method)) {
+            if (same_generic_signature(*primary.declaration, *method) &&
+                same_constraint_list(primary.declaration->type_constraints,
+                                     method->type_constraints) &&
+                same_outer_constraint_list(primary.declaration->outer_constraints,
+                                           method->outer_constraints)) {
               error(method->span, DiagId::SemaDuplicateName,
                     "duplicate generic method '" + display + "'");
               continue;
@@ -640,17 +646,9 @@ void HirBuilder::declare_functions() {
           }
           const auto same_constraints = [&](const ast::FuncDecl& left,
                                             const ast::FuncDecl& right) {
-            if (left.type_constraints.size() != right.type_constraints.size()) {
-              return false;
-            }
-            for (std::size_t i = 0; i < left.type_constraints.size(); ++i) {
-              const ast::ConstraintExpr* lc = left.type_constraints[i];
-              const ast::ConstraintExpr* rc = right.type_constraints[i];
-              if ((lc == nullptr) != (rc == nullptr)) return false;
-              if (lc == nullptr) continue;
-              if (sources_.text(lc->span) != sources_.text(rc->span)) return false;
-            }
-            return true;
+            return same_constraint_list(left.type_constraints, right.type_constraints) &&
+                   same_outer_constraint_list(left.outer_constraints,
+                                              right.outer_constraints);
           };
           if (!entry.is_extension || !primary.is_extension ||
               primary.unit == entry.unit) {
@@ -1029,6 +1027,7 @@ void HirBuilder::declare_functions() {
         }
       }
       const FuncId id = unit_.add_function(std::move(apply_returns_ref(lowered)));
+      register_method_constraints(id, method->outer_constraints, entry.unit, {});
       if (entry.is_extension) record_extension_function(id, method);
       if (defaults_ok && defaults_allowed) {
         store_default_arguments(id, method->params, is_static ? 0 : 1);
@@ -1066,7 +1065,7 @@ void HirBuilder::declare_functions() {
           if (entry.is_extension) extension_method_units_.emplace(key, entry.unit);
         }
       }
-      if (method->body != nullptr) {
+      if (method->body != nullptr && method_constraints_hold(id)) {
         bodies_.push_back(
             {id, method, nullptr, owner_type, this_local, method->is_const_method,
              current_unit_, {}, {}, is_static, {}});

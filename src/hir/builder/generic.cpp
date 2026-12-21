@@ -470,8 +470,11 @@ std::optional<std::vector<std::pair<int, int>>> HirBuilder::generic_candidate_qu
   infer_constraint_bindings(declaration, bindings);
   const std::uint32_t saved_unit = current_unit_;
   const auto saved_consumer = conformance_consumer_override_;
+  const auto saved_type_bindings = type_bindings_;
   current_unit_ = unit;
   conformance_consumer_override_ = saved_unit;
+  type_bindings_.clear();
+  for (const auto& [name, type] : bindings) type_bindings_[name] = type;
   bool viable = true;
   for (std::size_t i = 0; i < declaration.type_params.size() && viable; ++i) {
     const bool is_value =
@@ -486,8 +489,19 @@ std::optional<std::vector<std::pair<int, int>>> HirBuilder::generic_candidate_qu
       viable = false;
     }
   }
+  for (const auto& [param, constraint] : declaration.outer_constraints) {
+    if (!viable) break;
+    if (constraint == nullptr) continue;
+    const auto bound = bindings.find(param);
+    if (bound == bindings.end()) continue;
+    if (evaluate_constraint(bound->second, *constraint) ==
+        ConstraintOutcome::Unsatisfied) {
+      viable = false;
+    }
+  }
   conformance_consumer_override_ = saved_consumer;
   current_unit_ = saved_unit;
+  type_bindings_ = saved_type_bindings;
   if (!viable) return std::nullopt;
   return quality;
 }
@@ -519,10 +533,38 @@ const HirBuilder::GenericFuncDecl* HirBuilder::choose_generic_function(
           "no matching overload for generic function '" + std::string(what) + "'");
     return nullptr;
   }
-
-  for (const auto& [candidate, quality] : viable) {
+  // Same-signature declarations with different `where` clauses form an ordered group:
+  // first matching declaration in source order wins, and an unconstrained fallback is
+  // considered after constrained candidates.
+  std::vector<bool> consumed(viable.size(), false);
+  std::vector<std::pair<const GenericFuncDecl*, std::vector<std::pair<int, int>>>>
+      ordered;
+  for (std::size_t i = 0; i < viable.size(); ++i) {
+    if (consumed[i]) continue;
+    std::vector<std::size_t> members;
+    for (std::size_t j = i; j < viable.size(); ++j) {
+      if (consumed[j]) continue;
+      if (j == i ||
+          (viable[i].first->unit == viable[j].first->unit &&
+           same_generic_signature(*viable[i].first->declaration,
+                                  *viable[j].first->declaration))) {
+        consumed[j] = true;
+        members.push_back(j);
+      }
+    }
+    std::size_t winner = members.front();
+    for (std::size_t member : members) {
+      if (func_has_where(*viable[member].first->declaration)) {
+        winner = member;
+        break;
+      }
+    }
+    ordered.push_back(viable[winner]);
+  }
+  if (ordered.size() == 1) return ordered.front().first;
+  for (const auto& [candidate, quality] : ordered) {
     bool best = true;
-    for (const auto& [other, other_quality] : viable) {
+    for (const auto& [other, other_quality] : ordered) {
       if (other == candidate) continue;
       if (!quality_dominates(quality, other_quality)) {
         best = false;
@@ -579,10 +621,38 @@ HirBuilder::GenericMethodChoice HirBuilder::choose_generic_method(
     choice.reported = true;
     return choice;
   }
-
-  for (const auto& [candidate, quality] : viable) {
+  std::vector<bool> consumed(viable.size(), false);
+  std::vector<std::pair<const GenericMethodDecl*, std::vector<std::pair<int, int>>>>
+      ordered;
+  for (std::size_t i = 0; i < viable.size(); ++i) {
+    if (consumed[i]) continue;
+    std::vector<std::size_t> members;
+    for (std::size_t j = i; j < viable.size(); ++j) {
+      if (consumed[j]) continue;
+      if (j == i ||
+          (viable[i].first->unit == viable[j].first->unit &&
+           same_generic_signature(*viable[i].first->declaration,
+                                  *viable[j].first->declaration))) {
+        consumed[j] = true;
+        members.push_back(j);
+      }
+    }
+    std::size_t winner = members.front();
+    for (std::size_t member : members) {
+      if (func_has_where(*viable[member].first->declaration)) {
+        winner = member;
+        break;
+      }
+    }
+    ordered.push_back(viable[winner]);
+  }
+  if (ordered.size() == 1) {
+    choice.declaration = ordered.front().first;
+    return choice;
+  }
+  for (const auto& [candidate, quality] : ordered) {
     bool best = true;
-    for (const auto& [other, other_quality] : viable) {
+    for (const auto& [other, other_quality] : ordered) {
       if (other == candidate) continue;
       if (!quality_dominates(quality, other_quality)) {
         best = false;
@@ -627,6 +697,14 @@ std::optional<FuncId> HirBuilder::resolve_generic_method(
     std::vector<HirExprId>& args, const std::vector<TypeId>* explicit_types,
     bool is_static) {
   const ast::FuncDecl* declaration = generic.declaration;
+  {
+    std::string unmet;
+    if (!outer_constraints_hold(*declaration, generic.unit, generic.owner_bindings,
+                                &unmet)) {
+      error(span, DiagId::SemaUnsupported, unmet);
+      return std::nullopt;
+    }
+  }
   if (!is_static && declaration->is_move_method &&
       (declaration->returns_ref || types_.is_class(owner))) {
     error(span, DiagId::SemaUnsupported,

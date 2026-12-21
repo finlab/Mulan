@@ -663,9 +663,26 @@ class HirBuilder {
       std::size_t first_param, Span span, std::string_view what);
   struct GenericFuncDecl;
   struct GenericMethodDecl;
-  struct GenericDecl;
-  struct GenericVariantDecl;
-  struct GenericUnionDecl;
+  struct GenericDecl {
+    const ast::StructDecl* declaration = nullptr;
+    std::uint32_t unit = 0;
+    std::uint32_t ordinal = 0;
+  };
+  struct GenericVariantDecl {
+    const ast::VariantDecl* declaration = nullptr;
+    std::uint32_t unit = 0;
+    std::uint32_t ordinal = 0;
+  };
+  struct GenericUnionDecl {
+    const ast::UnionDecl* declaration = nullptr;
+    std::uint32_t unit = 0;
+    std::uint32_t ordinal = 0;
+  };
+  struct GenericInterfaceDecl {
+    const ast::InterfaceDecl* declaration = nullptr;
+    std::uint32_t unit = 0;
+    std::uint32_t ordinal = 0;
+  };
   [[nodiscard]] std::optional<FuncId> resolve_generic_method(
       TypeId owner, const GenericMethodDecl& generic, const ast::FieldExpr& member,
       const hir::HirPlace& receiver, bool via_pointer, const ast::CallExpr& call, Span span,
@@ -1484,8 +1501,7 @@ class HirBuilder {
   };
   std::unordered_map<std::string, std::pair<const ast::InterfaceDecl*, std::uint32_t>>
       interface_decls_;
-  std::unordered_map<std::string, std::pair<const ast::InterfaceDecl*, std::uint32_t>>
-      generic_interfaces_;
+  std::unordered_map<std::string, std::vector<GenericInterfaceDecl>> generic_interfaces_;
   std::unordered_map<std::string, TypeId> interface_instances_;
   std::unordered_map<std::uint32_t, std::pair<const ast::InterfaceDecl*, std::uint32_t>>
       interface_instance_decls_;
@@ -1501,7 +1517,7 @@ class HirBuilder {
   TypeId instantiate_interface(const ast::InterfaceDecl* declaration,
                                std::uint32_t unit, const std::vector<TypeId>& arguments,
                                const std::vector<std::int64_t>& value_arguments,
-                               Span span);
+                               Span span, std::uint32_t ordinal = 0);
   std::unordered_map<std::uint32_t, std::vector<InterfaceSig>> interface_sigs_;
   // Guards the recursive interface-signature collection against cyclic inheritance.
   std::unordered_set<std::uint32_t> interface_sigs_in_progress_;
@@ -1609,6 +1625,22 @@ class HirBuilder {
     return extension_method_units_.contains(key);
   }
   [[nodiscard]] bool method_visible(std::uint64_t key) const;
+  struct MethodConstraintCheck {
+    std::uint32_t unit = 0;
+    std::vector<std::pair<InternedString, TypeId>> bindings;
+    std::vector<std::pair<InternedString, ast::ConstraintExpr*>> constraints;
+  };
+  std::unordered_map<std::uint32_t, MethodConstraintCheck> method_constraints_;
+  void register_method_constraints(
+      FuncId id,
+      const std::vector<std::pair<InternedString, ast::ConstraintExpr*>>& outer_constraints,
+      std::uint32_t unit,
+      const std::vector<std::pair<InternedString, TypeId>>& bindings);
+  [[nodiscard]] bool method_constraints_hold(FuncId id, std::string* unmet = nullptr);
+  [[nodiscard]] bool outer_constraints_hold(
+      const ast::FuncDecl& declaration, std::uint32_t unit,
+      const std::vector<std::pair<InternedString, TypeId>>& bindings,
+      std::string* unmet = nullptr);
   struct MethodResolution {
     FuncId id;
     bool found = false;
@@ -1617,6 +1649,8 @@ class HirBuilder {
     bool invisible_private = false;
     std::uint32_t invisible_unit = 0;
     bool const_violation = false;
+    bool constraint_violation = false;
+    std::string constraint_message;
     // More than one viable member overload: the call site resolves them from the
     // argument list (extension-method ambiguity stays in `ambiguous`).
     std::vector<FuncId> overloads;
@@ -1633,25 +1667,45 @@ class HirBuilder {
   void declare_builtin_extension_methods(std::string_view base_name,
                                          const std::vector<TypeId>& arguments,
                                          TypeId instance);
-  struct GenericDecl {
-    const ast::StructDecl* declaration = nullptr;
-    std::uint32_t unit = 0;
-  };
   std::unordered_set<std::string> reported_missing_generic_types_;
   // Interface extension methods rejected during materialization (for example a move
   // receiver on a class receiver); call sites suppress a cascaded "no method" error.
   std::unordered_set<std::uint64_t> rejected_interface_extension_methods_;
-  std::unordered_map<std::string, GenericDecl> generic_decls_;
-  struct GenericVariantDecl {
-    const ast::VariantDecl* declaration = nullptr;
-    std::uint32_t unit = 0;
-  };
-  std::unordered_map<std::string, GenericVariantDecl> generic_variant_decls_;
-  struct GenericUnionDecl {
-    const ast::UnionDecl* declaration = nullptr;
-    std::uint32_t unit = 0;
-  };
-  std::unordered_map<std::string, GenericUnionDecl> generic_union_decls_;
+  std::unordered_map<std::string, std::vector<GenericDecl>> generic_decls_;
+  std::unordered_map<std::string, std::vector<GenericVariantDecl>> generic_variant_decls_;
+  std::unordered_map<std::string, std::vector<GenericUnionDecl>> generic_union_decls_;
+  bool same_constraint_list(const std::vector<ast::ConstraintExpr*>& left,
+                            const std::vector<ast::ConstraintExpr*>& right) const;
+  bool same_value_param_shape(const std::vector<bool>& left,
+                              const std::vector<bool>& right) const;
+  bool same_outer_constraint_list(
+      const std::vector<std::pair<InternedString, ast::ConstraintExpr*>>& left,
+      const std::vector<std::pair<InternedString, ast::ConstraintExpr*>>& right) const;
+  bool func_has_where(const ast::FuncDecl& declaration) const;
+  std::string outer_where_key(
+      const std::vector<std::pair<InternedString, ast::ConstraintExpr*>>& constraints) const;
+  std::unordered_map<std::uint32_t, std::string> method_outer_keys_;
+  bool generic_constraints_satisfied(
+      const std::vector<InternedString>& params,
+      const std::vector<ast::ConstraintExpr*>& constraints,
+      const std::vector<bool>& value_flags,
+      const std::vector<TypeId>& type_args,
+      const std::vector<std::int64_t>& value_args, std::uint32_t unit);
+  const GenericDecl& select_generic_class(const std::vector<GenericDecl>& candidates,
+                                          const std::vector<TypeId>& type_args,
+                                          const std::vector<std::int64_t>& value_args,
+                                          Span span);
+  const GenericVariantDecl& select_generic_variant(
+      const std::vector<GenericVariantDecl>& candidates,
+      const std::vector<TypeId>& type_args, Span span);
+  const GenericUnionDecl& select_generic_union(
+      const std::vector<GenericUnionDecl>& candidates,
+      const std::vector<TypeId>& type_args,
+      const std::vector<std::int64_t>& value_args, Span span);
+  const GenericInterfaceDecl& select_generic_interface(
+      const std::vector<GenericInterfaceDecl>& candidates,
+      const std::vector<TypeId>& type_args,
+      const std::vector<std::int64_t>& value_args, Span span);
   struct GenericInstanceArgs {
     std::string name;
     std::vector<TypeId> type_arguments;

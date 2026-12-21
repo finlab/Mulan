@@ -67,6 +67,8 @@ ast::StructDecl* Parser::parse_struct_decl(ast::Visibility visibility,
           is_value_param = true;
           type_constraints.push_back(nullptr);
         } else {
+          error(peek(), DiagId::SemaUnsupported,
+                "inline type parameter constraints are not supported; use a 'where' clause");
           type_constraints.push_back(parse_constraint());
         }
       } else {
@@ -93,6 +95,7 @@ ast::StructDecl* Parser::parse_struct_decl(ast::Visibility visibility,
       interfaces.push_back(interface);
     } while (match(TokenKind::Comma));
   }
+  parse_where_clause(type_params, type_constraints, nullptr);
 
   if (!expect(TokenKind::LBrace, "'{'")) {
     skip_top_item();
@@ -533,6 +536,7 @@ ast::StructDecl* Parser::parse_struct_decl(ast::Visibility visibility,
       std::vector<InternedString> method_type_params;
       std::vector<ast::ConstraintExpr*> method_type_constraints;
       std::vector<bool> method_value_params;
+      std::vector<std::pair<InternedString, ast::ConstraintExpr*>> method_outer_constraints;
       if (match(TokenKind::Less)) {
     DirectiveSplitGuard directive_guard(*this, pos_ - 1, "a generic parameter list", 1);
         do {
@@ -551,6 +555,8 @@ ast::StructDecl* Parser::parse_struct_decl(ast::Visibility visibility,
               is_value_param = true;
               method_type_constraints.push_back(nullptr);
             } else {
+              error(peek(), DiagId::SemaUnsupported,
+                    "inline type parameter constraints are not supported; use a 'where' clause");
               method_type_constraints.push_back(parse_constraint());
             }
           } else {
@@ -585,6 +591,8 @@ ast::StructDecl* Parser::parse_struct_decl(ast::Visibility visibility,
         error(peek(), DiagId::SemaUnsupported,
               "a static method cannot have a move receiver");
       }
+      parse_where_clause(method_type_params, method_type_constraints,
+                         &method_outer_constraints);
       if (!at(TokenKind::LBrace)) {
         error(peek(), DiagId::StructBodyless, "class/struct methods must have a body");
         skip_statement();
@@ -602,6 +610,7 @@ ast::StructDecl* Parser::parse_struct_decl(ast::Visibility visibility,
       method->type_params = std::move(method_type_params);
       method->type_constraints = std::move(method_type_constraints);
       method->value_params = std::move(method_value_params);
+      method->outer_constraints = std::move(method_outer_constraints);
       method->is_const_method = is_const_method;
       method->is_move_method = is_move_method;
       method->is_static_method = member_is_static;
@@ -693,6 +702,8 @@ ast::InterfaceDecl* Parser::parse_interface_decl(ast::Visibility visibility,
           is_value_param = true;
           type_constraints.push_back(nullptr);
         } else {
+          error(peek(), DiagId::SemaUnsupported,
+                "inline type parameter constraints are not supported; use a 'where' clause");
           type_constraints.push_back(parse_constraint());
         }
       } else {
@@ -720,6 +731,7 @@ ast::InterfaceDecl* Parser::parse_interface_decl(ast::Visibility visibility,
       supers.push_back(super);
     } while (match(TokenKind::Comma));
   }
+  parse_where_clause(type_params, type_constraints, nullptr);
   if (!expect(TokenKind::LBrace, "'{'")) {
     skip_top_item();
     return nullptr;
@@ -882,6 +894,8 @@ ast::InterfaceDecl* Parser::parse_interface_decl(ast::Visibility visibility,
             is_value_param = true;
             method_type_constraints.push_back(nullptr);
           } else {
+            error(peek(), DiagId::SemaUnsupported,
+                  "inline type parameter constraints are not supported; use a 'where' clause");
             method_type_constraints.push_back(parse_constraint());
           }
         } else {
@@ -908,6 +922,10 @@ ast::InterfaceDecl* Parser::parse_interface_decl(ast::Visibility visibility,
     const bool method_const = match(TokenKind::KwConst);
     method.is_const = method_const;
     method.is_noexcept = match(TokenKind::KwNoexcept);
+    std::vector<std::pair<InternedString, ast::ConstraintExpr*>> method_outer_constraints;
+    parse_where_clause(method_type_params, method_type_constraints,
+                       &method_outer_constraints);
+    method.outer_constraints = std::move(method_outer_constraints);
     if (modifier_static) {
       if (method_const) {
         error(peek(), DiagId::SemaUnsupported,

@@ -9,7 +9,7 @@ struct Box : Factory {
     static T make<T>(T value) { return value; }
 }
 
-T via<T: Factory>(T value) { return T.make(value); }
+T via<T>(T value) where T: Factory { return T.make(value); }
 
 int main() {
     int x = Box.make(3);

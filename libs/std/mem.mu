@@ -68,7 +68,7 @@ public unsafe void free_aligned(void* pointer) {
 // The caller initializes the object and releases the storage with `free_object<T>`.
 /// # Safety
 /// The returned storage is uninitialized and must be constructed before it is read.
-public unsafe T* alloc_object<T: is_value(T) | is_reference(T)>() {
+public unsafe T* alloc_object<T>() where T: is_value(T) | is_reference(T) {
     if sizeof(T) == 0 {
         // Zero-sized objects need no storage; return a non-null, aligned pointer that is
         // never dereferenced for a memory access (00 decision 107).
@@ -86,7 +86,7 @@ public unsafe T* alloc_object<T: is_value(T) | is_reference(T)>() {
 // Frees storage returned by `alloc_object<T>`; storage only, no destructor (C `free`).
 /// # Safety
 /// `pointer` must come from `alloc_object<T>` and be freed exactly once.
-public unsafe void free_object<T: is_value(T) | is_reference(T)>(T* pointer) {
+public unsafe void free_object<T>(T* pointer) where T: is_value(T) | is_reference(T) {
     if sizeof(T) == 0 { return; }
     // SAFETY: the pointer must come from alloc_object<T> and be freed exactly once.
     unsafe {
@@ -109,7 +109,7 @@ public builtin void destroy_at<T>(T* pointer);
 // Allocates raw storage for `n` values of T. No construction, no zero initialization.
 /// # Safety
 /// The returned storage is uninitialized; the caller constructs the elements before use.
-public unsafe T* alloc_object_array<T: is_value(T) | is_reference(T)>(isize n) {
+public unsafe T* alloc_object_array<T>(isize n) where T: is_value(T) | is_reference(T) {
     if n < 0 { throw InvalidOperationError(); }
     if n == 0 { return null; }
     if sizeof(T) == 0 {
@@ -137,7 +137,7 @@ public unsafe T* alloc_object_array<T: is_value(T) | is_reference(T)>(isize n) {
 // Frees storage returned by `alloc_object_array<T>`; storage only, no destructor.
 /// # Safety
 /// `pointer` must come from `alloc_object_array<T>` and be freed exactly once.
-public unsafe void free_object_array<T: is_value(T) | is_reference(T)>(T* pointer, isize n) {
+public unsafe void free_object_array<T>(T* pointer, isize n) where T: is_value(T) | is_reference(T) {
     if pointer == null or sizeof(T) == 0 { return; }
     // SAFETY: the pointer must come from alloc_object_array<T> and be freed exactly once.
     unsafe {
@@ -150,7 +150,7 @@ public unsafe void free_object_array<T: is_value(T) | is_reference(T)>(T* pointe
 }
 
 // Allocates and default-constructs one T (or a static array T[N]).
-public T* new_object<T: is_value(T) & has_default(T)>() {
+public T* new_object<T>() where T: is_value(T) & has_default(T) {
     T* pointer = null;
     // SAFETY: the pointer is only used for the matching construct/free pair below.
     unsafe { pointer = alloc_object<T>(); }
@@ -170,7 +170,7 @@ public T* new_object<T: is_value(T) & has_default(T)>() {
 }
 
 // Destroys the object and releases its storage.
-public void delete_object<T: is_value(T)>(T* pointer) {
+public void delete_object<T>(T* pointer) where T: is_value(T) {
     if pointer == null { return; }
     // SAFETY: pointer came from new_object and has not been destroyed yet.
     unsafe { destroy_at<T>(pointer); }
@@ -180,7 +180,7 @@ public void delete_object<T: is_value(T)>(T* pointer) {
 
 // Allocates and default-constructs n values. On failure, already constructed elements are
 // destroyed and the storage is released.
-public T* new_object_array<T: is_value(T) & has_default(T)>(isize n) {
+public T* new_object_array<T>(isize n) where T: is_value(T) & has_default(T) {
     if n < 0 { throw InvalidOperationError(); }
     if n == 0 { return null; }
     T* pointer = null;
@@ -218,7 +218,7 @@ public T* new_object_array<T: is_value(T) & has_default(T)>(isize n) {
 }
 
 // Destroys n values and releases their storage.
-public void delete_object_array<T: is_value(T)>(T* pointer, isize n) {
+public void delete_object_array<T>(T* pointer, isize n) where T: is_value(T) {
     if pointer == null { return; }
     isize i = 0;
     while i < n {
@@ -272,13 +272,13 @@ public isize align_up(isize value, isize alignment) {
 // Moves the value out of a slot; the call site writes `take(move slot)`, so the place is
 // moved-from on every exit path, including exceptional ones (S13.3.R04.4).
 // `nothrow_moveable(T)` keeps the safe signature.
-public T take<T: nothrow_moveable(T)>(move T slot) {
+public T take<T>(move T slot) where T: nothrow_moveable(T) {
     return move slot;
 }
 
 // Moves the old value out and refills the slot with `T()`; the caller stays initialized.
-public T take_or_default<T: has_default(T) & nothrow_default(T) & nothrow_moveable(T)>(
-    ref T slot) {
+public T take_or_default<T>(
+    ref T slot) where T: has_default(T) & nothrow_default(T) & nothrow_moveable(T) {
     // SAFETY: the predicates guarantee the move and the refill cannot throw.
     unsafe {
         T old = move slot;
@@ -288,7 +288,7 @@ public T take_or_default<T: has_default(T) & nothrow_default(T) & nothrow_moveab
 }
 
 // Writes `value` into the slot and returns what the slot held.
-public T replace<T: nothrow_assignable(T)>(ref T slot, T value) {
+public T replace<T>(ref T slot, T value) where T: nothrow_assignable(T) {
     // SAFETY: nothrow_assignable(T) guarantees the write cannot throw.
     unsafe {
         T old = move slot;

@@ -7,7 +7,7 @@ public:
     void inc() { n += 1; }
 }
 
-struct Holder<T: sendable(T)> {
+struct Holder<T> where T: sendable(T) {
     T value;
     Holder(T v) { value = v; }
 }

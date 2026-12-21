@@ -21,7 +21,7 @@ class Obj {
 extend Plain with IShow;
 extend Obj with IShow;
 
-int use_show<T: IShow>(T x) { return x.show(); }
+int use_show<T>(T x) where T: IShow { return x.show(); }
 
 int main() {
     // SAFETY: the test uses stdout.

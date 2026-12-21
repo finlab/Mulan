@@ -65,7 +65,7 @@ public:
     }
 }
 
-class GenericVec<T: movable(T)> {
+class GenericVec<T> where T: movable(T) {
 public:
     T* data_ptr;
     isize len;

@@ -5,7 +5,7 @@ use std.string;
 use std.fmt;
 use geo.api;
 
-String render<T: IFormattable>(T value) {
+String render<T>(T value) where T: IFormattable {
     return value.to_string();
 }
 

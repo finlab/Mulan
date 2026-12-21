@@ -14,11 +14,11 @@ class Job : Action {
     }
 }
 
-int run_job<T: is_class(T) & Action>(T job) {
+int run_job<T>(T job) where T: is_class(T) & Action {
     return job.run();
 }
 
-int double_it<T: is_value(T)>(T x) {
+int double_it<T>(T x) where T: is_value(T) {
     return x * 2;
 }
 

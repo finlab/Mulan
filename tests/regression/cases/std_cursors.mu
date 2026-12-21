@@ -4,7 +4,7 @@ use cstd.stdio;
 use std.cursors;
 use std.interfaces;
 
-int sum_cursor<T: ICursor<int>>(T cursor) {
+int sum_cursor<T>(T cursor) where T: ICursor<int> {
     int total = 0;
     for value in cursor {
         total += value;
@@ -24,7 +24,7 @@ struct RefCursorInt : IRefCursor<int> {
     ref int current() { return data[index - 1]; }
 }
 
-int bump_ref<T: IRefCursor<int>>(ref T cursor) {
+int bump_ref<T>(ref T cursor) where T: IRefCursor<int> {
     int total = 0;
     // SAFETY: the cursor owns its inline array; no borrow escapes this loop.
     unsafe {
@@ -48,7 +48,7 @@ struct ConstRefCursorInt : IConstRefCursor<int> {
     const ref int current() { return data[index - 1]; }
 }
 
-int read_const_ref<T: IConstRefCursor<int>>(T cursor) {
+int read_const_ref<T>(T cursor) where T: IConstRefCursor<int> {
     int total = 0;
     // SAFETY: the cursor owns its inline array; no borrow escapes this loop.
     unsafe {
@@ -72,7 +72,7 @@ struct Box : IIndex<int> {
     ref int operator[](isize i) { return data[i]; }
 }
 
-int sum_const_index<T: IConstIndex<int>>(const ref T items) {
+int sum_const_index<T>(const ref T items) where T: IConstIndex<int> {
     int total = 0;
     for i in 0..items.length() {
         total += items[i];
@@ -80,7 +80,7 @@ int sum_const_index<T: IConstIndex<int>>(const ref T items) {
     return total;
 }
 
-int bump_index<T: IIndex<int>>(ref T items) {
+int bump_index<T>(ref T items) where T: IIndex<int> {
     int total = 0;
     for i in 0..items.length() {
         items[i] = items[i] + 1;

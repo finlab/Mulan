@@ -209,6 +209,259 @@ bool HirBuilder::unit_imported(std::uint32_t unit) const {
   return false;
 }
 
+bool HirBuilder::same_constraint_list(
+    const std::vector<ast::ConstraintExpr*>& left,
+    const std::vector<ast::ConstraintExpr*>& right) const {
+  if (left.size() != right.size()) return false;
+  for (std::size_t i = 0; i < left.size(); ++i) {
+    const ast::ConstraintExpr* l = left[i];
+    const ast::ConstraintExpr* r = right[i];
+    if ((l == nullptr) != (r == nullptr)) return false;
+    if (l == nullptr) continue;
+    if (sources_.text(l->span) != sources_.text(r->span)) return false;
+  }
+  return true;
+}
+
+bool HirBuilder::same_value_param_shape(const std::vector<bool>& left,
+                                        const std::vector<bool>& right) const {
+  const std::size_t count = std::max(left.size(), right.size());
+  for (std::size_t i = 0; i < count; ++i) {
+    const bool l = i < left.size() && left[i];
+    const bool r = i < right.size() && right[i];
+    if (l != r) return false;
+  }
+  return true;
+}
+
+bool HirBuilder::same_outer_constraint_list(
+    const std::vector<std::pair<InternedString, ast::ConstraintExpr*>>& left,
+    const std::vector<std::pair<InternedString, ast::ConstraintExpr*>>& right) const {
+  if (left.size() != right.size()) return false;
+  for (std::size_t i = 0; i < left.size(); ++i) {
+    if (left[i].first != right[i].first) return false;
+    const ast::ConstraintExpr* l = left[i].second;
+    const ast::ConstraintExpr* r = right[i].second;
+    if ((l == nullptr) != (r == nullptr)) return false;
+    if (l == nullptr) continue;
+    if (sources_.text(l->span) != sources_.text(r->span)) return false;
+  }
+  return true;
+}
+
+std::string HirBuilder::outer_where_key(
+    const std::vector<std::pair<InternedString, ast::ConstraintExpr*>>& constraints) const {
+  std::string key;
+  for (const auto& [param, constraint] : constraints) {
+    if (constraint == nullptr) continue;
+    key += std::string(interner_.view(param));
+    key += ':';
+    key += std::string(sources_.text(constraint->span));
+    key += ';';
+  }
+  return key;
+}
+
+bool HirBuilder::func_has_where(const ast::FuncDecl& declaration) const {
+  if (!declaration.outer_constraints.empty()) return true;
+  for (const ast::ConstraintExpr* constraint : declaration.type_constraints) {
+    if (constraint != nullptr) return true;
+  }
+  return false;
+}
+
+bool HirBuilder::generic_constraints_satisfied(
+    const std::vector<InternedString>& params,
+    const std::vector<ast::ConstraintExpr*>& constraints,
+    const std::vector<bool>& value_flags, const std::vector<TypeId>& type_args,
+    const std::vector<std::int64_t>& value_args, std::uint32_t unit) {
+  const std::uint32_t saved_unit = current_unit_;
+  const auto saved_bindings = type_bindings_;
+  const auto saved_consumer = conformance_consumer_override_;
+  current_unit_ = unit;
+  conformance_consumer_override_ = saved_unit;
+  type_bindings_.clear();
+  std::vector<TypeId> param_types(params.size(), TypeId{});
+  {
+    std::size_t type_index = 0;
+    std::size_t value_index = 0;
+    for (std::size_t i = 0; i < params.size(); ++i) {
+      const bool is_value = i < value_flags.size() && value_flags[i];
+      if (is_value) {
+        if (value_index < value_args.size()) ++value_index;
+        continue;
+      }
+      if (type_index < type_args.size()) {
+        param_types[i] = type_args[type_index];
+        type_bindings_[params[i]] = type_args[type_index];
+      }
+      ++type_index;
+    }
+  }
+  bool ok = true;
+  for (std::size_t i = 0; i < params.size(); ++i) {
+    const bool is_value = i < value_flags.size() && value_flags[i];
+    if (is_value || i >= constraints.size() || constraints[i] == nullptr) continue;
+    if (!types_.valid(param_types[i]) || types_.is_error(param_types[i])) continue;
+    if (evaluate_constraint(param_types[i], *constraints[i]) ==
+        ConstraintOutcome::Unsatisfied) {
+      ok = false;
+      break;
+    }
+  }
+  current_unit_ = saved_unit;
+  type_bindings_ = saved_bindings;
+  conformance_consumer_override_ = saved_consumer;
+  return ok;
+}
+
+const HirBuilder::GenericDecl& HirBuilder::select_generic_class(
+    const std::vector<GenericDecl>& candidates, const std::vector<TypeId>& type_args,
+    const std::vector<std::int64_t>& value_args, Span) {
+  for (const GenericDecl& candidate : candidates) {
+    if (candidate.declaration == nullptr) continue;
+    const ast::StructDecl& d = *candidate.declaration;
+    if (generic_constraints_satisfied(d.type_params, d.type_constraints,
+                                      d.value_params, type_args, value_args,
+                                      candidate.unit)) {
+      return candidate;
+    }
+  }
+  return candidates.front();
+}
+
+const HirBuilder::GenericVariantDecl& HirBuilder::select_generic_variant(
+    const std::vector<GenericVariantDecl>& candidates,
+    const std::vector<TypeId>& type_args, Span) {
+  for (const GenericVariantDecl& candidate : candidates) {
+    if (candidate.declaration == nullptr) continue;
+    const ast::VariantDecl& d = *candidate.declaration;
+    if (generic_constraints_satisfied(d.type_params, d.type_constraints, {},
+                                      type_args, {}, candidate.unit)) {
+      return candidate;
+    }
+  }
+  return candidates.front();
+}
+
+const HirBuilder::GenericUnionDecl& HirBuilder::select_generic_union(
+    const std::vector<GenericUnionDecl>& candidates,
+    const std::vector<TypeId>& type_args,
+    const std::vector<std::int64_t>& value_args, Span) {
+  for (const GenericUnionDecl& candidate : candidates) {
+    if (candidate.declaration == nullptr) continue;
+    const ast::UnionDecl& d = *candidate.declaration;
+    if (generic_constraints_satisfied(d.type_params, d.type_constraints,
+                                      d.value_params, type_args, value_args,
+                                      candidate.unit)) {
+      return candidate;
+    }
+  }
+  return candidates.front();
+}
+
+const HirBuilder::GenericInterfaceDecl& HirBuilder::select_generic_interface(
+    const std::vector<GenericInterfaceDecl>& candidates,
+    const std::vector<TypeId>& type_args,
+    const std::vector<std::int64_t>& value_args, Span) {
+  for (const GenericInterfaceDecl& candidate : candidates) {
+    if (candidate.declaration == nullptr) continue;
+    const ast::InterfaceDecl& d = *candidate.declaration;
+    if (generic_constraints_satisfied(d.type_params, d.type_constraints,
+                                      d.value_params, type_args, value_args,
+                                      candidate.unit)) {
+      return candidate;
+    }
+  }
+  return candidates.front();
+}
+
+void HirBuilder::register_method_constraints(
+    FuncId id,
+    const std::vector<std::pair<InternedString, ast::ConstraintExpr*>>& outer_constraints,
+    std::uint32_t unit,
+    const std::vector<std::pair<InternedString, TypeId>>& bindings) {
+  if (!id.valid()) return;
+  method_outer_keys_[id.value()] = outer_where_key(outer_constraints);
+  if (outer_constraints.empty()) return;
+  MethodConstraintCheck check;
+  check.unit = unit;
+  check.bindings = bindings;
+  for (const auto& [param, constraint] : outer_constraints) {
+    if (constraint == nullptr) continue;
+    check.constraints.emplace_back(param, constraint);
+  }
+  if (!check.constraints.empty()) method_constraints_[id.value()] = std::move(check);
+}
+
+bool HirBuilder::method_constraints_hold(FuncId id, std::string* unmet) {
+  const auto found = method_constraints_.find(id.value());
+  if (found == method_constraints_.end()) return true;
+  const MethodConstraintCheck& check = found->second;
+  const std::uint32_t saved_unit = current_unit_;
+  const auto saved_bindings = type_bindings_;
+  const auto saved_consumer = conformance_consumer_override_;
+  current_unit_ = check.unit;
+  type_bindings_.clear();
+  for (const auto& [name, type] : check.bindings) type_bindings_[name] = type;
+  conformance_consumer_override_ = saved_unit;
+  bool ok = true;
+  for (const auto& [param, constraint] : check.constraints) {
+    TypeId actual{};
+    for (const auto& [name, type] : check.bindings) {
+      if (name == param) { actual = type; break; }
+    }
+    if (!types_.valid(actual)) continue;
+    if (evaluate_constraint(actual, *constraint) == ConstraintOutcome::Unsatisfied) {
+      ok = false;
+      if (unmet != nullptr) {
+        *unmet = "requires 'where " + std::string(interner_.view(param)) + ": " +
+                 std::string(sources_.text(constraint->span)) + "'";
+      }
+      break;
+    }
+  }
+  current_unit_ = saved_unit;
+  type_bindings_ = saved_bindings;
+  conformance_consumer_override_ = saved_consumer;
+  return ok;
+}
+
+bool HirBuilder::outer_constraints_hold(
+    const ast::FuncDecl& declaration, std::uint32_t unit,
+    const std::vector<std::pair<InternedString, TypeId>>& bindings,
+    std::string* unmet) {
+  if (declaration.outer_constraints.empty()) return true;
+  const std::uint32_t saved_unit = current_unit_;
+  const auto saved_bindings = type_bindings_;
+  const auto saved_consumer = conformance_consumer_override_;
+  current_unit_ = unit;
+  type_bindings_.clear();
+  for (const auto& [name, type] : bindings) type_bindings_[name] = type;
+  conformance_consumer_override_ = saved_unit;
+  bool ok = true;
+  for (const auto& [param, constraint] : declaration.outer_constraints) {
+    if (constraint == nullptr) continue;
+    TypeId actual{};
+    for (const auto& [name, type] : bindings) {
+      if (name == param) { actual = type; break; }
+    }
+    if (!types_.valid(actual)) continue;
+    if (evaluate_constraint(actual, *constraint) == ConstraintOutcome::Unsatisfied) {
+      ok = false;
+      if (unmet != nullptr) {
+        *unmet = "requires 'where " + std::string(interner_.view(param)) + ": " +
+                 std::string(sources_.text(constraint->span)) + "'";
+      }
+      break;
+    }
+  }
+  current_unit_ = saved_unit;
+  type_bindings_ = saved_bindings;
+  conformance_consumer_override_ = saved_consumer;
+  return ok;
+}
+
 bool HirBuilder::method_visible(std::uint64_t key) const {
   const auto found = extension_method_units_.find(key);
   if (found == extension_method_units_.end()) return true;
@@ -234,12 +487,18 @@ HirBuilder::MethodResolution HirBuilder::resolve_method(TypeId owner, InternedSt
   MethodResolution resolution;
   bool hidden_default = false;
   std::uint32_t hidden_default_unit = 0;
+  std::string constraint_message;
   const auto consider = [&](FuncId id) {
     if (default_method_sources_.contains(id.value()) && !default_method_visible(id)) {
       if (!hidden_default) {
         hidden_default = true;
         hidden_default_unit = default_method_sources_.at(id.value()).unit;
       }
+      return false;
+    }
+    std::string unmet;
+    if (!method_constraints_hold(id, &unmet)) {
+      if (constraint_message.empty()) constraint_message = unmet;
       return false;
     }
     if (types_.is_const(owner) && !callable_on_const(id)) return false;
@@ -257,11 +516,42 @@ HirBuilder::MethodResolution HirBuilder::resolve_method(TypeId owner, InternedSt
         if (consider(candidate.id)) viable.push_back(candidate.id);
       }
     }
-    if (viable.size() == 1) {
-      resolution.id = viable.front();
+    std::vector<FuncId> collapsed;
+    for (FuncId candidate : viable) {
+      bool same_group = false;
+      for (FuncId kept : collapsed) {
+        if (same_mulan_signature(unit_.function(kept), unit_.function(candidate))) {
+          same_group = true;
+          break;
+        }
+      }
+      if (same_group) continue;
+      // Within a same-signature group, prefer the first constrained member in source
+      // order; an unconstrained declaration is only a fallback when no constrained
+      // member is viable.
+      bool candidate_constrained = !method_outer_keys_[candidate.value()].empty();
+      if (!candidate_constrained) {
+        for (FuncId later : viable) {
+          if (same_mulan_signature(unit_.function(candidate), unit_.function(later)) &&
+              !method_outer_keys_[later.value()].empty() &&
+              std::find(collapsed.begin(), collapsed.end(), later) == collapsed.end() &&
+              std::find(viable.begin(), viable.end(), later) != viable.end()) {
+            // A constrained later candidate that is viable wins over the fallback.
+            candidate = later;
+            break;
+          }
+        }
+      }
+      collapsed.push_back(candidate);
+    }
+    if (collapsed.size() == 1) {
+      resolution.id = collapsed.front();
       resolution.found = true;
-    } else if (viable.size() > 1) {
-      resolution.overloads = std::move(viable);
+    } else if (collapsed.size() > 1) {
+      resolution.overloads = std::move(collapsed);
+    } else if (!constraint_message.empty()) {
+      resolution.constraint_violation = true;
+      resolution.constraint_message = constraint_message;
     } else if (hidden_default) {
       resolution.has_invisible = true;
       resolution.invisible_unit = hidden_default_unit;
@@ -288,12 +578,18 @@ HirBuilder::MethodResolution HirBuilder::resolve_method(TypeId owner, InternedSt
     hidden_unit = fallback_unit;
     return false;
   };
-  std::vector<FuncId> visible;
+  std::vector<std::pair<FuncId, std::uint32_t>> visible;
+  const auto constraint_ok = [&](FuncId id) {
+    std::string unmet;
+    if (method_constraints_hold(id, &unmet)) return true;
+    if (constraint_message.empty()) constraint_message = unmet;
+    return false;
+  };
   if (primary != method_ids_.end()) {
     const std::uint32_t unit = extension_method_units_.at(key);
     std::uint32_t hidden_unit = unit;
     if (extension_candidate_visible(primary->second, unit, hidden_unit)) {
-      visible.push_back(primary->second);
+      if (constraint_ok(primary->second)) visible.emplace_back(primary->second, unit);
     } else {
       resolution.has_invisible = true;
       resolution.invisible_private = hidden_private;
@@ -305,7 +601,7 @@ HirBuilder::MethodResolution HirBuilder::resolve_method(TypeId owner, InternedSt
     for (const ExtensionMethodInstance& candidate : extras->second) {
       std::uint32_t hidden_unit = candidate.unit;
       if (extension_candidate_visible(candidate.id, candidate.unit, hidden_unit)) {
-        visible.push_back(candidate.id);
+        if (constraint_ok(candidate.id)) visible.emplace_back(candidate.id, candidate.unit);
       } else if (!resolution.has_invisible) {
         resolution.has_invisible = true;
         resolution.invisible_private = hidden_private;
@@ -313,11 +609,43 @@ HirBuilder::MethodResolution HirBuilder::resolve_method(TypeId owner, InternedSt
       }
     }
   }
-  if (visible.size() == 1) {
-    resolution.id = visible.front();
+  std::vector<FuncId> collapsed;
+  for (std::size_t i = 0; i < visible.size(); ++i) {
+    const auto [candidate, unit] = visible[i];
+    bool same_group = false;
+    for (FuncId kept : collapsed) {
+      for (const auto& [other, other_unit] : visible) {
+        if (other == kept && other_unit == unit &&
+            same_mulan_signature(unit_.function(kept), unit_.function(candidate))) {
+          same_group = true;
+          break;
+        }
+      }
+      if (same_group) break;
+    }
+    if (same_group) continue;
+    FuncId chosen = candidate;
+    if (method_outer_keys_[candidate.value()].empty()) {
+      for (const auto& [other, other_unit] : visible) {
+        if (other_unit == unit &&
+            !method_outer_keys_[other.value()].empty() &&
+            same_mulan_signature(unit_.function(candidate), unit_.function(other)) &&
+            std::find(collapsed.begin(), collapsed.end(), other) == collapsed.end()) {
+          chosen = other;
+          break;
+        }
+      }
+    }
+    collapsed.push_back(chosen);
+  }
+  if (collapsed.size() == 1) {
+    resolution.id = collapsed.front();
     resolution.found = true;
-  } else if (visible.size() > 1) {
-    resolution.overloads = std::move(visible);
+  } else if (collapsed.size() > 1) {
+    resolution.overloads = std::move(collapsed);
+  } else if (!constraint_message.empty()) {
+    resolution.constraint_violation = true;
+    resolution.constraint_message = constraint_message;
   }
   if (resolution.found && types_.is_const(owner) &&
       !callable_on_const(resolution.id)) {

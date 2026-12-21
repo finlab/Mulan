@@ -69,8 +69,8 @@ HirExprId HirBuilder::build_call_expression(const ast::CallExpr& call, const ast
           // `B<T>(field = expr)` names aggregate fields of a generic struct.
           if (!construction) {
             if (const auto generic = generic_decls_.find(generic_name);
-                generic != generic_decls_.end() &&
-                !generic->second.declaration->is_class) {
+                generic != generic_decls_.end() && !generic->second.empty() &&
+                !generic->second.front().declaration->is_class) {
               construction = true;
             }
           }
@@ -1145,6 +1145,12 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
           return make_error(expr.span);
         }
         MethodResolution resolved = resolve_method(receiver_type, member.field);
+        if (resolved.constraint_violation) {
+          error(expr.span, DiagId::SemaUnsupported,
+                "method '" + std::string(interner_.view(member.field)) + "' " +
+                    resolved.constraint_message);
+          return make_error(expr.span);
+        }
         if (resolved.const_violation) {
           error(expr.span, DiagId::SemaConstMethod,
                 "cannot call non-const method '" +

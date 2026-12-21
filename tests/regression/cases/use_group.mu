@@ -17,7 +17,7 @@ struct Slot : IConstIndex<int> {
     int operator[](isize i) const { return v; }
 }
 
-int sum<T: IConstIndex<int>>(const ref T slot) {
+int sum<T>(const ref T slot) where T: IConstIndex<int> {
     int total = 0;
     for i in 0..slot.length() {
         total += slot[i];

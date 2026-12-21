@@ -18,7 +18,7 @@ struct CtorEmpty {
 #if sizeof(Empty) == 0 { const int ZST_IF = 1; }
 #else { const int ZST_IF = 0; }
 
-int predicate_ok<T: is_pod(T) & copyable(T) & has_default(T)>() {
+int predicate_ok<T>() where T: is_pod(T) & copyable(T) & has_default(T) {
     return 1;
 }
 

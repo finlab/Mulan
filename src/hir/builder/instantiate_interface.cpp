@@ -36,7 +36,8 @@ using namespace hir_detail;
 TypeId HirBuilder::instantiate_interface(
     const ast::InterfaceDecl* declaration, std::uint32_t unit,
     const std::vector<TypeId>& arguments,
-    const std::vector<std::int64_t>& value_arguments, Span span) {
+    const std::vector<std::int64_t>& value_arguments, Span span,
+    std::uint32_t ordinal) {
   std::size_t type_param_count = 0;
   for (std::size_t i = 0; i < declaration->type_params.size(); ++i) {
     if (i >= declaration->value_params.size() || !declaration->value_params[i]) {
@@ -52,7 +53,9 @@ TypeId HirBuilder::instantiate_interface(
     return types_.error_type();
   }
   std::string instance_key = "gi" + std::to_string(unit) + "$" +
-                             std::string(interner_.view(declaration->name)) + "<";
+                             std::string(interner_.view(declaration->name));
+  if (ordinal != 0) instance_key += "#" + std::to_string(ordinal);
+  instance_key += "<";
   for (TypeId argument : arguments) {
     instance_key += std::to_string(argument.value()) + ",";
   }
@@ -364,11 +367,14 @@ std::optional<FuncId> HirBuilder::synthesize_static_interface_default(
     lowered.params.push_back(local);
   }
   const FuncId id = unit_.add_function(std::move(apply_returns_ref(lowered)));
+  register_method_constraints(id, signature.declaration->outer_constraints, interface_unit, bindings);
   static_method_ids_.emplace(key, id);
   static_method_private_.emplace(key, false);
-  bodies_.push_back({id, nullptr, signature.declaration->body, interface_type,
-                     LocalId{}, false, interface_unit, std::move(bindings),
-                     std::move(value_bindings), true, {}});
+  if (method_constraints_hold(id)) {
+    bodies_.push_back({id, nullptr, signature.declaration->body, interface_type,
+                       LocalId{}, false, interface_unit, std::move(bindings),
+                       std::move(value_bindings), true, {}});
+  }
   current_unit_ = saved_unit;
   type_bindings_ = saved_bindings;
   value_bindings_ = saved_values;
@@ -472,14 +478,17 @@ void HirBuilder::synthesize_static_interface_defaults(
         synthesized.params.push_back(local);
       }
       const FuncId id = unit_.add_function(std::move(apply_returns_ref(synthesized)));
+      register_method_constraints(id, signature.declaration->outer_constraints, interface_unit, bindings);
       static_method_ids_.emplace(key, id);
       static_method_private_.emplace(key, false);
       synthesized_static_defaults_[key] = {interface_type, signature.declaration};
       default_static_sources_[key] = {interface_type, signature.declaration, source_unit,
                                       source_visibility};
-      bodies_.push_back({id, nullptr, signature.declaration->body, instance,
-                         LocalId{}, false, interface_unit, bindings, value_bindings,
-                         true, {}});
+      if (method_constraints_hold(id)) {
+        bodies_.push_back({id, nullptr, signature.declaration->body, instance,
+                           LocalId{}, false, interface_unit, bindings, value_bindings,
+                           true, {}});
+      }
       current_unit_ = saved_unit;
     }
   }
@@ -602,11 +611,15 @@ void HirBuilder::synthesize_interface_defaults(
         synthesized.returns_const_ref = signature.returns_const_ref;
         build_parameters(synthesized);
         const FuncId id = unit_.add_function(std::move(apply_returns_ref(synthesized)));
+        register_method_constraints(id, signature.declaration->outer_constraints, interface_unit,
+                                    default_bindings);
         operator_ids_[key].push_back(id);
         operator_types_.insert(instance.value());
-        bodies_.push_back({id, nullptr, signature.declaration->body, instance,
-                           LocalId{}, signature.is_const, interface_unit,
-                           default_bindings, value_bindings, true, {}});
+        if (method_constraints_hold(id)) {
+          bodies_.push_back({id, nullptr, signature.declaration->body, instance,
+                             LocalId{}, signature.is_const, interface_unit,
+                             default_bindings, value_bindings, true, {}});
+        }
         current_unit_ = saved_unit;
         continue;
       }
@@ -644,14 +657,18 @@ void HirBuilder::synthesize_interface_defaults(
         synthesized.returns_const_ref = signature.returns_const_ref;
         build_parameters(synthesized);
         const FuncId id = unit_.add_function(std::move(apply_returns_ref(synthesized)));
+        register_method_constraints(id, signature.declaration->outer_constraints, interface_unit,
+                                    default_bindings);
         static_method_ids_.emplace(key, id);
         synthesized_static_defaults_[key] = {interface_type, signature.declaration};
         default_static_sources_[key] = {interface_type, signature.declaration,
                                         source_unit, source_visibility};
         static_method_private_.emplace(key, false);
-        bodies_.push_back({id, nullptr, signature.declaration->body, instance,
-                           LocalId{}, false, interface_unit, default_bindings,
-                           value_bindings, true, {}});
+        if (method_constraints_hold(id)) {
+          bodies_.push_back({id, nullptr, signature.declaration->body, instance,
+                             LocalId{}, false, interface_unit, default_bindings,
+                             value_bindings, true, {}});
+        }
         current_unit_ = saved_unit;
         continue;
       }
@@ -712,6 +729,8 @@ void HirBuilder::synthesize_interface_defaults(
       synthesized.params.push_back(this_local);
       build_parameters(synthesized);
       const FuncId id = unit_.add_function(std::move(apply_returns_ref(synthesized)));
+      register_method_constraints(id, signature.declaration->outer_constraints, interface_unit,
+                                  default_bindings);
       if (method_ids_.contains(key)) {
         extra_extension_methods_[key].push_back({id, interface_unit});
       } else {
@@ -720,9 +739,11 @@ void HirBuilder::synthesize_interface_defaults(
       }
       default_method_sources_[id.value()] = {interface_type, signature.declaration,
                                              source_unit, source_visibility};
-      bodies_.push_back({id, nullptr, signature.declaration->body, instance,
-                         this_local, signature.is_const, interface_unit,
-                         default_bindings, value_bindings, false, {}});
+      if (method_constraints_hold(id)) {
+        bodies_.push_back({id, nullptr, signature.declaration->body, instance,
+                           this_local, signature.is_const, interface_unit,
+                           default_bindings, value_bindings, false, {}});
+      }
       current_unit_ = saved_unit;
     }
   }

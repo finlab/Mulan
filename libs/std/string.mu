@@ -640,7 +640,7 @@ public extend String {
     }
 
     // Joins cursor elements with this string as the separator; the cursor is consumed.
-    String join<T: ICursor<String>>(T parts) const {
+    String join<T>(T parts) const where T: ICursor<String> {
         String self = String();
         // SAFETY: the receiver is a live value for the duration of this call.
         unsafe { self = *this; }
@@ -661,7 +661,7 @@ public extend String {
 
     // Joins a borrowed (const-ref) cursor such as Vector<String>.items(); the cursor is
     // consumed. Elements are copied into the builder through `current()`.
-    String join<T: IConstRefCursor<String>>(T parts) const {
+    String join<T>(T parts) const where T: IConstRefCursor<String> {
         String self = String();
         // SAFETY: the receiver is a live value for the duration of this call.
         unsafe { self = *this; }

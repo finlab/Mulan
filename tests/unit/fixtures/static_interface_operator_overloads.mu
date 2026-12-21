@@ -19,11 +19,11 @@ struct S : Addable<int> {
     }
 }
 
-T add_value<T: Addable<int>>(T value, int amount) {
+T add_value<T>(T value, int amount) where T: Addable<int> {
     return value + amount;
 }
 
-T add_self<T: Addable<int>>(T left, T right) {
+T add_self<T>(T left, T right) where T: Addable<int> {
     return left + right;
 }
 

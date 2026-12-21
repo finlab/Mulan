@@ -71,6 +71,6 @@ public String to_string(String value) {
 // User-defined/enum/library values implementing IFormattable. Passing by value lets enum
 // constants and temporary values use the same spelling; use the direct member method
 // `value.to_string()` / f-string when a non-copyable lvalue must not be copied.
-public String to_string<T: IFormattable>(T value) {
+public String to_string<T>(T value) where T: IFormattable {
     return value.to_string();
 }

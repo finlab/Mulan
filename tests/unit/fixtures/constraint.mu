@@ -8,11 +8,11 @@ class Good : Ident {
     int id() const { return v; }
 }
 
-T pass<T: Ident>(T x) {
+T pass<T>(T x) where T: Ident {
     return x;
 }
 
-class Wrap<T: Ident> {
+class Wrap<T> where T: Ident {
     T v;
     Wrap(T x) { v = x; }
     T get() const { return v; }

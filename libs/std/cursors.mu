@@ -15,7 +15,7 @@ public interface ICursor<T> {
 
     // Collects the remaining elements into a dense array (consumes this cursor).
     // Requires T to be default-constructible and movable; checked when instantiated.
-    T[] to_array() {
+    T[] to_array() where T: (has_default(T) | is_reference(T)) & movable(T) {
         T[] buffer = new T[0];
         isize length = 0;
         while true {
@@ -513,7 +513,7 @@ public extend IConstRefCursor<T> {
 
     // Collects the remaining borrowed elements by copying them into a dense array.
     // Requires T to be copyable and default-constructible; checked when called.
-    T[] to_array() move {
+    T[] to_array() move where T: copyable(T) & (has_default(T) | is_reference(T)) & movable(T) {
         T[] buffer = new T[0];
         isize length = 0;
         while this.next() {

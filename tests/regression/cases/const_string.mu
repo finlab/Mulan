@@ -1,7 +1,7 @@
 unit const_string;
 use std.string;
 
-bool check<T: is_const(T)>() { return true; }
+bool check<T>() where T: is_const(T) { return true; }
 
 int main() {
     if not check<String>() { return 8; }

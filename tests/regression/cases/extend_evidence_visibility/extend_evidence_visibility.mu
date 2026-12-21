@@ -5,7 +5,7 @@ use liba.defs;
 use liba.extpub;
 use liba.consumer;
 
-int takes<T: IShow>(T x) {
+int takes<T>(T x) where T: IShow {
     return x.show();
 }
 

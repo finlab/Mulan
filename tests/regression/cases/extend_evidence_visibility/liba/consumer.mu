@@ -3,7 +3,7 @@ public unit;
 use liba.defs;
 use liba.extint;
 
-int takes_internal<T: IShow>(T x) {
+int takes_internal<T>(T x) where T: IShow {
     return x.show();
 }
 

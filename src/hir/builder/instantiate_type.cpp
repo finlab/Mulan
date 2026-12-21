@@ -51,7 +51,9 @@ TypeId HirBuilder::instantiate_generic_class(
     return types_.error_type();
   }
   std::string instance_key = "g" + std::to_string(generic.unit) + "$" +
-                             std::string(interner_.view(declaration->name)) + "<";
+                             std::string(interner_.view(declaration->name));
+  if (generic.ordinal != 0) instance_key += "#" + std::to_string(generic.ordinal);
+  instance_key += "<";
   for (TypeId argument : arguments) {
     instance_key += std::to_string(argument.value()) + ",";
   }
@@ -260,7 +262,11 @@ TypeId HirBuilder::instantiate_generic_class(
         const std::uint64_t key = method_key(instance, method->name);
         if (const auto existing = generic_methods_.find(key);
             existing != generic_methods_.end()) {
-          if (same_generic_signature(*existing->second.declaration, *method)) {
+          if (same_generic_signature(*existing->second.declaration, *method) &&
+              same_constraint_list(existing->second.declaration->type_constraints,
+                                   method->type_constraints) &&
+              same_outer_constraint_list(existing->second.declaration->outer_constraints,
+                                         method->outer_constraints)) {
             error(method->span, DiagId::SemaDuplicateName,
                   "duplicate generic static method '" +
                       std::string(interner_.view(method->name)) + "'");
@@ -279,7 +285,11 @@ TypeId HirBuilder::instantiate_generic_class(
       const std::uint64_t key = method_key(instance, method->name);
       if (const auto existing = generic_methods_.find(key);
           existing != generic_methods_.end()) {
-        if (same_generic_signature(*existing->second.declaration, *method)) {
+        if (same_generic_signature(*existing->second.declaration, *method) &&
+            same_constraint_list(existing->second.declaration->type_constraints,
+                                 method->type_constraints) &&
+            same_outer_constraint_list(existing->second.declaration->outer_constraints,
+                                       method->outer_constraints)) {
           error(method->span, DiagId::SemaDuplicateName,
                 "duplicate generic method '" +
                     std::string(interner_.view(method->name)) + "'");
@@ -325,21 +335,28 @@ TypeId HirBuilder::instantiate_generic_class(
     }
     if (!method->is_constructor && !method->is_destructor && !method->is_operator) {
       const std::uint64_t duplicate_key = method_key(instance, method->name);
+      const std::string new_outer_key = outer_where_key(method->outer_constraints);
       const auto same_existing = [&](FuncId existing) {
         return same_method_signature(*method, unit_.function(existing), is_static);
+      };
+      const auto same_where = [&](FuncId existing) {
+        const auto found = method_outer_keys_.find(existing.value());
+        return (found == method_outer_keys_.end() ? std::string() : found->second) ==
+               new_outer_key;
       };
       bool duplicate = false;
       if (is_static) {
         if (method_ids_.contains(duplicate_key)) {
           duplicate = true;
         } else if (static_method_ids_.contains(duplicate_key) &&
-                   same_existing(static_method_ids_.at(duplicate_key))) {
+                   same_existing(static_method_ids_.at(duplicate_key)) &&
+                   same_where(static_method_ids_.at(duplicate_key))) {
           duplicate = true;
         } else if (const auto overloads =
                        static_method_overloads_.find(duplicate_key);
                    overloads != static_method_overloads_.end()) {
           for (FuncId existing : overloads->second) {
-            if (same_existing(existing)) {
+            if (same_existing(existing) && same_where(existing)) {
               duplicate = true;
               break;
             }
@@ -348,13 +365,15 @@ TypeId HirBuilder::instantiate_generic_class(
       } else if (static_method_ids_.contains(duplicate_key)) {
         duplicate = true;
       } else if (method_ids_.contains(duplicate_key) &&
-                 same_existing(method_ids_.at(duplicate_key))) {
+                 same_existing(method_ids_.at(duplicate_key)) &&
+                 same_where(method_ids_.at(duplicate_key))) {
         duplicate = true;
       } else if (const auto extras =
                      extra_extension_methods_.find(duplicate_key);
                  extras != extra_extension_methods_.end()) {
         for (const ExtensionMethodInstance& existing : extras->second) {
-          if (existing.unit == generic.unit && same_existing(existing.id)) {
+          if (existing.unit == generic.unit && same_existing(existing.id) &&
+              same_where(existing.id)) {
             duplicate = true;
             break;
           }
@@ -421,6 +440,7 @@ TypeId HirBuilder::instantiate_generic_class(
       lowered.params.push_back(local);
     }
     const FuncId id = unit_.add_function(std::move(apply_returns_ref(lowered)));
+    register_method_constraints(id, method->outer_constraints, generic.unit, bindings);
     if (current_func_id_.valid()) current_ = &unit_.function(current_func_id_);
     if (method->is_constructor) {
       ctor_lists_[instance.value()].push_back(id);
@@ -471,8 +491,10 @@ TypeId HirBuilder::instantiate_generic_class(
         }
       }
     }
-    bodies_.push_back({id, method, nullptr, instance, this_local,
-                       method->is_const_method, generic.unit, bindings, {}, is_static, {}});
+    if (method_constraints_hold(id)) {
+      bodies_.push_back({id, method, nullptr, instance, this_local,
+                         method->is_const_method, generic.unit, bindings, {}, is_static, {}});
+    }
   }
   if (!ctor_lists_.contains(instance.value())) {
     bool has_default = false;
@@ -556,7 +578,9 @@ TypeId HirBuilder::instantiate_generic_variant(
     return types_.error_type();
   }
   std::string instance_key = "gv" + std::to_string(generic.unit) + "$" +
-                             std::string(interner_.view(declaration->name)) + "<";
+                             std::string(interner_.view(declaration->name));
+  if (generic.ordinal != 0) instance_key += "#" + std::to_string(generic.ordinal);
+  instance_key += "<";
   for (TypeId argument : arguments) {
     instance_key += std::to_string(argument.value()) + ",";
   }
@@ -660,7 +684,9 @@ TypeId HirBuilder::instantiate_generic_union(
     return types_.error_type();
   }
   std::string instance_key = "gu" + std::to_string(generic.unit) + "$" +
-                             std::string(interner_.view(declaration->name)) + "<";
+                             std::string(interner_.view(declaration->name));
+  if (generic.ordinal != 0) instance_key += "#" + std::to_string(generic.ordinal);
+  instance_key += "<";
   for (TypeId argument : arguments) {
     instance_key += std::to_string(argument.value()) + ",";
   }

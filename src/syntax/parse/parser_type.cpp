@@ -74,6 +74,64 @@ ast::ConstraintExpr* Parser::parse_constraint_term() {
   return left;
 }
 
+bool Parser::at_where_clause() const {
+  return at(TokenKind::Identifier) && token_text(peek()) == "where";
+}
+
+void Parser::parse_where_clause(
+    const std::vector<InternedString>& type_params,
+    std::vector<ast::ConstraintExpr*>& type_constraints,
+    std::vector<std::pair<InternedString, ast::ConstraintExpr*>>* outer_constraints) {
+  if (!at_where_clause()) return;
+  advance();  // 'where'
+  do {
+    if (!at(TokenKind::Identifier)) {
+      error(peek(), DiagId::ParseExpectedToken,
+            "expected a type parameter name after 'where'");
+      return;
+    }
+    const Token name_token = peek();
+    const std::string_view name_text = token_text(name_token);
+    if (name_text == "where" || name_text == "typeof") {
+      error(name_token, DiagId::SemaUnsupported,
+            "`" + std::string(name_text) +
+                "` is reserved for a future extension and cannot be used as an identifier");
+      advance();
+      return;
+    }
+    const InternedString name = interner_.intern(name_text);
+    advance();
+    if (!expect(TokenKind::Colon, "':' after a where-clause type parameter")) return;
+    const Span constraint_start = peek().span;
+    ast::ConstraintExpr* constraint = parse_constraint();
+    if (constraint == nullptr) return;
+    constraint->span = Span{constraint_start.file, constraint_start.begin,
+                            previous_token().span.end};
+    bool matched = false;
+    for (std::size_t i = 0; i < type_params.size(); ++i) {
+      if (type_params[i] != name) continue;
+      matched = true;
+      if (i < type_constraints.size() && type_constraints[i] != nullptr) {
+        error(name_token.span, DiagId::SemaDuplicateName,
+              "duplicate constraint for type parameter '" + std::string(name_text) + "'");
+      } else if (i < type_constraints.size()) {
+        type_constraints[i] = constraint;
+      }
+      break;
+    }
+    if (!matched) {
+      if (outer_constraints != nullptr &&
+          scoped_type_params_.contains(std::string(name_text))) {
+        outer_constraints->emplace_back(name, constraint);
+      } else {
+        error(name_token.span, DiagId::SemaUnknownName,
+              "where constraint refers to unknown type parameter '" +
+                  std::string(name_text) + "'");
+      }
+    }
+  } while (match(TokenKind::Comma));
+}
+
 ast::TypeExpr* Parser::parse_type() {
   NestingGuard guard(*this);
   if (!guard.ok()) return nullptr;

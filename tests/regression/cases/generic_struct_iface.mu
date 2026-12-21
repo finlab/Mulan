@@ -33,7 +33,7 @@ struct Row<T> : IIndex<T> {
     T operator[](isize i) { return d[i]; }
 }
 
-int total<T: IIndex<int>>(T c) {
+int total<T>(T c) where T: IIndex<int> {
     int s = 0;
     for i in 0..c.length() { s += c[i]; }
     return s;

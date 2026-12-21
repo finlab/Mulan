@@ -27,7 +27,7 @@ struct Tagger : Tag {
     int tag() const { return t; }
 }
 
-union Constrained<T: Tag> {
+union Constrained<T> where T: Tag {
     T value;
 }
 

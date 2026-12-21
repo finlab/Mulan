@@ -501,9 +501,9 @@ void HirBuilder::declare_extensions() {
     const auto generic = generic_decls_.find(name);
     if (generic == generic_decls_.end()) {
       if (const auto iface = generic_interfaces_.find(name);
-          iface != generic_interfaces_.end()) {
-        collect_interface_extensions_for_template(extensions, iface->second.first,
-                                                  iface->second.second);
+          iface != generic_interfaces_.end() && !iface->second.empty()) {
+        collect_interface_extensions_for_template(
+            extensions, iface->second.front().declaration, iface->second.front().unit);
         continue;
       }
     }
@@ -529,15 +529,16 @@ void HirBuilder::declare_extensions() {
                   "' is not a generic struct or class");
         continue;
       }
+      const GenericDecl& primary_generic = generic->second.front();
       if (extension.has_target_unit &&
-          generic->second.unit != extension.target_unit) {
+          primary_generic.unit != extension.target_unit) {
         error(extension.span, DiagId::SemaUnknownName,
               "unit '" +
                   std::string(programs_[extension.target_unit]->unit_name) +
                   "' has no generic type '" + name + "'");
         continue;
       }
-      const ast::StructDecl* declaration = generic->second.declaration;
+      const ast::StructDecl* declaration = primary_generic.declaration;
       std::size_t type_param_count = 0;
       std::size_t value_param_count = 0;
       for (std::size_t i = 0; i < declaration->type_params.size(); ++i) {
@@ -611,9 +612,25 @@ void HirBuilder::declare_builtin_extension_methods(std::string_view base_name,
           existing != generic_methods_.end()) {
         if (!existing->second.is_extension ||
             existing->second.unit == extension.unit) {
-          error(method->span, DiagId::SemaDuplicateName,
-                "duplicate method '" + display + "." +
-                    std::string(interner_.view(method->name)) + "'");
+          if (!existing->second.is_extension) {
+            error(method->span, DiagId::SemaDuplicateName,
+                  "duplicate method '" + display + "." +
+                      std::string(interner_.view(method->name)) + "'");
+            continue;
+          }
+          if (same_generic_signature(*existing->second.declaration, *method) &&
+              same_constraint_list(existing->second.declaration->type_constraints,
+                                   method->type_constraints) &&
+              same_outer_constraint_list(existing->second.declaration->outer_constraints,
+                                         method->outer_constraints)) {
+            error(method->span, DiagId::SemaDuplicateName,
+                  "duplicate method '" + display + "." +
+                      std::string(interner_.view(method->name)) + "'");
+            continue;
+          }
+          generic.ordinal = 1 + static_cast<std::uint32_t>(
+                                    extra_generic_extension_methods_[key].size());
+          extra_generic_extension_methods_[key].push_back(std::move(generic));
           continue;
         }
         extra_generic_extension_methods_[key].push_back(std::move(generic));
@@ -704,9 +721,12 @@ void HirBuilder::declare_builtin_extension_methods(std::string_view base_name,
     }
     // S10.6.R06.6 / S12.4.R06.2: signature and body are both checked at instantiation time
     // against the concrete type; an unused method still rejects an unsupported instantiation.
-    bodies_.push_back(BodyEntry{id, method, nullptr, instance, this_local,
-                                method->is_const_method, extension.unit,
-                                std::move(bindings), std::move(value_bindings), false, {}});
+    register_method_constraints(id, method->outer_constraints, extension.unit, bindings);
+    if (method_constraints_hold(id)) {
+      bodies_.push_back(BodyEntry{id, method, nullptr, instance, this_local,
+                                  method->is_const_method, extension.unit,
+                                  std::move(bindings), std::move(value_bindings), false, {}});
+    }
   }
   type_bindings_ = saved_bindings;
   value_bindings_ = saved_values;

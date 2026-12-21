@@ -109,7 +109,7 @@ extend ISeq<T> {
     }
 }
 
-int sum_doubled<T: ISeq<int>>(T cursor) {
+int sum_doubled<T>(T cursor) where T: ISeq<int> {
     int total = 0;
     while true {
         Option<int> item = cursor.next();

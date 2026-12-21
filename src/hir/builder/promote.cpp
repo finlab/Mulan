@@ -200,8 +200,8 @@ std::optional<std::pair<std::uint32_t, ast::Visibility>> HirBuilder::type_visibi
     if (declaration != nullptr) {
       const std::string name(interner_.view(declaration->name));
       if (const auto generic = generic_decls_.find(name);
-          generic != generic_decls_.end()) {
-        return std::make_pair(generic->second.unit,
+          generic != generic_decls_.end() && !generic->second.empty()) {
+        return std::make_pair(generic->second.front().unit,
                               effective_visibility(declaration->visibility));
       }
     }

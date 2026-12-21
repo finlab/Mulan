@@ -56,6 +56,8 @@ ast::VariantDecl* Parser::parse_variant_decl(ast::Visibility visibility,
       }
       type_params.push_back(intern(advance()));
       if (match(TokenKind::Colon)) {
+        error(peek(), DiagId::SemaUnsupported,
+              "inline type parameter constraints are not supported; use a 'where' clause");
         type_constraints.push_back(parse_constraint());
       } else {
         type_constraints.push_back(nullptr);
@@ -67,6 +69,7 @@ ast::VariantDecl* Parser::parse_variant_decl(ast::Visibility visibility,
       return nullptr;
     }
   }
+  parse_where_clause(type_params, type_constraints, nullptr);
   if (!expect(TokenKind::LBrace, "'{'")) {
     skip_top_item();
     return nullptr;
@@ -150,6 +153,8 @@ ast::UnionDecl* Parser::parse_union_decl(ast::Visibility visibility,
           is_value_param = true;
           type_constraints.push_back(nullptr);
         } else {
+          error(peek(), DiagId::SemaUnsupported,
+                "inline type parameter constraints are not supported; use a 'where' clause");
           type_constraints.push_back(parse_constraint());
         }
       } else {
@@ -165,6 +170,7 @@ ast::UnionDecl* Parser::parse_union_decl(ast::Visibility visibility,
   }
 
   ScopedTypeParams type_param_scope(*this, type_params, interner_);
+  parse_where_clause(type_params, type_constraints, nullptr);
 
   if (at(TokenKind::Colon)) {
     // A union has no inheritance, conformance, or member functions (03 S03.4.R02.4).

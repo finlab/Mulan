@@ -4,7 +4,7 @@ interface IMarker {
     int id();
 }
 
-interface Getter<T: IMarker, N: isize> {
+interface Getter<T, N: isize> where T: IMarker {
     T get();
     isize capacity() { return N; }
 }
@@ -19,7 +19,7 @@ class C : Getter<Good, 4> {
     Good get() { return g; }
 }
 
-struct Holder<T: IMarker> : Getter<T, 2> {
+struct Holder<T> : Getter<T, 2> where T: IMarker {
     T val;
     T get() { return val; }
 }

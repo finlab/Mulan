@@ -554,13 +554,32 @@ void HirBuilder::declare_union_names() {
         continue;
       }
       if (!declaration->type_params.empty()) {
-        if (generic_decls_.contains(name) || generic_variant_decls_.contains(name) ||
-            generic_union_decls_.contains(name)) {
+        if (generic_decls_.contains(name) || generic_variant_decls_.contains(name)) {
           error(declaration->span, DiagId::SemaDuplicateName,
                 "duplicate generic type '" + name + "'");
           continue;
         }
-        generic_union_decls_.emplace(name, GenericUnionDecl{declaration, current_unit_});
+        auto& overloads = generic_union_decls_[name];
+        if (!overloads.empty()) {
+          const GenericUnionDecl& first = overloads.front();
+          if (first.unit != current_unit_ ||
+              first.declaration->type_params.size() != declaration->type_params.size() ||
+              !same_value_param_shape(first.declaration->value_params,
+                                      declaration->value_params)) {
+            error(declaration->span, DiagId::SemaDuplicateName,
+                  "generic type overloads of '" + name +
+                      "' must have the same declaration kind and arity in one unit");
+            continue;
+          }
+          if (same_constraint_list(first.declaration->type_constraints,
+                                   declaration->type_constraints)) {
+            error(declaration->span, DiagId::SemaDuplicateName,
+                  "duplicate generic type '" + name + "'");
+            continue;
+          }
+        }
+        overloads.push_back(GenericUnionDecl{declaration, current_unit_,
+                                             static_cast<std::uint32_t>(overloads.size())});
         continue;
       }
       bool duplicate = false;
@@ -664,13 +683,30 @@ void HirBuilder::declare_variant_names() {
       const std::string name(interner_.view(declaration->name));
       const ast::Visibility visibility = effective_visibility(declaration->visibility);
       if (!declaration->type_params.empty()) {
-        if (generic_decls_.contains(name) || generic_variant_decls_.contains(name) ||
-            generic_union_decls_.contains(name)) {
+        if (generic_decls_.contains(name) || generic_union_decls_.contains(name)) {
           error(declaration->span, DiagId::SemaDuplicateName,
                 "duplicate generic type '" + name + "'");
           continue;
         }
-        generic_variant_decls_.emplace(name, GenericVariantDecl{declaration, current_unit_});
+        auto& overloads = generic_variant_decls_[name];
+        if (!overloads.empty()) {
+          const GenericVariantDecl& first = overloads.front();
+          if (first.unit != current_unit_ ||
+              first.declaration->type_params.size() != declaration->type_params.size()) {
+            error(declaration->span, DiagId::SemaDuplicateName,
+                  "generic type overloads of '" + name +
+                      "' must have the same declaration kind and arity in one unit");
+            continue;
+          }
+          if (same_constraint_list(first.declaration->type_constraints,
+                                   declaration->type_constraints)) {
+            error(declaration->span, DiagId::SemaDuplicateName,
+                  "duplicate generic type '" + name + "'");
+            continue;
+          }
+        }
+        overloads.push_back(GenericVariantDecl{declaration, current_unit_,
+                                               static_cast<std::uint32_t>(overloads.size())});
         continue;
       }
       bool duplicate = false;
@@ -766,13 +802,33 @@ void HirBuilder::declare_interfaces() {
       }
     }
     if (!declaration->type_params.empty()) {
-      if (generic_interfaces_.contains(name)) {
+      if (generic_decls_.contains(name) || generic_variant_decls_.contains(name) ||
+          generic_union_decls_.contains(name)) {
         error(declaration->span, DiagId::SemaDuplicateName,
               "duplicate generic interface '" + name + "'");
         continue;
       }
-      generic_interfaces_.emplace(name, std::pair<const ast::InterfaceDecl*, std::uint32_t>{
-                                             declaration, current_unit_});
+      auto& overloads = generic_interfaces_[name];
+      if (!overloads.empty()) {
+        const GenericInterfaceDecl& first = overloads.front();
+        if (first.unit != current_unit_ ||
+            first.declaration->type_params.size() != declaration->type_params.size() ||
+            !same_value_param_shape(first.declaration->value_params,
+                                    declaration->value_params)) {
+          error(declaration->span, DiagId::SemaDuplicateName,
+                "generic interface overloads of '" + name +
+                    "' must have the same declaration kind and arity in one unit");
+          continue;
+        }
+        if (same_constraint_list(first.declaration->type_constraints,
+                                 declaration->type_constraints)) {
+          error(declaration->span, DiagId::SemaDuplicateName,
+                "duplicate generic interface '" + name + "'");
+          continue;
+        }
+      }
+      overloads.push_back(GenericInterfaceDecl{
+          declaration, current_unit_, static_cast<std::uint32_t>(overloads.size())});
       continue;
     }
     bool duplicate = false;
@@ -1016,13 +1072,32 @@ void HirBuilder::declare_struct_names() {
       const std::string name(interner_.view(declaration->name));
       const ast::Visibility visibility = effective_visibility(declaration->visibility);
       if (!declaration->type_params.empty()) {
-        if (generic_decls_.contains(name) || generic_variant_decls_.contains(name) ||
-            generic_union_decls_.contains(name)) {
+        if (generic_variant_decls_.contains(name) || generic_union_decls_.contains(name)) {
           error(declaration->span, DiagId::SemaDuplicateName,
                 "duplicate generic type '" + name + "'");
           continue;
         }
-        generic_decls_.emplace(name, GenericDecl{declaration, current_unit_});
+        auto& overloads = generic_decls_[name];
+        if (!overloads.empty()) {
+          const GenericDecl& first = overloads.front();
+          if (first.unit != current_unit_ ||
+              first.declaration->type_params.size() != declaration->type_params.size() ||
+              !same_value_param_shape(first.declaration->value_params,
+                                      declaration->value_params)) {
+            error(declaration->span, DiagId::SemaDuplicateName,
+                  "generic type overloads of '" + name +
+                      "' must have the same declaration kind and arity in one unit");
+            continue;
+          }
+          if (same_constraint_list(first.declaration->type_constraints,
+                                   declaration->type_constraints)) {
+            error(declaration->span, DiagId::SemaDuplicateName,
+                  "duplicate generic type '" + name + "'");
+            continue;
+          }
+        }
+        overloads.push_back(GenericDecl{declaration, current_unit_,
+                                        static_cast<std::uint32_t>(overloads.size())});
         continue;
       }
       bool duplicate = false;

@@ -23,7 +23,7 @@ public:
     static int read(const ref E value) { return value.total(); }
 }
 
-bool const_type<T: is_const(T)>() {
+bool const_type<T>() where T: is_const(T) {
     return true;
 }
 

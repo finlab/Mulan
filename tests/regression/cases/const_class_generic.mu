@@ -10,7 +10,7 @@ public:
     T get() const { return value; }
 }
 
-bool check<T: is_const(T)>() { return true; }
+bool check<T>() where T: is_const(T) { return true; }
 
 int main() {
     if not check<Box<int>>() { return 1; }

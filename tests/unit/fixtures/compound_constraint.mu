@@ -22,11 +22,11 @@ class Calc : Add, Mul {
     }
 }
 
-int combine<T: Add & Mul>(T value, int x) {
+int combine<T>(T value, int x) where T: Add & Mul {
     return value.add(x) + value.mul(x);
 }
 
-int twice<T: int | long>(T x) {
+int twice<T>(T x) where T: int | long {
     return x * 2;
 }
 

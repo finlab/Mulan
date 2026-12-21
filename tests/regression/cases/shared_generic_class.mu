@@ -11,7 +11,7 @@ public:
     T get() const { lock { return value; } }
 }
 
-struct Holder<T: sendable(T)> {
+struct Holder<T> where T: sendable(T) {
     T value;
     Holder(T v) { value = v; }
     T get() const { return value; }

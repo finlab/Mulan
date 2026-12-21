@@ -12,7 +12,7 @@ struct Item : IVal {
     int val() { return n; }
 }
 
-int useit<T: IVal>(T x) { return x.twice(); }
+int useit<T>(T x) where T: IVal { return x.twice(); }
 
 int main() {
     // SAFETY: the test driver only writes to stdout through C stdio.

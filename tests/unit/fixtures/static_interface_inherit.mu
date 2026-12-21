@@ -21,7 +21,7 @@ struct S : Derived {
     static S from_name(int value) { return S(value); }
 }
 
-T make<T: Derived>() {
+T make<T>() where T: Derived {
     return T.create();
 }
 

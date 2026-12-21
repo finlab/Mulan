@@ -12,7 +12,7 @@ struct Good : Sized {
     int size() const { return n; }
 }
 
-int probe<T: Sized>(T x) { return x.size(); }
+int probe<T>(T x) where T: Sized { return x.size(); }
 
 int main() {
     // SAFETY: the test driver only writes to stdout through C stdio.

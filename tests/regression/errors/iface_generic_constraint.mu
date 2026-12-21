@@ -4,7 +4,7 @@ interface IMarker {
     int id();
 }
 
-interface I<T: IMarker> {
+interface I<T> where T: IMarker {
     T get();
 }
 

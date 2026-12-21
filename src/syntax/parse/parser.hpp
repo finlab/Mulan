@@ -172,6 +172,13 @@ class Parser {
   std::vector<ast::Param> parse_params(bool* variadic = nullptr);
   ast::ConstraintExpr* parse_constraint();
   ast::ConstraintExpr* parse_constraint_term();
+  [[nodiscard]] bool at_where_clause() const;
+  // Parses a `where T: constraint, U: constraint` clause; own type parameters fill the
+  // parallel `type_constraints` slots, enclosing type parameters go to `outer_constraints`.
+  void parse_where_clause(const std::vector<InternedString>& type_params,
+                          std::vector<ast::ConstraintExpr*>& type_constraints,
+                          std::vector<std::pair<InternedString, ast::ConstraintExpr*>>*
+                              outer_constraints);
   ast::Expr* parse_fragment(Span range);
   ast::FString* parse_fstring(const Token& token, std::string_view source);
 

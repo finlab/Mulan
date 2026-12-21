@@ -14,7 +14,7 @@ struct Buf : IMutable<int> {
     ref int operator[](isize i) { return d[i]; }
 }
 
-void fill<T: IMutable<int>>(T c, int v) {
+void fill<T>(T c, int v) where T: IMutable<int> {
     for i in 0..c.length() {
         c[i] = v;
     }

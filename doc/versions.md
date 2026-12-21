@@ -1899,7 +1899,7 @@ Support ref returns from interface and generic methods.
   methods require `unsafe` and read through the returned pointer; generic calls auto-dereference
   like concrete ref returns.
 - 1 new unit test (403 total) and interface_ref_return / generic_ref_return fixtures
-  (149 CTests). Build 475.
+  (152 CTests). Build 475.
 - Not yet: alias-based moved reads, formal borrow pass.
 
 #### build 476 — 2026-11-30
@@ -6650,6 +6650,41 @@ and `std.vector` internals.
   No L1 benchmark or linked-size comparison was run, so no faster/smaller claim is made.
 
 #### build 879 — 2026-12-21
+
+#### build 881 — 2026-12-21
+
+Unify generic constraints under `where` clauses and add constraint-based overloading (decision 152).
+
+- Syntax/AST: type parameters are bare names `<T, U>`; value parameters keep `<N: isize>`. Inline
+  type constraints `<T: constraint>` are a hard error (`E_SEMA_UNSUPPORTED`) with a hint to use a
+  `where` clause. `where T: constraint, U: constraint` is accepted on struct/class/interface
+  (after conformance/supers, before `{`), union/variant (before `{`), type aliases (before `=`),
+  free functions, methods, interface methods and extend methods (after parameters/modifiers,
+  before body/`;`). Methods may constrain enclosing type/interface/extension-target type
+  parameters (`outer_constraints`).
+- HIR: outer constraints are checked against the receiver/interface/extension actual type
+  arguments at call sites; failures report `E_SEMA_UNSUPPORTED` at the call and skip building the
+  method body. Generic types may overload by `where` within one unit (same declaration kind,
+  arity and parameter shape; source-order first matching constraint; duplicate `where` and
+  cross-unit names rejected; instance identity includes overload ordinal; self-references resolve
+  to the enclosing overload). Same-signature generic functions/methods and outer-constrained
+  methods form ordered groups (first constrained match in source order; unconstrained fallback
+  last; cross-unit extensions stay ambiguous); different parameter signatures keep existing
+  overload ranking with `where` filtering viability. `where` is not part of signatures or ABI.
+- Stdlib: migrate all constraints to `where`; annotate `Vector.clone/first/last/find` with
+  `T: copyable(T)`, `Vector.to_array` with `T: copyable(T) & (has_default(T) | is_reference(T))`,
+  `ICursor.to_array` with `(has_default(T) | is_reference(T)) & movable(T)`, and
+  `IConstRefCursor.to_array` with `copyable(T) & (has_default(T) | is_reference(T)) & movable(T)`;
+  `std.mem`/`std.fmt`/`std.string` constraints migrated.
+- Tests: new runtime case `where_overloads`; negative cases `inline_type_constraint`,
+  `where_unknown_param`, `generic_type_overload_duplicate`, `vector_clone_nocopy`,
+  `vector_to_array_nodefault`, `cursor_to_array_constraints`, `where_no_matching_overload`.
+  Full CTest 340/340, regression 1413/1413; `muc --version` reports build 881.
+- Performance/size: parser/HIR selection changes only; existing programs emit the same code
+  (single constrained method resolution adds a compile-time constraint check; unsatisfied
+  methods are not built). No L1 benchmark or linked-size comparison was run, so no
+  faster/smaller claim is made.
+
 
 Support reference/handle element types in `std.vector`.
 

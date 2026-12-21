@@ -70,6 +70,6 @@ interface I65 { int required(); }
 
 struct Bad { byte _; }
 
-void require<T: I0>(T value) {}
+void require<T>(T value) where T: I0 {}
 
 int main() { Bad b = {}; require<Bad>(b); return 0; }

@@ -17,7 +17,7 @@ class C : IPair {
     bool same(C o) { return this.n == o.n; }
 }
 
-bool both<T: IPair>(T a, T b) { return a.same(b); }
+bool both<T>(T a, T b) where T: IPair { return a.same(b); }
 
 int main() {
     // SAFETY: the test driver only writes to stdout through C stdio.

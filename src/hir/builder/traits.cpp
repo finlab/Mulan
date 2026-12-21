@@ -651,20 +651,24 @@ TypeId HirBuilder::substitute_self_type(TypeId type, TypeId concrete) {
   }
   if (kind == TypeKind::Variant) {
     const auto declaration = generic_variant_decls_.find(name);
-    if (declaration != generic_variant_decls_.end()) {
-      return instantiate_generic_variant(declaration->second, arguments, Span{});
+    if (declaration != generic_variant_decls_.end() && !declaration->second.empty()) {
+      return instantiate_generic_variant(
+          select_generic_variant(declaration->second, arguments, Span{}), arguments,
+          Span{});
     }
   } else if (kind == TypeKind::Union) {
     const auto declaration = generic_union_decls_.find(name);
-    if (declaration != generic_union_decls_.end()) {
-      return instantiate_generic_union(declaration->second, arguments, value_arguments,
-                                       Span{});
+    if (declaration != generic_union_decls_.end() && !declaration->second.empty()) {
+      return instantiate_generic_union(
+          select_generic_union(declaration->second, arguments, value_arguments, Span{}),
+          arguments, value_arguments, Span{});
     }
   } else {
     const auto declaration = generic_decls_.find(name);
-    if (declaration != generic_decls_.end()) {
-      return instantiate_generic_class(declaration->second, arguments, value_arguments,
-                                       Span{});
+    if (declaration != generic_decls_.end() && !declaration->second.empty()) {
+      return instantiate_generic_class(
+          select_generic_class(declaration->second, arguments, value_arguments, Span{}),
+          arguments, value_arguments, Span{});
     }
   }
   return type;

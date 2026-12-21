@@ -705,6 +705,8 @@ void Parser::parse_function(ast::Visibility visibility, bool is_unsafe,
           is_value_param = true;
           type_constraints.push_back(nullptr);
         } else {
+          error(peek(), DiagId::SemaUnsupported,
+                "inline type parameter constraints are not supported; use a 'where' clause");
           type_constraints.push_back(parse_constraint());
         }
       } else {
@@ -732,6 +734,7 @@ void Parser::parse_function(ast::Visibility visibility, bool is_unsafe,
     return;
   }
   const bool is_noexcept = match(TokenKind::KwNoexcept);
+  parse_where_clause(type_params, type_constraints, nullptr);
 
   ast::BlockStmt* body = nullptr;
   if (match(TokenKind::Semicolon)) {
@@ -798,6 +801,12 @@ bool Parser::type_alias_ahead() const {
       ++i;
     }
   }
+  if (peek(i).kind == TokenKind::Identifier && token_text(peek(i)) == "where") {
+    while (peek(i).kind != TokenKind::Equal && peek(i).kind != TokenKind::EndOfFile &&
+           peek(i).kind != TokenKind::Semicolon) {
+      ++i;
+    }
+  }
   return peek(i).kind == TokenKind::Equal;
 }
 
@@ -825,6 +834,8 @@ ast::TypeAliasDecl* Parser::parse_type_alias(ast::Visibility visibility) {
           is_value_param = true;
           type_constraints.push_back(nullptr);
         } else {
+          error(peek(), DiagId::SemaUnsupported,
+                "inline type parameter constraints are not supported; use a 'where' clause");
           type_constraints.push_back(parse_constraint());
         }
       } else {
@@ -838,6 +849,7 @@ ast::TypeAliasDecl* Parser::parse_type_alias(ast::Visibility visibility) {
       return nullptr;
     }
   }
+  parse_where_clause(type_params, type_constraints, nullptr);
   if (!expect(TokenKind::Equal, "'=' in a type alias")) {
     skip_top_item();
     return nullptr;
@@ -913,6 +925,7 @@ std::vector<ast::FuncDecl*> Parser::parse_extend_methods(
     std::vector<InternedString> method_type_params;
     std::vector<ast::ConstraintExpr*> method_type_constraints;
     std::vector<bool> method_value_params;
+    std::vector<std::pair<InternedString, ast::ConstraintExpr*>> method_outer_constraints;
     if (match(TokenKind::Less)) {
     DirectiveSplitGuard directive_guard(*this, pos_ - 1, "a generic parameter list", 1);
       do {
@@ -931,6 +944,8 @@ std::vector<ast::FuncDecl*> Parser::parse_extend_methods(
             is_value_param = true;
             method_type_constraints.push_back(nullptr);
           } else {
+            error(peek(), DiagId::SemaUnsupported,
+                  "inline type parameter constraints are not supported; use a 'where' clause");
             method_type_constraints.push_back(parse_constraint());
           }
         } else {
@@ -958,6 +973,8 @@ std::vector<ast::FuncDecl*> Parser::parse_extend_methods(
       error(peek(), DiagId::SemaUnsupported,
             "a method cannot be both const and move");
     }
+    parse_where_clause(method_type_params, method_type_constraints,
+                       &method_outer_constraints);
     if (!at(TokenKind::LBrace)) {
       error_expected("'{' for an extension method body");
       skip_statement();
@@ -971,6 +988,7 @@ std::vector<ast::FuncDecl*> Parser::parse_extend_methods(
     method->type_params = std::move(method_type_params);
     method->type_constraints = std::move(method_type_constraints);
     method->value_params = std::move(method_value_params);
+    method->outer_constraints = std::move(method_outer_constraints);
     method->is_const_method = is_const_method;
     method->is_move_method = is_move_method;
     method->returns_ref = returns_ref;

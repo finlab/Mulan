@@ -3,7 +3,7 @@ unit main;
 use liba.defs;
 use libc.wrap;
 
-int takes<T: IShow>(T x) {
+int takes<T>(T x) where T: IShow {
     return 0;
 }
 

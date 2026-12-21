@@ -83,7 +83,11 @@ void HirBuilder::collect_interface_extensions_for_type(
         [&](const InterfaceExtensionMethod& existing) {
           return existing.unit == unit && existing.declaration != nullptr &&
                  existing.declaration->name == method->name &&
-                 same_interface_extension_signature(*existing.declaration, *method);
+                 same_interface_extension_signature(*existing.declaration, *method) &&
+                 same_constraint_list(existing.declaration->type_constraints,
+                                      method->type_constraints) &&
+                 same_outer_constraint_list(existing.declaration->outer_constraints,
+                                            method->outer_constraints);
         });
     if (duplicate) {
       error(method->span, DiagId::SemaDuplicateName,
@@ -353,8 +357,11 @@ void HirBuilder::materialize_interface_extension(
     method_private_.emplace(key, false);
     extension_method_units_.emplace(key, extension.unit);
   }
-  bodies_.push_back({id, method, nullptr, base, this_local, method->is_const_method,
-                     extension.unit, owner_bindings, {}, false, {}});
+  register_method_constraints(id, method->outer_constraints, extension.unit, owner_bindings);
+  if (method_constraints_hold(id)) {
+    bodies_.push_back({id, method, nullptr, base, this_local, method->is_const_method,
+                       extension.unit, owner_bindings, {}, false, {}});
+  }
 
   current_unit_ = saved_unit;
   current_func_id_ = saved_function;

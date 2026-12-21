@@ -42,11 +42,11 @@ struct E {
 
 extend E with Factory<int>;
 
-T make<T: Factory<int>>(int value) {
+T make<T>(int value) where T: Factory<int> {
     return T.create(value);
 }
 
-T add_one<T: Addable<int>>(T value) {
+T add_one<T>(T value) where T: Addable<int> {
     return value + 1;
 }
 

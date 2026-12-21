@@ -875,6 +875,8 @@ struct InterfaceMethodDecl {
   std::vector<InternedString> type_params;
   std::vector<ConstraintExpr*> type_constraints;
   std::vector<bool> value_params;
+  // `where` constraints on enclosing interface type parameters (not declared here).
+  std::vector<std::pair<InternedString, ConstraintExpr*>> outer_constraints;
   bool is_noexcept = false;
   BlockStmt* body = nullptr;  // default method body, if any
 };
@@ -1053,6 +1055,8 @@ struct FuncDecl final : Node {
   std::vector<ConstraintExpr*> type_constraints;
   // Parallel to type_params: `true` for `<N: isize>` value parameters (S10.3.R10).
   std::vector<bool> value_params;
+  // `where` constraints on enclosing type parameters (methods only).
+  std::vector<std::pair<InternedString, ConstraintExpr*>> outer_constraints;
   BlockStmt* body = nullptr;  // nullptr for a declaration (`;`)
 };
 

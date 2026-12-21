@@ -883,7 +883,7 @@ MU_TEST(hir, treats_unions_as_value_types) {
 
   Lowered generic(
       "union Slot<T> { T value; }\n"
-      "void take<T: is_value(T) & has_default(T)>(T v) {}\n"
+      "void take<T>(T v) where T: is_value(T) & has_default(T) {}\n"
       "int f() { Slot<int> s = Slot<int>(); take(s); return s.value; }\n");
   CHECK(!generic.diag.has_errors());
   CHECK(!generic.verify().has_value());
@@ -1858,8 +1858,8 @@ MU_TEST(hir, checks_compile_time_predicate_constraints) {
       "interface Action { int run(); }\n"
       "class Job : Action { int value; Job(int v) { this.value = v; } "
       "int run() { return this.value; } }\n"
-      "int run_job<T: is_class(T) & Action>(T job) { return job.run(); }\n"
-      "int double_it<T: is_value(T)>(T x) { return x * 2; }\n"
+      "int run_job<T>(T job) where T: is_class(T) & Action { return job.run(); }\n"
+      "int double_it<T>(T x) where T: is_value(T) { return x * 2; }\n"
       "int main() { Job job = new Job(5); "
       "return run_job(job) - 5 + double_it(4) - 8; }\n");
   CHECK(!lowered.diag.has_errors());
@@ -1867,7 +1867,7 @@ MU_TEST(hir, checks_compile_time_predicate_constraints) {
 
   CHECK(Lowered(
             "class Job { int value; Job(int v) { this.value = v; } }\n"
-            "int double_it<T: is_value(T)>(T x) { return x * 2; }\n"
+            "int double_it<T>(T x) where T: is_value(T) { return x * 2; }\n"
             "int main() { Job job = new Job(1); return double_it(job); }\n")
             .reports(muc::DiagId::SemaTypeMismatch));
 }
@@ -1879,9 +1879,9 @@ MU_TEST(hir, checks_compound_generic_constraints) {
       "class Calc : Add, Mul { int base; Calc(int b) { this.base = b; } "
       "int add(int x) { return this.base + x; } "
       "int mul(int x) { return this.base * x; } }\n"
-      "int combine<T: Add & Mul>(T value, int x) { "
+      "int combine<T>(T value, int x) where T: Add & Mul { "
       "return value.add(x) + value.mul(x); }\n"
-      "int twice<T: int | long>(T x) { return x * 2; }\n"
+      "int twice<T>(T x) where T: int | long { return x * 2; }\n"
       "int main() { Calc calc = new Calc(3); "
       "return combine(calc, 2) - 11 + twice(4) - 8; }\n");
   CHECK(!lowered.diag.has_errors());
@@ -1891,7 +1891,7 @@ MU_TEST(hir, checks_compound_generic_constraints) {
             "interface Add { int add(int x); }\n"
             "interface Mul { int mul(int x); }\n"
             "class OnlyAdd : Add { int add(int x) { return x; } }\n"
-            "int combine<T: Add & Mul>(T value, int x) { return value.add(x); }\n"
+            "int combine<T>(T value, int x) where T: Add & Mul { return value.add(x); }\n"
             "int main() { OnlyAdd a = new OnlyAdd(); return combine(a, 1); }\n")
             .reports(muc::DiagId::SemaTypeMismatch));
 }
@@ -2009,8 +2009,8 @@ MU_TEST(hir, enforces_generic_constraints) {
       "interface Ident { int id() const; }\n"
       "class Good : Ident { int v; Good(int x) { v = x; } "
       "int id() const { return v; } }\n"
-      "T pass<T: Ident>(T x) { return x; }\n"
-      "class Wrap<T: Ident> { T v; Wrap(T x) { v = x; } T get() const { return v; } }\n"
+      "T pass<T>(T x) where T: Ident { return x; }\n"
+      "class Wrap<T> where T: Ident { T v; Wrap(T x) { v = x; } T get() const { return v; } }\n"
       "int main() { Good g = new Good(1); Good h = pass(g); Wrap<Good> w = Wrap<Good>(g); "
       "Good t = w.get(); return h.id() + t.id() - 2; }\n");
   CHECK(!lowered.diag.has_errors());
@@ -2018,12 +2018,12 @@ MU_TEST(hir, enforces_generic_constraints) {
 
   CHECK(Lowered("interface Ident { int id() const; }\n"
                 "class Bad { int v; Bad(int x) { v = x; } int id() const { return v; } }\n"
-                "T pass<T: Ident>(T x) { return x; }\n"
+                "T pass<T>(T x) where T: Ident { return x; }\n"
                 "int main() { Bad b = new Bad(1); pass(b); return 0; }\n")
             .reports(muc::DiagId::SemaTypeMismatch));
   CHECK(Lowered("interface Ident { int id() const; }\n"
                 "class Bad { int v; Bad(int x) { v = x; } }\n"
-                "class Wrap<T: Ident> { T v; Wrap(T x) { v = x; } }\n"
+                "class Wrap<T> where T: Ident { T v; Wrap(T x) { v = x; } }\n"
                 "int main() { Bad b = new Bad(1); Wrap<Bad> w = Wrap<Bad>(b); return 0; }\n")
             .reports(muc::DiagId::SemaTypeMismatch));
 }
@@ -2730,7 +2730,7 @@ MU_TEST(hir, lowers_static_array_copies) {
 
   Lowered pod(
       "struct S { int[3] v; }\n"
-      "void p<T: is_pod(T)>(T x) { }\n"
+      "void p<T>(T x) where T: is_pod(T) { }\n"
       "int main() { S s = {}; p(s); return 0; }\n");
   CHECK(!pod.diag.has_errors());
 }
@@ -2739,8 +2739,8 @@ MU_TEST(hir, accepts_layout_safety_predicates) {
   Lowered lowered(
       "struct S { int[3] v; }\n"
       "union U { int[2] a; }\n"
-      "void ps<T: packed_safe(T)>(T x) { }\n"
-      "void us<T: union_member_safe(T)>(T x) { }\n"
+      "void ps<T>(T x) where T: packed_safe(T) { }\n"
+      "void us<T>(T x) where T: union_member_safe(T) { }\n"
       "int main() { S s = {}; U u = {}; ps(s); us(u); ps(u); return 0; }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
@@ -2763,59 +2763,59 @@ MU_TEST(hir, hints_union_without_zero_value) {
 MU_TEST(hir, computes_type_predicates) {
   Lowered good(
       "struct S { int v; }\n"
-      "void c<T: copyable(T)>(T x) { } void m<T: movable(T)>(T x) { }\n"
+      "void c<T>(T x) where T: copyable(T) { } void m<T>(T x) where T: movable(T) { }\n"
       "int main() { S s = S(1); c(s); m(s); return 0; }\n");
   CHECK(!good.diag.has_errors());
   Lowered not_copyable(
       "nocopy nomove struct M { ~M() { } }\n"
-      "void c<T: copyable(T)>(T x) { }\n"
+      "void c<T>(T x) where T: copyable(T) { }\n"
       "int main() { M m = M(); c(m); return 0; }\n");
   CHECK(not_copyable.diag.has_errors());
   Lowered not_movable(
       "nocopy nomove struct M { ~M() { } }\n"
-      "void m<T: movable(T)>(T x) { }\n"
+      "void m<T>(T x) where T: movable(T) { }\n"
       "int main() { M v = M(); m(v); return 0; }\n");
   CHECK(not_movable.diag.has_errors());
   Lowered no_default(
       "nocopy nomove struct M { ~M() { } }\n"
-      "void d<T: has_default(T)>(T x) { }\n"
+      "void d<T>(T x) where T: has_default(T) { }\n"
       "int main() { M v = M(); d(v); return 0; }\n");
   CHECK(no_default.diag.has_errors());
   Lowered pod(
       "struct S { int v; }\n"
-      "void p<T: is_pod(T)>(T x) { }\n"
+      "void p<T>(T x) where T: is_pod(T) { }\n"
       "int main() { S s = S(1); p(s); p(3); return 0; }\n");
   CHECK(!pod.diag.has_errors());
   Lowered hook_not_pod(
       "nocopy nomove struct M { ~M() { } }\n"
-      "void p<T: is_pod(T)>(T x) { }\n"
+      "void p<T>(T x) where T: is_pod(T) { }\n"
       "int main() { M m = M(); p(m); return 0; }\n");
   CHECK(hook_not_pod.diag.has_errors());
   Lowered array_not_pod(
-      "void p<T: is_pod(T)>(T x) { }\n"
+      "void p<T>(T x) where T: is_pod(T) { }\n"
       "int main() { int[] a = [1]; p(a); return 0; }\n");
   CHECK(array_not_pod.diag.has_errors());
   Lowered class_default(
       "class C { int v; C() { v = 0; } }\n"
-      "void d<T: has_default(T)>(T x) { }\n"
+      "void d<T>(T x) where T: has_default(T) { }\n"
       "int main() { C c = new C(); d(c); return 0; }\n");
   CHECK(!class_default.diag.has_errors());
   Lowered class_no_default(
       "class C { int v; C(int x) { v = x; } }\n"
-      "void d<T: has_default(T)>(T x) { }\n"
+      "void d<T>(T x) where T: has_default(T) { }\n"
       "int main() { C c = new C(1); d(c); return 0; }\n");
   CHECK(class_no_default.diag.has_errors());
   Lowered interface_no_default(
       "interface I { int f() const; }\n"
       "class C : I { int v; C() { v = 0; } int f() const { return v; } }\n"
-      "void d<T: has_default(T)>(T x) { }\n"
+      "void d<T>(T x) where T: has_default(T) { }\n"
       "int main() { C c = new C(); I i = c; d(i); return 0; }\n");
   CHECK(interface_no_default.diag.has_errors());
   Lowered nothrow_pod(
       "struct S { int v; }\n"
-      "void a<T: nothrow_moveable(T)>(T x) { }\n"
-      "void b<T: nothrow_default(T)>(T x) { }\n"
-      "void c<T: nothrow_assignable(T)>(T x) { }\n"
+      "void a<T>(T x) where T: nothrow_moveable(T) { }\n"
+      "void b<T>(T x) where T: nothrow_default(T) { }\n"
+      "void c<T>(T x) where T: nothrow_assignable(T) { }\n"
       "int main() { S s = S(1); a(s); b(s); c(s); return 0; }\n");
   CHECK(!nothrow_pod.diag.has_errors());
   Lowered nothrow_manual(
@@ -2824,13 +2824,13 @@ MU_TEST(hir, computes_type_predicates) {
       "void operator=(const ref M o) noexcept { v = o.v; } "
       "M(move M o) noexcept { v = o.v; } "
       "void operator=(move M o) noexcept { v = o.v; } }\n"
-      "void a<T: nothrow_moveable(T)>(T x) { }\n"
-      "void c<T: nothrow_assignable(T)>(T x) { }\n"
+      "void a<T>(T x) where T: nothrow_moveable(T) { }\n"
+      "void c<T>(T x) where T: nothrow_assignable(T) { }\n"
       "int main() { M m = M(1); a(m); c(m); return 0; }\n");
   CHECK(!nothrow_manual.diag.has_errors());
   Lowered nothrow_nomove(
       "nocopy nomove struct S { int v; }\n"
-      "void c<T: nothrow_assignable(T)>(T x) { }\n"
+      "void c<T>(T x) where T: nothrow_assignable(T) { }\n"
       "int main() { S s = S(1); c(s); return 0; }\n");
   CHECK(nothrow_nomove.diag.has_errors());
   Lowered throwing_manual(
@@ -2839,33 +2839,33 @@ MU_TEST(hir, computes_type_predicates) {
       "void operator=(const ref M o) { v = o.v; } "
       "M(move M o) { v = o.v; } "
       "void operator=(move M o) { v = o.v; } }\n"
-      "void a<T: nothrow_moveable(T)>(T x) { }\n"
+      "void a<T>(T x) where T: nothrow_moveable(T) { }\n"
       "int main() { M m = M(1); a(m); return 0; }\n");
   CHECK(throwing_manual.diag.has_errors());
   Lowered value_reference(
       "struct S { int v; }\n"
-      "void v<T: is_value(T)>(T x) { }\n"
-      "void r<T: is_reference(T)>(T x) { }\n"
+      "void v<T>(T x) where T: is_value(T) { }\n"
+      "void r<T>(T x) where T: is_reference(T) { }\n"
       "int main() { S s = S(1); v(s); int[] a = [1]; r(a); return 0; }\n");
   CHECK(!value_reference.diag.has_errors());
   Lowered array_not_value(
-      "void v<T: is_value(T)>(T x) { }\n"
+      "void v<T>(T x) where T: is_value(T) { }\n"
       "int main() { int[] a = [1]; v(a); return 0; }\n");
   CHECK(array_not_value.diag.has_errors());
   Lowered capabilities(
       "struct S { int v; }\n"
       "struct P { int* p; }\n"
-      "void s<T: sendable(T)>(T x) { }\n"
-      "void h<T: shareable(T)>(T x) { }\n"
+      "void s<T>(T x) where T: sendable(T) { }\n"
+      "void h<T>(T x) where T: shareable(T) { }\n"
       "int main() { S a = S(1); P p = P(null); s(a); h(a); s(p); h(p); return 0; }\n");
   CHECK(!capabilities.diag.has_errors());
   Lowered class_not_sendable(
       "class C { int v; C() { v = 0; } }\n"
-      "void s<T: sendable(T)>(T x) { }\n"
+      "void s<T>(T x) where T: sendable(T) { }\n"
       "int main() { C c = new C(); s(c); return 0; }\n");
   CHECK(class_not_sendable.diag.has_errors());
   Lowered array_not_shareable(
-      "void h<T: shareable(T)>(T x) { }\n"
+      "void h<T>(T x) where T: shareable(T) { }\n"
       "int main() { int[] a = [1]; h(a); return 0; }\n");
   CHECK(array_not_shareable.diag.has_errors());
 }
@@ -3121,7 +3121,7 @@ MU_TEST(hir, lowers_operator_on_constrained_type_parameter) {
       "interface IAdd { static Self operator+(Self left, Self right); }\n"
       "struct V : IAdd { int v; "
       "static V operator+(const ref V left, const ref V right) { return V(left.v + right.v); } }\n"
-      "T twice<T: IAdd>(T a, T b) { return a + b; }\n"
+      "T twice<T>(T a, T b) where T: IAdd { return a + b; }\n"
       "int main() { V c = twice(V(1), V(2)); return c.v - 3; }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
@@ -3418,7 +3418,7 @@ MU_TEST(hir, blocks_const_class_same_type_mutation) {
 MU_TEST(hir, supports_is_const_predicate) {
   Lowered lowered(
       "const class E : Error { private int x; public: E() { x = 0; } }\n"
-      "bool check<T: is_const(T)>() { return true; }\n"
+      "bool check<T>() where T: is_const(T) { return true; }\n"
       "int main() { if not check<E>() { return 1; } return 0; }\n");
   CHECK(!lowered.diag.has_errors());
 }
@@ -3641,7 +3641,7 @@ MU_TEST(hir, lowers_unsafe_delegate_types_and_requires_unsafe_calls) {
 
 MU_TEST(hir, checks_generic_interface_constraints_and_binds_value_params) {
   Lowered ok("interface IMarker { int id(); }\n"
-             "interface I<T: IMarker> { T get(); T twice() { return this.get(); } }\n"
+             "interface I<T> where T: IMarker { T get(); T twice() { return this.get(); } }\n"
              "interface Fixed<N: isize> { isize twice() { return N * 2; } }\n"
              "struct Good : IMarker { int id() { return 1; } }\n"
              "class C : I<Good> { Good g; C() { g = Good(); } Good get() { return g; } }\n"
@@ -3655,7 +3655,7 @@ MU_TEST(hir, checks_generic_interface_constraints_and_binds_value_params) {
   CHECK(!ok.diag.has_errors());
   CHECK(!ok.verify().has_value());
   Lowered bad("interface IMarker { int id(); }\n"
-              "interface I<T: IMarker> { T get(); }\n"
+              "interface I<T> where T: IMarker { T get(); }\n"
               "struct Bad { Bad get() { return Bad(); } }\n"
               "struct Use : I<Bad> { }\n"
               "int main() { return 0; }\n");

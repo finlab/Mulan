@@ -38,7 +38,7 @@ class Vec : IIndex<int> {
     int operator[](isize i) { return this.d[i]; }
 }
 
-int ends<T: IIndex<int>>(T c) { return c.first() + c.last(); }
+int ends<T>(T c) where T: IIndex<int> { return c.first() + c.last(); }
 
 int main() {
     // SAFETY: the test driver only writes to stdout through C stdio.

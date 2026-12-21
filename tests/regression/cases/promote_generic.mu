@@ -23,7 +23,7 @@ struct Box<T> {
     promote value;
 }
 
-struct WG<T: I> {
+struct WG<T> where T: I {
     T t;
     promote t;
 }

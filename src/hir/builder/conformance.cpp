@@ -975,10 +975,14 @@ void HirBuilder::check_conformance() {
                     found != interface_instance_value_bindings_.end()) {
                   default_values = found->second;
                 }
-                bodies_.push_back({id, nullptr, required.declaration->body, owner_type,
-                                   this_local, required.is_const, found_decl.second,
-                                   std::move(default_bindings),
-                                   std::move(default_values), false, {}});
+                register_method_constraints(id, required.declaration->outer_constraints,
+                                            found_decl.second, default_bindings);
+                if (method_constraints_hold(id)) {
+                  bodies_.push_back({id, nullptr, required.declaration->body, owner_type,
+                                     this_local, required.is_const, found_decl.second,
+                                     std::move(default_bindings),
+                                     std::move(default_values), false, {}});
+                }
               }
               continue;
             }

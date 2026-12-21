@@ -24,11 +24,11 @@ struct S : Derived<int> {
     static S zero() { return S(0); }
 }
 
-T add_value<T: Derived<int>>(T value, int amount) {
+T add_value<T>(T value, int amount) where T: Derived<int> {
     return value + amount;
 }
 
-T add_self<T: Derived<int>>(T left, T right) {
+T add_self<T>(T left, T right) where T: Derived<int> {
     return left + right;
 }
 

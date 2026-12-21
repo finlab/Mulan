@@ -14,19 +14,19 @@ struct BoxInt : IThing<int> {
     public int get() const { return v; }
 }
 
-struct Holder<T, C: IThing<T>> : IThing<T> {
+struct Holder<T, C> : IThing<T> where C: IThing<T> {
     private C inner;
     public Holder(C inner) { this.inner = move inner; }
     public T get() const { return inner.get(); }
 }
 
-type Alias<U: IThing<int>> = Holder<int, U>;
+type Alias<U> where U: IThing<int> = Holder<int, U>;
 
-union UInt<U: IThing<int>> {
+union UInt<U> where U: IThing<int> {
     int v;
 }
 
-int read_thing<T: IThing<int>>(const ref T value) {
+int read_thing<T>(const ref T value) where T: IThing<int> {
     return value.get();
 }
 

@@ -407,7 +407,9 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
                 result_variant_type(explicit_types[0], explicit_types[1], expr.span);
           } else {
             variant_instance = instantiate_generic_variant(
-                generic_variant_decls_.at(generic_name), explicit_types, expr.span);
+                select_generic_variant(generic_variant_decls_.at(generic_name),
+                                       explicit_types, expr.span),
+                explicit_types, expr.span);
           }
           if (types_.is_error(variant_instance)) return make_error(expr.span);
           if (!call.args.empty() || !call.arg_names.empty()) {
@@ -431,11 +433,13 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
                             hir::HirVariantConstruct{0, std::move(args)}));
         }
         if (const auto generic = generic_decls_.find(generic_name);
-            generic != generic_decls_.end()) {
+            generic != generic_decls_.end() && !generic->second.empty()) {
+          const GenericDecl& selected =
+              select_generic_class(generic->second, explicit_types, {}, expr.span);
           const TypeId instance =
-              instantiate_generic_class(generic->second, explicit_types, {}, expr.span);
+              instantiate_generic_class(selected, explicit_types, {}, expr.span);
           if (types_.is_error(instance)) return make_error(expr.span);
-          const bool is_class = generic->second.declaration->is_class;
+          const bool is_class = selected.declaration->is_class;
           bool any_named = false;
           bool any_positional = false;
           for (std::size_t i = 0; i < call.args.size(); ++i) {
@@ -533,9 +537,10 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
                             hir::HirConstruct{ctor_id, std::move(args)}));
         }
         if (const auto generic = generic_union_decls_.find(generic_name);
-            generic != generic_union_decls_.end()) {
-          const TypeId instance =
-              instantiate_generic_union(generic->second, explicit_types, {}, expr.span);
+            generic != generic_union_decls_.end() && !generic->second.empty()) {
+          const TypeId instance = instantiate_generic_union(
+              select_generic_union(generic->second, explicit_types, {}, expr.span),
+              explicit_types, {}, expr.span);
           if (types_.is_error(instance)) return make_error(expr.span);
           return finish(build_union_construction(instance, call, expr.span));
         }
@@ -746,6 +751,12 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
                     std::string(types_.name(current_method_owner_)) + "'");
           return make_error(expr.span);
         }
+        if (!this_method.found && this_method.constraint_violation) {
+          error(expr.span, DiagId::SemaUnsupported,
+                "method '" + std::string(interner_.view(callee_name)) + "' " +
+                    this_method.constraint_message);
+          return make_error(expr.span);
+        }
         if (!this_method.found && this_method.has_invisible) {
           if (this_method.invisible_private) {
             error(expr.span, DiagId::SemaPrivateAccess,
@@ -887,8 +898,8 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
         if (const auto args = generic_instance_args_.find(target.value());
             args != generic_instance_args_.end()) {
           const auto generic = generic_decls_.find(args->second.name);
-          if (generic != generic_decls_.end() &&
-              !generic->second.declaration->is_class) {
+          if (generic != generic_decls_.end() && !generic->second.empty() &&
+              !generic->second.front().declaration->is_class) {
             const TypeId struct_type = target;
             const TypeInfo& info = types_.info(struct_type);
             bool any_named = false;

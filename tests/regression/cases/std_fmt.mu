@@ -42,15 +42,15 @@ class Label : IFormattable {
     }
 }
 
-String render<T: IFormattable>(T value) {
+String render<T>(T value) where T: IFormattable {
     return value.to_string();
 }
 
-String render_ref<T: IFormattable>(const ref T value) {
+String render_ref<T>(const ref T value) where T: IFormattable {
     return value.to_string();
 }
 
-String render_fmt<T: IFormattable>(T value) {
+String render_fmt<T>(T value) where T: IFormattable {
     return f"[{value}]";
 }
 

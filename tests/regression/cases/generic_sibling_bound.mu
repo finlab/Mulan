@@ -12,7 +12,7 @@ struct It : IIter<int> {
     int next() { return v; }
 }
 
-U first<T: IIter<U>, U>(T it) {
+U first<T, U>(T it) where T: IIter<U> {
     return it.next();
 }
 
