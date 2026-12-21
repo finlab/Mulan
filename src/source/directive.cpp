@@ -373,10 +373,26 @@ DirectiveSpliceResult splice_impl(const TokenStream& tokens, const SourceManager
           const Span segment_span = out.tokens[i].span;
           std::string item = name + "." + std::string(sources.text(segment_span));
           ++i;
-          emit_use(item, {}, dots, segment_span);
-          while (i < end && out.tokens[i].kind != TokenKind::Comma &&
-                 out.tokens[i].kind != TokenKind::RBrace) {
-            ++i;
+          if (i < end && out.tokens[i].kind == TokenKind::Dot) {
+            // Malformed multi-segment grouped item: the parser reports it; do not
+            // resolve the prefix as a unit here.
+            while (i < end && out.tokens[i].kind != TokenKind::Comma &&
+                   out.tokens[i].kind != TokenKind::RBrace) {
+              ++i;
+            }
+          } else {
+            std::string item_alias;
+            while (i < end && out.tokens[i].kind != TokenKind::Comma &&
+                   out.tokens[i].kind != TokenKind::RBrace) {
+              if (out.tokens[i].kind == TokenKind::KwAs && i + 1 < end &&
+                  out.tokens[i + 1].kind == TokenKind::Identifier) {
+                item_alias = std::string(sources.text(out.tokens[i + 1].span));
+                i += 2;
+                continue;
+              }
+              ++i;
+            }
+            emit_use(item, item_alias, dots, segment_span);
           }
           if (i < end && out.tokens[i].kind == TokenKind::Comma) ++i;
         }

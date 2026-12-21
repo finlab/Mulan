@@ -205,6 +205,8 @@ public:
             reserve(additional);
         } catch (OutOfMemoryError e) {
             return false;
+        } catch (InvalidOperationError e) {
+            return false;
         }
         return true;
     }

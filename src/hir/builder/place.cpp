@@ -913,8 +913,10 @@ std::optional<hir::HirPlace> HirBuilder::resolve_place_impl(const ast::Expr& tar
         base->projections.push_back(
             hir::HirProjection{hir::HirProjection::Kind::Deref, HirExprId{}, 0});
       } else if (base_kind != TypeKind::Struct && base_kind != TypeKind::Union) {
-        error(target.span, DiagId::SemaTypeMismatch,
-              "field access on a value that is not a struct, union, or class");
+        if (base_kind != TypeKind::Error) {
+          error(target.span, DiagId::SemaTypeMismatch,
+                "field access on a value that is not a struct, union, or class");
+        }
         return std::nullopt;
       }
     }

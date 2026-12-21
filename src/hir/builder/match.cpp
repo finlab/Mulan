@@ -839,6 +839,7 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
     return alias_scrutinee.has_value() ? *alias_scrutinee : hir::HirPlace{temp, {}};
   };
   const std::size_t scrutinee_base_projections = scrutinee_base().projections.size();
+  bool payload_binding_failed = false;
   bool has_ref_payload = false;
   if (variant_match) {
     std::function<bool(const ast::Expr&)> contains_ref_binding =
@@ -1131,16 +1132,25 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
     const bool payload_const =
         scrutinee_const || types_.is_const(payload_type);
     std::unordered_set<std::uint32_t> capability_seen;
+    const auto bind_error_placeholder = [&]() {
+      const LocalId error_local =
+          add_local(pattern.name, types_.error_type(), false, false, span, false);
+      scope_[pattern.name] = error_local;
+    };
     if (moving_match) {
       if (!type_movable(payload_type, capability_seen)) {
         error(span, DiagId::SemaUnsupported,
               "cannot move a non-movable variant payload out of the match");
+        payload_binding_failed = true;
+        bind_error_placeholder();
         return;
       }
     } else if (!by_ref && !type_copyable(payload_type, capability_seen)) {
       error(span, DiagId::SemaUnsupported,
             "cannot bind a non-copyable variant payload by value; use 'ref', "
             "'const ref', or 'match move'");
+      payload_binding_failed = true;
+      bind_error_placeholder();
       return;
     }
     if (by_ref && !pattern.const_ref && payload_const) {
@@ -1535,8 +1545,10 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
         init = unit_.add_stmt(span, hir::HirExprStmt{call});
         hook_init = true;
       } else {
-        error(span, DiagId::SemaUnsupported,
-              "this variant has no derived move operation");
+        if (!payload_binding_failed) {
+          error(span, DiagId::SemaUnsupported,
+                "this variant has no derived move operation");
+        }
         declaration_init = true;
       }
     } else if (is_place_value(scrutinee)) {
@@ -1550,8 +1562,10 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
         init = unit_.add_stmt(span, hir::HirExprStmt{call});
         hook_init = true;
       } else {
-        error(span, DiagId::SemaUnsupported,
-              "this variant has no derived copy operation");
+        if (!payload_binding_failed) {
+          error(span, DiagId::SemaUnsupported,
+                "this variant has no derived copy operation");
+        }
         declaration_init = true;
       }
     } else {

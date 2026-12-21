@@ -153,10 +153,19 @@ HirStmtId HirBuilder::build_local_declaration(TypeId type, bool is_const,
     } else if (prebuilt_init.valid()) {
       pointer_init = prebuilt_init;
     } else if (place_capable_expr(*init_expr)) {
-      const std::optional<hir::HirPlace> place = resolve_place(*init_expr);
+      std::optional<hir::HirPlace> place;
+      bool via_ref_operator = false;
+      if (init_expr->kind == ast::NodeKind::Index) {
+        bool handled = false;
+        place = resolve_ref_assignment_place(*init_expr, span, &handled, !is_const);
+        via_ref_operator = handled;
+      }
+      if (!via_ref_operator) place = resolve_place(*init_expr);
       if (!place.has_value()) {
-        error(span, DiagId::SemaTypeMismatch,
-              "a ref binding initializer must be an addressable place or a ref-returning call");
+        if (!via_ref_operator) {
+          error(span, DiagId::SemaTypeMismatch,
+                "a ref binding initializer must be an addressable place or a ref-returning call");
+        }
       } else {
         const TypeId referent = place_type(*place);
         if (!types_.is_error(referent) &&
@@ -168,16 +177,29 @@ HirStmtId HirBuilder::build_local_declaration(TypeId type, bool is_const,
                 "cannot bind a mutable ref to a readonly location");
         } else if (!types_.is_error(referent)) {
           require_aligned_place(*place, types_.unqualified(type), span, "ref binding");
-          root = effective_ref_root(place->local);
-          const std::string root_name(
-              interner_.view(current_->locals[root.value()].name));
-          if (!root_name.empty() && root_name.front() == '$' &&
-              root_name.rfind("$unitobj", 0) != 0) {
-            error(span, DiagId::SemaUnsupported,
-                  "a ref binding must name a local place, not a temporary");
-            root = LocalId{};
+          if (via_ref_operator) {
+            const std::optional<LocalId> call_root =
+                ref_call_root(*init_expr, nullptr, span);
+            if (call_root.has_value()) {
+              root = *call_root;
+            } else {
+              error(span, DiagId::SemaUnsupported,
+                    "a ref binding requires a named root place");
+            }
           } else {
-            check_local_borrow_borrow(root, is_const, span);
+            root = effective_ref_root(place->local);
+          }
+          if (root.valid()) {
+            const std::string root_name(
+                interner_.view(current_->locals[root.value()].name));
+            if (!root_name.empty() && root_name.front() == '$' &&
+                root_name.rfind("$unitobj", 0) != 0) {
+              error(span, DiagId::SemaUnsupported,
+                    "a ref binding must name a local place, not a temporary");
+              root = LocalId{};
+            } else {
+              check_local_borrow_borrow(root, is_const, span);
+            }
           }
         }
         pointer_init = unit_.add_expr(pointer_type, span, hir::HirAddressOf{*place});
@@ -211,7 +233,7 @@ HirStmtId HirBuilder::build_local_declaration(TypeId type, bool is_const,
                   "local ref bindings require a direct ref-returning call");
           }
           const std::optional<LocalId> call_root =
-              ref_call_root(*init_expr, pointer_expr, span);
+              ref_call_root(*init_expr, &pointer_expr, span);
           if (!call_root.has_value()) {
             error(span, DiagId::SemaUnsupported,
                   "a ref binding requires a named root place");
@@ -343,7 +365,7 @@ HirStmtId HirBuilder::build_local_declaration(TypeId type, bool is_const,
 }
 
 std::optional<LocalId> HirBuilder::ref_call_root(const ast::Expr& init,
-                                                 const hir::HirExpr& pointer,
+                                                 const hir::HirExpr* pointer,
                                                  Span span) {
   (void)span;
   auto root_of = [&](const ast::Expr& expr, auto&& self) -> std::optional<LocalId> {
@@ -386,7 +408,12 @@ std::optional<LocalId> HirBuilder::ref_call_root(const ast::Expr& init,
       }
     }
   }
-  const auto* call = std::get_if<hir::HirCall>(&pointer.data);
+  if (init.kind == ast::NodeKind::Index || init.kind == ast::NodeKind::Field) {
+    // An overloaded operator[]/field ref initializer borrows from its receiver root.
+    if (auto receiver_root = root_of(init, root_of)) return receiver_root;
+  }
+  const auto* call = pointer != nullptr ? std::get_if<hir::HirCall>(&pointer->data)
+                                        : nullptr;
   if (call == nullptr) return std::nullopt;
   const hir::HirFunction& function = unit_.function(call->callee);
   if (!function.returns_ref) return std::nullopt;

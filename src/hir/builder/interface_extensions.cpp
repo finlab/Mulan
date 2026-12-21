@@ -25,6 +25,37 @@ namespace muc {
 
 using namespace hir_detail;
 
+bool HirBuilder::same_interface_extension_signature(const ast::FuncDecl& left,
+                                                    const ast::FuncDecl& right) {
+  if (left.is_static_method != right.is_static_method ||
+      left.is_const_method != right.is_const_method ||
+      left.type_params.size() != right.type_params.size() ||
+      left.params.size() != right.params.size()) {
+    return false;
+  }
+  const auto normalized_mode = [](ast::ParamMode mode) {
+    return mode == ast::ParamMode::Const ? ast::ParamMode::Value : mode;
+  };
+  for (std::size_t i = 0; i < left.params.size(); ++i) {
+    const ast::Param& lp = left.params[i];
+    const ast::Param& rp = right.params[i];
+    if (normalized_mode(lp.mode) != normalized_mode(rp.mode)) return false;
+    if (lp.type == nullptr || rp.type == nullptr) {
+      if (lp.type != rp.type) return false;
+      continue;
+    }
+    if (!left.type_params.empty()) {
+      if (sources_.text(lp.type->span) != sources_.text(rp.type->span)) return false;
+      continue;
+    }
+    const TypeId lt = lower_type(*lp.type);
+    const TypeId rt = lower_type(*rp.type);
+    if (types_.is_error(lt) || types_.is_error(rt)) continue;
+    if (types_.unqualified(lt) != types_.unqualified(rt)) return false;
+  }
+  return true;
+}
+
 void HirBuilder::collect_interface_extensions_for_type(
     const ast::ExtendDecl* declaration, TypeId interface_type, std::uint32_t unit) {
   if (declaration == nullptr || declaration->target == nullptr) return;
@@ -51,7 +82,8 @@ void HirBuilder::collect_interface_extensions_for_type(
         methods.begin(), methods.end(),
         [&](const InterfaceExtensionMethod& existing) {
           return existing.unit == unit && existing.declaration != nullptr &&
-                 existing.declaration->name == method->name;
+                 existing.declaration->name == method->name &&
+                 same_interface_extension_signature(*existing.declaration, *method);
         });
     if (duplicate) {
       error(method->span, DiagId::SemaDuplicateName,
@@ -112,7 +144,9 @@ void HirBuilder::collect_interface_extensions_for_template(
         methods.begin(), methods.end(),
         [&](const InterfaceExtensionMethod& existing) {
           return existing.unit == extension.unit && existing.declaration != nullptr &&
-                 existing.declaration->name == extension.declaration->name;
+                 existing.declaration->name == extension.declaration->name &&
+                 same_interface_extension_signature(*existing.declaration,
+                                                    *extension.declaration);
         });
     if (duplicate) {
       error(extension.declaration->span, DiagId::SemaDuplicateName,

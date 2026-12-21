@@ -169,11 +169,11 @@ public:
                 }
                 const isize region_start = second_dash + 1;
                 if region_start >= total {
-                    return Err(LocaleParseError(offset = second_dash));
+                    return Err(LocaleParseError(offset = region_start));
                 }
                 const isize third_dash = __find_dash(tag, region_start);
                 if third_dash >= 0 {
-                    return Err(LocaleParseError(offset = region_start));
+                    return Err(LocaleParseError(offset = third_dash + 1));
                 }
                 const isize region_len = total - region_start;
                 if not ((region_len == 2 and __all_alpha(tag, region_start, region_len)) or

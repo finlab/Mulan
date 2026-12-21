@@ -521,8 +521,6 @@ namespace codegen_detail {
         if (!retain) {
           builder.CreateCall(llvm_functions_.at(dtor->second.value()), {base});
         }
-        builder.CreateRetVoid();
-        return function;
       }
       for (std::size_t i = 0; i < info.fields.size(); ++i) {
         step(builder, info.fields[i].type,

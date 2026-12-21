@@ -551,7 +551,13 @@ namespace mir_verify_detail {
     while (head < worklist.size()) {
       const std::size_t b = worklist[head++];
       queued[b] = false;
-      if (++iterations > blocks * 64 + 1024) {
+      const std::uint64_t check_budget =
+          static_cast<std::uint64_t>(blocks) *
+              (static_cast<std::uint64_t>(function.locals.size()) +
+               static_cast<std::uint64_t>(universe.size()) + 2) *
+              8 +
+          4096;
+      if (++iterations > check_budget) {
         fail("function " + std::to_string(function_index) +
              ": check availability analysis did not converge");
         return;

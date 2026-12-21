@@ -270,6 +270,7 @@ HirBuilder::MethodResolution HirBuilder::resolve_method(TypeId owner, InternedSt
     }
     return resolution;
   }
+  bool hidden_private = false;
   const auto extension_candidate_visible = [&](FuncId id, std::uint32_t fallback_unit,
                                                std::uint32_t& hidden_unit) {
     const auto source = default_method_sources_.find(id.value());
@@ -279,6 +280,11 @@ HirBuilder::MethodResolution HirBuilder::resolve_method(TypeId owner, InternedSt
       return false;
     }
     if (extension_func_visible(id, fallback_unit)) return true;
+    const auto visibility = extension_func_visibility_.find(id.value());
+    if (visibility != extension_func_visibility_.end() &&
+        visibility->second == ast::Visibility::Private) {
+      hidden_private = true;
+    }
     hidden_unit = fallback_unit;
     return false;
   };
@@ -290,6 +296,7 @@ HirBuilder::MethodResolution HirBuilder::resolve_method(TypeId owner, InternedSt
       visible.push_back(primary->second);
     } else {
       resolution.has_invisible = true;
+      resolution.invisible_private = hidden_private;
       resolution.invisible_unit = hidden_unit;
     }
   }
@@ -301,6 +308,7 @@ HirBuilder::MethodResolution HirBuilder::resolve_method(TypeId owner, InternedSt
         visible.push_back(candidate.id);
       } else if (!resolution.has_invisible) {
         resolution.has_invisible = true;
+        resolution.invisible_private = hidden_private;
         resolution.invisible_unit = hidden_unit;
       }
     }
@@ -309,7 +317,7 @@ HirBuilder::MethodResolution HirBuilder::resolve_method(TypeId owner, InternedSt
     resolution.id = visible.front();
     resolution.found = true;
   } else if (visible.size() > 1) {
-    resolution.ambiguous = true;
+    resolution.overloads = std::move(visible);
   }
   if (resolution.found && types_.is_const(owner) &&
       !callable_on_const(resolution.id)) {
@@ -619,8 +627,31 @@ std::optional<FuncId> HirBuilder::choose_overload(
     }
   }
   if (viable.empty()) {
-    error(span, DiagId::SemaArgumentCount,
-          "no matching overload for '" + std::string(what) + "'");
+    bool ref_from_temporary = false;
+    for (FuncId candidate : candidates) {
+      const hir::HirFunction& function = unit_.function(candidate);
+      if (function.params.size() < first_param + arguments.size()) continue;
+      for (std::size_t i = 0; i < arguments.size(); ++i) {
+        const hir::HirLocal& parameter =
+            function.locals[function.params[first_param + i].value()];
+        const bool prvalue = arguments[i].category == CallArgumentCategory::Prvalue ||
+                             arguments[i].category == CallArgumentCategory::MoveArg;
+        if ((parameter.mode == hir::ParamMode::Ref ||
+             parameter.mode == hir::ParamMode::ConstRef) &&
+            prvalue) {
+          ref_from_temporary = true;
+          break;
+        }
+      }
+      if (ref_from_temporary) break;
+    }
+    if (ref_from_temporary) {
+      error(span, DiagId::SemaTypeMismatch,
+            "a ref argument must be an addressable lvalue; bind the value to a named local first");
+    } else {
+      error(span, DiagId::SemaArgumentCount,
+            "no matching overload for '" + std::string(what) + "'");
+    }
     return std::nullopt;
   }
 

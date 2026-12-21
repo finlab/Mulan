@@ -156,7 +156,11 @@ namespace mir_verify_detail {
     while (head < worklist.size()) {
       const std::size_t b = worklist[head++];
       queued[b] = false;
-      if (++iterations > blocks * 32 + 256) {
+      const std::uint64_t budget =
+          static_cast<std::uint64_t>(blocks) *
+              (static_cast<std::uint64_t>(locals) + 1) * 8 +
+          1024;
+      if (++iterations > budget) {
         fail("function " + std::to_string(function_index) +
              ": initialization analysis did not converge");
         return;
@@ -684,7 +688,11 @@ namespace mir_verify_detail {
     while (guard_head < guard_worklist.size()) {
       const std::size_t b = guard_worklist[guard_head++];
       queued[b] = false;
-      if (++guard_iterations > blocks * 64 + 1024) {
+      const std::uint64_t guard_budget =
+          static_cast<std::uint64_t>(blocks) *
+              (static_cast<std::uint64_t>(locals) + 1) * 8 +
+          1024;
+      if (++guard_iterations > guard_budget) {
         fail("function " + std::to_string(function_index) +
              ": borrow guard analysis did not converge");
         return;

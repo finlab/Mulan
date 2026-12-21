@@ -179,6 +179,7 @@ public:
     }
 
     public void operator=(move String other) {
+        if (&other == this) { return; }
         if ((meta & __KIND_MASK) == __KIND_HEAP) {
             // SAFETY: release the current heap owner before replacing the representation.
             unsafe { heap.owner = null; }

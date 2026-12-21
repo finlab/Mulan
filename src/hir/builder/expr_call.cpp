@@ -1222,10 +1222,17 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
             const std::uint32_t unit = resolved.has_invisible
                                            ? resolved.invisible_unit
                                            : generic.invisible_unit;
-            error(expr.span, DiagId::SemaUnknownName,
-                  "extension method '" + std::string(interner_.view(member.field)) +
-                      "' is not visible; add 'use " +
-                      std::string(programs_[unit]->unit_name) + ";'");
+            if (resolved.has_invisible && resolved.invisible_private) {
+              error(expr.span, DiagId::SemaPrivateAccess,
+                    "extension method '" + std::string(interner_.view(member.field)) +
+                        "' is private to unit '" +
+                        std::string(programs_[unit]->unit_name) + "'");
+            } else {
+              error(expr.span, DiagId::SemaUnknownName,
+                    "extension method '" + std::string(interner_.view(member.field)) +
+                        "' is not visible; add 'use " +
+                        std::string(programs_[unit]->unit_name) + ";'");
+            }
             return make_error(expr.span);
           }
           error(expr.span, DiagId::SemaUnknownName,

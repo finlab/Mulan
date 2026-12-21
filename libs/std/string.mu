@@ -710,7 +710,8 @@ public extend String {
     }
 
     String repeat(isize count) const {
-        if count <= 0 or this.length() == 0 { return ""; }
+        if count < 0 { throw IndexError(); }
+        if count == 0 or this.length() == 0 { return ""; }
         const isize len = this.length();
         const isize maximum = 0x7FFFFFFFFFFFFFFF as isize >> 2;
         if len > maximum / count { throw OutOfMemoryError(); }
@@ -884,6 +885,7 @@ public struct StringBuilder {
     }
 
     public void operator=(move StringBuilder other) {
+        if (&other == this) { return; }
         buffer = other.buffer;
         used = other.used;
         other.buffer = [];
@@ -893,6 +895,7 @@ public struct StringBuilder {
     ~StringBuilder() { }
 
     public static StringBuilder with_capacity(isize capacity) {
+        if capacity < 0 { throw InvalidOperationError(); }
         StringBuilder builder = StringBuilder();
         if capacity > 0 {
             // SAFETY: the fresh buffer is owned by the builder and never read unwritten.
@@ -921,7 +924,8 @@ public struct StringBuilder {
     private void ensure_extra(isize extra) {
         const isize maximum = 0x7FFFFFFFFFFFFFFF as isize;
         const isize max_length = maximum >> 2;
-        if extra < 0 or used < 0 or extra > max_length or used > max_length - extra {
+        if extra < 0 or used < 0 { throw InvalidOperationError(); }
+        if extra > max_length or used > max_length - extra {
             throw OutOfMemoryError();
         }
         const isize needed = used + extra;

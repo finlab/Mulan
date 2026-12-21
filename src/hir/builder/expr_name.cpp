@@ -289,17 +289,40 @@ HirExprId HirBuilder::build_field_expression(const ast::Expr& expr, TypeId expec
           }
         }
         if (const auto qualified = split_qualified_name(expr, expr.span);
-            qualified.has_value() && qualified->trailing.size() == 1) {
-          // `a.b.CONST`: the unit must be imported; the constant resolves as a value.
-          if (const auto constant =
-                  find_manifest_in_unit(qualified->unit, qualified->trailing[0]);
-              constant.has_value()) {
-            return finish(build_manifest_value(*constant, expr.span));
+            qualified.has_value()) {
+          if (qualified->trailing.size() == 1) {
+            // `a.b.CONST`: the unit must be imported; the constant resolves as a value.
+            if (const auto constant =
+                    find_manifest_in_unit(qualified->unit, qualified->trailing[0]);
+                constant.has_value()) {
+              return finish(build_manifest_value(*constant, expr.span));
+            }
+            error(expr.span, DiagId::SemaUnknownName,
+                  "unit '" + qualified->unit_name +
+                      "' has no constant or global named '" +
+                      std::string(interner_.view(qualified->trailing[0])) + "'");
+            return make_error(expr.span);
           }
-          error(expr.span, DiagId::SemaUnknownName,
-                "unit '" + qualified->unit_name + "' has no constant or global named '" +
-                    std::string(interner_.view(qualified->trailing[0])) + "'");
-          return make_error(expr.span);
+          if (qualified->trailing.size() == 2) {
+            // `a.b.Enum.Variant`: resolve the qualified type in that unit, then its
+            // enum member.
+            const auto enum_type = find_unit_type(
+                qualified->unit, interner_.view(qualified->trailing[0]));
+            if (enum_type.has_value() && types_.is_enum(*enum_type)) {
+              const TypeInfo& info = types_.info(*enum_type);
+              for (const EnumVariant& variant : info.variants) {
+                if (variant.name == interner_.view(qualified->trailing[1])) {
+                  return finish(add(*enum_type,
+                                    hir::HirIntLiteral{
+                                        static_cast<std::uint64_t>(variant.value), true}));
+                }
+              }
+              error(expr.span, DiagId::SemaUnknownName,
+                    "enum '" + std::string(info.name) + "' has no variant '" +
+                        std::string(interner_.view(qualified->trailing[1])) + "'");
+              return make_error(expr.span);
+            }
+          }
         }
         std::optional<hir::HirPlace> place = resolve_place(expr);
         if (!place) return make_error(expr.span);

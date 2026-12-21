@@ -716,10 +716,17 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
           return make_error(expr.span);
         }
         if (!this_method.found && this_method.has_invisible) {
-          error(expr.span, DiagId::SemaUnknownName,
-                "extension method '" + std::string(interner_.view(callee_name)) +
-                    "' is not visible; add 'use " +
-                    std::string(programs_[this_method.invisible_unit]->unit_name) + ";'");
+          if (this_method.invisible_private) {
+            error(expr.span, DiagId::SemaPrivateAccess,
+                  "extension method '" + std::string(interner_.view(callee_name)) +
+                      "' is private to unit '" +
+                      std::string(programs_[this_method.invisible_unit]->unit_name) + "'");
+          } else {
+            error(expr.span, DiagId::SemaUnknownName,
+                  "extension method '" + std::string(interner_.view(callee_name)) +
+                      "' is not visible; add 'use " +
+                      std::string(programs_[this_method.invisible_unit]->unit_name) + ";'");
+          }
           return make_error(expr.span);
         }
         FuncId this_method_id;

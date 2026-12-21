@@ -562,7 +562,7 @@ class HirBuilder {
   void check_local_borrow_move(const hir::HirPlace& place, Span span);
   void check_local_borrow_borrow(LocalId root, bool is_const, Span span);
   [[nodiscard]] std::optional<LocalId> ref_call_root(const ast::Expr& init,
-                                                      const hir::HirExpr& pointer,
+                                                      const hir::HirExpr* pointer,
                                                       Span span);
   [[nodiscard]] std::optional<hir::HirPlace> build_global_place(
       const ast::Expr& target, Span span);
@@ -1580,6 +1580,8 @@ class HirBuilder {
   void collect_interface_extensions_for_template(
       const std::vector<BuiltinExtension>& extensions,
       const ast::InterfaceDecl* interface_decl, std::uint32_t interface_unit);
+  [[nodiscard]] bool same_interface_extension_signature(
+      const ast::FuncDecl& left, const ast::FuncDecl& right);
   void ensure_interface_extensions(TypeId owner, InternedString name);
   void materialize_interface_extension(TypeId owner, const InterfaceExtensionMethod& ext,
                                        const std::vector<TypeId>& interface_arguments);
@@ -1612,6 +1614,7 @@ class HirBuilder {
     bool found = false;
     bool ambiguous = false;
     bool has_invisible = false;
+    bool invisible_private = false;
     std::uint32_t invisible_unit = 0;
     bool const_violation = false;
     // More than one viable member overload: the call site resolves them from the

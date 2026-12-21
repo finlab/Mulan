@@ -181,6 +181,7 @@ void Parser::parse_top_item() {
                     "expected a unit name inside grouped 'use'");
               return false;
             }
+            std::unordered_set<std::string> grouped_seen;
             while (true) {
               if (!at(TokenKind::Identifier)) {
                 error(peek(), DiagId::ParseExpectedToken,
@@ -195,8 +196,24 @@ void Parser::parse_top_item() {
                       "grouped 'use' items must be single unit name segments");
                 return false;
               }
-              program_.uses.push_back(
-                  ast::UseDecl{std::move(item), std::string(), segment_span, Span{}});
+              std::string item_alias;
+              Span item_alias_span{};
+              if (match(TokenKind::KwAs)) {
+                if (!at(TokenKind::Identifier)) {
+                  error(peek(), DiagId::ParseExpectedToken,
+                        "expected an alias name after 'as'");
+                  return false;
+                }
+                item_alias_span = peek().span;
+                item_alias = std::string(token_text(peek()));
+                advance();
+              }
+              if (!grouped_seen.insert(item).second) {
+                error(segment_span, DiagId::SemaDuplicateName,
+                      "duplicate unit '" + item + "' in grouped 'use'");
+              }
+              program_.uses.push_back(ast::UseDecl{std::move(item), std::move(item_alias),
+                                                   segment_span, item_alias_span});
               if (match(TokenKind::Comma)) {
                 if (at(TokenKind::RBrace)) break;
                 continue;

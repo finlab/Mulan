@@ -498,7 +498,7 @@ HirStmtId HirBuilder::build_for_in_container(const ast::ForInStmt& for_in,
   }
   const FuncId index_op = selected_ops.front();
   const hir::HirFunction& index_fn = unit_.function(index_op);
-  if (for_in.by_reference && !index_fn.returns_ref) {
+  if (for_in.by_reference && !for_in.is_const_ref && !index_fn.returns_ref) {
     error(for_in.iterable->span, DiagId::SemaTypeMismatch,
           "for ref requires a container operator[](isize) that returns ref");
     return {};
@@ -666,9 +666,25 @@ HirStmtId HirBuilder::build_for_in_container(const ast::ForInStmt& for_in,
   } else {
     if (!for_in.by_reference) {
       element_value = read_ref_result(element_value, span);
+      body_block.stmts.push_back(unit_.add_stmt(
+          span, hir::HirAssign{hir::HirPlace{value_local, {}}, element_value}));
+    } else if (index_fn.returns_ref) {
+      body_block.stmts.push_back(unit_.add_stmt(
+          span, hir::HirAssign{hir::HirPlace{value_local, {}}, element_value}));
+    } else {
+      // `for const ref` over a value-returning const operator[] binds the per-iteration
+      // temporary element, whose lifetime ends with the loop body iteration.
+      const LocalId element_temp = add_local(
+          interner_.intern("$for_elem" + std::to_string(match_counter_++)), element,
+          false, false, span, false);
+      body_block.stmts.push_back(unit_.add_stmt(
+          span, hir::HirLocalDecl{element_temp, element_value}));
+      const HirExprId element_address = unit_.add_expr(
+          types_.pointer_to(element), span,
+          hir::HirAddressOf{hir::HirPlace{element_temp, {}}});
+      body_block.stmts.push_back(unit_.add_stmt(
+          span, hir::HirAssign{hir::HirPlace{value_local, {}}, element_address}));
     }
-    body_block.stmts.push_back(unit_.add_stmt(
-        span, hir::HirAssign{hir::HirPlace{value_local, {}}, element_value}));
   }
   if (index_local.valid()) {
     body_block.stmts.push_back(unit_.add_stmt(
@@ -1127,6 +1143,15 @@ HirStmtId HirBuilder::build_for_in(const ast::ForInStmt& for_in) {
       }
       if (has_iterator || (has_next && (has_current || option_next))) {
         return build_for_in_cursor(for_in, *iterable, array_type);
+      }
+      if (has_next && !has_current && !option_next) {
+        const TypeId actual =
+            types_.unqualified(unit_.function(*next_method).return_type);
+        error(for_in.iterable->span, DiagId::SemaTypeMismatch,
+              "for-in cursor requires Option<T> next() (value cursor) or bool next() "
+              "with ref current() (ref cursor); 'next' returns '" +
+                  type_name(actual) + "'");
+        return {};
       }
       return build_for_in_container(for_in, *iterable, array_type);
     }

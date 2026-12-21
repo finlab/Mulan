@@ -93,7 +93,7 @@ HirExprId HirBuilder::build_argument(const ast::Expr& argument,
             "a 'move' parameter requires a temporary or an explicit 'move' argument");
     } else {
       error(span, DiagId::SemaTypeMismatch,
-            "a ref argument must be an addressable lvalue");
+            "a ref argument must be an addressable lvalue; bind the value to a named local first");
     }
     return make_error(span);
   }

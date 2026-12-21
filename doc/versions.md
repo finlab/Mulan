@@ -6612,6 +6612,44 @@ compiler fixes needed to support it.
   program IR. No L1 benchmark or linked-size comparison was run, so no faster/smaller claim is
   made.
 
+#### build 878 — 2026-12-21
+
+Close the remaining build-876 diagnostics and lifecycle findings across the compiler, stdlib, and
+parser.
+
+- Compiler: interface extension methods in the same `extend` block overload by signature (only
+  same-signature duplicates are rejected); private extension visibility reports `E_SEMA_PRIVATE_ACCESS`
+  instead of a spurious `use` hint; unit-qualified enum members (`uni.Enum.Member`,
+  `std.uni.Enum.Member`) resolve in expressions and match patterns; local `ref`/`const ref` bindings
+  accept ref-returning container `operator[]` initializers (rooted at the receiver); `for const ref`
+  over a value-returning const `operator[]` binds a per-iteration temporary; for-in reports the
+  actual `next()` return type when a cursor returns neither `Option<T>` nor `bool`; match reports one
+  primary diagnostic when a non-copyable payload binding fails (error placeholder binding, suppressed
+  secondary derived-copy error); `const ref` prvalue overload failures use the same range/addressable
+  lvalue diagnostic as direct calls (with a bind-to-local hint);
+  MIR initialization/check-availability/borrow-guard convergence budgets scale with block and local
+  counts so large valid functions no longer hit a false non-convergence ICE.
+- Codegen: aggregate release of a struct with a user destructor now runs the destructor and releases
+  its fields (matching local scope drops), and aggregate retain is symmetric with release for
+  manual-lifecycle structs; this fixes field leaks via `destroy_at`/containers/variants while keeping
+  nested cursor adapters RC-balanced.
+- Stdlib: `Vector.try_reserve` returns `false` for negative arguments; `String.repeat` throws
+  `IndexError` for negative counts; `String`/`StringBuilder` self move assignment is a no-op;
+  `StringBuilder.with_capacity`/`reserve` reject negative arguments with `InvalidOperationError`;
+  `Locale.parse` offsets point at the first invalid subtag/trailing dash; grouped `use` items accept
+  `as` aliases, reject duplicate items, and malformed multi-segment groups no longer emit a spurious
+  `cannot resolve` directive error.
+- Tests: new regression cases `issue441_444_stdlib_bounds`, `issue445_ref_binding_operator`,
+  `issue446_for_const_ref_value`, `issue448_extension_overload`, `issue450_user_dtor_fields`,
+  `issue452_qualified_enum`, `issue455_locale_offsets`, `issue456_group_use_alias`; negative cases
+  `cursor_next_result`, `match_nocopy_payload_value`, `grouped_use_duplicate`,
+  `private_extend_visibility`; full CTest 340/340, regression 1396/1396; `muc --version` reports
+  build 878.
+- Performance/size: front-end/MIR/codegen correctness and diagnostic fixes plus stdlib boundary
+  checks; generated code for unaffected programs is unchanged except where user-destructor structs
+  are released through aggregate release functions. No L1 benchmark or linked-size comparison was
+  run, so no faster/smaller claim is made.
+
 #### build 877 — 2026-12-21
 
 Fix ownership, move, and reentrancy gaps in generic calls, variant payloads, match, Option/Result,
