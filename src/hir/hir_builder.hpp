@@ -646,6 +646,10 @@ class HirBuilder {
     bool unsuffixed_integer = false;
     bool negative_literal = false;
     std::uint64_t integer_magnitude = 0;
+    // A bare variant alternative (`Some(x)`, `None`, `Ok(x)`, `Err(x)`) has no type of
+    // its own; it is only viable when the parameter is a variant with that alternative.
+    InternedString bare_alternative = {};
+    std::size_t bare_arity = 0;
   };
   // Parameter shape an overload candidate presents for one argument. `type` is the
   // referent for `ref`/`const ref`/`move` parameters, never the lowered pointer.

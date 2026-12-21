@@ -764,6 +764,32 @@ std::vector<HirBuilder::CallArgumentInfo> HirBuilder::classify_call_arguments(
         }
       }
     }
+    if (argument != nullptr && !info.has_type && !info.is_lambda &&
+        !info.unsuffixed_integer) {
+      const ast::Expr* bare = argument;
+      while (bare != nullptr && bare->kind == ast::NodeKind::Paren) {
+        bare = static_cast<const ast::ParenExpr*>(bare)->inner;
+      }
+      if (bare != nullptr && bare->kind == ast::NodeKind::Identifier) {
+        const auto& identifier = static_cast<const ast::IdentifierExpr&>(*bare);
+        if (interner_.view(identifier.name) == "None" &&
+            !guess_expr_type(*bare).has_value()) {
+          info.bare_alternative = identifier.name;
+          info.bare_arity = 0;
+        }
+      } else if (bare != nullptr && bare->kind == ast::NodeKind::Call) {
+        const auto& call = static_cast<const ast::CallExpr&>(*bare);
+        if (call.callee != nullptr && call.callee->kind == ast::NodeKind::Identifier &&
+            !guess_expr_type(*bare).has_value()) {
+          const auto& callee = static_cast<const ast::IdentifierExpr&>(*call.callee);
+          const std::string_view name = interner_.view(callee.name);
+          if (name == "Some" || name == "Ok" || name == "Err") {
+            info.bare_alternative = callee.name;
+            info.bare_arity = call.args.size();
+          }
+        }
+      }
+    }
     arguments.push_back(info);
   }
   return arguments;
@@ -831,6 +857,25 @@ std::optional<std::vector<std::pair<int, int>>> HirBuilder::rank_call_arguments(
   quality.reserve(arguments.size());
   for (std::size_t i = 0; i < arguments.size(); ++i) {
     const TypeId referent = parameters[i].type;
+    if (arguments[i].bare_alternative.valid()) {
+      // A bare alternative only fits a variant parameter that declares that alternative
+      // with the same payload arity (10 S10.3.R11 / 06 S06.3).
+      const TypeId target = types_.unqualified(referent);
+      const auto alternative =
+          variant_alt(target, interner_.view(arguments[i].bare_alternative));
+      if (!alternative.has_value()) return std::nullopt;
+      const TypeInfo& target_info = types_.info(target);
+      if (*alternative >= target_info.alternatives.size() ||
+          target_info.alternatives[*alternative].payload.size() !=
+              arguments[i].bare_arity) {
+        return std::nullopt;
+      }
+      const std::optional<int> mode_rank =
+          argument_mode_rank(arguments[i].category, parameters[i].mode);
+      if (!mode_rank.has_value()) return std::nullopt;
+      quality.emplace_back(1, *mode_rank);
+      continue;
+    }
     if (arguments[i].is_lambda && !types_.is_function_pointer(referent) &&
         !types_.is_delegate(referent)) {
       return std::nullopt;
