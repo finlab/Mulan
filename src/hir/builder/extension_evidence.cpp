@@ -85,6 +85,17 @@ bool HirBuilder::class_conforms_from(std::uint32_t consumer, TypeId concrete,
   const TypeId base = types_.unqualified(concrete);
   const TypeId iface = types_.unqualified(interface_type);
   if (is_formattable_interface(iface) && is_formattable_builtin(base)) return true;
+  // An interface value conforms to itself and to its superinterfaces; a dynamic
+  // interface value carries the same conformance chain as its static interface.
+  const TypeId interface_argument =
+      types_.is_dynamic_interface(base) ? types_.unqualified(types_.info(base).element)
+                                        : base;
+  if (types_.is_interface(interface_argument)) {
+    if (interface_argument == iface) return true;
+    std::vector<TypeId> supers;
+    collect_supers(interface_argument, supers);
+    if (std::find(supers.begin(), supers.end(), iface) != supers.end()) return true;
+  }
   if (const auto found = class_interfaces_.find(base.value());
       found != class_interfaces_.end() &&
       std::find(found->second.begin(), found->second.end(), iface) != found->second.end()) {

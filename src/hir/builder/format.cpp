@@ -129,6 +129,26 @@ HirExprId HirBuilder::build_formattable_to_string(HirExprId value, TypeId type,
           "the prelude interface 'IFormattable' has no 'to_string()' member");
     return make_error(span);
   }
+  // An interface or dynamic interface value dispatches to_string through its itable
+  // (09 S09): concrete-class lookup below does not apply.
+  const TypeId interface_base =
+      types_.is_dynamic_interface(base) ? types_.unqualified(types_.info(base).element)
+                                        : base;
+  if (types_.is_interface(interface_base)) {
+    const std::vector<InterfaceSig>* signatures = dispatchable_signatures(interface_base);
+    if (signatures != nullptr) {
+      for (std::size_t i = 0; i < signatures->size(); ++i) {
+        const InterfaceSig& signature = (*signatures)[i];
+        if (signature.is_static || signature.is_operator ||
+            signature.name != method_name || !signature.params.empty()) {
+          continue;
+        }
+        return unit_.add_expr(signature.return_type, span,
+                              hir::HirDynamicCall{value, interface_base,
+                                                  static_cast<std::uint32_t>(i), {}});
+      }
+    }
+  }
   const std::optional<FuncId> method = find_interface_implementation(base, *target);
   if (!method.has_value()) {
     error(span, DiagId::SemaUnsupported,

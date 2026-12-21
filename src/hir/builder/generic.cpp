@@ -222,7 +222,9 @@ HirBuilder::ConstraintOutcome HirBuilder::evaluate_constraint(
     if (argument == target) return ConstraintOutcome::Satisfied;
     const bool intrinsic_formattable =
         is_formattable_interface(target) && is_formattable_builtin(argument);
-    if (!types_.is_class(argument) && !types_.is_struct(argument) &&
+    const bool interface_value =
+        types_.is_interface(argument) || types_.is_dynamic_interface(argument);
+    if (!types_.is_class(argument) && !types_.is_struct(argument) && !interface_value &&
         !intrinsic_formattable) {
       return ConstraintOutcome::Unsatisfied;
     }
