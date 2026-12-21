@@ -295,7 +295,7 @@ void HirBuilder::finalize_extension_evidence_declarations() {
         break;
       }
       if (evidence_visibility_overlaps(previous, current)) {
-        error(current.span, DiagId::SemaDuplicateName,
+        error(current.span, DiagId::SemaAmbiguous,
               "ambiguous extension evidence for conformance to '" +
                   type_name(current.interface_type) + "' declared in units '" +
                   std::string(programs_[previous.unit]->unit_name) + "' and '" +

@@ -438,7 +438,7 @@ HirExprId HirBuilder::build_index_expression(const ast::Expr& expr, TypeId expec
                                                     expr.span));
           }
           if (found.size() > 1) {
-            error(expr.span, DiagId::SemaTypeMismatch,
+            error(expr.span, DiagId::SemaAmbiguous,
                   "call to operator '[]' is ambiguous");
           } else {
             error(expr.span, DiagId::SemaTypeMismatch,
@@ -512,7 +512,7 @@ HirExprId HirBuilder::build_index_expression(const ast::Expr& expr, TypeId expec
               }
             }
             if (!selected.valid()) {
-              error(expr.span, DiagId::SemaTypeMismatch,
+              error(expr.span, DiagId::SemaAmbiguous,
                     "call to operator '[]' is ambiguous");
               return make_error(expr.span);
             }

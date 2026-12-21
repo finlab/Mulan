@@ -455,7 +455,7 @@ void HirBuilder::synthesize_static_interface_defaults(
           if (!existing_derived) {
             error(signature.declaration != nullptr ? signature.declaration->span
                                                    : Span{},
-                  DiagId::SemaDuplicateName,
+                  DiagId::SemaAmbiguous,
                   "ambiguous static interface default '" +
                       std::string(interner_.view(signature.name)) + "' for '" +
                       type_name(instance) + "' from '" + type_name(interface_type) +
@@ -656,7 +656,7 @@ void HirBuilder::synthesize_interface_defaults(
               existing->second.first != interface_type &&
               existing->second.second != signature.declaration) {
             error(signature.declaration != nullptr ? signature.declaration->span : Span{},
-                  DiagId::SemaDuplicateName,
+                  DiagId::SemaAmbiguous,
                   "ambiguous static interface default '" +
                       std::string(interner_.view(signature.name)) + "' for '" +
                       type_name(instance) + "' from '" + type_name(interface_type) +
@@ -722,7 +722,7 @@ void HirBuilder::synthesize_interface_defaults(
                           source->second.interface_type) != current_supers.end();
             if (!existing_derived && !current_derived) {
               error(signature.declaration != nullptr ? signature.declaration->span : Span{},
-                    DiagId::SemaDuplicateName,
+                    DiagId::SemaAmbiguous,
                     "ambiguous interface default '" +
                         std::string(interner_.view(signature.name)) + "' for '" +
                         type_name(instance) + "' from '" + type_name(interface_type) +

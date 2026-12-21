@@ -175,7 +175,7 @@ std::optional<HirBuilder::ExternVarRef> HirBuilder::find_extern_var(InternedStri
     if (result.has_value()) {
       if (result->symbol != symbol.symbol) {
         if (report_ambiguous) {
-          error(span, DiagId::SemaDuplicateName,
+          error(span, DiagId::SemaAmbiguous,
                 "ambiguous global variable '" + std::string(interner_.view(name)) + "'");
         }
         return std::nullopt;
@@ -1010,7 +1010,7 @@ std::optional<FuncId> HirBuilder::choose_overload(
     }
     if (best) return id;
   }
-  error(span, DiagId::SemaDuplicateName,
+  error(span, DiagId::SemaAmbiguous,
         "ambiguous call to overloaded function '" + std::string(what) + "'");
   return std::nullopt;
 }
@@ -1058,7 +1058,7 @@ std::optional<std::size_t> HirBuilder::choose_interface_signature(
     }
     if (best) return index;
   }
-  error(span, DiagId::IfaceAmbiguousCall,
+  error(span, DiagId::SemaAmbiguous,
         "ambiguous call to overloaded interface method '" + std::string(what) + "'");
   return std::nullopt;
 }

@@ -745,7 +745,7 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
                                   interface_type) != chosen_supers.end()) {
                       continue;
                     }
-                    error(expr.span, DiagId::SemaDuplicateName,
+                    error(expr.span, DiagId::SemaAmbiguous,
                           "ambiguous generic static interface default '" +
                               std::string(interner_.view(member.field)) + "' for '" +
                               std::string(types_.name(*owner)) + "'");
@@ -1210,7 +1210,7 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
           return make_error(expr.span);
         }
         if (resolved.ambiguous) {
-          error(expr.span, DiagId::SemaDuplicateName,
+          error(expr.span, DiagId::SemaAmbiguous,
                 "ambiguous extension method '" +
                     std::string(interner_.view(member.field)) + "' for '" +
                     std::string(types_.name(receiver_type)) + "'");

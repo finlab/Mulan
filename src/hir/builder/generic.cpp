@@ -576,7 +576,7 @@ const HirBuilder::GenericFuncDecl* HirBuilder::choose_generic_function(
     }
     if (best) return candidate;
   }
-  error(span, DiagId::SemaDuplicateName,
+  error(span, DiagId::SemaAmbiguous,
         "ambiguous call to overloaded generic function '" + std::string(what) +
             "'; qualify it with a unit name");
   return nullptr;
@@ -667,7 +667,7 @@ HirBuilder::GenericMethodChoice HirBuilder::choose_generic_method(
       return choice;
     }
   }
-  error(span, DiagId::SemaDuplicateName,
+  error(span, DiagId::SemaAmbiguous,
         "ambiguous call to overloaded generic method '" + std::string(what) + "'");
   choice.reported = true;
   return choice;

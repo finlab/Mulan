@@ -378,7 +378,7 @@ std::optional<HirBuilder::AliasSymbol> HirBuilder::find_alias(std::string_view n
       continue;
     }
     if (result.has_value()) {
-      error(span, DiagId::SemaDuplicateName,
+      error(span, DiagId::SemaAmbiguous,
             "ambiguous type alias '" + std::string(name) + "'");
       return std::nullopt;
     }

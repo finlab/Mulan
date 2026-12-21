@@ -530,7 +530,7 @@ std::optional<FuncId> HirBuilder::select_constructor(
         }
         if (best) return id;
       }
-      error(span, DiagId::SemaArgumentCount,
+      error(span, DiagId::SemaAmbiguous,
             "constructor call for '" + std::string(types_.name(type)) +
                 "' is ambiguous");
       return std::nullopt;
@@ -543,7 +543,7 @@ std::optional<FuncId> HirBuilder::select_constructor(
           "no constructor of '" + std::string(types_.name(type)) + "' matches " +
               std::to_string(argc) + " argument(s)");
   } else {
-    error(span, DiagId::SemaArgumentCount,
+    error(span, DiagId::SemaAmbiguous,
           "constructor call for '" + std::string(types_.name(type)) +
               "' is ambiguous");
   }

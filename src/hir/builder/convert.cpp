@@ -545,7 +545,7 @@ bool HirBuilder::try_implicit_conversion(HirExprId& value, TypeId expected, Span
     if (candidate.rank == best) top.push_back(candidate);
   }
   if (top.size() > 1) {
-    error(span, DiagId::SemaDuplicateName,
+    error(span, DiagId::SemaAmbiguous,
           "ambiguous implicit conversion to '" + type_name(target) + "'");
     value = make_error(span);
     return true;

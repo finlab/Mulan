@@ -745,7 +745,7 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
         const MethodResolution this_method =
             resolve_method(current_method_owner_, callee_name);
         if (this_method.ambiguous) {
-          error(expr.span, DiagId::SemaDuplicateName,
+          error(expr.span, DiagId::SemaAmbiguous,
                 "ambiguous extension method '" +
                     std::string(interner_.view(callee_name)) + "' for '" +
                     std::string(types_.name(current_method_owner_)) + "'");

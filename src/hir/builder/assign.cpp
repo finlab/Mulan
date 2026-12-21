@@ -180,7 +180,7 @@ HirStmtId HirBuilder::build_assignment(const ast::AssignStmt& assign) {
       const std::vector<FuncId> direct = matching_operators(
           target_type, interner_.intern(symbol), value_type, true);
       if (direct.size() > 1) {
-        error(assign.span, DiagId::SemaTypeMismatch,
+        error(assign.span, DiagId::SemaAmbiguous,
               "call to operator '" + std::string(symbol) + "' is ambiguous");
         return {};
       }

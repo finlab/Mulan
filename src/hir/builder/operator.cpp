@@ -142,7 +142,7 @@ std::optional<FuncId> HirBuilder::select_operator(TypeId owner, std::string_view
           "no matching operator '" + std::string(symbol) + "' for '" +
               std::string(types_.name(owner)) + "'");
   } else {
-    error(span, DiagId::SemaTypeMismatch,
+    error(span, DiagId::SemaAmbiguous,
           "call to operator '" + std::string(symbol) + "' is ambiguous");
   }
   return std::nullopt;
@@ -235,7 +235,7 @@ std::optional<HirExprId> HirBuilder::build_user_binary(
                                value_of(rhs_place, rhs_value), true, span);
   }
   if (matches.size() > 1) {
-    error(span, DiagId::SemaTypeMismatch,
+    error(span, DiagId::SemaAmbiguous,
           "call to operator '" + std::string(symbol) + "' is ambiguous");
     return std::nullopt;
   }
@@ -399,7 +399,7 @@ std::optional<HirExprId> HirBuilder::build_static_binary(
     return std::nullopt;
   }
   if (matches.size() > 1) {
-    error(span, DiagId::SemaTypeMismatch,
+    error(span, DiagId::SemaAmbiguous,
           "call to static operator '" + std::string(symbol) + "' is ambiguous");
     return make_error(span);
   }
@@ -574,7 +574,7 @@ std::optional<HirExprId> HirBuilder::build_user_unary(
                                HirExprId{}, false, span);
   }
   if (found.size() > 1) {
-    error(span, DiagId::SemaTypeMismatch,
+    error(span, DiagId::SemaAmbiguous,
           "call to operator '" + std::string(symbol) + "' is ambiguous");
   } else {
     error(span, DiagId::SemaTypeMismatch,

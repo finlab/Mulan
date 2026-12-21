@@ -502,7 +502,7 @@ void HirBuilder::check_conformance() {
                           type_name(interface_type) + "'");
                 evidence.valid = false;
               } else if (evidence_visibility_overlaps(earlier, evidence)) {
-                error(item.span, DiagId::SemaDuplicateName,
+                error(item.span, DiagId::SemaAmbiguous,
                       "ambiguous extension evidence for conformance to '" +
                           type_name(interface_type) + "'");
                 evidence.valid = false;
@@ -895,7 +895,7 @@ void HirBuilder::check_conformance() {
                       error(required.declaration != nullptr
                                 ? required.declaration->span
                                 : Span{},
-                            DiagId::SemaDuplicateName,
+                            DiagId::SemaAmbiguous,
                             "ambiguous interface default '" +
                                 std::string(interner_.view(required.name)) + "' for '" +
                                 std::string(interner_.view(declaration->name)) +

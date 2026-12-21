@@ -497,9 +497,13 @@ HirStmtId HirBuilder::build_for_in_container(const ast::ForInStmt& for_in,
     selected_ops = mutable_ops.empty() ? const_ops : mutable_ops;
   }
   if (selected_ops.size() != 1) {
-    error(for_in.iterable->span, DiagId::SemaTypeMismatch,
-          selected_ops.empty() ? "for-in container requires operator[](isize)"
-                               : "container operator[](isize) is ambiguous");
+    if (selected_ops.empty()) {
+      error(for_in.iterable->span, DiagId::SemaTypeMismatch,
+            "for-in container requires operator[](isize)");
+    } else {
+      error(for_in.iterable->span, DiagId::SemaAmbiguous,
+            "container operator[](isize) is ambiguous");
+    }
     return {};
   }
   const FuncId index_op = selected_ops.front();
