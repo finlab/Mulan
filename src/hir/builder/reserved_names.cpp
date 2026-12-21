@@ -9,6 +9,7 @@
 #include "hir/hir_builder.hpp"
 #include "hir/builder/detail.hpp"
 
+#include <algorithm>
 #include <functional>
 #include <string>
 #include <string_view>
@@ -126,6 +127,100 @@ void HirBuilder::check_reserved_declarations() {
         check_shadowing_identifier(declaration->name, declaration->span,
                                    "an export variable");
       }
+    }
+  }
+}
+
+void HirBuilder::check_type_parameter_shadowing() {
+  const auto check_list = [&](const std::vector<InternedString>& params,
+                              const std::vector<bool>& value_params, Span span,
+                              const std::vector<InternedString>& outer,
+                              std::string_view owner_kind, std::string_view owner_name) {
+    for (std::size_t i = 0; i < params.size(); ++i) {
+      if (i < value_params.size() && value_params[i]) continue;
+      const InternedString param = params[i];
+      if (!param.valid()) continue;
+      const std::string name(interner_.view(param));
+      if (std::find(outer.begin(), outer.end(), param) != outer.end()) {
+        error(span, DiagId::SemaDuplicateName,
+              "type parameter '" + name + "' shadows an enclosing type parameter of " +
+                  std::string(owner_kind) + " '" + std::string(owner_name) + "'");
+        continue;
+      }
+      if (peek_type(name).has_value()) {
+        error(span, DiagId::SemaDuplicateName,
+              "type parameter '" + name + "' shadows the visible type '" + name + "'");
+      }
+    }
+  };
+  const auto outer_names = [&](const std::vector<InternedString>& params,
+                               const std::vector<bool>& value_params) {
+    std::vector<InternedString> names;
+    for (std::size_t i = 0; i < params.size(); ++i) {
+      if (i < value_params.size() && value_params[i]) continue;
+      names.push_back(params[i]);
+    }
+    return names;
+  };
+  for (std::size_t unit = 0; unit < programs_.size(); ++unit) {
+    current_unit_ = static_cast<std::uint32_t>(unit);
+    const ast::Program* program = programs_[unit];
+    for (const ast::StructDecl* declaration : program->structs) {
+      const std::vector<InternedString> outer =
+          outer_names(declaration->type_params, declaration->value_params);
+      const std::string_view owner = declaration->is_class ? "class" : "struct";
+      check_list(declaration->type_params, declaration->value_params, declaration->span, {},
+                 owner, interner_.view(declaration->name));
+      for (const ast::FuncDecl* method : declaration->methods) {
+        check_list(method->type_params, method->value_params, method->span, outer, owner,
+                   interner_.view(declaration->name));
+      }
+    }
+    for (const ast::UnionDecl* declaration : program->unions) {
+      check_list(declaration->type_params, declaration->value_params, declaration->span, {},
+                 "union", interner_.view(declaration->name));
+    }
+    for (const ast::VariantDecl* declaration : program->variants) {
+      check_list(declaration->type_params, {}, declaration->span, {}, "variant",
+                 interner_.view(declaration->name));
+    }
+    for (const ast::InterfaceDecl* declaration : program->interfaces) {
+      const std::vector<InternedString> outer =
+          outer_names(declaration->type_params, declaration->value_params);
+      check_list(declaration->type_params, declaration->value_params, declaration->span, {},
+                 "interface", interner_.view(declaration->name));
+      for (const ast::InterfaceMethodDecl& method : declaration->methods) {
+        check_list(method.type_params, method.value_params, method.span, outer,
+                   "interface", interner_.view(declaration->name));
+      }
+    }
+    for (const ast::TypeAliasDecl* declaration : program->type_aliases) {
+      check_list(declaration->type_params, declaration->value_params, declaration->span, {},
+                 "type alias", interner_.view(declaration->name));
+    }
+    for (const ast::ExtendDecl* declaration : program->extends) {
+      if (declaration->target == nullptr ||
+          declaration->target->kind != ast::NodeKind::GenericType) {
+        continue;
+      }
+      const auto& generic = static_cast<const ast::GenericType&>(*declaration->target);
+      std::vector<InternedString> outer;
+      for (std::size_t i = 0; i < generic.args.size(); ++i) {
+        if (i < generic.value_param_flags.size() && generic.value_param_flags[i]) continue;
+        const ast::TypeExpr* argument = generic.args[i];
+        if (argument == nullptr || argument->kind != ast::NodeKind::NamedType) continue;
+        outer.push_back(static_cast<const ast::NamedType&>(*argument).name);
+      }
+      const std::string_view extension_name = interner_.view(generic.name);
+      check_list(outer, {}, declaration->target->span, {}, "extension", extension_name);
+      for (const ast::FuncDecl* method : declaration->methods) {
+        check_list(method->type_params, method->value_params, method->span, outer,
+                   "extension", extension_name);
+      }
+    }
+    for (const ast::FuncDecl* function : program->functions) {
+      check_list(function->type_params, function->value_params, function->span, {},
+                 "function", interner_.view(function->name));
     }
   }
 }

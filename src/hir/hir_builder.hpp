@@ -552,6 +552,9 @@ class HirBuilder {
   bool check_shadowing_identifier(InternedString name, Span span,
                                   std::string_view kind);
   void check_reserved_declarations();
+  // S10.3.R01.4 / S10.3.R05.5: a type parameter must not shadow an enclosing type
+  // parameter or a visible user type name.
+  void check_type_parameter_shadowing();
 
   TypeId lower_type(const ast::TypeExpr& type);
   TypeId lower_type_impl(const ast::TypeExpr& type);
