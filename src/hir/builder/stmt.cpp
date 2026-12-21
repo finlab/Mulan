@@ -1212,6 +1212,14 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
 
             dynamic_binding ? types_.dynamic_interface_type(type) : type;
 
+        // The catch binding and hidden exception locals live in the clause's own scope
+        // (05 S05.2.R04.5) so the name neither shadows outer locals nor leaks past the catch.
+        auto saved_scope = scope_;
+
+        scope_marks_.push_back(static_cast<std::uint32_t>(current_->locals.size()));
+
+        scope_declared_.push_back({});
+
         const LocalId binding =
 
             add_local(clause.name, binding_type, false, false, clause.span);
@@ -1223,8 +1231,6 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
         const LocalId exception_tag = add_local(
             interner_.intern("$exc_tag" + std::to_string(match_counter_++)),
             types_.ulong_type(), false, false, clause.span);
-
-        const auto saved_scope = scope_;
 
         scope_[clause.name] = binding;
 
@@ -1251,7 +1257,11 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
 
         --catch_depth_;
 
-        scope_ = saved_scope;
+        scope_marks_.pop_back();
+
+        scope_declared_.pop_back();
+
+        scope_ = std::move(saved_scope);
 
         catch_moved.push_back(std::move(moved_places_));
 
