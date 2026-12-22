@@ -1,0 +1,5 @@
+pattern format ok
+pattern parse ok
+pattern errors ok
+pattern strict ok
+std datetime pattern ok

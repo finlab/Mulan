@@ -7,8 +7,8 @@ use std.comptime;
 use std.time;
 use std.string;
 
-// std.datetime — absolute instants, civil calendar types, UTC offsets, and the
-// ISO 8601 text subset. See spec/lib_spec/datetime-api.md §3.
+// std.datetime — absolute instants, civil calendar types, UTC offsets, the
+// ISO 8601 text subset, and pattern text. See spec/lib_spec/datetime-api.md §3.
 
 private const long INT64_MAX = 9223372036854775807;
 private const long INT64_MIN = -9223372036854775807 - 1;
@@ -678,6 +678,566 @@ private DateTimeParseError parse_error_from(Scan s) {
     return DateTimeParseError(DateTimeParseErrorKind.Syntax, s.error_offset);
 }
 
+// --- Pattern text (spec/lib_spec/datetime-api.md, "Pattern text") ---
+
+private const int PATTERN_DATE = 0;
+private const int PATTERN_TIME = 1;
+private const int PATTERN_DATETIME = 2;
+private const int PATTERN_TIMESTAMP = 3;
+private const int PATTERN_NANO = 4;
+
+private const int FIELD_YEAR = 1;
+private const int FIELD_MONTH = 2;
+private const int FIELD_DAY = 4;
+private const int FIELD_DOY = 8;
+private const int FIELD_HOUR = 16;
+private const int FIELD_MINUTE = 32;
+private const int FIELD_SECOND = 64;
+private const int FIELD_FRACTION = 128;
+private const int FIELD_OFFSET = 256;
+private const int FIELD_DATE = 15;
+private const int FIELD_TIME = 240;
+private const int FIELD_ALL = 511;
+
+private struct PatternFields {
+    long year;
+    int month;
+    int day;
+    int day_of_year;
+    int hour;
+    int minute;
+    int second;
+    long fraction;        // subsecond in units of 10^-frac_unit_digits
+    int frac_unit_digits; // 6 for microsecond types, 9 for NanoTimestamp
+    long offset_seconds;
+
+    public PatternFields() {
+        year = 0;
+        month = 0;
+        day = 0;
+        day_of_year = 0;
+        hour = 0;
+        minute = 0;
+        second = 0;
+        fraction = 0;
+        frac_unit_digits = 6;
+        offset_seconds = 0;
+    }
+}
+
+private struct PatternParseOut {
+    bool ok;
+    DateTimeParseError error;
+    PatternFields fields;
+    isize year_start;
+}
+
+private int pattern_target_allowed(int target) {
+    if target == PATTERN_DATE { return FIELD_DATE; }
+    if target == PATTERN_TIME { return FIELD_TIME; }
+    if target == PATTERN_DATETIME { return FIELD_DATE | FIELD_TIME; }
+    return FIELD_ALL;
+}
+
+private int pattern_target_max_frac(int target) {
+    if target == PATTERN_NANO { return 9; }
+    return 6;
+}
+
+private bool pattern_is_ascii_letter(int c) {
+    return (c >= 65 and c <= 90) or (c >= 97 and c <= 122);
+}
+
+private int pattern_field_bit(int c) {
+    if c == 121 { return FIELD_YEAR; }    // y
+    if c == 77 { return FIELD_MONTH; }    // M
+    if c == 100 { return FIELD_DAY; }     // d
+    if c == 68 { return FIELD_DOY; }      // D
+    if c == 72 { return FIELD_HOUR; }     // H
+    if c == 109 { return FIELD_MINUTE; }  // m
+    if c == 115 { return FIELD_SECOND; }  // s
+    if c == 83 { return FIELD_FRACTION; } // S
+    if c == 88 { return FIELD_OFFSET; }   // X
+    return 0;
+}
+
+private bool pattern_count_valid(int c, int count, int max_frac) {
+    if c == 121 { return count == 4; }
+    if c == 77 or c == 100 or c == 72 or c == 109 or c == 115 {
+        return count == 1 or count == 2;
+    }
+    if c == 68 { return count >= 1 and count <= 3; }
+    if c == 83 { return count >= 1 and count <= max_frac; }
+    if c == 88 { return count == 3; }
+    return false;
+}
+
+private bool pattern_var_single(int c, int count) {
+    if count != 1 { return false; }
+    return c == 77 or c == 100 or c == 68 or c == 72 or c == 109 or c == 115;
+}
+
+// Index just past the literal at pattern[i]. A quoted literal ends at its closing
+// quote ('' is an escaped quote); the two-byte form '' at top level is one quote.
+private isize pattern_quoted_end(String pattern, isize i) {
+    const isize n = pattern.length();
+    if i + 1 < n and (pattern[i + 1] as int) == 39 {
+        return i + 2;
+    }
+    isize j = i + 1;
+    while j < n {
+        const int c = pattern[j] as int;
+        if c == 39 {
+            if j + 1 < n and (pattern[j + 1] as int) == 39 {
+                j += 2;
+                continue;
+            }
+            return j + 1;
+        }
+        j += 1;
+    }
+    throw new DateTimeError();
+}
+
+// Parsing rejects incomplete or ambiguous patterns; formatting accepts every
+// legal token subset (check_formatting rules are applied by pattern_format).
+private void pattern_validate_parse(String pattern, int target) {
+    const int allowed = pattern_target_allowed(target);
+    const int max_frac = pattern_target_max_frac(target);
+    int seen = 0;
+    bool prev_numeric = false;
+    bool prev_var = false;
+    const isize n = pattern.length();
+    isize i = 0;
+    while i < n {
+        const int c = pattern[i] as int;
+        if c == 39 {
+            i = pattern_quoted_end(pattern, i);
+            prev_numeric = false;
+            prev_var = false;
+            continue;
+        }
+        if pattern_is_ascii_letter(c) {
+            isize j = i + 1;
+            while j < n and (pattern[j] as int) == c { j += 1; }
+            const int count = (j - i) as int;
+            const int bit = pattern_field_bit(c);
+            if bit == 0 or ((bit & allowed) == 0) { throw new DateTimeError(); }
+            if not pattern_count_valid(c, count, max_frac) { throw new DateTimeError(); }
+            if (seen & bit) != 0 { throw new DateTimeError(); }
+            const bool cur_numeric = bit != FIELD_OFFSET;
+            const bool cur_var = pattern_var_single(c, count);
+            if cur_numeric and prev_numeric and (cur_var or prev_var) {
+                throw new DateTimeError();
+            }
+            seen = seen | bit;
+            prev_numeric = cur_numeric;
+            prev_var = cur_var;
+            i = j;
+            continue;
+        }
+        prev_numeric = false;
+        prev_var = false;
+        i += 1;
+    }
+    if (seen & FIELD_DOY) != 0 and (seen & (FIELD_MONTH | FIELD_DAY)) != 0 {
+        throw new DateTimeError();
+    }
+    if not pattern_complete(seen, target) { throw new DateTimeError(); }
+}
+
+private bool pattern_complete(int seen, int target) {
+    const bool has_date_md = (seen & FIELD_YEAR) != 0
+        and (seen & FIELD_MONTH) != 0 and (seen & FIELD_DAY) != 0;
+    const bool has_date_doy = (seen & FIELD_YEAR) != 0 and (seen & FIELD_DOY) != 0;
+    const bool has_time = (seen & FIELD_HOUR) != 0
+        and (seen & FIELD_MINUTE) != 0 and (seen & FIELD_SECOND) != 0;
+    if target == PATTERN_DATE { return has_date_md or has_date_doy; }
+    if target == PATTERN_TIME { return has_time; }
+    return (has_date_md or has_date_doy) and has_time;
+}
+
+private void pattern_append_token(ref StringBuilder sb, int c, int count, PatternFields f) {
+    if c == 121 {
+        sb.append(format_year(f.year));
+        return;
+    }
+    if c == 77 {
+        if count == 1 { sb.append(pad_unsigned(f.month as long, 1)); }
+        else { sb.append(pad_unsigned(f.month as long, 2)); }
+        return;
+    }
+    if c == 100 {
+        if count == 1 { sb.append(pad_unsigned(f.day as long, 1)); }
+        else { sb.append(pad_unsigned(f.day as long, 2)); }
+        return;
+    }
+    if c == 68 {
+        if count == 1 { sb.append(pad_unsigned(f.day_of_year as long, 1)); }
+        else if count == 2 { sb.append(pad_unsigned(f.day_of_year as long, 2)); }
+        else { sb.append(pad_unsigned(f.day_of_year as long, 3)); }
+        return;
+    }
+    if c == 72 {
+        if count == 1 { sb.append(pad_unsigned(f.hour as long, 1)); }
+        else { sb.append(pad_unsigned(f.hour as long, 2)); }
+        return;
+    }
+    if c == 109 {
+        if count == 1 { sb.append(pad_unsigned(f.minute as long, 1)); }
+        else { sb.append(pad_unsigned(f.minute as long, 2)); }
+        return;
+    }
+    if c == 115 {
+        if count == 1 { sb.append(pad_unsigned(f.second as long, 1)); }
+        else { sb.append(pad_unsigned(f.second as long, 2)); }
+        return;
+    }
+    if c == 83 {
+        long value = f.fraction;
+        int drop = f.frac_unit_digits - count;
+        while drop > 0 {
+            value /= 10;
+            drop -= 1;
+        }
+        sb.append(pad_unsigned(value, count));
+        return;
+    }
+    sb.append(format_offset_suffix(f.offset_seconds as int));
+}
+
+private String pattern_format(String pattern, int allowed, PatternFields f) {
+    StringBuilder sb = StringBuilder();
+    const int max_frac = f.frac_unit_digits;
+    const isize n = pattern.length();
+    isize i = 0;
+    while i < n {
+        const int c = pattern[i] as int;
+        if c == 39 {
+            if i + 1 < n and (pattern[i + 1] as int) == 39 {
+                sb.append("'");
+                i += 2;
+                continue;
+            }
+            i += 1;
+            isize run_start = i;
+            bool closed = false;
+            while i < n {
+                const int lc = pattern[i] as int;
+                if lc == 39 {
+                    if i + 1 < n and (pattern[i + 1] as int) == 39 {
+                        if i > run_start { sb.append(pattern.substr(run_start, i - run_start)); }
+                        sb.append("'");
+                        i += 2;
+                        run_start = i;
+                        continue;
+                    }
+                    if i > run_start { sb.append(pattern.substr(run_start, i - run_start)); }
+                    i += 1;
+                    closed = true;
+                    break;
+                }
+                i += 1;
+            }
+            if not closed { throw new DateTimeError(); }
+            continue;
+        }
+        if pattern_is_ascii_letter(c) {
+            isize j = i + 1;
+            while j < n and (pattern[j] as int) == c { j += 1; }
+            const int count = (j - i) as int;
+            const int bit = pattern_field_bit(c);
+            if bit == 0 or ((bit & allowed) == 0) { throw new DateTimeError(); }
+            if not pattern_count_valid(c, count, max_frac) { throw new DateTimeError(); }
+            pattern_append_token(sb, c, count, f);
+            i = j;
+            continue;
+        }
+        // Literal run: ASCII punctuation or UTF-8 text up to the next quote or letter.
+        // Substrings are cut only at ASCII positions, which are UTF-8 boundaries.
+        const isize run_start = i;
+        i += 1;
+        while i < n {
+            const int lc = pattern[i] as int;
+            if lc == 39 or pattern_is_ascii_letter(lc) { break; }
+            i += 1;
+        }
+        sb.append(pattern.substr(run_start, i - run_start));
+    }
+    return sb.to_string();
+}
+
+private PatternParseOut pattern_parse_failed(Scan s) {
+    PatternParseOut out = PatternParseOut();
+    out.ok = false;
+    out.error = parse_error_from(s);
+    out.fields = PatternFields();
+    out.year_start = 0;
+    return out;
+}
+
+private PatternParseOut pattern_range_error(isize offset) {
+    PatternParseOut out = PatternParseOut();
+    out.ok = false;
+    out.error = DateTimeParseError(DateTimeParseErrorKind.Range, offset);
+    out.fields = PatternFields();
+    out.year_start = 0;
+    return out;
+}
+
+private isize pattern_match_quoted(ref Scan s, String pattern, isize i) {
+    const isize n = pattern.length();
+    if i + 1 < n and (pattern[i + 1] as int) == 39 {
+        s.expect(39);
+        return i + 2;
+    }
+    isize j = i + 1;
+    while j < n {
+        const int c = pattern[j] as int;
+        if c == 39 {
+            if j + 1 < n and (pattern[j + 1] as int) == 39 {
+                s.expect(39);
+                j += 2;
+                continue;
+            }
+            return j + 1;
+        }
+        s.expect(c);
+        j += 1;
+    }
+    return j;
+}
+
+private long read_pattern_variable(ref Scan s, int max_digits) {
+    const isize start = s.pos;
+    long value = 0;
+    int count = 0;
+    while count < max_digits {
+        const int d = s.consume_digit();
+        if d < 0 { break; }
+        value = value * 10 + (d as long);
+        count += 1;
+    }
+    if count == 0 {
+        s.fail_syntax(start);
+        return 0;
+    }
+    return value;
+}
+
+private long read_pattern_year(ref Scan s, bool adjacent_numeric) {
+    const isize start = s.pos;
+    int sign = 1;
+    const int first = s.peek();
+    const bool signed_flag = first == 43 or first == 45;
+    if first == 43 or first == 45 {
+        if first == 45 { sign = -1; }
+        s.pos += 1;
+    }
+    long digits = 0;
+    int count = 0;
+    if adjacent_numeric {
+        while count < 4 {
+            const int d = s.consume_digit();
+            if d < 0 {
+                s.fail_syntax(s.pos);
+                return 0;
+            }
+            digits = digits * 10 + (d as long);
+            count += 1;
+        }
+        return digits * (sign as long);
+    }
+    if not signed_flag {
+        while count < 4 {
+            const int d = s.consume_digit();
+            if d < 0 {
+                s.fail_syntax(s.pos);
+                return 0;
+            }
+            digits = digits * 10 + (d as long);
+            count += 1;
+        }
+        const int extra = s.peek();
+        if extra >= 48 and extra <= 57 {
+            s.fail_syntax(s.pos);
+            return 0;
+        }
+        return digits;
+    }
+    while true {
+        const int d = s.consume_digit();
+        if d < 0 { break; }
+        if digits > 100000000 {
+            s.fail_range(start);
+            return 0;
+        }
+        digits = digits * 10 + (d as long);
+        count += 1;
+    }
+    if count < 4 {
+        s.fail_syntax(s.pos);
+        return 0;
+    }
+    return digits * (sign as long);
+}
+
+private long read_pattern_numeric(ref Scan s, int c, int count, bool year_adjacent) {
+    if c == 121 { return read_pattern_year(s, year_adjacent); }
+    if c == 83 { return s.read_fixed(count); }
+    if count == 1 {
+        if c == 68 { return read_pattern_variable(s, 3); }
+        return read_pattern_variable(s, 2);
+    }
+    return s.read_fixed(count);
+}
+
+private PatternParseOut pattern_parse_fields(String text, String pattern, int target) {
+    pattern_validate_parse(pattern, target);
+    const int max_frac = pattern_target_max_frac(target);
+    Scan s = Scan(text);
+    long year = 0;
+    int month = 0;
+    int day = 0;
+    int doy = 0;
+    int hour = 0;
+    int minute = 0;
+    int second = 0;
+    long fraction = 0;
+    int fraction_count = 0;
+    long offset_seconds = 0;
+    bool has_doy = false;
+    isize year_start = 0;
+    isize month_start = 0;
+    isize day_start = 0;
+    isize doy_start = 0;
+    isize hour_start = 0;
+    isize minute_start = 0;
+    isize second_start = 0;
+
+    const isize n = pattern.length();
+    isize pi = 0;
+    while pi < n {
+        const int pc = pattern[pi] as int;
+        if pc == 39 {
+            pi = pattern_match_quoted(s, pattern, pi);
+            if s.failed { return pattern_parse_failed(s); }
+            continue;
+        }
+        if pattern_is_ascii_letter(pc) {
+            isize pj = pi + 1;
+            while pj < n and (pattern[pj] as int) == pc { pj += 1; }
+            const int count = (pj - pi) as int;
+            const isize start = s.pos;
+            if pc == 88 {
+                if not s.read_zone() { return pattern_parse_failed(s); }
+                offset_seconds = s.offset_seconds;
+                pi = pj;
+                continue;
+            }
+            bool year_adjacent = false;
+            if pc == 121 and pj < n {
+                const int next_bit = pattern_field_bit(pattern[pj] as int);
+                if next_bit != 0 and next_bit != FIELD_OFFSET {
+                    year_adjacent = true;
+                }
+            }
+            const long v = read_pattern_numeric(s, pc, count, year_adjacent);
+            if s.failed { return pattern_parse_failed(s); }
+            if pc == 121 {
+                year = v;
+                year_start = start;
+            } else if pc == 77 {
+                month = v as int;
+                month_start = start;
+            } else if pc == 100 {
+                day = v as int;
+                day_start = start;
+            } else if pc == 68 {
+                doy = v as int;
+                doy_start = start;
+                has_doy = true;
+            } else if pc == 72 {
+                hour = v as int;
+                hour_start = start;
+            } else if pc == 109 {
+                minute = v as int;
+                minute_start = start;
+            } else if pc == 115 {
+                second = v as int;
+                second_start = start;
+            } else {
+                fraction = v;
+                fraction_count = count;
+            }
+            pi = pj;
+            continue;
+        }
+        if not s.expect(pc) { return pattern_parse_failed(s); }
+        pi += 1;
+    }
+    if not s.expect_end() { return pattern_parse_failed(s); }
+
+    const bool needs_date = target == PATTERN_DATE or target == PATTERN_DATETIME
+        or target == PATTERN_TIMESTAMP or target == PATTERN_NANO;
+    const bool needs_time = target != PATTERN_DATE;
+    if needs_date {
+        if has_doy {
+            int max_doy = 365;
+            if is_leap_year_long(year) { max_doy = 366; }
+            if doy < 1 or doy > max_doy { return pattern_range_error(doy_start); }
+            const long day_number = days_from_civil(year, 1, 1) + (doy as long) - 1;
+            const DayParts p = civil_from_days(day_number);
+            month = p.month;
+            day = p.day;
+        } else {
+            if month < 1 or month > 12 { return pattern_range_error(month_start); }
+            if day < 1 or day > month_length(year, month) {
+                return pattern_range_error(day_start);
+            }
+        }
+    }
+    if needs_time {
+        if hour < 0 or hour > 23 { return pattern_range_error(hour_start); }
+        if minute < 0 or minute > 59 { return pattern_range_error(minute_start); }
+        if second < 0 or second > 59 { return pattern_range_error(second_start); }
+    }
+    PatternFields f = PatternFields();
+    f.year = year;
+    f.month = month;
+    f.day = day;
+    f.day_of_year = doy;
+    f.hour = hour;
+    f.minute = minute;
+    f.second = second;
+    f.fraction = scale_fraction(fraction, fraction_count, max_frac);
+    f.frac_unit_digits = max_frac;
+    f.offset_seconds = offset_seconds;
+    PatternParseOut out = PatternParseOut();
+    out.ok = true;
+    out.error = DateTimeParseError();
+    out.fields = f;
+    out.year_start = year_start;
+    return out;
+}
+
+private PatternFields pattern_fields_from_micros(long micros) {
+    const long epoch_days = floor_div(micros, MICROS_PER_DAY);
+    const long time_micros = floor_mod(micros, MICROS_PER_DAY);
+    const DayParts p = civil_from_days(epoch_days);
+    PatternFields f = PatternFields();
+    f.year = p.year;
+    f.month = p.month;
+    f.day = p.day;
+    f.day_of_year = ((epoch_days - days_from_civil(p.year, 1, 1) + 1) as int);
+    f.hour = (time_micros / 3600000000) as int;
+    f.minute = ((time_micros / 60000000) % 60) as int;
+    f.second = ((time_micros / 1000000) % 60) as int;
+    f.fraction = time_micros % MICROS_PER_SECOND;
+    f.frac_unit_digits = 6;
+    return f;
+}
+
 #if target_os == TargetOS.Windows {
     private const long FILETIME_1601_TO_1970 = 116444736000000000;
     private extern void GetSystemTimePreciseAsFileTime(long* file_time);
@@ -913,6 +1473,17 @@ public:
         return Ok(Date(epoch_days as int));
     }
 
+    public static Result<Date, DateTimeParseError> parse(String text, String pattern) {
+        PatternParseOut out = pattern_parse_fields(text, pattern, PATTERN_DATE);
+        if not out.ok { return Err(out.error); }
+        const PatternFields f = out.fields;
+        const long epoch_days = days_from_civil(f.year, f.month, f.day);
+        if epoch_days < INT32_MIN or epoch_days > INT32_MAX {
+            return Err(DateTimeParseError(DateTimeParseErrorKind.Range, out.year_start));
+        }
+        return Ok(Date(epoch_days as int));
+    }
+
     public String to_iso8601() const {
         StringBuilder sb = StringBuilder();
         append_date_fields(sb, civil_from_days(days as long));
@@ -921,6 +1492,17 @@ public:
 
     public String to_string() const {
         return to_iso8601();
+    }
+
+    public String to_string(String pattern) const {
+        const DayParts parts = civil_from_days(days as long);
+        PatternFields f = PatternFields();
+        f.year = parts.year;
+        f.month = parts.month;
+        f.day = parts.day;
+        f.day_of_year = day_of_year();
+        f.frac_unit_digits = 6;
+        return pattern_format(pattern, FIELD_DATE, f);
     }
 }
 
@@ -1005,6 +1587,15 @@ public:
         return Ok(Time(total));
     }
 
+    public static Result<Time, DateTimeParseError> parse(String text, String pattern) {
+        PatternParseOut out = pattern_parse_fields(text, pattern, PATTERN_TIME);
+        if not out.ok { return Err(out.error); }
+        const PatternFields f = out.fields;
+        const long total = (((f.hour as long) * 60 + (f.minute as long)) * 60
+            + (f.second as long)) * MICROS_PER_SECOND + f.fraction;
+        return Ok(Time(total));
+    }
+
     public String to_iso8601() const {
         StringBuilder sb = StringBuilder();
         append_time_fields(sb, micros, 6);
@@ -1013,6 +1604,16 @@ public:
 
     public String to_string() const {
         return to_iso8601();
+    }
+
+    public String to_string(String pattern) const {
+        PatternFields f = PatternFields();
+        f.hour = hour();
+        f.minute = minute();
+        f.second = second();
+        f.fraction = micros % MICROS_PER_SECOND;
+        f.frac_unit_digits = 6;
+        return pattern_format(pattern, FIELD_TIME, f);
     }
 }
 
@@ -1192,6 +1793,18 @@ public:
         return Ok(DateTime(out.micros));
     }
 
+    public static Result<DateTime, DateTimeParseError> parse(String text, String pattern) {
+        PatternParseOut out = pattern_parse_fields(text, pattern, PATTERN_DATETIME);
+        if not out.ok { return Err(out.error); }
+        const PatternFields f = out.fields;
+        const MicrosOut m = civil_to_micros(f.year, f.month, f.day,
+            f.hour, f.minute, f.second, f.fraction);
+        if not m.ok {
+            return Err(DateTimeParseError(DateTimeParseErrorKind.Range, out.year_start));
+        }
+        return Ok(DateTime(m.micros));
+    }
+
     public String to_iso8601() const {
         const long epoch_days = floor_div(micros, MICROS_PER_DAY);
         const long time_micros = floor_mod(micros, MICROS_PER_DAY);
@@ -1204,6 +1817,11 @@ public:
 
     public String to_string() const {
         return to_iso8601();
+    }
+
+    public String to_string(String pattern) const {
+        const PatternFields f = pattern_fields_from_micros(micros);
+        return pattern_format(pattern, FIELD_DATE | FIELD_TIME, f);
     }
 }
 
@@ -1338,6 +1956,25 @@ public:
         return Ok(Timestamp(out.micros - offset_micros));
     }
 
+    public static Result<Timestamp, DateTimeParseError> parse(String text, String pattern) {
+        PatternParseOut out = pattern_parse_fields(text, pattern, PATTERN_TIMESTAMP);
+        if not out.ok { return Err(out.error); }
+        const PatternFields f = out.fields;
+        const MicrosOut m = civil_to_micros(f.year, f.month, f.day,
+            f.hour, f.minute, f.second, f.fraction);
+        if not m.ok {
+            return Err(DateTimeParseError(DateTimeParseErrorKind.Range, out.year_start));
+        }
+        const long offset_micros = f.offset_seconds * MICROS_PER_SECOND;
+        if offset_micros >= 0 and m.micros < INT64_MIN + offset_micros {
+            return Err(DateTimeParseError(DateTimeParseErrorKind.Range, out.year_start));
+        }
+        if offset_micros < 0 and m.micros > INT64_MAX + offset_micros {
+            return Err(DateTimeParseError(DateTimeParseErrorKind.Range, out.year_start));
+        }
+        return Ok(Timestamp(m.micros - offset_micros));
+    }
+
     public String to_iso8601() const {
         return to_iso8601(UtcOffset.utc());
     }
@@ -1356,6 +1993,17 @@ public:
 
     public String to_string() const {
         return to_iso8601();
+    }
+
+    public String to_string(String pattern) const {
+        return to_string(pattern, UtcOffset.utc());
+    }
+
+    public String to_string(String pattern, UtcOffset offset) const {
+        const DateTime dt = to_datetime(offset);
+        PatternFields f = pattern_fields_from_micros(dt.epoch_microseconds());
+        f.offset_seconds = offset.seconds();
+        return pattern_format(pattern, FIELD_ALL, f);
     }
 
     public NanoTimestamp to_nano_timestamp() const {
@@ -1482,6 +2130,25 @@ public:
         return Ok(NanoTimestamp(out.nanos - offset_nanos));
     }
 
+    public static Result<NanoTimestamp, DateTimeParseError> parse(String text, String pattern) {
+        PatternParseOut out = pattern_parse_fields(text, pattern, PATTERN_NANO);
+        if not out.ok { return Err(out.error); }
+        const PatternFields f = out.fields;
+        const NanosOut n = civil_to_nanos(f.year, f.month, f.day,
+            f.hour, f.minute, f.second, f.fraction);
+        if not n.ok {
+            return Err(DateTimeParseError(DateTimeParseErrorKind.Range, out.year_start));
+        }
+        const long offset_nanos = f.offset_seconds * NANOS_PER_SECOND;
+        if offset_nanos >= 0 and n.nanos < INT64_MIN + offset_nanos {
+            return Err(DateTimeParseError(DateTimeParseErrorKind.Range, out.year_start));
+        }
+        if offset_nanos < 0 and n.nanos > INT64_MAX + offset_nanos {
+            return Err(DateTimeParseError(DateTimeParseErrorKind.Range, out.year_start));
+        }
+        return Ok(NanoTimestamp(n.nanos - offset_nanos));
+    }
+
     public String to_iso8601() const {
         const long epoch_days = floor_div(nanos, NANOS_PER_DAY);
         const long time_nanos = floor_mod(nanos, NANOS_PER_DAY);
@@ -1495,5 +2162,22 @@ public:
 
     public String to_string() const {
         return to_iso8601();
+    }
+
+    public String to_string(String pattern) const {
+        const long epoch_days = floor_div(nanos, NANOS_PER_DAY);
+        const long time_nanos = floor_mod(nanos, NANOS_PER_DAY);
+        const DayParts p = civil_from_days(epoch_days);
+        PatternFields f = PatternFields();
+        f.year = p.year;
+        f.month = p.month;
+        f.day = p.day;
+        f.day_of_year = ((epoch_days - days_from_civil(p.year, 1, 1) + 1) as int);
+        f.hour = (time_nanos / 3600000000000) as int;
+        f.minute = ((time_nanos / 60000000000) % 60) as int;
+        f.second = ((time_nanos / 1000000000) % 60) as int;
+        f.fraction = time_nanos % NANOS_PER_SECOND;
+        f.frac_unit_digits = 9;
+        return pattern_format(pattern, FIELD_ALL, f);
     }
 }

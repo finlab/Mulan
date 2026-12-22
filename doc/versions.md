@@ -6690,6 +6690,48 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 886 — 2026-12-22
+
+`std.datetime` pattern text: the numeric CLDR/ICU-style pattern subset for
+`parse(text, pattern)` / `to_string(pattern)` on `Date`, `Time`, `DateTime`,
+`Timestamp`, and `NanoTimestamp` (spec: `lib_spec/datetime-api.md` "Pattern text").
+
+- Tokens (0.1 numeric subset, locale-independent): `yyyy` (proleptic year; 0000–9999
+  four digits, other years signed expanded), `M`/`MM`, `d`/`dd`, `D`/`DD`/`DDD` (day of
+  year), `H`/`HH`, `m`/`mm`, `s`/`ss`, `S`…`SSSSSS` (`SSSSSSSSS` for `NanoTimestamp`;
+  zero-padded/truncated), `XXX` (Timestamp/NanoTimestamp offset, `+08:00`/`Z`), literals
+  `'...'` with `''` escaping; unknown or out-of-subset letters (`yy`, `Y`, `G`, `Q`,
+  12-hour/name tokens) are rejected.
+- Formatting is lenient: any legal token subset for the receiver is accepted (including
+  literal-only, repeated fields, adjacent tokens, and `D` combined with `M`/`d`).
+  Parsing is strict: complete fields (`Date`: year + month/day or day-of-year; `Time`:
+  hour/minute/second with optional `S`; `DateTime`/`Timestamp`/`NanoTimestamp`: both), no
+  variable-width single-letter numeric token adjacent to another numeric token, no `D`
+  with `M`/`d`, no repeated field; pattern violations throw `DateTimeError`. Text errors
+  keep `Result<_, DateTimeParseError>` (`Syntax`/`Range` + byte offset) with
+  full-consumption, non-normalizing parsing.
+- `Timestamp`/`NanoTimestamp` patterns do not require an offset: without `XXX` the parsed
+  fields are UTC and `to_string(pattern)` renders UTC fields; with `XXX` the parsed offset
+  converts to the instant; `Timestamp.to_string(pattern, offset)` renders fields in a
+  fixed offset. No system timezone lookup. `NanoTimestamp` has UTC-only
+  `to_string(pattern)` in 0.1. Existing ISO overloads are unchanged.
+- Implementation: `libs/std/datetime.mu` adds pattern validator/parser/formatter helpers
+  (`PatternFields`, `pattern_validate_parse`, `pattern_parse_fields`, `pattern_format`,
+  etc.) and the overloads; non-ASCII quoted literals are appended via UTF-8-safe
+  substrings because `StringBuilder.append_char` is ASCII-only.
+- Tests: new regression case `std_datetime_pattern` (+ expected output) covers numeric
+  fields and fraction widths, quotes/escaped quotes/UTF-8 literals, negative/expanded
+  years, fixed adjacent tokens, lenient formatting vs strict parse rejections, Timestamp
+  UTC/offset/fraction paths, NanoTimestamp 9-digit fractions, range/syntax error offsets,
+  and malformed-pattern `DateTimeError` cases; debug and release pass. Existing
+  `std_time`, `std_timezone`, `std_datetime*` regressions pass. Full CTest 340/341: the
+  only failure is the pre-existing `cli_build_run_extend_generic_target_use` (also fails
+  on unmodified HEAD `5e32c077`); `muc --version` reports build 886.
+- Performance/size (Windows UCRT64, debug `-O0` linked sizes): an ISO-only fixture
+  493,115 B before → 493,129 B after (debug line-table delta; pattern methods are not
+  linked unless referenced); a fixture calling `Date.parse`/`to_string` with a pattern is
+  573,707 B. No L1 runtime claim is made.
+
 #### build 885 — 2026-12-22
 
 Time and datetime standard library: `std.time`, `std.datetime`, full IANA timezone support,
