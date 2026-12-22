@@ -295,7 +295,10 @@ struct FrontEnd {
       const std::string_view unit_name = units[i].unit_name;
       const bool lazy_std_unit =
           unit_name == "std.string" || unit_name == "std.cursors" ||
-          unit_name == "std.algorithm" || unit_name == "std.vector";
+          unit_name == "std.algorithm" || unit_name == "std.vector" ||
+          unit_name == "std.time" || unit_name == "std.datetime" ||
+          unit_name == "std.datetime.tz" || unit_name == "std.datetime.tz.data" ||
+          unit_name == "std.datetime.c";
       if (!lazy_std_unit) continue;
       const auto index = static_cast<std::uint32_t>(i);
       if (std::find(lazy_bodies_units.begin(), lazy_bodies_units.end(), index) ==
