@@ -6690,6 +6690,79 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 885 — 2026-12-22
+
+Time and datetime standard library: `std.time`, `std.datetime`, full IANA timezone support,
+and the C99 `<time.h>` type bridge.
+
+- `libs/std/time.mu`: `Duration` (signed i64 nanoseconds, ±292.47 years; checked
+  construction/arithmetic/operators that throw `ArithmeticError` in both debug and release),
+  `SteadyTime` (monotonic i64 nanoseconds; `now`, `elapsed`, `duration_since`, ±`Duration`,
+  comparisons; not convertible to wall time), and `sleep(Duration)` (non-positive returns;
+  0.1 blocks the calling OS thread). Platform backend under `#if`: Windows
+  `QueryPerformanceCounter`/`QueryPerformanceFrequency` + `Sleep`; Linux/macOS
+  `clock_gettime(CLOCK_MONOTONIC)` + `nanosleep` (with `EINTR` remaining-time retry);
+  unknown targets `#error`.
+- `libs/std/datetime.mu`: `Timestamp` (i64 µs since Unix epoch, UTC/POSIX no leap seconds),
+  `NanoTimestamp` (i64 ns, ±292.47 years), `Date` (int epoch days, ±5.88M years),
+  `Time` (i64 µs of day), `DateTime` (i64 µs civil scalar, no timezone), `UtcOffset`
+  (±18:00), `Weekday`, `DateTimeError` (`const class : Error`), `DateTimeParseError`
+  (`Syntax`/`Range` + byte offset). Pure-Mulan Hinnant civil algorithms; checked i64
+  arithmetic and floor division for negative instants; `add_months`/`add_years` clamp to
+  month end; `DateTime`/`Timestamp` `+ Duration` round ns to nearest µs (ties away from
+  zero); `seconds_to`/`days_to`/`years_to` long-span helpers split days/seconds to avoid
+  i64 µs subtraction overflow (`years_to` is the documented 365.2425-day estimate).
+  Hand-written strict ISO 8601/RFC 3339 parser/formatter (expanded years, 1–6 µs digits
+  for µs types, 1–9 for `NanoTimestamp`, offsets `Z`/`±HH:MM`; non-minute offsets rejected
+  in text output); `IFormattable::to_string`; Windows `GetSystemTimePreciseAsFileTime` /
+  Linux/macOS `clock_gettime(CLOCK_REALTIME)` wall-clock backends.
+- `libs/std/datetime/tz/data.mu` + `libs/std/datetime/tz/tzdata.bin`:
+  226,337-byte embedded `MTZ1` table (IANA tzdata 2026b; 341 canonical zones, 257 aliases,
+  1,588 types, 16,842 transitions, 341 future rules, 139 Windows keys; sha256
+  `a6b9c6d0dc7ad67a158f729430c9371721f63d4b387739198853b0366e0ceae7`).
+  `libs/std/datetime/tz.mu`: `TimeZone.parse/local/id/offset_at/is_dst_at`,
+  `LocalDatetimeError` (`Nonexistent`/`Ambiguous` with earlier/later candidates),
+  `Timestamp.to_datetime_in(zone)` / `to_local_datetime()`,
+  `DateTime.to_timestamp_in(zone)` and free `from_local_datetime(dt)`; transition binary
+  search, future-rule DST evaluation via `Date` arithmetic, candidate-offset local→instant
+  resolution, Windows registry timezone-key → IANA mapping via embedded CLDR 42 table,
+  POSIX `TZ`/`/etc/localtime`/`/etc/timezone` with `Etc/UTC` fallback. Extension names use
+  the `_in` suffix because Mulan rejects an extension method sharing a name with an
+  inherent method (`to_datetime(UtcOffset)`/`to_timestamp(UtcOffset)`); extensions cannot
+  add static methods, so the default-zone civil→instant helper is the free function
+  `from_local_datetime`.
+- `libs/std/datetime/c.mu` (`std.datetime.c`): minimal C99 type bridge (`from_time_t`,
+  `to_time_t`, `from_tm`, `to_tm`); no C time-function wrappers, no timezone/normalization
+  work; `tm_sec == 60` rejected, `tm_wday`/`tm_yday` recomputed, `tm_isdst = -1`; POSIX
+  `tm()` construction avoided via zeroed over-aligned storage because generated
+  `cstd.defs.tm` hides its padding field privately.
+- `tools/tzgen/`: offline generator (`gen_tzdata.py`) + vendored IANA tzdata 2026b and
+  CLDR 42 `windowsZones.xml` + `SHA256SUMS` + README; invokes reference `zic`
+  (`zic -b slim`), parses TZif v2/v3/footers into `MTZ1`, emits deterministic bytes,
+  self-checks against Python `zoneinfo` (69,690 instants over all canonical zones and
+  selected DST/historical cases), and supports `--check` (byte comparison).
+- Compiler: `src/main.cpp` adds the new std units to the on-demand (`lazy_bodies_units`)
+  list so unreferenced methods are not built/emitted.
+- Tests: new regression cases `std_time`, `std_datetime`, `std_datetime_parse`,
+  `std_datetime_edge`, `std_datetime_c`, `std_timezone` (+ expected outputs) cover checked
+  overflow/rounding boundaries (including `INT64_MIN`/`i64` µs edges), calendar/leap/clamp
+  rules, epoch-negative floor behavior, TS/DateTime/offset round trips, parse/format
+  accept/reject offsets and offsets at ±18:00, `IFormattable`, long spans, `Duration` ±
+  `Timestamp`/`DateTime`, and tz transitions/future rules/DST gaps/overlaps/historical
+  seconds offsets/aliases/system local zone. All six pass in debug and release; Linux
+  target `muc --check` passes for time/datetime/tz/c test roots. Full CTest 339/340 — the
+  pre-existing failure `cli_build_run_extend_generic_target_use` also fails on unmodified
+  HEAD `189e923a` (generic extension type-parameter shadowing diagnostic) and is unrelated.
+- Size evidence (Windows UCRT64, `-O0`): hello 79,379 B; a program using only
+  `std.datetime` 665,467 B before lazy-unit registration → 428,147 B after, and its
+  executable contains no `MTZ1` magic/zone-name table bytes; a program also importing
+  `std.datetime.tz` 1,097,888 B → 742,828 B (including the 226,337 B table). Table bytes
+  enter only programs that explicitly use `std.datetime.tz`.
+- Known limitations: `sleep` blocks the OS thread until runtime timers land; POSIX
+  `TimeZone.local()` does not parse POSIX TZ rule strings; `abbreviation_at`,
+  `std.datetime.format`, and `ZonedDateTime` are not in 0.1; macOS backend was not
+  executable here (no macOS cstd), its clock/tz branches mirror the Linux ones.
+
 #### build 884 — 2026-12-22
 
 Bound release compilation time for oversized single functions.
