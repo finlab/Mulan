@@ -296,6 +296,7 @@ struct FrontEnd {
       const bool lazy_std_unit =
           unit_name == "std.string" || unit_name == "std.cursors" ||
           unit_name == "std.algorithm" || unit_name == "std.vector" ||
+          unit_name == "std.stack" ||
           unit_name == "std.time" || unit_name == "std.datetime" ||
           unit_name == "std.datetime.tz" || unit_name == "std.datetime.tz.data" ||
           unit_name == "std.datetime.c";

@@ -6690,6 +6690,54 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 888 — 2026-12-23
+
+`std.stack`: the `Stack<T>` LIFO task adapter plus a generic signature unit fix
+(architecture: `Mulan-Agents:discuss/2026-12-23-std-stack.md`, API:
+`Mulan-Agents:spec/lib_spec/stack-api.md`).
+
+- `libs/std/stack.mu`: `Stack<T> where T: movable(T)` is a class handle (copy shares the
+  elements, `clone()` copies independently) that holds the shared `VectorState<T>` handle,
+  so storage, element hooks, growth and borrow counts are the `std.vector` implementation
+  with no extra storage object. API: `Stack()`, `implicit Stack(Elements<T>)` (pushes in
+  iteration order; last element is the top), `static with_capacity(isize)` (negative throws
+  `InvalidOperationError`), `length`/`capacity`/`is_empty`, `clear`, `push`, `pop`,
+  `peek` (`where T: copyable(T)`), `clone` (`where T: copyable(T)`), `items()`/`items_mut()`.
+  `Stack<T>` implements `IBorrowGuarded<StackBorrowGuard<T>>` where `StackBorrowGuard<T>` is
+  a transparent alias of `VectorBorrowGuard<T>` guarding the same state counts; structural
+  edits (`push`/`pop`/`clear`) throw `BorrowConflictError` while a guard/cursor is active.
+  Per the container action matrix it exposes `capacity()` only (no reserve/shrink/truncate)
+  and no `[]`/`at()`; `for x in stack` is rejected, iteration uses the LIFO cursors.
+- `StackItemsCursor<T>` / `StackItemsMutCursor<T>`: borrowed cursors in LIFO order (top to
+  bottom, the pop order) implementing `IConstRefCursor<T>` / `IRefCursor<T>`; they hold the
+  `VectorState<T>` handle and a `VectorBorrowGuard<T>` field so derived copy/move/drop
+  maintain the guard count. `current()` before `next()` or past the end throws `IndexError`.
+- Compiler: `instantiate_generic_class` now resolves generic class method signatures (return
+  and parameter types) and the method duplicate check (`same_method_signature` lowers
+  parameter types; same-name `where` overload groups reach it) in the declaring unit's
+  imports, matching the build 887 field fix; previously only fields/interfaces switched
+  `current_unit_`. Without this, an entry unit that only `use std.stack` failed to
+  instantiate `Stack<T>` with `generic type 'VectorState' is not visible; add 'use
+  std.vector;'`. New regression `generic_signature_unit` (a public method signature naming a
+  generic type from the declaring unit's own imports, plus same-name `where` overloads; plain
+  types were already covered by signature closure).
+- `src/main.cpp`: add `std.stack` to the lazily built explicit std units.
+- Tests: new regression `std_stack_core` (LIFO order, empty stack, `with_capacity` and
+  negative capacity, `Elements` order, handle sharing and `clone`, `items`/`items_mut` order
+  and writes, const receivers, guard conflicts and cursor-copy counts, `current()` position
+  checks, cursor that outlives its `Stack` handle, cursor move guard transfer, `clear` keeps
+  capacity, cursor-chain `fold`), `std_stack_lifecycle`
+  (`Tracked`/`MoveOnly` live counts through push/pop/peek/clone/growth/clear/cursor),
+  `std_stack_handles` (class handle, `int[]`, `String`), `std_stack_zst`; negative
+  `stack_elements_element`, `stack_clone_nocopy`, `stack_peek_nocopy`,
+  `stack_for_in_no_index`; compiler regression `generic_signature_unit`.
+  Regression 1475/1475, unit 654/654; `std_stack_*` also pass with `--release`.
+- Performance/size: programs that do not use `std.stack` are unaffected (lazy unit, same
+  linked code and size). For users of `std.stack`, `Stack<T>` has the same object layout and
+  allocation count as `Vector<T>` (one `VectorState` handle) and shares its storage
+  implementation; the added code is the opt-in `stack.mu` bodies actually used. No L1
+  benchmark was run, so no "faster/smaller" claim is made.
+
 #### build 887 — 2026-12-22
 
 `std.mem.GrowableBuffer<T>`, unified runtime allocator, and zero-copy `T[]` adoption
