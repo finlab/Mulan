@@ -4,7 +4,7 @@ unit use_group;
 
 use cstd.stdio, std.{mem, interfaces}, std.comptime;
 
-#if target_os == TargetOS.Windows or target_os == TargetOS.Linux {
+#if target_os == TargetOS.Windows or target_os == TargetOS.Linux or target_os == TargetOS.MacOS {
 const bool PLATFORM_KNOWN = true;
 }
 #else {
