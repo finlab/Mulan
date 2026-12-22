@@ -386,6 +386,10 @@ TypeId HirBuilder::instantiate_generic_class(
     } else {
       method_display = display + "." + std::string(interner_.view(method->name));
     }
+    // Duplicate checks and method signatures resolve in the declaration's unit (its
+    // `use` imports), not in the unit that triggered the instantiation.
+    const std::uint32_t saved_method_unit = current_unit_;
+    current_unit_ = generic.unit;
     if (!method->is_constructor && !method->is_destructor && !method->is_operator) {
       const std::uint64_t duplicate_key = method_key(instance, method->name);
       const std::string new_outer_key = outer_where_key(method->outer_constraints);
@@ -435,6 +439,7 @@ TypeId HirBuilder::instantiate_generic_class(
       if (duplicate) {
         error(method->span, DiagId::SemaDuplicateName,
               "duplicate method '" + method_display + "'");
+        current_unit_ = saved_method_unit;
         continue;
       }
     }
@@ -493,6 +498,7 @@ TypeId HirBuilder::instantiate_generic_class(
       lowered.params.push_back(local);
     }
     const FuncId id = unit_.add_function(std::move(apply_returns_ref(lowered)));
+    current_unit_ = saved_method_unit;
     register_method_constraints(id, method->outer_constraints, generic.unit, bindings);
     if (current_func_id_.valid()) current_ = &unit_.function(current_func_id_);
     if (method->is_constructor) {
