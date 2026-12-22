@@ -7,7 +7,7 @@ extend Holder<T> {
         return 42;
     }
 
-    T id<T>(T x) const {
+    U id<U>(U x) const {
         return x;
     }
 }
