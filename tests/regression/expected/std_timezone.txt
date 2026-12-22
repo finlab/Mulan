@@ -1,0 +1,6 @@
+std_timezone: parse ok
+std_timezone: offsets ok
+std_timezone: future ok
+std_timezone: conversions ok
+std_timezone: local ok
+std_timezone ok
