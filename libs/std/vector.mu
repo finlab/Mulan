@@ -15,118 +15,15 @@ use std.borrow;
 // read/mut guard counts that block structural mutation (BorrowConflictError); element
 // reads/writes are shallow aliases and never consult the guard.
 
-public class VectorState<T> : IBorrowManaged where T: movable(T) & (is_value(T) | is_reference(T)) {
+public class VectorState<T> : IBorrowManaged where T: movable(T) {
 private:
+    GrowableBuffer<T> storage;
     isize read_borrows;
     isize mut_borrows;
-    T* data_ptr;
-    isize len;
-    isize cap;
 
     private void __check_mutation() const {
         if read_borrows > 0 or mut_borrows > 0 { throw BorrowConflictError(); }
     }
-
-    private isize __grow_capacity(isize needed) const {
-        if needed < 0 { throw OutOfMemoryError(); }
-        const isize maximum = 0x7FFFFFFFFFFFFFFF as isize;
-        const isize element_size = sizeof(T) as isize;
-        if element_size > 0 and needed > maximum / element_size {
-            throw OutOfMemoryError();
-        }
-        isize capacity = cap;
-        if capacity < 4 { capacity = 4; }
-        while capacity < needed {
-            if capacity > maximum / 2 { return needed; }
-            capacity *= 2;
-        }
-        return capacity;
-    }
-
-    // Moves the first `len` elements into fresh storage of `new_cap` slots and frees the
-    // old buffer. On a throwing element move, the fresh partial storage is cleaned up and
-    // the old container remains valid (some elements may be moved-from).
-    private void __reallocate(isize new_cap) {
-        T* fresh = null;
-        isize constructed = 0;
-        try {
-            // SAFETY: new_cap > 0 raw storage; caller checks overflow.
-            unsafe { fresh = alloc_object_array<T>(new_cap); }
-            if fresh == null { throw OutOfMemoryError(); }
-            while constructed < len {
-                // SAFETY: constructed < len <= new_cap; source slot is constructed.
-                unsafe {
-                    construct_at<T>(fresh + constructed, move *(data_ptr + constructed));
-                }
-                constructed += 1;
-            }
-        } catch (Error e) {
-            // SAFETY: fresh holds `constructed` move-constructed elements.
-            unsafe {
-                isize i = 0;
-                while i < constructed { destroy_at<T>(fresh + i); i += 1; }
-                if fresh != null { free_object_array<T>(fresh, new_cap); }
-            }
-            throw;
-        } catch (Exception e) {
-            // SAFETY: fresh holds `constructed` move-constructed elements.
-            unsafe {
-                isize i = 0;
-                while i < constructed { destroy_at<T>(fresh + i); i += 1; }
-                if fresh != null { free_object_array<T>(fresh, new_cap); }
-            }
-            throw;
-        }
-        // SAFETY: all live elements moved into fresh; release the moved-from old slots.
-        unsafe {
-            isize i = 0;
-            while i < len { destroy_at<T>(data_ptr + i); i += 1; }
-            free_object_array<T>(data_ptr, cap);
-            data_ptr = fresh;
-            cap = new_cap;
-        }
-    }
-
-public:
-    public VectorState() {
-        data_ptr = null;
-        len = 0;
-        cap = 0;
-        read_borrows = 0;
-        mut_borrows = 0;
-    }
-
-    public VectorState(isize capacity) {
-        data_ptr = null;
-        len = 0;
-        cap = 0;
-        read_borrows = 0;
-        mut_borrows = 0;
-        if capacity < 0 { throw InvalidOperationError(); }
-        if capacity > 0 {
-            const isize maximum = 0x7FFFFFFFFFFFFFFF as isize;
-            const isize element_size = sizeof(T) as isize;
-            if element_size > 0 and capacity > maximum / element_size {
-                throw OutOfMemoryError();
-            }
-            // SAFETY: raw storage for capacity unconstructed slots.
-            unsafe { data_ptr = alloc_object_array<T>(capacity); }
-            cap = capacity;
-        }
-    }
-
-    public ~VectorState() {
-        // SAFETY: data_ptr owns `len` constructed elements in `cap` slots.
-        unsafe {
-            isize i = 0;
-            while i < len { destroy_at<T>(data_ptr + i); i += 1; }
-            free_object_array<T>(data_ptr, cap);
-        }
-    }
-
-    public isize length() const { return len; }
-    public isize capacity() const { return cap; }
-    public bool is_empty() const { return len == 0; }
 
     // Shared borrow count for read cursors. Interior mutation keeps `items()` const.
     public void __acquire_read() const {
@@ -182,15 +79,11 @@ public:
     }
 
     public const ref T __at(isize index) const {
-        if index < 0 or index >= len { throw IndexError(); }
-        // SAFETY: bounds checked above.
-        unsafe { return data_ptr[index]; }
+        return storage.__at(index);
     }
 
     public ref T __at_mut(isize index) {
-        if index < 0 or index >= len { throw IndexError(); }
-        // SAFETY: bounds checked above.
-        unsafe { return data_ptr[index]; }
+        return storage.__at_mut(index);
     }
 
     /// # Safety
@@ -198,17 +91,30 @@ public:
     /// occurs while the returned pointer aliases the element storage; active protocol
     /// guards block structural edits on safe paths.
     public unsafe T* __raw_data() const {
-        return data_ptr;
+        // SAFETY: the caller upholds this method's contract; delegates to the storage.
+        unsafe { return storage.__raw_data(); }
     }
+
+public:
+    public VectorState() {
+        this.storage = GrowableBuffer<T>();
+        this.read_borrows = 0;
+        this.mut_borrows = 0;
+    }
+
+    public VectorState(isize capacity) {
+        this.storage = GrowableBuffer<T>(capacity);
+        this.read_borrows = 0;
+        this.mut_borrows = 0;
+    }
+
+    public isize length() const { return storage.length(); }
+    public isize capacity() const { return storage.capacity(); }
+    public bool is_empty() const { return storage.length() == 0; }
 
     public void reserve(isize additional) {
         __check_mutation();
-        if additional < 0 { throw InvalidOperationError(); }
-        const isize maximum = 0x7FFFFFFFFFFFFFFF as isize;
-        if additional > maximum - len { throw OutOfMemoryError(); }
-        const isize needed = len + additional;
-        if needed <= cap { return; }
-        __reallocate(__grow_capacity(needed));
+        storage.reserve(additional);
     }
 
     public bool try_reserve(isize additional) {
@@ -224,297 +130,140 @@ public:
 
     public void shrink_to_fit() {
         __check_mutation();
-        if cap == len { return; }
-        if len == 0 {
-            // SAFETY: releases the empty buffer owned by this state.
-            unsafe { free_object_array<T>(data_ptr, cap); }
-            data_ptr = null;
-            cap = 0;
-            return;
-        }
-        __reallocate(len);
+        storage.shrink_to_fit();
     }
 
     public void clear() {
         __check_mutation();
-        // SAFETY: destroys each constructed slot; capacity storage is kept.
-        unsafe {
-            isize i = 0;
-            while i < len { destroy_at<T>(data_ptr + i); i += 1; }
-        }
-        len = 0;
+        storage.clear();
     }
 
     public void truncate(isize new_length) {
         __check_mutation();
-        if new_length < 0 { throw IndexError(); }
-        if new_length >= len { return; }
-        // SAFETY: destroys slots [new_length, len).
-        unsafe {
-            isize i = new_length;
-            while i < len { destroy_at<T>(data_ptr + i); i += 1; }
-        }
-        len = new_length;
+        storage.truncate(new_length);
     }
 
     public void push_back(T value) {
         __check_mutation();
-        if len == cap {
-            const isize maximum = 0x7FFFFFFFFFFFFFFF as isize;
-            if len >= maximum { throw OutOfMemoryError(); }
-            __reallocate(__grow_capacity(len + 1));
-        }
-        // SAFETY: len < cap and slot len is uninitialized raw storage.
-        unsafe { construct_at<T>(data_ptr + len, move value); }
-        len += 1;
+        storage.push_back(move value);
     }
 
     public Option<T> pop_back() {
         __check_mutation();
-        if len == 0 { return None; }
-        const isize last = len - 1;
-        // SAFETY: last < len; moves the element out of its slot.
-        Option<T> result = unsafe { Some(move *(data_ptr + last)) };
-        // SAFETY: the slot is moved-from; destroy it before shrinking the length.
-        unsafe { destroy_at<T>(data_ptr + last); }
-        len = last;
-        return move result;
+        return storage.pop_back();
     }
 
     public void insert_at(isize index, T value) {
         __check_mutation();
-        if index < 0 or index > len { throw IndexError(); }
-        if len == cap {
-            const isize maximum = 0x7FFFFFFFFFFFFFFF as isize;
-            if len >= maximum { throw OutOfMemoryError(); }
-            __reallocate(__grow_capacity(len + 1));
-        }
-        if index == len {
-            // SAFETY: slot len is uninitialized raw storage within capacity.
-            unsafe { construct_at<T>(data_ptr + len, move value); }
-            len += 1;
-            return;
-        }
-        // SAFETY: move-construct the last element into the fresh slot at len.
-        unsafe { construct_at<T>(data_ptr + len, move *(data_ptr + len - 1)); }
-        isize i = len - 1;
-        try {
-            while i > index {
-                // SAFETY: slots i-1 and i are constructed; shift right by move assignment.
-                unsafe { data_ptr[i] = move data_ptr[i - 1]; }
-                i -= 1;
-            }
-            // SAFETY: slot index is constructed; move the new value into it.
-            unsafe { data_ptr[index] = move value; }
-        } catch (Error e) {
-            // SAFETY: provisional slot len was constructed; earlier slots stay constructed.
-            unsafe { destroy_at<T>(data_ptr + len); }
-            throw;
-        } catch (Exception e) {
-            // SAFETY: provisional slot len was constructed; earlier slots stay constructed.
-            unsafe { destroy_at<T>(data_ptr + len); }
-            throw;
-        }
-        len += 1;
+        storage.insert_at(index, move value);
     }
 
     public T remove_at(isize index) {
         __check_mutation();
-        if index < 0 or index >= len { throw IndexError(); }
-        // SAFETY: index < len; moves the element out of its slot.
-        T removed = unsafe { move *(data_ptr + index) };
-        isize i = index;
-        while i + 1 < len {
-            // SAFETY: slots i and i+1 are constructed; shift left by move assignment.
-            unsafe { data_ptr[i] = move data_ptr[i + 1]; }
-            i += 1;
-        }
-        // SAFETY: the last slot is constructed (moved-from); destroy it.
-        unsafe { destroy_at<T>(data_ptr + len - 1); }
-        len -= 1;
-        return move removed;
+        return storage.remove_at(index);
     }
 
     public T swap_remove_at(isize index) {
         __check_mutation();
-        if index < 0 or index >= len { throw IndexError(); }
-        const isize last = len - 1;
-        // SAFETY: index < len; moves the element out of its slot.
-        T removed = unsafe { move *(data_ptr + index) };
-        if index != last {
-            // SAFETY: slots index and last are constructed; move the last element in.
-            unsafe { data_ptr[index] = move data_ptr[last]; }
-        }
-        // SAFETY: destroys the last slot (moved-from when index != last).
-        unsafe { destroy_at<T>(data_ptr + last); }
-        len = last;
-        return move removed;
+        return storage.swap_remove_at(index);
     }
 
     public bool remove_value(T value) {
         __check_mutation();
-        isize i = 0;
-        while i < len {
-            bool equal = false;
-            // SAFETY: i < len; slot is constructed.
-            unsafe { equal = data_ptr[i] == value; }
-            if equal {
-                T removed = remove_at(i);
-                return true;
+        const isize count = storage.length();
+        // SAFETY: count elements are constructed in the storage block.
+        unsafe {
+            T* data = storage.__raw_data();
+            isize i = 0;
+            while i < count {
+                if data[i] == value {
+                    T removed = storage.remove_at(i);
+                    return true;
+                }
+                i += 1;
             }
-            i += 1;
         }
         return false;
     }
 
     public void retain(delegate (const ref T) => bool predicate) {
         __check_mutation();
-        if len == 0 { return; }
+        if storage.length() == 0 { return; }
         // Hold a read guard while the predicate runs so structural edits attempted from
         // the callback are rejected instead of invalidating the in-progress migration.
         __acquire_read();
-        const isize old_len = len;
-        T* fresh = null;
-        isize written = 0;
-        isize read_index = 0;
         try {
-            // SAFETY: raw storage for at most old_len survivors.
-            unsafe { fresh = alloc_object_array<T>(old_len); }
-            if fresh == null { throw OutOfMemoryError(); }
-            while read_index < old_len {
-                bool keep = false;
-                // SAFETY: read_index < old_len; slot is constructed.
-                unsafe { keep = predicate(data_ptr[read_index]); }
-                if keep {
-                    // SAFETY: fresh has old_len slots; written <= read_index < old_len.
-                    unsafe {
-                        construct_at<T>(fresh + written, move *(data_ptr + read_index));
-                    }
-                    written += 1;
-                }
-                read_index += 1;
-            }
+            storage.retain(predicate);
         } catch (Error e) {
-            // SAFETY: cleans up the partially built fresh buffer; old slots stay valid.
-            unsafe {
-                isize j = 0;
-                while j < written { destroy_at<T>(fresh + j); j += 1; }
-                if fresh != null { free_object_array<T>(fresh, old_len); }
-            }
             __release_read();
             throw;
         } catch (Exception e) {
-            // SAFETY: cleans up the partially built fresh buffer; old slots stay valid.
-            unsafe {
-                isize j = 0;
-                while j < written { destroy_at<T>(fresh + j); j += 1; }
-                if fresh != null { free_object_array<T>(fresh, old_len); }
-            }
             __release_read();
             throw;
-        }
-        // SAFETY: survivors were moved into fresh; destroy every old slot and free old.
-        unsafe {
-            isize j = 0;
-            while j < old_len { destroy_at<T>(data_ptr + j); j += 1; }
-            free_object_array<T>(data_ptr, cap);
-            data_ptr = fresh;
-            len = written;
-            cap = written;
         }
         __release_read();
     }
 
     public VectorState<T> split_off(isize index) {
         __check_mutation();
-        if index < 0 or index > len { throw IndexError(); }
-        const isize tail = len - index;
-        VectorState<T> result = new VectorState<T>(tail);
-        isize i = 0;
-        while i < tail {
-            // SAFETY: source slot index+i is constructed; result has tail raw slots.
-            unsafe {
-                construct_at<T>(result.data_ptr + i, move *(data_ptr + index + i));
-            }
-            result.len = i + 1;
-            i += 1;
-        }
-        // SAFETY: destroys the moved-from tail slots of this state.
-        unsafe {
-            isize j = index;
-            while j < len { destroy_at<T>(data_ptr + j); j += 1; }
-        }
-        len = index;
+        GrowableBuffer<T> tail = storage.split_off(index);
+        VectorState<T> result = new VectorState<T>();
+        result.storage = move tail;
         return move result;
     }
 
     public VectorState<T> clone() const where T: copyable(T) {
-        VectorState<T> copy = new VectorState<T>(len);
-        isize i = 0;
-        while i < len {
-            // SAFETY: copy has len raw slots; copies slot i.
-            unsafe { construct_at<T>(copy.data_ptr + i, data_ptr[i]); }
-            copy.len = i + 1;
-            i += 1;
-        }
-        return move copy;
-    }
-
-    public T[] to_array() const where T: copyable(T) & (has_default(T) | is_reference(T)) {
-        T[] result = new T[len];
-        isize i = 0;
-        while i < len {
-            // SAFETY: i < len; source slot constructed; result[i] in bounds.
-            unsafe { result[i] = data_ptr[i]; }
-            i += 1;
-        }
+        GrowableBuffer<T> copied = storage.clone();
+        VectorState<T> result = new VectorState<T>();
+        result.storage = move copied;
         return move result;
     }
 
-    public Option<T> first() const where T: copyable(T) {
-        if len == 0 { return None; }
-        // SAFETY: slot 0 is constructed.
-        unsafe { return Some(data_ptr[0]); }
+    public T[] to_array() const where T: copyable(T) & (has_default(T) | is_reference(T)) {
+        return storage.to_array();
     }
 
-    public Option<T> last() const where T: copyable(T) {
-        if len == 0 { return None; }
-        // SAFETY: slot len-1 is constructed.
-        unsafe { return Some(data_ptr[len - 1]); }
-    }
+    public Option<T> first() const where T: copyable(T) { return storage.first(); }
+    public Option<T> last() const where T: copyable(T) { return storage.last(); }
 
     public Option<isize> index_of(T value) const {
-        isize i = 0;
-        while i < len {
-            bool equal = false;
-            // SAFETY: i < len; slot is constructed.
-            unsafe { equal = data_ptr[i] == value; }
-            if equal { return Some(i); }
-            i += 1;
+        const isize count = storage.length();
+        // SAFETY: count elements are constructed in the storage block.
+        unsafe {
+            T* data = storage.__raw_data();
+            isize i = 0;
+            while i < count {
+                if data[i] == value { return Some(i); }
+                i += 1;
+            }
         }
         return None;
     }
 
     public Option<isize> last_index_of(T value) const {
-        isize i = len - 1;
-        while i >= 0 {
-            bool equal = false;
-            // SAFETY: i < len; slot is constructed.
-            unsafe { equal = data_ptr[i] == value; }
-            if equal { return Some(i); }
-            i -= 1;
+        const isize count = storage.length();
+        // SAFETY: count elements are constructed in the storage block.
+        unsafe {
+            T* data = storage.__raw_data();
+            isize i = count - 1;
+            while i >= 0 {
+                if data[i] == value { return Some(i); }
+                i -= 1;
+            }
         }
         return None;
     }
 
     public bool contains(T value) const {
-        isize i = 0;
-        while i < len {
-            bool equal = false;
-            // SAFETY: i < len; slot is constructed.
-            unsafe { equal = data_ptr[i] == value; }
-            if equal { return true; }
-            i += 1;
+        const isize count = storage.length();
+        // SAFETY: count elements are constructed in the storage block.
+        unsafe {
+            T* data = storage.__raw_data();
+            isize i = 0;
+            while i < count {
+                if data[i] == value { return true; }
+                i += 1;
+            }
         }
         return false;
     }
@@ -524,22 +273,10 @@ public:
         // the callback are rejected; if a guard is already active it already blocks them.
         const bool held = read_borrows > 0 or mut_borrows > 0;
         if not held { __acquire_read(); }
-        isize i = 0;
         try {
-            while i < len {
-                bool keep = false;
-                // SAFETY: i < len; slot is constructed.
-                unsafe { keep = predicate(data_ptr[i]); }
-                if keep {
-                    // SAFETY: i < len; copies the matched element out.
-                    unsafe {
-                        Option<T> matched = Some(data_ptr[i]);
-                        if not held { __release_read(); }
-                        return move matched;
-                    }
-                }
-                i += 1;
-            }
+            Option<T> matched = storage.find(predicate);
+            if not held { __release_read(); }
+            return move matched;
         } catch (Error e) {
             if not held { __release_read(); }
             throw;
@@ -547,14 +284,12 @@ public:
             if not held { __release_read(); }
             throw;
         }
-        if not held { __release_read(); }
-        return None;
     }
 }
 
 // Read-only borrowed item cursor. Copying a cursor keeps both positions and retains the
 // shared borrow count; moving transfers the cursor and its guard.
-public struct VectorItemsCursor<T> : IConstRefCursor<T> where T: movable(T) & (is_value(T) | is_reference(T)) {
+public struct VectorItemsCursor<T> : IConstRefCursor<T> where T: movable(T) {
 private:
     VectorState<T> state;
     isize index;
@@ -647,7 +382,7 @@ public:
 }
 
 // Mutable borrowed item cursor.
-public struct VectorItemsMutCursor<T> : IRefCursor<T> where T: movable(T) & (is_value(T) | is_reference(T)) {
+public struct VectorItemsMutCursor<T> : IRefCursor<T> where T: movable(T) {
 private:
     VectorState<T> state;
     isize index;
@@ -742,7 +477,7 @@ public:
 // Scoped reference guard for Vector. Construction acquires a read or write guard on
 // VectorState; destruction releases it. Copying keeps the same mode and increments the
 // state count; move transfers the guard.
-public struct VectorBorrowGuard<T> where T: movable(T) & (is_value(T) | is_reference(T)) {
+public struct VectorBorrowGuard<T> where T: movable(T) {
 private:
     VectorState<T> state;
     bool write;
@@ -803,7 +538,7 @@ public:
     }
 }
 
-public class Vector<T> : IBorrowGuarded<VectorBorrowGuard<T>> where T: movable(T) & (is_value(T) | is_reference(T)) {
+public class Vector<T> : IBorrowGuarded<VectorBorrowGuard<T>> where T: movable(T) {
 private:
     VectorState<T> state;
 

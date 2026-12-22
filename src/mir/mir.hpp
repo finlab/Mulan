@@ -124,6 +124,7 @@ struct CastRvalue {
   Operand operand;
   TypeId to;
   bool explicit_cast = false;
+  bool array_adopt = false;  // internal std.mem.array_from_block adoption (ownership transfer)
 };
 
 // `&place`: the address of a place (safe pointer formation).

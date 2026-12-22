@@ -4,6 +4,6 @@ use std.vector;
 
 int main() {
     VectorState<int> state = VectorState<int>(2);
-    state.len = 100;
+    state.read_borrows = 100;
     return 0;
 }

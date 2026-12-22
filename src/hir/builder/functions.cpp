@@ -128,7 +128,7 @@ void HirBuilder::declare_functions() {
     const std::string name(interner_.view(function->name));
     const ast::Visibility visibility = effective_visibility(function->visibility);
     if (function->is_builtin &&
-        (name == "construct_at" || name == "destroy_at")) {
+        (name == "construct_at" || name == "destroy_at" || name == "array_from_block")) {
       std::string path;
       if (unit < programs_.size() && programs_[unit] != nullptr) {
         if (programs_[unit]->file.valid()) {
@@ -148,6 +148,7 @@ void HirBuilder::declare_functions() {
         continue;
       }
       if (function->type_params.size() != 1 || function->params.empty() ||
+          (name == "array_from_block" && function->params.size() != 1) ||
           function->is_extern || function->is_export || function->is_variadic ||
           function->is_noexcept) {
         error(function->span, DiagId::AssertBuiltinSignature,
@@ -167,8 +168,10 @@ void HirBuilder::declare_functions() {
         // The value and default forms are overloads of the same builtin; one symbol is
         // enough because recognition is by name, unit, and visibility.
         if (!construct_at_builtin_.has_value()) construct_at_builtin_ = symbol;
-      } else {
+      } else if (name == "destroy_at") {
         if (!destroy_at_builtin_.has_value()) destroy_at_builtin_ = symbol;
+      } else {
+        if (!array_from_block_builtin_.has_value()) array_from_block_builtin_ = symbol;
       }
       continue;
     }

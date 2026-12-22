@@ -148,6 +148,9 @@ std::optional<HirBuilder::BuiltinKind> HirBuilder::builtin_call_kind(
   } else if (name == "destroy_at") {
     symbol = &destroy_at_builtin_;
     kind = BuiltinKind::DestroyAt;
+  } else if (name == "array_from_block") {
+    symbol = &array_from_block_builtin_;
+    kind = BuiltinKind::ArrayFromBlock;
   } else {
     return std::nullopt;
   }
@@ -684,5 +687,42 @@ HirStmtId HirBuilder::build_builtin_destroy_at(const ast::CallExpr& call, Span s
         unit_.add_stmt(span, hir::HirRelease{deref_place(pointer_local)}));
   }
   return unit_.add_stmt(span, std::move(block));
+}
+
+HirExprId HirBuilder::build_builtin_array_from_block(const ast::CallExpr& call, Span span) {
+  if (unsafe_depth_ == 0) {
+    error(span, DiagId::SemaUnsafeRequired, "'array_from_block' requires an 'unsafe' block");
+    return make_error(span);
+  }
+  bool has_value_args = false;
+  for (const ast::Expr* value : call.value_args) {
+    if (value != nullptr) has_value_args = true;
+  }
+  if (call.args.size() != 1 || has_value_args) {
+    error(span, DiagId::SemaArgumentCount, "'array_from_block' expects (void* block)");
+    return make_error(span);
+  }
+  if (call.type_args.size() != 1) {
+    error(span, DiagId::SemaArgumentCount,
+          "'array_from_block' takes exactly one type argument");
+    return make_error(span);
+  }
+  const TypeId element = lower_type(*call.type_args[0]);
+  if (types_.is_error(element)) return make_error(span);
+  if (types_.is_void(element) || types_.is_elements(element)) {
+    error(span, DiagId::SemaUnsupported,
+          "'array_from_block' requires a storable element type (not 'void' or 'Elements<T>')");
+    return make_error(span);
+  }
+  const TypeId pointer_type = types_.pointer_to(types_.void_type());
+  const HirExprId block = build_expr(*call.args[0], pointer_type);
+  if (types_.is_error(unit_.expr(block).type)) return make_error(span);
+  if (!types_.is_pointer(unit_.expr(block).type)) {
+    error(call.args[0]->span, DiagId::SemaTypeMismatch,
+          "'array_from_block' requires a pointer argument");
+    return make_error(span);
+  }
+  const TypeId array_type = types_.dynamic_array_of(element);
+  return unit_.add_expr(array_type, span, hir::HirCast{block, true});
 }
 }  // namespace muc

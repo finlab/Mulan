@@ -372,6 +372,22 @@ public:
         unsafe { return heap.data as char*; }
     }
 
+    /// # Safety
+    /// The returned pointer is valid while this String is alive and must only be read.
+    public unsafe byte* __bytes_data() const {
+        const isize k = kind();
+        if k == __KIND_INLINE {
+            // SAFETY: inline_buf lives inside this String for the call; the contract is read-only.
+            unsafe { return (&inline_buf[0]) as byte*; }
+        }
+        if k == __KIND_STATIC {
+            // SAFETY: static views store an immortal readable pointer.
+            unsafe { return static_data; }
+        }
+        // SAFETY: heap views store a readable data pointer inside the owned buffer.
+        unsafe { return heap.data; }
+    }
+
     public bool is_empty() const { return length() == 0; }
 
     // Identity text view (IFormattable witness): copies the value so heap/static backing is

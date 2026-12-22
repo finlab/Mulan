@@ -302,6 +302,8 @@ namespace codegen_detail {
     if (type(from) == type(to)) return value;
     if (types_.is_weak(to) && types_.is_class(from)) return value;  // same pointer
     if (types_.is_weak(from) && types_.is_class(to)) return value;
+    // Internal std.mem.array_from_block adoption: both are opaque pointers.
+    if (types_.is_pointer(from) && types_.is_dynamic_array(to)) return value;
     const TypeInfo& source = types_.info(from);
     const TypeInfo& destination = types_.info(to);
     llvm::Type* target_type = type(to);

@@ -331,9 +331,12 @@ namespace mir_verify_detail {
             if (!check_operand(function, value.operand, where)) return false;
             if (!types_.valid(value.to)) return fail(std::string(where) + ": invalid cast target");
             const bool allowed =
-                value.explicit_cast
-                    ? types_.explicitly_convertible(value.operand.type, value.to)
-                    : types_.implicitly_convertible(value.operand.type, value.to);
+                value.array_adopt
+                    ? (types_.is_pointer(value.operand.type) &&
+                       types_.is_dynamic_array(value.to))
+                    : (value.explicit_cast
+                           ? types_.explicitly_convertible(value.operand.type, value.to)
+                           : types_.implicitly_convertible(value.operand.type, value.to));
             if (!allowed) return fail(std::string(where) + ": conversion is not allowed");
             *out = value.to;
             return true;

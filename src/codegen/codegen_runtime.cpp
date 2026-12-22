@@ -175,24 +175,24 @@ namespace codegen_detail {
     auto* alloc_type = llvm::FunctionType::get(
         llvm::PointerType::getUnqual(context_),
         {llvm::Type::getInt64Ty(context_), llvm::Type::getInt64Ty(context_)}, false);
-    alloc_hook_ = llvm::Function::Create(alloc_type, llvm::Function::ExternalLinkage,
-                                         "muc_rt_alloc", *module_);
-    {
+    auto build_alloc = [&](const char* name, bool zero_payload) -> llvm::Function* {
+      llvm::Function* alloc = llvm::Function::Create(
+          alloc_type, llvm::Function::ExternalLinkage, name, *module_);
       llvm::Type* i64 = llvm::Type::getInt64Ty(context_);
       llvm::Type* i8 = llvm::Type::getInt8Ty(context_);
       const auto c64 = [&](std::uint64_t value) {
         return llvm::ConstantInt::get(i64, value);
       };
-      llvm::BasicBlock* entry = llvm::BasicBlock::Create(context_, "entry", alloc_hook_);
+      llvm::BasicBlock* entry = llvm::BasicBlock::Create(context_, "entry", alloc);
       llvm::BasicBlock* overflow =
-          llvm::BasicBlock::Create(context_, "overflow", alloc_hook_);
+          llvm::BasicBlock::Create(context_, "overflow", alloc);
       llvm::BasicBlock* alloc_block =
-          llvm::BasicBlock::Create(context_, "alloc", alloc_hook_);
-      llvm::BasicBlock* build = llvm::BasicBlock::Create(context_, "build", alloc_hook_);
-      llvm::BasicBlock* done = llvm::BasicBlock::Create(context_, "done", alloc_hook_);
+          llvm::BasicBlock::Create(context_, "alloc", alloc);
+      llvm::BasicBlock* build = llvm::BasicBlock::Create(context_, "build", alloc);
+      llvm::BasicBlock* done = llvm::BasicBlock::Create(context_, "done", alloc);
       llvm::IRBuilder<> builder(entry);
-      llvm::Value* size = alloc_hook_->getArg(0);
-      llvm::Value* align = alloc_hook_->getArg(1);
+      llvm::Value* size = alloc->getArg(0);
+      llvm::Value* align = alloc->getArg(1);
       align = builder.CreateSelect(builder.CreateICmpULT(align, c64(min_align)),
                                    c64(min_align), align);
       llvm::Value* extra = builder.CreateAdd(
@@ -232,9 +232,11 @@ namespace codegen_detail {
                                          llvm::Type::getInt32Ty(context_), kRedzoneByte),
                                      c64(kDebugTrail)});
       }
-      // calloc semantics: every managed allocation starts zeroed.
-      builder.CreateCall(memset_, {payload, llvm::ConstantInt::get(
-                                              llvm::Type::getInt32Ty(context_), 0), size});
+      if (zero_payload) {
+        // calloc semantics: language `new` allocations start zeroed.
+        builder.CreateCall(memset_, {payload, llvm::ConstantInt::get(
+                                                llvm::Type::getInt32Ty(context_), 0), size});
+      }
       llvm::BasicBlock* finish = done;
       llvm::BasicBlock* returning = build;
       if (debug_allocator_) {
@@ -247,8 +249,8 @@ namespace codegen_detail {
             llvm::ConstantInt::get(llvm::Type::getInt8Ty(context_), 1),
             llvm::MaybeAlign(1), llvm::AtomicOrdering::Monotonic);
         llvm::BasicBlock* register_block =
-            llvm::BasicBlock::Create(context_, "register", alloc_hook_);
-        finish = llvm::BasicBlock::Create(context_, "finish", alloc_hook_);
+            llvm::BasicBlock::Create(context_, "register", alloc);
+        finish = llvm::BasicBlock::Create(context_, "finish", alloc);
         returning = finish;
         builder.CreateCondBr(
             builder.CreateICmpEQ(was_registered,
@@ -270,7 +272,10 @@ namespace codegen_detail {
       result->addIncoming(null_pointer, alloc_block);
       result->addIncoming(payload, returning);
       builder.CreateRet(result);
-    }
+      return alloc;
+    };
+    alloc_hook_ = build_alloc("muc_rt_alloc", true);
+    (void)build_alloc("muc_rt_alloc_uninit", false);
 
     free_hook_ = llvm::Function::Create(
         llvm::FunctionType::get(llvm::Type::getVoidTy(context_),

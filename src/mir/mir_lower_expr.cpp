@@ -718,7 +718,8 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
           const MirLocalId destination = new_temp(expr.type);
           mir::AssignStmt assign;
           assign.place = mir::Place{destination, {}};
-          assign.rvalue = mir::CastRvalue{std::move(operand), expr.type, true};
+          assign.rvalue = mir::CastRvalue{std::move(operand), expr.type, true,
+                                          data.array_adopt};
           emit(mir::Stmt{expr.span, std::move(assign)});
           return copy_of(destination, expr.type);
         } else {

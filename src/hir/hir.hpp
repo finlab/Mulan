@@ -300,8 +300,11 @@ struct HirConvert {
 };
 
 // An explicit `as` conversion; the result type is the cast target.
+// `array_adopt` is the compiler-internal std.mem.array_from_block path: it reinterprets a
+// raw block pointer as an owning T[] handle and is never produced by source `as`.
 struct HirCast {
   HirExprId value;
+  bool array_adopt = false;
 };
 
 // Address of a unit/extern global variable.

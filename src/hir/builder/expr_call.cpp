@@ -43,6 +43,9 @@ HirExprId HirBuilder::build_call_expression(const ast::CallExpr& call, const ast
         if (*kind == BuiltinKind::ConstructAt) {
           return build_builtin_construct_at(call, expr.span);
         }
+        if (*kind == BuiltinKind::ArrayFromBlock) {
+          return build_builtin_array_from_block(call, expr.span);
+        }
         error(expr.span, DiagId::AssertAsValue,
               *kind == BuiltinKind::DestroyAt
                   ? "'destroy_at' cannot be used as a value"

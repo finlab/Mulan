@@ -6690,6 +6690,53 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 887 — 2026-12-22
+
+`std.mem.GrowableBuffer<T>`, unified runtime allocator, and zero-copy `T[]` adoption
+(architecture: `Mulan-Agents:discuss/2026-12-22-growable-buffer-runtime-allocator.md`).
+
+- `std.mem`: `mu_alloc`/`mu_free`/`alloc_aligned`/`free_aligned`/`alloc_object*` now use
+  the compiler runtime allocator (`muc_rt_alloc_uninit` / `muc_rt_free`) instead of libc
+  malloc/free; `alloc_aligned` no longer creates its own preceding-pointer header. New
+  runtime hook `muc_rt_alloc_uninit` shares layout/alignment/debug accounting (leak/quarantine)
+  with `muc_rt_alloc` but does not zero the payload; language `new` keeps the zeroing entry.
+  `cstd.stdlib.malloc/free` remains for C interop; `String.cstr` allocates with C malloc and
+  the caller frees with C `free`.
+- `std.mem.GrowableBuffer<T>`: move-only (`nocopy`) value struct owning contiguous storage
+  (`data_ptr/len/cap`), growth and element lifecycle, without borrow guard; its block reserves
+  the `T[]` `{rc, len}` header layout. `into_array() move` writes `rc = 1`/`length` and adopts
+  the block through the compiler-internal `std.mem.array_from_block<T>` builtin (no
+  source-level `void* as T[]` cast; `cast_ptr_slice` stays rejected). Equality-dependent
+  queries remain in `VectorState`.
+- `std.vector`: `VectorState<T>` embeds `GrowableBuffer<T>` while retaining
+  `read_borrows`/`mut_borrows` guard protocol; public `Vector<T>` API unchanged. Predicates:
+  `movable` now returns false for `Elements<T>` (like `void`; `copyable` stays true for borrowed
+  view passing), so container constraints simplify to `where T: movable(T)` across
+  `GrowableBuffer`, `VectorState`, cursors and guard; negative case
+  `predicate_elements_not_movable` added.
+- `std.cursors`: the two `to_array` implementations collect through `GrowableBuffer<T>` and
+  adopt via `into_array()` (no manual `new T[0]`/doubling/exact-copy); constraints simplify to
+  `T: movable(T)` for `ICursor<T>.to_array()` and `T: copyable(T) & movable(T)` for
+  `IConstRefCursor<T>.to_array()`, dropping the default-constructor requirement;
+  `cursor_to_array_nodefault` covers non-default elements. `StringBuilder` now stores a
+  `GrowableBuffer<byte>` instead of manual `byte[]` growth; `GrowableBuffer.append(const T[])`
+  has a POD `memcpy` overload and a copyable hook-preserving overload, `append_pod` copies raw
+  POD spans, POD growth reallocation and `to_array()` use `memcpy`, and
+  `StringBuilder.append(String)` does one bulk copy via `String.__bytes_data()` instead of
+  per-byte pushes. New regression: `std_growable_buffer_bulk`.
+- Compiler: generic field types instantiate in the declaration's unit (cross-unit generic
+  field visibility fix, e.g. `std.mem.GrowableBuffer` in `std.vector`); `array_from_block`
+  builtin recognition/validation in HIR/MIR with internal array-adopt cast flag.
+- Tests: new regression `std_growable_buffer` (growth/insert/remove/retain/split/clone/
+  to_array/into_array, move-only lifecycle, empty buffers); updated `vector_state_private`
+  (private field probe), `nested_ctor_throw` (C heap for the deliberate pre-dtor throw leak),
+  and `uge_units/ext.mu` (rename shadowed method type parameter per the shadowing rule).
+  Full CTest 341/341, regression 1466/1466; key vector/growable cases pass in `--release`.
+- Performance/size: allocation path and release header layout changed; no L1 benchmark or
+  linked-size before/after was run in this task, so no "faster/smaller" claim is made. Debug
+  leak accounting now covers `std.mem`/`Vector` allocations; the release allocator still
+  keeps its 8-byte per-block header (tracked as a follow-up TODO).
+
 #### build 886 — 2026-12-22
 
 `std.datetime` pattern text: the numeric CLDR/ICU-style pattern subset for

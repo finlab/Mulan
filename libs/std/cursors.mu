@@ -3,6 +3,8 @@
 
 public unit;
 
+use std.mem;
+
 // std.cursors — cursor protocols, lazy cursor adapters, and the lambda-backed cursor.
 //
 // Value cursors yield owned values (`Option<T> next()`); borrowing cursors advance
@@ -14,36 +16,17 @@ public interface ICursor<T> {
     Option<T> next();
 
     // Collects the remaining elements into a dense array (consumes this cursor).
-    // Requires T to be default-constructible and movable; checked when instantiated.
-    T[] to_array() where T: (has_default(T) | is_reference(T)) & movable(T) {
-        T[] buffer = new T[0];
-        isize length = 0;
+    // Requires T to be movable; checked when instantiated.
+    T[] to_array() where T: movable(T) {
+        GrowableBuffer<T> buffer = GrowableBuffer<T>();
         while true {
             Option<T> current = next();
             match move current {
-                Some(value): {
-                    if length == buffer.length() {
-                        isize capacity = buffer.length() * 2;
-                        if capacity < 4 { capacity = 4; }
-                        T[] grown = new T[capacity];
-                        // SAFETY: i < length <= buffer.length(); elements move into fresh storage.
-                        unsafe {
-                            for i in 0..length { grown[i] = move buffer[i]; }
-                        }
-                        buffer = move grown;
-                    }
-                    buffer[length] = move value;
-                    length += 1;
-                }
+                Some(value): { buffer.push_back(move value); }
                 None: { break; }
             }
         }
-        T[] result = new T[length];
-        // SAFETY: i < length <= buffer.length(); elements move into the exact-size result.
-        unsafe {
-            for i in 0..length { result[i] = move buffer[i]; }
-        }
-        return result;
+        return (move buffer).into_array();
     }
 }
 
@@ -515,30 +498,13 @@ public extend IConstRefCursor<T> {
     }
 
     // Collects the remaining borrowed elements by copying them into a dense array.
-    // Requires T to be copyable and default-constructible; checked when called.
-    T[] to_array() move where T: copyable(T) & (has_default(T) | is_reference(T)) & movable(T) {
-        T[] buffer = new T[0];
-        isize length = 0;
+    // Requires T to be copyable and movable; checked when called.
+    T[] to_array() move where T: copyable(T) & movable(T) {
+        GrowableBuffer<T> buffer = GrowableBuffer<T>();
         while this.next() {
             T value = this.current();
-            if length == buffer.length() {
-                isize capacity = buffer.length() * 2;
-                if capacity < 4 { capacity = 4; }
-                T[] grown = new T[capacity];
-                // SAFETY: i < length <= buffer.length(); elements move into fresh storage.
-                unsafe {
-                    for i in 0..length { grown[i] = move buffer[i]; }
-                }
-                buffer = move grown;
-            }
-            buffer[length] = move value;
-            length += 1;
+            buffer.push_back(move value);
         }
-        T[] result = new T[length];
-        // SAFETY: i < length <= buffer.length(); elements move into the exact-size result.
-        unsafe {
-            for i in 0..length { result[i] = move buffer[i]; }
-        }
-        return result;
+        return (move buffer).into_array();
     }
 }

@@ -1099,7 +1099,11 @@ class Verifier {
             const TypeId value = operand_type(data.value);
             if (!error_.empty()) return;
             if (types_.is_error(value) || types_.is_error(expr.type)) return;
-            if (!types_.explicitly_convertible(value, expr.type)) {
+            if (data.array_adopt) {
+              if (!types_.is_pointer(value) || !types_.is_dynamic_array(expr.type)) {
+                fail("cast: array_from_block requires a pointer operand and array target");
+              }
+            } else if (!types_.explicitly_convertible(value, expr.type)) {
               fail("cast: conversion is not allowed");
             }
           }

@@ -1,6 +1,7 @@
 unit nested_ctor_throw;
 
 use cstd.stdio;
+use cstd.stdlib;
 use std.mem;
 
 unsafe int inner_full;
@@ -13,7 +14,10 @@ const class Boom : Exception {
 nocopy struct Inner {
     int* p;
     Inner(int n) {
-        p = mu_alloc(8) as int*;
+        // C heap storage: the constructor throws before the object exists, so the
+        // matching destructor never runs (C interop storage is not runtime-tracked).
+        // SAFETY: C heap storage for the deliberate throw test (not runtime-tracked).
+        unsafe { p = malloc(8) as int*; }
         // SAFETY: the storage was allocated above.
         unsafe { p[0] = n; }
         // SAFETY: the test deliberately throws.
@@ -22,7 +26,8 @@ nocopy struct Inner {
     ~Inner() {
         // SAFETY: test counter.
         unsafe { inner_full += 1; }
-        mu_free(p as void*);
+        // SAFETY: p came from C malloc in the constructor.
+        unsafe { free(p as void*); }
     }
     Inner(move Inner o) { p = o.p; }
     void operator=(move Inner o) { p = o.p; }

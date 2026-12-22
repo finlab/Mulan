@@ -152,6 +152,7 @@ bool HirBuilder::type_movable(TypeId type,
                               std::unordered_set<std::uint32_t>& seen) const {
   if (!types_.valid(type) || types_.is_error(type)) return true;
   if (types_.is_void(type)) return false;
+  if (types_.is_elements(type)) return false;
   if (!seen.insert(type.value()).second) return true;
   switch (types_.kind(type)) {
     case TypeKind::Struct: {

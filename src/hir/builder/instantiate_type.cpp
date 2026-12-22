@@ -166,6 +166,10 @@ TypeId HirBuilder::instantiate_generic_class(
   }
   std::vector<StructFieldSpec> fields;
   std::vector<PromotedField> promoted;
+  // Field types in a generic declaration are resolved in the declaration's unit (its
+  // `use` imports), not in the unit that triggered the instantiation.
+  const std::uint32_t saved_field_unit = current_unit_;
+  current_unit_ = generic.unit;
   for (const ast::FieldDecl& field : declaration->fields) {
     if (field.is_anonymous_union) {
       const auto index = static_cast<std::uint32_t>(fields.size());
@@ -217,6 +221,7 @@ TypeId HirBuilder::instantiate_generic_class(
     fields.push_back({std::string(interner_.view(field.name)), field_type,
                       field.is_private, false, field.is_const});
   }
+  current_unit_ = saved_field_unit;
   ResolvedLayout layout;
   layout.packed = declaration->layout.packed;
   if (const auto resolved = resolve_layout(declaration->layout, declaration->span);

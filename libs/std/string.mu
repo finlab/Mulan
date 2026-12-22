@@ -3,6 +3,7 @@
 
 public unit;
 
+use cstd.stdlib;
 use std.mem;
 use std.core.string;
 use std.cursors;
@@ -293,16 +294,17 @@ public extend String {
         return true;
     }
 
-    // NUL-terminated C copy; the caller owns the returned buffer (S13.4.R02.6).
+    // NUL-terminated C copy; the caller owns the returned buffer and frees it with the
+    // C allocator (`cstd.stdlib.free`), since this buffer crosses the C boundary.
     char* cstr() const {
         const isize len = this.length();
-        // SAFETY: the std.mem block is exactly `len + 1` bytes; ownership is returned.
+        // SAFETY: the C block is exactly `len + 1` bytes; ownership is returned.
         unsafe {
             if len < 0 or len >= (0x7FFFFFFFFFFFFFFF as isize >> 2) {
                 throw OutOfMemoryError();
             }
             const isize allocation_size = len + 1;
-            char* copy = mu_alloc(allocation_size as usize) as char*;
+            char* copy = malloc(allocation_size as usize) as char*;
             if copy == null { throw OutOfMemoryError(); }
             for i in 0..len { copy[i] = this[i] as char; }
             copy[len] = 0 as char;
@@ -862,53 +864,28 @@ private isize find_from(const ref String s, isize from, const ref String needle)
 
 // Amortized append-only byte builder; `to_string` copies the used prefix.
 public struct StringBuilder {
-    private byte[] buffer;
-    private isize used;
+    private GrowableBuffer<byte> buffer;
 
     public StringBuilder() noexcept {
-        buffer = [];
-        used = 0;
+        buffer = GrowableBuffer<byte>();
     }
 
     public StringBuilder(const ref StringBuilder other) noexcept {
-        buffer = [];
-        used = other.used;
-        if used > 0 {
-            // SAFETY: other.buffer holds used initialized bytes and the fresh buffer matches.
-            unsafe {
-                buffer = new byte[used];
-                for i in 0..used { buffer[i] = other.buffer[i]; }
-            }
-        }
+        buffer = other.buffer.clone();
     }
 
     public StringBuilder(move StringBuilder other) noexcept {
-        buffer = other.buffer;
-        used = other.used;
-        other.buffer = [];
-        other.used = 0;
+        buffer = move other.buffer;
     }
 
     public void operator=(const ref StringBuilder other) noexcept {
-        isize copied = other.used;
-        byte[] fresh = [];
-        if copied > 0 {
-            // SAFETY: copy the source prefix before replacing this builder's buffer.
-            unsafe {
-                fresh = new byte[copied];
-                for i in 0..copied { fresh[i] = other.buffer[i]; }
-            }
-        }
-        buffer = fresh;
-        used = copied;
+        if (&other == this) { return; }
+        buffer = other.buffer.clone();
     }
 
     public void operator=(move StringBuilder other) noexcept {
         if (&other == this) { return; }
-        buffer = other.buffer;
-        used = other.used;
-        other.buffer = [];
-        other.used = 0;
+        buffer = move other.buffer;
     }
 
     ~StringBuilder() noexcept { }
@@ -917,17 +894,16 @@ public struct StringBuilder {
         if capacity < 0 { throw InvalidOperationError(); }
         StringBuilder builder = StringBuilder();
         if capacity > 0 {
-            // SAFETY: the fresh buffer is owned by the builder and never read unwritten.
-            unsafe { builder.buffer = new byte[capacity]; }
+            builder.buffer = GrowableBuffer<byte>(capacity);
         }
         return move builder;
     }
 
-    public isize length() const { return used; }
+    public isize length() const { return buffer.length(); }
 
-    public isize capacity() const { return buffer.length(); }
+    public isize capacity() const { return buffer.capacity(); }
 
-    public void clear() { used = 0; }
+    public void clear() { buffer.clear(); }
 
     // Ensures room for `additional` more bytes after the current used length.
     public void reserve(isize additional) {
@@ -937,62 +913,39 @@ public struct StringBuilder {
     // Keeps the first `new_length` bytes; values beyond the current length are ignored.
     public void truncate(isize new_length) {
         if new_length < 0 { throw IndexError(); }
-        if new_length < used { used = new_length; }
+        if new_length < buffer.length() { buffer.truncate(new_length); }
     }
 
     private void ensure_extra(isize extra) {
         const isize maximum = 0x7FFFFFFFFFFFFFFF as isize;
         const isize max_length = maximum >> 2;
+        const isize used = buffer.length();
         if extra < 0 or used < 0 { throw InvalidOperationError(); }
         if extra > max_length or used > max_length - extra {
             throw OutOfMemoryError();
         }
-        const isize needed = used + extra;
-        if needed <= buffer.length() { return; }
-        isize capacity = buffer.length();
-        if capacity < 16 { capacity = 16; }
-        while capacity < needed {
-            if capacity > maximum / 2 {
-                capacity = needed;
-                break;
-            }
-            capacity *= 2;
-        }
-        // SAFETY: the fresh buffer is owned by the builder; the used prefix is copied.
-        unsafe {
-            byte[] grown = new byte[capacity];
-            for i in 0..used { grown[i] = buffer[i]; }
-            buffer = grown;
-        }
+        buffer.reserve(extra);
     }
 
     public void append(String text) {
-        ensure_extra(text.length());
-        // SAFETY: `ensure_extra` guarantees room for `text.length()` bytes after `used`.
-        unsafe {
-            for i in 0..text.length() {
-                buffer[used + i] = text[i];
-            }
-        }
-        used += text.length();
+        const isize count = text.length();
+        if count == 0 { return; }
+        ensure_extra(count);
+        // SAFETY: text bytes are readable for count bytes; append_pod copies into reserved tail.
+        unsafe { buffer.append_pod(text.__bytes_data(), count); }
     }
 
     public void append_char(char value) {
         const int raw = value as int;
         if raw < 0 or raw > 0x7F { throw InvalidOperationError(); }
         ensure_extra(1);
-        // SAFETY: `ensure_extra` guarantees room for one more byte.
-        unsafe { buffer[used] = value as byte; }
-        used += 1;
+        buffer.push_back(value as byte);
     }
 
     public String to_string() const {
-        if used == 0 { return ""; }
-        // SAFETY: the fresh buffer is exactly `used` bytes and the prefix is copied.
-        unsafe {
-            byte[] copy = new byte[used];
-            for i in 0..used { copy[i] = buffer[i]; }
-            return String.__from_owned(copy, used);
-        }
+        const isize len = buffer.length();
+        if len == 0 { return ""; }
+        byte[] copy = buffer.to_array();
+        return String.__from_owned(copy, len);
     }
 }
