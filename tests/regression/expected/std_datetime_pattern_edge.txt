@@ -1,0 +1,6 @@
+pattern format edge ok
+pattern parse edge ok
+pattern roundtrip ok
+pattern errors edge ok
+pattern strict edge ok
+std datetime pattern edge ok

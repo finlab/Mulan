@@ -6719,14 +6719,20 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   (`PatternFields`, `pattern_validate_parse`, `pattern_parse_fields`, `pattern_format`,
   etc.) and the overloads; non-ASCII quoted literals are appended via UTF-8-safe
   substrings because `StringBuilder.append_char` is ASCII-only.
-- Tests: new regression case `std_datetime_pattern` (+ expected output) covers numeric
-  fields and fraction widths, quotes/escaped quotes/UTF-8 literals, negative/expanded
-  years, fixed adjacent tokens, lenient formatting vs strict parse rejections, Timestamp
-  UTC/offset/fraction paths, NanoTimestamp 9-digit fractions, range/syntax error offsets,
-  and malformed-pattern `DateTimeError` cases; debug and release pass. Existing
-  `std_time`, `std_timezone`, `std_datetime*` regressions pass. Full CTest 340/341: the
-  only failure is the pre-existing `cli_build_run_extend_generic_target_use` (also fails
-  on unmodified HEAD `5e32c077`); `muc --version` reports build 886.
+- Tests: new regression cases `std_datetime_pattern` and `std_datetime_pattern_edge`
+  (+ expected outputs). They cover numeric fields and fraction widths, quotes/escaped
+  quotes/UTF-8 literals (including 4-byte characters), negative/expanded years, fixed
+  adjacent tokens, lenient formatting vs strict parse rejections, Timestamp
+  UTC/offset/fraction paths and offset-overflow edges, NanoTimestamp 9-digit fractions,
+  range/syntax error offsets, malformed-pattern `DateTimeError` cases, the full
+  token×repeat-count acceptance matrix, rejection of every unsupported ASCII letter,
+  `Date` int32-day / `Timestamp` and `DateTime` i64-µs / `NanoTimestamp` i64-ns boundary
+  round trips, and deterministic pseudo-random round trips across several patterns and
+  offsets; debug and release pass; Linux target `--check` passes. Existing `std_time`,
+  `std_timezone`, `std_datetime*` regressions pass and the `regression`/`regression_pending`
+  CTest targets pass. Full CTest 340/341: the only failure is the pre-existing
+  `cli_build_run_extend_generic_target_use` (also fails on unmodified HEAD `5e32c077`);
+  `muc --version` reports build 886.
 - Performance/size (Windows UCRT64, debug `-O0` linked sizes): an ISO-only fixture
   493,115 B before → 493,129 B after (debug line-table delta; pattern methods are not
   linked unless referenced); a fixture calling `Date.parse`/`to_string` with a pattern is
