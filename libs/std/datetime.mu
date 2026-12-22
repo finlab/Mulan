@@ -19,7 +19,11 @@ private const long NANOS_PER_SECOND = 1000000000;
 private const long MICROS_PER_DAY = 86400000000;
 private const long NANOS_PER_DAY = 86400000000000;
 private const long MAX_MICRO_DAYS = 106751991;
+private const long MIN_MICRO_DAYS = -106751992;
+private const long MIN_MICRO_DAY_OFFSET = 71945224192; // micros from that day's 00:00 to INT64_MIN
 private const long MAX_NANO_DAYS = 106751;
+private const long MIN_NANO_DAYS = -106752;
+private const long MIN_NANO_DAY_OFFSET = 763145224192; // nanos from that day's 00:00 to INT64_MIN
 private const long MAX_DURATION_MICROS = 9223372036854775;
 
 public const class DateTimeError : Error {
@@ -334,10 +338,18 @@ private MicrosOut civil_to_micros(long year, int month, int day, int hour, int m
     out.micros = 0;
     out.ok = false;
     const long days = days_from_civil(year, month, day);
-    if days < -MAX_MICRO_DAYS or days > MAX_MICRO_DAYS { return out; }
-    const long day_micros = days * MICROS_PER_DAY;
+    if days < MIN_MICRO_DAYS or days > MAX_MICRO_DAYS { return out; }
     const long time_seconds = ((hour as long) * 60 + (minute as long)) * 60 + (second as long);
     const long time_micros = time_seconds * MICROS_PER_SECOND + micros_of_second;
+    if days == MIN_MICRO_DAYS {
+        // The first instant of this day is below INT64_MIN, so the day start is not
+        // representable; instants from INT64_MIN onward are.
+        if time_micros < MIN_MICRO_DAY_OFFSET { return out; }
+        out.micros = INT64_MIN + (time_micros - MIN_MICRO_DAY_OFFSET);
+        out.ok = true;
+        return out;
+    }
+    const long day_micros = days * MICROS_PER_DAY;
     if day_micros > INT64_MAX - time_micros { return out; }
     if day_micros < INT64_MIN + time_micros { return out; }
     out.micros = day_micros + time_micros;
@@ -355,15 +367,36 @@ private NanosOut civil_to_nanos(long year, int month, int day, int hour, int min
     out.nanos = 0;
     out.ok = false;
     const long days = days_from_civil(year, month, day);
-    if days < -MAX_NANO_DAYS or days > MAX_NANO_DAYS { return out; }
-    const long day_nanos = days * NANOS_PER_DAY;
+    if days < MIN_NANO_DAYS or days > MAX_NANO_DAYS { return out; }
     const long time_seconds = ((hour as long) * 60 + (minute as long)) * 60 + (second as long);
     const long time_nanos = time_seconds * NANOS_PER_SECOND + nanos_of_second;
+    if days == MIN_NANO_DAYS {
+        // The day start overflows i64; only instants from INT64_MIN onward fit.
+        if time_nanos < MIN_NANO_DAY_OFFSET { return out; }
+        out.nanos = INT64_MIN + (time_nanos - MIN_NANO_DAY_OFFSET);
+        out.ok = true;
+        return out;
+    }
+    const long day_nanos = days * NANOS_PER_DAY;
     if day_nanos > INT64_MAX - time_nanos { return out; }
     if day_nanos < INT64_MIN + time_nanos { return out; }
     out.nanos = day_nanos + time_nanos;
     out.ok = true;
     return out;
+}
+
+// Combine a civil day number with a non-negative microseconds-of-day, handling the
+// partial day at the negative i64 edge whose 00:00 lies below INT64_MIN.
+private long micros_from_day_and_time(long days, long time_micros) {
+    if days < MIN_MICRO_DAYS or days > MAX_MICRO_DAYS { throw new DateTimeError(); }
+    if days == MIN_MICRO_DAYS {
+        if time_micros < MIN_MICRO_DAY_OFFSET { throw new DateTimeError(); }
+        return INT64_MIN + (time_micros - MIN_MICRO_DAY_OFFSET);
+    }
+    const long day_micros = days * MICROS_PER_DAY;
+    if day_micros > INT64_MAX - time_micros { throw new DateTimeError(); }
+    if day_micros < INT64_MIN + time_micros { throw new DateTimeError(); }
+    return day_micros + time_micros;
 }
 
 private long scale_fraction(long frac, int digits, int target_digits) {
@@ -997,13 +1030,7 @@ public:
     }
 
     public DateTime(Date date, Time time) {
-        const long epoch_days = date.to_epoch_days();
-        if epoch_days < -MAX_MICRO_DAYS or epoch_days > MAX_MICRO_DAYS { throw new DateTimeError(); }
-        const long day_micros = epoch_days * MICROS_PER_DAY;
-        const long time_micros = time.to_microseconds();
-        if day_micros > INT64_MAX - time_micros { throw new DateTimeError(); }
-        if day_micros < INT64_MIN + time_micros { throw new DateTimeError(); }
-        micros = day_micros + time_micros;
+        micros = micros_from_day_and_time(date.to_epoch_days(), time.to_microseconds());
     }
 
     public static DateTime from_epoch_microseconds(long micros) {
@@ -1073,12 +1100,7 @@ public:
         if days > 213503982 or days < -213503982 { throw new DateTimeError(); }
         const long old_days = floor_div(micros, MICROS_PER_DAY);
         const long old_rem = floor_mod(micros, MICROS_PER_DAY);
-        const long new_days = old_days + days;
-        if new_days < -MAX_MICRO_DAYS or new_days > MAX_MICRO_DAYS { throw new DateTimeError(); }
-        const long day_micros = new_days * MICROS_PER_DAY;
-        if day_micros > INT64_MAX - old_rem { throw new DateTimeError(); }
-        if day_micros < INT64_MIN + old_rem { throw new DateTimeError(); }
-        return DateTime(day_micros + old_rem);
+        return DateTime(micros_from_day_and_time(old_days + days, old_rem));
     }
 
     public DateTime add_months(long months) const {
