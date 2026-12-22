@@ -89,7 +89,7 @@ private void __ensure_header() {
         throw InvalidOperationError();
     }
     if tz_u32(4) != 1 { throw InvalidOperationError(); }
-    if tz_total_size() != TZDATA.length() as isize { throw InvalidOperationError(); }
+    if tz_u32(72) as isize != TZDATA.length() as isize { throw InvalidOperationError(); }
 }
 
 private isize __zone_record(int index) {
@@ -565,8 +565,13 @@ public:
         const char* raw = null;
         // SAFETY: getenv returns either null or a NUL-terminated string owned by the C runtime.
         unsafe { raw = getenv(c"TZ"); }
+        if raw == null { return -1; }
         String value = __cstr(raw);
-        if value.is_empty() { return -1; }
+        // POSIX: an empty TZ selects UTC; an unset TZ falls through to /etc/localtime.
+        if value.is_empty() {
+            const String utc_id = "Etc/UTC";
+            return __find_zone(utc_id);
+        }
         if (value[0] as int) == 58 {
             value = value.substr(1, value.length() - 1);
         }
