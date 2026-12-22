@@ -6745,18 +6745,27 @@ and the C99 `<time.h>` type bridge.
   list so unreferenced methods are not built/emitted.
 - Tests: new regression cases `std_time`, `std_datetime`, `std_datetime_parse`,
   `std_datetime_edge`, `std_datetime_c`, `std_timezone` (+ expected outputs) cover checked
-  overflow/rounding boundaries (including `INT64_MIN`/`i64` µs edges), calendar/leap/clamp
-  rules, epoch-negative floor behavior, TS/DateTime/offset round trips, parse/format
-  accept/reject offsets and offsets at ±18:00, `IFormattable`, long spans, `Duration` ±
-  `Timestamp`/`DateTime`, and tz transitions/future rules/DST gaps/overlaps/historical
-  seconds offsets/aliases/system local zone. All six pass in debug and release; Linux
-  target `muc --check` passes for time/datetime/tz/c test roots. Full CTest 339/340 — the
+  overflow/rounding boundaries (including `INT64_MIN`/`i64` µs edges, the negative i64
+  boundary civil day whose 00:00 lies below `INT64_MIN`, and int32 epoch-day limits),
+  calendar/leap/clamp rules, epoch-negative floor behavior, TS/DateTime/offset round
+  trips, parse/format accept/reject offsets and offsets at ±18:00, `IFormattable`, long
+  spans, `Duration` ± `Timestamp`/`DateTime`, and tz transitions/future rules/DST
+  gaps/overlaps/historical seconds offsets/aliases/system local zone. All six pass in
+  debug and release; Linux target `muc --check` passes for time/datetime/tz/c test roots.
+  New CTest `cli_stdlib_datetime_size_guard` verifies core `std.datetime` binaries do not
+  embed `MTZ1` while a `std.datetime.tz` binary does. Full CTest 340/341 — the
   pre-existing failure `cli_build_run_extend_generic_target_use` also fails on unmodified
   HEAD `189e923a` (generic extension type-parameter shadowing diagnostic) and is unrelated.
+- Review fixes after the first pass: `civil_to_micros`/`civil_to_nanos` and
+  `DateTime(Date, Time)`/`add_days` now accept the partial negative i64 boundary day
+  (days `-106751992` µs / `-106752` ns, times from `INT64_MIN` onward) instead of
+  rejecting it; `Timestamp.parse`/`DateTime.parse`/`NanoTimestamp.parse` round-trip those
+  extrema; tz table header `total_size` field (offset 72) is actually validated;
+  POSIX `TimeZone.local()` treats an empty `TZ` as `Etc/UTC` per POSIX.
 - Size evidence (Windows UCRT64, `-O0`): hello 79,379 B; a program using only
-  `std.datetime` 665,467 B before lazy-unit registration → 428,147 B after, and its
+  `std.datetime` 665,467 B before lazy-unit registration → 429,171 B after, and its
   executable contains no `MTZ1` magic/zone-name table bytes; a program also importing
-  `std.datetime.tz` 1,097,888 B → 742,828 B (including the 226,337 B table). Table bytes
+  `std.datetime.tz` 1,097,888 B → 743,270 B (including the 226,337 B table). Table bytes
   enter only programs that explicitly use `std.datetime.tz`.
 - Known limitations: `sleep` blocks the OS thread until runtime timers land; POSIX
   `TimeZone.local()` does not parse POSIX TZ rule strings; `abbreviation_at`,
