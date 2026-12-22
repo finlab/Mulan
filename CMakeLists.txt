@@ -1927,6 +1927,16 @@ if(MUC_BUILD_TESTS)
             build "${MUC_STDLIB_MEM}" -o "${MUC_STDLIB_MEM_EXE}" --run
             --cc "${CMAKE_C_COMPILER}")
 
+  add_test(NAME cli_stdlib_datetime_size_guard
+    COMMAND "${CMAKE_COMMAND}"
+            "-DMUC=$<TARGET_FILE:muc>"
+            "-DCC=${CMAKE_C_COMPILER}"
+            "-DLIBS=${CMAKE_CURRENT_SOURCE_DIR}/libs"
+            "-DSRC=${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/fixtures"
+            "-DEXT=${CMAKE_EXECUTABLE_SUFFIX}"
+            "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/cli_stdlib_datetime_size"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/run_stdlib_datetime_size.cmake")
+
   set(MUC_EMPTY_STRUCT_MEM
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/fixtures/empty_struct_mem.mu")
   set(MUC_EMPTY_STRUCT_MEM_EXE
