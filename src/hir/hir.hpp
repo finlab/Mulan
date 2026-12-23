@@ -214,6 +214,8 @@ struct HirCStringLiteral {
 struct HirQuestion {
   HirExprId value;
   bool is_option = false;
+  // The scrutinee was written as `move expr`: its storage is consumed by the extraction.
+  bool moves = false;
 };
 
 // `dynamic I is C` / `dynamic I as C`: compare the dynamic value's class tag with C.

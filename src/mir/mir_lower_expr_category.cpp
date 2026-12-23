@@ -457,13 +457,78 @@ mir::Operand MirLowering::lower_expr_question(const hir::HirExpr& expr,
                                               const hir::HirQuestion& data) {
   mir::Operand value = lower_expr(data.value);
   const TypeId variant_type = value.type;
-  const MirLocalId temp = new_temp(variant_type);
-  mir::AssignStmt store_value;
-  store_value.place = mir::Place{temp, {}};
-  store_value.rvalue = std::move(value);
-  // The destination is a new temporary: initialize it without releasing a prior value.
-  store_value.fresh = true;
-  emit(mir::Stmt{expr.span, std::move(store_value)});
+  const TypeId variant_base = types_.unqualified(variant_type);
+  const auto* value_place = std::get_if<mir::Place>(&value.value);
+  const bool value_is_temp =
+      value_place != nullptr && value_place->projections.empty() &&
+      value_place->local.valid() &&
+      value_place->local.value() < function_->locals.size() &&
+      function_->locals[value_place->local.value()].is_temp;
+  const bool owns_scrutinee = release_needed(variant_type);
+
+  // The scrutinee becomes an owned temporary `temp` whose payload can be moved out:
+  //  - a fresh temporary (constructor / call result) is adopted: its storage is ours and
+  //    its own statement cleanup is suppressed;
+  //  - an explicit `move` transfers the storage and zeroes the source shell;
+  //  - an lvalue is copied through the variant copy constructor, or retained + bit copied
+  //    when only handle-like payloads need lifecycle. Copying the raw bytes would leave
+  //    the source and the extracted payload owning the same storage (double free).
+  // `temp` is released after the extraction so both sides stay balanced.
+  MirLocalId temp{};
+  bool temp_owned = false;
+  if (value_is_temp) {
+    temp = value_place->local;
+    const std::uint32_t id = temp.value();
+    statement_temps_.erase(
+        std::remove_if(statement_temps_.begin(), statement_temps_.end(),
+                       [id](MirLocalId candidate) { return candidate.value() == id; }),
+        statement_temps_.end());
+    function_->locals[id].is_transferred = true;
+    temp_owned = owns_scrutinee;
+  } else if (data.moves && value_place != nullptr) {
+    const mir::Place source = *value_place;
+    temp = new_temp(variant_type);
+    mir::AssignStmt moved;
+    moved.place = mir::Place{temp, {}};
+    moved.rvalue = std::move(value);
+    moved.moves = true;
+    moved.fresh = true;
+    emit(mir::Stmt{expr.span, std::move(moved)});
+    mir::AssignStmt zero_source;
+    zero_source.place = source;
+    zero_source.rvalue = mir::ZeroRvalue{function_->locals[source.local.value()].type};
+    zero_source.moves = true;
+    emit(mir::Stmt{expr.span, std::move(zero_source)});
+    temp_owned = owns_scrutinee;
+  } else {
+    temp = new_temp(variant_type);
+    if (!emit_hook_construct(mir::Place{temp, {}}, value, variant_type, /*is_move=*/false,
+                             expr.span, /*allow_temp=*/true)) {
+      // A managed destination is retained by the ordinary assignment rewrite; only a
+      // destructor-driven variant (not `managed_value`) needs the retain emitted here.
+      if (owns_scrutinee && value_place != nullptr && !managed_value(variant_type)) {
+        emit(mir::Stmt{expr.span, mir::RetainStmt{value}});
+      }
+      mir::AssignStmt copy;
+      copy.place = mir::Place{temp, {}};
+      copy.rvalue = std::move(value);
+      copy.fresh = true;
+      emit(mir::Stmt{expr.span, std::move(copy)});
+    }
+    temp_owned = owns_scrutinee;
+  }
+  const auto release_scrutinee = [&]() {
+    if (!temp_owned) return;
+    // The active payload was moved out (moved-from) or zeroed; release drops that harmless
+    // remainder, then the shell is zeroed so no later cleanup can touch it again.
+    emit(mir::Stmt{expr.span,
+                   mir::ReleaseStmt{mir::Operand{variant_type, mir::Place{temp, {}}}}});
+    mir::AssignStmt zero_temp;
+    zero_temp.place = mir::Place{temp, {}};
+    zero_temp.rvalue = mir::ZeroRvalue{variant_type};
+    zero_temp.moves = true;
+    emit(mir::Stmt{expr.span, std::move(zero_temp)});
+  };
 
   const MirLocalId tag = new_temp(types_.int_type());
   mir::AssignStmt read_tag;
@@ -492,17 +557,59 @@ mir::Operand MirLowering::lower_expr_question(const hir::HirExpr& expr,
       mir::Operand{types_.bool_type(), mir::Place{success, {}}}, success_block,
       fail_block});
 
+  // Moves one payload slot out of `temp` into `destination`: through the payload's move
+  // constructor when it has one (leaves a destructible moved-from slot), otherwise a bit
+  // copy that zeroes the source slot.
+  const auto move_payload_out = [&](mir::Place destination, TypeId payload_type,
+                                    std::uint32_t alt) {
+    const TypeId payload_base = types_.unqualified(payload_type);
+    const mir::Place source_slot{
+        temp, {mir::Projection{mir::Projection::Kind::VariantPayload, MirLocalId{}, alt,
+                               0}}};
+    if (const auto hook = hir_.move_constructors.find(payload_base.value());
+        hook != hir_.move_constructors.end()) {
+      const TypeId pointer_type = types_.pointer_to(payload_base);
+      const MirLocalId self = new_temp(pointer_type);
+      mir::AssignStmt self_address;
+      self_address.place = mir::Place{self, {}};
+      self_address.rvalue = mir::AddressRvalue{destination};
+      emit(mir::Stmt{expr.span, std::move(self_address)});
+      const MirLocalId from = new_temp(pointer_type);
+      mir::AssignStmt from_address;
+      from_address.place = mir::Place{from, {}};
+      from_address.rvalue = mir::AddressRvalue{source_slot};
+      emit(mir::Stmt{expr.span, std::move(from_address)});
+      mir::CallStmt call;
+      call.callee = hook->second;
+      call.args.push_back(mir::Operand{pointer_type, mir::Place{self, {}}});
+      call.args.push_back(mir::Operand{pointer_type, mir::Place{from, {}}});
+      block(current_block_).stmts.push_back(mir::Stmt{expr.span, std::move(call)});
+      emit_exception_check();
+      return;
+    }
+    mir::AssignStmt extract;
+    extract.place = destination;
+    extract.rvalue = mir::Operand{payload_type, source_slot};
+    extract.moves = true;
+    emit(mir::Stmt{expr.span, std::move(extract)});
+    mir::AssignStmt zero_slot;
+    zero_slot.place = source_slot;
+    zero_slot.rvalue = mir::ZeroRvalue{payload_type};
+    zero_slot.moves = true;
+    emit(mir::Stmt{expr.span, std::move(zero_slot)});
+  };
+
   current_block_ = success_block;
   const MirLocalId result = new_temp(expr.type);
-  mir::AssignStmt extract;
-  extract.place = mir::Place{result, {}};
-  extract.rvalue = mir::Operand{
-      expr.type,
-      mir::Place{temp,
-                 {mir::Projection{mir::Projection::Kind::VariantPayload,
-                                  MirLocalId{}, success_alt, 0}}}};
-  extract.fresh = true;
-  emit(mir::Stmt{expr.span, std::move(extract)});
+  {
+    mir::AssignStmt zero;
+    zero.place = mir::Place{result, {}};
+    zero.rvalue = mir::ZeroRvalue{expr.type};
+    zero.fresh = true;
+    emit(mir::Stmt{expr.span, std::move(zero)});
+  }
+  move_payload_out(mir::Place{result, {}}, expr.type, success_alt);
+  release_scrutinee();
   set_terminator(mir::GotoTerminator{cont_block});
 
   current_block_ = fail_block;
@@ -519,18 +626,16 @@ mir::Operand MirLowering::lower_expr_question(const hir::HirExpr& expr,
       mir::Operand{types_.int_type(), mir::IntConstant{failure_alt}};
   emit(mir::Stmt{expr.span, std::move(set_tag)});
   if (!data.is_option) {
-    mir::AssignStmt set_error;
-    set_error.place = mir::Place{
+    // Return the error payload unchanged: move it out of the owned scrutinee copy.
+    const mir::Place error_destination{
         fallback,
         {mir::Projection{mir::Projection::Kind::VariantPayload,
                          MirLocalId{}, failure_alt, 0}}};
-    set_error.rvalue = mir::Operand{
-        types_.info(function_->return_type).alternatives[failure_alt].payload[0],
-        mir::Place{temp,
-                   {mir::Projection{mir::Projection::Kind::VariantPayload,
-                                    MirLocalId{}, failure_alt, 0}}}};
-    emit(mir::Stmt{expr.span, std::move(set_error)});
+    move_payload_out(error_destination,
+                     types_.info(function_->return_type).alternatives[failure_alt].payload[0],
+                     failure_alt);
   }
+  release_scrutinee();
   mir::ReturnTerminator ret;
   ret.has_value = true;
   ret.value = mir::Operand{function_->return_type,
@@ -607,6 +712,7 @@ mir::Operand MirLowering::lower_expr_call(const hir::HirExpr& expr,
                read->place.local.valid() &&
                read->place.local.value() < function_->locals.size() &&
                (types_.is_struct(hir_.expr(arg).type) ||
+                types_.is_variant(hir_.expr(arg).type) ||
                 types_.kind(hir_.expr(arg).type) == TypeKind::Array)) {
       const InternedString local_name =
           function_->locals[read->place.local.value()].name;

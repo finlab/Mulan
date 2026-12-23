@@ -504,12 +504,34 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
         frame_depth = std::max(frame_depth, capture.origins.frame_depth);
       }
     }
-    return coerce(unit_.add_expr(
-                      delegate_type, lambda.span,
-                      hir::HirMakeCapturingDelegate{id, env_type,
-                                                    std::move(capture_values),
-                                                    has_frame_ref, frame_depth}),
-                  expected, lambda.span);
+    // Every capture is described to the environment builder: a by-value capture of an
+    // aggregate with lifecycle hooks is constructed through its copy hook (a raw byte copy
+    // would share managed payloads with the outer variable and double-release them); ref
+    // and weak captures carry no hook.
+    std::vector<bool> capture_moves;
+    std::vector<FuncId> capture_hooks;
+    capture_moves.reserve(capture_infos.size());
+    capture_hooks.reserve(capture_infos.size());
+    for (const CaptureInfo& capture : capture_infos) {
+      FuncId hook{};
+      const bool by_value = !capture.is_ref && !capture.is_weak;
+      const TypeId base = types_.unqualified(capture.type);
+      if (by_value && (types_.is_struct(base) || types_.is_variant(base) ||
+                       types_.kind(base) == TypeKind::Array)) {
+        if (const auto found = hook_for(base, /*is_move=*/false, /*assignment=*/false);
+            found.has_value()) {
+          hook = *found;
+        }
+      }
+      capture_moves.push_back(false);
+      capture_hooks.push_back(hook);
+    }
+    hir::HirMakeCapturingDelegate make{id, env_type, std::move(capture_values),
+                                       has_frame_ref, frame_depth};
+    make.capture_moves = std::move(capture_moves);
+    make.capture_hooks = std::move(capture_hooks);
+    return coerce(unit_.add_expr(delegate_type, lambda.span, std::move(make)), expected,
+                  lambda.span);
   }
   const TypeId function_type =
       types_.function_pointer_type(params, return_type, false, lambda.is_noexcept,

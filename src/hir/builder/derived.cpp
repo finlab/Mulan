@@ -473,11 +473,23 @@ HirStmtId HirBuilder::build_variant_assignment(const hir::HirPlace& destination_
     error(span, DiagId::SemaUnsupported, "cannot move a value into itself");
     return {};
   }
-  // A runtime-indexed place copied into the tag/payload/release places would reuse the
-  // same index expression node under several parents (HIR is a tree), and evaluating the
-  // index once is the language semantics. Stabilize such places to a pointer temporary.
+  // A place copied into the tag/payload/release nodes would reuse the same index
+  // expression under several parents (HIR is a tree), even when the index is a constant
+  // literal; evaluating the index once is also the language semantics. Stabilize such
+  // places to a pointer temporary.
+  const auto needs_stabilizing = [&](const hir::HirPlace& place) {
+    if (place_has_dynamic_projection(place)) return true;
+    for (const hir::HirProjection& projection : place.projections) {
+      if ((projection.kind == hir::HirProjection::Kind::Index ||
+           projection.kind == hir::HirProjection::Kind::PtrIndex) &&
+          projection.index.valid()) {
+        return true;
+      }
+    }
+    return false;
+  };
   const auto stabilize_place = [&](const hir::HirPlace& place) {
-    if (!place_has_dynamic_projection(place)) return place;
+    if (!needs_stabilizing(place)) return place;
     const TypeId place_t = place_type(place);
     const TypeId pointer_t = types_.pointer_to(place_t);
     const HirExprId address = unit_.add_expr(pointer_t, span, hir::HirAddressOf{place});
@@ -488,7 +500,7 @@ HirStmtId HirBuilder::build_variant_assignment(const hir::HirPlace& destination_
                                    hir::HirProjection::Kind::Deref, HirExprId{}, 0}}};
   };
   const hir::HirPlace destination = stabilize_place(destination_in);
-  if (reuse_value_expr && place_has_dynamic_projection(source)) {
+  if (reuse_value_expr && needs_stabilizing(source)) {
     source = stabilize_place(source);
     hir::HirExpr& source_expr = unit_.expr(value);
     if (auto* move = std::get_if<hir::HirMove>(&source_expr.data)) {

@@ -1105,6 +1105,8 @@ namespace codegen_detail {
                           llvm::Constant::getNullValue(type(capture_type)),
                           source_address);
                     }
+                  } else if (env_info.fields[i + 2].is_weak) {
+                    builder.CreateCall(weak_retain_hook_, {capture});
                   } else {
                     emit_retain_at(builder, capture_type, destination);
                   }

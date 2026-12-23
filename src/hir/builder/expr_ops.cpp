@@ -541,8 +541,15 @@ HirExprId HirBuilder::build_question_expression(const ast::Expr& expr, TypeId ex
         const auto target_ok = variant_alt(result, "Ok");
         if (source_some.has_value()) {
           if (target_some.has_value()) {
-            return finish(add(types_.info(source).alternatives[*source_some].payload[0],
-                              hir::HirQuestion{value, true}));
+            const TypeId payload_type =
+                types_.info(source).alternatives[*source_some].payload[0];
+            const bool moved_scrutinee = move_exprs_.contains(value.value());
+            // `?` lowering copies an lvalue scrutinee into an owned temporary and moves
+            // the extracted payload out: make sure the derived hooks exist for MIR.
+            if (!moved_scrutinee) (void)hook_for(source, false, false);
+            (void)hook_for(payload_type, true, false);
+            return finish(add(payload_type,
+                              hir::HirQuestion{value, true, moved_scrutinee}));
           }
           if (target_ok.has_value()) {
             error(expr.span, DiagId::QuestionOptionInResult,
@@ -576,8 +583,15 @@ HirExprId HirBuilder::build_question_expression(const ast::Expr& expr, TypeId ex
                   "'?' requires the function to return Result with the same error type");
             return make_error(expr.span);
           }
-          return finish(add(source_info.alternatives[*source_ok].payload[0],
-                            hir::HirQuestion{value, false}));
+          {
+            const TypeId ok_type = source_info.alternatives[*source_ok].payload[0];
+            const TypeId error_type = source_info.alternatives[1].payload[0];
+            const bool moved_scrutinee = move_exprs_.contains(value.value());
+            if (!moved_scrutinee) (void)hook_for(source, false, false);
+            (void)hook_for(ok_type, true, false);
+            (void)hook_for(error_type, true, false);
+            return finish(add(ok_type, hir::HirQuestion{value, false, moved_scrutinee}));
+          }
         }
         error(expr.span, DiagId::QuestionOnNonResult,
               "'?' requires an Option or Result value");
