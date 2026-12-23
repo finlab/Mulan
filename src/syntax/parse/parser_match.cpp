@@ -27,6 +27,56 @@ namespace muc {
 
 using namespace parser_detail;
 
+// Resynchronizes after a malformed match arm: rewind to the arm start and skip past the
+// arm's header (its top-level ':') and body statement/block, or past a top-level ';'. Stops
+// before the match's closing '}' so the arms loop can end normally instead of letting the
+// remaining arm text leak into the enclosing function.
+void Parser::recover_match_arm(std::size_t arm_begin) {
+  pos_ = arm_begin;
+  pending_greater_ = 0;
+  int depth = 0;
+  while (!at_end()) {
+    const TokenKind kind = peek().kind;
+    if (kind == TokenKind::LParen || kind == TokenKind::LBracket || kind == TokenKind::LBrace) {
+      ++depth;
+      advance();
+      continue;
+    }
+    if (kind == TokenKind::RParen || kind == TokenKind::RBracket) {
+      if (depth > 0) --depth;
+      advance();
+      continue;
+    }
+    if (kind == TokenKind::RBrace) {
+      if (depth == 0) return;
+      --depth;
+      advance();
+      continue;
+    }
+    if (depth == 0 && kind == TokenKind::Colon) {
+      advance();
+      break;  // header ended; skip the body below
+    }
+    if (depth == 0 && kind == TokenKind::Semicolon) {
+      advance();
+      return;
+    }
+    advance();
+  }
+  if (at_end()) return;
+  if (at(TokenKind::LBrace)) {
+    int body_depth = 1;
+    advance();  // '{'
+    while (!at_end() && body_depth > 0) {
+      if (at(TokenKind::LBrace)) ++body_depth;
+      else if (at(TokenKind::RBrace)) --body_depth;
+      advance();
+    }
+    return;
+  }
+  skip_statement();
+}
+
 ast::Stmt* Parser::parse_for_in_statement(bool is_para, ast::Expr** para_value) {
   const Span start = peek().span;
   advance();  // 'for'
@@ -201,7 +251,7 @@ ast::Stmt* Parser::parse_match_statement() {
         // Patterns stop below the conditional level so `pattern if guard:` stays unambiguous.
         arm.pattern = parse_or();
         if (arm.pattern == nullptr) {
-          skip_statement();
+          recover_match_arm(arm_begin);
           continue;
         }
       }
@@ -210,7 +260,7 @@ ast::Stmt* Parser::parse_match_statement() {
         advance();
         ast::Expr* end = parse_or();
         if (end == nullptr) {
-          skip_statement();
+          recover_match_arm(arm_begin);
           continue;
         }
         arm.pattern = program_.make<ast::RangePatternExpr>(
@@ -223,9 +273,15 @@ ast::Stmt* Parser::parse_match_statement() {
     if (match(TokenKind::KwIf)) {
       const std::uint32_t if_arm = tokens_.tokens[pos_ - 1].directive_arm;
       const std::size_t guard_begin = pos_;
+      if (at(TokenKind::LBrace)) {
+        error(peek(), DiagId::ParseUnexpectedToken,
+              "a match guard must be an expression; a block is not allowed after 'if'");
+        recover_match_arm(arm_begin);
+        continue;
+      }
       arm.guard = parse_expression();
       if (arm.guard == nullptr) {
-        skip_statement();
+        recover_match_arm(arm_begin);
         continue;
       }
       if (if_arm != header_arm ||
@@ -236,7 +292,7 @@ ast::Stmt* Parser::parse_match_statement() {
     }
     const std::size_t colon_begin = pos_;
     if (!expect(TokenKind::Colon, "':'")) {
-      skip_statement();
+      recover_match_arm(arm_begin);
       continue;
     }
     const std::uint32_t colon_arm = tokens_.tokens[pos_ - 1].directive_arm;
@@ -247,7 +303,7 @@ ast::Stmt* Parser::parse_match_statement() {
     }
     const std::size_t body_begin = pos_;
     if (!parse_match_arm_body(arm, false)) {
-      skip_statement();
+      recover_match_arm(arm_begin);
       continue;
     }
     if (body_begin < pos_ && tokens_.tokens[body_begin].directive_arm != arm_id) {
@@ -326,7 +382,7 @@ ast::Expr* Parser::parse_match_expression() {
       if (!type_pattern) {
         arm.pattern = parse_or();
         if (arm.pattern == nullptr) {
-          skip_statement();
+          recover_match_arm(arm_begin);
           continue;
         }
       }
@@ -335,7 +391,7 @@ ast::Expr* Parser::parse_match_expression() {
         advance();
         ast::Expr* end = parse_or();
         if (end == nullptr) {
-          skip_statement();
+          recover_match_arm(arm_begin);
           continue;
         }
         arm.pattern = program_.make<ast::RangePatternExpr>(
@@ -348,9 +404,15 @@ ast::Expr* Parser::parse_match_expression() {
     if (match(TokenKind::KwIf)) {
       const std::uint32_t if_arm = tokens_.tokens[pos_ - 1].directive_arm;
       const std::size_t guard_begin = pos_;
+      if (at(TokenKind::LBrace)) {
+        error(peek(), DiagId::ParseUnexpectedToken,
+              "a match guard must be an expression; a block is not allowed after 'if'");
+        recover_match_arm(arm_begin);
+        continue;
+      }
       arm.guard = parse_expression();
       if (arm.guard == nullptr) {
-        skip_statement();
+        recover_match_arm(arm_begin);
         continue;
       }
       if (if_arm != header_arm ||
@@ -361,7 +423,7 @@ ast::Expr* Parser::parse_match_expression() {
     }
     const std::size_t colon_begin = pos_;
     if (!expect(TokenKind::Colon, "':'")) {
-      skip_statement();
+      recover_match_arm(arm_begin);
       continue;
     }
     const std::uint32_t colon_arm = tokens_.tokens[pos_ - 1].directive_arm;
@@ -372,7 +434,7 @@ ast::Expr* Parser::parse_match_expression() {
     }
     const std::size_t body_begin = pos_;
     if (!parse_match_arm_body(arm, true)) {
-      skip_statement();
+      recover_match_arm(arm_begin);
       continue;
     }
     if (body_begin < pos_ && tokens_.tokens[body_begin].directive_arm != arm_id) {

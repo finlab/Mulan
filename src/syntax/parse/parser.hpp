@@ -128,6 +128,9 @@ class Parser {
   bool consume_greater();
   void skip_top_item();
   void skip_statement();
+  // Rewinds to `arm_begin` and skips one malformed match arm (header ':' + body, or a
+  // top-level ';'); stops before the match's closing '}'.
+  void recover_match_arm(std::size_t arm_begin);
 
   // types
   ast::TypeExpr* parse_type();
