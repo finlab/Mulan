@@ -66,9 +66,6 @@ bool HirBuilder::derived_hook_supported(TypeId type, bool is_move,
       kind != TypeKind::Array) {
     return false;
   }
-  // Variant assignment needs to destroy the old active payload before copying the new
-  // one; that path is not derived yet.
-  if (kind == TypeKind::Variant && assignment) return false;
   if (type_has_declared_hooks(type)) return false;
   // A plain aggregate keeps the byte-copy fast path; synthesis is only needed when a
   // member declares the corresponding hook.
@@ -307,6 +304,17 @@ FuncId HirBuilder::synthesize_derived_hook(TypeId type, bool is_move, bool assig
         unit_.constructed_field_marks[unit_.stmt(statements.back()).id.value()] =
             hir::array_element_mark(static_cast<std::uint32_t>(i));
       }
+    }
+  } else if (assignment) {
+    // Variant assignment shares the tag-aware `o = x` construction: the same alternative
+    // assigns the payload in place, a different alternative releases the old payload and
+    // move/copy-constructs the new one.
+    const HirExprId source_value =
+        unit_.add_expr(type, span, hir::HirPlaceRead{source_base});
+    if (const HirStmtId assign =
+            build_variant_assignment(destination_base, source_value, is_move, span);
+        assign.valid()) {
+      statements.push_back(assign);
     }
   } else {
     // Variant: copy the source tag, then copy the payload of the active alternative.
