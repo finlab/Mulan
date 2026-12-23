@@ -520,6 +520,18 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
             MirLocalId count;
             if (track_prefix) {
               count = new_temp(types_.isize_type());
+              // The shared unwind/failure edge drops the partially initialized array through
+              // this counter, so it must hold zero on every path from function entry.
+              if (function_->entry.valid()) {
+                mir::AssignStmt entry_zero;
+                entry_zero.place = mir::Place{count, {}};
+                entry_zero.rvalue =
+                    mir::Operand{types_.isize_type(), mir::IntConstant{0}};
+                mir::BasicBlock& entry = block(function_->entry);
+                entry.stmts.insert(
+                    entry.stmts.begin(),
+                    mir::Stmt{statement.span, std::move(entry_zero)});
+              }
               mir::AssignStmt zero_count;
               zero_count.place = mir::Place{count, {}};
               zero_count.rvalue =

@@ -343,6 +343,12 @@ class HirBuilder {
   [[nodiscard]] HirStmtId build_for_in_cursor(const ast::ForInStmt& for_in,
                                               const hir::HirPlace& iterable,
                                               TypeId owner);
+  // By-value for-in binding through the element's copy hook: declares the loop variable in
+  // the iteration scope (zeroed) and copy-constructs it there, so each iteration owns its
+  // own copy and destroys it at the end of the body.
+  [[nodiscard]] HirStmtId bind_for_in_copy_value(LocalId value_local, TypeId element,
+                                                 HirExprId element_value, FuncId copy_hook,
+                                                 Span span);
   // Guarded iteration (S05.2.R04.11): `for ref`/`for const ref` over reference-storage
   // (class or dynamic array) acquires one borrow guard for the loop's scope; value and
   // struct/static-array iteration needs none.

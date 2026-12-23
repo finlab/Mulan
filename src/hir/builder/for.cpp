@@ -62,6 +62,33 @@ bool HirBuilder::check_for_in_copy(TypeId element, bool by_reference, bool by_mo
   return false;
 }
 
+HirStmtId HirBuilder::bind_for_in_copy_value(LocalId value_local, TypeId element,
+                                             HirExprId element_value, FuncId copy_hook,
+                                             Span span) {
+  const HirExprId slot = unit_.add_expr(
+      types_.pointer_to(element), span, hir::HirAddressOf{hir::HirPlace{value_local, {}}});
+  // `ref_argument` may materialize the source into a temporary through pending_stmts_;
+  // those temporaries must run inside the loop body before the call, not be hoisted to
+  // the enclosing statement (where the hidden index would still be uninitialized).
+  const std::size_t pending_before = pending_stmts_.size();
+  const HirExprId argument = ref_argument(element_value, copy_hook, span);
+  std::vector<HirStmtId> materialized;
+  if (pending_stmts_.size() > pending_before) {
+    materialized.assign(pending_stmts_.begin() + static_cast<std::ptrdiff_t>(pending_before),
+                        pending_stmts_.end());
+    pending_stmts_.resize(pending_before);
+  }
+  const HirExprId call = unit_.add_expr(types_.void_type(), span,
+                                        hir::HirCall{copy_hook, {slot, argument}});
+  note_call_arguments(copy_hook, 0, {slot, argument}, span);
+  hir::HirStmtGroup group;
+  group.stmts.push_back(unit_.add_stmt(
+      span, hir::HirLocalDecl{value_local, zero_expr(element, span)}));
+  for (const HirStmtId stmt : materialized) group.stmts.push_back(stmt);
+  group.stmts.push_back(unit_.add_stmt(span, hir::HirExprStmt{call}));
+  return unit_.add_stmt(span, std::move(group));
+}
+
 HirStmtId HirBuilder::build_for_in_cursor(const ast::ForInStmt& for_in,
                                           const hir::HirPlace& iterable,
                                           TypeId owner) {
@@ -158,6 +185,11 @@ HirStmtId HirBuilder::build_for_in_cursor(const ast::ForInStmt& for_in,
     const std::optional<FuncId> move_ctor_hook =
         for_in.by_move && hookable_element ? hook_for(element, true, false)
                                            : std::nullopt;
+    // A by-value binding of an element with lifecycle hooks copies through the element's
+    // copy constructor per iteration (a plain assignment would share managed payloads).
+    const std::optional<FuncId> copy_ctor_hook =
+        !for_in.by_move && hookable_element ? hook_for(element, false, false)
+                                            : std::nullopt;
     const std::optional<LocalId> previous_value = find_local(for_in.value_name);
     const LocalId value_local = add_local(for_in.value_name, element, false, false,
                                           span, false);
@@ -239,6 +271,12 @@ HirStmtId HirBuilder::build_for_in_cursor(const ast::ForInStmt& for_in,
         iter_block.stmts.push_back(unit_.add_stmt(
             span, hir::HirAssign{move_place, zero_expr(element, span)}));
       }
+    } else if (copy_ctor_hook.has_value()) {
+      const HirExprId element_value =
+          unit_.add_expr(element, span, hir::HirPlaceRead{payload_place});
+      iter_block.stmts.push_back(bind_for_in_copy_value(value_local, element,
+                                                        element_value, *copy_ctor_hook,
+                                                        span));
     } else {
       const HirExprId element_value =
           unit_.add_expr(element, span, hir::HirPlaceRead{payload_place});
@@ -263,7 +301,7 @@ HirStmtId HirBuilder::build_for_in_cursor(const ast::ForInStmt& for_in,
     }
     const HirStmtId loop_body = unit_.add_stmt(span, std::move(iter_block));
     hir::HirBlock outer;
-    if (!for_in.by_move) {
+    if (!for_in.by_move && !copy_ctor_hook.has_value()) {
       outer.stmts.push_back(unit_.add_stmt(
           span, hir::HirLocalDecl{value_local, zero_expr(element, span)}));
     }
@@ -349,6 +387,12 @@ HirStmtId HirBuilder::build_for_in_cursor(const ast::ForInStmt& for_in,
   const std::optional<FuncId> move_ctor_hook =
       for_in.by_move && hookable_element ? hook_for(element, true, false)
                                          : std::nullopt;
+  // A by-value binding of an element with lifecycle hooks copies through the element's
+  // copy constructor per iteration (a plain assignment would share managed payloads).
+  const std::optional<FuncId> copy_ctor_hook =
+      !for_in.by_move && !for_in.by_reference && hookable_element
+          ? hook_for(element, false, false)
+          : std::nullopt;
   const std::optional<LocalId> previous_value = find_local(for_in.value_name);
   const LocalId value_local = add_local(for_in.value_name, value_type, false,
                                         for_in.is_const_ref, span,
@@ -408,8 +452,13 @@ HirStmtId HirBuilder::build_for_in_cursor(const ast::ForInStmt& for_in,
     if (!for_in.by_reference) {
       element_value = read_ref_result(element_value, span);
     }
-    body_block.stmts.push_back(unit_.add_stmt(
-        span, hir::HirAssign{hir::HirPlace{value_local, {}}, element_value}));
+    if (copy_ctor_hook.has_value()) {
+      body_block.stmts.push_back(bind_for_in_copy_value(
+          value_local, element, element_value, *copy_ctor_hook, span));
+    } else {
+      body_block.stmts.push_back(unit_.add_stmt(
+          span, hir::HirAssign{hir::HirPlace{value_local, {}}, element_value}));
+    }
   }
   ++loop_depth_;
   ++control_depth_;
@@ -438,7 +487,7 @@ HirStmtId HirBuilder::build_for_in_cursor(const ast::ForInStmt& for_in,
       guard.valid()) {
     outer.stmts.push_back(guard);
   }
-  if (!for_in.by_move) {
+  if (!for_in.by_move && !copy_ctor_hook.has_value()) {
     outer.stmts.push_back(unit_.add_stmt(
         span, hir::HirLocalDecl{value_local, zero_expr(value_type, span)}));
   }
@@ -574,10 +623,13 @@ HirStmtId HirBuilder::build_for_in_container(const ast::ForInStmt& for_in,
   if (snapshot_receiver) {
     hidden_receiver =
         add_local(interner_.intern(hidden_name + "recv"), owner, false, false, span);
-    const HirExprId receiver_snapshot =
-        unit_.add_expr(owner, span, hir::HirPlaceRead{iterable});
-    receiver_init = unit_.add_stmt(
-        span, hir::HirAssign{hir::HirPlace{hidden_receiver, {}}, receiver_snapshot});
+    if (types_.is_class(owner)) {
+      // A class receiver is a handle: snapshotting retains the same object.
+      const HirExprId receiver_snapshot =
+          unit_.add_expr(owner, span, hir::HirPlaceRead{iterable});
+      receiver_init = unit_.add_stmt(
+          span, hir::HirAssign{hir::HirPlace{hidden_receiver, {}}, receiver_snapshot});
+    }
   }
   const LocalId value_local = add_local(for_in.value_name, value_type, false,
                                         for_in.is_const_ref, span,
@@ -635,6 +687,12 @@ HirStmtId HirBuilder::build_for_in_container(const ast::ForInStmt& for_in,
   const std::optional<FuncId> move_ctor_hook =
       for_in.by_move && hookable_element ? hook_for(element, true, false)
                                          : std::nullopt;
+  // A by-value binding of an element with lifecycle hooks copies through the element's
+  // copy constructor per iteration (a plain assignment would share managed payloads).
+  const std::optional<FuncId> copy_ctor_hook =
+      !for_in.by_move && !for_in.by_reference && hookable_element
+          ? hook_for(element, false, false)
+          : std::nullopt;
   hir::HirBlock body_block;
   if (for_in.by_move) {
     const bool handle_move = types_.is_class(element) ||
@@ -682,8 +740,13 @@ HirStmtId HirBuilder::build_for_in_container(const ast::ForInStmt& for_in,
   } else {
     if (!for_in.by_reference) {
       element_value = read_ref_result(element_value, span);
-      body_block.stmts.push_back(unit_.add_stmt(
-          span, hir::HirAssign{hir::HirPlace{value_local, {}}, element_value}));
+      if (copy_ctor_hook.has_value()) {
+        body_block.stmts.push_back(bind_for_in_copy_value(
+            value_local, element, element_value, *copy_ctor_hook, span));
+      } else {
+        body_block.stmts.push_back(unit_.add_stmt(
+            span, hir::HirAssign{hir::HirPlace{value_local, {}}, element_value}));
+      }
     } else if (index_fn.returns_ref) {
       body_block.stmts.push_back(unit_.add_stmt(
           span, hir::HirAssign{hir::HirPlace{value_local, {}}, element_value}));
@@ -802,10 +865,26 @@ HirStmtId HirBuilder::build_for_in_container(const ast::ForInStmt& for_in,
     outer.stmts.push_back(guard);
   }
   if (hidden_receiver.valid()) {
-    outer.stmts.push_back(unit_.add_stmt(
-        span, hir::HirLocalDecl{hidden_receiver, zero_expr(owner, span)}));
+    if (types_.is_class(owner)) {
+      outer.stmts.push_back(unit_.add_stmt(
+          span, hir::HirLocalDecl{hidden_receiver, zero_expr(owner, span)}));
+    } else {
+      // A value receiver (struct with inline fields, array) is copied; using a copy
+      // construction honors lifecycle hooks instead of aliasing managed fields.
+      const HirExprId receiver_snapshot =
+          unit_.add_expr(owner, span, hir::HirPlaceRead{iterable});
+      const auto receiver_hook = hook_for(owner, false, false);
+      if (receiver_hook.has_value()) {
+        outer.stmts.push_back(bind_for_in_copy_value(hidden_receiver, owner,
+                                                     receiver_snapshot, *receiver_hook,
+                                                     span));
+      } else {
+        outer.stmts.push_back(unit_.add_stmt(
+            span, hir::HirLocalDecl{hidden_receiver, receiver_snapshot}));
+      }
+    }
   }
-  if (!for_in.by_move) {
+  if (!for_in.by_move && !copy_ctor_hook.has_value()) {
     outer.stmts.push_back(unit_.add_stmt(
         span, hir::HirLocalDecl{value_local, zero_expr(value_type, span)}));
   }
