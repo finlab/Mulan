@@ -124,8 +124,17 @@ TypeId HirBuilder::instantiate_generic_class(
     if (types_.contains_infer(argument)) has_infer_argument = true;
   }
   if (!has_infer_argument) {
-    check_type_constraints(type_param_names, type_constraints, arguments, span,
-                           interner_.view(declaration->name));
+    const bool constraints_ok =
+        check_type_constraints(type_param_names, type_constraints, arguments, span,
+                               interner_.view(declaration->name));
+    if (!constraints_ok) {
+      // The violated constraint is reported once; instantiating the fields and methods of
+      // a poisoned instance would only cascade library-internal diagnostics.
+      generic_in_progress_.erase(instance_key);
+      type_bindings_ = saved_bindings;
+      value_bindings_ = saved_values;
+      return types_.error_type();
+    }
   }
   // Register an incomplete instance before lowering fields so a pointer, class handle, or
   // dynamic array element can refer to the instance being defined.
@@ -682,7 +691,12 @@ TypeId HirBuilder::instantiate_generic_variant(
     if (types_.contains_infer(argument)) has_infer_argument = true;
   }
   if (!has_infer_argument) {
-    check_type_constraints(param_names, constraints, arguments, span);
+    const bool constraints_ok = check_type_constraints(param_names, constraints, arguments, span);
+    if (!constraints_ok) {
+      generic_in_progress_.erase(instance_key);
+      type_bindings_ = saved_bindings;
+      return types_.error_type();
+    }
   }
   // Register an empty instance first so a payload can point at the variant being defined
   // (`Node Tree<T>*`).
@@ -828,7 +842,14 @@ TypeId HirBuilder::instantiate_generic_union(
     if (types_.contains_infer(argument)) has_infer_argument = true;
   }
   if (!has_infer_argument) {
-    check_type_constraints(type_param_names, type_constraints, arguments, span);
+    const bool constraints_ok =
+        check_type_constraints(type_param_names, type_constraints, arguments, span);
+    if (!constraints_ok) {
+      generic_in_progress_.erase(instance_key);
+      type_bindings_ = saved_bindings;
+      value_bindings_ = saved_values;
+      return types_.error_type();
+    }
   }
   const TypeId instance = types_.declare_union(instance_key, display);
   const auto saved_override = current_generic_type_override_;

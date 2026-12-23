@@ -742,10 +742,12 @@ class HirBuilder {
   void coerce_generic_call_args(FuncId instance, const ast::CallExpr& call,
                                 std::vector<HirExprId>& args,
                                 std::size_t ast_arg_offset, Span span);
-  void check_type_constraints(const std::vector<InternedString>& params,
-                              const std::vector<ast::ConstraintExpr*>& constraints,
-                              const std::vector<TypeId>& arguments, Span span,
-                              std::string_view wrapper_name = {});
+  // Reports every unsatisfied constraint; returns false when at least one failed.
+  [[nodiscard]] bool check_type_constraints(
+      const std::vector<InternedString>& params,
+      const std::vector<ast::ConstraintExpr*>& constraints,
+      const std::vector<TypeId>& arguments, Span span,
+      std::string_view wrapper_name = {});
   void check_deferred_constraints();
   [[nodiscard]] bool type_copyable(TypeId type,
                                    std::unordered_set<std::uint32_t>& seen) const;

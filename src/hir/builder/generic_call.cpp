@@ -734,10 +734,11 @@ static bool constraint_mentions_nothrow(const ast::ConstraintExpr& constraint,
   return false;
 }
 
-void HirBuilder::check_type_constraints(const std::vector<InternedString>& params,
-                                         const std::vector<ast::ConstraintExpr*>& constraints,
-                                         const std::vector<TypeId>& arguments, Span span,
-                                         std::string_view wrapper_name) {
+bool HirBuilder::check_type_constraints(
+    const std::vector<InternedString>& params,
+    const std::vector<ast::ConstraintExpr*>& constraints,
+    const std::vector<TypeId>& arguments, Span span, std::string_view wrapper_name) {
+  bool all_satisfied = true;
   for (std::size_t i = 0; i < params.size() && i < arguments.size(); ++i) {
     if (i >= constraints.size() || constraints[i] == nullptr) continue;
     if (inference_active() && types_.contains_infer(arguments[i])) {
@@ -760,6 +761,7 @@ void HirBuilder::check_type_constraints(const std::vector<InternedString>& param
       case ConstraintOutcome::Satisfied: break;
       case ConstraintOutcome::Unsatisfied:
         {
+          all_satisfied = false;
           const bool sync_payload =
               wrapper_name == "Mutex" || wrapper_name == "RwLock" ||
               wrapper_name == "Channel" || wrapper_name == "Arc";
@@ -787,12 +789,14 @@ void HirBuilder::check_type_constraints(const std::vector<InternedString>& param
         }
         break;
       case ConstraintOutcome::UnknownPredicate:
+        all_satisfied = false;
         error(span, DiagId::SemaUnsupported,
               "unknown compile-time predicate '" +
                   std::string(interner_.view(unknown)) + "'");
         break;
     }
   }
+  return all_satisfied;
 }
 
 void HirBuilder::check_deferred_constraints() {

@@ -1,0 +1,1 @@
+@error-exact E_SEMA_TYPE_MISMATCH 2
