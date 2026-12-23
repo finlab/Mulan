@@ -1051,9 +1051,18 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
           bool reported = false;
           if (signatures != nullptr) {
             std::vector<std::size_t> candidates;
+            std::vector<std::size_t> named_candidates;
             for (std::size_t i = 0; i < signatures->size(); ++i) {
-              if ((*signatures)[i].name == member.field) candidates.push_back(i);
+              if ((*signatures)[i].name != member.field) continue;
+              named_candidates.push_back(i);
+              // Same-signature `where`-overloaded defaults form an ordered group: the
+              // interface instance's type arguments already settle which one applies, so
+              // drop candidates whose constraints do not hold before ranking.
+              if (interface_signature_constraints_hold(interface_type, (*signatures)[i])) {
+                candidates.push_back(i);
+              }
             }
+            if (candidates.empty()) candidates = std::move(named_candidates);
             if (!candidates.empty()) {
               if (const auto chosen = choose_interface_signature(
                       *signatures, candidates, call.args, expr.span);

@@ -1060,6 +1060,48 @@ std::optional<FuncId> HirBuilder::choose_overload(
   return std::nullopt;
 }
 
+bool HirBuilder::interface_signature_constraints_hold(TypeId interface_type,
+                                                      const InterfaceSig& signature) {
+  if (signature.declaration == nullptr ||
+      signature.declaration->outer_constraints.empty()) {
+    return true;
+  }
+  const auto found = interface_instance_bindings_.find(interface_type.value());
+  if (found == interface_instance_bindings_.end()) return true;
+  std::uint32_t constraint_unit = current_unit_;
+  if (const auto decl = interface_instance_decls_.find(interface_type.value());
+      decl != interface_instance_decls_.end()) {
+    constraint_unit = decl->second.second;
+  }
+  const std::uint32_t saved_unit = current_unit_;
+  const auto saved_bindings = type_bindings_;
+  const auto saved_consumer = conformance_consumer_override_;
+  current_unit_ = constraint_unit;
+  type_bindings_.clear();
+  for (const auto& [name, type] : found->second) type_bindings_[name] = type;
+  conformance_consumer_override_ = saved_unit;
+  bool ok = true;
+  for (const auto& [param, constraint] : signature.declaration->outer_constraints) {
+    if (constraint == nullptr) continue;
+    TypeId actual{};
+    for (const auto& [name, type] : found->second) {
+      if (name == param) {
+        actual = type;
+        break;
+      }
+    }
+    if (!types_.valid(actual) ||
+        evaluate_constraint(actual, *constraint) == ConstraintOutcome::Unsatisfied) {
+      ok = false;
+      break;
+    }
+  }
+  current_unit_ = saved_unit;
+  type_bindings_ = saved_bindings;
+  conformance_consumer_override_ = saved_consumer;
+  return ok;
+}
+
 std::optional<std::size_t> HirBuilder::choose_interface_signature(
     const std::vector<InterfaceSig>& signatures,
     const std::vector<std::size_t>& candidates,

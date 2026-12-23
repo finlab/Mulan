@@ -379,17 +379,25 @@ std::optional<FuncId> HirBuilder::find_interface_implementation(
   // Extension methods are not members and cannot satisfy an interface (S12.4.R04).
   const std::uint64_t key = method_key(base_concrete, signature.name);
   if (is_extension_method(key)) return std::nullopt;
+  std::vector<FuncId> matched;
   if (const auto primary = method_ids_.find(key);
       primary != method_ids_.end() && matches(primary->second)) {
-    return primary->second;
+    matched.push_back(primary->second);
   }
   if (const auto extras = extra_extension_methods_.find(key);
       extras != extra_extension_methods_.end()) {
     for (const ExtensionMethodInstance& candidate : extras->second) {
-      if (matches(candidate.id)) return candidate.id;
+      if (matches(candidate.id)) matched.push_back(candidate.id);
     }
   }
-  return std::nullopt;
+  if (matched.empty()) return std::nullopt;
+  // Same-signature where-overloaded defaults form an ordered group: for this concrete type
+  // exactly one member's constraints hold (and only that one has a body built), so prefer it
+  // over the declaration-order first match.
+  for (FuncId candidate : matched) {
+    if (method_constraints_hold(candidate)) return candidate;
+  }
+  return matched.front();
 }
 
 void HirBuilder::check_conformance() {

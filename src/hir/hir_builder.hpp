@@ -1120,6 +1120,11 @@ class HirBuilder {
       const std::vector<InterfaceSig>& signatures,
       const std::vector<std::size_t>& candidates,
       const std::vector<ast::Expr*>& call_args, Span span);
+  // True when every `where` constraint of the interface method declaration holds for the
+  // interface instance's type arguments (used to order same-signature where-overloaded
+  // default methods on a dynamic interface value).
+  [[nodiscard]] bool interface_signature_constraints_hold(TypeId interface_type,
+                                                          const InterfaceSig& signature);
   void collect_supers(TypeId interface_type, std::vector<TypeId>& out) const;
   void validate_interface_hierarchy();
   [[nodiscard]] bool requires_unsafe_read(TypeId type) const;
