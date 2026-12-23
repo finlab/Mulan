@@ -601,7 +601,7 @@ std::optional<hir::HirPlace> HirBuilder::resolve_ref_assignment_place(
     const auto& call = static_cast<const ast::CallExpr&>(target);
     if (call.callee->kind == ast::NodeKind::Field) {
       const auto& member = static_cast<const ast::FieldExpr&>(*call.callee);
-      const auto base_guess = guess_expr_type(*member.base);
+      const auto base_guess = infer_expr_type(*member.base);
       if (base_guess.has_value() && types_.is_interface_value(*base_guess)) {
         const TypeId base = types_.unqualified(*base_guess);
         const TypeId interface_type =
@@ -673,7 +673,7 @@ std::optional<hir::HirPlace> HirBuilder::resolve_ref_assignment_place(
   }
   if (target.kind == ast::NodeKind::Index) {
     const auto& index_target = static_cast<const ast::IndexExpr&>(target);
-    const auto base_guess = guess_expr_type(*index_target.base);
+    const auto base_guess = infer_expr_type(*index_target.base);
     if (base_guess.has_value() && types_.is_interface_value(*base_guess)) {
       *handled = true;
       std::optional<hir::HirPlace> receiver = materialize_place(*index_target.base);
@@ -856,7 +856,7 @@ std::optional<FuncId> HirBuilder::direct_callee(const ast::CallExpr& call) {
         return *method;
       }
     }
-    const auto receiver = guess_expr_type(*member.base);
+    const auto receiver = infer_expr_type(*member.base);
     if (!receiver.has_value()) return std::nullopt;
     if (const auto method = find_method(*receiver, member.field);
         method.has_value()) {

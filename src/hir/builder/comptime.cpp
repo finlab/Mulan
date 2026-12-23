@@ -314,7 +314,7 @@ std::optional<TypeId> HirBuilder::sizeof_operand_type(const ast::Expr& expr) {
       }
     }
   }
-  return guess_expr_type(expr);
+  return infer_expr_type(expr);
 }
 
 std::optional<TypeId> HirBuilder::named_builtin_type(std::string_view name) {

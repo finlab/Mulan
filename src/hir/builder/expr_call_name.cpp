@@ -1266,7 +1266,7 @@ std::optional<std::vector<TypeId>> HirBuilder::infer_generic_construction_types(
   };
   for (std::size_t i = 0; i < patterns.size() && i < args.size(); ++i) {
     if (args[i] == nullptr) continue;
-    const auto actual = guess_expr_type(*args[i]);
+    const auto actual = infer_expr_type(*args[i]);
     if (!actual.has_value()) continue;
     bind_pattern(bind_pattern, patterns[i], *actual);
   }

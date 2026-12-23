@@ -704,7 +704,7 @@ std::vector<HirBuilder::CallArgumentInfo> HirBuilder::classify_call_arguments(
       info.category = CallArgumentCategory::MoveArg;
       const ast::Expr* operand = static_cast<const ast::UnaryExpr*>(move)->operand;
       if (operand != nullptr) {
-        if (const auto type = guess_expr_type(*operand); type.has_value()) {
+        if (const auto type = infer_expr_type(*operand); type.has_value()) {
           info.type = *type;
           info.has_type = true;
         }
@@ -720,7 +720,7 @@ std::vector<HirBuilder::CallArgumentInfo> HirBuilder::classify_call_arguments(
                [&]() {
                  const auto& index_expr = static_cast<const ast::IndexExpr&>(*argument);
                  if (!index_expr.extra_indices.empty()) return false;
-                 const auto base = guess_expr_type(*index_expr.base);
+                 const auto base = infer_expr_type(*index_expr.base);
                  return base.has_value() &&
                         is_string_type(types_.unqualified(*base));
                }()) {
@@ -734,11 +734,11 @@ std::vector<HirBuilder::CallArgumentInfo> HirBuilder::classify_call_arguments(
       const bool is_const = guess_place_is_const(*argument);
       info.category = is_const ? CallArgumentCategory::ConstLvalue
                                : CallArgumentCategory::MutableLvalue;
-      if (const auto type = guess_expr_type(*argument); type.has_value()) {
+      if (const auto type = infer_expr_type(*argument); type.has_value()) {
         info.type = *type;
         info.has_type = true;
       }
-    } else if (const auto type = guess_expr_type(*argument); type.has_value()) {
+    } else if (const auto type = infer_expr_type(*argument); type.has_value()) {
       info.type = *type;
       info.has_type = true;
     }
@@ -774,14 +774,14 @@ std::vector<HirBuilder::CallArgumentInfo> HirBuilder::classify_call_arguments(
       if (bare != nullptr && bare->kind == ast::NodeKind::Identifier) {
         const auto& identifier = static_cast<const ast::IdentifierExpr&>(*bare);
         if (interner_.view(identifier.name) == "None" &&
-            !guess_expr_type(*bare).has_value()) {
+            !infer_expr_type(*bare).has_value()) {
           info.bare_alternative = identifier.name;
           info.bare_arity = 0;
         }
       } else if (bare != nullptr && bare->kind == ast::NodeKind::Call) {
         const auto& call = static_cast<const ast::CallExpr&>(*bare);
         if (call.callee != nullptr && call.callee->kind == ast::NodeKind::Identifier &&
-            !guess_expr_type(*bare).has_value()) {
+            !infer_expr_type(*bare).has_value()) {
           const auto& callee = static_cast<const ast::IdentifierExpr&>(*call.callee);
           const std::string_view name = interner_.view(callee.name);
           if (name == "Some" || name == "Ok" || name == "Err") {

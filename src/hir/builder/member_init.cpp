@@ -224,7 +224,7 @@ std::vector<HirStmtId> HirBuilder::build_member_initializers(const ast::FuncDecl
       // S07.2.R04: an initializer-list entry directly initializes the field; for a struct
       // field with a constructor this is an in-place constructor call, not an assignment.
       if (types_.is_struct(field.type)) {
-        const auto argument_type = guess_expr_type(*value_expr);
+        const auto argument_type = infer_expr_type(*value_expr);
         if (argument_type.has_value() && *argument_type != field.type &&
             !types_.implicitly_convertible(*argument_type, field.type)) {
           if (const auto found = ctor_lists_.find(field.type.value());

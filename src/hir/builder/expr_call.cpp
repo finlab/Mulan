@@ -876,7 +876,7 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
         }
         // A value-array `.length()` is a compile-time constant. Resolve it from the type
         // guess so the receiver's index expressions are not built and then discarded.
-        const auto length_receiver = guess_expr_type(*member.base);
+        const auto length_receiver = infer_expr_type(*member.base);
         if (!via_pointer && member.field == interner_.intern("length") &&
             length_receiver.has_value() &&
             types_.kind(*length_receiver) == TypeKind::Array) {

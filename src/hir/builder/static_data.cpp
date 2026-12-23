@@ -589,7 +589,7 @@ std::optional<HirBuilder::StaticDataInit> HirBuilder::infer_static_data(
         return types_.array_of(*inner, nested_count);
       }
       if (current->kind == ast::NodeKind::RangePatternExpr) return std::nullopt;
-      auto type = guess_expr_type(*current);
+      auto type = infer_expr_type(*current);
       if (type.has_value()) return type;
       if (current->kind == ast::NodeKind::Identifier) {
         const auto& identifier = static_cast<const ast::IdentifierExpr&>(*current);

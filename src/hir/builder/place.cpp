@@ -104,7 +104,7 @@ bool HirBuilder::guess_place_is_const(const ast::Expr& expr) {
     case ast::NodeKind::Field: {
       const auto& field = static_cast<const ast::FieldExpr&>(expr);
       if (guess_place_is_const(*field.base)) return true;
-      const auto base_type = guess_expr_type(*field.base);
+      const auto base_type = infer_expr_type(*field.base);
       if (!base_type.has_value()) return false;
       const TypeId base = types_.unqualified(*base_type);
       const TypeKind kind = types_.kind(base);
@@ -127,7 +127,7 @@ bool HirBuilder::guess_place_is_const(const ast::Expr& expr) {
     case ast::NodeKind::Index: {
       const auto& index_expr = static_cast<const ast::IndexExpr&>(expr);
       if (guess_place_is_const(*index_expr.base)) return true;
-      const auto base_type = guess_expr_type(*index_expr.base);
+      const auto base_type = infer_expr_type(*index_expr.base);
       if (!base_type.has_value()) return false;
       TypeId type = types_.unqualified(*base_type);
       const std::size_t count = 1 + index_expr.extra_indices.size();
@@ -146,7 +146,7 @@ bool HirBuilder::guess_place_is_const(const ast::Expr& expr) {
       const auto& unary = static_cast<const ast::UnaryExpr&>(expr);
       if (unary.op != ast::UnaryOp::Deref) return false;
       if (guess_place_is_const(*unary.operand)) return true;
-      const auto operand_type = guess_expr_type(*unary.operand);
+      const auto operand_type = infer_expr_type(*unary.operand);
       if (!operand_type.has_value()) return false;
       if (types_.is_pointer(*operand_type) ||
           types_.kind(*operand_type) == TypeKind::Array) {

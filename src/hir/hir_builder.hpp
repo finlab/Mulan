@@ -1474,7 +1474,6 @@ class HirBuilder {
                                            const std::vector<ast::Expr*>& args,
                                            const std::vector<InternedString>& names,
                                            bool any_named, Span span);
-  std::optional<TypeId> guess_expr_type(const ast::Expr& expr);
   // Pure recursive expression type query (see design_spec/overload-resolution.md). Returns
   // nullopt when the type cannot be uniquely determined; never emits diagnostics or HIR and
   // does not mutate persistent inference state.
@@ -1848,16 +1847,6 @@ class HirBuilder {
   void infer_constraint_bindings(
       const ast::FuncDecl& declaration,
       std::unordered_map<InternedString, TypeId>& bindings) const;
-  // Silent quality filter for same-name generic candidates: binds type parameters from
-  // argument types and explicit type arguments, rejecting candidates that cannot bind the
-  // value categories or violate a fully-bound constraint. Unbound parameters or unknown
-  // argument types keep the candidate. Returns (exact-type, mode-rank) per argument.
-  // `owner_bindings` pre-binds the enclosing generic type's parameters (methods only).
-  [[nodiscard]] std::optional<std::vector<std::pair<int, int>>> generic_candidate_quality(
-      const ast::FuncDecl& declaration, std::uint32_t unit,
-      const std::vector<std::pair<InternedString, TypeId>>& owner_bindings,
-      const std::vector<CallArgumentInfo>& arguments,
-      const std::vector<TypeId>* explicit_types);
   // Shared generic-candidate matching: per-argument expected-type inference, structural
   // binding, conversion/mode quality and where-constraint filtering. Unlike the legacy
   // structural filter, a bound type parameter accepts an implicitly convertible argument

@@ -372,7 +372,7 @@ std::optional<FuncId> HirBuilder::resolve_generic_call(
       if (!parameter.has_value() && param.type != nullptr &&
           (mentions_type_param(mentions_type_param, param.type) ||
            mentions_value_param(mentions_value_param, param.type))) {
-        if (const auto actual = guess_expr_type(*call.args[i]); actual.has_value()) {
+        if (const auto actual = infer_expr_type(*call.args[i]); actual.has_value()) {
           infer_bindings(infer_bindings, param.type, *actual);
           bind_array_values(bind_array_values, param.type, *actual);
         }

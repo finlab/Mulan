@@ -130,7 +130,7 @@ HirExprId HirBuilder::build_binary_expression(const ast::BinaryExpr& binary, Typ
     return finish(add(types_.bool_type(), hir::HirBinary{binary.op, lhs, rhs}));
   }
 
-  const auto lhs_guess = guess_expr_type(*binary.lhs);
+  const auto lhs_guess = infer_expr_type(*binary.lhs);
   if (lhs_guess.has_value() && types_.is_struct(*lhs_guess) &&
       operator_types_.contains(lhs_guess->value()) &&
       binary_symbol(binary.op) != nullptr) {

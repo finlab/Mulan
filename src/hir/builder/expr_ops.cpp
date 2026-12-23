@@ -223,7 +223,7 @@ HirExprId HirBuilder::build_unary_expression(const ast::Expr& expr, TypeId expec
         }
         if (unary.op == UnaryOp::Negate || unary.op == UnaryOp::Positive ||
             unary.op == UnaryOp::BitNot) {
-          const auto operand_guess = guess_expr_type(*unary.operand);
+          const auto operand_guess = infer_expr_type(*unary.operand);
           if (operand_guess.has_value() && types_.is_struct(*operand_guess) &&
               operator_types_.contains(operand_guess->value())) {
             std::optional<hir::HirPlace> place;

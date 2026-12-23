@@ -340,7 +340,7 @@ void HirBuilder::declare_global_consts() {
             inferred = found->type;
           }
         }
-        if (!inferred.has_value()) inferred = guess_expr_type(*declaration->init);
+        if (!inferred.has_value()) inferred = infer_expr_type(*declaration->init);
         if (!inferred.has_value() || types_.is_error(*inferred) || types_.is_void(*inferred)) {
           switch (evaluated->kind) {
             case ManifestConstant::Kind::Bool: inferred = types_.bool_type(); break;

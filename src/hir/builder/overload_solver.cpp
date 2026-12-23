@@ -189,18 +189,6 @@ HirBuilder::GenericCandidateMatch HirBuilder::match_generic_candidate(
       break;
     }
   }
-  if (has_value_params) {
-    // Const-generic declarations still use the legacy structural filter; their value
-    // parameters are bound during lowering.
-    if (auto quality = generic_candidate_quality(declaration, unit, owner_bindings,
-                                                 arguments, explicit_types);
-        quality.has_value()) {
-      result.quality = std::move(*quality);
-    } else {
-      result.rejected = true;
-    }
-    return result;
-  }
   std::vector<int> mode_ranks(arguments.size(), 0);
   for (std::size_t i = 0; i < arguments.size(); ++i) {
     const std::optional<int> rank = argument_mode_rank(
@@ -210,6 +198,34 @@ HirBuilder::GenericCandidateMatch HirBuilder::match_generic_candidate(
       return result;
     }
     mode_ranks[i] = *rank;
+  }
+  if (has_value_params) {
+    // Value parameters are bound during lowering (array lengths, explicit value
+    // arguments); selection only checks arity/modes and seeds explicit type arguments.
+    std::unordered_map<InternedString, TypeId> value_case_bindings(owner_bindings.begin(),
+                                                                   owner_bindings.end());
+    if (explicit_types != nullptr) {
+      if (explicit_types->size() > declaration.type_params.size()) {
+        result.rejected = true;
+        return result;
+      }
+      std::size_t type_index = 0;
+      for (std::size_t i = 0; i < declaration.type_params.size(); ++i) {
+        if (i < declaration.value_params.size() && declaration.value_params[i]) continue;
+        if (type_index >= explicit_types->size()) break;
+        const TypeId explicit_type = (*explicit_types)[type_index++];
+        if (types_.valid(explicit_type) && !types_.is_error(explicit_type)) {
+          value_case_bindings[declaration.type_params[i]] =
+              types_.unqualified(explicit_type);
+        }
+      }
+    }
+    result.quality.reserve(arguments.size());
+    for (std::size_t i = 0; i < arguments.size(); ++i) {
+      result.quality.emplace_back(1, mode_ranks[i]);
+    }
+    result.bindings = std::move(value_case_bindings);
+    return result;
   }
   std::unordered_map<InternedString, TypeId> bindings(owner_bindings.begin(),
                                                       owner_bindings.end());

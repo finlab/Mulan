@@ -979,7 +979,7 @@ HirExprId HirBuilder::build_match_expression(const ast::MatchExpr& expr,
     for (const ast::MatchArmAst& arm : expr.arms) {
       const ast::Expr* arm_value = match_arm_value_expr(arm);
       if (arm_value == nullptr) continue;
-      if (const auto type = guess_expr_type(*arm_value); type.has_value()) {
+      if (const auto type = infer_expr_type(*arm_value); type.has_value()) {
         result_type = *type;
         break;
       }

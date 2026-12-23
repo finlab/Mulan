@@ -354,7 +354,7 @@ HirExprId HirBuilder::build_index_expression(const ast::Expr& expr, TypeId expec
                             hir::HirPlaceRead{*global}));
         }
         const auto& index_expr = static_cast<const ast::IndexExpr&>(expr);
-        auto base_guess = guess_expr_type(*index_expr.base);
+        auto base_guess = infer_expr_type(*index_expr.base);
         // `this[i]` in a method/default body indexes the receiver through its
         // operator[]; the receiver's pointer type is internal to value methods.
         if (index_expr.base->kind == ast::NodeKind::This &&

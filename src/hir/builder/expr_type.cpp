@@ -34,11 +34,6 @@ namespace muc {
 
 using namespace hir_detail;
 
-std::optional<TypeId> HirBuilder::guess_expr_type(const ast::Expr& expr) {
-  // Compatibility entry: the pure recursive query is the single implementation.
-  return infer_expr_type(expr);
-}
-
 std::optional<FuncId> HirBuilder::select_constructor(
     TypeId type, const std::vector<ast::Expr*>& args,
     const std::vector<InternedString>& names, bool any_named, Span span) {

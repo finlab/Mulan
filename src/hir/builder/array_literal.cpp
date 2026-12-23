@@ -168,7 +168,7 @@ HirExprId HirBuilder::build_bracketed_array_literal(const ast::ArrayLiteralExpr&
       }
       return types_.array_of(inner.element, inner.count);
     }
-    const auto guessed = guess_expr_type(element);
+    const auto guessed = infer_expr_type(element);
     if (!guessed.has_value()) {
       error(element.span, DiagId::SemaTypeMismatch,
             "cannot infer the element type of this array literal");
