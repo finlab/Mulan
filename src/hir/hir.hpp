@@ -558,6 +558,9 @@ struct HirFunction {
   bool is_extern = false;
   bool is_export = false;
   bool is_unsafe = false;
+  // The function's address escapes as an unsafe function pointer, so its definition must
+  // use the C ABI signature (aggregate byval/sret) to match indirect C calls.
+  bool is_c_abi = false;
   bool is_noexcept = false;
   bool is_variadic = false;
   bool is_const_method = false;

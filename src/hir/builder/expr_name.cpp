@@ -54,11 +54,16 @@ HirExprId HirBuilder::build_function_value(FuncId function, Span span) {
     error(span, DiagId::SemaUnsupported,
           "a function with 'move' parameters cannot be used as a value");
   }
+  const bool c_abi_pointer =
+      lowered.is_unsafe || lowered.is_extern || lowered.is_export;
+  if (c_abi_pointer) {
+    // Its address can be called through an unsafe (C ABI) function pointer, so the
+    // definition itself must use the C ABI signature (aggregate byval/sret coercions).
+    unit_.function(function).is_c_abi = true;
+  }
   return unit_.add_expr(
-      types_.function_pointer_type(
-          params, lowered.return_type,
-          lowered.is_unsafe || lowered.is_extern || lowered.is_export,
-          lowered.is_noexcept, param_modes),
+      types_.function_pointer_type(params, lowered.return_type, c_abi_pointer,
+                                   lowered.is_noexcept, param_modes),
       span, hir::HirFunctionValue{function});
 }
 

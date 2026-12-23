@@ -1198,14 +1198,54 @@ namespace codegen_detail {
         "muc_delegate_thunk_" + std::to_string(id.value()), *module_);
     llvm::IRBuilder<> builder(
         llvm::BasicBlock::Create(context_, "entry", thunk));
+    const bool c_abi = target.is_extern || target.is_export || target.is_c_abi;
+    const CAggregate return_coercion =
+        c_abi ? c_aggregate(target.return_type) : CAggregate::None;
     std::vector<llvm::Value*> args;
-    for (std::size_t i = 1; i < params.size(); ++i) {
-      args.push_back(thunk->getArg(static_cast<unsigned>(i)));
+    std::vector<TypeId> arg_types;
+    llvm::Value* sret_slot = nullptr;
+    if (return_coercion == CAggregate::ByRef) {
+      sret_slot = entry_alloca(builder, type(target.return_type),
+                               types_.info(target.return_type).align);
+      args.push_back(sret_slot);
     }
-    llvm::Value* result =
+    for (std::size_t i = 1; i < params.size(); ++i) {
+      const TypeId param_type = target.locals[target.params[i - 1].value()].type;
+      arg_types.push_back(param_type);
+      llvm::Value* value = thunk->getArg(static_cast<unsigned>(i));
+      const CAggregate coercion =
+          c_abi ? c_aggregate(param_type) : CAggregate::None;
+      if (is_value_coercion(coercion)) {
+        llvm::Value* temp = entry_alloca(builder, value->getType(),
+                                         types_.info(param_type).align);
+        builder.CreateStore(value, temp);
+        value = builder.CreateLoad(
+            coerce_type(param_type),
+            builder.CreateBitCast(temp, llvm::PointerType::get(context_, 0)));
+      } else if (coercion == CAggregate::ByRef) {
+        llvm::Value* temp = entry_alloca(builder, value->getType(),
+                                         types_.info(param_type).align);
+        builder.CreateStore(value, temp);
+        value = temp;
+      }
+      args.push_back(value);
+    }
+    llvm::CallBase* result =
         builder.CreateCall(llvm_functions_.at(id.value()), args);
+    if (c_abi) {
+      add_c_abi_call_attrs(result, target.return_type, arg_types, 0);
+    }
     if (types_.is_void(target.return_type)) {
       builder.CreateRetVoid();
+    } else if (is_value_coercion(return_coercion)) {
+      llvm::Value* temp =
+          entry_alloca(builder, type(target.return_type),
+                       types_.info(target.return_type).align);
+      builder.CreateStore(result, builder.CreateBitCast(
+                                      temp, llvm::PointerType::get(context_, 0)));
+      builder.CreateRet(builder.CreateLoad(type(target.return_type), temp));
+    } else if (return_coercion == CAggregate::ByRef) {
+      builder.CreateRet(builder.CreateLoad(type(target.return_type), sret_slot));
     } else {
       builder.CreateRet(result);
     }

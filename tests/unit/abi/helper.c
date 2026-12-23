@@ -71,6 +71,9 @@ Big c_cb_big(int seed) { return c_make_big(seed); }
 typedef Big (*make_cb_t)(int);
 make_cb_t c_get_make(void) { return c_cb_big; }
 
+typedef Big (*big_cb_t)(Big);
+Big c_call_big_cb(big_cb_t f, Big x) { return f(x); }
+
 int c_vararg_struct_sum(int n, ...) {
     va_list ap;
     va_start(ap, n);

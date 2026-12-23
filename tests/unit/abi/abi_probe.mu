@@ -62,6 +62,13 @@ extern int cp_sum(PackedP p);
 extern unsafe (PackedP, int) => int c_get_pcb();
 extern unsafe (PU, int) => PU c_get_pucb();
 extern int c_vararg_struct_sum(int n, ...);
+extern Big c_call_big_cb(unsafe (Big) => Big f, Big x);
+
+/// # Safety
+/// Called only by the C helper with a valid struct.
+unsafe Big mulan_big_callback(Big b) {
+    return Big(b.a + 1, b.b + 2, b.c + 3, b.d + 4);
+}
 
 export int mulan_add(int a, int b) noexcept { return a + b; }
 
@@ -162,6 +169,12 @@ int main() {
         PU pu = { i = 7 };
         auto pucb = c_get_pucb();
         if pucb(pu, 2).i != 9 { return 33; }
+        Big callback_in = Big(1, 2, 3, 4);
+        Big callback_out = c_call_big_cb(mulan_big_callback, callback_in);
+        if callback_out.a != 2 or callback_out.b != 4 or callback_out.c != 6
+            or callback_out.d != 8 {
+            return 34;
+        }
     }
     return 0;
 }

@@ -697,6 +697,8 @@ struct MirFunction {
   // The source function (or method) is declared `unsafe`: every statement in it is an
   // explicitly unchecked context.
   bool is_unsafe = false;
+  // The function's address is used as a C ABI function pointer (unsafe function type).
+  bool is_c_abi = false;
   std::vector<MirLocalId> params;
   std::vector<MirLocal> locals;
   std::vector<BasicBlock> blocks;

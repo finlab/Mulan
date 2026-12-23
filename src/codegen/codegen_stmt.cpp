@@ -1452,7 +1452,7 @@ namespace codegen_detail {
             builder.SetInsertPoint(invoke_normal_);
           } else {
             const mir::MirFunction& callee = unit_.functions.at(data.callee.value());
-            const bool c_abi = callee.is_extern || callee.is_export;
+            const bool c_abi = callee.is_extern || callee.is_export || callee.is_c_abi;
             const CAggregate return_coercion =
                 c_abi ? c_aggregate(callee.return_type) : CAggregate::None;
             llvm::Value* sret_slot = nullptr;
@@ -1540,7 +1540,7 @@ namespace codegen_detail {
               llvm::Value* value = operand(builder, data.value);
               const mir::MirFunction& fn = *current_function_;
               const CAggregate coercion =
-                  (fn.is_extern || fn.is_export) ? c_aggregate(fn.return_type)
+                  (fn.is_extern || fn.is_export || fn.is_c_abi) ? c_aggregate(fn.return_type)
                                                  : CAggregate::None;
               if (is_value_coercion(coercion)) {
                 llvm::Value* temp = entry_alloca(builder, value->getType(),

@@ -77,7 +77,7 @@ const mir::UnwindEdge* statement_unwind_edge(const mir::Stmt& statement) {
 }  // namespace
 
   void Generator::build_function_declaration(const mir::MirFunction& function) {
-    const bool c_abi = function.is_extern || function.is_export;
+    const bool c_abi = function.is_extern || function.is_export || function.is_c_abi;
     const CAggregate return_coercion =
         c_abi ? c_aggregate(function.return_type) : CAggregate::None;
     llvm::Type* return_type =
@@ -179,7 +179,7 @@ const mir::UnwindEdge* statement_unwind_edge(const mir::Stmt& statement) {
       slots[i]->setAlignment(llvm::Align(align == 0 ? 1 : align));
     }
 
-    const bool c_abi = function.is_extern || function.is_export;
+    const bool c_abi = function.is_extern || function.is_export || function.is_c_abi;
     const CAggregate return_coercion =
         c_abi ? c_aggregate(function.return_type) : CAggregate::None;
     current_sret_ = nullptr;
