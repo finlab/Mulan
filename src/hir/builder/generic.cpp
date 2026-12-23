@@ -997,13 +997,6 @@ std::optional<FuncId> HirBuilder::resolve_generic_method(
            types_.info(actual).element);
     }
   };
-  struct DeferredArgument {
-    std::size_t index;
-    const ast::Expr* expr;
-    TypeId expected;
-    std::size_t pending_position;
-  };
-  std::vector<DeferredArgument> deferred_arguments;
   inference_evidence_origin_ = InferenceOrigin::Argument;
   for (std::size_t i = 0; i < call.args.size(); ++i) {
     const ast::Param& param = declaration->params[i];
@@ -1035,25 +1028,6 @@ std::optional<FuncId> HirBuilder::resolve_generic_method(
       continue;
     }
     const TypeId expected_arg = lower_decl_type(param.type);
-    bool defer_argument = inference_needs_deferred_argument(expected_arg, *call.args[i]);
-    if (defer_argument) {
-      // An unsuffixed integer literal only defers when a later non-literal argument can
-      // bind the parameter; otherwise it fixes the parameter at its default int.
-      const ast::Expr* literal = call.args[i];
-      if (literal != nullptr && literal->kind == ast::NodeKind::Unary) {
-        literal = static_cast<const ast::UnaryExpr*>(literal)->operand;
-      }
-      if (literal != nullptr && literal->kind == ast::NodeKind::IntLiteral &&
-          !inference_later_nonliteral_evidence(call.args, i)) {
-        defer_argument = false;
-      }
-    }
-    if (defer_argument) {
-      deferred_arguments.push_back(
-          {i, call.args[i], expected_arg, pending_stmts_.size()});
-      args.push_back(HirExprId{});
-      continue;
-    }
     HirExprId argument = build_expr(*call.args[i], expected_arg);
     const TypeId actual = unit_.expr(argument).type;
     if (!types_.is_error(actual) &&
@@ -1086,31 +1060,6 @@ std::optional<FuncId> HirBuilder::resolve_generic_method(
       if (types_.is_infer(existing->second)) {
         (void)unify_inference(existing->second, type, InferenceOrigin::Argument, span);
       }
-    }
-  }
-  // Integer literals deferred because their parameter was still unbound fall back to the
-  // literal's default type when no other argument bound the parameter (pure-literal or
-  // partially-explicit calls). Evidence from other arguments is already in place.
-  for (const DeferredArgument& deferred : deferred_arguments) {
-    const ast::Expr* literal = deferred.expr;
-    if (literal == nullptr) continue;
-    if (literal->kind == ast::NodeKind::Unary) {
-      const auto& unary = static_cast<const ast::UnaryExpr&>(*literal);
-      if (unary.op != ast::UnaryOp::Negate || unary.operand == nullptr) continue;
-      literal = unary.operand;
-    }
-    if (literal->kind != ast::NodeKind::IntLiteral ||
-        !types_.contains_infer(deferred.expected)) {
-      continue;
-    }
-    const InferenceVar* var = inference_
-                                  ? inference_->find(types_.unqualified(deferred.expected))
-                                  : nullptr;
-    if (var == nullptr || var->binding.has_value()) continue;
-    if (const auto default_type = guess_expr_type(*deferred.expr);
-        default_type.has_value()) {
-      (void)unify_inference(deferred.expected, *default_type, InferenceOrigin::Argument,
-                            deferred.expr->span);
     }
   }
   // Resolve inference variables before lowering the instantiated signature.
@@ -1149,24 +1098,6 @@ std::optional<FuncId> HirBuilder::resolve_generic_method(
         }
       }
       type_bindings_[parameter] = substitute_inference_type(bound->second);
-    }
-  }
-  for (auto it = deferred_arguments.rbegin(); it != deferred_arguments.rend(); ++it) {
-    args[it->index] =
-        build_deferred_argument(*it->expr, it->expected, it->pending_position);
-    // A deferred integer literal that had no bound type to adapt to (all-literal call)
-    // still supplies the default type binding for the parameter.
-    const ast::Expr* deferred = it->expr;
-    if (deferred != nullptr && deferred->kind == ast::NodeKind::Unary &&
-        static_cast<const ast::UnaryExpr*>(deferred)->op == ast::UnaryOp::Negate) {
-      deferred = static_cast<const ast::UnaryExpr*>(deferred)->operand;
-    }
-    if (deferred != nullptr && deferred->kind == ast::NodeKind::IntLiteral) {
-      const TypeId actual = unit_.expr(args[it->index]).type;
-      if (!types_.is_error(actual)) {
-        (void)unify_inference(it->expected, actual, InferenceOrigin::Argument,
-                              it->expr->span);
-      }
     }
   }
   if (inference_root) refresh_inference_journal();
