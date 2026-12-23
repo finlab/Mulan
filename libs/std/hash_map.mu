@@ -147,8 +147,10 @@ private:
         const isize maximum = 0x7FFFFFFFFFFFFFFF as isize;
         const isize key_size = sizeof(K) as isize;
         const isize value_size = sizeof(V) as isize;
+        const isize hash_size = sizeof(ulong) as isize;
         if key_size > 0 and needed > maximum / key_size { throw OutOfMemoryError(); }
         if value_size > 0 and needed > maximum / value_size { throw OutOfMemoryError(); }
+        if hash_size > 0 and needed > maximum / hash_size { throw OutOfMemoryError(); }
         isize capacity = cap;
         if capacity < 8 { capacity = 8; }
         while capacity < needed {
@@ -161,6 +163,9 @@ private:
             if capacity > maximum / 2 { throw OutOfMemoryError(); }
             capacity *= 2;
         }
+        if key_size > 0 and capacity > maximum / key_size { throw OutOfMemoryError(); }
+        if value_size > 0 and capacity > maximum / value_size { throw OutOfMemoryError(); }
+        if hash_size > 0 and capacity > maximum / hash_size { throw OutOfMemoryError(); }
         return capacity;
     }
 
@@ -499,8 +504,10 @@ public:
             destroy_at<K>(keys + slot);
             destroy_at<V>(values + slot);
         }
-        __backward_shift(slot);
+        // Decrement before shifting: a throwing element move during backward shift must
+        // still leave length equal to the number of live slots.
         len -= 1;
+        __backward_shift(slot);
         return move removed;
     }
 

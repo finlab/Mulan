@@ -28,6 +28,17 @@ struct Point : IEqual, IHash {
 
 enum Color { Red, Green, Blue }
 
+// Constant-hash key forces every entry into one probe cluster.
+struct Collider : IEqual, IHash {
+    int id;
+
+    public Collider(int value) { id = value; }
+
+    public bool equals(const ref Collider other) const { return id == other.id; }
+
+    public void hash(ref Hasher state) const { state.write_int(0); }
+}
+
 nocopy struct MoveOnly {
     int v;
 
@@ -51,6 +62,16 @@ int main() {
     if old.is_none() or old.unwrap() != 20 or m[2] != 22 { return 5; }
     m[1] = 11;
     if m[1] != 11 { return 6; }
+    m[1] += 4;
+    if m[1] != 15 { return 44; }
+    bool threw_missing_assign = false;
+    try {
+        m[99] = 1;
+    } catch (KeyError e) {
+        threw_missing_assign = true;
+    }
+    if not threw_missing_assign or m.length() != 2 { return 45; }
+    m[1] = 11;
     Option<int> removed = m.remove(1);
     if removed.is_none() or removed.unwrap() != 11 or m.length() != 1 { return 7; }
     if m.remove(1).is_some() { return 8; }
@@ -202,6 +223,36 @@ int main() {
     copy.insert("y", 2);
     if base.length() != 1 or copy.length() != 2 or copy["y"] != 2 { return 41; }
     if base.contains_key("y") { return 42; }
+
+    // Constant-hash keys form one long probe cluster; growth/deletion must still work.
+    HashMap<Collider, int> colliders = HashMap<Collider, int>.with_seed(13ul);
+    for i in 0..96 { colliders.insert(Collider(i), i * 2); }
+    if colliders.length() != 96 { return 46; }
+    for i in 0..96 {
+        if colliders[Collider(i)] != i * 2 { return 47; }
+    }
+    for i in 0..96 {
+        if (i % 2) == 0 {
+            Option<int> removed_collider = colliders.remove(Collider(i));
+            if removed_collider.is_none() or removed_collider.unwrap() != i * 2 {
+                return 48;
+            }
+        }
+    }
+    for i in 0..96 {
+        if (i % 2) == 0 {
+            if colliders.contains_key(Collider(i)) { return 49; }
+        } else {
+            if not colliders.contains_key(Collider(i)) or
+               colliders[Collider(i)] != i * 2 {
+                return 50;
+            }
+        }
+    }
+    for i in 0..96 {
+        if (i % 2) == 1 { colliders.remove(Collider(i)); }
+    }
+    if not colliders.is_empty() { return 51; }
 
     // Copying a cursor retains its read guard (and blocks structural edits).
     HashMap<int, int> gm = HashMap<int, int>.with_seed(12ul);

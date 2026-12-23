@@ -81,6 +81,75 @@ int main() {
     i2.write_byte(0xFF as byte);
     if i1.finish() != i2.finish() { return 9; }
 
+    // Every integer writer writes its canonical width/endianness.
+    Hasher w1 = Hasher.with_seed(11ul);
+    w1.write_char(-1 as char);
+    Hasher w2 = Hasher.with_seed(11ul);
+    w2.write_byte(0xFF as byte);
+    if w1.finish() != w2.finish() { return 25; }
+    w1 = Hasher.with_seed(11ul);
+    w1.write_short(-2);
+    w2 = Hasher.with_seed(11ul);
+    w2.write_byte(0xFE as byte);
+    w2.write_byte(0xFF as byte);
+    if w1.finish() != w2.finish() { return 26; }
+    w1 = Hasher.with_seed(11ul);
+    w1.write_ushort(0x8001 as ushort);
+    w2 = Hasher.with_seed(11ul);
+    w2.write_byte(0x01 as byte);
+    w2.write_byte(0x80 as byte);
+    if w1.finish() != w2.finish() { return 27; }
+    w1 = Hasher.with_seed(11ul);
+    w1.write_uint(0x80000001u);
+    w2 = Hasher.with_seed(11ul);
+    w2.write_byte(0x01 as byte);
+    w2.write_byte(0x00 as byte);
+    w2.write_byte(0x00 as byte);
+    w2.write_byte(0x80 as byte);
+    if w1.finish() != w2.finish() { return 28; }
+    w1 = Hasher.with_seed(11ul);
+    w1.write_long(0x0102030405060708l);
+    w2 = Hasher.with_seed(11ul);
+    w2.write_byte(0x08 as byte);
+    w2.write_byte(0x07 as byte);
+    w2.write_byte(0x06 as byte);
+    w2.write_byte(0x05 as byte);
+    w2.write_byte(0x04 as byte);
+    w2.write_byte(0x03 as byte);
+    w2.write_byte(0x02 as byte);
+    w2.write_byte(0x01 as byte);
+    if w1.finish() != w2.finish() { return 29; }
+    w1 = Hasher.with_seed(11ul);
+    w1.write_isize(-2);
+    w2 = Hasher.with_seed(11ul);
+    w2.write_byte(0xFE as byte);
+    for k in 0..7 { w2.write_byte(0xFF as byte); }
+    if w1.finish() != w2.finish() { return 30; }
+    w1 = Hasher.with_seed(11ul);
+    w1.write_usize(258 as usize);
+    w2 = Hasher.with_seed(11ul);
+    w2.write_byte(0x02 as byte);
+    w2.write_byte(0x01 as byte);
+    for k in 0..6 { w2.write_byte(0x00 as byte); }
+    if w1.finish() != w2.finish() { return 31; }
+    w1 = Hasher.with_seed(11ul);
+    w1.write_bytes([0xAA as byte, 0xBB as byte]);
+    w2 = Hasher.with_seed(11ul);
+    w2.write_ulong(2ul);
+    w2.write_byte(0xAA as byte);
+    w2.write_byte(0xBB as byte);
+    if w1.finish() != w2.finish() { return 32; }
+
+    // Hasher is copyable as a value; copies continue independently.
+    Hasher copy_source = Hasher.with_seed(12ul);
+    copy_source.write_int(7);
+    Hasher copy_one = copy_source;
+    Hasher copy_two = copy_source;
+    copy_one.write_int(1);
+    copy_two.write_int(2);
+    if copy_source.finish() == copy_one.finish() { return 33; }
+    if copy_one.finish() == copy_two.finish() { return 34; }
+
     // bool and pointer-width canonical widths.
     Hasher b1 = Hasher.with_seed(6ul);
     b1.write_bool(true);

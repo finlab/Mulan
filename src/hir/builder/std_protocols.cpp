@@ -69,18 +69,25 @@ bool HirBuilder::build_builtin_protocol_call(const ast::CallExpr& call,
       *result = recv;
       return true;
     }
-    HirExprId arg = build_expr(*call.args[0], base);
-    if (types_.is_error(unit_.expr(arg).type)) {
-      *result = arg;
+    // IEqual.equals takes `const ref Self`: bind the argument like a normal call so
+    // rvalues/move expressions are rejected and lvalues/implicit conversions behave the
+    // same as for any other IEqual implementation, then read the bound value.
+    const hir::HirLocal other_param{InternedString{}, types_.pointer_to(base), true,
+                                    true, span, true, hir::ParamMode::ConstRef};
+    HirExprId arg_ptr = build_argument(*call.args[0], other_param, span);
+    if (types_.is_error(unit_.expr(arg_ptr).type)) {
+      *result = arg_ptr;
       return true;
     }
-    if (types_.unqualified(unit_.expr(arg).type) != base) {
-      error(call.args[0]->span, DiagId::SemaTypeMismatch,
-            "method 'equals' expects an argument of type '" +
-                std::string(types_.name(base)) + "'");
-      *result = make_error(span);
-      return true;
-    }
+    const LocalId arg_local = add_local(
+        interner_.intern("$eq_arg" + std::to_string(match_counter_++)),
+        types_.pointer_to(base), false, false, span, false);
+    pending_stmts_.push_back(
+        unit_.add_stmt(span, hir::HirLocalDecl{arg_local, arg_ptr}));
+    hir::HirPlace arg_place{arg_local, {}};
+    arg_place.projections.push_back(hir::HirProjection{
+        hir::HirProjection::Kind::Deref, HirExprId{}, 0});
+    HirExprId arg = unit_.add_expr(base, span, hir::HirPlaceRead{arg_place});
     if (types_.is_enum(base)) {
       recv = unit_.add_expr(value_type, span, hir::HirCast{recv});
       arg = unit_.add_expr(value_type, span, hir::HirCast{arg});
@@ -114,13 +121,6 @@ bool HirBuilder::build_builtin_protocol_call(const ast::CallExpr& call,
     error(span, DiagId::SemaUnsupported,
           "compiler intrinsic IHash requires the 'std.hash' unit with 'Hasher'");
     *result = make_error(span);
-    return true;
-  }
-  const hir::HirLocal state_param{InternedString{}, types_.pointer_to(hasher_type),
-                                   true, false, span, true, hir::ParamMode::Ref};
-  HirExprId state_arg = build_argument(*call.args[0], state_param, span);
-  if (types_.is_error(unit_.expr(state_arg).type)) {
-    *result = state_arg;
     return true;
   }
   const char* helper_name = nullptr;
@@ -169,6 +169,13 @@ bool HirBuilder::build_builtin_protocol_call(const ast::CallExpr& call,
   }
   if (types_.is_enum(base)) {
     recv = unit_.add_expr(value_type, span, hir::HirCast{recv});
+  }
+  const hir::HirLocal state_param{InternedString{}, types_.pointer_to(hasher_type),
+                                   true, false, span, true, hir::ParamMode::Ref};
+  HirExprId state_arg = build_argument(*call.args[0], state_param, span);
+  if (types_.is_error(unit_.expr(state_arg).type)) {
+    *result = state_arg;
+    return true;
   }
   std::vector<HirExprId> args;
   args.push_back(state_arg);

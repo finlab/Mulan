@@ -6720,8 +6720,8 @@ implementation: Mulan `libs/std/hash.mu`, `hash_map.mu`, `hash_set.mu`).
   method lowering in `src/hir/builder/std_protocols.cpp`; lazy std-unit list adds
   `std.hash`, `std.hash_map`, `std.hash_set`.
 - Tests: new regressions `std_hash_protocol`, `std_hash_map_core`, `std_hash_set_core`;
-  negative `hash_float_key`, `hash_nonconforming_key`. Full regression 1529/1529,
-  CTest 342/342; clean build warning count unchanged from build 891.
+  negative `hash_float_key`, `hash_nonconforming_key`, `iequal_rvalue_arg`. Full regression
+  1530/1530, CTest 342/342; clean build warning count unchanged from build 891.
 - Performance/size: no codegen or MIR lowering change for existing programs; new std units
   are built on demand. `HashMap` is new code with no before/after baseline; no L1
   benchmark or linked-size comparison was run, so no "faster/smaller" claim is made.
