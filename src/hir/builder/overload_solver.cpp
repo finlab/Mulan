@@ -397,8 +397,28 @@ HirBuilder::GenericCandidateMatch HirBuilder::match_generic_candidate(
       }
     }
   };
+  const auto is_literal_arg = [&](const ast::Expr* argument) -> bool {
+    const ast::Expr* cur = unwrap_parens(argument);
+    if (cur != nullptr && cur->kind == ast::NodeKind::Unary) {
+      const auto& unary = static_cast<const ast::UnaryExpr&>(*cur);
+      if (unary.op == UnaryOp::Negate) cur = unwrap_parens(unary.operand);
+    }
+    if (cur == nullptr) return false;
+    switch (cur->kind) {
+      case ast::NodeKind::IntLiteral:
+      case ast::NodeKind::FloatLiteral:
+      case ast::NodeKind::BoolLiteral:
+      case ast::NodeKind::CharLiteral:
+      case ast::NodeKind::StringLiteral:
+      case ast::NodeKind::FString:
+      case ast::NodeKind::NullLiteral: return true;
+      default: return false;
+    }
+  };
   const std::size_t arg_count = call.args.size();
-  for (std::size_t i = 0; i < arg_count; ++i) {
+  std::vector<bool> done_flags(arg_count, false);
+  std::size_t remaining = arg_count;
+  const auto attempt_argument = [&](std::size_t i) -> int {
     const ast::TypeExpr* pattern = declaration.params[i].type;
     const bool param_unbound =
         pattern != nullptr && mentions_unbound(mentions_unbound, pattern);
@@ -408,25 +428,42 @@ HirBuilder::GenericCandidateMatch HirBuilder::match_generic_candidate(
       if (!types_.valid(lowered) || types_.is_error(lowered)) {
         // Preserve the legacy behaviour: an undecidable concrete pattern keeps the
         // candidate and contributes no binding for this argument.
-        continue;
+        return 0;
       }
       expected_arg = lowered;
     }
-    std::optional<TypeId> actual = infer_expr_impl(*call.args[i], expected_arg, infer_state);
-    if (!actual.has_value() && arguments[i].has_type) {
-      actual = arguments[i].type;
-    }
-    if (!actual.has_value()) continue;
+    const std::optional<TypeId> actual =
+        infer_expr_impl(*call.args[i], expected_arg, infer_state);
+    if (!actual.has_value()) return 0;
     if (pattern != nullptr) {
-      if (!match_pattern(match_pattern, pattern, *actual)) {
-        result.rejected = true;
-        return result;
-      }
+      if (!match_pattern(match_pattern, pattern, *actual)) return -1;
       if (pattern_undecidable) {
         pattern_undecidable = false;
-        continue;
+        return 0;
       }
     }
+    done_flags[i] = true;
+    --remaining;
+    return 1;
+  };
+  while (remaining > 0) {
+    bool progress = false;
+    // Non-literal arguments bind type parameters first; literal and adaptive arguments
+    // follow once the parameter type is known (S01.4.R03, S10.4.R04.4).
+    for (int phase = 0; phase < 2 && !progress; ++phase) {
+      for (std::size_t i = 0; i < arg_count; ++i) {
+        if (done_flags[i]) continue;
+        const bool literal = is_literal_arg(call.args[i]);
+        if ((phase == 0 && literal) || (phase == 1 && !literal)) continue;
+        const int outcome = attempt_argument(i);
+        if (outcome < 0) {
+          result.rejected = true;
+          return result;
+        }
+        if (outcome > 0) progress = true;
+      }
+    }
+    if (!progress) break;
   }
   if (expected.valid() && !types_.is_error(expected) && !types_.contains_infer(expected) &&
       declaration.return_type != nullptr) {

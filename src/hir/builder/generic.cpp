@@ -75,62 +75,6 @@ std::vector<const HirBuilder::GenericFuncDecl*> HirBuilder::find_generic_functio
   return result;
 }
 
-const HirBuilder::GenericFuncDecl* HirBuilder::pick_generic_function(
-    const std::vector<const GenericFuncDecl*>& candidates,
-    const ast::CallExpr& call, bool* ambiguous) {
-  if (ambiguous != nullptr) *ambiguous = false;
-  if (candidates.empty()) return nullptr;
-  if (candidates.size() == 1) return candidates.front();
-  if (call.args.empty()) {
-    if (ambiguous != nullptr) *ambiguous = true;
-    return candidates.front();
-  }
-  // Same-name helpers in different units (`unwrap_or` for Option and Result): prefer the
-  // candidate whose first variant-shaped parameter matches the argument's alternatives.
-  const ast::Expr* first_arg = call.args.front();
-  TypeId argument_type = types_.error_type();
-  if (first_arg->kind == ast::NodeKind::Identifier) {
-    const auto& identifier = static_cast<const ast::IdentifierExpr&>(*first_arg);
-    if (const auto local = find_local(identifier.name); local.has_value()) {
-      argument_type = current_->locals[local->value()].type;
-    }
-  }
-  if (!types_.is_variant(argument_type)) {
-    if (ambiguous != nullptr) *ambiguous = true;
-    return candidates.front();
-  }
-  const TypeInfo& info = types_.info(argument_type);
-  const auto has_alternative = [&](std::string_view name) {
-    for (const VariantAlt& alternative : info.alternatives) {
-      if (alternative.name == name) return true;
-    }
-    return false;
-  };
-  const bool option_like = has_alternative("Some") && has_alternative("None");
-  const bool result_like = has_alternative("Ok") && has_alternative("Err");
-  const GenericFuncDecl* matched = nullptr;
-  std::size_t match_count = 0;
-  for (const GenericFuncDecl* candidate : candidates) {
-    const ast::FuncDecl* declaration = candidate->declaration;
-    if (declaration == nullptr || declaration->params.empty() ||
-        declaration->params.front().type == nullptr) {
-      continue;
-    }
-    const ast::TypeExpr* param = declaration->params.front().type;
-    if (param->kind != ast::NodeKind::GenericType) continue;
-    const std::string_view param_name =
-        interner_.view(static_cast<const ast::GenericType&>(*param).name);
-    if ((param_name == "Option" && option_like) ||
-        (param_name == "Result" && result_like)) {
-      matched = candidate;
-      ++match_count;
-    }
-  }
-  if (match_count == 1) return matched;
-  if (ambiguous != nullptr) *ambiguous = true;
-  return candidates.front();
-}
-
 HirBuilder::ConstraintOutcome HirBuilder::evaluate_constraint(
     TypeId argument, const ast::ConstraintExpr& constraint,
     InternedString* unknown_predicate) {

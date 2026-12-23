@@ -699,11 +699,6 @@ class HirBuilder {
   [[nodiscard]] std::optional<std::vector<std::pair<int, int>>> rank_call_arguments(
       const std::vector<CallArgumentInfo>& arguments,
       const std::vector<OverloadParameter>& parameters) const;
-  // Ranks one concrete candidate against the arguments, honoring trailing default
-  // arguments (missing trailing arguments must all have defaults). Nullopt = not viable.
-  [[nodiscard]] std::optional<std::vector<std::pair<int, int>>> rank_candidate(
-      FuncId function, std::size_t first_param,
-      const std::vector<CallArgumentInfo>& arguments) const;
   // Whether `function` accepts `args` (arity, default padding, type/mode ranking) without
   // emitting diagnostics. `first_param` skips an implicit receiver. Used to let generic
   // candidates take over when no non-generic candidate can bind the call (S06.3.R01).
@@ -1852,12 +1847,6 @@ class HirBuilder {
   std::unordered_map<std::string, std::vector<GenericFuncDecl>> generic_funcs_;
   [[nodiscard]] std::vector<const GenericFuncDecl*> find_generic_functions(
       const std::string& name) const;
-  // Picks the candidate whose variant-shaped parameter matches the call's first
-  // argument (`Option<T>` vs `Result<T, E>` same-name helpers across units). Used where no
-  // diagnostics may be emitted (type guessing).
-  [[nodiscard]] const GenericFuncDecl* pick_generic_function(
-      const std::vector<const GenericFuncDecl*>& candidates,
-      const ast::CallExpr& call, bool* ambiguous = nullptr);
   enum class ConstraintOutcome { Satisfied, Unsatisfied, UnknownPredicate };
   [[nodiscard]] ConstraintOutcome evaluate_constraint(
       TypeId argument, const ast::ConstraintExpr& constraint,

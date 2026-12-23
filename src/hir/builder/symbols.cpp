@@ -963,42 +963,6 @@ std::optional<std::vector<std::pair<int, int>>> HirBuilder::rank_call_arguments(
   return quality;
 }
 
-std::optional<std::vector<std::pair<int, int>>> HirBuilder::rank_candidate(
-    FuncId id, std::size_t first_param,
-    const std::vector<CallArgumentInfo>& arguments) const {
-  if (!id.valid()) return std::nullopt;
-  const hir::HirFunction& function = unit_.function(id);
-  if (function.params.size() < first_param) return std::nullopt;
-  const std::size_t fixed = function.params.size() - first_param;
-  if (arguments.size() < fixed) {
-    const auto defaults = parameter_defaults_.find(id.value());
-    if (defaults == parameter_defaults_.end() ||
-        defaults->second.size() != function.params.size()) {
-      return std::nullopt;
-    }
-    for (std::size_t i = first_param + arguments.size(); i < function.params.size(); ++i) {
-      if (defaults->second[i].expr == nullptr) return std::nullopt;
-    }
-  } else if (arguments.size() > fixed && !function.is_variadic) {
-    return std::nullopt;
-  }
-  // Only fixed parameters are ranked; a variadic tail accepts the remaining arguments.
-  const std::size_t ranked = std::min(arguments.size(), fixed);
-  std::vector<OverloadParameter> parameters;
-  parameters.reserve(ranked);
-  for (std::size_t i = 0; i < ranked; ++i) {
-    const hir::HirLocal& parameter =
-        function.locals[function.params[first_param + i].value()];
-    const TypeId referent = parameter.is_ref && types_.is_pointer(parameter.type)
-                                ? types_.info(parameter.type).element
-                                : parameter.type;
-    parameters.push_back({referent, parameter.mode, parameter.is_ref});
-  }
-  const std::vector<CallArgumentInfo> ranked_arguments(arguments.begin(),
-                                                       arguments.begin() + ranked);
-  return rank_call_arguments(ranked_arguments, parameters);
-}
-
 bool HirBuilder::function_accepts_arguments(FuncId id,
                                             const std::vector<ast::Expr*>& args,
                                             std::size_t first_param) {
