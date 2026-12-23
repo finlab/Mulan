@@ -1123,7 +1123,7 @@ namespace codegen_detail {
                 }
               } else if (types_.is_delegate(capture_type)) {
                 builder.CreateCall(
-                    array_retain_hook_,
+                    env_retain_hook_,
                     {builder.CreateExtractValue(capture, {1})});
               }
               builder.CreateStore(capture, destination);
@@ -1334,11 +1334,9 @@ namespace codegen_detail {
             llvm::Value* delegate = operand(builder, data.delegate);
             llvm::Value* code = builder.CreateExtractValue(delegate, {0});
             llvm::Value* env = builder.CreateExtractValue(delegate, {1});
-            // The task owns one environment reference until its trampoline returns.
-            builder.CreateStore(
-                builder.CreateAdd(builder.CreateLoad(i64, env),
-                                  llvm::ConstantInt::get(i64, 1)),
-                env);
+            // The task owns one environment reference until its trampoline returns; the
+            // count is shared with carrier workers, so retain it atomically.
+            builder.CreateCall(env_retain_hook_, {env});
             llvm::Value* status = builder.CreateCall(
                 spawn, {code, env, env_release_hook_,
                         llvm::ConstantInt::get(i64, 0), slot(data.destination)});
@@ -1371,10 +1369,7 @@ namespace codegen_detail {
             llvm::Value* delegate = operand(builder, data.delegate);
             llvm::Value* code = builder.CreateExtractValue(delegate, {0});
             llvm::Value* env = builder.CreateExtractValue(delegate, {1});
-            builder.CreateStore(
-                builder.CreateAdd(builder.CreateLoad(i64, env),
-                                  llvm::ConstantInt::get(i64, 1)),
-                env);
+            builder.CreateCall(env_retain_hook_, {env});
             llvm::Value* status = builder.CreateCall(
                 spawn, {list, code, env, env_release_hook_,
                         llvm::ConstantInt::get(i64, 0)});

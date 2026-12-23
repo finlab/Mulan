@@ -369,8 +369,41 @@ std::optional<HirBuilder::ParaLiftedSection> HirBuilder::lift_para_section(
     hir::HirPlace result_place{
         result_local,
         {hir::HirProjection{hir::HirProjection::Kind::Deref, HirExprId{}, 0, 0, true}}};
-    section_body.stmts.push_back(unit_.add_stmt(
-        span, hir::HirAssign{result_place, section_value}));
+    const TypeId result_base = types_.unqualified(result_type);
+    const bool hookable_result =
+        types_.is_struct(result_base) || types_.is_variant(result_base) ||
+        types_.kind(result_base) == TypeKind::Array;
+    std::optional<FuncId> result_hook;
+    if (hookable_result) {
+      result_hook = hook_for(result_base, true, false);
+      if (!result_hook.has_value()) {
+        result_hook = hook_for(result_base, false, false);
+      }
+    }
+    if (result_hook.has_value()) {
+      // The result slot is fresh zeroed array storage: construct the section value into it
+      // through its move/copy constructor so the section's local does not also release the
+      // same payload. Temporaries materialized by `ref_argument` belong in the section body.
+      const HirExprId slot = unit_.add_expr(
+          types_.pointer_to(result_base), span, hir::HirAddressOf{result_place});
+      const std::size_t pending_before = pending_stmts_.size();
+      const HirExprId argument = ref_argument(section_value, *result_hook, span);
+      std::vector<HirStmtId> materialized;
+      if (pending_stmts_.size() > pending_before) {
+        materialized.assign(
+            pending_stmts_.begin() + static_cast<std::ptrdiff_t>(pending_before),
+            pending_stmts_.end());
+        pending_stmts_.resize(pending_before);
+      }
+      for (const HirStmtId stmt : materialized) section_body.stmts.push_back(stmt);
+      const HirExprId call = unit_.add_expr(
+          types_.void_type(), span, hir::HirCall{*result_hook, {slot, argument}});
+      note_call_arguments(*result_hook, 0, {slot, argument}, span);
+      section_body.stmts.push_back(unit_.add_stmt(span, hir::HirExprStmt{call}));
+    } else {
+      section_body.stmts.push_back(unit_.add_stmt(
+          span, hir::HirAssign{result_place, section_value}));
+    }
   }
   const HirStmtId section_block =
       unit_.add_stmt(span, std::move(section_body));

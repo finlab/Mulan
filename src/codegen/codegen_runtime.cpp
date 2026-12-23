@@ -1003,6 +1003,37 @@ namespace codegen_detail {
       builder.CreateRetVoid();
     }
 
+    // A capturing delegate's environment is shared by the spawning task and its carrier
+    // workers, so both its retain and release must be atomic (unlike single-task arrays).
+    env_retain_hook_ = llvm::Function::Create(
+        llvm::FunctionType::get(llvm::Type::getVoidTy(context_), {ptr}, false),
+        llvm::GlobalValue::ExternalLinkage, "muc_rt_env_retain", *module_);
+    {
+      llvm::IRBuilder<> builder(
+          llvm::BasicBlock::Create(context_, "entry", env_retain_hook_));
+      llvm::BasicBlock* done =
+          llvm::BasicBlock::Create(context_, "done", env_retain_hook_);
+      llvm::BasicBlock* increment =
+          llvm::BasicBlock::Create(context_, "inc", env_retain_hook_);
+      builder.CreateCondBr(
+          builder.CreateICmpEQ(
+              env_retain_hook_->getArg(0),
+              llvm::ConstantPointerNull::get(llvm::PointerType::getUnqual(context_))),
+          done, increment);
+      builder.SetInsertPoint(increment);
+      if (atomic_counts_) {
+        builder.CreateAtomicRMW(llvm::AtomicRMWInst::Add, env_retain_hook_->getArg(0),
+                                llvm::ConstantInt::get(i64, 1), llvm::MaybeAlign(8),
+                                llvm::AtomicOrdering::Monotonic);
+      } else {
+        llvm::Value* current = builder.CreateLoad(i64, env_retain_hook_->getArg(0));
+        builder.CreateStore(builder.CreateAdd(current, llvm::ConstantInt::get(i64, 1)),
+                            env_retain_hook_->getArg(0));
+      }
+      builder.CreateBr(done);
+      builder.SetInsertPoint(done);
+      builder.CreateRetVoid();
+    }
     env_release_hook_ = llvm::Function::Create(
         llvm::FunctionType::get(llvm::Type::getVoidTy(context_), {ptr}, false),
         llvm::GlobalValue::ExternalLinkage, "muc_rt_env_release", *module_);
@@ -1021,9 +1052,18 @@ namespace codegen_detail {
               llvm::ConstantPointerNull::get(llvm::PointerType::getUnqual(context_))),
           done, decrement);
       builder.SetInsertPoint(decrement);
-      llvm::Value* rc = builder.CreateLoad(i64, env_release_hook_->getArg(0));
+      llvm::Value* rc = nullptr;
+      if (atomic_counts_) {
+        rc = builder.CreateAtomicRMW(
+            llvm::AtomicRMWInst::Sub, env_release_hook_->getArg(0),
+            llvm::ConstantInt::get(i64, 1), llvm::MaybeAlign(8),
+            llvm::AtomicOrdering::AcquireRelease);
+      } else {
+        rc = builder.CreateLoad(i64, env_release_hook_->getArg(0));
+        builder.CreateStore(builder.CreateSub(rc, llvm::ConstantInt::get(i64, 1)),
+                            env_release_hook_->getArg(0));
+      }
       llvm::Value* next = builder.CreateSub(rc, llvm::ConstantInt::get(i64, 1));
-      builder.CreateStore(next, env_release_hook_->getArg(0));
       builder.CreateCondBr(
           builder.CreateICmpEQ(next, llvm::ConstantInt::get(i64, 0)), free_block,
           done);

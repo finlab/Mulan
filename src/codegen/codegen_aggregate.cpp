@@ -396,7 +396,7 @@ namespace codegen_detail {
       return;
     }
     if (types_.is_delegate(base)) {
-      builder.CreateCall(array_retain_hook_,
+      builder.CreateCall(env_retain_hook_,
                          {builder.CreateExtractValue(value, {1})});
       return;
     }

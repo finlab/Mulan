@@ -325,6 +325,7 @@ class Generator {
   std::unordered_map<std::uint32_t, llvm::Function*> delegate_thunks_;
   std::unordered_map<std::uint32_t, llvm::Function*> env_drops_;
   llvm::Function* env_release_hook_ = nullptr;
+  llvm::Function* env_retain_hook_ = nullptr;
   llvm::Function* array_release_hook_ = nullptr;
   llvm::Function* array_release_struct_hook_ = nullptr;
   llvm::Function* array_release_interface_hook_ = nullptr;
