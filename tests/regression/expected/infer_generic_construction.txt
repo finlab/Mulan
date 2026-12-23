@@ -1,0 +1,1 @@
+infer generic construction ok

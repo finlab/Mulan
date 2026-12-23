@@ -615,6 +615,45 @@ std::optional<TypeId> HirBuilder::infer_expr_impl(const ast::Expr& expr, TypeId 
     case ast::NodeKind::New: {
       const auto& new_expr = static_cast<const ast::NewExpr&>(expr);
       if (new_expr.type == nullptr) return done(std::nullopt);
+      if (new_expr.array_lengths.empty() &&
+          new_expr.type->kind == ast::NodeKind::NamedType) {
+        const auto& named = static_cast<const ast::NamedType&>(*new_expr.type);
+        const std::string generic_name(interner_.view(named.name));
+        if (const auto generic = generic_decls_.find(generic_name);
+            generic != generic_decls_.end() && !generic->second.empty() &&
+            generic->second.front().declaration != nullptr &&
+            generic->second.front().declaration->is_class) {
+          const ast::StructDecl& declaration = *generic->second.front().declaration;
+          bool has_value_param = false;
+          for (std::size_t i = 0; i < declaration.type_params.size(); ++i) {
+            if (i < declaration.value_params.size() && declaration.value_params[i]) {
+              has_value_param = true;
+            }
+          }
+          if (!has_value_param) {
+            const auto inferred = infer_generic_construction_types(
+                declaration, new_expr.args, expr.span, false);
+            if (inferred.has_value()) {
+              const GenericDecl& selected =
+                  select_generic_class(generic->second, *inferred, {}, expr.span);
+              const TypeId instance =
+                  instantiate_generic_class(selected, *inferred, {}, expr.span);
+              if (types_.valid(instance) && !types_.is_error(instance)) {
+                return done(instance);
+              }
+            }
+          }
+          if (expected.valid() && !types_.is_error(expected)) {
+            const TypeId target = types_.unqualified(expected);
+            if (const auto instance = generic_instance_args_.find(target.value());
+                instance != generic_instance_args_.end() &&
+                instance->second.name == generic_name) {
+              return done(target);
+            }
+          }
+          return done(std::nullopt);
+        }
+      }
       if (new_expr.array_lengths.empty()) {
         return done(lower_type(*new_expr.type));
       }

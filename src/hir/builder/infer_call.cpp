@@ -76,6 +76,75 @@ std::optional<TypeId> HirBuilder::infer_overload_return(
   return common;
 }
 
+std::optional<TypeId> HirBuilder::infer_interface_dispatch_return(
+    TypeId interface_type, InternedString name, const ast::CallExpr& call,
+    bool want_static, InferQueryState& state) {
+  const std::vector<InterfaceSig>* signatures =
+      want_static ? interface_signatures(interface_type)
+                  : dispatchable_signatures(interface_type);
+  if (signatures == nullptr) return std::nullopt;
+  std::vector<std::size_t> named;
+  std::vector<std::size_t> candidates;
+  for (std::size_t i = 0; i < signatures->size(); ++i) {
+    const InterfaceSig& signature = (*signatures)[i];
+    if (signature.is_operator || signature.name != name) continue;
+    if (signature.is_static != want_static) continue;
+    named.push_back(i);
+    if (interface_signature_constraints_hold(interface_type, signature)) {
+      candidates.push_back(i);
+    }
+  }
+  if (candidates.empty()) {
+    if (named.empty()) return std::nullopt;
+    if (named.size() > 1) return std::nullopt;
+    candidates = named;
+  }
+  if (candidates.size() == 1) {
+    return substitute_self_type((*signatures)[candidates.front()].return_type,
+                                interface_type);
+  }
+  const std::vector<CallArgumentInfo> arguments = classify_call_arguments(call.args);
+  struct Viable {
+    std::size_t index;
+    std::vector<std::pair<int, int>> quality;
+  };
+  std::vector<Viable> viable;
+  for (std::size_t index : candidates) {
+    const InterfaceSig& signature = (*signatures)[index];
+    if (call.args.size() != signature.params.size()) continue;
+    std::vector<OverloadParameter> parameters;
+    parameters.reserve(signature.params.size());
+    for (std::size_t i = 0; i < signature.params.size(); ++i) {
+      const hir::ParamMode mode =
+          i < signature.param_modes.size() ? signature.param_modes[i]
+                                           : hir::ParamMode::Value;
+      const bool by_ref = mode == hir::ParamMode::Ref || mode == hir::ParamMode::ConstRef;
+      parameters.push_back({signature.params[i], mode, by_ref});
+    }
+    if (auto quality = match_arguments_with_expected(arguments, call.args, parameters,
+                                                     &state);
+        quality.has_value()) {
+      viable.push_back({index, std::move(*quality)});
+    }
+  }
+  if (viable.empty()) return std::nullopt;
+  for (const Viable& candidate : viable) {
+    bool best = true;
+    for (const Viable& other : viable) {
+      if (other.index == candidate.index) continue;
+      if (!quality_dominates(candidate.quality, other.quality)) {
+        best = false;
+        break;
+      }
+    }
+    if (best) {
+      return substitute_self_type((*signatures)[candidate.index].return_type,
+                                  interface_type);
+    }
+  }
+  return std::nullopt;
+}
+
 std::optional<TypeId> HirBuilder::infer_field_call_impl(const ast::CallExpr& call,
                                                         TypeId expected, InferQueryState& state) {
   if (call.callee == nullptr || call.callee->kind != ast::NodeKind::Field) {
@@ -91,15 +160,8 @@ std::optional<TypeId> HirBuilder::infer_field_call_impl(const ast::CallExpr& cal
         return infer_callee_result_type(*static_id);
       }
       if (types_.is_interface(types_.unqualified(*owner))) {
-        const TypeId iface = types_.unqualified(*owner);
-        if (const auto* signatures = interface_signatures(iface); signatures != nullptr) {
-          for (const InterfaceSig& signature : *signatures) {
-            if (signature.is_static && !signature.is_operator &&
-                signature.name == member.field) {
-              return substitute_self_type(signature.return_type, iface);
-            }
-          }
-        }
+        return infer_interface_dispatch_return(types_.unqualified(*owner), member.field,
+                                               call, true, state);
       }
     }
   }
@@ -116,9 +178,16 @@ std::optional<TypeId> HirBuilder::infer_field_call_impl(const ast::CallExpr& cal
     receiver_type = types_.info(types_.unqualified(receiver_type)).element;
   }
   const TypeId receiver_unqualified = types_.unqualified(receiver_type);
-  if (!member.arrow && member_name == "length" && call.args.empty() &&
-      types_.kind(receiver_unqualified) == TypeKind::Array) {
-    return types_.isize_type();
+  if (!member.arrow && call.args.empty()) {
+    if (member_name == "length" &&
+        (types_.kind(receiver_unqualified) == TypeKind::Array ||
+         types_.is_dynamic_array(receiver_unqualified) ||
+         types_.is_elements(receiver_unqualified))) {
+      return types_.isize_type();
+    }
+    if (member_name == "ptr" && types_.is_dynamic_array(receiver_unqualified)) {
+      return types_.pointer_to(types_.info(receiver_unqualified).element);
+    }
   }
   if (types_.is_weak(receiver_unqualified) && member_name == "upgrade" &&
       call.args.empty()) {
@@ -190,13 +259,7 @@ std::optional<TypeId> HirBuilder::infer_field_call_impl(const ast::CallExpr& cal
     const TypeId iface = types_.is_dynamic_interface(receiver_unqualified)
                              ? types_.info(receiver_unqualified).element
                              : receiver_unqualified;
-    if (const auto* signatures = interface_signatures(iface); signatures != nullptr) {
-      for (const InterfaceSig& signature : *signatures) {
-        if (signature.is_operator || signature.name != member.field) continue;
-        return substitute_self_type(signature.return_type, iface);
-      }
-    }
-    return std::nullopt;
+    return infer_interface_dispatch_return(iface, member.field, call, false, state);
   }
   if (!types_.is_struct(receiver_unqualified) && !types_.is_class(receiver_unqualified) &&
       !types_.is_union(receiver_unqualified) && !types_.is_variant(receiver_unqualified)) {
@@ -314,15 +377,8 @@ std::optional<TypeId> HirBuilder::infer_field_call_impl(const ast::CallExpr& cal
       const TypeId interface_type = types_.is_dynamic_interface(promote->source_type)
                                         ? types_.info(promote->source_type).element
                                         : promote->source_type;
-      if (const auto* signatures = interface_signatures(interface_type);
-          signatures != nullptr) {
-        for (const InterfaceSig& signature : *signatures) {
-          if (signature.name == member.field) {
-            return substitute_self_type(signature.return_type, interface_type);
-          }
-        }
-      }
-      return std::nullopt;
+      return infer_interface_dispatch_return(interface_type, member.field, call, false,
+                                             state);
     }
     if (const auto source_method = find_method(promote->source_type, member.field);
         source_method.has_value()) {
@@ -383,18 +439,6 @@ std::optional<TypeId> HirBuilder::infer_call_impl(const ast::CallExpr& call, Typ
       external.has_value() &&
       (types_.is_function_pointer(external->type) || types_.is_delegate(external->type))) {
     return types_.info(external->type).element;
-  }
-  if (expected.valid() && !types_.is_error(expected)) {
-    const TypeId target = types_.unqualified(expected);
-    if (const auto instance = generic_instance_args_.find(target.value());
-        instance != generic_instance_args_.end() && instance->second.name == callee_name) {
-      if (const auto generic = generic_decls_.find(std::string(callee_name));
-          generic != generic_decls_.end() && !generic->second.empty() &&
-          generic->second.front().declaration != nullptr &&
-          !generic->second.front().declaration->is_class) {
-        return target;
-      }
-    }
   }
   std::vector<FuncId> visible_mulan;
   std::vector<FuncId> visible_extern;
@@ -490,6 +534,54 @@ std::optional<TypeId> HirBuilder::infer_call_impl(const ast::CallExpr& call, Typ
       }
     }
     return std::nullopt;
+  }
+  if (!has_visible_mulan) {
+    const std::string generic_name(callee_name);
+    if (const auto generic = generic_decls_.find(generic_name);
+        generic != generic_decls_.end() && !generic->second.empty() &&
+        generic->second.front().declaration != nullptr &&
+        !generic->second.front().declaration->is_class) {
+      const ast::StructDecl& declaration = *generic->second.front().declaration;
+      if (!call.type_args.empty()) {
+        std::vector<TypeId> explicit_types;
+        explicit_types.reserve(call.type_args.size());
+        for (const ast::TypeExpr* argument : call.type_args) {
+          explicit_types.push_back(argument != nullptr ? lower_type(*argument)
+                                                       : types_.error_type());
+        }
+        const GenericDecl& selected =
+            select_generic_class(generic->second, explicit_types, {}, call.span);
+        const TypeId instance =
+            instantiate_generic_class(selected, explicit_types, {}, call.span);
+        if (types_.valid(instance) && !types_.is_error(instance)) return instance;
+        return std::nullopt;
+      }
+      bool has_value_param = false;
+      for (std::size_t i = 0; i < declaration.type_params.size(); ++i) {
+        if (i < declaration.value_params.size() && declaration.value_params[i]) {
+          has_value_param = true;
+        }
+      }
+      if (!has_value_param) {
+        const auto inferred = infer_generic_construction_types(declaration, call.args,
+                                                               call.span, false);
+        if (inferred.has_value()) {
+          const GenericDecl& selected =
+              select_generic_class(generic->second, *inferred, {}, call.span);
+          const TypeId instance =
+              instantiate_generic_class(selected, *inferred, {}, call.span);
+          if (types_.valid(instance) && !types_.is_error(instance)) return instance;
+        }
+      }
+      if (expected.valid() && !types_.is_error(expected)) {
+        const TypeId target = types_.unqualified(expected);
+        if (const auto instance = generic_instance_args_.find(target.value());
+            instance != generic_instance_args_.end() &&
+            instance->second.name == generic_name) {
+          return target;
+        }
+      }
+    }
   }
   return std::nullopt;
 }

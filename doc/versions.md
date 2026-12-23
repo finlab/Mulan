@@ -6729,9 +6729,19 @@ unchanged; only the inference/overload algorithm and its implementation structur
 - Tests: new regressions `infer_common_type` (binary/conditional/match common types,
   field/index chains, nested generic calls including `sqrt(abs(-1.5) + 1.0)`),
   `overload_expected_args`, `generic_expected_where`, `infer_expected_args` (lambda,
-  empty array and bare `None` expected arguments) and `generic_literal_order` (two-phase
-  literal binding with where overloads). Full regression 1522/1522, CTest 342/342;
-  clean build keeps the 8 pre-existing warnings.
+  empty array and bare `None` expected arguments), `generic_literal_order` (two-phase
+  literal binding with where overloads), `infer_interface_overload` (interface method
+  overload return types, dynamic-array `.length()`) and `infer_generic_construction`
+  (`new Box(7)` generic class inference and bare `Pair(3, 9)` argument-priority
+  inference). Full regression 1524/1524, CTest 342/342; clean build keeps the 8
+  pre-existing warnings.
+- Review follow-up fixes: interface method dispatch inference now uses
+  `infer_interface_dispatch_return` (dispatchable signatures, constraints and per-candidate
+  expected ranking instead of the first same-named signature); dynamic-array/`Elements`
+  `.length()` and dynamic-array `.ptr()` builtin return types are inferred; generic class
+  `new` and bare generic struct construction infer from arguments before using the expected
+  target (`infer_generic_construction_types` gained a silent `diagnose=false` mode), so
+  valid argument-derived instances are selected correctly by outer overloads.
 - Performance/size: codegen and MIR are unchanged; only HIR type inference / overload
   selection changed. Stress probe `overload_stress.mu --check` ~68–70 ms (baseline ~85 ms
   at build 890); full CTest ~71 s. No codegen/size L1 benchmark was run, so no

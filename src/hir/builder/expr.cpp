@@ -220,7 +220,7 @@ HirExprId HirBuilder::build_binary_expression(const ast::BinaryExpr& binary, Typ
   const bool member_operator_path =
       (types_.is_struct(raw_lhs) || types_.is_class(raw_lhs)) &&
       operator_types_.contains(raw_lhs.value());
-  // `guess_expr_type` cannot type a static call on a type name (for example
+  // `infer_expr_type` cannot type a static call on a type name (for example
   // `String.from_bytes(raw)`), so the member-operator pre-pass above is skipped. When the
   // actual operand type does have operators, run the user-operator path here; it covers
   // member operators, static operators, and derived comparisons.

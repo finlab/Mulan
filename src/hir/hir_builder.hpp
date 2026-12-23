@@ -420,7 +420,8 @@ class HirBuilder {
   // argument types (10 S10.4.R02.3). Reports a diagnostic and returns nullopt when a
   // type parameter stays unbound or evidence conflicts.
   [[nodiscard]] std::optional<std::vector<TypeId>> infer_generic_construction_types(
-      const ast::StructDecl& declaration, const std::vector<ast::Expr*>& args, Span span);
+      const ast::StructDecl& declaration, const std::vector<ast::Expr*>& args, Span span,
+      bool diagnose = true);
   [[nodiscard]] HirExprId build_lambda_expression(const ast::LambdaExpr& lambda, TypeId expected);
   std::optional<TypeId> statement_return_type(HirStmtId statement);
   std::uint32_t lambda_counter_ = 0;
@@ -1489,6 +1490,9 @@ class HirBuilder {
   [[nodiscard]] std::optional<TypeId> infer_field_call_impl(const ast::CallExpr& call,
                                                             TypeId expected,
                                                             InferQueryState& state);
+  [[nodiscard]] std::optional<TypeId> infer_interface_dispatch_return(
+      TypeId interface_type, InternedString name, const ast::CallExpr& call,
+      bool want_static, InferQueryState& state);
   [[nodiscard]] std::optional<TypeId> infer_common_type(TypeId a, TypeId b) const;
   [[nodiscard]] TypeId infer_callee_result_type(FuncId function) const;
   // Return-type query for a non-generic overload set (no diagnostics; `any_viable` reports

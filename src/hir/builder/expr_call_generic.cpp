@@ -37,7 +37,8 @@ namespace muc {
 using namespace hir_detail;
 
 std::optional<std::vector<TypeId>> HirBuilder::infer_generic_construction_types(
-    const ast::StructDecl& declaration, const std::vector<ast::Expr*>& args, Span span) {
+    const ast::StructDecl& declaration, const std::vector<ast::Expr*>& args, Span span,
+    bool diagnose) {
   std::vector<InternedString> type_params;
   for (std::size_t i = 0; i < declaration.type_params.size(); ++i) {
     if (i < declaration.value_params.size() && declaration.value_params[i]) continue;
@@ -61,9 +62,11 @@ std::optional<std::vector<TypeId>> HirBuilder::infer_generic_construction_types(
     }
   }
   if (patterns.empty()) {
-    error(span, DiagId::SemaTypeMismatch,
-          "cannot infer the type argument(s) for generic type '" + name +
-              "'; write them explicitly (`" + name + "<...>(...)`)");
+    if (diagnose) {
+      error(span, DiagId::SemaTypeMismatch,
+            "cannot infer the type argument(s) for generic type '" + name +
+                "'; write them explicitly (`" + name + "<...>(...)`)");
+    }
     return std::nullopt;
   }
   std::unordered_map<InternedString, TypeId> bound;
@@ -82,9 +85,11 @@ std::optional<std::vector<TypeId>> HirBuilder::infer_generic_construction_types(
     }
   }
   if (conflict) {
-    error(span, DiagId::SemaTypeMismatch,
-          "conflicting argument types for generic type '" + name +
-              "'; write the type argument(s) explicitly (`" + name + "<...>(...)`)");
+    if (diagnose) {
+      error(span, DiagId::SemaTypeMismatch,
+            "conflicting argument types for generic type '" + name +
+                "'; write the type argument(s) explicitly (`" + name + "<...>(...)`)");
+    }
     return std::nullopt;
   }
   std::vector<TypeId> explicit_types;
@@ -92,10 +97,12 @@ std::optional<std::vector<TypeId>> HirBuilder::infer_generic_construction_types(
   for (InternedString parameter : type_params) {
     const auto found = bound.find(parameter);
     if (found == bound.end()) {
-      error(span, DiagId::SemaTypeMismatch,
-            "cannot infer the type argument `" + std::string(interner_.view(parameter)) +
-                "` for generic type '" + name + "'; write it explicitly (`" + name +
-                "<...>(...)`)");
+      if (diagnose) {
+        error(span, DiagId::SemaTypeMismatch,
+              "cannot infer the type argument `" + std::string(interner_.view(parameter)) +
+                  "` for generic type '" + name + "'; write it explicitly (`" + name +
+                  "<...>(...)`)");
+      }
       return std::nullopt;
     }
     explicit_types.push_back(found->second);
