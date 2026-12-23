@@ -72,6 +72,15 @@ namespace codegen_detail {
     atomic_counts_ = !single_thread;
   }
 
+  Generator::~Generator() {
+    // DIBuilder references the LLVMContext and unlocks/deletes metadata owned by it.
+    // The context is declared after the builders, so without this explicit teardown it
+    // would be destroyed first and DIBuilder would touch freed memory (random crashes
+    // once optimized debug metadata is present).
+    debug_info_builder_.reset();
+    di_builder_.reset();
+  }
+
 
   llvm::DIFile* Generator::debug_file(Span span) {
     if (!span.valid() || span.file.value() >= sources_.file_count()) return nullptr;
@@ -109,7 +118,8 @@ namespace codegen_detail {
 #endif
         opt_ != OptLevel::O0, "", 0);
     debug_info_builder_ = std::make_unique<DebugInfoBuilder>(
-        types_, *di_builder_, context_, di_compile_unit_, file, sources_);
+        types_, *di_builder_, context_, di_compile_unit_, file, sources_,
+        [this](Span span) { return debug_file(span); });
   }
 
 
@@ -124,8 +134,10 @@ namespace codegen_detail {
     const LineColumn position = sources_.line_column(function.span);
     llvm::DISubroutineType* signature =
         debug_info_builder_->signature(function);
+    // A DISubprogram's scope must be the compile unit (or a nested scope), never a DIFile:
+    // an illegal scope passes verifyModule but crashes LLVM's -O1+ debug-info passes.
     llvm::DISubprogram* subprogram = di_builder_->createFunction(
-        file, llvm::StringRef(name.data(), name.size()), "", file, position.line,
+        di_compile_unit_, llvm::StringRef(name.data(), name.size()), "", file, position.line,
         signature, position.line, llvm::DINode::FlagZero,
         llvm::DISubprogram::SPFlagDefinition);
     llvm_function->setSubprogram(subprogram);
@@ -347,10 +359,17 @@ namespace codegen_detail {
   bool Generator::verify_module() {
     std::string verify_error;
     llvm::raw_string_ostream verify_stream(verify_error);
-    if (!llvm::verifyModule(*module_, &verify_stream)) return true;
+    // Passing the flag also verifies the debug-info metadata: an illegal scope (or any other
+    // malformed debug node) must fail here instead of crashing an optimizer pass later.
+    bool broken_debug_info = false;
+    const bool broken = llvm::verifyModule(*module_, &verify_stream, &broken_debug_info);
+    if (!broken && !broken_debug_info) return true;
     verify_stream.flush();
     if (std::getenv("MUC_DUMP_IR_ON_FAIL") != nullptr) {
       module_->print(llvm::errs(), nullptr);
+    }
+    if (broken_debug_info) {
+      return fail("generated module failed debug info verification:\n" + verify_error);
     }
     return fail("generated module failed verification:\n" + verify_error);
   }

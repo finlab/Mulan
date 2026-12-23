@@ -417,13 +417,18 @@ if(MUC_BUILD_TESTS)
   add_test(NAME cli_dump_config_single_thread COMMAND muc --dump-config --single-thread)
   set_tests_properties(cli_dump_config_single_thread PROPERTIES
     PASS_REGULAR_EXPRESSION "is_single_threaded = true")
+  # Safety switches and the exception lowering mode are internal build options, not
+  # language-visible build constants: --dump-config prints the seven target/build
+  # constants and defines only (18 S18.5.R11.8).
   add_test(NAME cli_dump_config_checks
     COMMAND muc --dump-config --bounds=off --null=off --overflow=on)
   set_tests_properties(cli_dump_config_checks PROPERTIES
-    PASS_REGULAR_EXPRESSION "checks.bounds = off")
+    PASS_REGULAR_EXPRESSION "is_debug_build = true"
+    FAIL_REGULAR_EXPRESSION "checks\\.|exception_mode")
   add_test(NAME cli_dump_config_eh COMMAND muc --dump-config --eh=unwind)
   set_tests_properties(cli_dump_config_eh PROPERTIES
-    PASS_REGULAR_EXPRESSION "exception_mode = unwind")
+    PASS_REGULAR_EXPRESSION "is_single_threaded = false"
+    FAIL_REGULAR_EXPRESSION "exception_mode")
   add_test(NAME cli_target_dump_config_linux COMMAND muc --target linux --dump-config)
   set_tests_properties(cli_target_dump_config_linux PROPERTIES
     PASS_REGULAR_EXPRESSION "target_os = TargetOS.Linux")
@@ -564,6 +569,14 @@ if(MUC_BUILD_TESTS)
       -DMUC=$<TARGET_FILE:muc>
       "-DENTRY=${MUC_DEBUG_FIXTURE}"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/run_debug_ir.cmake")
+  set(MUC_DEBUG_ENUM_FIXTURE "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/fixtures/debug_enum.mu")
+  add_test(NAME cli_debug_enum_o1
+    COMMAND ${CMAKE_COMMAND}
+      -DMUC=$<TARGET_FILE:muc>
+      "-DENTRY=${MUC_DEBUG_ENUM_FIXTURE}"
+      "-DEXE=${CMAKE_CURRENT_BINARY_DIR}/tests/debug_enum${CMAKE_EXECUTABLE_SUFFIX}"
+      "-DCC=${CMAKE_C_COMPILER}"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/run_debug_enum.cmake")
   find_program(MUC_LLVM_DWARFDUMP NAMES llvm-dwarfdump llvm-dwarfdump-${LLVM_VERSION_MAJOR}
     HINTS "${LLVM_TOOLS_BINARY_DIR}")
   if(MUC_LLVM_DWARFDUMP)

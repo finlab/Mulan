@@ -738,11 +738,7 @@ int dump_config(const std::map<std::string, std::string>& defines) {
             << '\n'
             << "is_debug_build = " << (build.mode == muc::BuildMode::Debug ? "true" : "false")
             << '\n'
-            << "is_single_threaded = " << (build.single_thread ? "true" : "false") << '\n'
-            << "checks.bounds = " << (build.checks.bounds ? "on" : "off") << '\n'
-            << "checks.null = " << (build.checks.null ? "on" : "off") << '\n'
-            << "checks.overflow = " << (build.checks.overflow ? "on" : "off") << '\n'
-            << "exception_mode = " << exception_mode_name(build.exception_mode) << '\n';
+            << "is_single_threaded = " << (build.single_thread ? "true" : "false") << '\n';
   for (const auto& [name, value] : defines) {
     std::cout << "define." << name << " = \"" << escape_for_dump(value) << "\"\n";
   }

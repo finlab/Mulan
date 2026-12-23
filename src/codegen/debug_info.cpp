@@ -168,8 +168,13 @@ llvm::DIType* DebugInfoBuilder::di_type(TypeId id) {
         elements.push_back(builder_.createEnumerator(
             variant.name, variant.value, /*IsUnsigned=*/is_unsigned));
       }
+      // Attribute the enum to its declaring file, not to the compilation unit's first file.
+      llvm::DIFile* enum_file = file_;
+      if (info.decl_span.valid() && file_for_) {
+        if (llvm::DIFile* declared = file_for_(info.decl_span)) enum_file = declared;
+      }
       result = builder_.createEnumerationType(
-          scope_, name, file_, 0, info.bits, static_cast<std::uint32_t>(info.align * 8),
+          scope_, name, enum_file, 0, info.bits, static_cast<std::uint32_t>(info.align * 8),
           builder_.getOrCreateArray(elements), di_type(types_.enum_underlying(id)), 0, name);
       break;
     }

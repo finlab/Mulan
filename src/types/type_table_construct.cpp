@@ -355,6 +355,13 @@ TypeId TypeTable::enum_type(
     std::string key, std::string display_name,
     const std::vector<std::pair<std::string, std::int64_t>>& variants,
     TypeId underlying) const {
+  return enum_type(std::move(key), std::move(display_name), variants, underlying, Span{});
+}
+
+TypeId TypeTable::enum_type(
+    std::string key, std::string display_name,
+    const std::vector<std::pair<std::string, std::int64_t>>& variants,
+    TypeId underlying, Span decl_span) const {
   const auto found = named_types_.find(key);
   if (found != named_types_.end()) return found->second;
 
@@ -378,6 +385,7 @@ TypeId TypeTable::enum_type(
   info.kind = TypeKind::Enum;
   info.name = display_name;
   info.underlying = base;
+  info.decl_span = decl_span;
   info.bits = layout.bits;
   info.align = layout.align;
   info.variants.reserve(variants.size());

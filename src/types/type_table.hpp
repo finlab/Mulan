@@ -18,6 +18,7 @@
 
 #include "base/id.hpp"
 #include "config/target_info.hpp"
+#include "source/span.hpp"
 
 namespace muc {
 
@@ -118,6 +119,7 @@ struct TypeInfo {
   std::vector<CallableParamMode> param_modes{};  // FunctionPointer/Delegate only; parallel to fields
   TypeId underlying = TypeId{};          // Enum only: underlying integer scalar type
   bool contains_infer = false;           // contains builder-local inference variables
+  Span decl_span;                        // Enum: declaration site (debug info file attribution)
 };
 
 class TypeTable {
@@ -268,6 +270,10 @@ class TypeTable {
   TypeId enum_type(std::string key, std::string display_name,
                    const std::vector<std::pair<std::string, std::int64_t>>& variants,
                    TypeId underlying) const;
+  // Same as above with the declaration site recorded on the type (used by debug info).
+  TypeId enum_type(std::string key, std::string display_name,
+                   const std::vector<std::pair<std::string, std::int64_t>>& variants,
+                   TypeId underlying, Span decl_span) const;
   // `const T`: a distinct type that shares T's layout/ABI. `info`/`kind` resolve to T.
   TypeId const_type(TypeId base) const;
   [[nodiscard]] bool is_const(TypeId id) const {

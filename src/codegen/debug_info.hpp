@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <initializer_list>
 #include <string>
 #include <unordered_map>
@@ -49,13 +50,15 @@ class DebugInfoBuilder {
  public:
   DebugInfoBuilder(const TypeTable& types, llvm::DIBuilder& builder,
                    llvm::LLVMContext& context, llvm::DIScope* scope, llvm::DIFile* file,
-                   const SourceManager& sources)
+                   const SourceManager& sources,
+                   std::function<llvm::DIFile*(Span)> file_for = {})
       : types_(types),
         builder_(builder),
         context_(context),
         scope_(scope),
         file_(file),
-        sources_(sources) {}
+        sources_(sources),
+        file_for_(std::move(file_for)) {}
 
   [[nodiscard]] llvm::DIType* di_type(TypeId id);
   [[nodiscard]] llvm::DISubroutineType* signature(const mir::MirFunction& function);
@@ -82,6 +85,8 @@ class DebugInfoBuilder {
   llvm::DIScope* scope_ = nullptr;
   llvm::DIFile* file_ = nullptr;
   const SourceManager& sources_;
+  // Resolves the DIFile of a declaration span (null when the generator has no file for it).
+  std::function<llvm::DIFile*(Span)> file_for_;
   std::unordered_map<std::uint32_t, llvm::DIType*> cache_;
   // DIBuilder resolves StringRefs at finalize; synthesized DIE names must outlive it.
   std::deque<std::string> strings_;

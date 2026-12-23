@@ -94,7 +94,7 @@ void HirBuilder::declare_enums() {
         variants.emplace_back(variant_name, 0);
       }
       const TypeId type = types_.enum_type(type_key(current_unit_, name, visibility), name,
-                                           variants, underlying);
+                                           variants, underlying, declaration->span);
       type_symbols_[declaration->name].push_back({type, current_unit_, visibility});
       type_decl_units_[type.value()] = current_unit_;
       pending_enums_[type.value()] = PendingEnum{declaration, current_unit_};

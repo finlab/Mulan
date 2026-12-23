@@ -45,6 +45,7 @@ class Generator {
             const StringInterner& interner, const SourceManager& sources, OptLevel opt,
             bool debug_info, bool mingw_windows, bool single_thread,
             bool debug_allocator = false);
+  ~Generator();
   llvm::DIFile* debug_file(Span span);
   void create_debug_info();
   void attach_debug_subprogram(const mir::MirFunction& function,
