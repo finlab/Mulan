@@ -277,6 +277,7 @@ DirectiveSpliceResult splice_impl(const TokenStream& tokens, const SourceManager
     while (i < end && out.tokens[i].kind != TokenKind::LBrace) ++i;
     if (i >= end) return;
     ++i;
+    std::int64_t next_value = 0;
     while (i < end && out.tokens[i].kind != TokenKind::RBrace) {
       if (out.tokens[i].kind != TokenKind::Identifier) {
         ++i;
@@ -284,15 +285,11 @@ DirectiveSpliceResult splice_impl(const TokenStream& tokens, const SourceManager
       }
       const std::string member(sources.text(out.tokens[i].span));
       ++i;
-      DirectiveValue value;
-      value.kind = DirectiveValue::Kind::Enum;
-      value.enum_type = enum_name;
-      value.text = member;
-      user_consts[enum_name + "." + member] = value;
-      user_consts[member] = value;
+      // Find this enumerator's extent: a top-level ',' or the closing '}'.
+      std::size_t member_end = i;
       int depth = 0;
-      while (i < end) {
-        const TokenKind kind = out.tokens[i].kind;
+      while (member_end < end) {
+        const TokenKind kind = out.tokens[member_end].kind;
         if (kind == TokenKind::LParen || kind == TokenKind::LBracket ||
             kind == TokenKind::LBrace) {
           ++depth;
@@ -301,11 +298,34 @@ DirectiveSpliceResult splice_impl(const TokenStream& tokens, const SourceManager
           if (depth == 0) break;
           --depth;
         } else if (kind == TokenKind::Comma && depth == 0) {
-          ++i;
           break;
         }
-        ++i;
+        ++member_end;
       }
+      // Numeric value: the explicit initializer when it folds, otherwise the previous + 1.
+      // Needed so `#if E.B as int == 5` can cast a member to an integer.
+      std::int64_t member_value = next_value;
+      if (i < member_end && out.tokens[i].kind == TokenKind::Equal) {
+        DirectiveValue evaluated;
+        if (evaluate_directive_expression(out, sources, target, build, defines, user_consts,
+                                          unit_consts, active_units, active_aliases,
+                                          comptime_visible, i + 1, member_end, diag, resolver,
+                                          out, top_level_end, /*quiet=*/true, evaluated) &&
+            (evaluated.kind == DirectiveValue::Kind::Int ||
+             evaluated.kind == DirectiveValue::Kind::Enum)) {
+          member_value = evaluated.integer;
+        }
+      }
+      next_value = member_value + 1;
+      DirectiveValue value;
+      value.kind = DirectiveValue::Kind::Enum;
+      value.enum_type = enum_name;
+      value.text = member;
+      value.integer = member_value;
+      user_consts[enum_name + "." + member] = value;
+      user_consts[member] = value;
+      i = member_end;
+      if (i < end && out.tokens[i].kind == TokenKind::Comma) ++i;
     }
   };
   // `use a.b, c;` makes the constants of those units visible to later conditions.
@@ -732,7 +752,11 @@ DirectiveSpliceResult splice_impl(const TokenStream& tokens, const SourceManager
           }
         }
         DirectiveValue value;
-        if (evaluate_directive_expression(tokens, sources, target, build, defines, user_consts,
+        if (body >= colon) {
+          // Report on the '#assert' itself: the empty range has no token of its own and its
+          // begin would otherwise name a token on the next line.
+          report(diag, DiagId::DirectiveError, name_span, "expected a value in directive condition");
+        } else if (evaluate_directive_expression(tokens, sources, target, build, defines, user_consts,
                                           unit_consts, active_units, active_aliases, comptime_visible, body,
                                           colon, diag, resolver, out, top_level_end,
                                           /*quiet=*/false, value)) {

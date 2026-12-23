@@ -60,6 +60,7 @@ DirectiveValue unit_const_value(const UnitConstValue& constant) {
     value.kind = DirectiveValue::Kind::Enum;
     value.enum_type = constant.enum_type;
     value.text = constant.enum_member;
+    value.integer = constant.integer;
   } else if (constant.is_float) {
     value.kind = DirectiveValue::Kind::Float;
     value.floating = constant.floating;
@@ -212,7 +213,7 @@ class Evaluator {
   }
 
   DirectiveValue parse_comparison() {
-    DirectiveValue lhs = parse_additive();
+    DirectiveValue lhs = parse_bit_or();
     while (!at_end()) {
       const TokenKind kind = peek().kind;
       if (kind != TokenKind::EqualEqual && kind != TokenKind::BangEqual &&
@@ -221,7 +222,7 @@ class Evaluator {
         break;
       }
       const Span span = advance().span;
-      DirectiveValue rhs = parse_additive();
+      DirectiveValue rhs = parse_bit_or();
       if (lhs.kind != rhs.kind) {
         fail(span, "comparison operands have different types");
         return DirectiveValue{DirectiveValue::Kind::Bool, 0, false, {}, {}};
@@ -280,6 +281,92 @@ class Evaluator {
         }
       }
       lhs = DirectiveValue{DirectiveValue::Kind::Bool, 0, result, {}, {}};
+    }
+    return lhs;
+  }
+
+  // Bitwise operators share the language precedence: `|` binds looser than `^`, which binds
+  // looser than `&`; all three bind looser than comparisons and tighter than arithmetic.
+  DirectiveValue bitwise_binary(DirectiveValue lhs, DirectiveValue rhs, Span span,
+                                TokenKind kind) {
+    if (lhs.kind != DirectiveValue::Kind::Int || rhs.kind != DirectiveValue::Kind::Int) {
+      fail(span, "bitwise operators require integer operands in directive conditions");
+      return DirectiveValue{};
+    }
+    lhs = promoted(lhs);
+    rhs = promoted(rhs);
+    const int bits = std::max(lhs.bits, rhs.bits);
+    const bool is_unsigned = common_unsigned(lhs, rhs);
+    const std::uint64_t left = as_unsigned_bits(lhs.integer, bits);
+    const std::uint64_t right = as_unsigned_bits(rhs.integer, bits);
+    std::uint64_t raw = 0;
+    if (kind == TokenKind::Pipe) raw = left | right;
+    if (kind == TokenKind::Ampersand) raw = left & right;
+    if (kind == TokenKind::Caret) raw = left ^ right;
+    DirectiveValue result;
+    result.kind = DirectiveValue::Kind::Int;
+    result.integer = wrap_integer(static_cast<std::int64_t>(raw), bits, is_unsigned);
+    result.bits = bits;
+    result.is_unsigned = is_unsigned;
+    return result;
+  }
+
+  DirectiveValue parse_bit_or() {
+    DirectiveValue lhs = parse_bit_xor();
+    while (at(TokenKind::Pipe)) {
+      const Span span = advance().span;
+      DirectiveValue rhs = parse_bit_xor();
+      lhs = bitwise_binary(lhs, rhs, span, TokenKind::Pipe);
+    }
+    return lhs;
+  }
+
+  DirectiveValue parse_bit_xor() {
+    DirectiveValue lhs = parse_bit_and();
+    while (at(TokenKind::Caret)) {
+      const Span span = advance().span;
+      DirectiveValue rhs = parse_bit_and();
+      lhs = bitwise_binary(lhs, rhs, span, TokenKind::Caret);
+    }
+    return lhs;
+  }
+
+  DirectiveValue parse_bit_and() {
+    DirectiveValue lhs = parse_shift();
+    while (at(TokenKind::Ampersand)) {
+      const Span span = advance().span;
+      DirectiveValue rhs = parse_shift();
+      lhs = bitwise_binary(lhs, rhs, span, TokenKind::Ampersand);
+    }
+    return lhs;
+  }
+
+  DirectiveValue parse_shift() {
+    DirectiveValue lhs = parse_additive();
+    while (at(TokenKind::ShiftLeft) || at(TokenKind::ShiftRight)) {
+      const TokenKind kind = peek().kind;
+      const Span span = advance().span;
+      DirectiveValue rhs = parse_additive();
+      if (lhs.kind != DirectiveValue::Kind::Int || rhs.kind != DirectiveValue::Kind::Int) {
+        fail(span, "shift operators require integer operands in directive conditions");
+        return DirectiveValue{};
+      }
+      lhs = promoted(lhs);
+      rhs = promoted(rhs);
+      const std::int64_t count = rhs.integer;
+      if (count < 0 || count >= lhs.bits) {
+        fail(span, "shift count out of range in directive condition");
+        return DirectiveValue{};
+      }
+      std::uint64_t raw = 0;
+      if (kind == TokenKind::ShiftLeft) {
+        raw = as_unsigned_bits(lhs.integer, lhs.bits) << static_cast<unsigned>(count);
+      } else if (lhs.is_unsigned) {
+        raw = as_unsigned_bits(lhs.integer, lhs.bits) >> static_cast<unsigned>(count);
+      } else {
+        raw = static_cast<std::uint64_t>(lhs.integer >> count);
+      }
+      lhs.integer = wrap_integer(static_cast<std::int64_t>(raw), lhs.bits, lhs.is_unsigned);
     }
     return lhs;
   }
@@ -356,10 +443,7 @@ class Evaluator {
         const double r = rhs.kind == DirectiveValue::Kind::Float
                              ? rhs.floating
                              : static_cast<double>(rhs.integer);
-        if (kind == TokenKind::Slash && r == 0.0) {
-          fail(span, "division by zero in directive condition");
-          return DirectiveValue{};
-        }
+        // IEEE-754 division by zero yields inf/NaN; only integer division is an error.
         DirectiveValue result;
         result.kind = DirectiveValue::Kind::Float;
         result.bits = std::max(lhs.bits, rhs.bits);
@@ -405,6 +489,20 @@ class Evaluator {
   }
 
   DirectiveValue parse_unary() {
+    if (at(TokenKind::Tilde)) {
+      const Span span = advance().span;
+      if (!enter_nesting(span)) return DirectiveValue{};
+      DirectiveValue operand = parse_unary();
+      leave_nesting();
+      if (operand.kind != DirectiveValue::Kind::Int) {
+        fail(span, "'~' requires an integer operand in directive conditions");
+        return DirectiveValue{};
+      }
+      operand = promoted(operand);
+      operand.integer =
+          wrap_integer(~operand.integer, operand.bits, operand.is_unsigned);
+      return operand;
+    }
     if (at(TokenKind::Minus) || at(TokenKind::Plus)) {
       const Token& op = advance();
       if (!enter_nesting(op.span)) return DirectiveValue{};
@@ -779,9 +877,17 @@ class Evaluator {
   }
 
   DirectiveValue cast_value(const DirectiveValue& value, const DirectiveTypeRef& ref, Span span) {
-    if (value.kind != DirectiveValue::Kind::Int) {
+    if (value.kind != DirectiveValue::Kind::Int && value.kind != DirectiveValue::Kind::Enum) {
       fail(span, "only integer casts are supported in directive conditions");
       return DirectiveValue{};
+    }
+    // An enum member cast to an integer uses its numeric value; the enum's own underlying
+    // type is not tracked here, so treat the value as a signed 64-bit integer.
+    DirectiveValue source = value;
+    if (source.kind == DirectiveValue::Kind::Enum) {
+      source.kind = DirectiveValue::Kind::Int;
+      source.bits = 64;
+      source.is_unsigned = false;
     }
     if (ref.is_dynamic || ref.is_weak || !ref.ops.empty() || !ref.type_args.empty()) {
       fail(span,
@@ -797,11 +903,11 @@ class Evaluator {
       return DirectiveValue{};
     }
     const std::uint64_t source_bits =
-        value.is_unsigned ? as_unsigned_bits(value.integer, value.bits)
-                          : static_cast<std::uint64_t>(value.integer);
+        source.is_unsigned ? as_unsigned_bits(source.integer, source.bits)
+                           : static_cast<std::uint64_t>(source.integer);
     const int bits = static_cast<int>(target_layout->bits);
     if (target_layout->is_unsigned) {
-      if (!value.is_unsigned && value.integer < 0) {
+      if (!source.is_unsigned && source.integer < 0) {
         fail(span, "cast to '" + ref.name + "' overflows the target type");
         return DirectiveValue{};
       }
@@ -810,13 +916,13 @@ class Evaluator {
         return DirectiveValue{};
       }
     } else {
-      if (value.is_unsigned && value.bits >= 64 &&
+      if (source.is_unsigned && source.bits >= 64 &&
           source_bits > static_cast<std::uint64_t>(int_ops::max_value(64))) {
         fail(span, "cast to '" + ref.name + "' overflows the target type");
         return DirectiveValue{};
       }
       const std::int64_t signed_value =
-          value.is_unsigned ? static_cast<std::int64_t>(source_bits) : value.integer;
+          source.is_unsigned ? static_cast<std::int64_t>(source_bits) : source.integer;
       if (!int_ops::fits_signed(signed_value, bits)) {
         fail(span, "cast to '" + ref.name + "' overflows the target type");
         return DirectiveValue{};

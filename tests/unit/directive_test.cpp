@@ -644,3 +644,56 @@ MU_TEST(directives, unit_qualifier_ambiguity_is_an_error) {
                                {}, constants, diag, load);
   CHECK(diag.has_errors());
 }
+
+MU_TEST(directives, bitwise_and_shift_operators_in_conditions) {
+  Spliced spliced(
+      "#if 1 << 2 == 4 { int shift_left; }\n"
+      "#if 16 >> 2 == 4 { int shift_right; }\n"
+      "#if 6 & 3 == 2 { int bit_and; }\n"
+      "#if 1 | 2 == 3 { int bit_or; }\n"
+      "#if 1 ^ 3 == 2 { int bit_xor; }\n"
+      "#if ~0 as int == -1 { int bit_not; }\n");
+  CHECK(!spliced.diag.has_errors());
+  CHECK(spliced.has("shift_left"));
+  CHECK(spliced.has("shift_right"));
+  CHECK(spliced.has("bit_and"));
+  CHECK(spliced.has("bit_or"));
+  CHECK(spliced.has("bit_xor"));
+  CHECK(spliced.has("bit_not"));
+
+  Spliced out_of_range("#if (1 as long) >> 64 == 0 { int dead; }\n");
+  CHECK(out_of_range.diag.has_errors());
+  Spliced negative_count("#if 1 << (-1) == 0 { int dead; }\n");
+  CHECK(negative_count.diag.has_errors());
+}
+
+MU_TEST(directives, enum_members_cast_to_integers) {
+  Spliced spliced(
+      "enum E { A, B = 5, C }\n"
+      "#assert (E.B as int) == 5\n"
+      "#assert (B as byte) == 5\n"
+      "#assert (E.C as int) == 6\n");
+  CHECK(!spliced.diag.has_errors());
+  Spliced overflow("enum E { A = 300 }\n#assert (E.A as byte) == 44\n");
+  CHECK(overflow.diag.has_errors());
+}
+
+MU_TEST(directives, floating_division_by_zero_follows_ieee) {
+  Spliced spliced(
+      "#if 1.0 / 0.0 > 1.0e308 { int positive_inf; }\n"
+      "#if 0.0 / 0.0 == 0.0 { int dead_nan; }\n"
+      "#else { int nan_not_equal; }\n");
+  CHECK(!spliced.diag.has_errors());
+  CHECK(spliced.has("positive_inf"));
+  CHECK(!spliced.has("dead_nan"));
+  CHECK(spliced.has("nan_not_equal"));
+
+  Spliced integer_divide("#if 1 / 0 == 0 { int dead; }\n");
+  CHECK(integer_divide.diag.has_errors());
+}
+
+MU_TEST(directives, assert_without_condition_reports_on_the_assert_line) {
+  Spliced spliced("unit example;\n#assert\nint main() { return 0; }\n");
+  CHECK(spliced.diag.has_errors());
+  CHECK_EQ(spliced.sources.line_column(*spliced.diag.diagnostics().front().primary).line, 2u);
+}

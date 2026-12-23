@@ -162,6 +162,12 @@ HirExprId HirBuilder::build_string_expression(const ast::Expr& expr, TypeId expe
           if (c >= 'A' && c <= 'F') return c - 'A' + 10;
           return -1;
         };
+        // The lexer validated every escape in this literal already; do not repeat its
+        // diagnostics here (the lexer points at the offending escape itself).
+        const auto escape_error = [&](const char* message) -> HirExprId {
+          if (!literal.invalid_escape) error(expr.span, DiagId::SemaUnsupported, message);
+          return make_error(expr.span);
+        };
         for (std::size_t i = open; i + close < source.size(); ++i) {
           const char current = source[i];
           if (raw || current != '\\') {
@@ -169,34 +175,31 @@ HirExprId HirBuilder::build_string_expression(const ast::Expr& expr, TypeId expe
             continue;
           }
           if (i + 1 >= source.size()) {
-            error(expr.span, DiagId::SemaUnsupported, "unterminated escape");
-            return make_error(expr.span);
+            return escape_error("unterminated escape");
           }
           const char escaped = source[++i];
           switch (escaped) {
             case 'n': decoded += '\n'; break;
             case 't': decoded += '\t'; break;
             case 'r': decoded += '\r'; break;
+            case 'v': decoded += '\v'; break;
+            case 'f': decoded += '\f'; break;
             case '0': decoded += '\0'; break;
             case '\\': decoded += '\\'; break;
             case '"': decoded += '"'; break;
             case '\'': decoded += '\''; break;
             case 'x': {
               if (i + 2 >= source.size()) {
-                error(expr.span, DiagId::SemaUnsupported, "\\x needs two hex digits");
-                return make_error(expr.span);
+                return escape_error("\\x needs two hex digits");
               }
               const int high = hex_value(source[i + 1]);
               const int low = hex_value(source[i + 2]);
               if (high < 0 || low < 0) {
-                error(expr.span, DiagId::SemaUnsupported, "\\x needs two hex digits");
-                return make_error(expr.span);
+                return escape_error("\\x needs two hex digits");
               }
               const int value = high * 16 + low;
               if (literal.prefix == StringPrefix::None && value > 0x7F) {
-                error(expr.span, DiagId::SemaUnsupported,
-                      "\\x above 0x7F is only allowed in byte/C strings");
-                return make_error(expr.span);
+                return escape_error("\\x above 0x7F is only allowed in byte/C strings");
               }
               decoded += static_cast<char>(value);
               i += 2;
@@ -204,8 +207,7 @@ HirExprId HirBuilder::build_string_expression(const ast::Expr& expr, TypeId expe
             }
             case 'u': {
               if (i + 1 >= source.size() || source[i + 1] != '{') {
-                error(expr.span, DiagId::SemaUnsupported, "\\u needs {hex}");
-                return make_error(expr.span);
+                return escape_error("\\u needs {hex}");
               }
               std::size_t j = i + 2;
               std::uint32_t scalar = 0;
@@ -213,8 +215,7 @@ HirExprId HirBuilder::build_string_expression(const ast::Expr& expr, TypeId expe
               while (j < source.size() && source[j] != '}') {
                 const int digit = hex_value(source[j]);
                 if (digit < 0 || digits == 6) {
-                  error(expr.span, DiagId::SemaUnsupported, "invalid \\u escape");
-                  return make_error(expr.span);
+                  return escape_error("invalid \\u escape");
                 }
                 scalar = scalar * 16 + static_cast<std::uint32_t>(digit);
                 ++digits;
@@ -222,8 +223,7 @@ HirExprId HirBuilder::build_string_expression(const ast::Expr& expr, TypeId expe
               }
               if (j >= source.size() || digits == 0 || scalar > 0x10FFFF ||
                   (scalar >= 0xD800 && scalar <= 0xDFFF)) {
-                error(expr.span, DiagId::SemaUnsupported, "invalid \\u escape");
-                return make_error(expr.span);
+                return escape_error("invalid \\u escape");
               }
               if (scalar < 0x80) {
                 decoded += static_cast<char>(scalar);
@@ -244,14 +244,12 @@ HirExprId HirBuilder::build_string_expression(const ast::Expr& expr, TypeId expe
               break;
             }
             default:
-              error(expr.span, DiagId::SemaUnsupported, "unknown string escape");
-              return make_error(expr.span);
+              return escape_error("unknown string escape");
           }
         }
         if (literal.prefix == StringPrefix::C) {
           if (decoded.find('\0') != std::string::npos) {
-            error(expr.span, DiagId::SemaUnsupported, "a C string cannot contain NUL");
-            return make_error(expr.span);
+            return escape_error("a C string cannot contain NUL");
           }
           const TypeId pointer =
               types_.pointer_to(types_.const_type(types_.char_type()));

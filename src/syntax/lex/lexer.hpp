@@ -56,6 +56,9 @@ class Lexer {
   std::string_view text_;
   std::size_t pos_ = 0;
   bool at_line_start_ = true;
+  // Set when `read_escape` (or the literal scanner) diagnosed this literal; recorded on the
+  // StringLiteral token so HIR lowering does not repeat the same escape diagnostic.
+  bool literal_error_ = false;
   TokenStream stream_;
 };
 

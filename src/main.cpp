@@ -471,6 +471,10 @@ int build_file(const char* path, const std::string& output, const std::string& c
               << " does not match host " << host.triple << '\n';
     return kExitFailure;
   }
+  if (!program_exists(cc)) {
+    std::cerr << "muc: cannot run linker '" << cc << "': command not found\n";
+    return kExitFailure;
+  }
   if (!front_end.run(path)) return kExitFailure;
 
   {
@@ -642,6 +646,7 @@ int run_build(const std::vector<std::string>& args,
               const std::map<std::string, std::string>& defines) {
   std::string path;
   std::string output;
+  bool has_output = false;
   std::string cc;
   bool run = false;
   for (std::size_t i = 2; i < args.size(); ++i) {
@@ -653,6 +658,7 @@ int run_build(const std::vector<std::string>& args,
       }
       if (argument == "-o") {
         output = args[++i];
+        has_output = true;
       } else {
         cc = args[++i];
       }
@@ -672,7 +678,11 @@ int run_build(const std::vector<std::string>& args,
     std::cerr << "muc: build requires a source file\n" << kUsage;
     return kExitUsage;
   }
-  if (output.empty()) output = default_output();
+  if (has_output && output.empty()) {
+    std::cerr << "muc: -o requires a non-empty output path\n";
+    return kExitUsage;
+  }
+  if (!has_output) output = default_output();
   if (cc.empty()) cc = host_linker();
   return build_file(path.c_str(), output, cc, run, defines);
 }

@@ -243,14 +243,18 @@ struct CharLiteral final : Expr {
 };
 
 struct StringLiteral final : Expr {
-  StringLiteral(Span span, std::string_view text, StringPrefix prefix, bool block)
+  StringLiteral(Span span, std::string_view text, StringPrefix prefix, bool block,
+                bool invalid_escape = false)
       : Expr(NodeKind::StringLiteral, span),
         text(text),
         prefix(prefix),
-        block(block) {}
+        block(block),
+        invalid_escape(invalid_escape) {}
   std::string_view text;  // as written, including the delimiters
   StringPrefix prefix = StringPrefix::None;
   bool block = false;
+  // The lexer already diagnosed an invalid escape in this literal.
+  bool invalid_escape = false;
 };
 
 struct FStringPart {

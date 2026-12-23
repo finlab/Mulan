@@ -455,9 +455,18 @@ void Lexer::lex_number() {
 
 std::uint32_t Lexer::read_escape(EscapeContext context) {
   const std::size_t begin = pos_;
+  const auto fail = [&](std::size_t report_begin, std::size_t report_end, std::string message) {
+    literal_error_ = true;
+    report(DiagId::LexInvalidEscape, report_begin, report_end, std::move(message));
+  };
+  const auto fail_literal = [&](std::size_t report_begin, std::size_t report_end,
+                                std::string message) {
+    literal_error_ = true;
+    report(DiagId::LexInvalidLiteral, report_begin, report_end, std::move(message));
+  };
   ++pos_;  // backslash
   if (at_end()) {
-    report(DiagId::LexInvalidEscape, begin, pos_, "unterminated escape sequence");
+    fail(begin, pos_, "unterminated escape sequence");
     return 0;
   }
   const char ch = text_[pos_++];
@@ -468,33 +477,31 @@ std::uint32_t Lexer::read_escape(EscapeContext context) {
     case 'n': return '\n';
     case 'r': return '\r';
     case 't': return '\t';
+    case 'v': return 0x0B;
+    case 'f': return 0x0C;
     case '0':
       if (context == EscapeContext::CString) {
-        report(DiagId::LexInvalidLiteral, begin, pos_,
-               "NUL is not allowed in a c string literal");
+        fail_literal(begin, pos_, "NUL is not allowed in a c string literal");
       }
       return 0;
     case 'x': {
       if (!is_hex_digit(peek()) || !is_hex_digit(peek(1))) {
-        report(DiagId::LexInvalidEscape, begin, pos_ + 1,
-               "'\\x' expects exactly two hexadecimal digits");
+        fail(begin, pos_ + 1, "'\\x' expects exactly two hexadecimal digits");
         return 0;
       }
       const auto value =
           static_cast<std::uint32_t>(hex_value(peek()) * 16 + hex_value(peek(1)));
       pos_ += 2;
       if (value == 0 && context == EscapeContext::CString) {
-        report(DiagId::LexInvalidLiteral, begin, pos_,
-               "NUL is not allowed in a c string literal");
+        fail_literal(begin, pos_, "NUL is not allowed in a c string literal");
       } else if (value > 0x7F && context == EscapeContext::String) {
-        report(DiagId::LexInvalidLiteral, begin, pos_,
-               "'\\xNN' above 0x7F is not allowed in a String literal");
+        fail_literal(begin, pos_, "'\\xNN' above 0x7F is not allowed in a String literal");
       }
       return value;
     }
     case 'u': {
       if (peek() != '{') {
-        report(DiagId::LexInvalidEscape, begin, pos_, "'\\u' must be followed by '{'");
+        fail(begin, pos_, "'\\u' must be followed by '{'");
         return 0;
       }
       ++pos_;
@@ -505,27 +512,24 @@ std::uint32_t Lexer::read_escape(EscapeContext context) {
         ++digits;
       }
       if (digits == 0 || peek() != '}') {
-        report(DiagId::LexInvalidEscape, begin, pos_,
-               "'\\u{...}' expects 1-6 hexadecimal digits followed by '}'");
+        fail(begin, pos_, "'\\u{...}' expects 1-6 hexadecimal digits followed by '}'");
         return 0;
       }
       ++pos_;
       if (value > 0x10FFFF || (value >= 0xD800 && value <= 0xDFFF)) {
-        report(DiagId::LexInvalidEscape, begin, pos_, "invalid Unicode scalar value");
+        fail(begin, pos_, "invalid Unicode scalar value");
         return 0;
       }
       if (value == 0 && context == EscapeContext::CString) {
-        report(DiagId::LexInvalidLiteral, begin, pos_,
-               "NUL is not allowed in a c string literal");
+        fail_literal(begin, pos_, "NUL is not allowed in a c string literal");
       } else if (value > 0xFF && context == EscapeContext::Char) {
-        report(DiagId::LexInvalidLiteral, begin, pos_,
-               "character literal must fit in a byte; use a String for Unicode text");
+        fail_literal(begin, pos_,
+                     "character literal must fit in a byte; use a String for Unicode text");
       }
       return value;
     }
     default:
-      report(DiagId::LexInvalidEscape, begin, pos_,
-             std::string("unknown escape sequence '\\") + ch + "'");
+      fail(begin, pos_, std::string("unknown escape sequence '\\") + ch + "'");
       return 0;
   }
 }
@@ -583,6 +587,7 @@ void Lexer::lex_string(StringPrefix prefix) {
   // The prefix letter (when present) precedes the quote and belongs to the token span.
   const std::size_t begin = prefix == StringPrefix::None ? pos_ : pos_ - 1;
   const bool block = peek() == '"' && peek(1) == '"' && peek(2) == '"';
+  literal_error_ = false;
   pos_ += block ? 3 : 1;
   const bool raw = prefix == StringPrefix::Raw;
   const bool formatted = prefix == StringPrefix::F;
@@ -687,6 +692,7 @@ void Lexer::lex_string(StringPrefix prefix) {
       break;
     }
     if (!block && peek() == '\n') {
+      literal_error_ = true;
       report(DiagId::LexUnterminatedLiteral, begin, pos_,
              "unterminated string literal; a short string may not contain a newline");
       break;
@@ -705,6 +711,7 @@ void Lexer::lex_string(StringPrefix prefix) {
       continue;
     }
     if (context == EscapeContext::CString && peek() == '\0') {
+      literal_error_ = true;
       report(DiagId::LexInvalidLiteral, pos_, pos_ + 1,
              "NUL is not allowed in a c string literal");
     }
@@ -720,6 +727,7 @@ void Lexer::lex_string(StringPrefix prefix) {
     pos_ += utf8_length(byte());
   }
   if (!closed && at_end()) {
+    literal_error_ = true;
     report(DiagId::LexUnterminatedLiteral, begin, pos_, "unterminated string literal");
   }
 
@@ -728,6 +736,7 @@ void Lexer::lex_string(StringPrefix prefix) {
   token.span = make_span(begin, pos_);
   token.prefix = prefix;
   token.block_string = block;
+  token.invalid_escape = literal_error_;
   stream_.tokens.push_back(token);
 }
 

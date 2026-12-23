@@ -158,6 +158,9 @@ struct Token {
   // Only meaningful for StringLiteral.
   StringPrefix prefix = StringPrefix::None;
   bool block_string = false;
+  // The lexer already diagnosed an invalid escape inside this literal; lowering must not
+  // report the same escape condition a second time.
+  bool invalid_escape = false;
   // Filled by the lexer for the corresponding literal kinds.
   std::uint64_t int_value = 0;
   double float_value = 0.0;

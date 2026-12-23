@@ -1144,7 +1144,7 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
 
             error(clause.span, DiagId::CatchUnreachable,
 
-                  "catch is unreachable: the class conforms to an earlier interface catch");
+                  "catch is unreachable: an earlier catch already handles this type");
 
           }
 

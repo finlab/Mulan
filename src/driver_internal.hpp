@@ -45,6 +45,10 @@ std::string host_linker();
 bool uses_msvc_linker(const std::string& cc);
 std::string default_output();
 std::string resolve_program(std::string_view argv0);
+// True when `program` names an existing executable file, either by path or through PATH.
+// Used to reject a missing `--cc` toolchain before a shell invocation prints its own
+// locale-dependent "not found" text.
+bool program_exists(std::string_view program);
 int child_exit_code(int status);
 
 // Prepares the embedded exception runtime for a link: writes the sources to a cache keyed by

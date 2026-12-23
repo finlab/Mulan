@@ -784,11 +784,9 @@ std::optional<hir::HirPlace> HirBuilder::resolve_place_impl(const ast::Expr& tar
       const HirExprId value = build_expr(*index.base, TypeId{});
       if (!value.valid()) return std::nullopt;
       const TypeId base_type = unit_.expr(value).type;
-      if (types_.is_error(base_type) ||
-          (!types_.is_dynamic_array(base_type) &&
-           types_.kind(base_type) != TypeKind::Array &&
-           !types_.is_elements(base_type) &&
-           !types_.is_pointer(base_type))) {
+      if (types_.is_error(base_type)) return std::nullopt;
+      if (!types_.is_dynamic_array(base_type) && types_.kind(base_type) != TypeKind::Array &&
+          !types_.is_elements(base_type) && !types_.is_pointer(base_type)) {
         error(target.span, DiagId::SemaTypeMismatch,
               "indexing a value that is neither an array nor a pointer");
         return std::nullopt;
@@ -831,6 +829,7 @@ std::optional<hir::HirPlace> HirBuilder::resolve_place_impl(const ast::Expr& tar
             hir::HirProjection::Kind::PtrIndex, build_index(subscript, target.span), 0});
         return true;
       }
+      if (types_.is_error(current)) return false;
       error(target.span, DiagId::SemaTypeMismatch,
             "indexing a value that is neither an array nor a pointer");
       return false;

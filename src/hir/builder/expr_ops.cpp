@@ -170,11 +170,12 @@ HirExprId HirBuilder::build_unary_expression(const ast::Expr& expr, TypeId expec
           return finish(add(type, hir::HirDeref{pointer}));
         }
         if (unary.op == UnaryOp::Move) {
-          std::optional<hir::HirPlace> place = resolve_place(*unary.operand);
-          if (!place) {
+          if (!place_capable_expr(*unary.operand)) {
             error(expr.span, DiagId::SemaUnsupported, "'move' needs a variable name");
             return make_error(expr.span);
           }
+          std::optional<hir::HirPlace> place = resolve_place(*unary.operand);
+          if (!place) return make_error(expr.span);
           check_moved_place(*place, expr.span);
           check_para_place_use(*place, expr.span, "move");
           note_shared_ref_escape(*place, expr.span);

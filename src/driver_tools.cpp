@@ -107,7 +107,7 @@ std::string resolve_program(std::string_view argv0) {
   if (const char* path = std::getenv("PATH"); path != nullptr) {
 #ifdef _WIN32
     constexpr char kSeparator = ';';
-    const std::vector<std::string> suffixes{"", ".exe"};
+    const std::vector<std::string> suffixes{"", ".exe", ".cmd", ".bat", ".com"};
 #else
     constexpr char kSeparator = ':';
     const std::vector<std::string> suffixes{""};
@@ -130,6 +130,13 @@ std::string resolve_program(std::string_view argv0) {
     }
   }
   return std::string(argv0);
+}
+
+bool program_exists(std::string_view program) {
+  if (program.empty()) return false;
+  std::error_code ec;
+  const std::filesystem::path resolved = resolve_program(program);
+  return std::filesystem::is_regular_file(resolved, ec);
 }
 
 int child_exit_code(int status) {

@@ -61,4 +61,49 @@ if(NOT "${output}${errors}" MATCHES "cyclic 'use'")
   message(FATAL_ERROR "real dependency cycle was not reported:\n${output}\n${errors}")
 endif()
 
+# An empty -o value is a usage error instead of falling back to the default output name.
+file(MAKE_DIRECTORY "${WORK}/emptyout")
+file(WRITE "${WORK}/emptyout/out.mu" "unit out;\nint main() { return 0; }\n")
+execute_process(
+  COMMAND "${MUC}" build out.mu -o "" --cc "${CC}"
+  WORKING_DIRECTORY "${WORK}/emptyout" RESULT_VARIABLE status OUTPUT_VARIABLE output
+  ERROR_VARIABLE errors)
+if(status EQUAL 0)
+  message(FATAL_ERROR "empty -o was accepted:\n${output}\n${errors}")
+endif()
+if(NOT "${output}${errors}" MATCHES "-o requires a non-empty output path")
+  message(FATAL_ERROR "empty -o did not report a usage error:\n${output}\n${errors}")
+endif()
+if(EXISTS "${WORK}/emptyout/a.exe" OR EXISTS "${WORK}/emptyout/a.out")
+  message(FATAL_ERROR "empty -o still produced a default output file")
+endif()
+file(WRITE "${WORK}/out.mu" "unit out;\nint main() { return 0; }\n")
+
+# A missing --cc toolchain is reported with the muc: prefix instead of shell text.
+execute_process(
+  COMMAND "${MUC}" build out.mu -o nosuch.exe --cc muc_no_such_compiler_xyz
+  WORKING_DIRECTORY "${WORK}" RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+if(status EQUAL 0)
+  message(FATAL_ERROR "missing --cc was accepted:\n${output}\n${errors}")
+endif()
+if(NOT "${output}${errors}" MATCHES "muc: cannot run linker 'muc_no_such_compiler_xyz'")
+  message(FATAL_ERROR "missing --cc was not reported with the muc prefix:\n${output}\n${errors}")
+endif()
+
+# An invalid string escape is diagnosed once, by the lexer, pointing at the escape itself.
+file(WRITE "${WORK}/bad_escape.mu"
+     "unit bad_escape;\nconst String s = \"a\\q\";\nint main() { return 0; }\n")
+execute_process(
+  COMMAND "${MUC}" --check bad_escape.mu
+  WORKING_DIRECTORY "${WORK}" RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+if(status EQUAL 0)
+  message(FATAL_ERROR "invalid escape was accepted:\n${output}\n${errors}")
+endif()
+if(NOT "${output}${errors}" MATCHES "E_LEX_INVALID_ESCAPE")
+  message(FATAL_ERROR "invalid escape was not reported by the lexer:\n${output}\n${errors}")
+endif()
+if("${output}${errors}" MATCHES "E_SEMA_UNSUPPORTED")
+  message(FATAL_ERROR "invalid escape was reported twice:\n${output}\n${errors}")
+endif()
+
 file(REMOVE_RECURSE "${WORK}")

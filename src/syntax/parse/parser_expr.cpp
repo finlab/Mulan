@@ -428,7 +428,7 @@ ast::Expr* Parser::parse_primary() {
         return parse_fstring(token, token_text(token));
       }
       return program_.make<ast::StringLiteral>(token.span, token_text(token), token.prefix,
-                                               token.block_string);
+                                               token.block_string, token.invalid_escape);
     case TokenKind::KwPara:
       return parse_para_expression();
     case TokenKind::KwUnsafe: {

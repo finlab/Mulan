@@ -69,6 +69,10 @@ HirExprId HirBuilder::build_nonbinary_expression(const ast::Expr& expr, TypeId e
       return build_lambda_expression(static_cast<const ast::LambdaExpr&>(expr), expected);
     case ast::NodeKind::MatchExpr:
       return finish(build_match_expression(static_cast<const ast::MatchExpr&>(expr), expected));
+    case ast::NodeKind::BindingRefExpr:
+      error(expr.span, DiagId::SemaUnsupported,
+            "'ref' bindings are only allowed in match patterns and capture lists");
+      return make_error(expr.span);
     default: break;
   }
 
