@@ -84,14 +84,50 @@ HirExprId HirBuilder::build_binary_expression(const ast::BinaryExpr& binary, Typ
 
   if (binary.op == BinaryOp::LogicalOr || binary.op == BinaryOp::LogicalAnd) {
     const HirExprId lhs = build_expr(*binary.lhs, types_.bool_type());
+    // Materialization statements for the right operand belong to the evaluated branch
+    // only: building them into the enclosing pending list would run them before the
+    // left operand and defeat short-circuit evaluation (S04.2).
+    auto lhs_pending = std::move(pending_stmts_);
+    pending_stmts_.clear();
     const HirExprId rhs = build_expr(*binary.rhs, types_.bool_type());
+    auto rhs_pending = std::move(pending_stmts_);
+    pending_stmts_ = std::move(lhs_pending);
     const bool ok = (types_.is_bool(unit_.expr(lhs).type) || types_.is_error(unit_.expr(lhs).type)) &&
                     (types_.is_bool(unit_.expr(rhs).type) || types_.is_error(unit_.expr(rhs).type));
     if (!ok) {
       error(binary.span, DiagId::SemaInvalidOperand, "'and'/'or' require bool operands");
+      for (HirStmtId id : rhs_pending) pending_stmts_.push_back(id);
+      return finish(add(types_.error_type(), hir::HirBinary{binary.op, lhs, rhs}));
     }
-    return finish(add(ok ? types_.bool_type() : types_.error_type(),
-                      hir::HirBinary{binary.op, lhs, rhs}));
+    if (!rhs_pending.empty()) {
+      // Replay the short-circuit through a result temporary so the right operand's
+      // materialization statements live inside the guarded branch:
+      //   tmp = lhs; if (tmp [and] / not tmp [or]) { <rhs pending>; tmp = rhs; }
+      const LocalId temp = add_local(interner_.intern("$tmp_short_circuit"),
+                                     types_.bool_type(), false, false, binary.span);
+      pending_stmts_.push_back(
+          unit_.add_stmt(binary.span, hir::HirLocalDecl{temp, lhs}));
+      const HirExprId test = unit_.add_expr(
+          types_.bool_type(), binary.span,
+          hir::HirPlaceRead{hir::HirPlace{temp, {}}});
+      HirExprId condition = test;
+      if (binary.op == BinaryOp::LogicalOr) {
+        condition = unit_.add_expr(types_.bool_type(), binary.span,
+                                   hir::HirUnary{UnaryOp::LogicalNot, test});
+      }
+      hir::HirBlock body;
+      body.stmts = std::move(rhs_pending);
+      body.stmts.push_back(unit_.add_stmt(
+          binary.span, hir::HirAssign{hir::HirPlace{temp, {}}, rhs}));
+      const HirStmtId body_id = unit_.add_stmt(binary.span, std::move(body));
+      pending_stmts_.push_back(
+          unit_.add_stmt(binary.span, hir::HirIf{condition, body_id, HirStmtId{}}));
+      const HirExprId result = unit_.add_expr(
+          types_.bool_type(), binary.span,
+          hir::HirPlaceRead{hir::HirPlace{temp, {}}});
+      return finish(result);
+    }
+    return finish(add(types_.bool_type(), hir::HirBinary{binary.op, lhs, rhs}));
   }
 
   const auto lhs_guess = guess_expr_type(*binary.lhs);

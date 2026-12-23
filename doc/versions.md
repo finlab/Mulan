@@ -6690,6 +6690,72 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 889 — 2026-12-23
+
+`std.deque` / `std.queue`: ring-buffer `Deque<T>` and the shared-state FIFO adapter `Queue<T>`,
+plus the short-circuit pending-statement fix (architecture:
+`Mulan-Agents:discuss/2026-12-23-std-deque-queue.md`, API:
+`Mulan-Agents:spec/lib_spec/deque-api.md` and `queue-api.md`).
+
+- `libs/std/deque.mu`: `Deque<T> where T: movable(T)` is a class handle (copy shares the elements,
+  `clone()` copies independently) over a ring block in the shared `DequeState<T>` (class handle,
+  `data_ptr/cap/len/head` plus read/mut borrow counts). Logical index i (0 = front) maps to
+  physical slot `(head + i) mod cap` with one conditional subtraction, so capacity is not required
+  to be a power of two and `with_capacity` allocates the exact slot count. `push_front`/
+  `push_back`/`pop_front`/`pop_back` only move `head`/`len` and construct/destroy the end slot;
+  they never move other elements. Growth happens only when full: `__reallocate` allocates a fresh
+  block through the `std.mem` raw object layer (`alloc_object_array<T>`/`free_object_array<T>`),
+  moves the live elements in logical order to slots starting at index 0 (`head = 0`), then
+  destroys the old slots and frees the old block; capacity policy matches `Vector` (initial 0,
+  first growth at least 4, then doubling). Empty deques keep `head = 0`. API mirrors `Vector`:
+  `Deque()`, `implicit Deque(Elements<T>)` (iteration order = logical order, first element is the
+  front), `static with_capacity(isize)` (negative throws `InvalidOperationError`),
+  `length`/`capacity`/`is_empty`, `reserve`/`try_reserve`/`shrink_to_fit`/`clear`/`truncate`,
+  `[]` (checked, logical index), `unsafe at()`, `first`/`last`, `push_back`/`pop_back`/
+  `push_front`/`pop_front`, `insert_at`/`remove_at`/`swap_remove_at`, `remove_value`, `retain`,
+  `split_off`, `clone`, `to_array`, `index_of`/`last_index_of`/`contains`/`find`, `items()`/
+  `items_mut()`. `Deque<T>` implements `IBorrowGuarded<DequeBorrowGuard<T>>`; structural edits
+  throw `BorrowConflictError` while a guard/cursor is active. `Deque` is random-access, so
+  `for x in d` is a valid index for-in over logical order.
+- `DequeItemsCursor<T>` / `DequeItemsMutCursor<T>`: borrowed cursors in logical order (front to
+  back) implementing `IConstRefCursor<T>` / `IRefCursor<T>`; they hold the `DequeState<T>` handle
+  and a `DequeBorrowGuard<T>` field so derived copy/move/drop maintain the guard count, and read
+  slots through the unsafe `state.__raw_slot(logical)` (the guard pins `head` and capacity).
+- `libs/std/queue.mu`: `Queue<T> where T: movable(T)` is the restricted FIFO task adapter over
+  the ring state shared with `Deque` (holds only a `DequeState<T>` handle, no extra storage):
+  `push` = `push_back`, `pop` = `pop_front`, `peek` = `first`. API: `Queue()`, `implicit
+  Queue(Elements<T>)`, `static with_capacity(isize)`, `length`/`capacity`/`is_empty`, `clear`,
+  `push`, `pop`, `peek` (`where T: copyable(T)`), `clone` (`where T: copyable(T)`), `items()`/
+  `items_mut()`. Not random-access: no `[]`/`at()`/capacity controls, `for x in q` is rejected.
+  `QueueBorrowGuard<T>` is a transparent alias of `DequeBorrowGuard<T>`; `QueueItemsCursor<T>` /
+  `QueueItemsMutCursor<T>` alias the Deque cursors (same storage, same FIFO order).
+- Compiler: `build_binary_expression` now collects the right operand's pending materialization
+  statements separately for `and`/`or`. When non-empty, the short-circuit is replayed through a
+  result temporary (`let $tmp_short_circuit = lhs; if (tmp) [and] / if (not tmp) [or] { <rhs
+  pending>; tmp = rhs; }`), so RHS temporaries (for example the `$tmp` of an rvalue receiver such
+  as `c.last().unwrap()` or `(move x).unwrap_error()`) are no longer hoisted before the left
+  operand or executed on the short path. Regression `short_circuit_pending` (also covers the
+  2026-12-19 short-circuit move-receiver TODO item).
+- `src/main.cpp`: add `std.deque` and `std.queue` to the lazily built explicit std units.
+- Tests: new regression `std_deque_core` (logical order, both-end push/pop, const receivers,
+  index for-in and `for ref`, cursors, guard conflicts and cursor copy/move counts, orphan
+  cursor, capacity controls, queries, insert/remove/swap-remove and `IndexError` edges,
+  wraparound-state indexing/insert/remove/growth/retain, fold), `std_deque_lifecycle`
+  (`Tracked`/`MoveOnly` live counts through both ends, growth, insert/remove/retain/split_off/
+  clone/clear), `std_deque_handles` (class handle, `int[]`, `String`), `std_deque_zst`; negative
+  `deque_clone_nocopy`, `deque_elements_element`, `deque_first_nocopy`,
+  `deque_to_array_nodefault`, `deque_state_private`; `std_queue_core` (FIFO order, wraparound,
+  growth, cursor alias types, guards, fold), `std_queue_lifecycle`, `std_queue_handles`,
+  `std_queue_zst`; negative `queue_clone_nocopy`, `queue_elements_element`,
+  `queue_for_in_no_index`, `queue_peek_nocopy`; compiler regression `short_circuit_pending`.
+  Full regression 1514/1514, CTest 342/342; the new deque/queue/short-circuit cases also pass
+  with `--release`.
+- Performance/size: programs that do not use `std.deque`/`std.queue` are unaffected (lazy units,
+  same linked code and size; `and`/`or` without RHS pending statements keep the same HIR/MIR
+  shape). `push_front`/`push_back`/`pop_front`/`pop_back` are O(1) amortized without moving other
+  elements; growth copies in logical order once per doubling like `Vector`. No L1 benchmark was
+  run, so no "faster/smaller" claim is made.
+
 #### build 888 — 2026-12-23
 
 `std.stack`: the `Stack<T>` LIFO task adapter plus a generic signature unit fix
