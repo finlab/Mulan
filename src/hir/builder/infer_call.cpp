@@ -34,7 +34,7 @@ using namespace infer_detail;
 
 std::optional<TypeId> HirBuilder::infer_overload_return(
     const std::vector<FuncId>& candidates, std::size_t first_param,
-    const ast::CallExpr& call, TypeId expected, InferState& state, bool& any_viable) {
+    const ast::CallExpr& call, TypeId expected, InferQueryState& state, bool& any_viable) {
   (void)expected;
   (void)state;
   any_viable = false;
@@ -47,7 +47,8 @@ std::optional<TypeId> HirBuilder::infer_overload_return(
   std::vector<Viable> viable;
   for (FuncId id : candidates) {
     if (!id.valid()) continue;
-    if (auto quality = match_concrete_candidate(id, first_param, call.args, arguments);
+    if (auto quality =
+            match_concrete_candidate(id, first_param, call.args, arguments, &state);
         quality.has_value()) {
       viable.push_back({id, std::move(*quality)});
     }
@@ -76,7 +77,7 @@ std::optional<TypeId> HirBuilder::infer_overload_return(
 }
 
 std::optional<TypeId> HirBuilder::infer_field_call_impl(const ast::CallExpr& call,
-                                                        TypeId expected, InferState& state) {
+                                                        TypeId expected, InferQueryState& state) {
   if (call.callee == nullptr || call.callee->kind != ast::NodeKind::Field) {
     return std::nullopt;
   }
@@ -225,7 +226,8 @@ std::optional<TypeId> HirBuilder::infer_field_call_impl(const ast::CallExpr& cal
   if (resolution.found && resolution.id.valid() && has_generic) {
     const std::vector<CallArgumentInfo> arguments = classify_call_arguments(call.args);
     single_viable =
-        match_concrete_candidate(resolution.id, 1, call.args, arguments).has_value();
+        match_concrete_candidate(resolution.id, 1, call.args, arguments, &state)
+            .has_value();
   }
   if (resolution.found && resolution.id.valid() && single_viable) {
     return infer_callee_result_type(resolution.id);
@@ -331,7 +333,7 @@ std::optional<TypeId> HirBuilder::infer_field_call_impl(const ast::CallExpr& cal
 }
 
 std::optional<TypeId> HirBuilder::infer_call_impl(const ast::CallExpr& call, TypeId expected,
-                                                 InferState& state) {
+                                                 InferQueryState& state) {
   if (call.callee == nullptr) return std::nullopt;
   if (call.callee->kind == ast::NodeKind::Field) {
     return infer_field_call_impl(call, expected, state);

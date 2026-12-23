@@ -8,6 +8,7 @@
 
 #include "hir/hir_builder.hpp"
 #include "hir/builder/detail.hpp"
+#include "hir/builder/infer_shared.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -514,7 +515,7 @@ std::optional<std::vector<std::pair<int, int>>> HirBuilder::generic_candidate_qu
 const HirBuilder::GenericFuncDecl* HirBuilder::choose_generic_function(
     const std::vector<const GenericFuncDecl*>& candidates, const ast::CallExpr& call,
     Span span, std::string_view what,
-    std::unordered_map<InternedString, TypeId>* inferred_bindings) {
+    std::unordered_map<InternedString, TypeId>* inferred_bindings, TypeId expected) {
   if (inferred_bindings != nullptr) inferred_bindings->clear();
   if (candidates.empty()) return nullptr;
   const std::vector<CallArgumentInfo> arguments = classify_call_arguments(call.args);
@@ -530,13 +531,14 @@ const HirBuilder::GenericFuncDecl* HirBuilder::choose_generic_function(
     GenericCandidateMatch match;
   };
   std::vector<Viable> viable;
+  InferQueryState infer_state;
   if (candidates.size() == 1 && candidates.front() != nullptr &&
       candidates.front()->declaration != nullptr) {
     // A lone candidate is always selected so that lowering reports the precise inference
     // or constraint diagnostic; keep any bindings that did match.
     GenericCandidateMatch match = match_generic_candidate(
         *candidates.front()->declaration, candidates.front()->unit, {}, call, arguments,
-        explicit_list);
+        explicit_list, expected, &infer_state);
     if (inferred_bindings != nullptr && !match.rejected) {
       *inferred_bindings = match.bindings;
     }
@@ -545,7 +547,8 @@ const HirBuilder::GenericFuncDecl* HirBuilder::choose_generic_function(
   for (const GenericFuncDecl* candidate : candidates) {
     if (candidate == nullptr || candidate->declaration == nullptr) continue;
     GenericCandidateMatch match = match_generic_candidate(
-        *candidate->declaration, candidate->unit, {}, call, arguments, explicit_list);
+        *candidate->declaration, candidate->unit, {}, call, arguments, explicit_list,
+        expected, &infer_state);
     if (!match.rejected) viable.push_back({candidate, std::move(match)});
   }
   if (viable.empty()) {
@@ -605,7 +608,7 @@ const HirBuilder::GenericFuncDecl* HirBuilder::choose_generic_function(
 
 HirBuilder::GenericMethodChoice HirBuilder::choose_generic_method(
     const std::vector<GenericMethodDecl>& candidates, const ast::CallExpr& call,
-    Span span, std::string_view what, bool is_static) {
+    Span span, std::string_view what, bool is_static, TypeId expected) {
   GenericMethodChoice choice;
   std::vector<const GenericMethodDecl*> same_kind;
   for (const GenericMethodDecl& candidate : candidates) {
@@ -627,11 +630,12 @@ HirBuilder::GenericMethodChoice HirBuilder::choose_generic_method(
     GenericCandidateMatch match;
   };
   std::vector<Viable> viable;
+  InferQueryState infer_state;
   if (same_kind.size() == 1) {
     GenericMethodDecl const* candidate = same_kind.front();
     GenericCandidateMatch match = match_generic_candidate(
         *candidate->declaration, candidate->unit, candidate->owner_bindings, call,
-        arguments, explicit_list);
+        arguments, explicit_list, expected, &infer_state);
     choice.declaration = candidate;
     if (!match.rejected) choice.bindings = match.bindings;
     return choice;
@@ -639,7 +643,7 @@ HirBuilder::GenericMethodChoice HirBuilder::choose_generic_method(
   for (const GenericMethodDecl* candidate : same_kind) {
     GenericCandidateMatch match = match_generic_candidate(
         *candidate->declaration, candidate->unit, candidate->owner_bindings, call,
-        arguments, explicit_list);
+        arguments, explicit_list, expected, &infer_state);
     if (!match.rejected) viable.push_back({candidate, std::move(match)});
   }
   if (viable.empty()) {

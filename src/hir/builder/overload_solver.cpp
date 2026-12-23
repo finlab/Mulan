@@ -28,11 +28,149 @@ namespace muc {
 using namespace hir_detail;
 using namespace infer_detail;
 
+bool HirBuilder::bind_expected_type_pattern(
+    const ast::TypeExpr* pattern, TypeId actual, std::uint32_t unit,
+    const ast::FuncDecl& declaration,
+    const std::vector<std::pair<InternedString, TypeId>>& owner_bindings,
+    std::unordered_map<InternedString, TypeId>& bindings) {
+  const auto owner_param = [&](InternedString name) {
+    for (const auto& [param, bound] : owner_bindings) {
+      (void)bound;
+      if (param == name) return true;
+    }
+    return false;
+  };
+  const auto type_param_of = [&](const ast::TypeExpr* type) -> std::optional<InternedString> {
+    if (type == nullptr || type->kind != ast::NodeKind::NamedType) return std::nullopt;
+    const auto& named = static_cast<const ast::NamedType&>(*type);
+    if (owner_param(named.name)) return named.name;
+    for (std::size_t i = 0; i < declaration.type_params.size(); ++i) {
+      if (declaration.type_params[i] != named.name) continue;
+      if (i < declaration.value_params.size() && declaration.value_params[i]) {
+        return std::nullopt;
+      }
+      return named.name;
+    }
+    return std::nullopt;
+  };
+  const auto visit = [&](const auto& self, const ast::TypeExpr* pat,
+                         TypeId act) -> bool {
+    if (pat == nullptr) return true;
+    if (!types_.valid(act) || types_.is_error(act) || types_.is_null(act)) return false;
+    act = types_.unqualified(act);
+    if (const auto param = type_param_of(pat); param.has_value()) {
+      if (!bindings.contains(*param)) bindings[*param] = act;
+      return true;
+    }
+    switch (pat->kind) {
+      case ast::NodeKind::PointerType: {
+        if (types_.is_pointer(act) || types_.kind(act) == TypeKind::Array) {
+          return self(self, static_cast<const ast::PointerType&>(*pat).element,
+                      types_.info(act).element);
+        }
+        return false;
+      }
+      case ast::NodeKind::ArrayType: {
+        const auto& array_pattern = static_cast<const ast::ArrayType&>(*pat);
+        const bool dynamic = array_pattern.length == nullptr;
+        if (types_.kind(act) == TypeKind::Array || types_.is_dynamic_array(act)) {
+          if (!dynamic && types_.kind(act) != TypeKind::Array) return false;
+          return self(self, array_pattern.element, types_.info(act).element);
+        }
+        return false;
+      }
+      case ast::NodeKind::FunctionType: {
+        if (!types_.is_function_pointer(act) && !types_.is_delegate(act)) return false;
+        const auto& function = static_cast<const ast::FunctionType&>(*pat);
+        const TypeInfo& info = types_.info(act);
+        if (function.params.size() != info.fields.size()) return false;
+        const auto callable_mode = [](ast::ParamMode ast_mode) {
+          if (ast_mode == ast::ParamMode::Ref) return CallableParamMode::Ref;
+          if (ast_mode == ast::ParamMode::ConstRef) return CallableParamMode::ConstRef;
+          return CallableParamMode::Value;
+        };
+        for (std::size_t i = 0; i < function.params.size(); ++i) {
+          const CallableParamMode pattern_mode =
+              i < function.param_modes.size() ? callable_mode(function.param_modes[i])
+                                              : CallableParamMode::Value;
+          const CallableParamMode actual_mode =
+              i < info.param_modes.size() ? info.param_modes[i] : CallableParamMode::Value;
+          if (pattern_mode != actual_mode) return false;
+          if (!self(self, function.params[i], info.fields[i].type)) return false;
+        }
+        return self(self, function.return_type, info.element);
+      }
+      case ast::NodeKind::GenericType: {
+        const auto& generic = static_cast<const ast::GenericType&>(*pat);
+        std::string_view name = interner_.view(generic.name);
+        if (const std::size_t dot = name.rfind('.');
+            dot != std::string_view::npos) {
+          name = name.substr(dot + 1);
+        }
+        if (name == "Elements" && generic.args.size() == 1 &&
+            generic.args[0] != nullptr &&
+            (types_.is_elements(act) || types_.kind(act) == TypeKind::Array ||
+             types_.is_dynamic_array(act))) {
+          return self(self, generic.args[0], types_.info(act).element);
+        }
+        if (const auto found = generic_instance_args_.find(act.value());
+            found != generic_instance_args_.end() && found->second.name == name) {
+          std::size_t type_index = 0;
+          for (const ast::TypeExpr* argument : generic.args) {
+            if (argument == nullptr) continue;
+            if (type_index >= found->second.type_arguments.size()) break;
+            if (!self(self, argument, found->second.type_arguments[type_index++])) {
+              return false;
+            }
+          }
+          return true;
+        }
+        if (!types_.is_variant(act)) return false;
+        const TypeInfo& info = types_.info(act);
+        const auto payload_of = [&](std::string_view alternative_name,
+                                    std::size_t index) -> std::optional<TypeId> {
+          for (const VariantAlt& alternative : info.alternatives) {
+            if (alternative.name == alternative_name &&
+                index < alternative.payload.size()) {
+              return alternative.payload[index];
+            }
+          }
+          return std::nullopt;
+        };
+        if (name == "Option" && generic.args.size() == 1) {
+          if (const auto some = payload_of("Some", 0); some.has_value()) {
+            return self(self, generic.args[0], *some);
+          }
+          return false;
+        }
+        if (name == "Result" && generic.args.size() == 2) {
+          if (const auto ok = payload_of("Ok", 0); ok.has_value()) {
+            if (!self(self, generic.args[0], *ok)) return false;
+          }
+          if (const auto err = payload_of("Err", 0); err.has_value()) {
+            if (!self(self, generic.args[1], *err)) return false;
+          }
+          return payload_of("Ok", 0).has_value() || payload_of("Err", 0).has_value();
+        }
+        return false;
+      }
+      default: {
+        const TypeId lowered = lower_in_decl_unit(*pat, unit, bindings);
+        if (!types_.valid(lowered) || types_.is_error(lowered)) return false;
+        return types_.unqualified(lowered) == act;
+      }
+    }
+  };
+  return visit(visit, pattern, actual);
+}
+
 HirBuilder::GenericCandidateMatch HirBuilder::match_generic_candidate(
     const ast::FuncDecl& declaration, std::uint32_t unit,
     const std::vector<std::pair<InternedString, TypeId>>& owner_bindings,
     const ast::CallExpr& call, const std::vector<CallArgumentInfo>& arguments,
-    const std::vector<TypeId>* explicit_types) {
+    const std::vector<TypeId>* explicit_types, TypeId expected, InferQueryState* state) {
+  InferQueryState local_state;
+  InferQueryState& infer_state = state != nullptr ? *state : local_state;
   GenericCandidateMatch result;
   if (arguments.size() > declaration.params.size()) {
     result.rejected = true;
@@ -274,7 +412,7 @@ HirBuilder::GenericCandidateMatch HirBuilder::match_generic_candidate(
       }
       expected_arg = lowered;
     }
-    std::optional<TypeId> actual = infer_expr_type(*call.args[i], expected_arg);
+    std::optional<TypeId> actual = infer_expr_impl(*call.args[i], expected_arg, infer_state);
     if (!actual.has_value() && arguments[i].has_type) {
       actual = arguments[i].type;
     }
@@ -288,6 +426,14 @@ HirBuilder::GenericCandidateMatch HirBuilder::match_generic_candidate(
         pattern_undecidable = false;
         continue;
       }
+    }
+  }
+  if (expected.valid() && !types_.is_error(expected) && !types_.contains_infer(expected) &&
+      declaration.return_type != nullptr) {
+    auto trial = bindings;
+    if (bind_expected_type_pattern(declaration.return_type, expected, unit, declaration,
+                                   owner_bindings, trial)) {
+      bindings = std::move(trial);
     }
   }
   {
@@ -363,14 +509,16 @@ HirBuilder::GenericCandidateMatch HirBuilder::match_generic_candidate(
 
 std::optional<std::vector<std::pair<int, int>>> HirBuilder::match_arguments_with_expected(
     const std::vector<CallArgumentInfo>& arguments, const std::vector<ast::Expr*>& args,
-    const std::vector<OverloadParameter>& parameters) {
+    const std::vector<OverloadParameter>& parameters, InferQueryState* state) {
   if (parameters.size() != arguments.size()) return std::nullopt;
+  InferQueryState local_state;
+  InferQueryState& infer_state = state != nullptr ? *state : local_state;
   std::vector<CallArgumentInfo> specialized = arguments;
   for (std::size_t i = 0; i < specialized.size() && i < args.size(); ++i) {
     if (args[i] == nullptr) continue;
     if (specialized[i].bare_alternative.valid()) continue;
     if (!types_.valid(parameters[i].type) || types_.is_error(parameters[i].type)) continue;
-    if (const auto inferred = infer_expr_type(*args[i], parameters[i].type);
+    if (const auto inferred = infer_expr_impl(*args[i], parameters[i].type, infer_state);
         inferred.has_value()) {
       specialized[i].type = *inferred;
       specialized[i].has_type = true;
@@ -381,7 +529,7 @@ std::optional<std::vector<std::pair<int, int>>> HirBuilder::match_arguments_with
 
 std::optional<std::vector<std::pair<int, int>>> HirBuilder::match_concrete_candidate(
     FuncId id, std::size_t first_param, const std::vector<ast::Expr*>& args,
-    const std::vector<CallArgumentInfo>& arguments) {
+    const std::vector<CallArgumentInfo>& arguments, InferQueryState* state) {
   if (!id.valid()) return std::nullopt;
   const hir::HirFunction& function = unit_.function(id);
   if (function.params.size() < first_param) return std::nullopt;
@@ -411,7 +559,7 @@ std::optional<std::vector<std::pair<int, int>>> HirBuilder::match_concrete_candi
   }
   const std::vector<CallArgumentInfo> ranked_arguments(arguments.begin(),
                                                        arguments.begin() + ranked);
-  return match_arguments_with_expected(ranked_arguments, args, parameters);
+  return match_arguments_with_expected(ranked_arguments, args, parameters, state);
 }
 
 }  // namespace muc

@@ -242,7 +242,7 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
               std::unordered_map<InternedString, TypeId> generic_bindings;
               const auto* generic = choose_generic_function(
                   qualified_generics, call, expr.span, interner_.view(callee_name),
-                  &generic_bindings);
+                  &generic_bindings, expected);
               if (generic == nullptr) return make_error(expr.span);
               {
                 std::vector<TypeId> explicit_types;
@@ -683,7 +683,7 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
             if (!static_id.has_value() && generic_static_available) {
               const GenericMethodChoice chosen = choose_generic_method(
                   generic_static_candidates, call, expr.span,
-                  interner_.view(member.field), true);
+                  interner_.view(member.field), true, expected);
               if (chosen.reported) return make_error(expr.span);
               if (chosen.declaration != nullptr) {
                 const GenericMethodDecl* generic_decl = chosen.declaration;
@@ -1278,7 +1278,8 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
                   ? *generic_probe
                   : resolve_generic_method_decl(receiver_type, member.field);
           const GenericMethodChoice chosen = choose_generic_method(
-              generic.candidates, call, expr.span, interner_.view(member.field), false);
+              generic.candidates, call, expr.span, interner_.view(member.field), false,
+              expected);
           if (chosen.reported) return make_error(expr.span);
           if (chosen.declaration != nullptr) {
             const GenericMethodDecl* generic_decl = chosen.declaration;

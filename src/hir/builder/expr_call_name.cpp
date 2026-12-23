@@ -389,7 +389,8 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
         const auto candidates = find_generic_functions(generic_name);
         std::unordered_map<InternedString, TypeId> generic_bindings;
         const auto* generic = choose_generic_function(candidates, call, expr.span,
-                                                      generic_name, &generic_bindings);
+                                                      generic_name, &generic_bindings,
+                                                      expected);
         if (generic == nullptr && !candidates.empty()) return make_error(expr.span);
         if (generic != nullptr) {
           std::vector<HirExprId> explicit_args;
@@ -748,7 +749,7 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
         std::unordered_map<InternedString, TypeId> generic_bindings;
         const auto* generic = choose_generic_function(
             candidates, call, expr.span, interner_.view(callee_name),
-            &generic_bindings);
+            &generic_bindings, expected);
         if (generic == nullptr && !candidates.empty()) return make_error(expr.span);
         if (generic != nullptr) {
           if (auto instance = resolve_generic_call(*generic, callee_name, call,
@@ -816,7 +817,7 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
         if (!this_method_id.valid() && generic_this_available) {
           const GenericMethodChoice chosen = choose_generic_method(
               generic_this.candidates, call, expr.span, interner_.view(callee_name),
-              false);
+              false, expected);
           if (chosen.reported) return make_error(expr.span);
           if (chosen.declaration != nullptr) {
             ast::ThisExpr this_expr(expr.span);

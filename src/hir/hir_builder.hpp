@@ -51,6 +51,8 @@ namespace muc {
 
 class StringInterner;
 
+struct InferQueryState;
+
 class HirBuilder {
  public:
   HirBuilder(const ast::Program& program, const SourceManager& sources, StringInterner& interner,
@@ -1489,30 +1491,29 @@ class HirBuilder {
   // Pure recursive expression type query (see design_spec/overload-resolution.md). Returns
   // nullopt when the type cannot be uniquely determined; never emits diagnostics or HIR and
   // does not mutate persistent inference state.
-  struct InferState;
   [[nodiscard]] std::optional<TypeId> infer_expr_type(const ast::Expr& expr,
                                                       TypeId expected = TypeId{});
   [[nodiscard]] std::optional<TypeId> infer_expr_impl(const ast::Expr& expr, TypeId expected,
-                                                      InferState& state);
+                                                      InferQueryState& state);
   [[nodiscard]] std::optional<TypeId> infer_call_impl(const ast::CallExpr& call,
-                                                      TypeId expected, InferState& state);
+                                                      TypeId expected, InferQueryState& state);
   [[nodiscard]] std::optional<TypeId> infer_field_call_impl(const ast::CallExpr& call,
                                                             TypeId expected,
-                                                            InferState& state);
+                                                            InferQueryState& state);
   [[nodiscard]] std::optional<TypeId> infer_common_type(TypeId a, TypeId b) const;
   [[nodiscard]] TypeId infer_callee_result_type(FuncId function) const;
   // Return-type query for a non-generic overload set (no diagnostics; `any_viable` reports
   // whether at least one candidate bound the arguments).
   [[nodiscard]] std::optional<TypeId> infer_overload_return(
       const std::vector<FuncId>& candidates, std::size_t first_param,
-      const ast::CallExpr& call, TypeId expected, InferState& state, bool& any_viable);
+      const ast::CallExpr& call, TypeId expected, InferQueryState& state, bool& any_viable);
   // Evaluates one generic declaration candidate for its return type. `rejected` is set when
   // the candidate definitively cannot bind the call; nullopt with rejected=false is
   // undecidable and callers must stay conservative.
   [[nodiscard]] std::optional<TypeId> infer_generic_decl_return(
       const ast::FuncDecl& declaration, std::uint32_t unit,
       const std::vector<std::pair<InternedString, TypeId>>& owner_bindings,
-      const ast::CallExpr& call, TypeId expected, InferState& state, bool& rejected);
+      const ast::CallExpr& call, TypeId expected, InferQueryState& state, bool& rejected);
   [[nodiscard]] TypeId lower_in_decl_unit(
       const ast::TypeExpr& type, std::uint32_t unit,
       const std::unordered_map<InternedString, TypeId>& bindings);
@@ -1889,24 +1890,35 @@ class HirBuilder {
       const ast::FuncDecl& declaration, std::uint32_t unit,
       const std::vector<std::pair<InternedString, TypeId>>& owner_bindings,
       const ast::CallExpr& call, const std::vector<CallArgumentInfo>& arguments,
-      const std::vector<TypeId>* explicit_types);
+      const std::vector<TypeId>* explicit_types, TypeId expected = TypeId{},
+      InferQueryState* state = nullptr);
+  // Lenient expected-type pattern match: fills unbound type parameters from the expected
+  // result shape. Existing bindings win, and a shape mismatch rejects the trial bindings.
+  [[nodiscard]] bool bind_expected_type_pattern(
+      const ast::TypeExpr* pattern, TypeId actual, std::uint32_t unit,
+      const ast::FuncDecl& declaration,
+      const std::vector<std::pair<InternedString, TypeId>>& owner_bindings,
+      std::unordered_map<InternedString, TypeId>& bindings);
   // Per-candidate argument typing for concrete overloads: arguments are re-inferred with
   // the candidate's parameter type as expected before conversion/mode ranking.
   [[nodiscard]] std::optional<std::vector<std::pair<int, int>>>
   match_arguments_with_expected(const std::vector<CallArgumentInfo>& arguments,
                                 const std::vector<ast::Expr*>& args,
-                                const std::vector<OverloadParameter>& parameters);
+                                const std::vector<OverloadParameter>& parameters,
+                                InferQueryState* state = nullptr);
   [[nodiscard]] std::optional<std::vector<std::pair<int, int>>>
   match_concrete_candidate(FuncId function, std::size_t first_param,
                            const std::vector<ast::Expr*>& args,
-                           const std::vector<CallArgumentInfo>& arguments);
+                           const std::vector<CallArgumentInfo>& arguments,
+                           InferQueryState* state = nullptr);
   // Selects the unique viable generic candidate; reports no-match/ambiguity and returns
   // nullptr (callers distinguish "no candidates" from "reported" via the input size).
   // `inferred_bindings` receives the selected candidate's inferred type arguments.
   [[nodiscard]] const GenericFuncDecl* choose_generic_function(
       const std::vector<const GenericFuncDecl*>& candidates, const ast::CallExpr& call,
       Span span, std::string_view what,
-      std::unordered_map<InternedString, TypeId>* inferred_bindings = nullptr);
+      std::unordered_map<InternedString, TypeId>* inferred_bindings = nullptr,
+      TypeId expected = TypeId{});
   std::unordered_map<std::string, FuncId> generic_func_instances_;
   struct GenericMethodDecl {
     const ast::FuncDecl* declaration = nullptr;
@@ -1940,7 +1952,8 @@ class HirBuilder {
   };
   [[nodiscard]] GenericMethodChoice choose_generic_method(
       const std::vector<GenericMethodDecl>& candidates, const ast::CallExpr& call,
-      Span span, std::string_view what, bool is_static);
+      Span span, std::string_view what, bool is_static,
+      TypeId expected = TypeId{});
   std::unordered_map<std::string, FuncId> generic_method_instances_;
   std::deque<ast::FuncDecl> synthetic_func_decls_;
   std::unordered_map<const ast::InterfaceMethodDecl*, const ast::FuncDecl*>

@@ -8,6 +8,7 @@
 
 #include "hir/hir_builder.hpp"
 #include "hir/builder/detail.hpp"
+#include "hir/builder/infer_shared.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -1002,16 +1003,20 @@ bool HirBuilder::function_accepts_arguments(FuncId id,
                                             const std::vector<ast::Expr*>& args,
                                             std::size_t first_param) {
   const std::vector<CallArgumentInfo> arguments = classify_call_arguments(args);
-  return match_concrete_candidate(id, first_param, args, arguments).has_value();
+  InferQueryState infer_state;
+  return match_concrete_candidate(id, first_param, args, arguments, &infer_state)
+      .has_value();
 }
 
 std::optional<FuncId> HirBuilder::choose_overload(
     const std::vector<FuncId>& candidates, const std::vector<ast::Expr*>& call_args,
     std::size_t first_param, Span span, std::string_view what) {
   const std::vector<CallArgumentInfo> arguments = classify_call_arguments(call_args);
+  InferQueryState infer_state;
   const auto evaluate = [&](FuncId candidate)
       -> std::optional<std::vector<std::pair<int, int>>> {
-    return match_concrete_candidate(candidate, first_param, call_args, arguments);
+    return match_concrete_candidate(candidate, first_param, call_args, arguments,
+                                    &infer_state);
   };
 
   std::vector<std::pair<FuncId, std::vector<std::pair<int, int>>>> viable;
@@ -1114,6 +1119,7 @@ std::optional<std::size_t> HirBuilder::choose_interface_signature(
   if (candidates.empty()) return std::nullopt;
   if (candidates.size() == 1) return candidates.front();
   const std::vector<CallArgumentInfo> arguments = classify_call_arguments(call_args);
+  InferQueryState infer_state;
   std::vector<std::pair<std::size_t, std::vector<std::pair<int, int>>>> viable;
   for (std::size_t index : candidates) {
     const InterfaceSig& signature = signatures[index];
@@ -1127,7 +1133,8 @@ std::optional<std::size_t> HirBuilder::choose_interface_signature(
                           mode == hir::ParamMode::ConstRef;
       parameters.push_back({signature.params[i], mode, by_ref});
     }
-    if (auto quality = match_arguments_with_expected(arguments, call_args, parameters);
+    if (auto quality =
+            match_arguments_with_expected(arguments, call_args, parameters, &infer_state);
         quality.has_value()) {
       viable.emplace_back(index, std::move(*quality));
     }

@@ -32,28 +32,9 @@ using namespace hir_detail;
 
 using namespace infer_detail;
 
-struct HirBuilder::InferState {
-  struct Key {
-    const ast::Expr* expr = nullptr;
-    TypeId expected{};
-    bool operator==(const Key& other) const {
-      return expr == other.expr && expected.value() == other.expected.value();
-    }
-  };
-  struct KeyHash {
-    std::size_t operator()(const Key& key) const {
-      const std::size_t a = std::hash<const void*>{}(key.expr);
-      const std::size_t b = std::hash<std::uint32_t>{}(key.expected.value());
-      return a ^ (b + 0x9e3779b9u + (a << 6) + (a >> 2));
-    }
-  };
-  std::unordered_map<Key, std::optional<TypeId>, KeyHash> memo;
-  std::uint32_t depth = 0;
-};
-
 std::optional<TypeId> HirBuilder::infer_expr_type(const ast::Expr& expr, TypeId expected) {
   if (!types_.valid(expected) || types_.is_error(expected)) expected = TypeId{};
-  InferState state;
+  InferQueryState state;
   return infer_expr_impl(expr, expected, state);
 }
 
@@ -101,16 +82,16 @@ TypeId HirBuilder::infer_callee_result_type(FuncId function) const {
 }
 
 std::optional<TypeId> HirBuilder::infer_expr_impl(const ast::Expr& expr, TypeId expected,
-                                                  InferState& state) {
+                                                  InferQueryState& state) {
   if (!types_.valid(expected) || types_.is_error(expected)) expected = TypeId{};
   if (state.depth >= max_nesting_) return std::nullopt;
-  const InferState::Key key{&expr, expected};
+  const InferQueryState::Key key{&expr, expected};
   if (const auto found = state.memo.find(key); found != state.memo.end()) {
     return found->second;
   }
   struct DepthGuard {
-    InferState& state;
-    explicit DepthGuard(InferState& s) : state(s) { ++state.depth; }
+    InferQueryState& state;
+    explicit DepthGuard(InferQueryState& s) : state(s) { ++state.depth; }
     ~DepthGuard() { --state.depth; }
   } depth_guard{state};
   const auto done = [&](std::optional<TypeId> result) -> std::optional<TypeId> {

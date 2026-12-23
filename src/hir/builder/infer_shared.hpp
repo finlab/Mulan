@@ -9,13 +9,38 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <limits>
+#include <optional>
+#include <unordered_map>
 
 #include "hir/hir.hpp"
 #include "syntax/ast/ast.hpp"
 #include "types/type_table.hpp"
 
 namespace muc {
+
+// Memoized state for one inference query session; shared across candidates and nested
+// queries when a call-site resolution passes it explicitly.
+struct InferQueryState {
+  struct Key {
+    const ast::Expr* expr = nullptr;
+    TypeId expected{};
+    bool operator==(const Key& other) const {
+      return expr == other.expr && expected.value() == other.expected.value();
+    }
+  };
+  struct KeyHash {
+    std::size_t operator()(const Key& key) const {
+      const std::size_t a = std::hash<const void*>{}(key.expr);
+      const std::size_t b = std::hash<std::uint32_t>{}(key.expected.value());
+      return a ^ (b + 0x9e3779b9u + (a << 6) + (a >> 2));
+    }
+  };
+  std::unordered_map<Key, std::optional<TypeId>, KeyHash> memo;
+  std::uint32_t depth = 0;
+};
+
 namespace infer_detail {
 
 inline const ast::Expr* unwrap_parens(const ast::Expr* expr) {

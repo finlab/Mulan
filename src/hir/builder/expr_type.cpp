@@ -8,6 +8,7 @@
 
 #include "hir/hir_builder.hpp"
 #include "hir/builder/detail.hpp"
+#include "hir/builder/infer_shared.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -97,8 +98,9 @@ std::optional<FuncId> HirBuilder::select_constructor(
   if (matches.size() > 1 && !any_named) {
     const std::vector<CallArgumentInfo> arguments = classify_call_arguments(args);
     std::vector<std::pair<FuncId, std::vector<std::pair<int, int>>>> viable;
+    InferQueryState infer_state;
     for (FuncId id : matches) {
-      if (auto quality = match_concrete_candidate(id, 1, args, arguments);
+      if (auto quality = match_concrete_candidate(id, 1, args, arguments, &infer_state);
           quality.has_value()) {
         viable.emplace_back(id, std::move(*quality));
       }
