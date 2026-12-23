@@ -183,13 +183,14 @@ class LayoutProbe {
         exported_templates_.emplace(name, reference);
       }
     };
+    // Constraints gate instantiation in the real pipeline, not the layout: a constrained
+    // template (for example std.vector's `Vector<T> where T: movable(T)`) still has a
+    // layout computable from its fields. Value parameters need a concrete integer argument
+    // and stay excluded.
     const auto layout_template_eligible = [](const std::vector<ast::ConstraintExpr*>& constraints,
                                              const std::vector<bool>& value_params) {
-      return std::none_of(constraints.begin(), constraints.end(),
-                          [](const ast::ConstraintExpr* constraint) {
-                            return constraint != nullptr;
-                          }) &&
-             std::none_of(value_params.begin(), value_params.end(),
+      (void)constraints;
+      return std::none_of(value_params.begin(), value_params.end(),
                           [](bool value) { return value; });
     };
     for (const ast::StructDecl* declaration : program.structs) {

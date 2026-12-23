@@ -720,29 +720,34 @@ std::optional<HirBuilder::ManifestConstant> HirBuilder::eval_manifest(
           return std::nullopt;
         };
         if (types_.is_integer(target) || types_.is_enum(target)) {
-          std::int64_t result = 0;
-          if (input.kind == ConstValue::Kind::Integer) {
-            result = input.integer;
-          } else if (input.kind == ConstValue::Kind::Float) {
-            if (!std::isfinite(input.floating)) {
-              return fail("constant conversion requires a finite value");
-            }
-            const double truncated = std::trunc(input.floating);
-            // The exact half-open bound: INT64_MAX rounds to 2^63 as a double, so
-            // testing `> 2^63` would let 2^63 through to an undefined cast.
-            const double upper = 9223372036854775808.0;  // 2^63
-            if (truncated < -upper || truncated >= upper) {
-              return fail("constant does not fit the target type");
-            }
-            result = static_cast<std::int64_t>(truncated);
-          } else {
-            return fail("constant conversion requires a numeric value");
-          }
           const TypeId check_type = types_.is_enum(target)
                                         ? types_.enum_underlying(target)
                                         : target;
           const std::uint64_t bits = types_.info(check_type).bits;
           const bool signed_type = types_.is_signed_integer(check_type);
+          if (input.kind == ConstValue::Kind::Integer) {
+            // Integer-to-integer casts wrap like the runtime conversion (only the low
+            // `bits` participate): there is no range error for an integer operand, so
+            // e.g. `(18446744073709551615ul) as ulong` keeps its full 64-bit value.
+            const std::int64_t wrapped =
+                int_ops::wrap_integer(input.integer, static_cast<int>(bits), !signed_type);
+            return ConstValue{ConstValue::Kind::Integer, wrapped, 0.0,
+                              static_cast<int>(bits), !signed_type};
+          }
+          if (input.kind != ConstValue::Kind::Float) {
+            return fail("constant conversion requires a numeric value");
+          }
+          if (!std::isfinite(input.floating)) {
+            return fail("constant conversion requires a finite value");
+          }
+          const double truncated = std::trunc(input.floating);
+          // The exact half-open bound: INT64_MAX rounds to 2^63 as a double, so
+          // testing `> 2^63` would let 2^63 through to an undefined cast.
+          const double upper = 9223372036854775808.0;  // 2^63
+          if (truncated < -upper || truncated >= upper) {
+            return fail("constant does not fit the target type");
+          }
+          const std::int64_t result = static_cast<std::int64_t>(truncated);
           bool fits = true;
           if (bits < 64) {
             if (signed_type) {

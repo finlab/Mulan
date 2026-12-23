@@ -296,10 +296,14 @@ HirExprId HirBuilder::build_conditional_expression(const ast::Expr& expr, TypeId
         // Branch-local move state: each arm may consume a value independently; after the
         // conditional the union (possibly moved) applies (strict merge).
         const auto initial_moved = moved_places_;
-        HirExprId then_expr = build_expr(*conditional.then_expr, TypeId{});
+        // Both branches see the target type: constructs that need it to resolve (bare
+        // variant alternatives such as `None`, an empty array literal `[]`) otherwise fail
+        // inside a conditional. The join below still derives the result from both branches.
+        const TypeId branch_expected = types_.valid(expected) ? expected : TypeId{};
+        HirExprId then_expr = build_expr(*conditional.then_expr, branch_expected);
         auto then_moved = std::move(moved_places_);
         moved_places_ = initial_moved;
-        HirExprId else_expr = build_expr(*conditional.else_expr, TypeId{});
+        HirExprId else_expr = build_expr(*conditional.else_expr, branch_expected);
         auto else_moved = std::move(moved_places_);
         moved_places_ = std::move(then_moved);
         moved_places_.insert(else_moved.begin(), else_moved.end());
