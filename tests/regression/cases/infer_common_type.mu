@@ -39,6 +39,11 @@ int main() {
     float nf = sqrt(abs(max(0.0f, min(4.0f, 2.5f))));
     if abs(nf - 1.5811388f) > 1e-5f { return 7; }
 
+    // A nested generic call inside a compound argument resolves its concrete return type
+    // through the candidate bindings before the binary operator sees it.
+    double inner = sqrt(abs(-1.5) + 1.0);
+    if abs(inner - 1.5811388300841898) > 1e-12 { return 8; }
+
     // SAFETY: the regression driver writes to stdout through C stdio.
     unsafe { puts(c"infer common type ok"); }
     return 0;
