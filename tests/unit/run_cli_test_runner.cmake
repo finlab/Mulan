@@ -104,4 +104,55 @@ execute_process(
   WORKING_DIRECTORY "${WORK}" RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE errors)
 expect_status_and_output("${status}" "${output}" "${errors}" 1 "is not a directory")
 
+# A test found from a parent directory keeps its file-stem unit name, so a default
+# visibility test function in a public unit is reachable without an explicit `public`.
+file(MAKE_DIRECTORY "${WORK}/nested_root/area")
+file(WRITE "${WORK}/nested_root/area/test_solo.mu"
+     "public unit;\nint test_solo() { return 0; }\n")
+execute_process(
+  COMMAND "${MUC}" test nested_root --filter solo --cc "${CC}"
+  WORKING_DIRECTORY "${WORK}" RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+expect_status_and_output("${status}" "${output}" "${errors}" 0 "test_solo.mu:test_solo")
+
+# `"private unit"` inside a string literal is not a unit header: the test file must not be
+# rewritten as a private unit.
+file(MAKE_DIRECTORY "${WORK}/string_suite")
+file(WRITE "${WORK}/string_suite/test_str.mu"
+     "public unit;\nint test_str() {\n    String s = \"private unit\";\n    return 0 if s.length() > 0 else 1;\n}\n")
+execute_process(
+  COMMAND "${MUC}" test string_suite --cc "${CC}"
+  WORKING_DIRECTORY "${WORK}" RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+expect_status_and_output("${status}" "${output}" "${errors}" 0 "test_str.mu:test_str")
+
+# A generic test_* function cannot be called without type arguments and is not listed.
+file(MAKE_DIRECTORY "${WORK}/generic_suite")
+file(WRITE "${WORK}/generic_suite/test_generic.mu"
+     "public unit;\nint test_generic<T>() { return 0; }\n")
+execute_process(
+  COMMAND "${MUC}" test generic_suite --cc "${CC}"
+  WORKING_DIRECTORY "${WORK}" RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+expect_status_and_output("${status}" "${output}" "${errors}" 0 "skipped: no tests")
+
+# Default-visibility test functions in a private unit are discovered and run; a failing one
+# fails the run instead of being silently skipped.
+file(MAKE_DIRECTORY "${WORK}/private_default_suite")
+file(WRITE "${WORK}/private_default_suite/test_privdef.mu"
+     "private unit;\nint test_ok() { return 0; }\n")
+execute_process(
+  COMMAND "${MUC}" test private_default_suite --cc "${CC}"
+  WORKING_DIRECTORY "${WORK}" RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+expect_status_and_output("${status}" "${output}" "${errors}" 0 "test_privdef.mu:test_ok")
+if(NOT "${output}" MATCHES "1 passed, 0 failed")
+  message(FATAL_ERROR "skipped tests were counted as passed:\n${output}\n${errors}")
+endif()
+
+file(MAKE_DIRECTORY "${WORK}/private_fail_suite")
+file(WRITE "${WORK}/private_fail_suite/test_privfail.mu"
+     "private unit;\nint test_bad() { return 5; }\n")
+execute_process(
+  COMMAND "${MUC}" test private_fail_suite --cc "${CC}"
+  WORKING_DIRECTORY "${WORK}" RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+expect_status_and_output("${status}" "${output}" "${errors}" 1
+  "FAIL: .*test_privfail.mu:test_bad")
+
 file(REMOVE_RECURSE "${WORK}")

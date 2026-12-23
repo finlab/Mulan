@@ -387,10 +387,17 @@ int run_front_end(const char* path, OutputMode mode,
         if (function == nullptr || function->is_unsafe) continue;
         const std::string_view name = front_end.interner.view(function->name);
         if (!name.starts_with("test_")) continue;
+        // A generic test function cannot be called without type arguments; listing it would
+        // generate a harness that can never compile.
+        if (!function->type_params.empty()) continue;
+        // A private unit cannot be reached through `use`, but the runner copies it as a
+        // public unit whose library-internal members stay reachable, so its default
+        // visibility test_* functions are runnable as well.
         const bool visible =
             function->visibility == muc::ast::Visibility::Public ||
             (function->visibility == muc::ast::Visibility::None &&
-             program.unit_visibility == muc::ast::Visibility::Public);
+             (program.unit_visibility == muc::ast::Visibility::Public ||
+              program.unit_visibility == muc::ast::Visibility::Private));
         if (!visible) continue;
         if (!function->params.empty()) {
           std::cerr << "muc: test function '" << name << "' must take no parameters\n";
