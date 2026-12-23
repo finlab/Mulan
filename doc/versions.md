@@ -6690,6 +6690,63 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 890 — 2026-12-23
+
+`std.math` and the minimal `std.random`, plus the cross-unit extern/normal name rule
+(architecture: `Mulan-Agents:discuss/2026-12-23-std-math-random.md`, APIs:
+`Mulan-Agents:spec/lib_spec/math-api.md` and `random-api.md`, lang spec decision 157).
+
+- `libs/std/math.mu`: scalar `float`/`double` math with IEEE result semantics: no errno, no
+  out pointers, domain errors/poles return IEEE NaN/±inf and never throw. `abs`/`min`/`max`/
+  `clamp` (minNum NaN handling; `clamp` throws `InvalidOperationError` on NaN bounds or
+  `lo > hi`) and `is_nan`/`is_inf`/`is_finite` are Mulan implementations; the rest wraps
+  `cstd.math` (libm): `sqrt`, `cbrt`, `pow`, `hypot`, `exp`, `exp2`, `expm1`, `log`, `log2`,
+  `log10`, `log1p`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `sinh`, `cosh`,
+  `tanh`, `asinh`, `acosh`, `atanh`, `floor`, `ceil`, `trunc`, `round` (half away from zero),
+  `fmod`, `remainder`, `copysign`, `nextafter`, `fma`, `ldexp`. Out-param functions return
+  named generic structs: `FrexpResult<T>` (`fraction`, `exponent`), `ModfResult<T>`
+  (`fraction`, `integral`), `RemquoResult<T>` (`remainder`, `quotient`). Constants `PI`, `E`,
+  `TAU`, `SQRT_2`; `infinity()`/`nan()` are functions because constant expressions reject
+  division by zero. Each double/float function is a same-named generic `where` overload pair
+  (`T f<T>(T x) where T: double` / `where T: float`) so inference works through nested
+  calls (`max(0.0f, min(1.0f, v))`). Not included yet: `erf`/`erfc`/`tgamma`/`lgamma`,
+  `logb`/`ilogb`, `fdim`/`fmax`/`fmin`, fenv-dependent `rint`/`nearbyint`, checked
+  round-to-integer (`lrint`/`llround`), integer `abs`/`wrapping_*`/`saturating_*`.
+- `libs/std/random.mu`: `random_seed() -> ulong` from the OS CSPRNG (throws `RandomError`):
+  Windows `BCryptGenRandom`, Linux `getrandom` (loops on partial reads), macOS `getentropy`
+  (<= 256 byte chunks); no time/address/`rand()` fallback. `Random` is an explicit-state value
+  struct (4 × `ulong`): xoshiro256++ core seeded by SplitMix64 (`with_seed` is reproducible
+  across platforms; `from_entropy` draws `random_seed()` four times). API: `next_u64`,
+  `next_below(bound)` (unbiased rejection sampling; `bound == 0` throws
+  `InvalidOperationError`), `next_bool`, `next_f64` (`[0, 1)`, 53 bits). No global mutable
+  state; not a CSPRNG. Distributions/shuffle remain planned.
+- Compiler (decision 157): S06.3.R01.6 relaxed to reject same-name `extern` and normal
+  declarations only within one unit; different units may share a name (`std.math.sqrt`
+  wrapping `cstd.math.sqrt`). In unqualified lookup `find_function` hides visible same-named
+  externs when a visible Mulan normal/generic declaration exists; externs stay reachable via
+  their unit qualifier (`cstd.math.sqrt(x)`, unsafe) or when only the extern is visible.
+  `guess_expr_type` now types manifest constants (so `log(E)`/`cos(PI)` infer), prefers
+  visible non-extern declarations over externs, and does not fall back to an extern when a
+  visible generic of the name shadows it; it no longer guesses from invisible symbols.
+- `src/main.cpp`: add `std.math` and `std.random` to the lazily built explicit std units;
+  the Windows link line now adds `-lbcrypt` (`bcrypt.lib` with the MSVC linker) for
+  `BCryptGenRandom`.
+- Tests: new regression `std_math_core` (constants, predicates, `abs` -0.0 normalization,
+  `min`/`max` NaN and equal-value rules, `clamp` errors, libm wrappers with exact/tolerance
+  checks, `frexp`/`modf`/`remquo` for double and float, `ldexp`/`fma`/`nextafter`),
+  `std_random_core` (xoshiro256++ known vectors for seeds 0 and 42, copy keeps identical
+  state, distinct seeds differ, `next_f64` first value/range, `next_below` range/bucket
+  coverage/`bound == 0` error, `next_bool`, `random_seed`/`from_entropy` draw different
+  values), `math_extern_shadow` (unqualified Mulan wrapper wins while `cstd.math.sqrt` still
+  reaches the raw C call). Full regression 1517/1517, CTest 342/342; new cases also pass
+  with `--release`; clean build adds no warnings.
+- Performance/size: codegen and MIR are unchanged; only HIR name lookup/type guessing changed.
+  Programs that do not use `std.math`/`std.random` are unaffected (lazy units; the Windows
+  `-lbcrypt` import library only pulls the referenced symbol). Math wrappers inline/compile
+  to direct libm calls; result structs are first-class LLVM aggregates (registers on SysV,
+  sret on Win64, scalarized after inlining). No L1 benchmark was run, so no "faster/smaller"
+  claim is made.
+
 #### build 889 — 2026-12-23
 
 `std.deque` / `std.queue`: ring-buffer `Deque<T>` and the shared-state FIFO adapter `Queue<T>`,

@@ -237,11 +237,14 @@ void HirBuilder::declare_functions() {
             symbol.id.valid() && symbol.id.value() < unit_.functions.size() &&
             unit_.function(symbol.id).is_extern;
         if (function->is_extern || existing_extern) {
-          if (!function->is_extern || !existing_extern ||
+          if (function->is_extern && existing_extern &&
               !extern_signature_matches(*function, unit_.function(symbol.id))) {
             duplicate = true;
             break;
           }
+          // A Mulan declaration may share a name with a C extern from another unit
+          // (std.math.sqrt wraps cstd.math.sqrt): unqualified lookup prefers the Mulan
+          // declaration, and the extern stays reachable through its unit qualifier.
           continue;
         }
         // Visible non-extern declarations in different units may overload too; an exact

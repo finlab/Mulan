@@ -678,9 +678,28 @@ HirBuilder::GenericMethodChoice HirBuilder::choose_generic_method(
 std::optional<FuncId> HirBuilder::find_function(InternedString name) {
   const auto found = function_symbols_.find(name);
   if (found == function_symbols_.end()) return std::nullopt;
+  // A visible Mulan declaration (normal or generic) shadows same-named C externs from
+  // other units in unqualified lookup; externs stay reachable via their unit qualifier.
+  bool has_visible_mulan = false;
+  for (const FunctionSymbol& symbol : found->second) {
+    if (!can_see(symbol.unit, symbol.visibility)) continue;
+    if (!symbol.id.valid() || symbol.id.value() >= unit_.functions.size()) continue;
+    if (!unit_.function(symbol.id).is_extern) {
+      has_visible_mulan = true;
+      break;
+    }
+  }
+  if (!has_visible_mulan &&
+      !find_generic_functions(std::string(interner_.view(name))).empty()) {
+    has_visible_mulan = true;
+  }
   std::optional<FuncId> result;
   for (const FunctionSymbol& symbol : found->second) {
     if (!can_see(symbol.unit, symbol.visibility)) continue;
+    if (symbol.id.valid() && symbol.id.value() < unit_.functions.size() &&
+        unit_.function(symbol.id).is_extern && has_visible_mulan) {
+      continue;
+    }
     if (result.has_value()) {
       const hir::HirFunction& left = unit_.function(*result);
       const hir::HirFunction& right = unit_.function(symbol.id);

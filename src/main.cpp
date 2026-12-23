@@ -297,7 +297,8 @@ struct FrontEnd {
           unit_name == "std.string" || unit_name == "std.cursors" ||
           unit_name == "std.algorithm" || unit_name == "std.vector" ||
           unit_name == "std.stack" || unit_name == "std.deque" ||
-          unit_name == "std.queue" ||
+          unit_name == "std.queue" || unit_name == "std.math" ||
+          unit_name == "std.random" ||
           unit_name == "std.time" || unit_name == "std.datetime" ||
           unit_name == "std.datetime.tz" || unit_name == "std.datetime.tz.data" ||
           unit_name == "std.datetime.c";
@@ -596,6 +597,10 @@ int build_file(const char* path, const std::string& output, const std::string& c
   // flag is harmless for ELF/COFF and cl rejects it, so skip cl.
   if (front_end.build.debug_info && !uses_msvc_linker(cc)) link_command += " -g";
   if (front_end.target.os == muc::Os::Linux) link_command += " -lm -pthread";
+  // std.random's Windows entropy backend calls BCryptGenRandom from bcrypt.
+  if (front_end.target.os == muc::Os::Windows) {
+    link_command += uses_msvc_linker(cc) ? " bcrypt.lib" : " -lbcrypt";
+  }
   if (run_command(link_command) != 0) {
     // Preserve the long-standing debugging/object-inspection contract: a failed standalone
     // link leaves the object at <output>.o, but never clobbers an existing user file.

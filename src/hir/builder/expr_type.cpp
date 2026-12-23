@@ -90,6 +90,10 @@ std::optional<TypeId> HirBuilder::guess_expr_type(const ast::Expr& expr) {
       if (const auto builtin = comptime_constant(identifier.name); builtin.has_value()) {
         return builtin->type;
       }
+      if (const auto manifest = find_manifest(identifier.name, expr.span, false);
+          manifest.has_value()) {
+        return manifest->type;
+      }
       if (current_this_.valid() &&
           (types_.is_struct(current_method_owner_) ||
            types_.is_class(current_method_owner_))) {
@@ -167,7 +171,21 @@ std::optional<TypeId> HirBuilder::guess_expr_type(const ast::Expr& expr) {
       }
       if (const auto functions = function_symbols_.find(callee.name);
           functions != function_symbols_.end() && !functions->second.empty()) {
-        return unit_.function(functions->second.front().id).return_type;
+        // Prefer a visible Mulan declaration over same-named C externs (e.g. the math
+        // wrappers over stdlib's extern `abs(int)`); externs are the fallback only when
+        // no generic declarations of the name shadow them.
+        const hir::HirFunction* fallback = nullptr;
+        for (const FunctionSymbol& symbol : functions->second) {
+          if (!symbol.id.valid() || symbol.id.value() >= unit_.functions.size()) continue;
+          if (!can_see(symbol.unit, symbol.visibility)) continue;
+          const hir::HirFunction& fn = unit_.function(symbol.id);
+          if (!fn.is_extern && !fn.is_export) return fn.return_type;
+          if (fallback == nullptr) fallback = &fn;
+        }
+        const bool generic_shadows =
+            call.type_args.empty() &&
+            !find_generic_functions(std::string(interner_.view(callee.name))).empty();
+        if (fallback != nullptr && !generic_shadows) return fallback->return_type;
       }
       if (call.type_args.empty()) {
         const auto candidates =
