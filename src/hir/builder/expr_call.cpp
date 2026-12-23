@@ -239,8 +239,10 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
               }
             }
             if (!callee.has_value() && !qualified_generics.empty()) {
+              std::unordered_map<InternedString, TypeId> generic_bindings;
               const auto* generic = choose_generic_function(
-                  qualified_generics, call, expr.span, interner_.view(callee_name));
+                  qualified_generics, call, expr.span, interner_.view(callee_name),
+                  &generic_bindings);
               if (generic == nullptr) return make_error(expr.span);
               {
                 std::vector<TypeId> explicit_types;
@@ -254,7 +256,8 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
                 std::vector<HirExprId> args;
                 if (auto instance = resolve_generic_call(
                         *generic, callee_name, call, expr.span, args,
-                        call.type_args.empty() ? nullptr : &explicit_types, expected)) {
+                        call.type_args.empty() ? nullptr : &explicit_types, expected,
+                        &generic_bindings)) {
                   fill_default_arguments(*instance, args, expr.span);
                   const TypeId result = unit_.function(*instance).return_type;
                   note_call_arguments(*instance, 0, args, expr.span);
@@ -694,7 +697,8 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
                 const auto instance = resolve_generic_method(
                     *owner, *generic_decl, member, hir::HirPlace{}, false, call,
                     expr.span, args,
-                    call.type_args.empty() ? nullptr : &explicit_types, true, expected);
+                    call.type_args.empty() ? nullptr : &explicit_types, true, expected,
+                    &chosen.bindings);
                 if (!instance.has_value()) return make_error(expr.span);
                 fill_default_arguments(*instance, args, expr.span);
                 const hir::HirFunction& function = unit_.function(*instance);
@@ -1300,7 +1304,7 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
                     receiver_type, *generic_decl, member, receiver_place,
                     receiver_via_pointer, call, expr.span, generic_args,
                     call.type_args.empty() ? nullptr : &explicit_types, false,
-                    expected)) {
+                    expected, &chosen.bindings)) {
               check_const_object_call(receiver_type, receiver_place,
                                       unit_.function(*instance).is_const_method, expr.span);
               fill_default_arguments(*instance, generic_args, expr.span);

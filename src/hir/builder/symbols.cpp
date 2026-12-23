@@ -908,7 +908,9 @@ std::optional<std::vector<std::pair<int, int>>> HirBuilder::rank_call_arguments(
     const bool pointer_binding =
         parameters[i].is_ref &&
         arguments[i].category != CallArgumentCategory::Prvalue;
-    int conversion_rank = 2;
+    // An unknown argument type must not outrank a determined conversion; 0 is the lowest
+    // viable rank for a converted argument (2 = exact, 1 = literal adaptation/widening).
+    int conversion_rank = 0;
     if (literal_adapts) {
       // Prefer the unsuffixed literal's own integer type (int, then long) over an
       // adapted target; widening/context adaptation ranks below an exact match
@@ -929,7 +931,7 @@ std::optional<std::vector<std::pair<int, int>>> HirBuilder::rank_call_arguments(
           natural = types_.long_type();
         }
       }
-      if (!natural.valid() || target != natural) conversion_rank = 1;
+      conversion_rank = (!natural.valid() || target != natural) ? 1 : 2;
     } else if (arguments[i].has_type && !exact) {
       if (parameters[i].mode == hir::ParamMode::ConstRef &&
           arguments[i].category != CallArgumentCategory::Prvalue &&
@@ -949,6 +951,8 @@ std::optional<std::vector<std::pair<int, int>>> HirBuilder::rank_call_arguments(
       } else {
         return std::nullopt;
       }
+    } else if (exact) {
+      conversion_rank = 2;
     }
     const std::optional<int> mode_rank =
         argument_mode_rank(arguments[i].category, parameters[i].mode);
@@ -997,7 +1001,8 @@ std::optional<std::vector<std::pair<int, int>>> HirBuilder::rank_candidate(
 bool HirBuilder::function_accepts_arguments(FuncId id,
                                             const std::vector<ast::Expr*>& args,
                                             std::size_t first_param) {
-  return rank_candidate(id, first_param, classify_call_arguments(args)).has_value();
+  const std::vector<CallArgumentInfo> arguments = classify_call_arguments(args);
+  return match_concrete_candidate(id, first_param, args, arguments).has_value();
 }
 
 std::optional<FuncId> HirBuilder::choose_overload(
@@ -1006,7 +1011,7 @@ std::optional<FuncId> HirBuilder::choose_overload(
   const std::vector<CallArgumentInfo> arguments = classify_call_arguments(call_args);
   const auto evaluate = [&](FuncId candidate)
       -> std::optional<std::vector<std::pair<int, int>>> {
-    return rank_candidate(candidate, first_param, arguments);
+    return match_concrete_candidate(candidate, first_param, call_args, arguments);
   };
 
   std::vector<std::pair<FuncId, std::vector<std::pair<int, int>>>> viable;
@@ -1122,7 +1127,7 @@ std::optional<std::size_t> HirBuilder::choose_interface_signature(
                           mode == hir::ParamMode::ConstRef;
       parameters.push_back({signature.params[i], mode, by_ref});
     }
-    if (auto quality = rank_call_arguments(arguments, parameters);
+    if (auto quality = match_arguments_with_expected(arguments, call_args, parameters);
         quality.has_value()) {
       viable.emplace_back(index, std::move(*quality));
     }

@@ -513,9 +513,10 @@ std::optional<std::vector<std::pair<int, int>>> HirBuilder::generic_candidate_qu
 
 const HirBuilder::GenericFuncDecl* HirBuilder::choose_generic_function(
     const std::vector<const GenericFuncDecl*>& candidates, const ast::CallExpr& call,
-    Span span, std::string_view what) {
+    Span span, std::string_view what,
+    std::unordered_map<InternedString, TypeId>* inferred_bindings) {
+  if (inferred_bindings != nullptr) inferred_bindings->clear();
   if (candidates.empty()) return nullptr;
-  if (candidates.size() == 1) return candidates.front();
   const std::vector<CallArgumentInfo> arguments = classify_call_arguments(call.args);
   std::vector<TypeId> explicit_types;
   for (const ast::TypeExpr* argument : call.type_args) {
@@ -524,15 +525,29 @@ const HirBuilder::GenericFuncDecl* HirBuilder::choose_generic_function(
   }
   const std::vector<TypeId>* explicit_list =
       call.type_args.empty() ? nullptr : &explicit_types;
-  std::vector<std::pair<const GenericFuncDecl*, std::vector<std::pair<int, int>>>> viable;
-  for (const GenericFuncDecl* candidate : candidates) {
-    if (auto quality = generic_candidate_quality(*candidate->declaration, candidate->unit,
-                                                 {}, arguments, explicit_list);
-        quality.has_value()) {
-      viable.emplace_back(candidate, std::move(*quality));
+  struct Viable {
+    const GenericFuncDecl* generic;
+    GenericCandidateMatch match;
+  };
+  std::vector<Viable> viable;
+  if (candidates.size() == 1 && candidates.front() != nullptr &&
+      candidates.front()->declaration != nullptr) {
+    // A lone candidate is always selected so that lowering reports the precise inference
+    // or constraint diagnostic; keep any bindings that did match.
+    GenericCandidateMatch match = match_generic_candidate(
+        *candidates.front()->declaration, candidates.front()->unit, {}, call, arguments,
+        explicit_list);
+    if (inferred_bindings != nullptr && !match.rejected) {
+      *inferred_bindings = match.bindings;
     }
+    return candidates.front();
   }
-  if (viable.size() == 1) return viable.front().first;
+  for (const GenericFuncDecl* candidate : candidates) {
+    if (candidate == nullptr || candidate->declaration == nullptr) continue;
+    GenericCandidateMatch match = match_generic_candidate(
+        *candidate->declaration, candidate->unit, {}, call, arguments, explicit_list);
+    if (!match.rejected) viable.push_back({candidate, std::move(match)});
+  }
   if (viable.empty()) {
     error(span, DiagId::SemaArgumentCount,
           "no matching overload for generic function '" + std::string(what) + "'");
@@ -542,41 +557,45 @@ const HirBuilder::GenericFuncDecl* HirBuilder::choose_generic_function(
   // first matching declaration in source order wins, and an unconstrained fallback is
   // considered after constrained candidates.
   std::vector<bool> consumed(viable.size(), false);
-  std::vector<std::pair<const GenericFuncDecl*, std::vector<std::pair<int, int>>>>
-      ordered;
+  std::vector<std::size_t> ordered;
   for (std::size_t i = 0; i < viable.size(); ++i) {
     if (consumed[i]) continue;
     std::vector<std::size_t> members;
     for (std::size_t j = i; j < viable.size(); ++j) {
       if (consumed[j]) continue;
       if (j == i ||
-          (viable[i].first->unit == viable[j].first->unit &&
-           same_generic_signature(*viable[i].first->declaration,
-                                  *viable[j].first->declaration))) {
+          (viable[i].generic->unit == viable[j].generic->unit &&
+           same_generic_signature(*viable[i].generic->declaration,
+                                  *viable[j].generic->declaration))) {
         consumed[j] = true;
         members.push_back(j);
       }
     }
     std::size_t winner = members.front();
     for (std::size_t member : members) {
-      if (func_has_where(*viable[member].first->declaration)) {
+      if (func_has_where(*viable[member].generic->declaration)) {
         winner = member;
         break;
       }
     }
-    ordered.push_back(viable[winner]);
+    ordered.push_back(winner);
   }
-  if (ordered.size() == 1) return ordered.front().first;
-  for (const auto& [candidate, quality] : ordered) {
+  const auto select = [&](std::size_t index) -> const GenericFuncDecl* {
+    if (inferred_bindings != nullptr) *inferred_bindings = viable[index].match.bindings;
+    return viable[index].generic;
+  };
+  if (ordered.size() == 1) return select(ordered.front());
+  for (std::size_t candidate : ordered) {
     bool best = true;
-    for (const auto& [other, other_quality] : ordered) {
+    for (std::size_t other : ordered) {
       if (other == candidate) continue;
-      if (!quality_dominates(quality, other_quality)) {
+      if (!quality_dominates(viable[candidate].match.quality,
+                             viable[other].match.quality)) {
         best = false;
         break;
       }
     }
-    if (best) return candidate;
+    if (best) return select(candidate);
   }
   error(span, DiagId::SemaAmbiguous,
         "ambiguous call to overloaded generic function '" + std::string(what) +
@@ -595,10 +614,6 @@ HirBuilder::GenericMethodChoice HirBuilder::choose_generic_method(
     same_kind.push_back(&candidate);
   }
   if (same_kind.empty()) return choice;
-  if (same_kind.size() == 1) {
-    choice.declaration = same_kind.front();
-    return choice;
-  }
   const std::vector<CallArgumentInfo> arguments = classify_call_arguments(call.args);
   std::vector<TypeId> explicit_types;
   for (const ast::TypeExpr* argument : call.type_args) {
@@ -607,18 +622,25 @@ HirBuilder::GenericMethodChoice HirBuilder::choose_generic_method(
   }
   const std::vector<TypeId>* explicit_list =
       call.type_args.empty() ? nullptr : &explicit_types;
-  std::vector<std::pair<const GenericMethodDecl*, std::vector<std::pair<int, int>>>> viable;
-  for (const GenericMethodDecl* candidate : same_kind) {
-    if (auto quality = generic_candidate_quality(
-            *candidate->declaration, candidate->unit, candidate->owner_bindings,
-            arguments, explicit_list);
-        quality.has_value()) {
-      viable.emplace_back(candidate, std::move(*quality));
-    }
-  }
-  if (viable.size() == 1) {
-    choice.declaration = viable.front().first;
+  struct Viable {
+    const GenericMethodDecl* method;
+    GenericCandidateMatch match;
+  };
+  std::vector<Viable> viable;
+  if (same_kind.size() == 1) {
+    GenericMethodDecl const* candidate = same_kind.front();
+    GenericCandidateMatch match = match_generic_candidate(
+        *candidate->declaration, candidate->unit, candidate->owner_bindings, call,
+        arguments, explicit_list);
+    choice.declaration = candidate;
+    if (!match.rejected) choice.bindings = match.bindings;
     return choice;
+  }
+  for (const GenericMethodDecl* candidate : same_kind) {
+    GenericCandidateMatch match = match_generic_candidate(
+        *candidate->declaration, candidate->unit, candidate->owner_bindings, call,
+        arguments, explicit_list);
+    if (!match.rejected) viable.push_back({candidate, std::move(match)});
   }
   if (viable.empty()) {
     error(span, DiagId::SemaArgumentCount,
@@ -627,45 +649,49 @@ HirBuilder::GenericMethodChoice HirBuilder::choose_generic_method(
     return choice;
   }
   std::vector<bool> consumed(viable.size(), false);
-  std::vector<std::pair<const GenericMethodDecl*, std::vector<std::pair<int, int>>>>
-      ordered;
+  std::vector<std::size_t> ordered;
   for (std::size_t i = 0; i < viable.size(); ++i) {
     if (consumed[i]) continue;
     std::vector<std::size_t> members;
     for (std::size_t j = i; j < viable.size(); ++j) {
       if (consumed[j]) continue;
       if (j == i ||
-          (viable[i].first->unit == viable[j].first->unit &&
-           same_generic_signature(*viable[i].first->declaration,
-                                  *viable[j].first->declaration))) {
+          (viable[i].method->unit == viable[j].method->unit &&
+           same_generic_signature(*viable[i].method->declaration,
+                                  *viable[j].method->declaration))) {
         consumed[j] = true;
         members.push_back(j);
       }
     }
     std::size_t winner = members.front();
     for (std::size_t member : members) {
-      if (func_has_where(*viable[member].first->declaration)) {
+      if (func_has_where(*viable[member].method->declaration)) {
         winner = member;
         break;
       }
     }
-    ordered.push_back(viable[winner]);
+    ordered.push_back(winner);
   }
+  const auto select = [&](std::size_t index) {
+    choice.declaration = viable[index].method;
+    choice.bindings = viable[index].match.bindings;
+  };
   if (ordered.size() == 1) {
-    choice.declaration = ordered.front().first;
+    select(ordered.front());
     return choice;
   }
-  for (const auto& [candidate, quality] : ordered) {
+  for (std::size_t candidate : ordered) {
     bool best = true;
-    for (const auto& [other, other_quality] : ordered) {
+    for (std::size_t other : ordered) {
       if (other == candidate) continue;
-      if (!quality_dominates(quality, other_quality)) {
+      if (!quality_dominates(viable[candidate].match.quality,
+                             viable[other].match.quality)) {
         best = false;
         break;
       }
     }
     if (best) {
-      choice.declaration = candidate;
+      select(candidate);
       return choice;
     }
   }
@@ -719,7 +745,8 @@ std::optional<FuncId> HirBuilder::resolve_generic_method(
     TypeId owner, const GenericMethodDecl& generic, const ast::FieldExpr& member,
     const hir::HirPlace& receiver, bool via_pointer, const ast::CallExpr& call, Span span,
     std::vector<HirExprId>& args, const std::vector<TypeId>* explicit_types,
-    bool is_static, TypeId expected) {
+    bool is_static, TypeId expected,
+    const std::unordered_map<InternedString, TypeId>* inferred_bindings) {
   const ast::FuncDecl* declaration = generic.declaration;
   {
     std::string unmet;
@@ -794,6 +821,13 @@ std::optional<FuncId> HirBuilder::resolve_generic_method(
         }
         type_bindings_[declaration->type_params[i]] = (*explicit_types)[i];
       }
+    }
+  }
+  if (inferred_bindings != nullptr) {
+    for (const auto& [parameter, bound] : *inferred_bindings) {
+      if (!types_.valid(bound) || types_.is_error(bound)) continue;
+      if (type_bindings_.contains(parameter)) continue;
+      type_bindings_[parameter] = bound;
     }
   }
   for (std::size_t i = 0; i < declaration->type_params.size(); ++i) {

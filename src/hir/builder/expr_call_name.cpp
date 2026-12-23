@@ -387,14 +387,16 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
         }
         const std::string generic_name(interner_.view(callee_name));
         const auto candidates = find_generic_functions(generic_name);
-        const auto* generic =
-            choose_generic_function(candidates, call, expr.span, generic_name);
+        std::unordered_map<InternedString, TypeId> generic_bindings;
+        const auto* generic = choose_generic_function(candidates, call, expr.span,
+                                                      generic_name, &generic_bindings);
         if (generic == nullptr && !candidates.empty()) return make_error(expr.span);
         if (generic != nullptr) {
           std::vector<HirExprId> explicit_args;
           if (auto instance = resolve_generic_call(*generic, callee_name, call,
                                                    expr.span, explicit_args,
-                                                   &explicit_types, expected)) {
+                                                   &explicit_types, expected,
+                                                   &generic_bindings)) {
             fill_default_arguments(*instance, explicit_args, expr.span);
             const TypeId result = unit_.function(*instance).return_type;
             note_call_arguments(*instance, 0, explicit_args, expr.span);
@@ -743,13 +745,15 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
       }
       if (!callee) {
         const auto& candidates = load_generics();
+        std::unordered_map<InternedString, TypeId> generic_bindings;
         const auto* generic = choose_generic_function(
-            candidates, call, expr.span, interner_.view(callee_name));
+            candidates, call, expr.span, interner_.view(callee_name),
+            &generic_bindings);
         if (generic == nullptr && !candidates.empty()) return make_error(expr.span);
         if (generic != nullptr) {
           if (auto instance = resolve_generic_call(*generic, callee_name, call,
                                                    expr.span, generic_args, nullptr,
-                                                   expected)) {
+                                                   expected, &generic_bindings)) {
             fill_default_arguments(*instance, generic_args, expr.span);
             callee = instance;
             generic_resolved = true;
@@ -827,7 +831,8 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
             const auto instance = resolve_generic_method(
                 current_method_owner_, *chosen.declaration, member,
                 hir::HirPlace{current_this_, {}}, true, call, expr.span, generic_args,
-                call.type_args.empty() ? nullptr : &explicit_types, false, expected);
+                call.type_args.empty() ? nullptr : &explicit_types, false, expected,
+                &chosen.bindings);
             if (!instance.has_value()) return make_error(expr.span);
             fill_default_arguments(*instance, generic_args, expr.span);
             const hir::HirFunction& function = unit_.function(*instance);

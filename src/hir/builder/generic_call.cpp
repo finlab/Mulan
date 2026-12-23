@@ -55,7 +55,8 @@ using namespace hir_detail;
 std::optional<FuncId> HirBuilder::resolve_generic_call(
     const GenericFuncDecl& generic, InternedString name, const ast::CallExpr& call, Span span,
     std::vector<HirExprId>& args, const std::vector<TypeId>* explicit_types,
-    TypeId expected) {
+    TypeId expected,
+    const std::unordered_map<InternedString, TypeId>* inferred_bindings) {
   const ast::FuncDecl* declaration = generic.declaration;
   std::size_t required_params = declaration->params.size();
   while (required_params > 0 &&
@@ -123,6 +124,13 @@ std::optional<FuncId> HirBuilder::resolve_generic_call(
           type_bindings_[declaration->type_params[i]] = (*explicit_types)[type_index++];
         }
       }
+    }
+  }
+  if (inferred_bindings != nullptr) {
+    for (const auto& [parameter, bound] : *inferred_bindings) {
+      if (!types_.valid(bound) || types_.is_error(bound)) continue;
+      if (type_bindings_.contains(parameter)) continue;
+      type_bindings_[parameter] = bound;
     }
   }
   for (std::size_t i = 0; i < declaration->type_params.size(); ++i) {

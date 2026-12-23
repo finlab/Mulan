@@ -170,6 +170,7 @@ add_library(muc_core STATIC
   src/hir/builder/infer_expr.cpp
   src/hir/builder/infer_generic.cpp
   src/hir/builder/infer_call.cpp
+  src/hir/builder/overload_solver.cpp
   src/hir/builder/escape.cpp
   src/hir/builder/lambda.cpp
   src/hir/builder/expr.cpp

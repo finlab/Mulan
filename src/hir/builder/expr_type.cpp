@@ -98,7 +98,8 @@ std::optional<FuncId> HirBuilder::select_constructor(
     const std::vector<CallArgumentInfo> arguments = classify_call_arguments(args);
     std::vector<std::pair<FuncId, std::vector<std::pair<int, int>>>> viable;
     for (FuncId id : matches) {
-      if (auto quality = rank_candidate(id, 1, arguments); quality.has_value()) {
+      if (auto quality = match_concrete_candidate(id, 1, args, arguments);
+          quality.has_value()) {
         viable.emplace_back(id, std::move(*quality));
       }
     }

@@ -47,7 +47,7 @@ std::optional<TypeId> HirBuilder::infer_overload_return(
   std::vector<Viable> viable;
   for (FuncId id : candidates) {
     if (!id.valid()) continue;
-    if (auto quality = rank_candidate(id, first_param, arguments);
+    if (auto quality = match_concrete_candidate(id, first_param, call.args, arguments);
         quality.has_value()) {
       viable.push_back({id, std::move(*quality)});
     }
@@ -224,7 +224,8 @@ std::optional<TypeId> HirBuilder::infer_field_call_impl(const ast::CallExpr& cal
   bool single_viable = true;
   if (resolution.found && resolution.id.valid() && has_generic) {
     const std::vector<CallArgumentInfo> arguments = classify_call_arguments(call.args);
-    single_viable = rank_candidate(resolution.id, 1, arguments).has_value();
+    single_viable =
+        match_concrete_candidate(resolution.id, 1, call.args, arguments).has_value();
   }
   if (resolution.found && resolution.id.valid() && single_viable) {
     return infer_callee_result_type(resolution.id);

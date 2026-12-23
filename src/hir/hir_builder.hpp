@@ -740,12 +740,14 @@ class HirBuilder {
       const hir::HirPlace& receiver, bool via_pointer, const ast::CallExpr& call, Span span,
       std::vector<HirExprId>& args,
       const std::vector<TypeId>* explicit_types = nullptr, bool is_static = false,
-      TypeId expected = TypeId{});
+      TypeId expected = TypeId{},
+      const std::unordered_map<InternedString, TypeId>* inferred_bindings = nullptr);
   [[nodiscard]] std::optional<FuncId> resolve_generic_call(
       const GenericFuncDecl& generic, InternedString name, const ast::CallExpr& call, Span span,
       std::vector<HirExprId>& args,
       const std::vector<TypeId>* explicit_types = nullptr,
-      TypeId expected = TypeId{});
+      TypeId expected = TypeId{},
+      const std::unordered_map<InternedString, TypeId>* inferred_bindings = nullptr);
   // Converts arguments built before generic inference completed to the instantiated
   // parameter types (for example a function pointer passed to a `delegate` parameter).
   void coerce_generic_call_args(FuncId instance, const ast::CallExpr& call,
@@ -1874,11 +1876,37 @@ class HirBuilder {
       const std::vector<std::pair<InternedString, TypeId>>& owner_bindings,
       const std::vector<CallArgumentInfo>& arguments,
       const std::vector<TypeId>* explicit_types);
+  // Shared generic-candidate matching: per-argument expected-type inference, structural
+  // binding, conversion/mode quality and where-constraint filtering. Unlike the legacy
+  // structural filter, a bound type parameter accepts an implicitly convertible argument
+  // and the returned bindings seed the lowering inference so it need not re-derive them.
+  struct GenericCandidateMatch {
+    bool rejected = false;
+    std::unordered_map<InternedString, TypeId> bindings;
+    std::vector<std::pair<int, int>> quality;
+  };
+  [[nodiscard]] GenericCandidateMatch match_generic_candidate(
+      const ast::FuncDecl& declaration, std::uint32_t unit,
+      const std::vector<std::pair<InternedString, TypeId>>& owner_bindings,
+      const ast::CallExpr& call, const std::vector<CallArgumentInfo>& arguments,
+      const std::vector<TypeId>* explicit_types);
+  // Per-candidate argument typing for concrete overloads: arguments are re-inferred with
+  // the candidate's parameter type as expected before conversion/mode ranking.
+  [[nodiscard]] std::optional<std::vector<std::pair<int, int>>>
+  match_arguments_with_expected(const std::vector<CallArgumentInfo>& arguments,
+                                const std::vector<ast::Expr*>& args,
+                                const std::vector<OverloadParameter>& parameters);
+  [[nodiscard]] std::optional<std::vector<std::pair<int, int>>>
+  match_concrete_candidate(FuncId function, std::size_t first_param,
+                           const std::vector<ast::Expr*>& args,
+                           const std::vector<CallArgumentInfo>& arguments);
   // Selects the unique viable generic candidate; reports no-match/ambiguity and returns
   // nullptr (callers distinguish "no candidates" from "reported" via the input size).
+  // `inferred_bindings` receives the selected candidate's inferred type arguments.
   [[nodiscard]] const GenericFuncDecl* choose_generic_function(
       const std::vector<const GenericFuncDecl*>& candidates, const ast::CallExpr& call,
-      Span span, std::string_view what);
+      Span span, std::string_view what,
+      std::unordered_map<InternedString, TypeId>* inferred_bindings = nullptr);
   std::unordered_map<std::string, FuncId> generic_func_instances_;
   struct GenericMethodDecl {
     const ast::FuncDecl* declaration = nullptr;
@@ -1908,6 +1936,7 @@ class HirBuilder {
   struct GenericMethodChoice {
     const GenericMethodDecl* declaration = nullptr;
     bool reported = false;
+    std::unordered_map<InternedString, TypeId> bindings;
   };
   [[nodiscard]] GenericMethodChoice choose_generic_method(
       const std::vector<GenericMethodDecl>& candidates, const ast::CallExpr& call,

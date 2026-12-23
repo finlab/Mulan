@@ -431,7 +431,12 @@ std::optional<TypeId> HirBuilder::infer_expr_impl(const ast::Expr& expr, TypeId 
       const TypeId expected_element =
           expected_array_like ? types_.info(expected_base).element : TypeId{};
       if (array.elements.empty()) {
-        if (expected_array_like) return done(expected_base);
+        if (expected_array_like) {
+          // A static target needs its exact length here; a shorter non-empty literal is
+          // default-filled at build time, not treated as the target array type.
+          if (types_.kind(expected_base) == TypeKind::Array) return done(std::nullopt);
+          return done(expected_base);
+        }
         return done(std::nullopt);
       }
       TypeId element{};
@@ -505,7 +510,19 @@ std::optional<TypeId> HirBuilder::infer_expr_impl(const ast::Expr& expr, TypeId 
         if (expected_array_like) return done(expected_base);
         return done(std::nullopt);
       }
-      if (expected_array_like) return done(expected_base);
+      if (expected_array_like) {
+        if (types_.kind(expected_base) == TypeKind::Array) {
+          const std::uint32_t expected_length = types_.info(expected_base).length;
+          if (expected_length == count) return done(expected_base);
+          if (expected_length > count && element.valid()) {
+            // Fewer elements than the target static array: report the literal's own array
+            // type so overload ranking does not treat it as an exact target match.
+            return done(types_.array_of(types_.unqualified(element), count));
+          }
+          return done(std::nullopt);
+        }
+        return done(expected_base);
+      }
       if (!element.valid()) return done(std::nullopt);
       return done(types_.array_of(element, count));
     }
