@@ -341,7 +341,12 @@ std::optional<TypeId> HirBuilder::peek_type(std::string_view name) {
   if (found != type_symbols_.end()) {
     std::optional<TypeId> result;
     for (const TypeSymbol& symbol : found->second) {
-      if (!can_see(symbol.unit, symbol.visibility)) continue;
+      // A type reached through a used unit's public signature is visible too (S15.4.R02),
+      // so `Enum.Variant` works right after `use` of the unit that names the enum.
+      if (!can_see(symbol.unit, symbol.visibility) &&
+          !closure_visible(current_unit_, symbol.unit, name)) {
+        continue;
+      }
       if (symbol.unit == current_unit_) return symbol.type;
       if (result.has_value()) return std::nullopt;  // ambiguous
       result = symbol.type;
@@ -351,7 +356,8 @@ std::optional<TypeId> HirBuilder::peek_type(std::string_view name) {
   if (const auto alias = aliases_.find(std::string(name)); alias != aliases_.end()) {
     const AliasSymbol* chosen = nullptr;
     for (const AliasSymbol& symbol : alias->second) {
-      if (!can_see(symbol.unit, symbol.visibility) ||
+      if ((!can_see(symbol.unit, symbol.visibility) &&
+           !closure_visible(current_unit_, symbol.unit, name)) ||
           symbol.declaration == nullptr || !symbol.declaration->type_params.empty()) {
         continue;
       }

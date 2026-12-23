@@ -870,7 +870,9 @@ public struct StringBuilder {
         buffer = GrowableBuffer<byte>();
     }
 
-    public StringBuilder(const ref StringBuilder other) noexcept {
+    // Copy hooks allocate a fresh buffer and may raise OutOfMemoryError, so they are not
+    // noexcept (move and destructor hooks remain noexcept).
+    public StringBuilder(const ref StringBuilder other) {
         buffer = other.buffer.clone();
     }
 
@@ -878,7 +880,7 @@ public struct StringBuilder {
         buffer = move other.buffer;
     }
 
-    public void operator=(const ref StringBuilder other) noexcept {
+    public void operator=(const ref StringBuilder other) {
         if (&other == this) { return; }
         buffer = other.buffer.clone();
     }

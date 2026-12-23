@@ -138,7 +138,7 @@ namespace codegen_detail {
               }
               llvm::Value* invalid = builder.CreateICmpUGE(
                   count, llvm::ConstantInt::get(i64_type, bits));
-              add_failure(invalid);
+              llvm::Value* shift_overflow = nullptr;
               if (is_signed && data.op == BinaryOp::ShiftLeft) {
                 llvm::Value* count_as_ty =
                     count_ty->getBitWidth() < bits
@@ -150,7 +150,15 @@ namespace codegen_detail {
                     invalid, llvm::ConstantInt::get(ty, 0), count_as_ty);
                 llvm::Value* shifted = builder.CreateShl(lhs, safe_count);
                 llvm::Value* restored = builder.CreateAShr(shifted, safe_count);
-                add_failure(builder.CreateICmpNE(restored, lhs));
+                shift_overflow = builder.CreateICmpNE(restored, lhs);
+              }
+              if (shift_overflow != nullptr && data.overflow_fail.valid()) {
+                // A count out of range and a signed result overflow raise distinct messages.
+                branch_on_failure(builder, invalid, data.fail);
+                branch_on_failure(builder, shift_overflow, data.overflow_fail);
+              } else {
+                add_failure(invalid);
+                if (shift_overflow != nullptr) add_failure(shift_overflow);
               }
             } else if (is_signed && (data.op == BinaryOp::Add ||
                                      data.op == BinaryOp::Subtract ||

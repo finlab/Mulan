@@ -265,7 +265,10 @@ class Printer {
             line(3, "check_arith " + std::string(binary_op_name(data.op)) + " " +
                         operand(function, data.lhs) + ", " +
                         operand(function, data.rhs) + " else bb" +
-                        std::to_string(data.fail.value()));
+                        std::to_string(data.fail.value()) +
+                        (data.overflow_fail.valid()
+                             ? " overflow bb" + std::to_string(data.overflow_fail.value())
+                             : ""));
           } else if constexpr (std::is_same_v<T, mir::CheckFloatToIntStmt>) {
             line(3, "check_float_to_int " + operand(function, data.value) + " -> " +
                         std::string(types_.name(data.to)) + " else bb" +

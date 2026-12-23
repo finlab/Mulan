@@ -292,6 +292,9 @@ struct CheckArithmeticStmt {
   Operand lhs;
   Operand rhs;
   BlockId fail;  // raised as ArithmeticError when the check fails
+  // Signed `<<` result overflow only: when valid, that failure branches here instead of
+  // `fail` so the two shift errors raise distinct messages. Invalid when unused.
+  BlockId overflow_fail;
   CheckPolicy policy = CheckPolicy::AlwaysCheck;
 };
 

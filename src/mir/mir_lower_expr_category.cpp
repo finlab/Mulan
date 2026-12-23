@@ -852,6 +852,12 @@ mir::Operand MirLowering::lower_expr_binary(const hir::HirExpr& expr,
         message = "signed integer overflow in multiplication";
       }
       check.fail = emit_raise(types_.arithmetic_error_type(), expr.span, message);
+      if (data.op == BinaryOp::ShiftLeft && signed_type) {
+        // A valid count whose signed result overflows is reported separately from an
+        // out-of-range count ("invalid shift count").
+        check.overflow_fail = emit_raise(types_.arithmetic_error_type(), expr.span,
+                                         "signed shift overflow");
+      }
       emit(mir::Stmt{expr.span, std::move(check)});
     }
   }

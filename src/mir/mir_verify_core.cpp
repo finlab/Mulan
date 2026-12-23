@@ -448,6 +448,10 @@ namespace mir_verify_detail {
               }
               check_fail_block(function, data.fail, types_.arithmetic_error_type(),
                                "arithmetic check");
+              if (data.overflow_fail.valid()) {
+                check_fail_block(function, data.overflow_fail,
+                                 types_.arithmetic_error_type(), "shift overflow check");
+              }
               check_policy(data.policy, statement.unsafe, "arithmetic check");
 
             } else if constexpr (std::is_same_v<T, mir::CheckFloatToIntStmt>) {

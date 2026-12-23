@@ -71,6 +71,11 @@ namespace mir_verify_detail {
             predecessors[arithmetic_check->fail.value()].push_back(
                 BlockId{static_cast<std::uint32_t>(b)});
           }
+          if (arithmetic_check->overflow_fail.valid() &&
+              arithmetic_check->overflow_fail.value() < blocks) {
+            predecessors[arithmetic_check->overflow_fail.value()].push_back(
+                BlockId{static_cast<std::uint32_t>(b)});
+          }
         } else if (const auto* float_check =
                        std::get_if<mir::CheckFloatToIntStmt>(&statement.data)) {
           if (float_check->fail.valid() && float_check->fail.value() < blocks) {
@@ -597,9 +602,11 @@ namespace mir_verify_detail {
       std::visit(
           [&](const auto& data) {
             using T = std::decay_t<decltype(data)>;
-            if constexpr (std::is_same_v<T, mir::CheckBoundsStmt> ||
+            if constexpr (std::is_same_v<T, mir::CheckArithmeticStmt>) {
+              apply(data.fail);
+              if (data.overflow_fail.valid()) apply(data.overflow_fail);
+            } else if constexpr (std::is_same_v<T, mir::CheckBoundsStmt> ||
                           std::is_same_v<T, mir::CheckNullStmt> ||
-                          std::is_same_v<T, mir::CheckArithmeticStmt> ||
                           std::is_same_v<T, mir::CheckFloatToIntStmt> ||
                           std::is_same_v<T, mir::CheckEnumValueStmt> ||
                           std::is_same_v<T, mir::BorrowCheckStmt> ||

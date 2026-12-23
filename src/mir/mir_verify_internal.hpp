@@ -251,9 +251,11 @@ class Verifier {
     std::visit(
         [&](const auto& data) {
           using T = std::decay_t<decltype(data)>;
-          if constexpr (std::is_same_v<T, mir::CheckBoundsStmt> ||
+          if constexpr (std::is_same_v<T, mir::CheckArithmeticStmt>) {
+            fn(data.fail);
+            if (data.overflow_fail.valid()) fn(data.overflow_fail);
+          } else if constexpr (std::is_same_v<T, mir::CheckBoundsStmt> ||
                         std::is_same_v<T, mir::CheckNullStmt> ||
-                        std::is_same_v<T, mir::CheckArithmeticStmt> ||
                         std::is_same_v<T, mir::CheckFloatToIntStmt> ||
                         std::is_same_v<T, mir::CheckEnumValueStmt> ||
                         std::is_same_v<T, mir::TagCheckStmt> ||

@@ -694,15 +694,21 @@ public:
         return "";
     }
 
-    // Pads to `width` with `fill`; align 0 = left, 1 = right, 2 = center.
+    // Pads to `width` display columns (Unicode code points, so multi-byte text aligns by
+    // character) with `fill`; align 0 = left, 1 = right, 2 = center.
     public static String __pad(String value, isize width, char fill, int align) {
         if align < 0 or align > 2 { throw InvalidOperationError(); }
-        if width <= value.length() { return value; }
-        // SAFETY: the fresh buffer is exactly `width` bytes; every byte is written below.
+        isize columns = 0;
+        for i in 0..value.length() {
+            if value.is_boundary(i) { columns += 1; }
+        }
+        if width <= columns { return value; }
+        // SAFETY: the fresh buffer is exactly `size` bytes and every byte is written below.
         unsafe {
-            byte[] buffer = new byte[width];
-            for i in 0..width { buffer[i] = fill as byte; }
-            const isize left_over = width - value.length();
+            const isize size = width - columns + value.length();
+            byte[] buffer = new byte[size];
+            for i in 0..size { buffer[i] = fill as byte; }
+            const isize left_over = width - columns;
             isize offset = 0;
             if align == 1 {
                 offset = left_over;
@@ -710,7 +716,7 @@ public:
                 offset = left_over / 2;
             }
             for i in 0..value.length() { buffer[offset + i] = value.byte_unchecked(i); }
-            return String.__from_owned(buffer, width);
+            return String.__from_owned(buffer, size);
         }
     }
 }
