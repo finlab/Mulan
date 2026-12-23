@@ -476,12 +476,23 @@ std::optional<FuncId> HirBuilder::select_constructor(
     return std::nullopt;
   }
   std::vector<FuncId> matches;
+  std::string constraint_message;
+  const auto accept = [&](FuncId id) {
+    std::string unmet;
+    if (!method_constraints_hold(id, &unmet)) {
+      if (constraint_message.empty()) {
+        constraint_message = unmet.empty() ? "requires an unsatisfied constraint" : unmet;
+      }
+      return;
+    }
+    matches.push_back(id);
+  };
   for (FuncId id : found->second) {
     const hir::HirFunction& function = unit_.function(id);
     const std::size_t param_count =
         function.params.size() > 0 ? function.params.size() - 1 : 0;
     if (!any_named) {
-      if (param_count == argc) matches.push_back(id);
+      if (param_count == argc) accept(id);
       continue;
     }
     if (argc != param_count || names.size() != argc) continue;
@@ -507,7 +518,7 @@ std::optional<FuncId> HirBuilder::select_constructor(
       }
       seen[*slot] = true;
     }
-    if (ok) matches.push_back(id);
+    if (ok) accept(id);
   }
   if (matches.size() > 1 && !any_named) {
     const std::vector<CallArgumentInfo> arguments = classify_call_arguments(args);
@@ -539,9 +550,15 @@ std::optional<FuncId> HirBuilder::select_constructor(
   }
   if (matches.size() == 1) return matches.front();
   if (matches.empty()) {
-    error(span, DiagId::SemaArgumentCount,
-          "no constructor of '" + std::string(types_.name(type)) + "' matches " +
-              std::to_string(argc) + " argument(s)");
+    if (!constraint_message.empty()) {
+      // Distinguish an unsatisfied `where` constraint from an arity mismatch.
+      error(span, DiagId::SemaUnsupported,
+            "constructor of '" + std::string(types_.name(type)) + "' " + constraint_message);
+    } else {
+      error(span, DiagId::SemaArgumentCount,
+            "no constructor of '" + std::string(types_.name(type)) + "' matches " +
+                std::to_string(argc) + " argument(s)");
+    }
   } else {
     error(span, DiagId::SemaAmbiguous,
           "constructor call for '" + std::string(types_.name(type)) +

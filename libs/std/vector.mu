@@ -559,7 +559,9 @@ public:
         this.state = new VectorState<T>();
     }
 
-    public implicit Vector(Elements<T> xs) {
+    // Elements<T> is a read-only borrowed view, so filling a vector from it copies each
+    // element; move-only element types must use push_back with explicit moves instead.
+    public implicit Vector(Elements<T> xs) where T: copyable(T) {
         this.state = new VectorState<T>();
         const isize count = xs.length();
         this.state.reserve(count);

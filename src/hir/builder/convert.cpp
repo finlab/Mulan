@@ -476,6 +476,8 @@ bool HirBuilder::can_implicitly_convert(TypeId from, TypeId to) const {
         current_method_owner_ != target) {
       continue;
     }
+    // `method_constraints_hold` restores the binding state it touches; this query is const.
+    if (!const_cast<HirBuilder*>(this)->method_constraints_hold(id)) continue;
     const hir::HirLocal& param = function.locals[function.params[1].value()];
     const bool by_ref = param.mode == hir::ParamMode::ConstRef;
     if (param.mode != hir::ParamMode::Value && !by_ref) continue;
@@ -533,6 +535,16 @@ bool HirBuilder::try_implicit_conversion(HirExprId& value, TypeId expected, Span
     if (rank < 0) continue;
     if (by_ref && rank == 0 && !is_place_value(value) &&
         !can_convert_to_elements(source, param_type)) {
+      continue;
+    }
+    // An implicit constructor whose `where` constraint fails for this target type is not a
+    // conversion candidate; remember why so `coerce` can name the unmet constraint.
+    std::string unmet;
+    if (!method_constraints_hold(id, &unmet)) {
+      if (implicit_conversion_unmet_.empty()) {
+        implicit_conversion_unmet_ =
+            unmet.empty() ? "requires an unsatisfied constraint" : unmet;
+      }
       continue;
     }
     viable.push_back({id, rank});

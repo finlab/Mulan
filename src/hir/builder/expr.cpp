@@ -38,7 +38,14 @@ HirExprId HirBuilder::coerce(HirExprId value, TypeId expected, Span span) {
   const TypeId actual = unit_.expr(value).type;
   if (allow_void_value_tail_ && types_.is_void(actual)) return value;
   HirExprId converted = value;
+  implicit_conversion_unmet_.clear();
   if (convert_to(converted, expected, implicit_conversion_allowed())) return converted;
+  if (!implicit_conversion_unmet_.empty()) {
+    error(span, DiagId::SemaUnsupported,
+          "constructor of '" + type_name(expected) + "' " + implicit_conversion_unmet_);
+    implicit_conversion_unmet_.clear();
+    return value;
+  }
   error(span, DiagId::SemaTypeMismatch,
         "cannot convert '" + type_name(actual) + "' to '" + type_name(expected) + "'");
   return value;

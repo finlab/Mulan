@@ -293,6 +293,9 @@ class HirBuilder {
   // Whether the expression root currently being lowered allows `implicit` conversion on its
   // final expected-type coercion (assignments and operator operands suppress it).
   std::vector<bool> implicit_conversion_stack_;
+  // Why the last `try_implicit_conversion` found no viable constructor (an unmet `where`
+  // constraint); read by `coerce` to pick a more specific diagnostic.
+  std::string implicit_conversion_unmet_;
   [[nodiscard]] HirStmtId build_assignment(const ast::AssignStmt& assign);
   // Compound assignments read and write one place; materialize each index once and return a
   // write-only copy whose projections reference distinct read nodes.

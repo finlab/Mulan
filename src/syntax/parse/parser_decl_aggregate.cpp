@@ -327,6 +327,12 @@ ast::StructDecl* Parser::parse_struct_decl(ast::Visibility visibility,
         continue;
       }
       const bool ctor_noexcept = match(TokenKind::KwNoexcept);
+      // A constructor cannot declare type parameters of its own (S10.3.R01.8), so a `where`
+      // clause here constrains the enclosing type's parameters (same rule as methods).
+      std::vector<InternedString> ctor_type_params;
+      std::vector<ast::ConstraintExpr*> ctor_type_constraints;
+      std::vector<std::pair<InternedString, ast::ConstraintExpr*>> ctor_outer_constraints;
+      parse_where_clause(ctor_type_params, ctor_type_constraints, &ctor_outer_constraints);
       std::vector<ast::MemberInit> member_inits;
       if (match(TokenKind::Colon)) {
         do {
@@ -389,6 +395,7 @@ ast::StructDecl* Parser::parse_struct_decl(ast::Visibility visibility,
         }
       }
       ctor->is_noexcept = ctor_noexcept;
+      ctor->outer_constraints = std::move(ctor_outer_constraints);
       ctor->member_inits = std::move(member_inits);
       ctor->is_private = member_private;
       methods.push_back(ctor);
