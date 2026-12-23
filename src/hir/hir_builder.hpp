@@ -409,6 +409,9 @@ class HirBuilder {
                                                            const ast::Expr& expr,
                                                            TypeId expected,
                                                            bool want_ref_pointer);
+  [[nodiscard]] HirExprId build_named_type_call(TypeId named_type, InternedString callee_name,
+                                                const ast::CallExpr& call,
+                                                const ast::Expr& expr, TypeId expected);
   // Builds a generic struct value from a constructor/aggregate call once its instance is
   // known (shared by explicit/expected targets and argument inference).
   [[nodiscard]] HirExprId build_generic_struct_value(TypeId struct_type,

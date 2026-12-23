@@ -6690,6 +6690,53 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 891 — 2026-12-23
+
+Overload resolution and type inference redesign (Phase 0–4; design:
+`Mulan-Agents:spec/design_spec/overload-resolution.md`, record:
+`Mulan-Agents:discuss/2026-12-23-overload-inference-redesign.md`). Language semantics are
+unchanged; only the inference/overload algorithm and its implementation structure change.
+
+- Pure recursive type query `infer_expr_type(expr, expected?)`
+  (`src/hir/builder/infer_expr.cpp`, `infer_call.cpp`, `infer_generic.cpp`,
+  `infer_shared.hpp`): common numeric type for binary operators, conditional/`match` common
+  types, expected integer literal adaptation, field/index chains, array literals (expected
+  element adaptation and static-array length handling), generic candidate return types with
+  `where` filtering, and per-query/per-session memoization (`InferQueryState`). The unsound
+  `guess_expr_type` heuristic and its compatibility wrapper are removed; all call sites use
+  `infer_expr_type`. `convert_to` treats an already-bound inference target as an ordinary
+  concrete conversion, and conditional/`match` lower their resolved expected type into
+  branches/arms.
+- Shared candidate matching (`src/hir/builder/overload_solver.cpp`, `overload_args.cpp`):
+  `match_generic_candidate` performs per-candidate expected-type argument inference, mode/
+  conversion quality and `where` filtering, returning bindings that seed
+  `resolve_generic_call`/`resolve_generic_method`; `match_arguments_with_expected` /
+  `match_concrete_candidate` do per-candidate expected typing for concrete overloads
+  (functions, methods, interface signatures, constructors). `match_type_pattern` is one
+  structural matcher with Strict (candidate), Expected (result-type backfill) and Loose
+  (generic construction) modes, shared by generic matching, expected fill and
+  `infer_generic_construction_types`. Two-phase generic argument binding processes
+  non-literal evidence before literal adaptation. Unknown argument types rank below exact
+  matches. `rank_candidate`, `pick_generic_function` and `generic_candidate_quality` are
+  removed.
+- Deferred-argument machinery (`DeferredArgument`, deferred build loop, deferred literal
+  fallback, `inference_needs_deferred_argument`, `inference_later_nonliteral_evidence`,
+  `build_deferred_argument`) is removed; generic arguments are built in source order with
+  the candidate-binding-derived expected types.
+- File split for the 1000-line convention: `expr_call_name.cpp` → +`expr_call_named.cpp`
+  (named-type construction) and `expr_call_generic.cpp` (generic construction lowering);
+  `generic.cpp` → +`generic_constraints.cpp`; `symbols.cpp` → +`overload_args.cpp`.
+- Tests: new regressions `infer_common_type` (binary/conditional/match common types,
+  field/index chains, nested generic calls including `sqrt(abs(-1.5) + 1.0)`),
+  `overload_expected_args`, `generic_expected_where`, `infer_expected_args` (lambda,
+  empty array and bare `None` expected arguments) and `generic_literal_order` (two-phase
+  literal binding with where overloads). Full regression 1522/1522, CTest 342/342;
+  clean build keeps the 8 pre-existing warnings.
+- Performance/size: codegen and MIR are unchanged; only HIR type inference / overload
+  selection changed. Stress probe `overload_stress.mu --check` ~68–70 ms (baseline ~85 ms
+  at build 890); full CTest ~71 s. No codegen/size L1 benchmark was run, so no
+  faster/smaller codegen claim is made.
+
 #### build 890 — 2026-12-23
 
 `std.math` and the minimal `std.random`, plus the cross-unit extern/normal name rule

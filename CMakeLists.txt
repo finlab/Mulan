@@ -171,6 +171,8 @@ add_library(muc_core STATIC
   src/hir/builder/infer_generic.cpp
   src/hir/builder/infer_call.cpp
   src/hir/builder/overload_solver.cpp
+  src/hir/builder/overload_args.cpp
+  src/hir/builder/generic_constraints.cpp
   src/hir/builder/escape.cpp
   src/hir/builder/lambda.cpp
   src/hir/builder/expr.cpp
@@ -182,6 +184,8 @@ add_library(muc_core STATIC
   src/hir/builder/array_literal.cpp
   src/hir/builder/expr_call.cpp
   src/hir/builder/expr_call_name.cpp
+  src/hir/builder/expr_call_named.cpp
+  src/hir/builder/expr_call_generic.cpp
   src/hir/builder/nonbinary.cpp
   src/hir/hir_printer.cpp
   src/hir/hir_references.cpp
