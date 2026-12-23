@@ -1172,103 +1172,18 @@ std::optional<std::vector<TypeId>> HirBuilder::infer_generic_construction_types(
   }
   std::unordered_map<InternedString, TypeId> bound;
   bool conflict = false;
-  const auto bind_pattern = [&](const auto& self, const ast::TypeExpr* pattern,
-                                TypeId actual) -> void {
-    if (pattern == nullptr || conflict || types_.is_error(actual)) return;
-    switch (pattern->kind) {
-      case ast::NodeKind::NamedType: {
-        const auto& named = static_cast<const ast::NamedType&>(*pattern);
-        if (std::find(type_params.begin(), type_params.end(), named.name) ==
-            type_params.end()) {
-          return;
-        }
-        if (types_.is_void(actual) || types_.is_null(actual)) return;
-        const TypeId concrete = types_.unqualified(actual);
-        const auto found = bound.find(named.name);
-        if (found == bound.end()) {
-          bound.emplace(named.name, concrete);
-        } else if (types_.unqualified(found->second) != concrete) {
-          conflict = true;
-        }
-        return;
-      }
-      case ast::NodeKind::GenericType: {
-        const auto& generic = static_cast<const ast::GenericType&>(*pattern);
-        const std::string_view pattern_name = interner_.view(generic.name);
-        const TypeId actual_base = types_.unqualified(actual);
-        if (const auto instance = generic_instance_args_.find(actual_base.value());
-            instance != generic_instance_args_.end() &&
-            instance->second.name == pattern_name) {
-          for (std::size_t i = 0;
-               i < generic.args.size() && i < instance->second.type_arguments.size(); ++i) {
-            self(self, generic.args[i], instance->second.type_arguments[i]);
-          }
-          return;
-        }
-        if (!types_.is_variant(actual_base)) return;
-        const TypeInfo& info = types_.info(actual_base);
-        const auto payload = [&](std::string_view alternative) -> std::optional<TypeId> {
-          for (const VariantAlt& alt : info.alternatives) {
-            if (alt.name == alternative && !alt.payload.empty()) return alt.payload[0];
-          }
-          return std::nullopt;
-        };
-        if (pattern_name == "Option" && generic.args.size() == 1) {
-          if (const auto some = payload("Some"); some.has_value()) {
-            self(self, generic.args[0], *some);
-          }
-        } else if (pattern_name == "Result" && generic.args.size() == 2) {
-          if (const auto ok = payload("Ok"); ok.has_value()) {
-            self(self, generic.args[0], *ok);
-          }
-          if (const auto err = payload("Err"); err.has_value()) {
-            self(self, generic.args[1], *err);
-          }
-        }
-        return;
-      }
-      case ast::NodeKind::PointerType: {
-        if (types_.is_pointer(actual) || types_.kind(actual) == TypeKind::Array) {
-          self(self, static_cast<const ast::PointerType&>(*pattern).element,
-               types_.info(types_.unqualified(actual)).element);
-        }
-        return;
-      }
-      case ast::NodeKind::ArrayType: {
-        const auto& array = static_cast<const ast::ArrayType&>(*pattern);
-        const bool matches =
-            array.length != nullptr
-                ? types_.kind(types_.unqualified(actual)) == TypeKind::Array
-                : types_.is_dynamic_array(actual);
-        if (matches) {
-          self(self, array.element, types_.info(types_.unqualified(actual)).element);
-        }
-        return;
-      }
-      case ast::NodeKind::FunctionType: {
-        const auto& function = static_cast<const ast::FunctionType&>(*pattern);
-        const TypeId actual_base = types_.unqualified(actual);
-        if (!types_.is_delegate(actual_base) &&
-            !types_.is_function_pointer(actual_base)) {
-          return;
-        }
-        const TypeInfo& info = types_.info(actual_base);
-        for (std::size_t i = 0; i < function.params.size() && i < info.fields.size(); ++i) {
-          self(self, function.params[i], info.fields[i].type);
-        }
-        if (function.return_type != nullptr) {
-          self(self, function.return_type, info.element);
-        }
-        return;
-      }
-      default: return;
-    }
-  };
+  TypePatternScope scope;
+  scope.structure = &declaration;
   for (std::size_t i = 0; i < patterns.size() && i < args.size(); ++i) {
     if (args[i] == nullptr) continue;
     const auto actual = infer_expr_type(*args[i]);
     if (!actual.has_value()) continue;
-    bind_pattern(bind_pattern, patterns[i], *actual);
+    const TypePatternResult outcome = match_type_pattern(
+        patterns[i], *actual, current_unit_, scope, bound, TypePatternMode::Loose);
+    if (outcome.conflict) {
+      conflict = true;
+      break;
+    }
   }
   if (conflict) {
     error(span, DiagId::SemaTypeMismatch,

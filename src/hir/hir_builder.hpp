@@ -1856,6 +1856,25 @@ class HirBuilder {
     std::unordered_map<InternedString, TypeId> bindings;
     std::vector<std::pair<int, int>> quality;
   };
+  // Shared structural type-pattern matcher used by generic candidate matching (Strict),
+  // expected-type backfill (Expected) and generic construction inference (Loose).
+  struct TypePatternScope {
+    const ast::FuncDecl* function = nullptr;
+    const ast::StructDecl* structure = nullptr;
+    const std::vector<std::pair<InternedString, TypeId>>* owner_bindings = nullptr;
+  };
+  enum class TypePatternMode : std::uint8_t { Strict, Expected, Loose };
+  struct TypePatternResult {
+    bool matched = true;
+    bool conflict = false;     // Loose: a type parameter was bound to two different types
+    bool undecidable = false;  // Strict: a concrete pattern could not be lowered
+  };
+  [[nodiscard]] std::optional<InternedString> pattern_type_param(
+      const TypePatternScope& scope, const ast::TypeExpr* type) const;
+  [[nodiscard]] TypePatternResult match_type_pattern(
+      const ast::TypeExpr* pattern, TypeId actual, std::uint32_t unit,
+      const TypePatternScope& scope,
+      std::unordered_map<InternedString, TypeId>& bindings, TypePatternMode mode);
   [[nodiscard]] GenericCandidateMatch match_generic_candidate(
       const ast::FuncDecl& declaration, std::uint32_t unit,
       const std::vector<std::pair<InternedString, TypeId>>& owner_bindings,

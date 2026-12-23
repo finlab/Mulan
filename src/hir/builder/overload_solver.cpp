@@ -28,38 +28,66 @@ namespace muc {
 using namespace hir_detail;
 using namespace infer_detail;
 
-bool HirBuilder::bind_expected_type_pattern(
-    const ast::TypeExpr* pattern, TypeId actual, std::uint32_t unit,
-    const ast::FuncDecl& declaration,
-    const std::vector<std::pair<InternedString, TypeId>>& owner_bindings,
-    std::unordered_map<InternedString, TypeId>& bindings) {
-  const auto owner_param = [&](InternedString name) {
-    for (const auto& [param, bound] : owner_bindings) {
+std::optional<InternedString> HirBuilder::pattern_type_param(
+    const TypePatternScope& scope, const ast::TypeExpr* type) const {
+  if (type == nullptr || type->kind != ast::NodeKind::NamedType) return std::nullopt;
+  const auto& named = static_cast<const ast::NamedType&>(*type);
+  if (scope.owner_bindings != nullptr) {
+    for (const auto& [param, bound] : *scope.owner_bindings) {
       (void)bound;
-      if (param == name) return true;
+      if (param == named.name) return named.name;
     }
-    return false;
-  };
-  const auto type_param_of = [&](const ast::TypeExpr* type) -> std::optional<InternedString> {
-    if (type == nullptr || type->kind != ast::NodeKind::NamedType) return std::nullopt;
-    const auto& named = static_cast<const ast::NamedType&>(*type);
-    if (owner_param(named.name)) return named.name;
-    for (std::size_t i = 0; i < declaration.type_params.size(); ++i) {
-      if (declaration.type_params[i] != named.name) continue;
-      if (i < declaration.value_params.size() && declaration.value_params[i]) {
-        return std::nullopt;
-      }
+  }
+  const auto scan = [&](const std::vector<InternedString>& params,
+                        const std::vector<bool>& value_params)
+      -> std::optional<InternedString> {
+    for (std::size_t i = 0; i < params.size(); ++i) {
+      if (params[i] != named.name) continue;
+      if (i < value_params.size() && value_params[i]) return std::nullopt;
       return named.name;
     }
     return std::nullopt;
   };
+  if (scope.function != nullptr) {
+    if (const auto found = scan(scope.function->type_params, scope.function->value_params);
+        found.has_value()) {
+      return found;
+    }
+  }
+  if (scope.structure != nullptr) {
+    if (const auto found = scan(scope.structure->type_params, scope.structure->value_params);
+        found.has_value()) {
+      return found;
+    }
+  }
+  return std::nullopt;
+}
+
+HirBuilder::TypePatternResult HirBuilder::match_type_pattern(
+    const ast::TypeExpr* pattern, TypeId actual, std::uint32_t unit,
+    const TypePatternScope& scope, std::unordered_map<InternedString, TypeId>& bindings,
+    TypePatternMode mode) {
+  TypePatternResult result;
   const auto visit = [&](const auto& self, const ast::TypeExpr* pat,
                          TypeId act) -> bool {
     if (pat == nullptr) return true;
-    if (!types_.valid(act) || types_.is_error(act) || types_.is_null(act)) return false;
+    if (!types_.valid(act) || types_.is_error(act)) {
+      return mode != TypePatternMode::Expected;
+    }
+    if (types_.is_void(act) || types_.is_null(act)) {
+      return mode != TypePatternMode::Expected;
+    }
     act = types_.unqualified(act);
-    if (const auto param = type_param_of(pat); param.has_value()) {
-      if (!bindings.contains(*param)) bindings[*param] = act;
+    if (const auto param = pattern_type_param(scope, pat); param.has_value()) {
+      const auto existing = bindings.find(*param);
+      if (existing == bindings.end()) {
+        bindings[*param] = act;
+        return true;
+      }
+      if (types_.unqualified(existing->second) == act) return true;
+      if (mode == TypePatternMode::Strict) return false;
+      if (mode == TypePatternMode::Expected) return true;
+      result.conflict = true;
       return true;
     }
     switch (pat->kind) {
@@ -68,34 +96,44 @@ bool HirBuilder::bind_expected_type_pattern(
           return self(self, static_cast<const ast::PointerType&>(*pat).element,
                       types_.info(act).element);
         }
-        return false;
+        return mode == TypePatternMode::Loose;
       }
       case ast::NodeKind::ArrayType: {
         const auto& array_pattern = static_cast<const ast::ArrayType&>(*pat);
         const bool dynamic = array_pattern.length == nullptr;
         if (types_.kind(act) == TypeKind::Array || types_.is_dynamic_array(act)) {
-          if (!dynamic && types_.kind(act) != TypeKind::Array) return false;
+          if (!dynamic && types_.kind(act) != TypeKind::Array) {
+            return mode == TypePatternMode::Loose;
+          }
           return self(self, array_pattern.element, types_.info(act).element);
         }
-        return false;
+        return mode == TypePatternMode::Loose;
       }
       case ast::NodeKind::FunctionType: {
-        if (!types_.is_function_pointer(act) && !types_.is_delegate(act)) return false;
+        if (!types_.is_function_pointer(act) && !types_.is_delegate(act)) {
+          return mode == TypePatternMode::Loose;
+        }
         const auto& function = static_cast<const ast::FunctionType&>(*pat);
         const TypeInfo& info = types_.info(act);
-        if (function.params.size() != info.fields.size()) return false;
+        if (mode == TypePatternMode::Expected &&
+            function.params.size() != info.fields.size()) {
+          return false;
+        }
         const auto callable_mode = [](ast::ParamMode ast_mode) {
           if (ast_mode == ast::ParamMode::Ref) return CallableParamMode::Ref;
           if (ast_mode == ast::ParamMode::ConstRef) return CallableParamMode::ConstRef;
           return CallableParamMode::Value;
         };
-        for (std::size_t i = 0; i < function.params.size(); ++i) {
-          const CallableParamMode pattern_mode =
-              i < function.param_modes.size() ? callable_mode(function.param_modes[i])
-                                              : CallableParamMode::Value;
-          const CallableParamMode actual_mode =
-              i < info.param_modes.size() ? info.param_modes[i] : CallableParamMode::Value;
-          if (pattern_mode != actual_mode) return false;
+        const std::size_t count = std::min(function.params.size(), info.fields.size());
+        for (std::size_t i = 0; i < count; ++i) {
+          if (mode != TypePatternMode::Loose) {
+            const CallableParamMode pattern_mode =
+                i < function.param_modes.size() ? callable_mode(function.param_modes[i])
+                                                : CallableParamMode::Value;
+            const CallableParamMode actual_mode =
+                i < info.param_modes.size() ? info.param_modes[i] : CallableParamMode::Value;
+            if (pattern_mode != actual_mode) return false;
+          }
           if (!self(self, function.params[i], info.fields[i].type)) return false;
         }
         return self(self, function.return_type, info.element);
@@ -108,10 +146,12 @@ bool HirBuilder::bind_expected_type_pattern(
           name = name.substr(dot + 1);
         }
         if (name == "Elements" && generic.args.size() == 1 &&
-            generic.args[0] != nullptr &&
-            (types_.is_elements(act) || types_.kind(act) == TypeKind::Array ||
-             types_.is_dynamic_array(act))) {
-          return self(self, generic.args[0], types_.info(act).element);
+            generic.args[0] != nullptr) {
+          if (types_.is_elements(act) || types_.kind(act) == TypeKind::Array ||
+              types_.is_dynamic_array(act)) {
+            return self(self, generic.args[0], types_.info(act).element);
+          }
+          return mode == TypePatternMode::Loose;
         }
         if (const auto found = generic_instance_args_.find(act.value());
             found != generic_instance_args_.end() && found->second.name == name) {
@@ -125,7 +165,7 @@ bool HirBuilder::bind_expected_type_pattern(
           }
           return true;
         }
-        if (!types_.is_variant(act)) return false;
+        if (!types_.is_variant(act)) return mode == TypePatternMode::Loose;
         const TypeInfo& info = types_.info(act);
         const auto payload_of = [&](std::string_view alternative_name,
                                     std::size_t index) -> std::optional<TypeId> {
@@ -141,27 +181,50 @@ bool HirBuilder::bind_expected_type_pattern(
           if (const auto some = payload_of("Some", 0); some.has_value()) {
             return self(self, generic.args[0], *some);
           }
-          return false;
+          return mode != TypePatternMode::Expected;
         }
         if (name == "Result" && generic.args.size() == 2) {
+          bool matched = true;
+          bool any = false;
           if (const auto ok = payload_of("Ok", 0); ok.has_value()) {
-            if (!self(self, generic.args[0], *ok)) return false;
+            any = true;
+            if (!self(self, generic.args[0], *ok)) matched = false;
           }
           if (const auto err = payload_of("Err", 0); err.has_value()) {
-            if (!self(self, generic.args[1], *err)) return false;
+            any = true;
+            if (!self(self, generic.args[1], *err)) matched = false;
           }
-          return payload_of("Ok", 0).has_value() || payload_of("Err", 0).has_value();
+          if (any) return matched;
+          return mode != TypePatternMode::Expected;
         }
-        return false;
+        return mode == TypePatternMode::Loose;
       }
       default: {
+        if (mode == TypePatternMode::Loose) return true;
         const TypeId lowered = lower_in_decl_unit(*pat, unit, bindings);
-        if (!types_.valid(lowered) || types_.is_error(lowered)) return false;
+        if (!types_.valid(lowered) || types_.is_error(lowered)) {
+          if (mode == TypePatternMode::Strict) result.undecidable = true;
+          return mode == TypePatternMode::Strict;
+        }
         return types_.unqualified(lowered) == act;
       }
     }
   };
-  return visit(visit, pattern, actual);
+  result.matched = visit(visit, pattern, actual);
+  return result;
+}
+
+bool HirBuilder::bind_expected_type_pattern(
+    const ast::TypeExpr* pattern, TypeId actual, std::uint32_t unit,
+    const ast::FuncDecl& declaration,
+    const std::vector<std::pair<InternedString, TypeId>>& owner_bindings,
+    std::unordered_map<InternedString, TypeId>& bindings) {
+  TypePatternScope scope;
+  scope.function = &declaration;
+  scope.owner_bindings = &owner_bindings;
+  return match_type_pattern(pattern, actual, unit, scope, bindings,
+                            TypePatternMode::Expected)
+      .matched;
 }
 
 HirBuilder::GenericCandidateMatch HirBuilder::match_generic_candidate(
@@ -229,26 +292,9 @@ HirBuilder::GenericCandidateMatch HirBuilder::match_generic_candidate(
   }
   std::unordered_map<InternedString, TypeId> bindings(owner_bindings.begin(),
                                                       owner_bindings.end());
-  const auto owner_param = [&](InternedString name) {
-    for (const auto& [param, bound] : owner_bindings) {
-      (void)bound;
-      if (param == name) return true;
-    }
-    return false;
-  };
-  const auto is_type_param = [&](const ast::TypeExpr* type) -> std::optional<InternedString> {
-    if (type == nullptr || type->kind != ast::NodeKind::NamedType) return std::nullopt;
-    const auto& named = static_cast<const ast::NamedType&>(*type);
-    if (owner_param(named.name)) return named.name;
-    for (std::size_t i = 0; i < declaration.type_params.size(); ++i) {
-      if (declaration.type_params[i] != named.name) continue;
-      if (i < declaration.value_params.size() && declaration.value_params[i]) {
-        return std::nullopt;
-      }
-      return named.name;
-    }
-    return std::nullopt;
-  };
+  TypePatternScope scope;
+  scope.function = &declaration;
+  scope.owner_bindings = &owner_bindings;
   if (explicit_types != nullptr) {
     if (explicit_types->size() > declaration.type_params.size()) {
       result.rejected = true;
@@ -266,7 +312,7 @@ HirBuilder::GenericCandidateMatch HirBuilder::match_generic_candidate(
   }
   const auto mentions_unbound = [&](const auto& self, const ast::TypeExpr* type) -> bool {
     if (type == nullptr) return false;
-    if (const auto param = is_type_param(type); param.has_value()) {
+    if (const auto param = pattern_type_param(scope, type); param.has_value()) {
       return !bindings.contains(*param);
     }
     switch (type->kind) {
@@ -289,128 +335,6 @@ HirBuilder::GenericCandidateMatch HirBuilder::match_generic_candidate(
         return self(self, function.return_type);
       }
       default: return false;
-    }
-  };
-  bool pattern_undecidable = false;
-  const auto match_pattern = [&](const auto& self, const ast::TypeExpr* pattern,
-                                 TypeId actual) -> bool {
-    if (pattern == nullptr) return true;
-    if (!types_.valid(actual) || types_.is_error(actual)) return true;
-    if (types_.is_void(actual) || types_.is_null(actual)) return true;
-    actual = types_.unqualified(actual);
-    if (const auto param = is_type_param(pattern); param.has_value()) {
-      const auto existing = bindings.find(*param);
-      if (existing == bindings.end()) {
-        bindings[*param] = actual;
-        return true;
-      }
-      return types_.unqualified(existing->second) == actual;
-    }
-    switch (pattern->kind) {
-      case ast::NodeKind::PointerType: {
-        if (types_.is_pointer(actual) || types_.kind(actual) == TypeKind::Array) {
-          return self(self, static_cast<const ast::PointerType&>(*pattern).element,
-                      types_.info(actual).element);
-        }
-        return false;
-      }
-      case ast::NodeKind::ArrayType: {
-        const auto& array_pattern = static_cast<const ast::ArrayType&>(*pattern);
-        const bool dynamic = array_pattern.length == nullptr;
-        if (types_.kind(actual) == TypeKind::Array || types_.is_dynamic_array(actual)) {
-          if (!dynamic && types_.kind(actual) != TypeKind::Array) return false;
-          return self(self, array_pattern.element, types_.info(actual).element);
-        }
-        return false;
-      }
-      case ast::NodeKind::FunctionType: {
-        if (!types_.is_function_pointer(actual) && !types_.is_delegate(actual)) {
-          return false;
-        }
-        const auto& function = static_cast<const ast::FunctionType&>(*pattern);
-        const TypeInfo& info = types_.info(actual);
-        const auto callable_mode = [](ast::ParamMode ast_mode) {
-          if (ast_mode == ast::ParamMode::Ref) return CallableParamMode::Ref;
-          if (ast_mode == ast::ParamMode::ConstRef) return CallableParamMode::ConstRef;
-          return CallableParamMode::Value;
-        };
-        for (std::size_t i = 0; i < function.params.size() && i < info.fields.size(); ++i) {
-          const CallableParamMode pattern_mode =
-              i < function.param_modes.size() ? callable_mode(function.param_modes[i])
-                                              : CallableParamMode::Value;
-          const CallableParamMode actual_mode =
-              i < info.param_modes.size() ? info.param_modes[i] : CallableParamMode::Value;
-          if (pattern_mode != actual_mode) return false;
-          if (!self(self, function.params[i], info.fields[i].type)) return false;
-        }
-        return self(self, function.return_type, info.element);
-      }
-      case ast::NodeKind::GenericType: {
-        const auto& generic = static_cast<const ast::GenericType&>(*pattern);
-        std::string_view name = interner_.view(generic.name);
-        if (const std::size_t dot = name.rfind('.');
-            dot != std::string_view::npos) {
-          name = name.substr(dot + 1);
-        }
-        if (name == "Elements" && generic.args.size() == 1 &&
-            generic.args[0] != nullptr &&
-            (types_.is_elements(actual) || types_.kind(actual) == TypeKind::Array ||
-             types_.is_dynamic_array(actual))) {
-          return self(self, generic.args[0], types_.info(actual).element);
-        }
-        if (const auto found = generic_instance_args_.find(actual.value());
-            found != generic_instance_args_.end() && found->second.name == name) {
-          std::size_t type_index = 0;
-          for (const ast::TypeExpr* argument : generic.args) {
-            if (argument == nullptr) continue;
-            if (type_index >= found->second.type_arguments.size()) break;
-            if (!self(self, argument, found->second.type_arguments[type_index++])) {
-              return false;
-            }
-          }
-          return true;
-        }
-        if (!types_.is_variant(actual)) return false;
-        const TypeInfo& info = types_.info(actual);
-        const auto payload_of = [&](std::string_view alternative_name,
-                                    std::size_t index) -> std::optional<TypeId> {
-          for (const VariantAlt& alternative : info.alternatives) {
-            if (alternative.name == alternative_name &&
-                index < alternative.payload.size()) {
-              return alternative.payload[index];
-            }
-          }
-          return std::nullopt;
-        };
-        if (name == "Option" && generic.args.size() == 1) {
-          if (const auto some = payload_of("Some", 0); some.has_value()) {
-            return self(self, generic.args[0], *some);
-          }
-          return true;
-        }
-        if (name == "Result" && generic.args.size() == 2) {
-          bool matched = true;
-          bool any = false;
-          if (const auto ok = payload_of("Ok", 0); ok.has_value()) {
-            any = true;
-            matched = self(self, generic.args[0], *ok) && matched;
-          }
-          if (const auto err = payload_of("Err", 0); err.has_value()) {
-            any = true;
-            matched = self(self, generic.args[1], *err) && matched;
-          }
-          return any ? matched : true;
-        }
-        return false;
-      }
-      default: {
-        const TypeId lowered = lower_in_decl_unit(*pattern, unit, bindings);
-        if (!types_.valid(lowered) || types_.is_error(lowered)) {
-          pattern_undecidable = true;
-          return true;
-        }
-        return types_.unqualified(lowered) == actual;
-      }
     }
   };
   const auto is_literal_arg = [&](const ast::Expr* argument) -> bool {
@@ -452,11 +376,10 @@ HirBuilder::GenericCandidateMatch HirBuilder::match_generic_candidate(
         infer_expr_impl(*call.args[i], expected_arg, infer_state);
     if (!actual.has_value()) return 0;
     if (pattern != nullptr) {
-      if (!match_pattern(match_pattern, pattern, *actual)) return -1;
-      if (pattern_undecidable) {
-        pattern_undecidable = false;
-        return 0;
-      }
+      const TypePatternResult outcome = match_type_pattern(
+          pattern, *actual, unit, scope, bindings, TypePatternMode::Strict);
+      if (!outcome.matched) return -1;
+      if (outcome.undecidable) return 0;
     }
     done_flags[i] = true;
     --remaining;
