@@ -357,6 +357,12 @@ ast::Stmt* Parser::parse_decl_statement(bool consume_semicolon) {
   ast::Expr* init = nullptr;
   if (match(TokenKind::Equal)) {
     init = is_ref ? parse_expression() : parse_value_expression();
+    if (init == nullptr && nesting_reported_) {
+      // The nesting-limit error already reported; skip to the statement end instead of adding
+      // a cascading "expected ';'" at the first token of the abandoned expression.
+      skip_statement();
+      return nullptr;
+    }
   }
   auto* declaration = program_.make<ast::DeclStmt>(
       finish(start), type, is_const, false, name, init, is_ref);

@@ -365,7 +365,12 @@ ast::TypeExpr* Parser::parse_type_core() {
             continue;
           }
           ast::TypeExpr* argument = parse_type();
-          if (argument == nullptr) break;
+          if (argument == nullptr) {
+            // After a nesting-limit error, "expected '>'" would repeat once per enclosing
+            // generic level; stop unwinding silently instead.
+            if (nesting_reported_) return nullptr;
+            break;
+          }
           bool is_value_param = false;
           if (extend_target_params_ && match(TokenKind::Colon)) {
             if (at(TokenKind::KwIsize)) {

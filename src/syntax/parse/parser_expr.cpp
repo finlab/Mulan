@@ -325,7 +325,10 @@ ast::Expr* Parser::parse_postfix() {
           continue;
         }
         ast::TypeExpr* argument = parse_type();
-        if (argument == nullptr) break;
+        if (argument == nullptr) {
+          if (nesting_reported_) return nullptr;
+          break;
+        }
         pending_type_args.push_back(argument);
         pending_value_args.push_back(nullptr);
       } while (match(TokenKind::Comma));
@@ -656,8 +659,14 @@ ast::Expr* Parser::parse_primary() {
       const Span start = token.span;
       advance();
       ast::Expr* inner = parse_expression();
+      if (inner == nullptr) {
+        // After a nesting-limit error, one "expected ')'" per enclosing parenthesis would
+        // repeat the same violation hundreds of times; stop unwinding silently instead.
+        if (nesting_reported_) return nullptr;
+        (void)expect(TokenKind::RParen, "')'");
+        return nullptr;
+      }
       if (!expect(TokenKind::RParen, "')'")) return nullptr;
-      if (inner == nullptr) return nullptr;
       return program_.make<ast::ParenExpr>(finish(start), inner);
     }
     case TokenKind::LBracket: {
