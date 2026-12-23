@@ -591,7 +591,8 @@ bool Parser::at_decl_statement() const {
   // Builtin value/error type names are not in `declared_types_` but still start a
   // declaration with pointer/array declarators (`String[] parts`).
   if (type_name == "String" || type_name == "Error" || type_name == "Exception" ||
-      type_name == "IndexError" || type_name == "NullReferenceError" ||
+      type_name == "IndexError" || type_name == "KeyError" ||
+      type_name == "NullReferenceError" ||
       type_name == "TypeCastError" || type_name == "WeakExpiredError" ||
       type_name == "BorrowConflictError" || type_name == "InvalidOperationError" ||
       type_name == "ArithmeticError" || type_name == "OutOfMemoryError" ||

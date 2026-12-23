@@ -128,6 +128,7 @@ class TypeTable {
 
   [[nodiscard]] TypeId error_type() const { return TypeId{static_cast<std::uint32_t>(TypeKind::Error)}; }
   [[nodiscard]] TypeId index_error_type() const { return index_error_; }
+  [[nodiscard]] TypeId key_error_type() const { return key_error_; }
   [[nodiscard]] TypeId null_reference_error_type() const { return null_error_; }
   [[nodiscard]] TypeId type_cast_error_type() const { return type_cast_error_; }
   [[nodiscard]] TypeId borrow_conflict_error_type() const { return borrow_conflict_error_; }
@@ -396,6 +397,7 @@ class TypeTable {
   std::uint32_t pointer_align_ = 8;
   bool char_signed_ = true;
   TypeId index_error_{};
+  TypeId key_error_{};
   TypeId null_error_{};
   TypeId type_cast_error_{};
   TypeId borrow_conflict_error_{};

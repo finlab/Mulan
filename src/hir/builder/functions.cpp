@@ -921,13 +921,7 @@ void HirBuilder::declare_functions() {
         } else if (index) {
           if (operand_count < 1 || operand_count > 3) {
             error(method->span, DiagId::SemaArgumentCount,
-                  "operator[] takes one to three isize indices");
-          }
-          for (std::size_t i = 0; i < operand_count; ++i) {
-            if (operand(i).type != types_.isize_type()) {
-              error(method->span, DiagId::SemaTypeMismatch,
-                    "operator[] indices must be isize");
-            }
+                  "operator[] takes one to three operands");
           }
           if (types_.is_void(lowered.return_type)) {
             error(method->span, DiagId::SemaTypeMismatch,

@@ -119,6 +119,7 @@ void HirBuilder::record_builtin_extensions() {
 
 std::optional<TypeId> HirBuilder::builtin_error_class(std::string_view name) const {
   if (name == "IndexError") return types_.index_error_type();
+  if (name == "KeyError") return types_.key_error_type();
   if (name == "NullReferenceError") return types_.null_reference_error_type();
   if (name == "TypeCastError") return types_.type_cast_error_type();
   if (name == "WeakExpiredError") return types_.weak_error_type();
@@ -298,9 +299,9 @@ std::optional<FuncId> HirBuilder::default_constructor_for(TypeId type, Span span
 void HirBuilder::declare_aliases() {
   static const std::unordered_set<std::string> reserved = {
       "Elements", "Option", "Result", "Weak", "String", "Error", "Exception", "Self",
-      "IndexError", "NullReferenceError", "TypeCastError", "BorrowConflictError",
-      "WeakExpiredError", "InvalidOperationError", "ArithmeticError",
-      "OutOfMemoryError", "ThreadStartError"};
+      "IndexError", "KeyError", "NullReferenceError", "TypeCastError",
+      "BorrowConflictError", "WeakExpiredError", "InvalidOperationError",
+      "ArithmeticError", "OutOfMemoryError", "ThreadStartError"};
   for (std::size_t unit = 0; unit < programs_.size(); ++unit) {
     current_unit_ = static_cast<std::uint32_t>(unit);
     for (const ast::TypeAliasDecl* declaration : programs_[unit]->type_aliases) {

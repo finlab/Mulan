@@ -1212,6 +1212,13 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
               receiver_type, member.base->span, hir::HirPlaceRead{*receiver});
           return finish(build_builtin_to_string(receiver_value, expr.span));
         }
+        if (building_generic_body_) {
+          HirExprId built_protocol = {};
+          if (build_builtin_protocol_call(call, member, *receiver, receiver_type,
+                                          expr.span, &built_protocol)) {
+            return finish(built_protocol);
+          }
+        }
         if (!types_.is_struct(receiver_type) && !types_.is_class(receiver_type) &&
             !types_.is_variant(receiver_type)) {
           error(expr.span, DiagId::SemaTypeMismatch,

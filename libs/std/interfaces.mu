@@ -3,7 +3,13 @@
 
 public unit;
 
-// std.interfaces — core indexing protocols.
+// std.interfaces — core index and equality protocols.
+
+// Equality protocol: equals must be an equivalence relation; for hash keys it must be
+// consistent with IHash (equal values hash to the same digest).
+public interface IEqual {
+    bool equals(const ref Self other) const;
+}
 
 // Read-only indexable view.
 public interface IConstIndex<T> {

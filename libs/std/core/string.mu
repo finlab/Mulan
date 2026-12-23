@@ -5,6 +5,7 @@ public unit;
 
 use cstd.stdio;
 use cstd.stdlib;
+use std.hash;
 
 // std.core.string — the compiler-facing `String` core (S13.4.R02).
 //
@@ -467,12 +468,31 @@ public:
         }
     }
 
-    public static bool operator==(String a, String b) {
-        if a.length() != b.length() { return false; }
-        for i in 0..a.length() {
-            if a.byte_unchecked(i) != b.byte_unchecked(i) { return false; }
+    // IEqual protocol member (compiler intrinsic conformance): same as content equality.
+    public bool equals(const ref String other) const {
+        const isize count = length();
+        if count != other.length() { return false; }
+        isize i = 0;
+        while i < count {
+            if byte_unchecked(i) != other.byte_unchecked(i) { return false; }
+            i += 1;
         }
         return true;
+    }
+
+    // IHash protocol member (compiler intrinsic conformance): length prefix + UTF-8 bytes.
+    public void hash(ref Hasher state) const {
+        const isize count = length();
+        state.write_isize(count);
+        isize i = 0;
+        while i < count {
+            state.write_byte(byte_unchecked(i));
+            i += 1;
+        }
+    }
+
+    public static bool operator==(String a, String b) {
+        return a.equals(b);
     }
 
     // Byte-wise unsigned lexicographic order.

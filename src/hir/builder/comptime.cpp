@@ -319,6 +319,7 @@ std::optional<TypeId> HirBuilder::sizeof_operand_type(const ast::Expr& expr) {
 
 std::optional<TypeId> HirBuilder::named_builtin_type(std::string_view name) {
   if (name == "IndexError") return types_.index_error_type();
+  if (name == "KeyError") return types_.key_error_type();
   if (name == "NullReferenceError") return types_.null_reference_error_type();
   if (name == "TypeCastError") return types_.type_cast_error_type();
   if (name == "WeakExpiredError") return types_.weak_error_type();

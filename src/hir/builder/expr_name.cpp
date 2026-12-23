@@ -471,13 +471,38 @@ HirExprId HirBuilder::build_index_expression(const ast::Expr& expr, TypeId expec
           const TypeId owner =
               types_.unqualified(place.has_value() ? place_type(*place)
                                                    : unit_.expr(base_value).type);
-          std::vector<HirExprId> index_values{
-              build_index(*index_expr.index, expr.span)};
-          for (const ast::Expr* extra : index_expr.extra_indices) {
-            index_values.push_back(build_index(*extra, expr.span));
+          const std::size_t index_count = 1 + index_expr.extra_indices.size();
+          const auto index_signature = user_index_operand_types(owner, index_count);
+          bool legacy_isize_indices = true;
+          if (index_signature.has_value()) {
+            for (TypeId param : *index_signature) {
+              if (types_.unqualified(param) != types_.isize_type()) {
+                legacy_isize_indices = false;
+                break;
+              }
+            }
           }
-          const std::vector<TypeId> index_types(index_values.size(),
-                                                types_.isize_type());
+          std::vector<HirExprId> index_values;
+          if (legacy_isize_indices || !index_signature.has_value()) {
+            index_values.push_back(build_index(*index_expr.index, expr.span));
+            for (const ast::Expr* extra : index_expr.extra_indices) {
+              index_values.push_back(build_index(*extra, expr.span));
+            }
+          } else {
+            // User operator[] with key/non-isize operands: build each argument with the
+            // declared parameter type so key literals/conversions resolve naturally.
+            index_values.push_back(
+                build_expr(*index_expr.index, (*index_signature)[0]));
+            for (std::size_t i = 0; i < index_expr.extra_indices.size(); ++i) {
+              index_values.push_back(build_expr(
+                  *index_expr.extra_indices[i], (*index_signature)[i + 1]));
+            }
+          }
+          std::vector<TypeId> index_types;
+          index_types.reserve(index_values.size());
+          for (HirExprId value : index_values) {
+            index_types.push_back(types_.unqualified(unit_.expr(value).type));
+          }
           const std::vector<FuncId> found =
               matching_operators_multi(owner, interner_.intern("[]"), index_types);
           const bool receiver_const =

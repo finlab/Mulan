@@ -1105,6 +1105,7 @@ void HirBuilder::check_conformance() {
 
   // Builtin safety errors conform to Error.
   class_interfaces_[types_.index_error_type().value()] = {types_.error_interface_type()};
+  class_interfaces_[types_.key_error_type().value()] = {types_.error_interface_type()};
   class_interfaces_[types_.null_reference_error_type().value()] = {
       types_.error_interface_type()};
   class_interfaces_[types_.type_cast_error_type().value()] = {

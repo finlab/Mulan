@@ -6690,6 +6690,42 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 892 — 2026-12-24
+
+Hash protocol and `HashMap`/`HashSet` standard library (APIs:
+`Mulan-Agents:spec/lib_spec/hash-api.md`, `hash-map-api.md`, `hash-set-api.md`;
+implementation: Mulan `libs/std/hash.mu`, `hash_map.mu`, `hash_set.mu`).
+
+- `std.interfaces`: add `IEqual` (`bool equals(const ref Self other) const`).
+- `std.hash`: add `IHash` (`void hash(ref Hasher state) const`) and concrete keyed
+  `Hasher` implementing SipHash-1-3 with SplitMix64 seed expansion; streaming
+  little-endian fixed-width writers (`write_byte/char/bool/short/ushort/int/uint/long/ulong/
+  isize/usize`), length-prefixed `write_bytes(const byte[])`, non-mutating `finish() const`.
+- `String` (`std.core.string`) gains `equals(const ref String)` and `hash(ref Hasher)`
+  members; compiler intrinsic conformance makes `String`, all integer types, `bool`, and
+  enums satisfy `IEqual`/`IHash` (floats deliberately excluded). Generic bodies lower
+  `equals`/`hash` on builtin receivers to builtin comparison and `std.hash` contract
+  helpers; `HashMap`/`HashSet` constraints and `with_seed` use the protocols.
+- `std.hash_map`: `HashMap<K,V>` class-handle map with flat open addressing (power-of-two
+  capacity, linear probing, load cap 3/4, backward-shift deletion, stored 64-bit hash,
+  rehash without re-hashing keys), lazy allocation, default OS-entropy seed via
+  `std.random.random_seed()`, deterministic `with_seed`, `insert`/`get`/`contains_key`/
+  `[]`/`at`/`remove`/`clear`/`clone`, `Entry<K,V>`, keys/values/entries cursors, borrow
+  guard protocol (`IBorrowGuarded`/`IBorrowManaged`), `KeyError` on missing `[]`.
+- `std.hash_set`: `HashSet<K>` adapter over `HashMap<K, Void>` with shared table state,
+  `insert`/`remove`/`contains`/`clear`/`clone`/`items()` and guard aliases.
+- Compiler: builtin `KeyError` class; user struct/class `operator[]` accepts arbitrary key
+  operand types (built-in array/String indexing remains `isize`); generic class constraint
+  checking resolves in the declaring unit; intrinsic protocol conformance and builtin
+  method lowering in `src/hir/builder/std_protocols.cpp`; lazy std-unit list adds
+  `std.hash`, `std.hash_map`, `std.hash_set`.
+- Tests: new regressions `std_hash_protocol`, `std_hash_map_core`, `std_hash_set_core`;
+  negative `hash_float_key`, `hash_nonconforming_key`. Full regression 1529/1529,
+  CTest 342/342; clean build warning count unchanged from build 891.
+- Performance/size: no codegen or MIR lowering change for existing programs; new std units
+  are built on demand. `HashMap` is new code with no before/after baseline; no L1
+  benchmark or linked-size comparison was run, so no "faster/smaller" claim is made.
+
 #### build 891 — 2026-12-23
 
 Overload resolution and type inference redesign (Phase 0–4; design:

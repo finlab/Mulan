@@ -1,0 +1,2 @@
+@error E_SEMA_TYPE_MISMATCH
+

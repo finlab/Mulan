@@ -62,6 +62,7 @@ TypeTable::TypeTable(const TargetInfo& target)
   error_interface_ = interface_type("Error", "Error");
   exception_interface_ = interface_type("Exception", "Exception");
   index_error_ = class_type("IndexError", {});
+  key_error_ = class_type("KeyError", {});
   null_error_ = class_type("NullReferenceError", {});
   type_cast_error_ = class_type("TypeCastError", {});
   borrow_conflict_error_ = class_type("BorrowConflictError", {});
@@ -71,9 +72,9 @@ TypeTable::TypeTable(const TargetInfo& target)
   out_of_memory_error_ = class_type("OutOfMemoryError", {});
   thread_start_error_ = class_type("ThreadStartError", {});
   // Language-provided error classes are the built-in const throwables (decision 109).
-  for (TypeId error : {index_error_, null_error_, type_cast_error_, borrow_conflict_error_,
-                       weak_error_, invalid_operation_error_, arithmetic_error_,
-                       out_of_memory_error_, thread_start_error_}) {
+  for (TypeId error : {index_error_, key_error_, null_error_, type_cast_error_,
+                       borrow_conflict_error_, weak_error_, invalid_operation_error_,
+                       arithmetic_error_, out_of_memory_error_, thread_start_error_}) {
     mark_const_decl(error);
   }
 }

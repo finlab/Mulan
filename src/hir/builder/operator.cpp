@@ -131,6 +131,34 @@ std::vector<FuncId> HirBuilder::matching_operators_multi(
   return matches;
 }
 
+std::optional<std::vector<TypeId>> HirBuilder::user_index_operand_types(
+    TypeId owner, std::size_t count) const {
+  const auto found = operator_ids_.find(
+      method_key(types_.unqualified(owner), interner_.intern("[]")));
+  if (found == operator_ids_.end()) return std::nullopt;
+  std::optional<std::vector<TypeId>> signature;
+  for (FuncId id : found->second) {
+    const hir::HirFunction& function = unit_.function(id);
+    if (function.params.size() != count + 1) continue;
+    std::vector<TypeId> types;
+    types.reserve(count);
+    for (std::size_t i = 0; i < count; ++i) {
+      const hir::HirLocal& parameter =
+          function.locals[function.params[i + 1].value()];
+      const TypeId param = parameter.is_ref && types_.is_pointer(parameter.type)
+                               ? types_.info(parameter.type).element
+                               : parameter.type;
+      types.push_back(param);
+    }
+    if (!signature.has_value()) {
+      signature = std::move(types);
+    } else if (*signature != types) {
+      return std::nullopt;
+    }
+  }
+  return signature;
+}
+
 std::optional<FuncId> HirBuilder::select_operator(TypeId owner, std::string_view symbol,
                                                   TypeId operand, bool has_operand,
                                                   Span span) {

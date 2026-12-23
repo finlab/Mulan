@@ -124,9 +124,14 @@ TypeId HirBuilder::instantiate_generic_class(
     if (types_.contains_infer(argument)) has_infer_argument = true;
   }
   if (!has_infer_argument) {
+    // Generic type constraints are part of the declaration and name interfaces/types
+    // visible in the declaring unit, not in the unit that triggers instantiation.
+    const std::uint32_t saved_constraint_unit = current_unit_;
+    current_unit_ = generic.unit;
     const bool constraints_ok =
         check_type_constraints(type_param_names, type_constraints, arguments, span,
                                interner_.view(declaration->name));
+    current_unit_ = saved_constraint_unit;
     if (!constraints_ok) {
       // The violated constraint is reported once; instantiating the fields and methods of
       // a poisoned instance would only cascade library-internal diagnostics.

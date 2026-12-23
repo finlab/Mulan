@@ -899,6 +899,15 @@ class HirBuilder {
   TypeId formattable_interface_{};
   [[nodiscard]] bool is_formattable_builtin(TypeId type) const;
   [[nodiscard]] HirExprId build_builtin_to_string(HirExprId value, Span span);
+  // Compiler intrinsic equality/hash protocol conformances (std.interfaces.IEqual,
+  // std.hash.IHash) for builtin scalars, bool, enum, and String; and lowering of
+  // `equals`/`hash` calls on intrinsic builtin receivers inside generic bodies.
+  [[nodiscard]] bool intrinsic_protocol_conforms(TypeId type, TypeId interface_type) const;
+  [[nodiscard]] bool build_builtin_protocol_call(const ast::CallExpr& call,
+                                                 const ast::FieldExpr& member,
+                                                 const hir::HirPlace& receiver,
+                                                 TypeId receiver_type, Span span,
+                                                 HirExprId* result);
   [[nodiscard]] HirExprId build_formattable_to_string(HirExprId value, TypeId type,
                                                       Span span);
   [[nodiscard]] HirExprId build_string_literal(std::string_view bytes, Span span);
@@ -1553,6 +1562,11 @@ class HirBuilder {
   [[nodiscard]] std::vector<FuncId> matching_operators_multi(
       TypeId owner, InternedString symbol,
       const std::vector<TypeId>& operands) const;
+  // Parameter types of concrete owner's `operator[]` overloads with `count` operands when
+  // all candidates share one parameter type tuple (const/non-const variants included).
+  // Returns nullopt for no candidates or multiple distinct parameter tuples.
+  [[nodiscard]] std::optional<std::vector<TypeId>> user_index_operand_types(
+      TypeId owner, std::size_t count) const;
   [[nodiscard]] std::optional<FuncId> select_operator(TypeId owner, std::string_view symbol,
                                                       TypeId operand, bool has_operand,
                                                       Span span);

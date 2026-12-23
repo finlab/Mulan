@@ -117,6 +117,9 @@ HirBuilder::ConstraintOutcome HirBuilder::evaluate_constraint(
   }
   if (types_.is_interface(target)) {
     if (argument == target) return ConstraintOutcome::Satisfied;
+    if (intrinsic_protocol_conforms(argument, target)) {
+      return ConstraintOutcome::Satisfied;
+    }
     const bool intrinsic_formattable =
         is_formattable_interface(target) && is_formattable_builtin(argument);
     const bool interface_value =
