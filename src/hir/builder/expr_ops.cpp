@@ -299,7 +299,8 @@ HirExprId HirBuilder::build_conditional_expression(const ast::Expr& expr, TypeId
         // Both branches see the target type: constructs that need it to resolve (bare
         // variant alternatives such as `None`, an empty array literal `[]`) otherwise fail
         // inside a conditional. The join below still derives the result from both branches.
-        const TypeId branch_expected = types_.valid(expected) ? expected : TypeId{};
+        const TypeId branch_expected =
+            types_.valid(expected) ? resolve_target_expected(expected) : TypeId{};
         HirExprId then_expr = build_expr(*conditional.then_expr, branch_expected);
         auto then_moved = std::move(moved_places_);
         moved_places_ = initial_moved;

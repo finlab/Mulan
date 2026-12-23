@@ -971,6 +971,9 @@ HirStmtId HirBuilder::build_match_arm_body(const ast::MatchArmAst& arm,
 HirExprId HirBuilder::build_match_expression(const ast::MatchExpr& expr,
                                              TypeId expected) {
   TypeId result_type = expected;
+  if (result_type.valid() && !types_.is_error(result_type) && !types_.is_void(result_type)) {
+    result_type = resolve_target_expected(result_type);
+  }
   if (!result_type.valid() || types_.is_error(result_type) || types_.is_void(result_type)) {
     result_type = TypeId{};
     for (const ast::MatchArmAst& arm : expr.arms) {

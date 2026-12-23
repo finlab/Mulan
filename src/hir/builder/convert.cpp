@@ -614,7 +614,17 @@ bool HirBuilder::convert_to(HirExprId& value, TypeId expected, bool allow_implic
   if (inference_active() &&
       (types_.contains_infer(actual) || types_.contains_infer(expected))) {
     // Constrain unresolved inference variables and defer the concrete conversion check
-    // to the post-solve validation pass.
+    // to the post-solve validation pass. A target whose variables are already bound is
+    // an ordinary concrete conversion: do not re-bind the variable (a literal or branch
+    // adapting to the bound target must not raise a same-priority conflict).
+    const TypeId resolved_before_expected = substitute_inference_type(expected);
+    const TypeId resolved_before_actual = substitute_inference_type(actual);
+    if (!types_.contains_infer(resolved_before_expected) &&
+        !types_.contains_infer(resolved_before_actual)) {
+      if (resolved_before_expected == resolved_before_actual) return true;
+      expected = resolved_before_expected;
+      return convert_to(value, expected, allow_implicit);
+    }
     if (!unify_inference(expected, actual, inference_evidence_origin_,
                          unit_.expr(value).span)) {
       return false;

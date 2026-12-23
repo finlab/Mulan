@@ -1484,6 +1484,36 @@ class HirBuilder {
                                            const std::vector<InternedString>& names,
                                            bool any_named, Span span);
   std::optional<TypeId> guess_expr_type(const ast::Expr& expr);
+  // Pure recursive expression type query (see design_spec/overload-resolution.md). Returns
+  // nullopt when the type cannot be uniquely determined; never emits diagnostics or HIR and
+  // does not mutate persistent inference state.
+  struct InferState;
+  [[nodiscard]] std::optional<TypeId> infer_expr_type(const ast::Expr& expr,
+                                                      TypeId expected = TypeId{});
+  [[nodiscard]] std::optional<TypeId> infer_expr_impl(const ast::Expr& expr, TypeId expected,
+                                                      InferState& state);
+  [[nodiscard]] std::optional<TypeId> infer_call_impl(const ast::CallExpr& call,
+                                                      TypeId expected, InferState& state);
+  [[nodiscard]] std::optional<TypeId> infer_field_call_impl(const ast::CallExpr& call,
+                                                            TypeId expected,
+                                                            InferState& state);
+  [[nodiscard]] std::optional<TypeId> infer_common_type(TypeId a, TypeId b) const;
+  [[nodiscard]] TypeId infer_callee_result_type(FuncId function) const;
+  // Return-type query for a non-generic overload set (no diagnostics; `any_viable` reports
+  // whether at least one candidate bound the arguments).
+  [[nodiscard]] std::optional<TypeId> infer_overload_return(
+      const std::vector<FuncId>& candidates, std::size_t first_param,
+      const ast::CallExpr& call, TypeId expected, InferState& state, bool& any_viable);
+  // Evaluates one generic declaration candidate for its return type. `rejected` is set when
+  // the candidate definitively cannot bind the call; nullopt with rejected=false is
+  // undecidable and callers must stay conservative.
+  [[nodiscard]] std::optional<TypeId> infer_generic_decl_return(
+      const ast::FuncDecl& declaration, std::uint32_t unit,
+      const std::vector<std::pair<InternedString, TypeId>>& owner_bindings,
+      const ast::CallExpr& call, TypeId expected, InferState& state, bool& rejected);
+  [[nodiscard]] TypeId lower_in_decl_unit(
+      const ast::TypeExpr& type, std::uint32_t unit,
+      const std::unordered_map<InternedString, TypeId>& bindings);
   std::unordered_map<std::uint32_t, bool> ctor_private_;
   std::unordered_map<std::uint32_t, FuncId> dtor_ids_;
   std::unordered_map<std::uint32_t, FuncId> copy_ctor_ids_;
