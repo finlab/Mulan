@@ -45,7 +45,7 @@ int main() {
                     v.push_back(Res(9));
                     return true;
                 });
-            } catch (BorrowConflictError e) {
+            } catch (BorrowConflictException e) {
                 threw = true;
             }
             if not threw { return 1; }

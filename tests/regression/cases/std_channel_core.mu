@@ -98,12 +98,12 @@ int main() {
         }
     }
 
-    // Invalid capacity raises InvalidOperationError.
+    // Invalid capacity raises InvalidOperationException.
     {
         bool caught = false;
         try {
             Channel<int> bad = new Channel<int>(0);
-        } catch (InvalidOperationError e) {
+        } catch (InvalidOperationException e) {
             caught = true;
         }
         if not caught { return 27; }
@@ -122,7 +122,7 @@ int main() {
         Channel<int> ch = new Channel<int>(1);
         TaskGroup group = new TaskGroup();
         group.spawn(lambda [ch] () => {
-            if ch.send(123).is_err() { throw InvalidOperationError(); }
+            if ch.send(123).is_err() { throw InvalidOperationException(); }
         });
         Result<int, ReceiveError> got = ch.receive();
         if got.is_err() { return 31; }
@@ -139,14 +139,14 @@ int main() {
         group.spawn(lambda [ch] () => {
             int i = 0;
             while i < 50 {
-                if ch.send(i).is_err() { throw InvalidOperationError(); }
+                if ch.send(i).is_err() { throw InvalidOperationException(); }
                 i += 1;
             }
         });
         group.spawn(lambda [ch] () => {
             int i = 50;
             while i < 100 {
-                if ch.send(i).is_err() { throw InvalidOperationError(); }
+                if ch.send(i).is_err() { throw InvalidOperationException(); }
                 i += 1;
             }
         });
@@ -154,7 +154,7 @@ int main() {
             int i = 0;
             while i < 50 {
                 Result<int, ReceiveError> r = ch.receive();
-                if r.is_err() { throw InvalidOperationError(); }
+                if r.is_err() { throw InvalidOperationException(); }
                 sum0.value().fetch_add((move r).unwrap(), MemoryOrder.Relaxed);
                 i += 1;
             }
@@ -163,7 +163,7 @@ int main() {
             int i = 0;
             while i < 50 {
                 Result<int, ReceiveError> r = ch.receive();
-                if r.is_err() { throw InvalidOperationError(); }
+                if r.is_err() { throw InvalidOperationException(); }
                 sum1.value().fetch_add((move r).unwrap(), MemoryOrder.Relaxed);
                 i += 1;
             }

@@ -30,7 +30,7 @@ nomove struct Bomb {
     public int value;
     public Bomb(int v) { value = v; }
     public Bomb(const ref Bomb other) {
-        if should_throw_copy() { throw InvalidOperationError(); }
+        if should_throw_copy() { throw InvalidOperationException(); }
         value = other.value;
     }
     public void operator=(const ref Bomb other) { value = other.value; }
@@ -105,7 +105,7 @@ int main() {
         bool caught = false;
         try {
             Result<Void, SendError<Bomb>> r = ch.send(a);
-        } catch (InvalidOperationError e) {
+        } catch (InvalidOperationException e) {
             caught = true;
         }
         // SAFETY: reset test hook.
@@ -119,7 +119,7 @@ int main() {
         caught = false;
         try {
             Result<Bomb, TryReceiveError> r = ch.try_receive();
-        } catch (InvalidOperationError e) {
+        } catch (InvalidOperationException e) {
             caught = true;
         }
         // SAFETY: reset test hook.

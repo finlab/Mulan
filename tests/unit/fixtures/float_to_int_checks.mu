@@ -9,7 +9,7 @@ int main() {
     try {
         int b = nan_value as int;
         stage = b;
-    } catch (ArithmeticError e) {
+    } catch (ArithmeticException e) {
         stage = 1;
     }
     if stage != 1 { return 2; }
@@ -18,7 +18,7 @@ int main() {
     try {
         int c = huge as int;
         stage = c;
-    } catch (ArithmeticError e) {
+    } catch (ArithmeticException e) {
         stage = 2;
     }
     if stage != 2 { return 3; }
@@ -27,7 +27,7 @@ int main() {
     try {
         int low = too_low as int;
         stage = low;
-    } catch (ArithmeticError e) {
+    } catch (ArithmeticException e) {
         stage = 3;
     }
     if stage != 3 { return 4; }
@@ -39,7 +39,7 @@ int main() {
     try {
         uint bad = negative as uint;
         stage = bad as int;
-    } catch (ArithmeticError e) {
+    } catch (ArithmeticException e) {
         stage = 4;
     }
     if stage != 4 { return 6; }
@@ -51,7 +51,7 @@ int main() {
     try {
         int big = large_float as int;
         stage = big;
-    } catch (ArithmeticError e) {
+    } catch (ArithmeticException e) {
         stage = 5;
     }
     if stage != 5 { return 8; }

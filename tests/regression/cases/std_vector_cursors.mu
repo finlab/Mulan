@@ -88,9 +88,9 @@ int main() {
             VectorItemsMutCursor<int> m = g.items_mut();
             if m.next() { m.current() = 10; }
             int read_conflict = 0;
-            try { auto r = g.items(); } catch (BorrowConflictError e) { read_conflict = 1; }
+            try { auto r = g.items(); } catch (BorrowConflictException e) { read_conflict = 1; }
             int struct_conflict = 0;
-            try { g.clear(); } catch (BorrowConflictError e) { struct_conflict = 1; }
+            try { g.clear(); } catch (BorrowConflictException e) { struct_conflict = 1; }
             if read_conflict != 1 or struct_conflict != 1 { return 18; }
         }
         {
@@ -100,19 +100,19 @@ int main() {
                 if not r2.next() or r2.current() != 10 { return 19; }
             }
             int conflict = 0;
-            try { g.pop_back(); } catch (BorrowConflictError e) { conflict = 1; }
+            try { g.pop_back(); } catch (BorrowConflictException e) { conflict = 1; }
             if conflict != 1 { return 20; }
             if not r1.next() or r1.current() != 10 { return 21; }
             if not r1.next() or r1.current() != 2 { return 22; }
             int mut_conflict = 0;
-            try { auto m2 = g.items_mut(); } catch (BorrowConflictError e) { mut_conflict = 1; }
+            try { auto m2 = g.items_mut(); } catch (BorrowConflictException e) { mut_conflict = 1; }
             if mut_conflict != 1 { return 23; }
         }
         {
             VectorItemsCursor<int> r1 = g.items();
             VectorItemsCursor<int> r2 = move r1;
             int conflict = 0;
-            try { g.clear(); } catch (BorrowConflictError e) { conflict = 1; }
+            try { g.clear(); } catch (BorrowConflictException e) { conflict = 1; }
             if conflict != 1 { return 24; }
             if not r2.next() or r2.current() != 10 { return 25; }
         }

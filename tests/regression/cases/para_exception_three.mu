@@ -26,7 +26,7 @@ int dropped_count() {
     unsafe { return atomic_load<int>(&dropped, MemoryOrder.Acquire); }
 }
 
-const class Boom : Error {
+const class Boom : Exception {
     public Boom() { note_created(); }
     ~Boom() { note_dropped(); }
 }

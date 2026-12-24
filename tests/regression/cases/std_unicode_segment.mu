@@ -135,15 +135,15 @@ int check_malformed_utf8() {
     unsafe { bad = String.from_bytes_unchecked(malformed); }
     bool rejected = false;
     try { GraphemeCursor c = bad.graphemes(); }
-    catch (IndexError e) { rejected = true; }
+    catch (IndexException e) { rejected = true; }
     if not rejected { return 1; }
     rejected = false;
     try { WordCursor c = bad.words(); }
-    catch (IndexError e) { rejected = true; }
+    catch (IndexException e) { rejected = true; }
     if not rejected { return 2; }
     rejected = false;
     try { SentenceCursor c = bad.sentences(); }
-    catch (IndexError e) { rejected = true; }
+    catch (IndexException e) { rejected = true; }
     if not rejected { return 3; }
     return 0;
 }

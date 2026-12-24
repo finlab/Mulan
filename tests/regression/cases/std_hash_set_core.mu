@@ -21,7 +21,7 @@ int main() {
         bool blocked = false;
         try {
             s.remove(1);
-        } catch (BorrowConflictError e) {
+        } catch (BorrowConflictException e) {
             blocked = true;
         }
         if not blocked { return 5; }

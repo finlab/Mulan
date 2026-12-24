@@ -45,7 +45,7 @@ int main() {
     if "abcdef".replace("abcd", "x") != "xef" { return 14; }
     bool rejected = false;
     try { String bad = "abc".replace("", "x"); }
-    catch (InvalidOperationError e) { rejected = true; }
+    catch (InvalidOperationException e) { rejected = true; }
     if not rejected { return 15; }
 
     Option<isize> last = "banana".last_index_of("ana");

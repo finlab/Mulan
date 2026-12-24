@@ -13,16 +13,16 @@ int main() {
         VectorItemsMutCursor<int> m = v.items_mut();
         try {
             for const ref x in v { caught += 100; }
-        } catch (BorrowConflictError e) { caught += 1; }
+        } catch (BorrowConflictException e) { caught += 1; }
         try {
             const ref int r = v[0];
             caught += 1000;
-        } catch (BorrowConflictError e) { caught += 2; }
+        } catch (BorrowConflictException e) { caught += 2; }
         if not m.next() { return 7; }
         m.current() = 9;
     }
     int after = 0;
-    try { v.push_back(4); } catch (BorrowConflictError e) { after = 1; }
+    try { v.push_back(4); } catch (BorrowConflictException e) { after = 1; }
     // SAFETY: probe driver prints through C stdio.
     unsafe {
         printf(c"caught=%d after=%d v0=%d len=%ld\n", caught, after, v[0], v.length());

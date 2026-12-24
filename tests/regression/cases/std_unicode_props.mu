@@ -92,23 +92,23 @@ int main() {
 
     bool rejected = false;
     try { GeneralCategory bad = category(-1); }
-    catch (InvalidOperationError e) { rejected = true; }
+    catch (InvalidOperationException e) { rejected = true; }
     if not rejected { return 14; }
     rejected = false;
     try { GeneralCategory bad = category(0x110000); }
-    catch (InvalidOperationError e) { rejected = true; }
+    catch (InvalidOperationException e) { rejected = true; }
     if not rejected { return 15; }
     rejected = false;
     try { int bad = combining_class(0x110000); }
-    catch (InvalidOperationError e) { rejected = true; }
+    catch (InvalidOperationException e) { rejected = true; }
     if not rejected { return 16; }
     rejected = false;
     try { bool bad = is_ascii(-1); }
-    catch (InvalidOperationError e) { rejected = true; }
+    catch (InvalidOperationException e) { rejected = true; }
     if not rejected { return 17; }
     rejected = false;
     try { bool bad = is_ascii(0x110000); }
-    catch (InvalidOperationError e) { rejected = true; }
+    catch (InvalidOperationException e) { rejected = true; }
     if not rejected { return 18; }
 
     // SAFETY: the test driver only writes to stdout through C stdio.

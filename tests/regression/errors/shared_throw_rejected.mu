@@ -1,6 +1,6 @@
 unit shared_throw_rejected;
 
-shared class E : Error {
+shared class E : Exception {
 private:
     int n;
 public:

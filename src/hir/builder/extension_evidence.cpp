@@ -34,7 +34,7 @@ std::string HirBuilder::type_library(TypeId type) const {
       found != type_decl_units_.end()) {
     return unit_library(programs_[found->second]->unit_name);
   }
-  // Builtin/prelude types with no unit declaration (Option, Result, Error, Exception,
+  // Builtin/prelude types with no unit declaration (Option, Result, Exception,
   // built-in error classes) belong to the standard side.
   return "std";
 }

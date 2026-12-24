@@ -2,7 +2,7 @@ struct S {
     int v;
 }
 
-const class E : Error {
+const class E : Exception {
     E() {}
 }
 
@@ -15,8 +15,6 @@ void f(ref S b) {
     try {
         int y = may_throw();
         b = S(x.v + y);
-    } catch (Error e) {
-        b = S(x.v);
     } catch (Exception e) {
         b = S(x.v);
     }

@@ -6,7 +6,7 @@ int main() {
     try {
         int out = a[3];
         return 1;
-    } catch (IndexError e) {
+    } catch (IndexException e) {
         return sum - 12;
     }
 }

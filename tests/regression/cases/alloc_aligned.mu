@@ -18,7 +18,7 @@ int main() {
         int rejected = 0;
         try {
             free_aligned(alloc_aligned(8, 3));
-        } catch (InvalidOperationError e) {
+        } catch (InvalidOperationException e) {
             rejected = 1;
         }
         printf(c"p=%llu q=%llu r=%llu rejected=%d\n", (p as ulong) % 64,

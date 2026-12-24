@@ -12,7 +12,7 @@ int main() {
         Err missing = null;
         try {
             throw missing;
-        } catch (NullReferenceError error) {
+        } catch (NullReferenceException error) {
             puts(c"null throw");
             return 0;
         }

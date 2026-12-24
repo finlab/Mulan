@@ -55,9 +55,9 @@ int main() {
     bool caught = false;
     try {
         para for x in a {
-            if x == 2 { throw InvalidOperationError(); }
+            if x == 2 { throw InvalidOperationException(); }
         }
-    } catch (Error e) {
+    } catch (Exception e) {
         caught = true;
     }
     if not caught { return 7; }

@@ -217,7 +217,6 @@ HirBuilder::TaskWrapper HirBuilder::lift_task_wrapper(TypeId delegate_type,
       return hir::HirCatch{interface_type, binding, capture, true, exception_value,
                            exception_tag};
     };
-    catches.push_back(make_catch(types_.error_interface_type()));
     catches.push_back(make_catch(types_.exception_interface_type()));
     wrapped = unit_.add_stmt(span, hir::HirTry{body_block, std::move(catches)});
   }

@@ -6690,6 +6690,46 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 907 — 2026-12-25
+
+Unify exception handling under a single `Exception` root (decision 164).
+
+- **Language/compiler**: removed the built-in `Error` exception root interface; `Exception`
+  is now the sole throwable root and `Error` is left to the conventional `Result<T, E>`
+  value-error type names. Throwable classes remain immutable `const class` values and may
+  implement `Exception`, an optional subinterface (such as a library's `AppException`),
+  and any other interfaces. Throw/catch validation, export/C boundary checks, task/para/
+  unit-init synthetic catches, exhaustive-catch move analysis, and codegen descriptor
+  generation now use only `Exception`; the obsolete `E_THROWABLE_BOTH_ROOTS` diagnostic
+  was removed. Descriptor flags no longer emit `ERROR` (ABI version 5; bit 1 retired).
+  `WeakExpiredException` is not exposed as a built-in name; the internal weak-upgrade
+  sentinel is not user-accessible.
+- **Built-in and standard-library names**: renamed thrown types to `IndexException`,
+  `KeyException`, `NullReferenceException`, `TypeCastException`, `BorrowConflictException`,
+  `InvalidOperationException`, `ArithmeticException`, `OutOfMemoryException`,
+  `ThreadStartException`, `AssertionException` (`std.debug`), `DateTimeException`
+  (`std.datetime`), `RandomException` (`std.random`), and `TaskLimitException` (`std.task`).
+  Standard-library `catch (Error)` clauses were folded into `catch (Exception)` and duplicate
+  clauses removed. `TaskGroupError`, `JoinError`, and other `Result` error names keep the
+  `*Error` suffix and no longer implement or name the old root.
+- **Tests/docs**: migrated exception classes, catches, fixtures, expected messages, and
+  affected unit snippets. Added `exception_single_root` (optional application subinterface
+  plus `Exception` catching a runtime built-in), `legacy_exception_names_removed` (all
+  retired thrown names rejected), and `error_root_removed`; `iface_nested_self` covers a
+  user `struct Error` as a Result value type. The `catch_move_ref` fixture now checks that
+  `catch (Exception)` is exhaustive while a partial concrete catch still requires
+  reinitialization. Authoritative specs/design docs were synced with the decision record.
+- **Verification**: Windows clean rebuild at build 907 finished with zero warnings; CTest
+  348/348 including unit 668/668 and both regression modes. Linux (WSL) rebuild and CTest
+  349/349 passed. Conformance rule-map check passes. The ASan/UBSan build passed the new and
+  migrated exception cases, `catch_move_ref` CLI checks, and the targeted exception
+  regressions; the full ASan unit run has one pre-existing stack-address probe failure
+  (`task.stack_size_validation_and_bounds`, caused by ASan fake-stack addresses rather than
+  exception handling).
+- **Performance/size**: no faster/smaller claim. This is a type/name and validation-model
+  migration; generated code keeps the same exception object, non-atomic RC, unwinding, and
+  task-boundary one-shot transfer. Descriptor flag emission only drops the retired root bit.
+
 #### build 906 — 2026-12-24
 
 Resolve the build-883 issue batch (#560–#575) and restore CI on current main.

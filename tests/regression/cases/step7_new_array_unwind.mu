@@ -12,7 +12,7 @@ nocopy nomove struct S {
         int n = 0;
         // SAFETY: single-threaded test counter.
         unsafe { n = ctors; }
-        if n == 2 { throw new InvalidOperationError(); }
+        if n == 2 { throw new InvalidOperationException(); }
         v = 1;
     }
     ~S() {
@@ -23,7 +23,7 @@ nocopy nomove struct S {
 
 int main() {
     int caught = 0;
-    try { S[] arr = new S[3]; } catch (InvalidOperationError e) { caught = 1; }
+    try { S[] arr = new S[3]; } catch (InvalidOperationException e) { caught = 1; }
     int d = 0;
     // SAFETY: single-threaded test counter.
     unsafe { d = dtors; }

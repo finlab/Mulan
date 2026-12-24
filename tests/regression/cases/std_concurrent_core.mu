@@ -60,7 +60,7 @@ int main() {
         bool caught = false;
         try {
             ConcurrentMap<int, int> bad = ConcurrentMap<int, int>.with_shards(3);
-        } catch (InvalidOperationError e) {
+        } catch (InvalidOperationException e) {
             caught = true;
         }
         if not caught { return 35; }
@@ -99,8 +99,8 @@ int main() {
                 int i = 0;
                 while i < 200 {
                     int key = task * 1000 + i;
-                    if not map.insert_new(key, key) { throw InvalidOperationError(); }
-                    if not set.insert(key) { throw InvalidOperationError(); }
+                    if not map.insert_new(key, key) { throw InvalidOperationException(); }
+                    if not set.insert(key) { throw InvalidOperationException(); }
                     stack.push(key);
                     i += 1;
                 }

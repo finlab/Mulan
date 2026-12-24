@@ -4,7 +4,7 @@ int main() {
     try {
         int x = 10 / zero;
         stage = x;
-    } catch (ArithmeticError e) {
+    } catch (ArithmeticException e) {
         stage = 1;
     }
     if stage != 1 { return 1; }
@@ -14,7 +14,7 @@ int main() {
     try {
         int y = big + one;
         stage = y;
-    } catch (ArithmeticError e) {
+    } catch (ArithmeticException e) {
         stage = 2;
     }
     if stage != 2 { return 2; }
@@ -23,7 +23,7 @@ int main() {
     try {
         int z = big * 2;
         stage = z;
-    } catch (ArithmeticError e) {
+    } catch (ArithmeticException e) {
         stage = 3;
     }
     if stage != 3 { return 3; }
@@ -32,7 +32,7 @@ int main() {
     try {
         int s = one << negative;
         stage = s;
-    } catch (ArithmeticError e) {
+    } catch (ArithmeticException e) {
         stage = 4;
     }
     if stage != 4 { return 4; }
@@ -41,7 +41,7 @@ int main() {
     try {
         int s2 = one << width;
         stage = s2;
-    } catch (ArithmeticError e) {
+    } catch (ArithmeticException e) {
         stage = 5;
     }
     if stage != 5 { return 5; }
@@ -51,14 +51,14 @@ int main() {
     try {
         int q = minv / neg_one;
         stage = q;
-    } catch (ArithmeticError e) {
+    } catch (ArithmeticException e) {
         stage = 6;
     }
     if stage != 6 { return 7; }
     try {
         int n = -minv;
         stage = n;
-    } catch (ArithmeticError e) {
+    } catch (ArithmeticException e) {
         stage = 7;
     }
     if stage != 7 { return 8; }

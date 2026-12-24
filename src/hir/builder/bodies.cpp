@@ -563,7 +563,7 @@ void HirBuilder::check_ref_params_reinitialized(Span span) {
 }
 
 bool HirBuilder::function_may_throw(FuncId callee) const {
-  // Constructors allocate the object, which can fail with OutOfMemoryError even when the
+  // Constructors allocate the object, which can fail with OutOfMemoryException even when the
   // constructor itself is noexcept.
   if (constructor_functions_.contains(callee.value())) return true;
   const hir::HirFunction& function = unit_.function(callee);
@@ -572,7 +572,7 @@ bool HirBuilder::function_may_throw(FuncId callee) const {
 
 void HirBuilder::check_ref_params_before_throw(Span span, bool may_throw) {
   if (!may_throw || unsafe_depth_ > 0 || current_ == nullptr) return;
-  // Exceptions raised inside a try whose catches cover Error and Exception cannot escape
+  // Exceptions raised inside a try that catches Exception cannot escape
   // this function through that call.
   if (exhaustive_try_depth_ > 0) return;
   for (LocalId param : current_->params) {

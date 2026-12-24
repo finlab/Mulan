@@ -45,7 +45,7 @@ void run_atomic_uncontended() {
     }
     const ulong checksum = counter.load(MemoryOrder.Relaxed);
     report(c"atomic_fetch_add", ATOMIC_OPS, start, checksum);
-    if checksum != ATOMIC_OPS { throw InvalidOperationError(); }
+    if checksum != ATOMIC_OPS { throw InvalidOperationException(); }
 }
 
 void run_atomic_contended() {
@@ -63,11 +63,11 @@ void run_atomic_contended() {
         });
         t += 1;
     }
-    if group.join().is_err() { throw InvalidOperationError(); }
+    if group.join().is_err() { throw InvalidOperationException(); }
     const ulong total = CONTENDED_PER_TASK * 4ul;
     const ulong checksum = counter.value().load(MemoryOrder.Acquire);
     report(c"atomic_contended_4", total, start, checksum);
-    if checksum != total { throw InvalidOperationError(); }
+    if checksum != total { throw InvalidOperationException(); }
 }
 
 void run_spinlock() {
@@ -81,7 +81,7 @@ void run_spinlock() {
     }
     const ulong checksum = lock.with(lambda (ref ulong v) => v);
     report(c"spinlock_uncontended", SPINLOCK_OPS, start, checksum);
-    if checksum != SPINLOCK_OPS { throw InvalidOperationError(); }
+    if checksum != SPINLOCK_OPS { throw InvalidOperationException(); }
 }
 
 void run_mutex_uncontended() {
@@ -95,7 +95,7 @@ void run_mutex_uncontended() {
     }
     const ulong checksum = lock.with(lambda (ref ulong v) => v);
     report(c"mutex_uncontended", MUTEX_OPS, start, checksum);
-    if checksum != MUTEX_OPS { throw InvalidOperationError(); }
+    if checksum != MUTEX_OPS { throw InvalidOperationException(); }
 }
 
 void run_mutex_contended() {
@@ -114,11 +114,11 @@ void run_mutex_contended() {
         });
         t += 1;
     }
-    if group.join().is_err() { throw InvalidOperationError(); }
+    if group.join().is_err() { throw InvalidOperationException(); }
     const ulong total = CONTENDED_PER_TASK * 4ul;
     const ulong checksum = lock.value().with(lambda (ref ulong v) => v);
     report(c"mutex_contended_4", total, start, checksum);
-    if checksum != total { throw InvalidOperationError(); }
+    if checksum != total { throw InvalidOperationException(); }
 }
 
 void run_channel_try() {
@@ -127,15 +127,15 @@ void run_channel_try() {
     ulong sum = 0ul;
     ulong i = 0ul;
     while i < TRY_CHANNEL_OPS {
-        if channel.try_send(i).is_err() { throw InvalidOperationError(); }
+        if channel.try_send(i).is_err() { throw InvalidOperationException(); }
         Result<ulong, TryReceiveError> got = channel.try_receive();
-        if got.is_err() { throw InvalidOperationError(); }
+        if got.is_err() { throw InvalidOperationException(); }
         sum += (move got).unwrap();
         i += 1ul;
     }
     const ulong expected = TRY_CHANNEL_OPS * (TRY_CHANNEL_OPS - 1ul) / 2ul;
     report(c"channel_try_pair", TRY_CHANNEL_OPS, start, sum);
-    if sum != expected { throw InvalidOperationError(); }
+    if sum != expected { throw InvalidOperationException(); }
 }
 
 void run_channel_spsc() {
@@ -163,11 +163,11 @@ void run_channel_spsc() {
         }
     }
     Result<int, JoinError> joined = producer.join();
-    if joined.is_err() { throw InvalidOperationError(); }
-    if (move joined).unwrap() != 0 { throw InvalidOperationError(); }
+    if joined.is_err() { throw InvalidOperationException(); }
+    if (move joined).unwrap() != 0 { throw InvalidOperationException(); }
     const ulong expected = SPSC_CHANNEL_OPS * (SPSC_CHANNEL_OPS - 1ul) / 2ul;
     report(c"channel_spsc", SPSC_CHANNEL_OPS, start, sum);
-    if received != SPSC_CHANNEL_OPS or sum != expected { throw InvalidOperationError(); }
+    if received != SPSC_CHANNEL_OPS or sum != expected { throw InvalidOperationException(); }
 }
 
 void run_task_spawn_join() {
@@ -181,7 +181,7 @@ void run_task_spawn_join() {
             group.spawn(lambda () => { });
             i += 1ul;
         }
-        if group.join().is_err() { throw InvalidOperationError(); }
+        if group.join().is_err() { throw InvalidOperationException(); }
         total += TASK_PER_BATCH;
         batch += 1ul;
     }

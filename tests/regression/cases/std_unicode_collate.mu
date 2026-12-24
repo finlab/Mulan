@@ -63,11 +63,11 @@ int check_malformed() {
     unsafe { bad = String.from_bytes_unchecked(malformed); }
     bool rejected = false;
     try { int order = collate(bad, "a"); }
-    catch (IndexError e) { rejected = true; }
+    catch (IndexException e) { rejected = true; }
     if not rejected { return 1; }
     rejected = false;
     try { int order = collate("a", bad); }
-    catch (IndexError e) { rejected = true; }
+    catch (IndexException e) { rejected = true; }
     if not rejected { return 2; }
     return 0;
 }

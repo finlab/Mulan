@@ -68,39 +68,39 @@ public:
     }
 
     public T load(MemoryOrder order) const {
-        throw InvalidOperationError();
+        throw InvalidOperationException();
     }
 
     public void store(T desired, MemoryOrder order) const {
-        throw InvalidOperationError();
+        throw InvalidOperationException();
     }
 
     public T swap(T desired, MemoryOrder order) const {
-        throw InvalidOperationError();
+        throw InvalidOperationException();
     }
 
     public bool compare_exchange(ref T expected, T desired, MemoryOrder success,
                                  MemoryOrder failure) const {
-        throw InvalidOperationError();
+        throw InvalidOperationException();
     }
 
     public T fetch_add(T amount, MemoryOrder order) const where T: atomic_integer(T) {
-        throw InvalidOperationError();
+        throw InvalidOperationException();
     }
 
     public T fetch_sub(T amount, MemoryOrder order) const where T: atomic_integer(T) {
-        throw InvalidOperationError();
+        throw InvalidOperationException();
     }
 
     public T fetch_and(T mask, MemoryOrder order) const where T: atomic_integer(T) {
-        throw InvalidOperationError();
+        throw InvalidOperationException();
     }
 
     public T fetch_or(T mask, MemoryOrder order) const where T: atomic_integer(T) {
-        throw InvalidOperationError();
+        throw InvalidOperationException();
     }
 
     public T fetch_xor(T mask, MemoryOrder order) const where T: atomic_integer(T) {
-        throw InvalidOperationError();
+        throw InvalidOperationException();
     }
 }

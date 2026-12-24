@@ -16,7 +16,7 @@ use std.borrow;
 // only touch end slots and never move other elements. When full, growth moves the
 // elements in logical order into a fresh block starting at index 0 (head becomes 0).
 // The state carries read/mut guard counts that block structural mutation
-// (BorrowConflictError); element reads/writes are shallow aliases and never consult the
+// (BorrowConflictException); element reads/writes are shallow aliases and never consult the
 // guard. `Queue<T>` (`std.queue`) is the restricted FIFO interface over the same state.
 
 public class DequeState<T> : IBorrowManaged where T: movable(T) {
@@ -29,7 +29,7 @@ private:
     isize mut_borrows;
 
     private void __check_mutation() const {
-        if read_borrows > 0 or mut_borrows > 0 { throw BorrowConflictError(); }
+        if read_borrows > 0 or mut_borrows > 0 { throw BorrowConflictException(); }
     }
 
     // Maps a logical index to its physical slot. Callers guarantee cap > 0 and
@@ -42,7 +42,7 @@ private:
 
     // Shared borrow count for read cursors. Interior mutation keeps `items()` const.
     public void __acquire_read() const {
-        if mut_borrows > 0 { throw BorrowConflictError(); }
+        if mut_borrows > 0 { throw BorrowConflictException(); }
         // SAFETY: interior borrow counter on a live state object.
         unsafe {
             isize* p = (&read_borrows) as isize*;
@@ -59,7 +59,7 @@ private:
     }
 
     public void __release_read() const {
-        if read_borrows <= 0 { throw BorrowConflictError(); }
+        if read_borrows <= 0 { throw BorrowConflictException(); }
         // SAFETY: interior borrow counter on a live state object.
         unsafe {
             isize* p = (&read_borrows) as isize*;
@@ -68,7 +68,7 @@ private:
     }
 
     public void __acquire_mut() const {
-        if read_borrows > 0 or mut_borrows > 0 { throw BorrowConflictError(); }
+        if read_borrows > 0 or mut_borrows > 0 { throw BorrowConflictException(); }
         // SAFETY: interior borrow counter on a live state object.
         unsafe {
             isize* p = (&mut_borrows) as isize*;
@@ -85,7 +85,7 @@ private:
     }
 
     public void __release_mut() const {
-        if mut_borrows <= 0 { throw BorrowConflictError(); }
+        if mut_borrows <= 0 { throw BorrowConflictException(); }
         // SAFETY: interior borrow counter on a live state object.
         unsafe {
             isize* p = (&mut_borrows) as isize*;
@@ -94,12 +94,12 @@ private:
     }
 
     private T* __alloc_block(isize capacity) {
-        if capacity < 0 { throw OutOfMemoryError(); }
+        if capacity < 0 { throw OutOfMemoryException(); }
         if capacity == 0 { return null; }
         const isize maximum = 0x7FFFFFFFFFFFFFFF as isize;
         const isize element_size = sizeof(T) as isize;
         if element_size > 0 and capacity > maximum / element_size {
-            throw OutOfMemoryError();
+            throw OutOfMemoryException();
         }
         // SAFETY: raw object-layer slots; this state constructs elements and frees via __free_block.
         unsafe { return alloc_object_array<T>(capacity); }
@@ -111,11 +111,11 @@ private:
     }
 
     private isize __grow_capacity(isize needed) const {
-        if needed < 0 { throw OutOfMemoryError(); }
+        if needed < 0 { throw OutOfMemoryException(); }
         const isize maximum = 0x7FFFFFFFFFFFFFFF as isize;
         const isize element_size = sizeof(T) as isize;
         if element_size > 0 and needed > maximum / element_size {
-            throw OutOfMemoryError();
+            throw OutOfMemoryException();
         }
         isize capacity = cap;
         if capacity < 4 { capacity = 4; }
@@ -141,14 +141,6 @@ private:
                 unsafe { construct_at<T>(fresh + constructed, move *(data_ptr + slot)); }
                 constructed += 1;
             }
-        } catch (Error e) {
-            // SAFETY: fresh holds `constructed` move-constructed elements.
-            unsafe {
-                isize i = 0;
-                while i < constructed { destroy_at<T>(fresh + i); i += 1; }
-            }
-            __free_block(fresh, new_cap);
-            throw;
         } catch (Exception e) {
             // SAFETY: fresh holds `constructed` move-constructed elements.
             unsafe {
@@ -207,14 +199,6 @@ private:
                 }
                 read_index += 1;
             }
-        } catch (Error e) {
-            // SAFETY: cleans up the partially built fresh block; old slots stay valid.
-            unsafe {
-                isize j = 0;
-                while j < written { destroy_at<T>(fresh + j); j += 1; }
-            }
-            __free_block(fresh, old_len);
-            throw;
         } catch (Exception e) {
             // SAFETY: cleans up the partially built fresh block; old slots stay valid.
             unsafe {
@@ -258,7 +242,7 @@ public:
         this.head = 0;
         this.read_borrows = 0;
         this.mut_borrows = 0;
-        if capacity < 0 { throw InvalidOperationError(); }
+        if capacity < 0 { throw InvalidOperationException(); }
         if capacity == 0 { return; }
         this.data_ptr = __alloc_block(capacity);
         this.cap = capacity;
@@ -295,22 +279,22 @@ public:
     }
 
     public const ref T __at(isize index) const {
-        if index < 0 or index >= len { throw IndexError(); }
+        if index < 0 or index >= len { throw IndexException(); }
         // SAFETY: bounds checked above; the slot is constructed.
         unsafe { return data_ptr[__slot(index)]; }
     }
 
     public ref T __at_mut(isize index) {
-        if index < 0 or index >= len { throw IndexError(); }
+        if index < 0 or index >= len { throw IndexException(); }
         // SAFETY: bounds checked above; the slot is constructed.
         unsafe { return data_ptr[__slot(index)]; }
     }
 
     public void reserve(isize additional) {
         __check_mutation();
-        if additional < 0 { throw InvalidOperationError(); }
+        if additional < 0 { throw InvalidOperationException(); }
         const isize maximum = 0x7FFFFFFFFFFFFFFF as isize;
-        if additional > maximum - len { throw OutOfMemoryError(); }
+        if additional > maximum - len { throw OutOfMemoryException(); }
         const isize needed = len + additional;
         if needed <= cap { return; }
         __reallocate(__grow_capacity(needed));
@@ -319,9 +303,9 @@ public:
     public bool try_reserve(isize additional) {
         try {
             reserve(additional);
-        } catch (OutOfMemoryError e) {
+        } catch (OutOfMemoryException e) {
             return false;
-        } catch (InvalidOperationError e) {
+        } catch (InvalidOperationException e) {
             return false;
         }
         return true;
@@ -347,7 +331,7 @@ public:
 
     public void truncate(isize new_length) {
         __check_mutation();
-        if new_length < 0 { throw IndexError(); }
+        if new_length < 0 { throw IndexException(); }
         if new_length >= len { return; }
         // SAFETY: destroys the logical tail slots [new_length, len).
         unsafe {
@@ -366,7 +350,7 @@ public:
         __check_mutation();
         if len == cap {
             const isize maximum = 0x7FFFFFFFFFFFFFFF as isize;
-            if len >= maximum { throw OutOfMemoryError(); }
+            if len >= maximum { throw OutOfMemoryException(); }
             __reallocate(__grow_capacity(len + 1));
         }
         const isize slot = __slot(len);
@@ -393,7 +377,7 @@ public:
         __check_mutation();
         if len == cap {
             const isize maximum = 0x7FFFFFFFFFFFFFFF as isize;
-            if len >= maximum { throw OutOfMemoryError(); }
+            if len >= maximum { throw OutOfMemoryException(); }
             __reallocate(__grow_capacity(len + 1));
         }
         isize slot = head - 1;
@@ -422,12 +406,12 @@ public:
 
     public void insert_at(isize index, T value) {
         __check_mutation();
-        if index < 0 or index > len { throw IndexError(); }
+        if index < 0 or index > len { throw IndexException(); }
         if index == 0 { push_front(move value); return; }
         if index == len { push_back(move value); return; }
         if len == cap {
             const isize maximum = 0x7FFFFFFFFFFFFFFF as isize;
-            if len >= maximum { throw OutOfMemoryError(); }
+            if len >= maximum { throw OutOfMemoryException(); }
             __reallocate(__grow_capacity(len + 1));
         }
         const isize last_slot = __slot(len);
@@ -444,10 +428,6 @@ public:
             }
             // SAFETY: the logical slot at index is constructed; move the new value into it.
             unsafe { data_ptr[__slot(index)] = move value; }
-        } catch (Error e) {
-            // SAFETY: the provisional slot at logical len was constructed; destroy it.
-            unsafe { destroy_at<T>(data_ptr + last_slot); }
-            throw;
         } catch (Exception e) {
             // SAFETY: the provisional slot at logical len was constructed; destroy it.
             unsafe { destroy_at<T>(data_ptr + last_slot); }
@@ -458,7 +438,7 @@ public:
 
     public T remove_at(isize index) {
         __check_mutation();
-        if index < 0 or index >= len { throw IndexError(); }
+        if index < 0 or index >= len { throw IndexException(); }
         if index == 0 { return pop_front().unwrap(); }
         if index == len - 1 { return pop_back().unwrap(); }
         const isize hole = __slot(index);
@@ -478,7 +458,7 @@ public:
 
     public T swap_remove_at(isize index) {
         __check_mutation();
-        if index < 0 or index >= len { throw IndexError(); }
+        if index < 0 or index >= len { throw IndexException(); }
         const isize slot = __slot(index);
         // SAFETY: index < len; moves the element out of its constructed slot.
         T removed = unsafe { move *(data_ptr + slot) };
@@ -523,9 +503,6 @@ public:
         __acquire_read();
         try {
             __retain_impl(predicate);
-        } catch (Error e) {
-            __release_read();
-            throw;
         } catch (Exception e) {
             __release_read();
             throw;
@@ -535,7 +512,7 @@ public:
 
     public DequeState<T> split_off(isize index) {
         __check_mutation();
-        if index < 0 or index > len { throw IndexError(); }
+        if index < 0 or index > len { throw IndexException(); }
         const isize tail = len - index;
         DequeState<T> result = new DequeState<T>();
         if tail > 0 {
@@ -549,14 +526,6 @@ public:
                     unsafe { construct_at<T>(fresh + moved, move *(data_ptr + slot)); }
                     moved += 1;
                 }
-            } catch (Error e) {
-                // SAFETY: fresh holds `moved` move-constructed elements.
-                unsafe {
-                    isize i = 0;
-                    while i < moved { destroy_at<T>(fresh + i); i += 1; }
-                }
-                __free_block(fresh, tail);
-                throw;
             } catch (Exception e) {
                 // SAFETY: fresh holds `moved` move-constructed elements.
                 unsafe {
@@ -680,9 +649,6 @@ public:
                     i += 1;
                 }
             }
-        } catch (Error e) {
-            if not held { __release_read(); }
-            throw;
         } catch (Exception e) {
             if not held { __release_read(); }
             throw;
@@ -775,7 +741,7 @@ public:
         this.yielded = 0;
         this.cur_ptr = null;
         if this.state != null {
-            if count < 0 or count > this.state.length() { throw IndexError(); }
+            if count < 0 or count > this.state.length() { throw IndexException(); }
             this.guard = DequeBorrowGuard<T>(state, false);
         }
     }
@@ -789,7 +755,7 @@ public:
     }
 
     public const ref T current() {
-        if yielded <= 0 or yielded > count or cur_ptr == null { throw IndexError(); }
+        if yielded <= 0 or yielded > count or cur_ptr == null { throw IndexException(); }
         // SAFETY: cur_ptr was set by next() to a live element slot.
         unsafe { return cur_ptr[0]; }
     }
@@ -811,7 +777,7 @@ public:
         this.yielded = 0;
         this.cur_ptr = null;
         if this.state != null {
-            if count < 0 or count > this.state.length() { throw IndexError(); }
+            if count < 0 or count > this.state.length() { throw IndexException(); }
             this.guard = DequeBorrowGuard<T>(state, true);
         }
     }
@@ -825,7 +791,7 @@ public:
     }
 
     public ref T current() {
-        if yielded <= 0 or yielded > count or cur_ptr == null { throw IndexError(); }
+        if yielded <= 0 or yielded > count or cur_ptr == null { throw IndexException(); }
         // SAFETY: cur_ptr was set by next() to a live element slot.
         unsafe { return cur_ptr[0]; }
     }
@@ -863,7 +829,7 @@ public:
     }
 
     public static Deque<T> with_capacity(isize capacity) {
-        if capacity < 0 { throw InvalidOperationError(); }
+        if capacity < 0 { throw InvalidOperationException(); }
         DequeState<T> st = new DequeState<T>(capacity);
         Deque<T> result = new Deque<T>(move st);
         return move result;
@@ -900,12 +866,12 @@ public:
     }
 
     public ref T operator[](isize index) {
-        if index < 0 or index >= state.length() { throw IndexError(); }
+        if index < 0 or index >= state.length() { throw IndexException(); }
         return state.__at_mut(index);
     }
 
     public const ref T operator[](isize index) const {
-        if index < 0 or index >= state.length() { throw IndexError(); }
+        if index < 0 or index >= state.length() { throw IndexException(); }
         return state.__at(index);
     }
 

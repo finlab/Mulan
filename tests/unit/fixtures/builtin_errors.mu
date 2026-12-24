@@ -1,24 +1,24 @@
 int main() {
     int stage = 0;
     try {
-        throw ArithmeticError();
-    } catch (ArithmeticError e) {
+        throw ArithmeticException();
+    } catch (ArithmeticException e) {
         stage = 1;
-    } catch (Error e) {
+    } catch (Exception e) {
         return 9;
     }
     if stage != 1 { return 1; }
 
     try {
-        throw OutOfMemoryError();
-    } catch (Error e) {
+        throw OutOfMemoryException();
+    } catch (Exception e) {
         stage = 2;
     }
     if stage != 2 { return 2; }
 
     try {
-        throw ThreadStartError();
-    } catch (ThreadStartError e) {
+        throw ThreadStartException();
+    } catch (ThreadStartException e) {
         stage = 3;
     }
     if stage != 3 { return 3; }
@@ -27,7 +27,7 @@ int main() {
         int[1] a = [0];
         int x = a[5];
         stage = x;
-    } catch (IndexError e) {
+    } catch (IndexException e) {
         stage = 4;
     }
     if stage != 4 { return 4; }

@@ -9,7 +9,7 @@ nocopy nomove struct S {
     S() {
         // SAFETY: test counter only.
         unsafe {
-            if fail_at >= 0 and alive == fail_at { throw InvalidOperationError(); }
+            if fail_at >= 0 and alive == fail_at { throw InvalidOperationException(); }
             alive += 1;
         }
     }
@@ -25,7 +25,7 @@ int same_scope(int fail) {
     int caught = 0;
     // SAFETY: test counter only.
     unsafe { alive = 0; fail_at = fail; }
-    try { S[3] a = []; } catch (InvalidOperationError e) { caught = 1; }
+    try { S[3] a = []; } catch (InvalidOperationException e) { caught = 1; }
     int left = 0;
     // SAFETY: test counter only.
     unsafe { left = alive; alive = 0; fail_at = -1; }
@@ -36,7 +36,7 @@ int across_function(int fail) {
     int caught = 0;
     // SAFETY: test counter only.
     unsafe { alive = 0; fail_at = fail; }
-    try { make(); } catch (InvalidOperationError e) { caught = 1; }
+    try { make(); } catch (InvalidOperationException e) { caught = 1; }
     int left = 0;
     // SAFETY: test counter only.
     unsafe { left = alive; alive = 0; fail_at = -1; }

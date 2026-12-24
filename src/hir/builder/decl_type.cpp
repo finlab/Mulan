@@ -449,11 +449,10 @@ std::optional<std::uint32_t> HirBuilder::variant_alt(TypeId type,
 
 bool HirBuilder::is_throwable(TypeId type) const {
   if (!types_.is_class(type)) return false;
-  // Decision 109: concrete exceptions are `const class`; built-in error classes are marked
+  // Decision 109/164: concrete exceptions are `const class`; built-in exception classes are marked
   // const by the type table. A non-const class may still conform, but cannot be thrown.
   if (!types_.is_const_decl(type)) return false;
-  return class_conforms(type, types_.error_interface_type()) ||
-         class_conforms(type, types_.exception_interface_type());
+  return class_conforms(type, types_.exception_interface_type());
 }
 
 bool HirBuilder::requires_unsafe_read(TypeId type) const {

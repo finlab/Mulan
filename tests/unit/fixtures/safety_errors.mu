@@ -3,7 +3,7 @@ int main() {
     try {
         int x = a[5];
         return x;
-    } catch (IndexError e) {
+    } catch (IndexException e) {
         return 0;
     }
 }

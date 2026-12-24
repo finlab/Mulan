@@ -76,11 +76,11 @@ int main() {
     bool caught = false;
     try {
         int[] bad = para for x in a {
-            if x == 2 { throw InvalidOperationError(); }
+            if x == 2 { throw InvalidOperationException(); }
             x
         };
         if bad.length() != 0 { return 11; }
-    } catch (Error ex) {
+    } catch (Exception ex) {
         caught = true;
     }
     if not caught { return 12; }

@@ -45,7 +45,7 @@ bool date_pattern_throws(String text, String pattern) {
         try {
             Result<Date, DateTimeParseError> r = Date.parse(text, pattern);
             if r.is_ok() { return false; }
-        } catch (DateTimeError e) {
+        } catch (DateTimeException e) {
             threw = true;
         }
     }
@@ -59,7 +59,7 @@ bool time_pattern_throws(String text, String pattern) {
         try {
             Result<Time, DateTimeParseError> r = Time.parse(text, pattern);
             if r.is_ok() { return false; }
-        } catch (DateTimeError e) {
+        } catch (DateTimeException e) {
             threw = true;
         }
     }
@@ -73,7 +73,7 @@ bool dt_pattern_throws(String text, String pattern) {
         try {
             Result<DateTime, DateTimeParseError> r = DateTime.parse(text, pattern);
             if r.is_ok() { return false; }
-        } catch (DateTimeError e) {
+        } catch (DateTimeException e) {
             threw = true;
         }
     }
@@ -87,7 +87,7 @@ bool ts_pattern_throws(String text, String pattern) {
         try {
             Result<Timestamp, DateTimeParseError> r = Timestamp.parse(text, pattern);
             if r.is_ok() { return false; }
-        } catch (DateTimeError e) {
+        } catch (DateTimeException e) {
             threw = true;
         }
     }
@@ -101,7 +101,7 @@ bool date_format_throws(Date d, String pattern) {
         try {
             String s = d.to_string(pattern);
             if s.length() < 0 { return false; }
-        } catch (DateTimeError e) {
+        } catch (DateTimeException e) {
             threw = true;
         }
     }
@@ -115,7 +115,7 @@ bool time_format_throws(Time t, String pattern) {
         try {
             String s = t.to_string(pattern);
             if s.length() < 0 { return false; }
-        } catch (DateTimeError e) {
+        } catch (DateTimeException e) {
             threw = true;
         }
     }
@@ -129,7 +129,7 @@ bool ts_offset_format_throws(Timestamp ts, String pattern, UtcOffset offset) {
         try {
             String s = ts.to_string(pattern, offset);
             if s.length() < 0 { return false; }
-        } catch (DateTimeError e) {
+        } catch (DateTimeException e) {
             threw = true;
         }
     }
@@ -296,7 +296,7 @@ int main() {
     if not ts_perr("1970-01-01T00:00:00", "yyyy-MM-dd HH:mm:ss", SYN, 10) { return 136; }
     if not nano_perr("1970-01-01 00:00:00.1234567890", "yyyy-MM-dd HH:mm:ss.SSSSSSSSS", SYN, 29) { return 137; }
 
-    // --- strict pattern rejection (DateTimeError) ---
+    // --- strict pattern rejection (DateTimeException) ---
     if not date_pattern_throws("2026", "yyyy") { return 140; }
     if not date_pattern_throws("2026-12", "yyyy-MM") { return 141; }
     if not date_pattern_throws("12-22", "MM-dd") { return 142; }

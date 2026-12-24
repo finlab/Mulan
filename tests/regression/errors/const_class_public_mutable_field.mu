@@ -1,6 +1,6 @@
 unit const_class_public_mutable_field;
 
-const class E : Error {
+const class E : Exception {
 public:
     int x;
 

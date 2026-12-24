@@ -242,10 +242,10 @@ public:
     /// # Safety
     /// `bytes` must remain readable for `count` bytes for the lifetime of the program.
     public static unsafe String __from_static(const char* bytes, isize count) {
-        if count < 0 { throw IndexError(); }
-        if count > 0 and bytes == null { throw NullReferenceError(); }
+        if count < 0 { throw IndexException(); }
+        if count > 0 and bytes == null { throw NullReferenceException(); }
         if count == 0 { return String(); }
-        if count > __MAX_LENGTH { throw OutOfMemoryError(); }
+        if count > __MAX_LENGTH { throw OutOfMemoryException(); }
         if count <= __SSO_CAPACITY {
             byte* inline_bytes = null;
             // SAFETY: `__from_static` requires `bytes` readable for `count` bytes; only the pointee type changes.
@@ -262,9 +262,9 @@ public:
     // Short buffers are copied inline (the passed owner is released by the caller);
     // longer buffers keep the owner.
     public static String __from_owned(byte[] owner, isize count) {
-        if count < 0 or count > owner.length() { throw IndexError(); }
+        if count < 0 or count > owner.length() { throw IndexException(); }
         if count == 0 { return String(); }
-        if count > __MAX_LENGTH { throw OutOfMemoryError(); }
+        if count > __MAX_LENGTH { throw OutOfMemoryException(); }
         if count <= __SSO_CAPACITY {
             byte[16] local = [];
             for i in 0..count { local[i] = owner[i]; }
@@ -280,7 +280,7 @@ public:
     private static String __from_bytes_raw(const byte[] bytes) {
         const isize count = bytes.length();
         if count == 0 { return String(); }
-        if count > __MAX_LENGTH { throw OutOfMemoryError(); }
+        if count > __MAX_LENGTH { throw OutOfMemoryException(); }
         if count <= __SSO_CAPACITY {
             byte[16] local = [];
             for i in 0..count { local[i] = bytes[i]; }
@@ -397,9 +397,9 @@ public:
         return substr(0, length());
     }
 
-    // Checked byte access (S13.4.R02.11): out of range throws `IndexError`.
+    // Checked byte access (S13.4.R02.11): out of range throws `IndexException`.
     public byte operator[](isize index) const {
-        if index < 0 or index >= length() { throw IndexError(); }
+        if index < 0 or index >= length() { throw IndexException(); }
         return byte_unchecked(index);
     }
 
@@ -411,14 +411,14 @@ public:
 
     // Byte substring view. Heap/static backing is shared O(1); inline backing is copied
     // (and becomes inline again when it fits). The byte range must be in bounds and
-    // both ends must lie on UTF-8 character boundaries; otherwise `IndexError`.
+    // both ends must lie on UTF-8 character boundaries; otherwise `IndexException`.
     public String substr(isize offset, isize count) const {
         const isize len = length();
         if offset < 0 or count < 0 or offset > len or count > len - offset {
-            throw IndexError();
+            throw IndexException();
         }
         const isize end = offset + count;
-        if not is_boundary(offset) or not is_boundary(end) { throw IndexError(); }
+        if not is_boundary(offset) or not is_boundary(end) { throw IndexException(); }
         if count == 0 { return String(); }
         const isize k = kind();
         if k == __KIND_INLINE {
@@ -447,10 +447,10 @@ public:
         const isize left = a.length();
         const isize right = b.length();
         if left == 0 and right == 0 { return String(); }
-        if left < 0 or right < 0 { throw OutOfMemoryError(); }
-        if left > (0x7FFFFFFFFFFFFFFF as isize) - right { throw OutOfMemoryError(); }
+        if left < 0 or right < 0 { throw OutOfMemoryException(); }
+        if left > (0x7FFFFFFFFFFFFFFF as isize) - right { throw OutOfMemoryException(); }
         const isize total = left + right;
-        if total > __MAX_LENGTH { throw OutOfMemoryError(); }
+        if total > __MAX_LENGTH { throw OutOfMemoryException(); }
         if total <= __SSO_CAPACITY {
             byte[16] local = [];
             for i in 0..left { local[i] = a.byte_unchecked(i); }
@@ -526,8 +526,8 @@ public:
 
     private static String __format_integer(ulong bits, int base, bool uppercase, isize width,
                                            bool zero_pad, bool left_align, bool is_unsigned) {
-        if base != 8 and base != 10 and base != 16 { throw InvalidOperationError(); }
-        if width > (0x7FFFFFFF - 64) { throw OutOfMemoryError(); }
+        if base != 8 and base != 10 and base != 16 { throw InvalidOperationException(); }
+        if width > (0x7FFFFFFF - 64) { throw OutOfMemoryException(); }
         char[48] format_buffer = [];
         // SAFETY: the format buffer fits every emitted character; snprintf only writes bounds.
         unsafe {
@@ -605,11 +605,11 @@ public:
                                               bool left_align, bool single) {
         if format != 'f' and format != 'F' and format != 'e' and format != 'E' and
            format != 'g' and format != 'G' {
-            throw InvalidOperationError();
+            throw InvalidOperationException();
         }
-        if precision < -1 { throw InvalidOperationError(); }
+        if precision < -1 { throw InvalidOperationException(); }
         if width > (0x7FFFFFFF - 1024) or precision > 0x7FFFFFFF - 1024 {
-            throw OutOfMemoryError();
+            throw OutOfMemoryException();
         }
         char[48] format_buffer = [];
         // SAFETY: the format buffer fits every emitted character; snprintf only writes bounds.
@@ -717,7 +717,7 @@ public:
     // Pads to `width` display columns (Unicode code points, so multi-byte text aligns by
     // character) with `fill`; align 0 = left, 1 = right, 2 = center.
     public static String __pad(String value, isize width, char fill, int align) {
-        if align < 0 or align > 2 { throw InvalidOperationError(); }
+        if align < 0 or align > 2 { throw InvalidOperationException(); }
         isize columns = 0;
         for i in 0..value.length() {
             if value.is_boundary(i) { columns += 1; }

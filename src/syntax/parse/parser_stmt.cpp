@@ -629,7 +629,7 @@ ast::Stmt* Parser::parse_try_statement() {
     }
     if (at(TokenKind::Ellipsis)) {
       error(peek(), DiagId::CatchAllRemoved,
-            "'catch (...)' is not supported; catch Error and Exception separately");
+            "'catch (...)' is not supported; catch Exception or a specific type");
       while (!at(TokenKind::RParen) && !at(TokenKind::EndOfFile) && !at(TokenKind::Semicolon)) {
         advance();
       }

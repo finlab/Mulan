@@ -45,8 +45,8 @@ int main() {
         bool caught = false;
         try {
             MutexGuard<int> g = m.lock();
-            throw InvalidOperationError();
-        } catch (InvalidOperationError error) {
+            throw InvalidOperationException();
+        } catch (InvalidOperationException error) {
             caught = true;
         }
         if not caught { return 10; }
@@ -134,9 +134,9 @@ int main() {
         try {
             once.call_once(lambda [ref calls] () => {
                 calls = calls + 1;
-                throw InvalidOperationError();
+                throw InvalidOperationException();
             });
-        } catch (InvalidOperationError error) {
+        } catch (InvalidOperationException error) {
             first_failed = true;
         }
         if not first_failed { return 32; }
@@ -161,7 +161,7 @@ int main() {
         bool caught = false;
         try {
             Barrier bad = Barrier(0);
-        } catch (InvalidOperationError error) {
+        } catch (InvalidOperationException error) {
             caught = true;
         }
         if not caught { return 37; }
@@ -180,7 +180,7 @@ int main() {
         bool caught = false;
         try {
             Semaphore bad = Semaphore(-1);
-        } catch (InvalidOperationError error) {
+        } catch (InvalidOperationException error) {
             caught = true;
         }
         if not caught { return 41; }

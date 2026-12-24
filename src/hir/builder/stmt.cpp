@@ -1060,10 +1060,9 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
           error(thrown.span, DiagId::SemaUnsupported,
                 "a shared class cannot be thrown in 0.1");
         } else if (types_.is_class(base) &&
-                   !class_conforms(base, types_.error_interface_type()) &&
                    !class_conforms(base, types_.exception_interface_type())) {
           error(thrown.span, DiagId::ThrowNotThrowable,
-                "thrown class must implement Error or Exception");
+                "thrown class must implement Exception");
         } else if (types_.is_class(base) && !types_.is_const_decl(base)) {
           error(thrown.span, DiagId::SemaThrowableNotConst,
                 "a concrete exception must be declared as a 'const class'");
@@ -1140,10 +1139,9 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
                 "catch requires a class or interface type");
 
         } else if (types_.is_class(type) &&
-                   !class_conforms(type, types_.error_interface_type()) &&
                    !class_conforms(type, types_.exception_interface_type())) {
           error(clause.span, DiagId::CatchTargetInvalid,
-                "catch class must implement Error or Exception");
+                "catch class must implement Exception");
         } else if (types_.is_class(type) && !types_.is_const_decl(type)) {
           error(clause.span, DiagId::SemaThrowableNotConst,
                 "a catch class must be a 'const class' exception");
@@ -1151,7 +1149,7 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
 
           error(clause.span, DiagId::CatchTargetInvalid,
 
-                "catch class must implement Error or Exception");
+                "catch class must implement Exception");
 
         }
 
@@ -1180,23 +1178,8 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
       }
 
       bool exhaustive = false;
-
-      {
-
-        bool has_error = false;
-
-        bool has_exception = false;
-
-        for (TypeId type : caught_types) {
-
-          if (type == types_.error_interface_type()) has_error = true;
-
-          if (type == types_.exception_interface_type()) has_exception = true;
-
-        }
-
-        exhaustive = has_error && has_exception;
-
+      for (TypeId type : caught_types) {
+        if (type == types_.exception_interface_type()) exhaustive = true;
       }
 
       ++control_depth_;

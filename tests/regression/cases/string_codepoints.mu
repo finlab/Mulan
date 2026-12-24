@@ -40,19 +40,19 @@ int main() {
     }
     bool rejected = false;
     try { String bad = s.substr(2, 1); }
-    catch (IndexError e) { rejected = true; }
+    catch (IndexException e) { rejected = true; }
     if not rejected { return 8; }
     rejected = false;
     try { String bad = s.substr(1, 1); }
-    catch (IndexError e) { rejected = true; }
+    catch (IndexException e) { rejected = true; }
     if not rejected { return 9; }
     rejected = false;
     try { String bad = s.substr(1, 7); }
-    catch (IndexError e) { rejected = true; }
+    catch (IndexException e) { rejected = true; }
     if not rejected { return 10; }
     rejected = false;
     try { String bad = s.substr(-1, 1); }
-    catch (IndexError e) { rejected = true; }
+    catch (IndexException e) { rejected = true; }
     if not rejected { return 11; }
 
     String padded = "  hi  ";
@@ -71,11 +71,11 @@ int main() {
 
     rejected = false;
     try { int missing = s.codepoint_at(3); }
-    catch (IndexError e) { rejected = true; }
+    catch (IndexException e) { rejected = true; }
     if not rejected { return 17; }
     rejected = false;
     try { int missing = s.codepoint_at(-1); }
-    catch (IndexError e) { rejected = true; }
+    catch (IndexException e) { rejected = true; }
     if not rejected { return 18; }
 
     // SAFETY: the test driver only writes to stdout through C stdio.

@@ -45,11 +45,11 @@ int main() {
     Counter c2 = { 0 };
     try {
         int[] bad = para for x in c2 {
-            if x == 20 { throw InvalidOperationError(); }
+            if x == 20 { throw InvalidOperationException(); }
             x
         };
         if bad.length() != 0 { return 4; }
-    } catch (Error e) {
+    } catch (Exception e) {
         caught = true;
     }
     if not caught { return 5; }

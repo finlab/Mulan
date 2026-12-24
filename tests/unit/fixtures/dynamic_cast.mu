@@ -28,7 +28,7 @@ int main() {
     r = r + e.get();
     try {
         B bad = d as B;
-    } catch (TypeCastError err) {
+    } catch (TypeCastException err) {
         r = r + 10;
     }
     return r - 18;

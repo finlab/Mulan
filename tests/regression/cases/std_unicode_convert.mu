@@ -276,26 +276,26 @@ int check_utf32_byte_errors() {
 }
 
 int check_malformed_utf8() {
-    // Malformed UTF-8 in a String (built unchecked) throws IndexError.
+    // Malformed UTF-8 in a String (built unchecked) throws IndexException.
     byte[] malformed = [0xC3 as byte, 0x28 as byte];
     String bad = "";
     // SAFETY: the test only checks that conversion rejects the malformed bytes.
     unsafe { bad = String.from_bytes_unchecked(malformed); }
     bool rejected = false;
     try { ushort[] bad_units = bad.to_utf16(); }
-    catch (IndexError e) { rejected = true; }
+    catch (IndexException e) { rejected = true; }
     if not rejected { return 77; }
     rejected = false;
     try { int[] bad_points = bad.to_utf32(); }
-    catch (IndexError e) { rejected = true; }
+    catch (IndexException e) { rejected = true; }
     if not rejected { return 78; }
     rejected = false;
     try { byte[] bad_le_units = bad.to_utf16_le(); }
-    catch (IndexError e) { rejected = true; }
+    catch (IndexException e) { rejected = true; }
     if not rejected { return 79; }
     rejected = false;
     try { byte[] bad_be_points = bad.to_utf32_be(); }
-    catch (IndexError e) { rejected = true; }
+    catch (IndexException e) { rejected = true; }
     if not rejected { return 80; }
     return 0;
 }

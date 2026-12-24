@@ -30,7 +30,7 @@ int main() {
     int caught = 0;
     try {
         int bad = ea[3];
-    } catch (IndexError e) {
+    } catch (IndexException e) {
         caught = 1;
     }
     if caught != 1 { return 8; }

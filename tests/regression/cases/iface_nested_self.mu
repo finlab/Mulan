@@ -3,6 +3,9 @@ unit iface_nested_self;
 use std.option;
 use std.result;
 
+// `Error` is no longer an exception root; users may name a Result error type `Error`.
+struct Error {}
+
 interface INested {
     Option<Self> maybe();
     Result<Self, Error> result();

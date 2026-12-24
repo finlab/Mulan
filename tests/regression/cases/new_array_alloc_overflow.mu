@@ -5,7 +5,7 @@ int main() {
     int caught = 0;
     try {
         int[] values = new int[huge];
-    } catch (ArithmeticError e) {
+    } catch (ArithmeticException e) {
         caught = caught + 1;
     }
     if (caught != 1) { return 1; }

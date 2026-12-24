@@ -1,2 +1,2 @@
 @exit abort
-uncaught AssertionError: assertion failed at assert_dtor.mu:8:9
+uncaught AssertionException: assertion failed at assert_dtor.mu:8:9

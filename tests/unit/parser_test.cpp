@@ -636,7 +636,7 @@ MU_TEST(parser, parses_extern_declarations) {
 
 MU_TEST(parser, parses_try_and_throw) {
   Parsed parsed(
-      "const class E : Error { private int v; E() { v = 0; } }\n"
+      "const class E : Exception { private int v; E() { v = 0; } }\n"
       "int f() { try { throw new E(); } catch (E e) { throw; } return 0; }\n"
       "int main() { try { return f(); } catch (E e) { return 1; } }\n");
   CHECK(!parsed.diag.has_errors());

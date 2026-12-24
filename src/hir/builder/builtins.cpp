@@ -210,13 +210,13 @@ HirStmtId HirBuilder::build_builtin_assert(const ast::CallExpr& call, BuiltinKin
   const std::optional<FuncId> message_helper =
       find_unit_function(symbol.unit, "__assert_message");
   const std::optional<TypeId> source_type = find_unit_type(symbol.unit, "SourceLocation");
-  const std::optional<TypeId> error_type = find_unit_type(symbol.unit, "AssertionError");
+  const std::optional<TypeId> error_type = find_unit_type(symbol.unit, "AssertionException");
   const auto ctor = error_type.has_value() ? ctor_ids_.find(error_type->value())
                                            : ctor_ids_.end();
   if (!message_helper.has_value() || !source_type.has_value() || !error_type.has_value() ||
       ctor == ctor_ids_.end()) {
     error(span, DiagId::AssertBuiltinSignature,
-          "std.debug is missing '__assert_message', 'SourceLocation', or 'AssertionError'");
+          "std.debug is missing '__assert_message', 'SourceLocation', or 'AssertionException'");
     return unit_.add_stmt(span, hir::HirBlock{});
   }
 
@@ -572,7 +572,6 @@ HirExprId HirBuilder::build_builtin_construct_at(const ast::CallExpr& call, Span
 
     hir::HirTry lowered;
     lowered.body = unit_.add_stmt(span, std::move(try_body));
-    lowered.catches.push_back(make_catch(types_.error_interface_type()));
     lowered.catches.push_back(make_catch(types_.exception_interface_type()));
     pending_stmts_.push_back(unit_.add_stmt(span, std::move(lowered)));
     return pointer_value;

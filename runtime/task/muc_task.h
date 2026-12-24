@@ -114,7 +114,7 @@ uint64_t muc_task_current_id(void);
 uint64_t muc_task_current_carrier_id(void);
 
 // Records the current task's uncaught boundary exception. Compiler-generated task thunks
-// call this after catching uncaught Error/Exception at the task boundary. The payload
+// call this after catching an uncaught Exception at the task boundary. The payload
 // reference is transferred to the join result; a second capture on the same task aborts.
 void muc_task_set_exception(const void* type_descriptor, void* payload);
 

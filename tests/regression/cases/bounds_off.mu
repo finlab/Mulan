@@ -21,7 +21,7 @@ int main() {
         int v = 0;
         try {
             v = m[0][3];
-        } catch (IndexError e) {
+        } catch (IndexException e) {
             caught += 1;
         }
         if caught != 0 {

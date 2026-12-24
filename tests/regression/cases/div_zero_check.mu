@@ -3,7 +3,7 @@ unit div_zero_check;
 use cstd.stdio;
 
 // Integer division and remainder by zero, and MIN / -1, throw
-// `ArithmeticError` in safe code instead of trapping. Divisor values come from
+// `ArithmeticException` in safe code instead of trapping. Divisor values come from
 // `argc` so the optimizer cannot fold the branches away.
 int main(int argc, char** argv) {
     // SAFETY: the test driver only writes to stdout through C stdio.
@@ -16,22 +16,22 @@ int main(int argc, char** argv) {
 
         try {
             printf(c"%d\n", ten / zero);
-        } catch (ArithmeticError e) {
+        } catch (ArithmeticException e) {
             caught += 1;
         }
         try {
             printf(c"%d\n", ten % zero);
-        } catch (ArithmeticError e) {
+        } catch (ArithmeticException e) {
             caught += 1;
         }
         try {
             printf(c"%d\n", min_int / minus_one);
-        } catch (ArithmeticError e) {
+        } catch (ArithmeticException e) {
             caught += 1;
         }
         try {
             printf(c"%d\n", min_int % minus_one);
-        } catch (ArithmeticError e) {
+        } catch (ArithmeticException e) {
             caught += 1;
         }
 
@@ -39,7 +39,7 @@ int main(int argc, char** argv) {
         uint u = 7u;
         try {
             printf(c"%u\n", u / uzero);
-        } catch (ArithmeticError e) {
+        } catch (ArithmeticException e) {
             caught += 1;
         }
 
@@ -47,7 +47,7 @@ int main(int argc, char** argv) {
         try {
             acc /= zero;
             printf(c"unreachable\n");
-        } catch (ArithmeticError e) {
+        } catch (ArithmeticException e) {
             caught += 1;
         }
 

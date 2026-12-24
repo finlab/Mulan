@@ -63,7 +63,7 @@ public enum GeneralCategory {
 
 private int __checked(utf8.Codepoint codepoint) {
     const int value = codepoint as int;
-    if value < 0 or value > 0x10FFFF { throw InvalidOperationError(); }
+    if value < 0 or value > 0x10FFFF { throw InvalidOperationException(); }
     return value;
 }
 

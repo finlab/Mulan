@@ -53,9 +53,9 @@ int main() {
     if not is_nan(clamp(qnan, 0.0, 3.0)) { return 23; }
     if clamp(2.0f, 0.0f, 1.0f) != 1.0f { return 24; }
     int rejected = 0;
-    try { clamp(1.0, 2.0, 0.0); } catch (InvalidOperationError e) { rejected += 1; }
-    try { clamp(1.0, qnan, 0.0); } catch (InvalidOperationError e) { rejected += 1; }
-    try { clamp(1.0f, 2.0f, 0.0f); } catch (InvalidOperationError e) { rejected += 1; }
+    try { clamp(1.0, 2.0, 0.0); } catch (InvalidOperationException e) { rejected += 1; }
+    try { clamp(1.0, qnan, 0.0); } catch (InvalidOperationException e) { rejected += 1; }
+    try { clamp(1.0f, 2.0f, 0.0f); } catch (InvalidOperationException e) { rejected += 1; }
     if rejected != 3 { return 25; }
 
     // Roots and powers.

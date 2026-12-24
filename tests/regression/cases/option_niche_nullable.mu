@@ -58,7 +58,7 @@ int main() {
         try {
             int* np = null;
             Option<int*> bad = Option<int*>.Some(np);
-        } catch (NullReferenceError e) {
+        } catch (NullReferenceException e) {
             threw = true;
         }
         if not threw { return 13; }

@@ -34,14 +34,14 @@ int main() {
     int caught = 0;
     try {
         int bad = ea[5];
-    } catch (IndexError e) {
+    } catch (IndexException e) {
         caught = 1;
     }
     int nullcaught = 0;
     int[] nil = null;
     try {
         Elements<int> bad = nil;
-    } catch (NullReferenceError e) {
+    } catch (NullReferenceException e) {
         nullcaught = 1;
     }
     // SAFETY: writes to stdout through C stdio.

@@ -316,7 +316,7 @@ namespace mir_verify_detail {
               if (data.length == 0 && !data.has_dynamic_length) {
                 fail("bounds check: zero length");
               }
-              check_fail_block(function, data.fail, types_.index_error_type(),
+              check_fail_block(function, data.fail, types_.index_exception_type(),
                                "bounds check");
               check_policy(data.policy, statement.unsafe, "bounds check");
             } else if constexpr (std::is_same_v<T, mir::WeakUpgradeStmt>) {
@@ -337,7 +337,7 @@ namespace mir_verify_detail {
                 fail("weak upgrade: expected a weak value of the result type");
               }
               if (data.throwing) {
-                check_fail_block(function, data.fail, types_.weak_error_type(),
+                check_fail_block(function, data.fail, types_.weak_exception_type(),
                                  "weak upgrade");
                 check_policy(data.policy, statement.unsafe, "weak upgrade");
               }
@@ -350,7 +350,7 @@ namespace mir_verify_detail {
                          types_.info(variant_type).alternatives.size()) {
                 fail("tag check: alternative out of range");
               }
-              check_fail_block(function, data.fail, types_.borrow_conflict_error_type(),
+              check_fail_block(function, data.fail, types_.borrow_conflict_exception_type(),
                                "tag check");
               check_policy(data.policy, statement.unsafe, "tag check");
             } else if constexpr (std::is_same_v<T, mir::BorrowAcquireStmt>) {
@@ -387,7 +387,7 @@ namespace mir_verify_detail {
                 fail("lock enter: operand is not a shared class");
               }
               check_fail_block(function, data.oom_fail,
-                               types_.out_of_memory_error_type(), "lock enter");
+                               types_.out_of_memory_exception_type(), "lock enter");
             } else if constexpr (std::is_same_v<T, mir::LockExitStmt>) {
               if (!check_operand(function, data.value, "lock exit")) return;
               const auto* guard = std::get_if<mir::Place>(&data.value.value);
@@ -419,7 +419,7 @@ namespace mir_verify_detail {
                   !types_.is_dynamic_array(data.value.type)) {
                 fail("borrow check: operand is not reference storage");
               }
-              check_fail_block(function, data.fail, types_.borrow_conflict_error_type(),
+              check_fail_block(function, data.fail, types_.borrow_conflict_exception_type(),
                                "borrow check");
               check_policy(data.policy, statement.unsafe, "borrow check");
             } else if constexpr (std::is_same_v<T, mir::CheckNullStmt>) {
@@ -432,7 +432,7 @@ namespace mir_verify_detail {
                   !types_.is_interface_value(data.pointer.type)) {
                 fail("null check: operand is not a pointer or class handle");
               }
-              check_fail_block(function, data.fail, types_.null_reference_error_type(),
+              check_fail_block(function, data.fail, types_.null_reference_exception_type(),
                                "null check");
               check_policy(data.policy, statement.unsafe, "null check");
 
@@ -446,11 +446,11 @@ namespace mir_verify_detail {
                 fail("arithmetic check: operands are not integers");
                 return;
               }
-              check_fail_block(function, data.fail, types_.arithmetic_error_type(),
+              check_fail_block(function, data.fail, types_.arithmetic_exception_type(),
                                "arithmetic check");
               if (data.overflow_fail.valid()) {
                 check_fail_block(function, data.overflow_fail,
-                                 types_.arithmetic_error_type(), "shift overflow check");
+                                 types_.arithmetic_exception_type(), "shift overflow check");
               }
               check_policy(data.policy, statement.unsafe, "arithmetic check");
 
@@ -464,7 +464,7 @@ namespace mir_verify_detail {
                 fail("float-to-int check: destination is not an integer");
                 return;
               }
-              check_fail_block(function, data.fail, types_.arithmetic_error_type(),
+              check_fail_block(function, data.fail, types_.arithmetic_exception_type(),
                                "float-to-int check");
               check_policy(data.policy, statement.unsafe, "float-to-int check");
 
@@ -478,7 +478,7 @@ namespace mir_verify_detail {
                 fail("enum-value check: destination is not an enum");
                 return;
               }
-              check_fail_block(function, data.fail, types_.type_cast_error_type(),
+              check_fail_block(function, data.fail, types_.type_cast_exception_type(),
                                "enum-value check");
               check_policy(data.policy, statement.unsafe, "enum-value check");
 
@@ -547,7 +547,7 @@ namespace mir_verify_detail {
                   fail("dynamic cast: destination type mismatch");
                 }
               }
-              check_fail_block(function, data.fail, types_.type_cast_error_type(),
+              check_fail_block(function, data.fail, types_.type_cast_exception_type(),
                                "dynamic cast");
               check_policy(data.policy, statement.unsafe, "dynamic cast");
             } else if constexpr (std::is_same_v<T, mir::RaiseExceptionStmt>) {
@@ -578,7 +578,7 @@ namespace mir_verify_detail {
                 fail("allocate: size is smaller than the object layout");
               }
               check_fail_block(function, data.oom_fail,
-                               types_.out_of_memory_error_type(), "allocate");
+                               types_.out_of_memory_exception_type(), "allocate");
             } else if constexpr (std::is_same_v<T, mir::MakeDynamicStmt>) {
               if (!data.destination.valid() ||
                   data.destination.value() >= function.locals.size()) {
@@ -651,7 +651,7 @@ namespace mir_verify_detail {
                   fail("dynamic cast: destination type mismatch");
                 }
               }
-              check_fail_block(function, data.fail, types_.type_cast_error_type(),
+              check_fail_block(function, data.fail, types_.type_cast_exception_type(),
                                "dynamic cast");
               check_policy(data.policy, statement.unsafe, "dynamic cast");
             } else if constexpr (std::is_same_v<T, mir::DynamicCallStmt>) {
@@ -915,9 +915,9 @@ namespace mir_verify_detail {
                 fail("new array: element shape does not match the leaf");
               }
               check_fail_block(function, data.arithmetic_fail,
-                               types_.arithmetic_error_type(), "new array");
+                               types_.arithmetic_exception_type(), "new array");
               check_fail_block(function, data.oom_fail,
-                               types_.out_of_memory_error_type(), "new array");
+                               types_.out_of_memory_exception_type(), "new array");
             } else if constexpr (std::is_same_v<T, mir::ArrayElementAddressStmt>) {
               if (!check_operand(function, data.array, "array element address")) return;
               if (!check_operand(function, data.index, "array element index")) return;

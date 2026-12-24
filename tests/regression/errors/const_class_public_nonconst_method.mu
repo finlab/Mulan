@@ -1,6 +1,6 @@
 unit const_class_public_nonconst_method;
 
-const class E : Error {
+const class E : Exception {
 private:
     int x;
 

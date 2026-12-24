@@ -16,7 +16,7 @@ int main() {
         try {
             String bad = epoch.to_iso8601(UtcOffset.from_seconds(1));
             if bad.length() == 0 { return 3; }
-        } catch (DateTimeError e) {
+        } catch (DateTimeException e) {
             threw = true;
         }
     }
@@ -35,7 +35,7 @@ int main() {
         try {
             Timestamp bad = tmax + Duration.from_nanoseconds(1000);
             if bad.unix_microseconds() == 0 { return 8; }
-        } catch (ArithmeticError e) {
+        } catch (ArithmeticException e) {
             threw = true;
         }
     }
@@ -47,7 +47,7 @@ int main() {
         try {
             Duration bad = tmax - tmin;
             if bad.as_nanoseconds() == 0 { return 10; }
-        } catch (ArithmeticError e) {
+        } catch (ArithmeticException e) {
             threw = true;
         }
     }

@@ -170,8 +170,8 @@ struct NewArrayStmt {
   TypeId leaf;
   std::uint64_t static_count = 1;
   MirLocalId destination;
-  // S13.3.R01.3: negative size or byte-count overflow raises ArithmeticError;
-  // a failed allocation raises OutOfMemoryError.
+  // S13.3.R01.3: negative size or byte-count overflow raises ArithmeticException;
+  // a failed allocation raises OutOfMemoryException.
   BlockId arithmetic_fail;
   BlockId oom_fail;
 };
@@ -273,14 +273,14 @@ struct CheckBoundsStmt {  Operand index;
   // The array place being indexed (the prefix before this projection). Keeps the check tied
   // to the array whose length it read, so the verifier can match it to the guarded access.
   Place array;
-  BlockId fail;  // raised as IndexError when the check fails
+  BlockId fail;  // raised as IndexException when the check fails
   CheckPolicy policy = CheckPolicy::AlwaysCheck;
 };
 
 // The pointer must be non-null before a deref projection is used.
 struct CheckNullStmt {
   Operand pointer;
-  BlockId fail;  // raised as NullReferenceError when the pointer is null
+  BlockId fail;  // raised as NullReferenceException when the pointer is null
   CheckPolicy policy = CheckPolicy::AlwaysCheck;
 };
 
@@ -291,7 +291,7 @@ struct CheckArithmeticStmt {
   BinaryOp op = BinaryOp::Add;
   Operand lhs;
   Operand rhs;
-  BlockId fail;  // raised as ArithmeticError when the check fails
+  BlockId fail;  // raised as ArithmeticException when the check fails
   // Signed `<<` result overflow only: when valid, that failure branches here instead of
   // `fail` so the two shift errors raise distinct messages. Invalid when unused.
   BlockId overflow_fail;
@@ -302,7 +302,7 @@ struct CheckArithmeticStmt {
 struct CheckFloatToIntStmt {
   Operand value;  // float operand
   TypeId to;      // integer destination type
-  BlockId fail;   // raised as ArithmeticError when the check fails
+  BlockId fail;   // raised as ArithmeticException when the check fails
   CheckPolicy policy = CheckPolicy::AlwaysCheck;
 };
 
@@ -310,11 +310,11 @@ struct CheckFloatToIntStmt {
 struct CheckEnumValueStmt {
   Operand value;
   TypeId enum_type;
-  BlockId fail;  // raised as TypeCastError when no variant matches
+  BlockId fail;  // raised as TypeCastException when no variant matches
   CheckPolicy policy = CheckPolicy::AlwaysCheck;
 };
 
-// Upgrade a weak class handle; a dead target branches to `fail` (WeakExpiredError).
+// Upgrade a weak class handle; a dead target branches to `fail` (WeakExpiredException).
 struct WeakUpgradeStmt {
   MirLocalId destination;
   Operand weak;
@@ -427,7 +427,7 @@ struct BorrowReleaseStmt {
 };
 
 // Class-header structural mutation entry check: active borrows reject the mutation
-// (BorrowConflictError). IBorrowManaged containers check in library entry methods;
+// (BorrowConflictException). IBorrowManaged containers check in library entry methods;
 // fixed-storage arrays have no borrow word and are no-ops.
 struct BorrowCheckStmt {
   Operand value;  // owner handle; null is skipped
@@ -436,7 +436,7 @@ struct BorrowCheckStmt {
 };
 
 // Scoped payload ref use: the variant's active tag must still equal `alternative`
-// (S03.5.R05/R06); a mismatch raises BorrowConflictError.
+// (S03.5.R05/R06); a mismatch raises BorrowConflictException.
 struct TagCheckStmt {
   Operand value;  // the variant value
   std::uint32_t alternative = 0;
@@ -445,7 +445,7 @@ struct TagCheckStmt {
 };
 
 // Allocates a class object: refcount header is initialized to one; the handle is stored in
-// `destination`. A failed allocation raises OutOfMemoryError through `oom_fail`.
+// `destination`. A failed allocation raises OutOfMemoryException through `oom_fail`.
 struct AllocateStmt {
   MirLocalId destination;
   std::uint32_t bytes = 0;
@@ -483,7 +483,7 @@ struct DynamicCastStmt {
   MirLocalId receiver;     // dynamic interface value
   TypeId concrete;         // class to cast to
   MirLocalId destination;  // class handle
-  BlockId fail;            // raises TypeCastError when the tag does not match
+  BlockId fail;            // raises TypeCastException when the tag does not match
   CheckPolicy policy = CheckPolicy::AlwaysCheck;
 };
 

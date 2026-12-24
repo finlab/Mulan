@@ -184,11 +184,11 @@ int check_malformed() {
     const Locale root = Locale.invariant();
     bool rejected = false;
     try { int order = root.collate(bad, "a"); }
-    catch (IndexError e) { rejected = true; }
+    catch (IndexException e) { rejected = true; }
     if not rejected { return 1; }
     rejected = false;
     try { int order = root.collate("a", bad); }
-    catch (IndexError e) { rejected = true; }
+    catch (IndexException e) { rejected = true; }
     if not rejected { return 2; }
     return 0;
 }

@@ -4,25 +4,22 @@ use cstd.stdio;
 
 unsafe int caught;
 
-const class Err : Error {
+const class Err : Exception {
     public const int code;
     Err(int c) : code(c) { }
 }
 
-export void exp_both() {
+export void exp_boundary() {
     try {
         throw new Err(1);
-    } catch (Error e) {
+    } catch (Exception e) {
         // SAFETY: test-driver counter owned by this unit.
         unsafe { caught += 1; }
-    } catch (Exception e2) {
-        // SAFETY: test-driver counter owned by this unit.
-        unsafe { caught += 10; }
     }
 }
 
 int main() {
-    exp_both();
+    exp_boundary();
     // SAFETY: test-driver counter and C stdio output.
     unsafe {
         if caught != 1 { return 1; }

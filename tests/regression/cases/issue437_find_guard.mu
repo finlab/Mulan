@@ -48,7 +48,7 @@ int main() {
                     return true;
                 });
                 if found.is_some() { return 8; }
-            } catch (BorrowConflictError e) {
+            } catch (BorrowConflictException e) {
                 threw = true;
             }
             if not threw { return 1; }

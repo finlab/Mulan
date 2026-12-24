@@ -620,7 +620,6 @@ void HirBuilder::build_unit_init_body(const BodyEntry& entry) {
                            unit_.add_stmt(span, std::move(body)), true,
                            exception_value, exception_tag};
     };
-    catches.push_back(make_catch(types_.error_interface_type()));
     catches.push_back(make_catch(types_.exception_interface_type()));
     hir::HirTry try_stmt;
     try_stmt.body = inner;

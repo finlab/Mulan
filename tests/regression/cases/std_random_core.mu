@@ -49,7 +49,7 @@ int main() {
         if b1.next_below(1ul) != 0ul { return 15; }
     }
     int rejected = 0;
-    try { auto x = r.next_below(0ul); } catch (InvalidOperationError e) { rejected += 1; }
+    try { auto x = r.next_below(0ul); } catch (InvalidOperationException e) { rejected += 1; }
     if rejected != 1 { return 16; }
 
     // next_bool produces both values; next_below(6) hits every bucket.

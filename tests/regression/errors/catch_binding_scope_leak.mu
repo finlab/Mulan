@@ -4,8 +4,8 @@ unit catch_binding_scope_leak;
 
 int main() {
     try {
-        throw new InvalidOperationError();
-    } catch (Error err) {
+        throw new InvalidOperationException();
+    } catch (Exception err) {
     }
     return err as int;
 }

@@ -525,13 +525,12 @@ void HirBuilder::declare_functions() {
           error(function->span, DiagId::SemaUnsupported,
                 "an export function requires a body");
         }
-        const auto catches_both_roots = [&](const ast::BlockStmt* body) {
+        const auto catches_exception_at_boundary = [&](const ast::BlockStmt* body) {
           if (body == nullptr || body->stmts.size() != 1 || body->stmts[0] == nullptr ||
               body->stmts[0]->kind != ast::NodeKind::TryStmt) {
             return false;
           }
           const auto& boundary = static_cast<const ast::TryStmt&>(*body->stmts[0]);
-          bool catches_error = false;
           bool catches_exception = false;
           for (const ast::CatchClause& clause : boundary.catches) {
             if (clause.type == nullptr ||
@@ -540,14 +539,13 @@ void HirBuilder::declare_functions() {
             }
             const std::string_view root = interner_.view(
                 static_cast<const ast::NamedType&>(*clause.type).name);
-            catches_error = catches_error || root == "Error";
             catches_exception = catches_exception || root == "Exception";
           }
-          return catches_error && catches_exception;
+          return catches_exception;
         };
-        if (!function->is_noexcept && !catches_both_roots(function->body)) {
+        if (!function->is_noexcept && !catches_exception_at_boundary(function->body)) {
           error(function->span, DiagId::SemaUnsupported,
-                "export function must be noexcept or catch Error and Exception at its boundary");
+                "export function must be noexcept or catch Exception at its boundary");
         }
       }
     }

@@ -12,7 +12,7 @@ nocopy nomove struct S {
     S() {
         // SAFETY: test counter.
         unsafe {
-            if alive == 2 { throw InvalidOperationError(); }
+            if alive == 2 { throw InvalidOperationException(); }
             alive = alive + 1;
         }
     }
@@ -29,7 +29,7 @@ int main() {
         int flat_alive = -1;
         try {
             construct_at<S[4]>(flat);
-        } catch (InvalidOperationError e) {
+        } catch (InvalidOperationException e) {
             flat_alive = alive;
         }
         free_object<S[4]>(flat);
@@ -38,7 +38,7 @@ int main() {
         int nested_alive = -1;
         try {
             construct_at<S[2][2]>(nested);
-        } catch (InvalidOperationError e) {
+        } catch (InvalidOperationException e) {
             nested_alive = alive;
         }
         free_object<S[2][2]>(nested);

@@ -2,8 +2,8 @@ unit uncaught_unmatched_catch;
 
 int main() {
     try {
-        throw ArithmeticError();
-    } catch (Exception e) {
+        throw ArithmeticException();
+    } catch (KeyException e) {
         return 1;
     }
     return 0;

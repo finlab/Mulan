@@ -39,7 +39,7 @@ public:
     }
 }
 
-public const class JoinError : Error {
+public const class JoinError {
 private:
     void* __type_descriptor;
     void* __payload;
@@ -134,7 +134,7 @@ public:
     }
 
     public Result<T, JoinError> join() {
-        if __handle == null { throw InvalidOperationError(); }
+        if __handle == null { throw InvalidOperationException(); }
         void* exception_type = null;
         void* exception_payload = null;
         void* exception_drop = null;
@@ -147,7 +147,7 @@ public:
                                         &exception_payload, &exception_drop);
         }
         if status != 0 {
-            throw InvalidOperationError();
+            throw InvalidOperationException();
         }
         __handle = null;
         if exception_payload != null {
@@ -177,14 +177,10 @@ public JoinHandle<T> spawn<T>(delegate () => T body)
     T* slot = null;
     // SAFETY: alloc_object returns raw storage aligned for T; the thread entry constructs it.
     unsafe { slot = alloc_object<T>(); }
-    if slot == null { throw OutOfMemoryError(); }
+    if slot == null { throw OutOfMemoryException(); }
     byte* handle = null;
     try {
         handle = __thread_spawn_raw<T>(body, slot);
-    } catch (Error error) {
-        // SAFETY: the thread was not started; release the unconsumed result storage.
-        unsafe { free_object<T>(slot); }
-        throw;
     } catch (Exception error) {
         // SAFETY: the thread was not started; release the unconsumed result storage.
         unsafe { free_object<T>(slot); }
@@ -193,7 +189,7 @@ public JoinHandle<T> spawn<T>(delegate () => T body)
     if handle == null {
         // SAFETY: the thread was not started; release the unconsumed result storage.
         unsafe { free_object<T>(slot); }
-        throw ThreadStartError();
+        throw ThreadStartException();
     }
     return JoinHandle<T>.__from_raw(handle, slot);
 }

@@ -17,7 +17,7 @@ int thread_drop_count() {
     unsafe { return dropped_thread_errors; }
 }
 
-const class ThreadBoom : Error {
+const class ThreadBoom : Exception {
     public ThreadBoom() {
     }
     ~ThreadBoom() {

@@ -104,7 +104,7 @@ TypeId HirBuilder::lower_type_impl(const ast::TypeExpr& type) {
       TypeId base = types_.error_type();
       if (name == "Throwable") {
         error(type.span, DiagId::ThrowableRemoved,
-              "the 'Throwable' interface has been removed; use 'Error' or 'Exception'");
+              "the 'Throwable' interface has been removed; use 'Exception'");
         return types_.error_type();
       }
       if (name == "Elements") {

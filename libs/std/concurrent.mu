@@ -89,27 +89,27 @@ private:
     }
 
     private isize __grow_capacity(isize needed) const {
-        if needed < 0 { throw OutOfMemoryError(); }
+        if needed < 0 { throw OutOfMemoryException(); }
         const isize maximum = 0x7FFFFFFFFFFFFFFF as isize;
         const isize key_size = sizeof(K) as isize;
         const isize value_size = sizeof(V) as isize;
         const isize hash_size = sizeof(ulong) as isize;
-        if key_size > 0 and needed > maximum / key_size { throw OutOfMemoryError(); }
-        if value_size > 0 and needed > maximum / value_size { throw OutOfMemoryError(); }
-        if hash_size > 0 and needed > maximum / hash_size { throw OutOfMemoryError(); }
+        if key_size > 0 and needed > maximum / key_size { throw OutOfMemoryException(); }
+        if value_size > 0 and needed > maximum / value_size { throw OutOfMemoryException(); }
+        if hash_size > 0 and needed > maximum / hash_size { throw OutOfMemoryException(); }
         isize capacity = cap;
         if capacity < 8 { capacity = 8; }
         while capacity < needed {
-            if capacity > maximum / 2 { throw OutOfMemoryError(); }
+            if capacity > maximum / 2 { throw OutOfMemoryException(); }
             capacity *= 2;
         }
         if capacity == cap {
-            if capacity > maximum / 2 { throw OutOfMemoryError(); }
+            if capacity > maximum / 2 { throw OutOfMemoryException(); }
             capacity *= 2;
         }
-        if key_size > 0 and capacity > maximum / key_size { throw OutOfMemoryError(); }
-        if value_size > 0 and capacity > maximum / value_size { throw OutOfMemoryError(); }
-        if hash_size > 0 and capacity > maximum / hash_size { throw OutOfMemoryError(); }
+        if key_size > 0 and capacity > maximum / key_size { throw OutOfMemoryException(); }
+        if value_size > 0 and capacity > maximum / value_size { throw OutOfMemoryException(); }
+        if hash_size > 0 and capacity > maximum / hash_size { throw OutOfMemoryException(); }
         return capacity;
     }
 
@@ -162,9 +162,6 @@ private:
             new_keys = __alloc_keys(new_cap);
             new_values = __alloc_values(new_cap);
             new_hashes = __alloc_hashes(new_cap);
-        } catch (Error e) {
-            __cleanup_new_table(new_keys, new_values, new_hashes, new_cap);
-            throw;
         } catch (Exception e) {
             __cleanup_new_table(new_keys, new_values, new_hashes, new_cap);
             throw;
@@ -194,10 +191,6 @@ private:
                     try {
                         // SAFETY: new_values[slot] is raw storage; old values[i] is live.
                         unsafe { construct_at<V>(new_values + slot, move *(values + i)); }
-                    } catch (Error e) {
-                        // SAFETY: key at new slot was constructed; value was not.
-                        unsafe { destroy_at<K>(new_keys + slot); }
-                        throw;
                     } catch (Exception e) {
                         // SAFETY: key at new slot was constructed; value was not.
                         unsafe { destroy_at<K>(new_keys + slot); }
@@ -208,9 +201,6 @@ private:
                 }
                 i += 1;
             }
-        } catch (Error e) {
-            __cleanup_new_table(new_keys, new_values, new_hashes, new_cap);
-            throw;
         } catch (Exception e) {
             __cleanup_new_table(new_keys, new_values, new_hashes, new_cap);
             throw;
@@ -293,10 +283,6 @@ private:
                 try {
                     // SAFETY: values[hole] is raw storage; j's value is constructed.
                     unsafe { construct_at<V>(values + hole, move *(values + j)); }
-                } catch (Error e) {
-                    // SAFETY: value construction failed; destroy the moved key.
-                    unsafe { destroy_at<K>(keys + hole); }
-                    throw;
                 } catch (Exception e) {
                     // SAFETY: value construction failed; destroy the moved key.
                     unsafe { destroy_at<K>(keys + hole); }
@@ -360,10 +346,6 @@ public:
         try {
             // SAFETY: slot's key is constructed; construct the value in raw storage.
             unsafe { construct_at<V>(values + slot, move value); }
-        } catch (Error e) {
-            // SAFETY: only the key was constructed at slot; destroy it before unwinding.
-            unsafe { destroy_at<K>(keys + slot); }
-            throw;
         } catch (Exception e) {
             // SAFETY: only the key was constructed at slot; destroy it before unwinding.
             unsafe { destroy_at<K>(keys + slot); }
@@ -389,10 +371,6 @@ public:
         try {
             // SAFETY: slot's key is constructed; construct the value in raw storage.
             unsafe { construct_at<V>(values + slot, move value); }
-        } catch (Error e) {
-            // SAFETY: only the key was constructed at slot; destroy it before unwinding.
-            unsafe { destroy_at<K>(keys + slot); }
-            throw;
         } catch (Exception e) {
             // SAFETY: only the key was constructed at slot; destroy it before unwinding.
             unsafe { destroy_at<K>(keys + slot); }
@@ -419,10 +397,6 @@ public:
         try {
             // SAFETY: slot's key is constructed; construct the factory value in raw storage.
             unsafe { construct_at<V>(values + slot, move built); }
-        } catch (Error e) {
-            // SAFETY: only the key was constructed at slot; destroy it before unwinding.
-            unsafe { destroy_at<K>(keys + slot); }
-            throw;
         } catch (Exception e) {
             // SAFETY: only the key was constructed at slot; destroy it before unwinding.
             unsafe { destroy_at<K>(keys + slot); }
@@ -602,13 +576,13 @@ private:
 
     private void __init_shards(isize shards, ulong seed_value) {
         if shards < 1 or (shards & (shards - 1)) != 0 {
-            throw InvalidOperationError();
+            throw InvalidOperationException();
         }
         __seed = seed_value;
         Mutex<__ConcurrentTable<K, V> >* block = null;
         // SAFETY: raw storage for shards mutex cells; each is constructed below.
         unsafe { block = alloc_object_array<Mutex<__ConcurrentTable<K, V>>>(shards); }
-        if block == null { throw OutOfMemoryError(); }
+        if block == null { throw OutOfMemoryException(); }
         isize i = 0;
         try {
             while i < shards {
@@ -619,10 +593,6 @@ private:
                 unsafe { construct_at<Mutex<__ConcurrentTable<K, V>>>(block + i, move cell); }
                 i += 1;
             }
-        } catch (Error e) {
-            // SAFETY: constructed cells only hold empty tables; release raw block.
-            unsafe { free_object_array<Mutex<__ConcurrentTable<K, V>>>(block, shards); }
-            throw;
         } catch (Exception e) {
             // SAFETY: constructed cells only hold empty tables; release raw block.
             unsafe { free_object_array<Mutex<__ConcurrentTable<K, V>>>(block, shards); }
@@ -652,7 +622,7 @@ public:
 
     public static ConcurrentMap<K, V> with_shards(isize shards) {
         if shards < 1 or (shards & (shards - 1)) != 0 {
-            throw InvalidOperationError();
+            throw InvalidOperationException();
         }
         return new ConcurrentMap<K, V>(shards, random_seed());
     }

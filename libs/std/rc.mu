@@ -88,7 +88,7 @@ public:
         unsafe {
             try {
                 construct_at<T>(&storage->value, move value);
-            } catch (Error error) {
+            } catch (Exception error) {
                 free_object<ArcInner<T>>(storage);
                 throw;
             }
@@ -319,7 +319,7 @@ public:
         unsafe {
             try {
                 construct_at<T>(&storage->value, move value);
-            } catch (Error error) {
+            } catch (Exception error) {
                 free_object<RcInner<T>>(storage);
                 throw;
             }

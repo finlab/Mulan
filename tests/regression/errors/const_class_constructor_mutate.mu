@@ -1,6 +1,6 @@
 unit const_class_constructor_mutate;
 
-const class E : Error {
+const class E : Exception {
 private:
     int x;
 

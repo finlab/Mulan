@@ -14,13 +14,13 @@ int main() {
         try {
             byte past_end = s[3];
             return 2;
-        } catch (IndexError e) {
+        } catch (IndexException e) {
             caught = caught + 1;
         }
         try {
             byte past_end = s[4];
             return 3;
-        } catch (IndexError e) {
+        } catch (IndexException e) {
             caught = caught + 1;
         }
         if caught != 2 { return 4; }

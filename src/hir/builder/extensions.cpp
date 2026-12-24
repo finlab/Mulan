@@ -117,17 +117,16 @@ void HirBuilder::record_builtin_extensions() {
   }
 }
 
-std::optional<TypeId> HirBuilder::builtin_error_class(std::string_view name) const {
-  if (name == "IndexError") return types_.index_error_type();
-  if (name == "KeyError") return types_.key_error_type();
-  if (name == "NullReferenceError") return types_.null_reference_error_type();
-  if (name == "TypeCastError") return types_.type_cast_error_type();
-  if (name == "WeakExpiredError") return types_.weak_error_type();
-  if (name == "BorrowConflictError") return types_.borrow_conflict_error_type();
-  if (name == "InvalidOperationError") return types_.invalid_operation_error_type();
-  if (name == "ArithmeticError") return types_.arithmetic_error_type();
-  if (name == "OutOfMemoryError") return types_.out_of_memory_error_type();
-  if (name == "ThreadStartError") return types_.thread_start_error_type();
+std::optional<TypeId> HirBuilder::builtin_exception_class(std::string_view name) const {
+  if (name == "IndexException") return types_.index_exception_type();
+  if (name == "KeyException") return types_.key_exception_type();
+  if (name == "NullReferenceException") return types_.null_reference_exception_type();
+  if (name == "TypeCastException") return types_.type_cast_exception_type();
+  if (name == "BorrowConflictException") return types_.borrow_conflict_exception_type();
+  if (name == "InvalidOperationException") return types_.invalid_operation_exception_type();
+  if (name == "ArithmeticException") return types_.arithmetic_exception_type();
+  if (name == "OutOfMemoryException") return types_.out_of_memory_exception_type();
+  if (name == "ThreadStartException") return types_.thread_start_exception_type();
   return std::nullopt;
 }
 
@@ -298,10 +297,10 @@ std::optional<FuncId> HirBuilder::default_constructor_for(TypeId type, Span span
 
 void HirBuilder::declare_aliases() {
   static const std::unordered_set<std::string> reserved = {
-      "Elements", "Option", "Result", "Weak", "String", "Error", "Exception", "Self",
-      "IndexError", "KeyError", "NullReferenceError", "TypeCastError",
-      "BorrowConflictError", "WeakExpiredError", "InvalidOperationError",
-      "ArithmeticError", "OutOfMemoryError", "ThreadStartError"};
+      "Elements", "Option", "Result", "Weak", "String", "Exception", "Self",
+      "IndexException", "KeyException", "NullReferenceException", "TypeCastException",
+      "BorrowConflictException", "InvalidOperationException",
+      "ArithmeticException", "OutOfMemoryException", "ThreadStartException"};
   for (std::size_t unit = 0; unit < programs_.size(); ++unit) {
     current_unit_ = static_cast<std::uint32_t>(unit);
     for (const ast::TypeAliasDecl* declaration : programs_[unit]->type_aliases) {

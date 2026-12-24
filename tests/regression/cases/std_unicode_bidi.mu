@@ -54,19 +54,19 @@ int check_classes() {
 
     bool rejected = false;
     try { BidiClass bad = bidi_class(-1); }
-    catch (InvalidOperationError e) { rejected = true; }
+    catch (InvalidOperationException e) { rejected = true; }
     if not rejected { return 25; }
     rejected = false;
     try { BidiClass bad = bidi_class(0x110000); }
-    catch (InvalidOperationError e) { rejected = true; }
+    catch (InvalidOperationException e) { rejected = true; }
     if not rejected { return 26; }
     rejected = false;
     try { int bad = to_mirrored(-1); }
-    catch (InvalidOperationError e) { rejected = true; }
+    catch (InvalidOperationException e) { rejected = true; }
     if not rejected { return 27; }
     rejected = false;
     try { int bad = to_mirrored(0x110000); }
-    catch (InvalidOperationError e) { rejected = true; }
+    catch (InvalidOperationException e) { rejected = true; }
     if not rejected { return 28; }
     return 0;
 }
@@ -165,11 +165,11 @@ int check_empty_and_malformed() {
     unsafe { bad = String.from_bytes_unchecked(malformed); }
     bool rejected = false;
     try { BidiResolution r = bad.resolve_bidi(BidiDirection.Auto); }
-    catch (IndexError e) { rejected = true; }
+    catch (IndexException e) { rejected = true; }
     if not rejected { return 4; }
     rejected = false;
     try { String v = bad.to_visual(BidiDirection.Auto); }
-    catch (IndexError e) { rejected = true; }
+    catch (IndexException e) { rejected = true; }
     if not rejected { return 5; }
     return 0;
 }

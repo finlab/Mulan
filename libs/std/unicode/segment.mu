@@ -108,7 +108,7 @@ private DecodedText __decode_text(const ref String text) {
                 offset += value.width;
                 count += 1;
             }
-            None: { throw IndexError(); }
+            None: { throw IndexException(); }
         }
     }
     utf8.Codepoint[] codepoints = new utf8.Codepoint[count];
@@ -124,7 +124,7 @@ private DecodedText __decode_text(const ref String text) {
                 index += 1;
                 offset += value.width;
             }
-            None: { throw IndexError(); }
+            None: { throw IndexException(); }
         }
     }
     offsets[count] = length;

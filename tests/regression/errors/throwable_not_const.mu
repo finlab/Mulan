@@ -1,6 +1,6 @@
 unit throwable_not_const;
 
-class E : Error {
+class E : Exception {
     E() { }
 }
 

@@ -261,7 +261,7 @@ mir::Operand MirLowering::lower_expr_construct(const hir::HirExpr& expr,
     mir::AllocateStmt allocate;
     allocate.destination = destination;
     allocate.bytes = (types_.info(expr.type).object_bits + 7) / 8;
-    allocate.oom_fail = emit_raise(types_.out_of_memory_error_type(), expr.span, "out of memory");
+    allocate.oom_fail = emit_raise(types_.out_of_memory_exception_type(), expr.span, "out of memory");
     emit(mir::Stmt{expr.span, std::move(allocate)});
     // The allocation succeeded: from here the temporary owns the object and must be
     // released on any later unwind. Failure above must not release the unowned slot.
@@ -358,8 +358,8 @@ mir::Operand MirLowering::lower_expr_new_array(const hir::HirExpr& expr,
   allocate.leaf = data.leaf;
   allocate.static_count = data.static_count;
   allocate.destination = destination;
-  allocate.arithmetic_fail = emit_raise(types_.arithmetic_error_type(), expr.span, "integer arithmetic check failed");
-  allocate.oom_fail = emit_raise(types_.out_of_memory_error_type(), expr.span, "out of memory");
+  allocate.arithmetic_fail = emit_raise(types_.arithmetic_exception_type(), expr.span, "integer arithmetic check failed");
+  allocate.oom_fail = emit_raise(types_.out_of_memory_exception_type(), expr.span, "out of memory");
   const mir::Operand element_count = allocate.length;
   emit(mir::Stmt{expr.span, std::move(allocate)});
   // The fresh array handle is a temporary, like a constructed class temporary: consumers
@@ -765,7 +765,7 @@ mir::Operand MirLowering::lower_expr_call(const hir::HirExpr& expr,
       !args.empty() && types_.is_class(args.front().type)) {
     mir::CheckNullStmt null_check;
     null_check.pointer = args.front();
-    null_check.fail = emit_raise(types_.null_reference_error_type(), expr.span, "null reference");
+    null_check.fail = emit_raise(types_.null_reference_exception_type(), expr.span, "null reference");
     emit(mir::Stmt{expr.span, std::move(null_check)});
   }
 
@@ -956,11 +956,11 @@ mir::Operand MirLowering::lower_expr_binary(const hir::HirExpr& expr,
       } else if (data.op == BinaryOp::Multiply) {
         message = "signed integer overflow in multiplication";
       }
-      check.fail = emit_raise(types_.arithmetic_error_type(), expr.span, message);
+      check.fail = emit_raise(types_.arithmetic_exception_type(), expr.span, message);
       if (data.op == BinaryOp::ShiftLeft && signed_type) {
         // A valid count whose signed result overflows is reported separately from an
         // out-of-range count ("invalid shift count").
-        check.overflow_fail = emit_raise(types_.arithmetic_error_type(), expr.span,
+        check.overflow_fail = emit_raise(types_.arithmetic_exception_type(), expr.span,
                                          "signed shift overflow");
       }
       emit(mir::Stmt{expr.span, std::move(check)});

@@ -82,7 +82,7 @@ int main() {
         try {
             ByteE bad = 201 as ByteE;
             if bad == ByteE.A { caught = 9; }
-        } catch (TypeCastError e) {
+        } catch (TypeCastException e) {
             caught = 1;
         }
         if caught != 1 { return 18; }

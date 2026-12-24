@@ -67,7 +67,7 @@ int main() {
     bool threw_missing_assign = false;
     try {
         m[99] = 1;
-    } catch (KeyError e) {
+    } catch (KeyException e) {
         threw_missing_assign = true;
     }
     if not threw_missing_assign or m.length() != 2 { return 45; }
@@ -81,7 +81,7 @@ int main() {
     try {
         int ignored = m[99];
         if ignored == 123456 { return 9; }
-    } catch (KeyError e) {
+    } catch (KeyException e) {
         threw_key = true;
     }
     if not threw_key { return 10; }
@@ -181,7 +181,7 @@ int main() {
         bool blocked_insert = false;
         try {
             em.insert(3, 30);
-        } catch (BorrowConflictError e) {
+        } catch (BorrowConflictException e) {
             blocked_insert = true;
         }
         if not blocked_insert { return 34; }
@@ -200,7 +200,7 @@ int main() {
         bool blocked_clear = false;
         try {
             em.clear();
-        } catch (BorrowConflictError e) {
+        } catch (BorrowConflictException e) {
             blocked_clear = true;
         }
         if not blocked_clear { return 38; }
@@ -263,7 +263,7 @@ int main() {
         bool blocked_copy = false;
         try {
             gm.insert(2, 2);
-        } catch (BorrowConflictError e) {
+        } catch (BorrowConflictException e) {
             blocked_copy = true;
         }
         if not blocked_copy { return 44; }

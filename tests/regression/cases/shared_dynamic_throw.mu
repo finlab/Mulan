@@ -2,7 +2,7 @@ unit shared_dynamic_throw;
 
 use cstd.stdio;
 
-shared class E : Error {
+shared class E : Exception {
 private:
     int n;
 public:
@@ -12,10 +12,10 @@ public:
 int main() {
     // SAFETY: the test driver only writes to stdout through C stdio.
     unsafe {
-        dynamic Error e = new E(1);
+        dynamic Exception e = new E(1);
         try {
             throw e;
-        } catch (TypeCastError err) {
+        } catch (TypeCastException err) {
             puts(c"shared dynamic throw rejected");
         }
     }

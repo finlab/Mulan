@@ -22,7 +22,7 @@ if(NOT status EQUAL 0)
   message(FATAL_ERROR "--eh=none build of the empty program failed:\n${output}\n${errors}")
 endif()
 file(WRITE "${WORK}/throws.mu"
-     "unit throws;\nint main() { throw new InvalidOperationError(); return 0; }\n")
+     "unit throws;\nint main() { throw new InvalidOperationException(); return 0; }\n")
 execute_process(
   COMMAND "${MUC}" --check throws.mu --eh=none
   WORKING_DIRECTORY "${WORK}" RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE errors)

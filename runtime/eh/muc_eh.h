@@ -19,15 +19,14 @@ extern "C" {
 
 // Bumped when the descriptor/exception ABI changes; the compiler embeds the runtime source
 // together with this version so a stale cached runtime object is never linked.
-#define MUC_RUNTIME_VERSION 4u
+#define MUC_RUNTIME_VERSION 5u
 #define MUC_TYPE_DESCRIPTOR_MAGIC 0x4d554c414e544431ull  // "MULANTD1"
 #define MUC_EXCEPTION_CLASS 0x4d554c414e000001ull        // "MULAN\1"
 
 enum {
-  // The descriptor names a class that may cross muc_rt_throw.
+  // The descriptor names a class or interface that may cross muc_rt_throw.
   MUC_TYPE_THROWABLE = 1u << 0,
-  // The descriptor is one of the two roots; concrete errors keep the root bit too.
-  MUC_TYPE_ERROR = 1u << 1,
+  // Bit 1 is retired (it was the removed Error exception root).
   MUC_TYPE_EXCEPTION = 1u << 2,
   MUC_TYPE_INTERFACE = 1u << 3,
 };
@@ -56,7 +55,7 @@ void muc_rt_throw(const muc_type_descriptor* type, void* payload);
 // Diagnostic variant: copies `message` (or uses `message_len < 0` as a C string).
 void muc_rt_throw_msg(const muc_type_descriptor* type, void* payload,
                       const char* message, long long message_len);
-// Allocation-failure variant: `payload` is the static OutOfMemoryError object and the
+// Allocation-failure variant: `payload` is the static OutOfMemoryException object and the
 // exception record comes from a reserved pool, so raising never allocates (14 S14.3.R02.4).
 void muc_rt_throw_oom(const muc_type_descriptor* type, void* payload);
 MUC_NORETURN void muc_rt_rethrow(void* exception);

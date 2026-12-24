@@ -11,7 +11,7 @@ void f(ref S b) {
     try {
         int y = may_throw();
         b = S(x.v + y);
-    } catch (Error e) {
+    } catch (IndexException e) {
         b = S(x.v);
     }
     b = S(b.v + 1);

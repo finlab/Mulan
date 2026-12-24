@@ -13,7 +13,7 @@ use std.borrow;
 // elements, and `clone()` makes an independent copy. The top of the stack is the back
 // slot, so push/pop/peek touch the same slot and never shift elements. Storage, element
 // lifecycle and reference-guard counts live in the shared `VectorState<T>`; structural
-// edits (push/pop/clear) throw BorrowConflictError while a cursor or guard is active.
+// edits (push/pop/clear) throw BorrowConflictException while a cursor or guard is active.
 
 // The guard type is shared with Vector because both containers guard the same
 // `VectorState<T>` storage; the alias keeps the container-specific BorrowGuard name.
@@ -37,7 +37,7 @@ public:
         this.yielded = 0;
         this.cur_ptr = null;
         if this.state != null {
-            if count < 0 or count > this.state.length() { throw IndexError(); }
+            if count < 0 or count > this.state.length() { throw IndexException(); }
             this.guard = VectorBorrowGuard<T>(state, false);
         }
     }
@@ -51,7 +51,7 @@ public:
     }
 
     public const ref T current() {
-        if yielded <= 0 or yielded > count or cur_ptr == null { throw IndexError(); }
+        if yielded <= 0 or yielded > count or cur_ptr == null { throw IndexException(); }
         // SAFETY: cur_ptr was set by next() to a live element slot.
         unsafe { return cur_ptr[0]; }
     }
@@ -73,7 +73,7 @@ public:
         this.yielded = 0;
         this.cur_ptr = null;
         if this.state != null {
-            if count < 0 or count > this.state.length() { throw IndexError(); }
+            if count < 0 or count > this.state.length() { throw IndexException(); }
             this.guard = VectorBorrowGuard<T>(state, true);
         }
     }
@@ -87,7 +87,7 @@ public:
     }
 
     public ref T current() {
-        if yielded <= 0 or yielded > count or cur_ptr == null { throw IndexError(); }
+        if yielded <= 0 or yielded > count or cur_ptr == null { throw IndexException(); }
         // SAFETY: cur_ptr was set by next() to a live element slot.
         unsafe { return cur_ptr[0]; }
     }
@@ -125,7 +125,7 @@ public:
     }
 
     public static Stack<T> with_capacity(isize capacity) {
-        if capacity < 0 { throw InvalidOperationError(); }
+        if capacity < 0 { throw InvalidOperationException(); }
         VectorState<T> st = new VectorState<T>(capacity);
         Stack<T> result = new Stack<T>(move st);
         return move result;

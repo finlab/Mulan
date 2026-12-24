@@ -12,9 +12,9 @@ use std.comptime;
 // state, methods advance `this`. Entropy comes only from the OS CSPRNG (never time,
 // addresses, or rand()); `Random` itself is not a CSPRNG.
 
-public const class RandomError : Error {
+public const class RandomException : Exception {
 public:
-    public RandomError() {
+    public RandomException() {
     }
 }
 
@@ -32,7 +32,7 @@ private const double INV_2_53 = 1.1102230246251565e-16;  // 2^-53
         int status = 0;
         // SAFETY: buffer points to `count` writable bytes; null selects the system RNG.
         unsafe { status = BCryptGenRandom(null, buffer, count as uint, BCRYPT_USE_SYSTEM_PREFERRED_RNG); }
-        if status < 0 { throw new RandomError(); }
+        if status < 0 { throw new RandomException(); }
     }
 }
 #elif target_os == TargetOS.Linux {
@@ -45,7 +45,7 @@ private const double INV_2_53 = 1.1102230246251565e-16;  // 2^-53
             long got = 0;
             // SAFETY: buffer + filled points to the remaining writable bytes.
             unsafe { got = getrandom((buffer + filled) as void*, (count - filled) as usize, 0); }
-            if got <= 0 { throw new RandomError(); }
+            if got <= 0 { throw new RandomException(); }
             filled += got as isize;
         }
     }
@@ -62,7 +62,7 @@ private const double INV_2_53 = 1.1102230246251565e-16;  // 2^-53
             int rc = 0;
             // SAFETY: buffer + filled points to `chunk` writable bytes; getentropy accepts <= 256.
             unsafe { rc = getentropy((buffer + filled) as void*, chunk as usize); }
-            if rc != 0 { throw new RandomError(); }
+            if rc != 0 { throw new RandomException(); }
             filled += chunk;
         }
     }
@@ -135,7 +135,7 @@ public:
 
     // Uniform value in [0, bound); rejects the modulo-bias prefix instead of % alone.
     public ulong next_below(ulong bound) {
-        if bound == 0ul { throw InvalidOperationError(); }
+        if bound == 0ul { throw InvalidOperationException(); }
         const ulong threshold = (0ul - bound) % bound;
         while true {
             const ulong value = next_u64();

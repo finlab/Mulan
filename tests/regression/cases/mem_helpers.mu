@@ -16,7 +16,7 @@ int main() {
         int caught = 0;
         try {
             copy<int>(small, a);
-        } catch (IndexError e) {
+        } catch (IndexException e) {
             caught = 1;
         }
         printf(c"caught=%d\n", caught);
@@ -26,7 +26,7 @@ int main() {
         try {
             isize x = align_up(5, 3);
             printf(c"no throw %d\n", x);
-        } catch (InvalidOperationError e) {
+        } catch (InvalidOperationException e) {
             printf(c"bad align\n");
         }
     }

@@ -2,7 +2,7 @@ interface I {
     int get() const;
 }
 
-const class MyError : Error {
+const class MyError : Exception {
     private int v;
     MyError(int x) { v = x; }
 }
@@ -17,7 +17,7 @@ int main() {
     int r = 0;
     try {
         throw new MyError(1);
-    } catch (Error e) {
+    } catch (Exception e) {
         r = r + 1;
     }
     try {
@@ -28,7 +28,7 @@ int main() {
     try {
         int[1] a = [0];
         int x = a[3];
-    } catch (Error e) {
+    } catch (Exception e) {
         r = r + 2;
     }
     return r - 10;

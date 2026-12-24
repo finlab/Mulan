@@ -101,7 +101,7 @@ HirExprId HirBuilder::build_named_type_call(TypeId named_type, InternedString ca
           return finish(build_union_construction(struct_type, call, expr.span));
         }
         if (types_.is_class(struct_type) &&
-            !builtin_error_class(interner_.view(callee_name)).has_value()) {
+            !builtin_exception_class(interner_.view(callee_name)).has_value()) {
           // S04.1.R02.1: class objects are created only with `new C` / `new C(...)`.
           error(expr.span, DiagId::ClassCtorSyntax,
                 "class '" + type_name(struct_type) +

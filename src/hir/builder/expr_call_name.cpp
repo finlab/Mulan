@@ -140,7 +140,7 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
           }
         }
       }
-      if (!named.has_value()) named = builtin_error_class(interner_.view(callee_name));
+      if (!named.has_value()) named = builtin_exception_class(interner_.view(callee_name));
       if (named.has_value()) {
         return build_named_type_call(*named, callee_name, call, expr, expected);
       }

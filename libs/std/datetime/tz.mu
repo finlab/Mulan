@@ -86,30 +86,30 @@ private int __windows_count() { return tz_u32(60); }
 
 private void __ensure_header() {
     if tz_u8(0) != 77 or tz_u8(1) != 84 or tz_u8(2) != 90 or tz_u8(3) != 49 {
-        throw InvalidOperationError();
+        throw InvalidOperationException();
     }
-    if tz_u32(4) != 1 { throw InvalidOperationError(); }
-    if tz_u32(72) as isize != TZDATA.length() as isize { throw InvalidOperationError(); }
+    if tz_u32(4) != 1 { throw InvalidOperationException(); }
+    if tz_u32(72) as isize != TZDATA.length() as isize { throw InvalidOperationException(); }
 }
 
 private isize __zone_record(int index) {
     __ensure_header();
     const int count = __zone_count();
-    if index < 0 or index >= count { throw InvalidOperationError(); }
+    if index < 0 or index >= count { throw InvalidOperationException(); }
     return __zone_table() + (index as isize) * 32;
 }
 
 private isize __alias_record(int index) {
     __ensure_header();
     const int count = __alias_count();
-    if index < 0 or index >= count { throw InvalidOperationError(); }
+    if index < 0 or index >= count { throw InvalidOperationException(); }
     return __alias_table() + (index as isize) * 12;
 }
 
 private isize __windows_record(int index) {
     __ensure_header();
     const int count = __windows_count();
-    if index < 0 or index >= count { throw InvalidOperationError(); }
+    if index < 0 or index >= count { throw InvalidOperationException(); }
     return __windows_table() + (index as isize) * 12;
 }
 
@@ -128,25 +128,25 @@ private ZoneInfo __zone_info(int index) {
     const int total_transitions = __transition_count();
     if info.type_count < 0 or info.type_start < 0 or
        info.type_start > total_types - info.type_count {
-        throw InvalidOperationError();
+        throw InvalidOperationException();
     }
     if info.transition_count < 0 or info.transition_start < 0 or
        info.transition_start > total_transitions - info.transition_count {
-        throw InvalidOperationError();
+        throw InvalidOperationException();
     }
     if info.initial_type < 0 or info.initial_type >= info.type_count {
-        throw InvalidOperationError();
+        throw InvalidOperationException();
     }
     if info.future_rule_index != NO_FUTURE_RULE {
         if info.future_rule_index < 0 or info.future_rule_index >= __future_count() {
-            throw InvalidOperationError();
+            throw InvalidOperationException();
         }
     }
     return info;
 }
 
 private isize __type_record(const ref ZoneInfo info, int local_index) {
-    if local_index < 0 or local_index >= info.type_count { throw InvalidOperationError(); }
+    if local_index < 0 or local_index >= info.type_count { throw InvalidOperationException(); }
     return __type_table() + ((info.type_start + local_index) as isize) * 12;
 }
 
@@ -161,7 +161,7 @@ private bool __type_is_dst(const ref ZoneInfo info, int local_index) {
 
 private isize __transition_record(const ref ZoneInfo info, int local_index) {
     if local_index < 0 or local_index >= info.transition_count {
-        throw InvalidOperationError();
+        throw InvalidOperationException();
     }
     return __transition_table() + ((info.transition_start + local_index) as isize) * 10;
 }
@@ -172,12 +172,12 @@ private long __transition_at(const ref ZoneInfo info, int local_index) {
 
 private int __transition_type(const ref ZoneInfo info, int local_index) {
     const int type_index = tz_u16(__transition_record(info, local_index) + 8);
-    if type_index < 0 or type_index >= info.type_count { throw InvalidOperationError(); }
+    if type_index < 0 or type_index >= info.type_count { throw InvalidOperationException(); }
     return type_index;
 }
 
 private FutureRule __future_rule(const ref ZoneInfo info) {
-    if info.future_rule_index == NO_FUTURE_RULE { throw InvalidOperationError(); }
+    if info.future_rule_index == NO_FUTURE_RULE { throw InvalidOperationException(); }
     const isize record = __future_table() + (info.future_rule_index as isize) * 32;
     FutureRule rule = FutureRule();
     rule.std_offset = tz_i32(record);
@@ -243,7 +243,7 @@ private int __find_alias(const ref String id) {
         if order == 0 {
             const int zone_index = tz_u32(record + 8);
             if zone_index < 0 or zone_index >= __zone_count() {
-                throw InvalidOperationError();
+                throw InvalidOperationException();
             }
             return zone_index;
         }
@@ -420,13 +420,13 @@ public:
     }
 
     public UtcOffset offset_at(Timestamp t) const {
-        if index < 0 { throw InvalidOperationError(); }
+        if index < 0 { throw InvalidOperationException(); }
         const ZoneState state = __zone_state(index, t);
         return UtcOffset.from_seconds(state.offset);
     }
 
     public bool is_dst_at(Timestamp t) const {
-        if index < 0 { throw InvalidOperationError(); }
+        if index < 0 { throw InvalidOperationException(); }
         return __zone_state(index, t).dst;
     }
 
@@ -653,7 +653,7 @@ public extend DateTime {
     Result<Timestamp, LocalDatetimeError> to_timestamp_in(TimeZone zone) const {
         const String zone_id = zone.id();
         const int zone_index = __find_zone(zone_id);
-        if zone_index < 0 { throw InvalidOperationError(); }
+        if zone_index < 0 { throw InvalidOperationException(); }
         const ZoneInfo info = __zone_info(zone_index);
         const OffsetList offsets = __candidate_offsets(info);
         const long local_micros = this.epoch_microseconds();

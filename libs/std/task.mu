@@ -45,13 +45,13 @@ public:
     }
 }
 
-public const class TaskLimitError : Error {
+public const class TaskLimitException : Exception {
 public:
-    public TaskLimitError() {
+    public TaskLimitException() {
     }
 }
 
-public const class TaskGroupError : Error {
+public const class TaskGroupError {
 private:
     void* __records;
     isize __count;
@@ -107,7 +107,7 @@ private:
         // SAFETY: `created` is an out-parameter for the runtime task list handle.
         unsafe {
             const int status = muc_task_list_create(&created);
-            if status != 0 { throw OutOfMemoryError(); }
+            if status != 0 { throw OutOfMemoryException(); }
         }
         // SAFETY: on success the runtime returned a live opaque task list handle.
         unsafe { __list = created as byte*; }
@@ -116,11 +116,11 @@ private:
 public:
     public void spawn(delegate () => void body) {
         const bool spawned = __task_group_spawn(__list, body);
-        if not spawned { throw new TaskLimitError(); }
+        if not spawned { throw new TaskLimitException(); }
     }
 
     public Result<Void, TaskGroupError> join() {
-        if __joined { throw InvalidOperationError(); }
+        if __joined { throw InvalidOperationException(); }
         void* records = null;
         isize count = 0;
         int status = 0;
@@ -130,7 +130,7 @@ public:
         }
         __list = null;
         __joined = true;
-        if status != 0 { throw InvalidOperationError(); }
+        if status != 0 { throw InvalidOperationException(); }
         if count > 0 {
             TaskGroupError error = TaskGroupError.__from_records(records, count);
             return Err(move error);

@@ -3,7 +3,7 @@ unit bounds_error;
 use cstd.stdio;
 
 // The compiler emits bounds checks for managed sequences (`T[]` and rows of `T[][N]`): a
-// violation throws `IndexError` carrying the failing operation.
+// violation throws `IndexException` carrying the failing operation.
 int main() {
     // SAFETY: the test driver only writes to stdout through C stdio.
     unsafe {
@@ -12,21 +12,21 @@ int main() {
         int caught = 0;
         try {
             s[3] = 1;
-        } catch (IndexError e) {
+        } catch (IndexException e) {
             caught += 1;
         }
         try {
             int v = s[-1];
             printf(c"no throw %d\n", v);
             return 1;
-        } catch (IndexError e) {
+        } catch (IndexException e) {
             caught += 1;
         }
 
         int[][3] m = new int[2][3];
         try {
             m[1][3] = 1;
-        } catch (IndexError e) {
+        } catch (IndexException e) {
             caught += 1;
         }
 

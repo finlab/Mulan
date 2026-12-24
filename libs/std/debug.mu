@@ -9,12 +9,12 @@ public struct SourceLocation {
     const isize column;
 }
 
-public const class AssertionError : Error {
+public const class AssertionException : Exception {
 public:
     const String message;
     const SourceLocation source;
 
-    AssertionError(String message, SourceLocation source)
+    AssertionException(String message, SourceLocation source)
         : message(message), source(source) {
     }
 }

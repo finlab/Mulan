@@ -588,15 +588,15 @@ bool Parser::at_decl_statement() const {
   if (declared_types_.contains(type_name) || scoped_type_params_.contains(type_name)) {
     return true;
   }
-  // Builtin value/error type names are not in `declared_types_` but still start a
+  // Builtin value/exception type names are not in `declared_types_` but still start a
   // declaration with pointer/array declarators (`String[] parts`).
-  if (type_name == "String" || type_name == "Error" || type_name == "Exception" ||
-      type_name == "IndexError" || type_name == "KeyError" ||
-      type_name == "NullReferenceError" ||
-      type_name == "TypeCastError" || type_name == "WeakExpiredError" ||
-      type_name == "BorrowConflictError" || type_name == "InvalidOperationError" ||
-      type_name == "ArithmeticError" || type_name == "OutOfMemoryError" ||
-      type_name == "ThreadStartError") {
+  if (type_name == "String" || type_name == "Exception" ||
+      type_name == "IndexException" || type_name == "KeyException" ||
+      type_name == "NullReferenceException" ||
+      type_name == "TypeCastException" ||
+      type_name == "BorrowConflictException" || type_name == "InvalidOperationException" ||
+      type_name == "ArithmeticException" || type_name == "OutOfMemoryException" ||
+      type_name == "ThreadStartException") {
     return true;
   }
   // Generic type names (local or imported) start a declaration: `G<int> value = ...`.

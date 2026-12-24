@@ -3,7 +3,7 @@ unit null_reference;
 use cstd.stdio;
 
 // Calling a method, reading a field, or writing a field through a null class
-// handle throws `NullReferenceError`; a null interface value throws on the
+// handle throws `NullReferenceException`; a null interface value throws on the
 // dynamic call too. A non-null handle takes the normal path.
 
 class Dog {
@@ -43,7 +43,7 @@ int main() {
         int caught = 0;
         try {
             d.bark();
-        } catch (NullReferenceError e) {
+        } catch (NullReferenceException e) {
             caught += 1;
             puts(c"call caught");
         }
@@ -51,13 +51,13 @@ int main() {
             int a = d.get_age();
             printf(c"no throw %d\n", a);
             return 1;
-        } catch (NullReferenceError e) {
+        } catch (NullReferenceException e) {
             caught += 1;
             puts(c"read caught");
         }
         try {
             d.age = 3;
-        } catch (NullReferenceError e) {
+        } catch (NullReferenceException e) {
             caught += 1;
             puts(c"write caught");
         }
@@ -65,7 +65,7 @@ int main() {
         Speaker s = null;
         try {
             s.speak();
-        } catch (NullReferenceError e) {
+        } catch (NullReferenceException e) {
             caught += 1;
             puts(c"interface caught");
         }

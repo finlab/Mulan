@@ -21,7 +21,7 @@ int main() {
             Guard g = {&flag};
             int x = boom();
         }
-    } catch (IndexError e) {
+    } catch (IndexException e) {
     }
     return flag - 1;
 }

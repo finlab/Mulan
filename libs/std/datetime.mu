@@ -26,9 +26,9 @@ private const long MIN_NANO_DAYS = -106752;
 private const long MIN_NANO_DAY_OFFSET = 763145224192; // nanos from that day's 00:00 to INT64_MIN
 private const long MAX_DURATION_MICROS = 9223372036854775;
 
-public const class DateTimeError : Error {
+public const class DateTimeException : Exception {
 public:
-    public DateTimeError() {
+    public DateTimeException() {
     }
 }
 
@@ -61,14 +61,14 @@ public const struct DateTimeParseError {
 }
 
 private long checked_add(long a, long b) {
-    if b > 0 and a > INT64_MAX - b { throw ArithmeticError(); }
-    if b < 0 and a < INT64_MIN - b { throw ArithmeticError(); }
+    if b > 0 and a > INT64_MAX - b { throw ArithmeticException(); }
+    if b < 0 and a < INT64_MIN - b { throw ArithmeticException(); }
     return a + b;
 }
 
 private long checked_sub(long a, long b) {
-    if b > 0 and a < INT64_MIN + b { throw ArithmeticError(); }
-    if b < 0 and a > INT64_MAX + b { throw ArithmeticError(); }
+    if b > 0 and a < INT64_MIN + b { throw ArithmeticException(); }
+    if b < 0 and a > INT64_MAX + b { throw ArithmeticException(); }
     return a - b;
 }
 
@@ -81,7 +81,7 @@ private long checked_mul(long a, long b) {
     const bool negative = (a < 0) != (b < 0);
     ulong limit = INT64_MAX as ulong;
     if negative { limit = limit + 1; }
-    if mag_a > limit / mag_b { throw ArithmeticError(); }
+    if mag_a > limit / mag_b { throw ArithmeticException(); }
     const ulong result_mag = mag_a * mag_b;
     if negative { return ((0 as ulong) - result_mag) as long; }
     return result_mag as long;
@@ -110,10 +110,10 @@ private Duration duration_from_nanos_diff(long a, long b) {
     }
     if negative {
         const ulong limit = (INT64_MAX as ulong) + 1;
-        if mag > limit { throw ArithmeticError(); }
+        if mag > limit { throw ArithmeticException(); }
         return Duration.from_nanoseconds(((0 as ulong) - mag) as long);
     }
-    if mag > (INT64_MAX as ulong) { throw ArithmeticError(); }
+    if mag > (INT64_MAX as ulong) { throw ArithmeticException(); }
     return Duration.from_nanoseconds(mag as long);
 }
 
@@ -126,7 +126,7 @@ private Duration duration_from_micros_diff(long a, long b) {
         negative = true;
         mag = (b as ulong) - (a as ulong);
     }
-    if mag > (MAX_DURATION_MICROS as ulong) { throw ArithmeticError(); }
+    if mag > (MAX_DURATION_MICROS as ulong) { throw ArithmeticException(); }
     const ulong nanos_mag = mag * (1000 as ulong);
     if negative {
         return Duration.from_nanoseconds(((0 as ulong) - nanos_mag) as long);
@@ -278,7 +278,7 @@ private String format_offset_suffix(int seconds) {
     // RFC 3339 / this ISO subset renders offsets to minute precision; an offset
     // with non-zero seconds (for example historical LMT offsets exposed by a
     // TimeZone) has no faithful text form here, so reject instead of truncating.
-    if seconds % 60 != 0 { throw new DateTimeError(); }
+    if seconds % 60 != 0 { throw new DateTimeException(); }
     StringBuilder sb = StringBuilder();
     long mag = 0;
     if seconds < 0 {
@@ -320,12 +320,12 @@ private double span_days(long a, long b, long scale) {
 }
 
 private void validate_civil_fields(long year, int month, int day, int hour, int minute, int second, int microsecond) {
-    if month < 1 or month > 12 { throw new DateTimeError(); }
-    if day < 1 or day > month_length(year, month) { throw new DateTimeError(); }
-    if hour < 0 or hour > 23 { throw new DateTimeError(); }
-    if minute < 0 or minute > 59 { throw new DateTimeError(); }
-    if second < 0 or second > 59 { throw new DateTimeError(); }
-    if microsecond < 0 or microsecond > 999999 { throw new DateTimeError(); }
+    if month < 1 or month > 12 { throw new DateTimeException(); }
+    if day < 1 or day > month_length(year, month) { throw new DateTimeException(); }
+    if hour < 0 or hour > 23 { throw new DateTimeException(); }
+    if minute < 0 or minute > 59 { throw new DateTimeException(); }
+    if second < 0 or second > 59 { throw new DateTimeException(); }
+    if microsecond < 0 or microsecond > 999999 { throw new DateTimeException(); }
 }
 
 private struct MicrosOut {
@@ -388,14 +388,14 @@ private NanosOut civil_to_nanos(long year, int month, int day, int hour, int min
 // Combine a civil day number with a non-negative microseconds-of-day, handling the
 // partial day at the negative i64 edge whose 00:00 lies below INT64_MIN.
 private long micros_from_day_and_time(long days, long time_micros) {
-    if days < MIN_MICRO_DAYS or days > MAX_MICRO_DAYS { throw new DateTimeError(); }
+    if days < MIN_MICRO_DAYS or days > MAX_MICRO_DAYS { throw new DateTimeException(); }
     if days == MIN_MICRO_DAYS {
-        if time_micros < MIN_MICRO_DAY_OFFSET { throw new DateTimeError(); }
+        if time_micros < MIN_MICRO_DAY_OFFSET { throw new DateTimeException(); }
         return INT64_MIN + (time_micros - MIN_MICRO_DAY_OFFSET);
     }
     const long day_micros = days * MICROS_PER_DAY;
-    if day_micros > INT64_MAX - time_micros { throw new DateTimeError(); }
-    if day_micros < INT64_MIN + time_micros { throw new DateTimeError(); }
+    if day_micros > INT64_MAX - time_micros { throw new DateTimeException(); }
+    if day_micros < INT64_MIN + time_micros { throw new DateTimeException(); }
     return day_micros + time_micros;
 }
 
@@ -796,7 +796,7 @@ private isize pattern_quoted_end(String pattern, isize i) {
         }
         j += 1;
     }
-    throw new DateTimeError();
+    throw new DateTimeException();
 }
 
 // Parsing rejects incomplete or ambiguous patterns; formatting accepts every
@@ -822,13 +822,13 @@ private void pattern_validate_parse(String pattern, int target) {
             while j < n and (pattern[j] as int) == c { j += 1; }
             const int count = (j - i) as int;
             const int bit = pattern_field_bit(c);
-            if bit == 0 or ((bit & allowed) == 0) { throw new DateTimeError(); }
-            if not pattern_count_valid(c, count, max_frac) { throw new DateTimeError(); }
-            if (seen & bit) != 0 { throw new DateTimeError(); }
+            if bit == 0 or ((bit & allowed) == 0) { throw new DateTimeException(); }
+            if not pattern_count_valid(c, count, max_frac) { throw new DateTimeException(); }
+            if (seen & bit) != 0 { throw new DateTimeException(); }
             const bool cur_numeric = bit != FIELD_OFFSET;
             const bool cur_var = pattern_var_single(c, count);
             if cur_numeric and prev_numeric and (cur_var or prev_var) {
-                throw new DateTimeError();
+                throw new DateTimeException();
             }
             seen = seen | bit;
             prev_numeric = cur_numeric;
@@ -841,9 +841,9 @@ private void pattern_validate_parse(String pattern, int target) {
         i += 1;
     }
     if (seen & FIELD_DOY) != 0 and (seen & (FIELD_MONTH | FIELD_DAY)) != 0 {
-        throw new DateTimeError();
+        throw new DateTimeException();
     }
-    if not pattern_complete(seen, target) { throw new DateTimeError(); }
+    if not pattern_complete(seen, target) { throw new DateTimeException(); }
 }
 
 private bool pattern_complete(int seen, int target) {
@@ -939,7 +939,7 @@ private String pattern_format(String pattern, int allowed, PatternFields f) {
                 }
                 i += 1;
             }
-            if not closed { throw new DateTimeError(); }
+            if not closed { throw new DateTimeException(); }
             continue;
         }
         if pattern_is_ascii_letter(c) {
@@ -947,8 +947,8 @@ private String pattern_format(String pattern, int allowed, PatternFields f) {
             while j < n and (pattern[j] as int) == c { j += 1; }
             const int count = (j - i) as int;
             const int bit = pattern_field_bit(c);
-            if bit == 0 or ((bit & allowed) == 0) { throw new DateTimeError(); }
-            if not pattern_count_valid(c, count, max_frac) { throw new DateTimeError(); }
+            if bit == 0 or ((bit & allowed) == 0) { throw new DateTimeException(); }
+            if not pattern_count_valid(c, count, max_frac) { throw new DateTimeException(); }
             pattern_append_token(sb, c, count, f);
             i = j;
             continue;
@@ -1306,7 +1306,7 @@ public:
     }
 
     public static UtcOffset from_seconds(int seconds) {
-        if seconds < -64800 or seconds > 64800 { throw new DateTimeError(); }
+        if seconds < -64800 or seconds > 64800 { throw new DateTimeException(); }
         return UtcOffset(seconds);
     }
 
@@ -1337,15 +1337,15 @@ public:
     }
 
     public static Date from_ymd(int year, int month, int day) {
-        if month < 1 or month > 12 { throw new DateTimeError(); }
-        if day < 1 or day > month_length(year as long, month) { throw new DateTimeError(); }
+        if month < 1 or month > 12 { throw new DateTimeException(); }
+        if day < 1 or day > month_length(year as long, month) { throw new DateTimeException(); }
         const long epoch_days = days_from_civil(year as long, month, day);
-        if epoch_days < INT32_MIN or epoch_days > INT32_MAX { throw new DateTimeError(); }
+        if epoch_days < INT32_MIN or epoch_days > INT32_MAX { throw new DateTimeException(); }
         return Date(epoch_days as int);
     }
 
     public static Date from_epoch_days(long days) {
-        if days < INT32_MIN or days > INT32_MAX { throw new DateTimeError(); }
+        if days < INT32_MIN or days > INT32_MAX { throw new DateTimeException(); }
         return Date(days as int);
     }
 
@@ -1383,14 +1383,14 @@ public:
     }
 
     public Date add_days(long delta) const {
-        if delta > 4294967296 or delta < -4294967296 { throw new DateTimeError(); }
+        if delta > 4294967296 or delta < -4294967296 { throw new DateTimeException(); }
         const long result = (days as long) + delta;
-        if result < INT32_MIN or result > INT32_MAX { throw new DateTimeError(); }
+        if result < INT32_MIN or result > INT32_MAX { throw new DateTimeException(); }
         return Date(result as int);
     }
 
     public Date add_months(long months) const {
-        if months > 100000000000000 or months < -100000000000000 { throw new DateTimeError(); }
+        if months > 100000000000000 or months < -100000000000000 { throw new DateTimeException(); }
         const DayParts p = civil_from_days(days as long);
         const long total = p.year * 12 + ((p.month - 1) as long) + months;
         const long ny = floor_div(total, 12);
@@ -1399,19 +1399,19 @@ public:
         const int limit = month_length(ny, nm);
         if nd > limit { nd = limit; }
         const long result = days_from_civil(ny, nm, nd);
-        if result < INT32_MIN or result > INT32_MAX { throw new DateTimeError(); }
+        if result < INT32_MIN or result > INT32_MAX { throw new DateTimeException(); }
         return Date(result as int);
     }
 
     public Date add_years(long years) const {
-        if years > 100000000000000 or years < -100000000000000 { throw new DateTimeError(); }
+        if years > 100000000000000 or years < -100000000000000 { throw new DateTimeException(); }
         const DayParts p = civil_from_days(days as long);
         const long ny = p.year + years;
         int nd = p.day;
         const int limit = month_length(ny, p.month);
         if nd > limit { nd = limit; }
         const long result = days_from_civil(ny, p.month, nd);
-        if result < INT32_MIN or result > INT32_MAX { throw new DateTimeError(); }
+        if result < INT32_MIN or result > INT32_MAX { throw new DateTimeException(); }
         return Date(result as int);
     }
 
@@ -1420,7 +1420,7 @@ public:
     }
 
     public static Date operator-(Date d, long days) {
-        if days > 4294967296 or days < -4294967296 { throw new DateTimeError(); }
+        if days > 4294967296 or days < -4294967296 { throw new DateTimeException(); }
         return d.add_days(0 - days);
     }
 
@@ -1520,16 +1520,16 @@ public:
     }
 
     public static Time from_hms(int hour, int minute, int second, int microsecond = 0) {
-        if hour < 0 or hour > 23 { throw new DateTimeError(); }
-        if minute < 0 or minute > 59 { throw new DateTimeError(); }
-        if second < 0 or second > 59 { throw new DateTimeError(); }
-        if microsecond < 0 or microsecond > 999999 { throw new DateTimeError(); }
+        if hour < 0 or hour > 23 { throw new DateTimeException(); }
+        if minute < 0 or minute > 59 { throw new DateTimeException(); }
+        if second < 0 or second > 59 { throw new DateTimeException(); }
+        if microsecond < 0 or microsecond > 999999 { throw new DateTimeException(); }
         const long total = (((hour as long) * 60 + (minute as long)) * 60 + (second as long)) * MICROS_PER_SECOND + (microsecond as long);
         return Time(total);
     }
 
     public static Time from_microseconds(long micros) {
-        if micros < 0 or micros >= MICROS_PER_DAY { throw new DateTimeError(); }
+        if micros < 0 or micros >= MICROS_PER_DAY { throw new DateTimeException(); }
         return Time(micros);
     }
 
@@ -1641,7 +1641,7 @@ public:
     public static DateTime from_ymd_hms(int year, int month, int day, int hour = 0, int minute = 0, int second = 0, int microsecond = 0) {
         validate_civil_fields(year as long, month, day, hour, minute, second, microsecond);
         const MicrosOut out = civil_to_micros(year as long, month, day, hour, minute, second, microsecond as long);
-        if not out.ok { throw new DateTimeError(); }
+        if not out.ok { throw new DateTimeException(); }
         return DateTime(out.micros);
     }
 
@@ -1698,7 +1698,7 @@ public:
     }
 
     public DateTime add_days(long days) const {
-        if days > 213503982 or days < -213503982 { throw new DateTimeError(); }
+        if days > 213503982 or days < -213503982 { throw new DateTimeException(); }
         const long old_days = floor_div(micros, MICROS_PER_DAY);
         const long old_rem = floor_mod(micros, MICROS_PER_DAY);
         return DateTime(micros_from_day_and_time(old_days + days, old_rem));
@@ -2007,7 +2007,7 @@ public:
     }
 
     public NanoTimestamp to_nano_timestamp() const {
-        if micros > MAX_DURATION_MICROS or micros < -MAX_DURATION_MICROS { throw ArithmeticError(); }
+        if micros > MAX_DURATION_MICROS or micros < -MAX_DURATION_MICROS { throw ArithmeticException(); }
         return NanoTimestamp.from_unix_nanoseconds(micros * 1000);
     }
 }

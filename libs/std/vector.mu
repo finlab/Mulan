@@ -12,7 +12,7 @@ use std.borrow;
 // `Vector<T>` is a class: copying a handle retains it and shares the same elements;
 // `clone()` makes an independent copy. Elements live in a separate `VectorState<T>`
 // object shared with item cursors, so cursors keep the storage alive. The state carries
-// read/mut guard counts that block structural mutation (BorrowConflictError); element
+// read/mut guard counts that block structural mutation (BorrowConflictException); element
 // reads/writes are shallow aliases and never consult the guard.
 
 public class VectorState<T> : IBorrowManaged where T: movable(T) {
@@ -22,12 +22,12 @@ private:
     isize mut_borrows;
 
     private void __check_mutation() const {
-        if read_borrows > 0 or mut_borrows > 0 { throw BorrowConflictError(); }
+        if read_borrows > 0 or mut_borrows > 0 { throw BorrowConflictException(); }
     }
 
     // Shared borrow count for read cursors. Interior mutation keeps `items()` const.
     public void __acquire_read() const {
-        if mut_borrows > 0 { throw BorrowConflictError(); }
+        if mut_borrows > 0 { throw BorrowConflictException(); }
         // SAFETY: interior borrow counter on a live state object.
         unsafe {
             isize* p = (&read_borrows) as isize*;
@@ -44,7 +44,7 @@ private:
     }
 
     public void __release_read() const {
-        if read_borrows <= 0 { throw BorrowConflictError(); }
+        if read_borrows <= 0 { throw BorrowConflictException(); }
         // SAFETY: interior borrow counter on a live state object.
         unsafe {
             isize* p = (&read_borrows) as isize*;
@@ -53,7 +53,7 @@ private:
     }
 
     public void __acquire_mut() const {
-        if read_borrows > 0 or mut_borrows > 0 { throw BorrowConflictError(); }
+        if read_borrows > 0 or mut_borrows > 0 { throw BorrowConflictException(); }
         // SAFETY: interior borrow counter on a live state object.
         unsafe {
             isize* p = (&mut_borrows) as isize*;
@@ -70,7 +70,7 @@ private:
     }
 
     public void __release_mut() const {
-        if mut_borrows <= 0 { throw BorrowConflictError(); }
+        if mut_borrows <= 0 { throw BorrowConflictException(); }
         // SAFETY: interior borrow counter on a live state object.
         unsafe {
             isize* p = (&mut_borrows) as isize*;
@@ -120,9 +120,9 @@ public:
     public bool try_reserve(isize additional) {
         try {
             reserve(additional);
-        } catch (OutOfMemoryError e) {
+        } catch (OutOfMemoryException e) {
             return false;
-        } catch (InvalidOperationError e) {
+        } catch (InvalidOperationException e) {
             return false;
         }
         return true;
@@ -194,9 +194,6 @@ public:
         __acquire_read();
         try {
             storage.retain(predicate);
-        } catch (Error e) {
-            __release_read();
-            throw;
         } catch (Exception e) {
             __release_read();
             throw;
@@ -277,9 +274,6 @@ public:
             Option<T> matched = storage.find(predicate);
             if not held { __release_read(); }
             return move matched;
-        } catch (Error e) {
-            if not held { __release_read(); }
-            throw;
         } catch (Exception e) {
             if not held { __release_read(); }
             throw;
@@ -304,7 +298,7 @@ public:
         this.cur_ptr = null;
         if this.state != null {
             if start < 0 or end < start or end > this.state.length() {
-                throw IndexError();
+                throw IndexException();
             }
             this.state.__acquire_read();
         }
@@ -375,7 +369,7 @@ public:
     }
 
     public const ref T current() {
-        if index <= 0 or index > end or cur_ptr == null { throw IndexError(); }
+        if index <= 0 or index > end or cur_ptr == null { throw IndexException(); }
         // SAFETY: cur_ptr was set by next() to a live element slot.
         unsafe { return cur_ptr[0]; }
     }
@@ -397,7 +391,7 @@ public:
         this.cur_ptr = null;
         if this.state != null {
             if start < 0 or end < start or end > this.state.length() {
-                throw IndexError();
+                throw IndexException();
             }
             this.state.__acquire_mut();
         }
@@ -468,7 +462,7 @@ public:
     }
 
     public ref T current() {
-        if index <= 0 or index > end or cur_ptr == null { throw IndexError(); }
+        if index <= 0 or index > end or cur_ptr == null { throw IndexException(); }
         // SAFETY: cur_ptr was set by next() to a live element slot.
         unsafe { return cur_ptr[0]; }
     }
@@ -571,7 +565,7 @@ public:
     }
 
     public static Vector<T> with_capacity(isize capacity) {
-        if capacity < 0 { throw InvalidOperationError(); }
+        if capacity < 0 { throw InvalidOperationException(); }
         VectorState<T> st = new VectorState<T>(capacity);
         Vector<T> result = new Vector<T>(move st);
         return move result;
@@ -605,12 +599,12 @@ public:
     }
 
     public ref T operator[](isize index) {
-        if index < 0 or index >= state.length() { throw IndexError(); }
+        if index < 0 or index >= state.length() { throw IndexException(); }
         return state.__at_mut(index);
     }
 
     public const ref T operator[](isize index) const {
-        if index < 0 or index >= state.length() { throw IndexError(); }
+        if index < 0 or index >= state.length() { throw IndexException(); }
         return state.__at(index);
     }
 

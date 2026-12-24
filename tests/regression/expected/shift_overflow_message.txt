@@ -1,2 +1,2 @@
 @exit abort
-uncaught ArithmeticError: signed shift overflow
+uncaught ArithmeticException: signed shift overflow

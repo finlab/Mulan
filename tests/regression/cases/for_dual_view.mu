@@ -21,12 +21,12 @@ public:
     isize length() const { return n; }
 
     ref int operator[](isize i) {
-        if i < 0 or i >= n { throw IndexError(); }
+        if i < 0 or i >= n { throw IndexException(); }
         return data[i];
     }
 
     const ref int operator[](isize i) const {
-        if i < 0 or i >= n { throw IndexError(); }
+        if i < 0 or i >= n { throw IndexException(); }
         return data[i];
     }
 }

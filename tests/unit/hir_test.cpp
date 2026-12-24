@@ -373,7 +373,7 @@ MU_TEST(hir, rejects_sizeof_void) {
 
 MU_TEST(hir, accepts_builtin_type_names_in_sizeof) {
   Lowered lowered(
-      "int main() { return (sizeof(String) + sizeof(IndexError) + sizeof(Error)) as int; }\n");
+      "int main() { return (sizeof(String) + sizeof(IndexException) + sizeof(Exception)) as int; }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
 }
@@ -1310,7 +1310,7 @@ MU_TEST(hir, enforces_noexcept_functions) {
 
   // S14.5: `throw` is allowed inside noexcept as long as the exception does not escape;
   // an escaping one terminates at the boundary (enforced by lowering/codegen).
-  Lowered thrown("const class E : Error { private int x; E() { x = 0; } }\n"
+  Lowered thrown("const class E : Exception { private int x; E() { x = 0; } }\n"
                  "int f() noexcept { throw new E(); }\n"
                  "int main() { return 0; }\n");
   CHECK(!thrown.diag.has_errors());
@@ -1667,7 +1667,7 @@ MU_TEST(hir, drops_top_level_locals_when_leaving_by_exception) {
       "nocopy nomove struct Guard { int* flag; ~Guard() { "
       "// SAFETY: flag points at a live caller local\n"
       "unsafe { *flag = *flag + 1; } } }\n"
-      "const class E : Error { E(int x) { } }\n"
+      "const class E : Exception { E(int x) { } }\n"
       "int fail(int* flag) { Guard g = {flag}; throw new E(0); }\n"
       "int main() { int flag = 0; "
       "try { int x = fail(&flag); } catch (E e) { } "
@@ -1684,7 +1684,7 @@ MU_TEST(hir, drops_block_locals_on_call_exceptions) {
       "int boom() { int[2] a = [1, 2]; return a[5]; }\n"
       "int main() { int flag = 0; "
       "try { { Guard g = {&flag}; int x = boom(); } } "
-      "catch (IndexError e) { } return flag - 1; }\n");
+      "catch (IndexException e) { } return flag - 1; }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
 }
@@ -1694,7 +1694,7 @@ MU_TEST(hir, drops_block_locals_on_throw) {
       "nocopy nomove struct Guard { int* flag; ~Guard() { "
       "// SAFETY: flag points at a live caller local\n"
       "unsafe { *flag = *flag + 1; } } }\n"
-      "const class E : Error { E(int x) { } }\n"
+      "const class E : Exception { E(int x) { } }\n"
       "int main() { int flag = 0; "
       "try { { Guard g = {&flag}; throw new E(0); } } catch (E e) { } "
       "return flag - 1; }\n");
@@ -1809,7 +1809,7 @@ MU_TEST(hir, checks_null_delegate_calls) {
       "int apply(delegate (int) => int f, int x) { return f(x); }\n"
       "int main() { delegate (int) => int d = null; "
       "try { int x = apply(d, 1); return 1; } "
-      "catch (NullReferenceError e) { return 0; } }\n");
+      "catch (NullReferenceException e) { return 0; } }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
 }
@@ -3268,7 +3268,7 @@ MU_TEST(hir, lowers_string_codepoint_at_utf8) {
       "r = r + s.codepoint_at(1) - 233; "
       "r = r + s.codepoint_at(2) - 20013; "
       "try { int missing = s.codepoint_at(3); r = 100; } "
-      "catch (IndexError e) { r = r + 1; } "
+      "catch (IndexException e) { r = r + 1; } "
       "return r - 1; }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
@@ -3295,9 +3295,9 @@ MU_TEST(hir, lowers_string_index_with_bounds_errors) {
   Lowered lowered(
       "int main() { String s = \"abc\"; int ok = 0; "
       "try { byte b = s[1]; ok = (b as int) - 98; } "
-      "catch (IndexError e) { return 1; } "
+      "catch (IndexException e) { return 1; } "
       "try { byte c = s[5]; ok = 99; } "
-      "catch (IndexError e) { ok = ok + 2; } "
+      "catch (IndexException e) { ok = ok + 2; } "
       "return ok - 2; }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
@@ -3411,7 +3411,7 @@ MU_TEST(hir, lowers_dynamic_is_and_as) {
       "const class A : I, Exception { private int v; A(int x) { v = x; } int get() const { return v; } }\n"
       "const class B : I, Exception { private int v; B(int x) { v = x; } int get() const { return v; } }\n"
       "int main() { A a = new A(5); dynamic I d = a; int r = 1 if d is A else 0; "
-      "A e = d as A; try { B bad = d as B; } catch (TypeCastError err) { r = r + 10; } "
+      "A e = d as A; try { B bad = d as B; } catch (TypeCastException err) { r = r + 10; } "
       "return r + e.get() - 16; }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
@@ -3420,28 +3420,28 @@ MU_TEST(hir, lowers_dynamic_is_and_as) {
 }
 
 MU_TEST(hir, checks_const_class_public_surface) {
-  CHECK(Lowered("const class E : Error { public int x; E() { x = 0; } }\n")
+  CHECK(Lowered("const class E : Exception { public int x; E() { x = 0; } }\n")
             .reports(muc::DiagId::SemaConstClassMember));
   CHECK(Lowered(
-            "const class E : Error { private int x; public: E() { x = 0; } "
+            "const class E : Exception { private int x; public: E() { x = 0; } "
             "void bump() { x += 1; } }\n")
             .reports(muc::DiagId::SemaConstClassMember));
 }
 
 MU_TEST(hir, blocks_const_class_same_type_mutation) {
   CHECK(Lowered(
-            "const class E : Error { private int x; public: E() { x = 0; } "
+            "const class E : Exception { private int x; public: E() { x = 0; } "
             "void absorb(ref E other) const { other.x = 1; } }\n")
             .reports(muc::DiagId::SemaConstClassMutation));
   CHECK(Lowered(
-            "const class E : Error { private int x; public: E() { x = 0; } "
+            "const class E : Exception { private int x; public: E() { x = 0; } "
             "static void zap(ref E other) { other.x = 0; } }\n")
             .reports(muc::DiagId::SemaConstClassMutation));
 }
 
 MU_TEST(hir, supports_is_const_predicate) {
   Lowered lowered(
-      "const class E : Error { private int x; public: E() { x = 0; } }\n"
+      "const class E : Exception { private int x; public: E() { x = 0; } }\n"
       "bool check<T>() where T: is_const(T) { return true; }\n"
       "int main() { if not check<E>() { return 1; } return 0; }\n");
   CHECK(!lowered.diag.has_errors());
@@ -3450,12 +3450,12 @@ MU_TEST(hir, supports_is_const_predicate) {
 MU_TEST(hir, catches_errors_through_interfaces) {
   Lowered lowered(
       "interface I { int get() const; }\n"
-      "const class MyError : Error { private int v; MyError(int x) { v = x; } }\n"
+      "const class MyError : Exception { private int v; MyError(int x) { v = x; } }\n"
       "const class Box : I, Exception { private int v; Box(int x) { v = x; } int get() const { return v; } }\n"
       "int main() { int r = 0; "
-      "try { throw new MyError(1); } catch (Error e) { r = r + 1; } "
+      "try { throw new MyError(1); } catch (Exception e) { r = r + 1; } "
       "try { throw new Box(7); } catch (I e) { r = r + e.get(); } "
-      "try { int[1] a = [0]; int x = a[3]; } catch (Error e) { r = r + 2; } "
+      "try { int[1] a = [0]; int x = a[3]; } catch (Exception e) { r = r + 2; } "
       "return r - 10; }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
@@ -3464,20 +3464,20 @@ MU_TEST(hir, catches_errors_through_interfaces) {
 MU_TEST(hir, safety_failures_raise_catchable_errors) {
   Lowered bounds(
       "int main() { int[2] a = [1, 2]; try { return a[5]; } "
-      "catch (IndexError e) { return 3; } }\n");
+      "catch (IndexException e) { return 3; } }\n");
   CHECK(!bounds.diag.has_errors());
   CHECK(!bounds.verify().has_value());
 
   Lowered null(
       "int main() { int* p = null; try { // SAFETY: testing the null check\n"
-      " unsafe { return *p; } } catch (NullReferenceError e) { return 4; } }\n");
+      " unsafe { return *p; } } catch (NullReferenceException e) { return 4; } }\n");
   CHECK(!null.diag.has_errors());
   CHECK(!null.verify().has_value());
 }
 
 MU_TEST(hir, lowers_try_throw_and_rethrow) {
   Lowered lowered(
-      "const class E : Error { private int v; E(int x) { v = x; } int get() const { return v; } }\n"
+      "const class E : Exception { private int v; E(int x) { v = x; } int get() const { return v; } }\n"
       "int g(int x) { try { if (x < 0) { throw new E(x); } return x; } "
       "catch (E e) { throw; } }\n"
       "int main() { try { g(-3); } catch (E e) { return e.get() + 3; } return 1; }\n");
@@ -3492,12 +3492,12 @@ MU_TEST(hir, validates_throwables_and_catch_order) {
   CHECK(Lowered("class Plain { int x; Plain() { x = 0; } }\n"
                 "int f() { try { return 1; } catch (Plain e) { return 2; } }\n")
             .reports(muc::DiagId::CatchTargetInvalid));
-  CHECK(Lowered("const class E : Error { private int x; E() { x = 0; } }\n"
+  CHECK(Lowered("const class E : Exception { private int x; E() { x = 0; } }\n"
                 "int f() { try { return 1; } catch (E a) { return 2; } "
                 "catch (E b) { return 3; } }\n")
             .reports(muc::DiagId::CatchUnreachable));
-  CHECK(Lowered("const class E : Error { private int x; E() { x = 0; } }\n"
-                "int f() { try { return 1; } catch (Error a) { return 2; } "
+  CHECK(Lowered("const class E : Exception { private int x; E() { x = 0; } }\n"
+                "int f() { try { return 1; } catch (Exception a) { return 2; } "
                 "catch (E b) { return 3; } }\n")
             .reports(muc::DiagId::CatchUnreachable));
 }
@@ -3579,7 +3579,7 @@ MU_TEST(hir, verifier_rejects_a_mutated_type) {
 }
 
 MU_TEST(hir, verifier_rejects_invalid_catch_type_before_type_queries) {
-  Lowered lowered("int f() { try { return 0; } catch (IndexError e) { return 1; } }\n");
+  Lowered lowered("int f() { try { return 0; } catch (IndexException e) { return 1; } }\n");
   CHECK(!lowered.diag.has_errors());
   bool changed = false;
   for (std::size_t i = 0; i < lowered.unit.stmt_count(); ++i) {
@@ -3599,7 +3599,7 @@ MU_TEST(hir, verifier_rejects_invalid_catch_type_before_type_queries) {
 }
 
 MU_TEST(hir, verifier_rejects_unpaired_rethrow_bindings) {
-  Lowered lowered("const class E : Error {}\n"
+  Lowered lowered("const class E : Exception {}\n"
                   "int f() { try { throw new E(); } catch (E e) { throw; } }\n");
   CHECK(!lowered.diag.has_errors());
   bool changed = false;

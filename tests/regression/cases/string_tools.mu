@@ -72,15 +72,15 @@ int main() {
 
     bool rejected = false;
     try { isize width = utf8.encode_into(buffer, 0, 0xD800); }
-    catch (InvalidOperationError e) { rejected = true; }
+    catch (InvalidOperationException e) { rejected = true; }
     if not rejected { return 34; }
     rejected = false;
     try { isize width = utf8.encode_into(buffer, 0, 0x110000); }
-    catch (InvalidOperationError e) { rejected = true; }
+    catch (InvalidOperationException e) { rejected = true; }
     if not rejected { return 35; }
     rejected = false;
     try { isize width = utf8.encode_into(new byte[1], 0, 0x4E2D); }
-    catch (IndexError e) { rejected = true; }
+    catch (IndexException e) { rejected = true; }
     if not rejected { return 36; }
 
     byte[] malformed = [0xC3 as byte, 0x28 as byte];

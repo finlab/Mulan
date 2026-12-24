@@ -17,7 +17,7 @@ public isize tz_total_size() {
 private void __check(isize offset, isize count) {
     const isize size = TZDATA.length() as isize;
     if offset < 0 or count < 0 or offset > size - count {
-        throw InvalidOperationError();
+        throw InvalidOperationException();
     }
 }
 

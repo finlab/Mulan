@@ -9,7 +9,7 @@ int main() {
         try {
             isize r = align_up(0x7FFFFFFFFFFFFFFF as isize, 2);
             printf(c"r=%lld\n", r as long);
-        } catch (ArithmeticError e) {
+        } catch (ArithmeticException e) {
             puts(c"align_up overflow caught");
         }
         if align_up(0 as isize, 8) != 0 { return 1; }

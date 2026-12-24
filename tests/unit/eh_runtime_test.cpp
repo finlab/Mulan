@@ -44,20 +44,23 @@ MU_TEST(eh, runtime_version_is_stable) { CHECK_EQ(muc_rt_version(), MUC_RUNTIME_
 
 MU_TEST(eh, class_catch_is_pointer_equality) {
   std::vector<const muc_type_descriptor*> none;
-  muc_type_descriptor concrete = class_descriptor("MyError", MUC_TYPE_THROWABLE, none);
-  muc_type_descriptor other = class_descriptor("OtherError", MUC_TYPE_THROWABLE, none);
+  muc_type_descriptor concrete = class_descriptor("MyException", MUC_TYPE_THROWABLE, none);
+  muc_type_descriptor other = class_descriptor("OtherException", MUC_TYPE_THROWABLE, none);
   CHECK(muc_rt_type_matches(&concrete, &concrete));
   CHECK(!muc_rt_type_matches(&concrete, &other));
 }
 
 MU_TEST(eh, interface_catch_walks_the_conformance_closure) {
-  muc_type_descriptor error = interface_descriptor("Error", MUC_TYPE_THROWABLE);
-  muc_type_descriptor exception = interface_descriptor("Exception", MUC_TYPE_THROWABLE);
-  std::vector<const muc_type_descriptor*> conformed{&error};
+  muc_type_descriptor exception =
+      interface_descriptor("Exception", MUC_TYPE_THROWABLE | MUC_TYPE_EXCEPTION);
+  muc_type_descriptor app = interface_descriptor("AppException", MUC_TYPE_EXCEPTION);
+  muc_type_descriptor unrelated = interface_descriptor("OtherInterface", 0);
+  std::vector<const muc_type_descriptor*> conformed{&exception, &app};
   muc_type_descriptor concrete = class_descriptor(
-      "MyError", MUC_TYPE_THROWABLE | MUC_TYPE_ERROR, conformed);
-  CHECK(muc_rt_type_matches(&concrete, &error));
-  CHECK(!muc_rt_type_matches(&concrete, &exception));
+      "MyException", MUC_TYPE_THROWABLE | MUC_TYPE_EXCEPTION, conformed);
+  CHECK(muc_rt_type_matches(&concrete, &exception));
+  CHECK(muc_rt_type_matches(&concrete, &app));
+  CHECK(!muc_rt_type_matches(&concrete, &unrelated));
   // A concrete class catch still needs the exact descriptor.
   CHECK(muc_rt_type_matches(&concrete, &concrete));
 }

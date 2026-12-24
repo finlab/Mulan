@@ -14,7 +14,7 @@ int main() {
     while i < 12 {
         try {
             char[] big = new char[huge];
-        } catch (OutOfMemoryError e) {
+        } catch (OutOfMemoryException e) {
             if e == null { return 4; }
             caught += 1;
         }
@@ -26,11 +26,11 @@ int main() {
     try {
         try {
             char[] bad = new char[huge];
-        } catch (OutOfMemoryError e) {
+        } catch (OutOfMemoryException e) {
             nested += 1;
             throw;
         }
-    } catch (Error whole) {
+    } catch (Exception whole) {
         nested += 10;
     }
     if nested != 11 { return 2; }

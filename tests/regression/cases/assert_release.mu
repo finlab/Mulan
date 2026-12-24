@@ -12,7 +12,7 @@ int main() {
     debug_assert(boom() == 0, "unreachable");
     try {
         assert(false);
-    } catch (AssertionError error) {
+    } catch (AssertionException error) {
         // SAFETY: the test writes to stdout only.
         unsafe { printf(c"release assert ok\n"); }
         return 0;

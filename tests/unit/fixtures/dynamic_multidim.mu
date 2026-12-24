@@ -20,7 +20,7 @@ int main() {
     int caught = 0;
     try {
         grid[2][0] = 1;
-    } catch (IndexError e) {
+    } catch (IndexException e) {
         caught = 1;
     }
     if caught != 1 { return 12; }
@@ -28,7 +28,7 @@ int main() {
     caught = 0;
     try {
         grid[0][3] = 1;
-    } catch (IndexError e) {
+    } catch (IndexException e) {
         caught = 1;
     }
     if caught != 1 { return 13; }

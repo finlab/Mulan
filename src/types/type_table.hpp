@@ -127,18 +127,17 @@ class TypeTable {
   explicit TypeTable(const TargetInfo& target);
 
   [[nodiscard]] TypeId error_type() const { return TypeId{static_cast<std::uint32_t>(TypeKind::Error)}; }
-  [[nodiscard]] TypeId index_error_type() const { return index_error_; }
-  [[nodiscard]] TypeId key_error_type() const { return key_error_; }
-  [[nodiscard]] TypeId null_reference_error_type() const { return null_error_; }
-  [[nodiscard]] TypeId type_cast_error_type() const { return type_cast_error_; }
-  [[nodiscard]] TypeId borrow_conflict_error_type() const { return borrow_conflict_error_; }
-  [[nodiscard]] TypeId weak_error_type() const { return weak_error_; }
-  [[nodiscard]] TypeId invalid_operation_error_type() const { return invalid_operation_error_; }
-  [[nodiscard]] TypeId arithmetic_error_type() const { return arithmetic_error_; }
-  [[nodiscard]] TypeId out_of_memory_error_type() const { return out_of_memory_error_; }
-  [[nodiscard]] TypeId thread_start_error_type() const { return thread_start_error_; }
+  [[nodiscard]] TypeId index_exception_type() const { return index_exception_; }
+  [[nodiscard]] TypeId key_exception_type() const { return key_exception_; }
+  [[nodiscard]] TypeId null_reference_exception_type() const { return null_reference_exception_; }
+  [[nodiscard]] TypeId type_cast_exception_type() const { return type_cast_exception_; }
+  [[nodiscard]] TypeId borrow_conflict_exception_type() const { return borrow_conflict_exception_; }
+  [[nodiscard]] TypeId weak_exception_type() const { return weak_exception_; }
+  [[nodiscard]] TypeId invalid_operation_exception_type() const { return invalid_operation_exception_; }
+  [[nodiscard]] TypeId arithmetic_exception_type() const { return arithmetic_exception_; }
+  [[nodiscard]] TypeId out_of_memory_exception_type() const { return out_of_memory_exception_; }
+  [[nodiscard]] TypeId thread_start_exception_type() const { return thread_start_exception_; }
   [[nodiscard]] TypeId self_type() const { return self_type_; }
-  [[nodiscard]] TypeId error_interface_type() const { return error_interface_; }
   [[nodiscard]] TypeId exception_interface_type() const { return exception_interface_; }
   [[nodiscard]] TypeId void_type() const { return TypeId{static_cast<std::uint32_t>(TypeKind::Void)}; }
   [[nodiscard]] TypeId bool_type() const { return TypeId{static_cast<std::uint32_t>(TypeKind::Bool)}; }
@@ -396,18 +395,17 @@ class TypeTable {
   std::uint32_t pointer_bits_ = 64;
   std::uint32_t pointer_align_ = 8;
   bool char_signed_ = true;
-  TypeId index_error_{};
-  TypeId key_error_{};
-  TypeId null_error_{};
-  TypeId type_cast_error_{};
-  TypeId borrow_conflict_error_{};
-  TypeId weak_error_{};
-  TypeId invalid_operation_error_{};
-  TypeId arithmetic_error_{};
-  TypeId out_of_memory_error_{};
-  TypeId thread_start_error_{};
+  TypeId index_exception_{};
+  TypeId key_exception_{};
+  TypeId null_reference_exception_{};
+  TypeId type_cast_exception_{};
+  TypeId borrow_conflict_exception_{};
+  TypeId weak_exception_{};
+  TypeId invalid_operation_exception_{};
+  TypeId arithmetic_exception_{};
+  TypeId out_of_memory_exception_{};
+  TypeId thread_start_exception_{};
   TypeId self_type_{};
-  TypeId error_interface_{};
   TypeId exception_interface_{};
 };
 

@@ -25,7 +25,7 @@ int dropped_count() {
     unsafe { return atomic_load<int>(&dropped, MemoryOrder.Acquire); }
 }
 
-const class Boom : Error {
+const class Boom : Exception {
 public:
     public Boom() {
         note_created();
@@ -50,7 +50,7 @@ int main() {
             { throw new Boom(); }
             { int x = 1; }
         }
-    } catch (Error e) {
+    } catch (Exception e) {
         caught = true;
     }
     if not caught { return 1; }
@@ -63,7 +63,7 @@ int main() {
         try {
             int[1] values = para { { throw_one() } };
             if values[0] == 0 { return 4; }
-        } catch (Error e) {
+        } catch (Exception e) {
             expression_caught = true;
         }
         if not expression_caught { return 5; }

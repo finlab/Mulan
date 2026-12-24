@@ -386,7 +386,7 @@ namespace codegen_detail {
                 return;
               }
               const bool oom_raise =
-                  types_.unqualified(data.tag) == types_.out_of_memory_error_type();
+                  types_.unqualified(data.tag) == types_.out_of_memory_exception_type();
               llvm::Value* payload = oom_raise
                                          ? oom_payload_object()
                                          : emit_exception_object(builder, data.tag);
@@ -403,7 +403,7 @@ namespace codegen_detail {
               return;
             }
             const bool oom_raise =
-                types_.unqualified(data.tag) == types_.out_of_memory_error_type();
+                types_.unqualified(data.tag) == types_.out_of_memory_exception_type();
             llvm::Value* payload =
                 oom_raise ? oom_payload_object() : emit_exception_object(builder, data.tag);
             builder.CreateStore(payload, exc_value_);
@@ -730,7 +730,7 @@ namespace codegen_detail {
                 const TypeId thrown_type = types_.unqualified(data.value.type);
                 if (types_.is_dynamic_interface(thrown_type)) {
                   // S14.1.R04.1: the dynamic type is unknown at compile time; resolve its
-                  // descriptor from the tag and raise TypeCastError when it is not throwable.
+                  // descriptor from the tag and raise TypeCastException when it is not throwable.
                   llvm::Value* aggregate = operand(builder, data.value);
                   llvm::Value* payload = builder.CreateExtractValue(aggregate, {0});
                   llvm::Value* payload_itable = builder.CreateExtractValue(aggregate, {1});
@@ -756,11 +756,11 @@ namespace codegen_detail {
                        builder.CreateExtractValue(dynamic_message, {1})});
                   builder.SetInsertPoint(type_cast);
                   llvm::Value* object = emit_exception_object(
-                      builder, types_.type_cast_error_type());
+                      builder, types_.type_cast_exception_type());
                   const char* const not_throwable = "dynamic value is not throwable";
                   builder.CreateInvoke(
                       eh_throw_msg_, invoke_normal_, invoke_unwind_,
-                      {type_descriptor(types_.type_cast_error_type()), object,
+                      {type_descriptor(types_.type_cast_exception_type()), object,
                        string_literal(not_throwable),
                        llvm::ConstantInt::get(
                            llvm::Type::getInt64Ty(context_),
@@ -832,7 +832,7 @@ namespace codegen_detail {
                 builder.CreateStore(
                     llvm::ConstantInt::get(
                         i64, static_cast<std::uint64_t>(
-                                 types_.type_cast_error_type().value())),
+                                 types_.type_cast_exception_type().value())),
                     exc_tag_);
                 {
                   const char* const not_throwable = "dynamic value is not throwable";

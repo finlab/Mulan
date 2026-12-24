@@ -1,6 +1,6 @@
 unit const_class_generic;
 
-const class Box<T> : Error {
+const class Box<T> : Exception {
 private:
     T value;
 

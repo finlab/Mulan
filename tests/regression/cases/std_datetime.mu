@@ -23,7 +23,7 @@ int main() {
         try {
             UtcOffset bad = UtcOffset.from_seconds(64801);
             if bad.seconds() == 0 { return 6; }
-        } catch (DateTimeError e) {
+        } catch (DateTimeException e) {
             threw = true;
         }
     }
@@ -59,7 +59,7 @@ int main() {
         try {
             Date bad = Date.from_ymd(2023, 2, 29);
             if bad.day() == 0 { return 27; }
-        } catch (DateTimeError e) {
+        } catch (DateTimeException e) {
             threw = true;
         }
     }
@@ -71,7 +71,7 @@ int main() {
         try {
             Date bad = Date.from_ymd(1900, 2, 29);
             if bad.day() == 0 { return 29; }
-        } catch (DateTimeError e) {
+        } catch (DateTimeException e) {
             threw = true;
         }
     }
@@ -83,7 +83,7 @@ int main() {
         try {
             Date bad = Date.from_ymd(2024, 13, 1);
             if bad.day() == 0 { return 31; }
-        } catch (DateTimeError e) {
+        } catch (DateTimeException e) {
             threw = true;
         }
     }
@@ -95,7 +95,7 @@ int main() {
         try {
             Date bad = Date.from_ymd(2024, 4, 31);
             if bad.day() == 0 { return 33; }
-        } catch (DateTimeError e) {
+        } catch (DateTimeException e) {
             threw = true;
         }
     }
@@ -107,7 +107,7 @@ int main() {
         try {
             Date bad = Date.from_ymd(6000000, 1, 1);
             if bad.day() == 0 { return 35; }
-        } catch (DateTimeError e) {
+        } catch (DateTimeException e) {
             threw = true;
         }
     }
@@ -119,7 +119,7 @@ int main() {
         try {
             Date bad = Date.from_epoch_days(2147483648);
             if bad.day() == 0 { return 37; }
-        } catch (DateTimeError e) {
+        } catch (DateTimeException e) {
             threw = true;
         }
     }
@@ -155,7 +155,7 @@ int main() {
         try {
             Date bad = Date.from_epoch_days(2147483647).add_days(1);
             if bad.day() == 0 { return 52; }
-        } catch (DateTimeError e) {
+        } catch (DateTimeException e) {
             threw = true;
         }
     }
@@ -167,7 +167,7 @@ int main() {
         try {
             Date bad = Date.from_ymd(5000000, 1, 1).add_months(100000000000000);
             if bad.day() == 0 { return 54; }
-        } catch (DateTimeError e) {
+        } catch (DateTimeException e) {
             threw = true;
         }
     }
@@ -205,7 +205,7 @@ int main() {
         try {
             Time bad = Time.from_hms(24, 0, 0);
             if bad.hour() == 0 { return 79; }
-        } catch (DateTimeError e) {
+        } catch (DateTimeException e) {
             threw = true;
         }
     }
@@ -217,7 +217,7 @@ int main() {
         try {
             Time bad = Time.from_hms(0, 60, 0);
             if bad.hour() == 0 { return 81; }
-        } catch (DateTimeError e) {
+        } catch (DateTimeException e) {
             threw = true;
         }
     }
@@ -229,7 +229,7 @@ int main() {
         try {
             Time bad = Time.from_hms(0, 0, 60);
             if bad.hour() == 0 { return 83; }
-        } catch (DateTimeError e) {
+        } catch (DateTimeException e) {
             threw = true;
         }
     }
@@ -241,7 +241,7 @@ int main() {
         try {
             Time bad = Time.from_hms(0, 0, 0, 1000000);
             if bad.hour() == 0 { return 85; }
-        } catch (DateTimeError e) {
+        } catch (DateTimeException e) {
             threw = true;
         }
     }
@@ -253,7 +253,7 @@ int main() {
         try {
             Time bad = Time.from_microseconds(-1);
             if bad.hour() == 0 { return 87; }
-        } catch (DateTimeError e) {
+        } catch (DateTimeException e) {
             threw = true;
         }
     }
@@ -265,7 +265,7 @@ int main() {
         try {
             Time bad = Time.from_microseconds(86400000000);
             if bad.hour() == 0 { return 89; }
-        } catch (DateTimeError e) {
+        } catch (DateTimeException e) {
             threw = true;
         }
     }
@@ -309,7 +309,7 @@ int main() {
         try {
             DateTime bad = DateTime.from_ymd_hms(2023, 2, 29);
             if bad.year() == 0 { return 124; }
-        } catch (DateTimeError e) {
+        } catch (DateTimeException e) {
             threw = true;
         }
     }
@@ -321,7 +321,7 @@ int main() {
         try {
             DateTime bad = DateTime.from_ymd_hms(2024, 1, 1, 24);
             if bad.year() == 0 { return 126; }
-        } catch (DateTimeError e) {
+        } catch (DateTimeException e) {
             threw = true;
         }
     }
@@ -333,7 +333,7 @@ int main() {
         try {
             DateTime bad = DateTime.from_ymd_hms(300000, 1, 1);
             if bad.year() == 0 { return 128; }
-        } catch (DateTimeError e) {
+        } catch (DateTimeException e) {
             threw = true;
         }
     }
@@ -345,7 +345,7 @@ int main() {
         try {
             DateTime bad = DateTime(Date.from_ymd(-300000, 1, 1), Time());
             if bad.year() == 0 { return 130; }
-        } catch (DateTimeError e) {
+        } catch (DateTimeException e) {
             threw = true;
         }
     }
@@ -372,7 +372,7 @@ int main() {
         try {
             DateTime bad = DateTime.from_epoch_microseconds(9223372036854775807).add_days(1);
             if bad.year() == 0 { return 141; }
-        } catch (DateTimeError e) {
+        } catch (DateTimeException e) {
             threw = true;
         }
     }
@@ -397,7 +397,7 @@ int main() {
         try {
             DateTime bad = DateTime.from_epoch_microseconds(9223372036854775807) + Duration.from_seconds(1);
             if bad.year() == 0 { return 153; }
-        } catch (ArithmeticError e) {
+        } catch (ArithmeticException e) {
             threw = true;
         }
     }
@@ -409,7 +409,7 @@ int main() {
         try {
             DateTime bad = DateTime.from_epoch_microseconds(-9223372036854775807 - 1) - Duration.from_seconds(1);
             if bad.year() == 0 { return 155; }
-        } catch (ArithmeticError e) {
+        } catch (ArithmeticException e) {
             threw = true;
         }
     }
@@ -421,7 +421,7 @@ int main() {
         try {
             Duration bad = DateTime.from_epoch_microseconds(9223372036854775807) - DateTime.from_epoch_microseconds(-9223372036854775807 - 1);
             if bad.is_zero() { return 157; }
-        } catch (ArithmeticError e) {
+        } catch (ArithmeticException e) {
             threw = true;
         }
     }
@@ -478,7 +478,7 @@ int main() {
         try {
             Timestamp bad = Timestamp.from_unix_seconds(9223372036855);
             if bad.unix_seconds() == 0 { return 194; }
-        } catch (ArithmeticError e) {
+        } catch (ArithmeticException e) {
             threw = true;
         }
     }
@@ -489,7 +489,7 @@ int main() {
         try {
             Timestamp bad = Timestamp.from_unix_seconds(-9223372036855);
             if bad.unix_seconds() == 0 { return 196; }
-        } catch (ArithmeticError e) {
+        } catch (ArithmeticException e) {
             threw = true;
         }
     }
@@ -517,7 +517,7 @@ int main() {
         try {
             Timestamp bad = Timestamp.from_unix_microseconds(9223372036854775807) + Duration.from_seconds(1);
             if bad.unix_seconds() == 0 { return 209; }
-        } catch (ArithmeticError e) {
+        } catch (ArithmeticException e) {
             threw = true;
         }
     }
@@ -529,7 +529,7 @@ int main() {
         try {
             Duration bad = Timestamp.from_unix_microseconds(9223372036854775807) - Timestamp.from_unix_microseconds(-9223372036854775807 - 1);
             if bad.is_zero() { return 211; }
-        } catch (ArithmeticError e) {
+        } catch (ArithmeticException e) {
             threw = true;
         }
     }
@@ -545,7 +545,7 @@ int main() {
         try {
             DateTime bad = Timestamp.from_unix_microseconds(9223372036854775807).to_datetime(UtcOffset.from_seconds(3600));
             if bad.year() == 0 { return 215; }
-        } catch (ArithmeticError e) {
+        } catch (ArithmeticException e) {
             threw = true;
         }
     }
@@ -557,7 +557,7 @@ int main() {
         try {
             Timestamp bad = DateTime.from_epoch_microseconds(-9223372036854775807 - 1).to_timestamp(UtcOffset.from_seconds(3600));
             if bad.unix_seconds() == 0 { return 217; }
-        } catch (ArithmeticError e) {
+        } catch (ArithmeticException e) {
             threw = true;
         }
     }
@@ -589,7 +589,7 @@ int main() {
         try {
             NanoTimestamp bad = Timestamp.from_unix_microseconds(9223372036854776).to_nano_timestamp();
             if bad.unix_nanoseconds() == 0 { return 230; }
-        } catch (ArithmeticError e) {
+        } catch (ArithmeticException e) {
             threw = true;
         }
     }
@@ -600,7 +600,7 @@ int main() {
         try {
             NanoTimestamp bad = Timestamp.from_unix_microseconds(-9223372036854776).to_nano_timestamp();
             if bad.unix_nanoseconds() == 0 { return 232; }
-        } catch (ArithmeticError e) {
+        } catch (ArithmeticException e) {
             threw = true;
         }
     }
@@ -635,7 +635,7 @@ int main() {
         try {
             NanoTimestamp bad = NanoTimestamp.from_unix_seconds(9223372037);
             if bad.unix_seconds() == 0 { return 259; }
-        } catch (ArithmeticError e) {
+        } catch (ArithmeticException e) {
             threw = true;
         }
     }
@@ -654,7 +654,7 @@ int main() {
         try {
             NanoTimestamp bad = NanoTimestamp.from_unix_nanoseconds(9223372036854775807) + Duration.from_nanoseconds(1);
             if bad.unix_nanoseconds() == 0 { return 267; }
-        } catch (ArithmeticError e) {
+        } catch (ArithmeticException e) {
             threw = true;
         }
     }
@@ -666,7 +666,7 @@ int main() {
         try {
             Duration bad = NanoTimestamp.from_unix_nanoseconds(9223372036854775807) - NanoTimestamp.from_unix_nanoseconds(-9223372036854775807 - 1);
             if bad.is_zero() { return 269; }
-        } catch (ArithmeticError e) {
+        } catch (ArithmeticException e) {
             threw = true;
         }
     }

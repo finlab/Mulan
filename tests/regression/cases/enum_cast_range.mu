@@ -1,5 +1,5 @@
 // enum_cast_range — an integer cast to an enum must name a variant value; anything else
-// raises TypeCastError (S03.3.R02.3).
+// raises TypeCastException (S03.3.R02.3).
 unit enum_cast_range;
 
 use cstd.stdio;
@@ -19,7 +19,7 @@ int main() {
         try {
             E bad = 5 as E;
             printf(c"bad=%d\n", bad as int);
-        } catch (TypeCastError e) {
+        } catch (TypeCastException e) {
             caught = 1;
         }
         printf(c"caught=%d\n", caught);

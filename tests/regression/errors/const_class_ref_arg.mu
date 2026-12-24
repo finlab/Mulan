@@ -1,6 +1,6 @@
 unit const_class_ref_arg;
 
-const class E : Error {
+const class E : Exception {
 private:
     int x;
 

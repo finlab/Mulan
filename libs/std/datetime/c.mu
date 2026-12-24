@@ -20,15 +20,15 @@ public cstd.defs.time_t to_time_t(Timestamp timestamp) {
 }
 
 public DateTime from_tm(const ref cstd.defs.tm value) {
-    if value.tm_mon < 0 or value.tm_mon > 11 { throw new DateTimeError(); }
-    if value.tm_mday < 1 or value.tm_mday > 31 { throw new DateTimeError(); }
-    if value.tm_hour < 0 or value.tm_hour > 23 { throw new DateTimeError(); }
-    if value.tm_min < 0 or value.tm_min > 59 { throw new DateTimeError(); }
+    if value.tm_mon < 0 or value.tm_mon > 11 { throw new DateTimeException(); }
+    if value.tm_mday < 1 or value.tm_mday > 31 { throw new DateTimeException(); }
+    if value.tm_hour < 0 or value.tm_hour > 23 { throw new DateTimeException(); }
+    if value.tm_min < 0 or value.tm_min > 59 { throw new DateTimeException(); }
     // C99 allows tm_sec == 60 for a leap second; this library has no leap-second
     // model, so reject it instead of silently normalizing to the next minute.
-    if value.tm_sec < 0 or value.tm_sec > 59 { throw new DateTimeError(); }
+    if value.tm_sec < 0 or value.tm_sec > 59 { throw new DateTimeException(); }
     const long year = (value.tm_year as long) + 1900;
-    if year < -2147483648 or year > 2147483647 { throw new DateTimeError(); }
+    if year < -2147483648 or year > 2147483647 { throw new DateTimeException(); }
     return DateTime.from_ymd_hms(year as int, value.tm_mon + 1, value.tm_mday,
                                  value.tm_hour, value.tm_min, value.tm_sec, 0);
 }

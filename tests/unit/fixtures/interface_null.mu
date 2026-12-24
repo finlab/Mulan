@@ -18,7 +18,7 @@ int main() {
     bool caught = false;
     try {
         int x = i.f();
-    } catch (NullReferenceError e) {
+    } catch (NullReferenceException e) {
         caught = true;
     }
     if caught == false { return 2; }
@@ -26,7 +26,7 @@ int main() {
     D d = null;
     try {
         int y = d.g();
-    } catch (NullReferenceError e) {
+    } catch (NullReferenceException e) {
         return 0;
     }
     return 3;

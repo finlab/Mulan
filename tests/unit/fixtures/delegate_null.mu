@@ -7,7 +7,7 @@ int main() {
     try {
         int x = apply(d, 1);
         return 1;
-    } catch (NullReferenceError e) {
+    } catch (NullReferenceException e) {
         return 0;
     }
 }

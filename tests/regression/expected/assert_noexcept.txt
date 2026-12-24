@@ -1,2 +1,2 @@
 @exit abort
-uncaught AssertionError: assertion failed at assert_noexcept.mu:6:5
+uncaught AssertionException: assertion failed at assert_noexcept.mu:6:5

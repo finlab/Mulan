@@ -16,14 +16,14 @@ int main() {
             Vector<int> v = [1, 2, 3, 4, 5, 6];
             VectorItemsCursor<int> it = v.items();
             bool threw = false;
-            try { int x = it.current(); } catch (IndexError e) { threw = true; }
+            try { int x = it.current(); } catch (IndexException e) { threw = true; }
             if not threw { return 1; }
         }
         {
             Vector<int> v = [1, 2, 3];
             VectorItemsMutCursor<int> m = v.items_mut();
             bool threw = false;
-            try { v.push_back(9); } catch (BorrowConflictError e) { threw = true; }
+            try { v.push_back(9); } catch (BorrowConflictException e) { threw = true; }
             if not threw { return 2; }
             v[0] = 9;
             if v[0] != 9 { return 2; }
@@ -38,7 +38,7 @@ int main() {
         {
             StringBuilder b = StringBuilder();
             bool threw = false;
-            try { b.append_char(233 as char); } catch (InvalidOperationError e) { threw = true; }
+            try { b.append_char(233 as char); } catch (InvalidOperationException e) { threw = true; }
             if not threw { return 5; }
             b.append_char('A');
             if b.to_string() != "A" { return 6; }
@@ -46,11 +46,11 @@ int main() {
         {
             bool threw = false;
             try { String x = String.__format_int(5, 2, false, 0, false, false); }
-            catch (InvalidOperationError e) { threw = true; }
+            catch (InvalidOperationException e) { threw = true; }
             if not threw { return 7; }
             threw = false;
             try { String x = String.__pad("a", 4, ' ', 5); }
-            catch (InvalidOperationError e) { threw = true; }
+            catch (InvalidOperationException e) { threw = true; }
             if not threw { return 8; }
         }
         {

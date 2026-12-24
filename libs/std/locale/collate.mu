@@ -573,7 +573,7 @@ private int[] __decode_nfd(const ref String text) {
                 offset += value.width;
                 count += 1;
             }
-            None: { throw IndexError(); }
+            None: { throw IndexException(); }
         }
     }
     int[] cps = new int[count];
@@ -587,7 +587,7 @@ private int[] __decode_nfd(const ref String text) {
                 index += 1;
                 offset += value.width;
             }
-            None: { throw IndexError(); }
+            None: { throw IndexException(); }
         }
     }
     return cps;
@@ -737,7 +737,7 @@ public extend Locale {
     // Compare two strings with the CLDR 42 root collation plus this locale's
     // tailoring (when present; otherwise the CLDR root order applies). Returns
     // -1 / 0 / 1. Defaults are UCA defaults: tertiary strength and shifted
-    // variable weighting. Malformed UTF-8 in either string throws `IndexError`.
+    // variable weighting. Malformed UTF-8 in either string throws `IndexException`.
     int collate(String a, String b,
                 CollationStrength strength = CollationStrength.Tertiary,
                 CollationAlternate alternate =

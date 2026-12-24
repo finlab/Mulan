@@ -13,7 +13,7 @@ use std.borrow;
 // elements, and `clone()` makes an independent copy. `push` adds at the back, `pop`
 // removes from the front and `peek` reads the front; all three reuse the shared
 // `DequeState<T>` ring storage (no second storage or extra state object). Structural
-// edits (push/pop/clear) throw BorrowConflictError while a cursor or guard is active.
+// edits (push/pop/clear) throw BorrowConflictException while a cursor or guard is active.
 
 // The guard type is shared with Deque because both containers guard the same
 // `DequeState<T>` storage; the alias keeps the container-specific BorrowGuard name.
@@ -56,7 +56,7 @@ public:
     }
 
     public static Queue<T> with_capacity(isize capacity) {
-        if capacity < 0 { throw InvalidOperationError(); }
+        if capacity < 0 { throw InvalidOperationException(); }
         DequeState<T> st = new DequeState<T>(capacity);
         Queue<T> result = new Queue<T>(move st);
         return move result;

@@ -267,7 +267,7 @@ private String __normalize_text(const ref String text, NormalizationForm form) {
                 offset += value.width;
                 total += __decomp_len(layout, value.codepoint as int, compatibility);
             }
-            None: { throw IndexError(); }
+            None: { throw IndexException(); }
         }
     }
 
@@ -282,7 +282,7 @@ private String __normalize_text(const ref String text, NormalizationForm form) {
                 count += __decompose_codepoint(layout, value.codepoint as int,
                                                compatibility, cps, count);
             }
-            None: { throw IndexError(); }
+            None: { throw IndexException(); }
         }
     }
 
@@ -379,7 +379,7 @@ private NormalizationQuickCheck __quick_check_text(const ref String text,
                 if cc != 0 and last_class > cc { has_no = true; }
                 last_class = cc;
             }
-            None: { throw IndexError(); }
+            None: { throw IndexException(); }
         }
     }
     // Scan the whole receiver even after finding No so malformed UTF-8 still throws.
@@ -390,7 +390,7 @@ private NormalizationQuickCheck __quick_check_text(const ref String text,
 
 public extend String {
     // Unicode normalization (NFC / NFD / NFKC / NFKD). Malformed UTF-8 in the
-    // receiver throws `IndexError`.
+    // receiver throws `IndexException`.
     String normalize(NormalizationForm form) const {
         return __normalize_text(this, form);
     }
@@ -402,7 +402,7 @@ public extend String {
     }
 
     // True when `this` is already in normalization form `form`. Malformed UTF-8
-    // throws `IndexError`.
+    // throws `IndexException`.
     bool is_normalized(NormalizationForm form) const {
         const NormalizationQuickCheck check = __quick_check_text(this, form);
         if check == NormalizationQuickCheck.Yes { return true; }

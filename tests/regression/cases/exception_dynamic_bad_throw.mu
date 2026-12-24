@@ -17,7 +17,7 @@ int main() {
         dynamic I d = new Plain();
         try {
             throw d;
-        } catch (TypeCastError e) {
+        } catch (TypeCastException e) {
             puts(c"bad throw");
             return 0;
         }

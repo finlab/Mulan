@@ -22,7 +22,7 @@ int main() {
                 // Self-join must fail and leave the handle usable for main's later join.
                 Result<int, JoinError> result = self->join();
                 rejected = result.is_err();
-            } catch (Error error) {
+            } catch (Exception error) {
                 rejected = true;
             }
         }

@@ -9,7 +9,7 @@ int main() {
     try {
         int missing = s.codepoint_at(3);
         r = 100;
-    } catch (IndexError e) {
+    } catch (IndexException e) {
         r = r + 1;
     }
     return r - 1;

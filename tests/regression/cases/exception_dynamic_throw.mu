@@ -6,7 +6,7 @@ interface I {
     int code() const;
 }
 
-const class MyErr : I, Error {
+const class MyErr : I, Exception {
     private int v;
 
     MyErr(int x) { v = x; }

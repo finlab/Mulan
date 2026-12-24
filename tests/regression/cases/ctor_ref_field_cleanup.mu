@@ -75,7 +75,6 @@ int main() {
     try {
         ManagedHolder a = ManagedHolder();
     } catch (Exception e) {
-    } catch (Error e) {
     }
     // SAFETY: the constructor throw released the helper-assigned managed field.
     unsafe {
@@ -85,7 +84,6 @@ int main() {
     try {
         DtorHolder b = DtorHolder();
     } catch (Exception e) {
-    } catch (Error e) {
     }
     // SAFETY: the constructor throw ran the destructor of the helper-assigned field.
     unsafe {

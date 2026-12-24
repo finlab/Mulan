@@ -16,7 +16,7 @@ int drop_count() {
     unsafe { return dropped_errors; }
 }
 
-const class TaskBoom : Error {
+const class TaskBoom : Exception {
     public TaskBoom() {
     }
     ~TaskBoom() {

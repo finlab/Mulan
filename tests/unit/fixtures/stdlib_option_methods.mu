@@ -27,7 +27,7 @@ int main() {
     try {
         int value = none.unwrap();
         caught = value;
-    } catch (InvalidOperationError e) {
+    } catch (InvalidOperationException e) {
         caught = 7;
     }
     if caught != 7 { return 12; }

@@ -142,7 +142,7 @@ private int __mirror_at(int codepoint) {
 
 private int __checked(utf8.Codepoint codepoint) {
     const int value = codepoint as int;
-    if value < 0 or value > 0x10FFFF { throw InvalidOperationError(); }
+    if value < 0 or value > 0x10FFFF { throw InvalidOperationException(); }
     return value;
 }
 
@@ -186,7 +186,7 @@ private utf8.Codepoint[] __decode_cps(const ref String text) {
                 offset += value.width;
                 count += 1;
             }
-            None: { throw IndexError(); }
+            None: { throw IndexException(); }
         }
     }
     utf8.Codepoint[] cps = new utf8.Codepoint[count];
@@ -200,7 +200,7 @@ private utf8.Codepoint[] __decode_cps(const ref String text) {
                 index += 1;
                 offset += value.width;
             }
-            None: { throw IndexError(); }
+            None: { throw IndexException(); }
         }
     }
     return cps;
@@ -969,7 +969,7 @@ private BidiResolution __resolve_cps(const utf8.Codepoint[] cps, BidiDirection d
 
 public extend String {
     // Resolve UAX #9 bidirectional levels and visual ordering for this
-    // single-paragraph, single-line text. Malformed UTF-8 throws `IndexError`.
+    // single-paragraph, single-line text. Malformed UTF-8 throws `IndexException`.
     BidiResolution resolve_bidi(BidiDirection direction = BidiDirection.Auto) const {
         const utf8.Codepoint[] cps = __decode_cps(this);
         return __resolve_cps(cps, direction);

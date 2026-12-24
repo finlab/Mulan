@@ -24,10 +24,10 @@ int main() {
     bool caught = false;
     try {
         para {
-            { throw InvalidOperationError(); }
+            { throw InvalidOperationException(); }
             { a + 1; }
         }
-    } catch (Error e) {
+    } catch (Exception e) {
         caught = true;
     }
     if not caught { return 4; }

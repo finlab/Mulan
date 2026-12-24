@@ -399,7 +399,7 @@ struct HirAssign {
   HirExprId value;  // already typed to the place (conversions are explicit)
 };
 
-// Upgrade a weak class reference into `local`, raising WeakExpiredError when the target is dead.
+// Upgrade a weak class reference into `local`, raising WeakExpiredException when the target is dead.
 struct HirWeakBind {
   LocalId local;
   HirExprId value;
@@ -514,7 +514,7 @@ struct HirBorrowAcquire {
 };
 
 // Scoped payload ref re-check (S03.5.R05/R06): the active tag of `variant` must still be
-// `alternative` at each use of the binding; a mismatch raises BorrowConflictError.
+// `alternative` at each use of the binding; a mismatch raises BorrowConflictException.
 struct HirTagCheck {
   HirPlace variant;
   std::uint32_t alternative = 0;

@@ -27,7 +27,6 @@ namespace {
 // ABI constants shared with runtime/eh/muc_eh.h.
 constexpr std::uint64_t kTypeDescriptorMagic = 0x4d554c414e544431ull;
 constexpr std::uint32_t kTypeThrowable = 1u << 0;
-constexpr std::uint32_t kTypeError = 1u << 1;
 constexpr std::uint32_t kTypeException = 1u << 2;
 constexpr std::uint32_t kTypeInterface = 1u << 3;
 
@@ -163,8 +162,7 @@ std::vector<TypeId> Generator::throwable_classes() const {
     // become a runtime throwable.
     if (types_.is_shared_class(concrete)) continue;
     if (!types_.is_const_decl(concrete)) continue;
-    if (!conforms_to(concrete, types_.error_interface_type()) &&
-        !conforms_to(concrete, types_.exception_interface_type())) {
+    if (!conforms_to(concrete, types_.exception_interface_type())) {
       continue;
     }
     if (std::find(classes.begin(), classes.end(), concrete) == classes.end()) {
@@ -415,14 +413,10 @@ llvm::Constant* Generator::type_descriptor(TypeId id) {
 
   const bool interface = types_.is_interface(base);
   std::uint32_t flags = 0;
-  const bool is_error =
-      base == types_.error_interface_type() ||
-      (!interface && conforms_to(base, types_.error_interface_type()));
   const bool is_exception =
       base == types_.exception_interface_type() ||
       (!interface && conforms_to(base, types_.exception_interface_type()));
   if (interface) flags |= kTypeInterface;
-  if (is_error) flags |= kTypeThrowable | kTypeError;
   if (is_exception) flags |= kTypeThrowable | kTypeException;
   // A class descriptor is emitted only because the type is thrown or caught, which the
   // language already restricts to throwable classes.
@@ -507,7 +501,7 @@ llvm::Value* Generator::is_static_object(llvm::IRBuilder<>& builder,
 
 llvm::Value* Generator::oom_payload_object() {
   if (oom_payload_ != nullptr) return oom_payload_;
-  const TypeId oom = types_.out_of_memory_error_type();
+  const TypeId oom = types_.out_of_memory_exception_type();
   const TypeInfo& info = types_.info(oom);
   const std::uint64_t bytes =
       std::max<std::uint64_t>(16, (info.object_bits + 7) / 8);

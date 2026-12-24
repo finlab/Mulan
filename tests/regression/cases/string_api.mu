@@ -17,7 +17,7 @@ int main() {
     if sub.length() != 5 { return 4; }
     bool rejected = false;
     try { String bad = lower.substr(-5, 100); }
-    catch (IndexError e) { rejected = true; }
+    catch (IndexException e) { rejected = true; }
     if not rejected { return 5; }
 
     String[] parts = lower.split(" ").to_array();
@@ -49,7 +49,7 @@ int main() {
     byte[] short_owner = new byte[1];
     bool owner_rejected = false;
     try { String invalid = String.__from_owned(short_owner, 2); }
-    catch (IndexError e) { owner_rejected = true; }
+    catch (IndexException e) { owner_rejected = true; }
     if not owner_rejected { return 19; }
 
     char marker = 'x';
@@ -61,36 +61,36 @@ int main() {
     overflow_builder.append("a");
     rejected = false;
     try { overflow_builder.append(huge); }
-    catch (OutOfMemoryError e) { rejected = true; }
+    catch (OutOfMemoryException e) { rejected = true; }
     if not rejected { return 20; }
 
     rejected = false;
     try { String joined = "a" + huge; }
-    catch (OutOfMemoryError e) { rejected = true; }
+    catch (OutOfMemoryException e) { rejected = true; }
     if not rejected { return 21; }
 
     rejected = false;
     try { char* terminated = huge.cstr(); }
-    catch (OutOfMemoryError e) { rejected = true; }
+    catch (OutOfMemoryException e) { rejected = true; }
     if not rejected { return 22; }
 
     rejected = false;
     try { String invalid_format = String.__format_float(1.0, 'n', -1, 0, false, false); }
-    catch (InvalidOperationError e) { rejected = true; }
+    catch (InvalidOperationException e) { rejected = true; }
     if not rejected { return 23; }
 
     rejected = false;
     try {
         String too_wide = String.__format_int(
             1, 10, false, 0x7FFFFFFF, false, false);
-    } catch (OutOfMemoryError e) { rejected = true; }
+    } catch (OutOfMemoryException e) { rejected = true; }
     if not rejected { return 24; }
 
     rejected = false;
     try {
         String too_precise = String.__format_float(
             1.0, 'f', 0x7FFFFFFF, 0, false, false);
-    } catch (OutOfMemoryError e) { rejected = true; }
+    } catch (OutOfMemoryException e) { rejected = true; }
     if not rejected { return 25; }
     StringBuilder builder = StringBuilder.with_capacity(4);
     builder.append("ab");

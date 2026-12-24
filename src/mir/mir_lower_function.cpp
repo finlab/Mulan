@@ -217,7 +217,7 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
     const auto borrow_check = [&](TypeId type, mir::Place place) {
       mir::BorrowCheckStmt check;
       check.value = mir::Operand{type, std::move(place)};
-      check.fail = emit_raise(types_.borrow_conflict_error_type(), lowered.span, "borrow conflict");
+      check.fail = emit_raise(types_.borrow_conflict_exception_type(), lowered.span, "borrow conflict");
       emit(mir::Stmt{lowered.span, std::move(check)});
     };
     const auto borrow_managed = [&](TypeId type) {

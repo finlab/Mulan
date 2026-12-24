@@ -4,13 +4,13 @@ int main() {
     try {
         byte b = s[1];
         ok = (b as int) - 98;
-    } catch (IndexError e) {
+    } catch (IndexException e) {
         return 1;
     }
     try {
         byte c = s[5];
         ok = 99;
-    } catch (IndexError e) {
+    } catch (IndexException e) {
         ok = ok + 2;
     }
     // SAFETY: index 0 is within the string, so the unchecked read cannot fail.

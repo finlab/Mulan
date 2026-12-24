@@ -1,4 +1,4 @@
-const class E : Error {
+const class E : Exception {
     private int v;
 
     E(int x) { v = x; }

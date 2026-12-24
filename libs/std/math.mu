@@ -75,14 +75,14 @@ public T max<T>(T a, T b) where T: float {
 }
 
 public T clamp<T>(T x, T lo, T hi) where T: double {
-    if lo != lo or hi != hi or lo > hi { throw InvalidOperationError(); }
+    if lo != lo or hi != hi or lo > hi { throw InvalidOperationException(); }
     if x < lo { return lo; }
     if x > hi { return hi; }
     return x;
 }
 
 public T clamp<T>(T x, T lo, T hi) where T: float {
-    if lo != lo or hi != hi or lo > hi { throw InvalidOperationError(); }
+    if lo != lo or hi != hi or lo > hi { throw InvalidOperationException(); }
     if x < lo { return lo; }
     if x > hi { return hi; }
     return x;

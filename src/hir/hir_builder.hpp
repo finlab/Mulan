@@ -1003,8 +1003,8 @@ class HirBuilder {
   [[nodiscard]] std::optional<FuncId> string_static_method(std::string_view name);
   // Type of a `sizeof`/`alignof` expression operand, resolved as a type name or as a value.
   [[nodiscard]] std::optional<TypeId> sizeof_operand_type(const ast::Expr& expr);
-  // Language-provided error classes (`IndexError`, `InvalidOperationError`, ...).
-  [[nodiscard]] std::optional<TypeId> builtin_error_class(std::string_view name) const;
+  // Language-provided error classes (`IndexException`, `InvalidOperationException`, ...).
+  [[nodiscard]] std::optional<TypeId> builtin_exception_class(std::string_view name) const;
   // Synthesizes a zero-argument constructor for a fieldless builtin error class.
   [[nodiscard]] FuncId ensure_default_constructor(TypeId class_type, Span span,
                                                  bool implicit = false);
@@ -1453,7 +1453,7 @@ class HirBuilder {
   std::unordered_map<std::uint32_t, std::uint32_t> local_control_depth_;
   std::uint32_t control_depth_ = 0;
   int move_barrier_depth_ = 0;
-  // >0 while building a try body whose catches cover both Error and Exception, so
+  // >0 while building a try body whose catches cover Exception, so
   // exceptions cannot escape the region (S07.4.R02.7 guard relaxation).
   int exhaustive_try_depth_ = 0;
   bool allow_moved_place_ = false;

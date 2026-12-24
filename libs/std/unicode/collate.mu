@@ -321,7 +321,7 @@ private int[] __decode_nfd(const ref String text) {
                 offset += value.width;
                 count += 1;
             }
-            None: { throw IndexError(); }
+            None: { throw IndexException(); }
         }
     }
     int[] cps = new int[count];
@@ -335,7 +335,7 @@ private int[] __decode_nfd(const ref String text) {
                 index += 1;
                 offset += value.width;
             }
-            None: { throw IndexError(); }
+            None: { throw IndexException(); }
         }
     }
     return cps;
@@ -496,7 +496,7 @@ private int __compare_levels(const int[] a, isize acount,
 // Returns -1 when `a` sorts before `b`, 0 when equal at the requested
 // strength, and 1 when `a` sorts after `b`. Defaults are the UCA defaults:
 // tertiary strength and shifted variable weighting. Malformed UTF-8 in either
-// string throws `IndexError`.
+// string throws `IndexException`.
 public int collate(String a, String b,
                    CollationStrength strength = CollationStrength.Tertiary,
                    CollationAlternate alternate = CollationAlternate.Shifted) {

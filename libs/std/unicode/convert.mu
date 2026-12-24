@@ -111,7 +111,7 @@ private void __write_u32_be(byte[] bytes, isize offset, int codepoint) {
 }
 
 public extend String {
-    // Malformed UTF-8 in the receiver throws `IndexError`, like the other code-point
+    // Malformed UTF-8 in the receiver throws `IndexException`, like the other code-point
     // operations on `String`.
     ushort[] to_utf16() const {
         const isize length = this.length();
@@ -124,7 +124,7 @@ public extend String {
                     offset += value.width;
                     units_count += __utf16_units(value.codepoint as int);
                 }
-                None: { throw IndexError(); }
+                None: { throw IndexException(); }
             }
         }
         ushort[] units = new ushort[units_count];
@@ -146,7 +146,7 @@ public extend String {
                         at += 2;
                     }
                 }
-                None: { throw IndexError(); }
+                None: { throw IndexException(); }
             }
         }
         return units;
@@ -183,7 +183,7 @@ public extend String {
                     offset += value.width;
                     count += 1;
                 }
-                None: { throw IndexError(); }
+                None: { throw IndexException(); }
             }
         }
         utf8.Codepoint[] codepoints = new utf8.Codepoint[count];
@@ -197,7 +197,7 @@ public extend String {
                     codepoints[at] = value.codepoint;
                     at += 1;
                 }
-                None: { throw IndexError(); }
+                None: { throw IndexException(); }
             }
         }
         return codepoints;

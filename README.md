@@ -40,8 +40,8 @@ Implemented today:
   `break`/`continue`, and `para` statements/expressions.
 - **Safety** — always-on bounds checks, null checks, checked signed overflow in debug
   builds (release builds wrap and mask shifts), and `unsafe` blocks that require a
-  `// SAFETY:` comment. Runtime failures are catchable `IndexError`,
-  `NullReferenceError`, `TypeCastError`, and `ArithmeticError` values.
+  `// SAFETY:` comment. Runtime failures are catchable `IndexException`,
+  `NullReferenceException`, `TypeCastException`, and `ArithmeticException` values.
 - **Memory and lifetime** — struct copy/move/drop hooks, `nocopy`/`nomove`,
   reference-counted classes, weak references, `ref`/`const ref` parameters and returns,
   and moved-from tracking. Reference iteration over classes and dynamic arrays uses counted

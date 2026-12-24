@@ -29,7 +29,7 @@ int main() {
     if none.length() != 0 { return 5; }
     bool oom = false;
     try { String bad = "ab".repeat(0x7FFFFFFFFFFFFFFF as isize); }
-    catch (OutOfMemoryError e) { oom = true; }
+    catch (OutOfMemoryException e) { oom = true; }
     if not oom { return 6; }
 
     String ab = "ab";

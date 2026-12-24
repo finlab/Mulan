@@ -12,14 +12,14 @@ private const long INT64_MAX = 9223372036854775807;
 private const long INT64_MIN = -9223372036854775807 - 1;
 
 private long checked_add(long a, long b) {
-    if b > 0 and a > INT64_MAX - b { throw ArithmeticError(); }
-    if b < 0 and a < INT64_MIN - b { throw ArithmeticError(); }
+    if b > 0 and a > INT64_MAX - b { throw ArithmeticException(); }
+    if b < 0 and a < INT64_MIN - b { throw ArithmeticException(); }
     return a + b;
 }
 
 private long checked_sub(long a, long b) {
-    if b > 0 and a < INT64_MIN + b { throw ArithmeticError(); }
-    if b < 0 and a > INT64_MAX + b { throw ArithmeticError(); }
+    if b > 0 and a < INT64_MIN + b { throw ArithmeticException(); }
+    if b < 0 and a > INT64_MAX + b { throw ArithmeticException(); }
     return a - b;
 }
 
@@ -32,7 +32,7 @@ private long checked_mul(long a, long b) {
     const bool negative = (a < 0) != (b < 0);
     ulong limit = (INT64_MAX as ulong);
     if negative { limit = limit + 1; }
-    if mag_a > limit / mag_b { throw ArithmeticError(); }
+    if mag_a > limit / mag_b { throw ArithmeticException(); }
     const ulong result_mag = mag_a * mag_b;
     if negative { return ((0 as ulong) - result_mag) as long; }
     return result_mag as long;
@@ -50,7 +50,7 @@ private long checked_mul(long a, long b) {
         unsafe { QueryPerformanceCounter(&ticks); }
         // SAFETY: QueryPerformanceFrequency writes one 64-bit ticks-per-second value through the pointer.
         unsafe { QueryPerformanceFrequency(&frequency); }
-        if frequency <= 0 { throw ArithmeticError(); }
+        if frequency <= 0 { throw ArithmeticException(); }
         // Split into whole seconds and remainder before scaling so the multiply cannot overflow for
         // plausible frequencies; the fractional term is evaluated in unsigned 64-bit.
         long seconds = ticks / frequency;

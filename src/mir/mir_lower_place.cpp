@@ -49,7 +49,7 @@ mir::Place MirLowering::lower_place(const hir::HirPlace& place, TypeId* out_type
         mir::Operand{types_.isize_type(), mir::Place{dimension, {}}};
     check.array = lowered;
     check.fail = emit_raise(
-        types_.index_error_type(), span,
+        types_.index_exception_type(), span,
         "index %lld out of bounds for length %lld",
         {check.index, check.length_operand});
     emit(mir::Stmt{span, std::move(check)});
@@ -75,7 +75,7 @@ mir::Place MirLowering::lower_place(const hir::HirPlace& place, TypeId* out_type
             mir::Operand{types_.isize_type(), mir::Place{length, {}}};
         check.array = lowered;
         check.fail = emit_raise(
-            types_.index_error_type(), span,
+            types_.index_exception_type(), span,
             "index %lld out of bounds for length %lld",
             {check.index, check.length_operand});
         emit(mir::Stmt{span, std::move(check)});
@@ -94,7 +94,7 @@ mir::Place MirLowering::lower_place(const hir::HirPlace& place, TypeId* out_type
       if (null_checks_) {
         mir::CheckNullStmt check;
         check.pointer = mir::Operand{type, lowered};
-        check.fail = emit_raise(types_.null_reference_error_type(), span,
+        check.fail = emit_raise(types_.null_reference_exception_type(), span,
                                 "null reference");
         emit(mir::Stmt{span, std::move(check)});
       }
@@ -119,7 +119,7 @@ mir::Place MirLowering::lower_place(const hir::HirPlace& place, TypeId* out_type
         check.length = length;
         check.array = lowered;
         check.fail = emit_raise(
-            types_.index_error_type(), span,
+            types_.index_exception_type(), span,
             "index %lld out of bounds for length %lld",
             {check.index,
              mir::Operand{types_.isize_type(), mir::IntConstant{length}}});
@@ -145,7 +145,7 @@ mir::Place MirLowering::lower_place(const hir::HirPlace& place, TypeId* out_type
       if (null_checks_ && !receiver_only) {
         mir::CheckNullStmt null_check;
         null_check.pointer = mir::Operand{type, lowered};
-        null_check.fail = emit_raise(types_.null_reference_error_type(), span,
+        null_check.fail = emit_raise(types_.null_reference_exception_type(), span,
                                      "null reference");
         emit(mir::Stmt{span, std::move(null_check)});
       }

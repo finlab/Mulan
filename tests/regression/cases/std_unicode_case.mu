@@ -31,19 +31,19 @@ int check_scalar_mappings() {
 int check_scalar_errors() {
     bool rejected = false;
     try { int bad = to_lowercase(-1); }
-    catch (InvalidOperationError e) { rejected = true; }
+    catch (InvalidOperationException e) { rejected = true; }
     if not rejected { return 1; }
     rejected = false;
     try { int bad = to_uppercase(0x110000); }
-    catch (InvalidOperationError e) { rejected = true; }
+    catch (InvalidOperationException e) { rejected = true; }
     if not rejected { return 2; }
     rejected = false;
     try { int bad = to_titlecase(-5); }
-    catch (InvalidOperationError e) { rejected = true; }
+    catch (InvalidOperationException e) { rejected = true; }
     if not rejected { return 3; }
     rejected = false;
     try { int bad = case_fold(0x110000); }
-    catch (InvalidOperationError e) { rejected = true; }
+    catch (InvalidOperationException e) { rejected = true; }
     if not rejected { return 4; }
     return 0;
 }
@@ -113,19 +113,19 @@ int check_malformed_utf8() {
     unsafe { bad = String.from_bytes_unchecked(malformed); }
     bool rejected = false;
     try { String s = bad.to_lower(); }
-    catch (IndexError e) { rejected = true; }
+    catch (IndexException e) { rejected = true; }
     if not rejected { return 1; }
     rejected = false;
     try { String s = bad.to_upper(); }
-    catch (IndexError e) { rejected = true; }
+    catch (IndexException e) { rejected = true; }
     if not rejected { return 2; }
     rejected = false;
     try { String s = bad.to_title(); }
-    catch (IndexError e) { rejected = true; }
+    catch (IndexException e) { rejected = true; }
     if not rejected { return 3; }
     rejected = false;
     try { String s = bad.case_fold(); }
-    catch (IndexError e) { rejected = true; }
+    catch (IndexException e) { rejected = true; }
     if not rejected { return 4; }
     return 0;
 }

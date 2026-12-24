@@ -23,7 +23,7 @@ internal void __sync_wait(uint* address, uint expected) {
     // SAFETY: address is a naturally aligned 32-bit state word owned by the primitive.
     unsafe {
         const int status = muc_rt_wait32(address as void*, expected, -1L);
-        if status != 0 { throw InvalidOperationError(); }
+        if status != 0 { throw InvalidOperationException(); }
     }
 }
 
@@ -92,7 +92,7 @@ public:
         }
         // Unreachable.
         // SAFETY: keeps the type checker satisfied on all paths.
-        unsafe { throw InvalidOperationError(); }
+        unsafe { throw InvalidOperationException(); }
     }
 
     public Option<SpinLockGuard<T>> try_lock() const {
@@ -339,7 +339,7 @@ public:
                 continue;
             }
             if (observed & __RW_READERS) == __RW_READERS {
-                throw InvalidOperationError();
+                throw InvalidOperationException();
             }
             uint expected = observed;
             bool acquired = false;
@@ -356,7 +356,7 @@ public:
             }
         }
         // SAFETY: unreachable.
-        unsafe { throw InvalidOperationError(); }
+        unsafe { throw InvalidOperationException(); }
     }
 
     public Option<RwLockReadGuard<T>> try_read() const {
@@ -440,7 +440,7 @@ public:
             }
         }
         // SAFETY: unreachable.
-        unsafe { throw InvalidOperationError(); }
+        unsafe { throw InvalidOperationException(); }
     }
 
     public Option<RwLockWriteGuard<T>> try_write() const {
@@ -686,9 +686,6 @@ public:
                 if owner {
                     try {
                         body();
-                    } catch (Error error) {
-                        __reset_after_failure(state_ptr);
-                        throw;
                     } catch (Exception error) {
                         __reset_after_failure(state_ptr);
                         throw;
@@ -733,7 +730,7 @@ private:
 public:
     public Barrier(isize parties) {
         if parties < 1 or parties > 0x7FFFFFFF {
-            throw InvalidOperationError();
+            throw InvalidOperationException();
         }
         __state = Mutex<BarrierState>(BarrierState(0u, parties as uint));
         __generation = 0u;
@@ -790,7 +787,7 @@ private:
 public:
     public Semaphore(isize count) {
         if count < 0 or count > 0x7FFFFFFF {
-            throw InvalidOperationError();
+            throw InvalidOperationException();
         }
         this.count = count as uint;
     }
@@ -845,7 +842,7 @@ public:
             uint observed = 0u;
             // SAFETY: count_ptr points to the live semaphore count word.
             unsafe { observed = atomic_load<uint>(count_ptr, MemoryOrder.Relaxed); }
-            if observed == 0x7FFFFFFFu { throw ArithmeticError(); }
+            if observed == 0x7FFFFFFFu { throw ArithmeticException(); }
             uint expected = observed;
             bool released = false;
             // SAFETY: CAS increments the count when it does not overflow.

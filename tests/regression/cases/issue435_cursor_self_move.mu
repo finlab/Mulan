@@ -11,7 +11,7 @@ int main() {
         bool read_threw = false;
         try {
             v.push_back(9);
-        } catch (BorrowConflictError e) {
+        } catch (BorrowConflictException e) {
             read_threw = true;
         }
         if not read_threw { return 1; }
@@ -22,7 +22,7 @@ int main() {
         bool mut_threw = false;
         try {
             v.push_back(8);
-        } catch (BorrowConflictError e) {
+        } catch (BorrowConflictException e) {
             mut_threw = true;
         }
         if not mut_threw { return 2; }

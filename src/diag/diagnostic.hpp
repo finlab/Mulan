@@ -168,7 +168,6 @@ enum class DiagId : std::uint16_t {
   WarnDirectiveWarning,
   NoteDirectiveHint,
   IfaceImplVisibility,
-  ThrowableBothRoots,
   CatchUnreachable,
   MatchSealedInexhaustive,
   MatchOpenNoElse,

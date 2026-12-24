@@ -153,12 +153,12 @@ int check_malformed() {
     const Locale tr = parsed.unwrap();
     bool rejected = false;
     try { String s = tr.to_lower(bad); }
-    catch (IndexError e) { rejected = true; }
+    catch (IndexException e) { rejected = true; }
     if not rejected { return 2; }
     rejected = false;
     const Locale root = Locale.invariant();
     try { String s = root.to_upper(bad); }
-    catch (IndexError e) { rejected = true; }
+    catch (IndexException e) { rejected = true; }
     if not rejected { return 3; }
     return 0;
 }

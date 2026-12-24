@@ -9,7 +9,7 @@ int main() {
     assert(1 + 1 == 2, "math");
     try {
         assert(false, "boom");
-    } catch (AssertionError error) {
+    } catch (AssertionException error) {
         if error.message.length() == 0 {
             return 1;
         }
@@ -28,7 +28,7 @@ int main() {
     bool interface_catch = false;
     try {
         assert(false);
-    } catch (Error error) {
+    } catch (Exception error) {
         interface_catch = true;
     }
     if not interface_catch {

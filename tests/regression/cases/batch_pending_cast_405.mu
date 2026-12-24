@@ -6,7 +6,7 @@ int main() {
     dynamic I i = new A();
     int n = 0;
     while n < 3 {
-        try { B b = i as B; } catch (TypeCastError e) { }
+        try { B b = i as B; } catch (TypeCastException e) { }
         n += 1;
     }
     return 0;

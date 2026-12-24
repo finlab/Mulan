@@ -222,15 +222,15 @@ int check_malformed_utf8() {
     unsafe { bad = String.from_bytes_unchecked(malformed); }
     bool rejected = false;
     try { String s = bad.normalize(NormalizationForm.Nfc); }
-    catch (IndexError e) { rejected = true; }
+    catch (IndexException e) { rejected = true; }
     if not rejected { return 1; }
     rejected = false;
     try { NormalizationQuickCheck q = bad.quick_check(NormalizationForm.Nfc); }
-    catch (IndexError e) { rejected = true; }
+    catch (IndexException e) { rejected = true; }
     if not rejected { return 2; }
     rejected = false;
     try { bool n = bad.is_normalized(NormalizationForm.Nfc); }
-    catch (IndexError e) { rejected = true; }
+    catch (IndexException e) { rejected = true; }
     if not rejected { return 3; }
     // A quick-check No before malformed bytes still scans the whole receiver and throws.
     byte[] no_prefix = "\u{212B}".to_bytes();
@@ -250,19 +250,19 @@ int check_malformed_utf8() {
     }
     rejected = false;
     try { NormalizationQuickCheck q = bad_no.quick_check(NormalizationForm.Nfc); }
-    catch (IndexError e) { rejected = true; }
+    catch (IndexException e) { rejected = true; }
     if not rejected { return 4; }
     rejected = false;
     try { bool n = bad_no.is_normalized(NormalizationForm.Nfd); }
-    catch (IndexError e) { rejected = true; }
+    catch (IndexException e) { rejected = true; }
     if not rejected { return 5; }
     rejected = false;
     try { NormalizationQuickCheck q = bad_order.quick_check(NormalizationForm.Nfd); }
-    catch (IndexError e) { rejected = true; }
+    catch (IndexException e) { rejected = true; }
     if not rejected { return 6; }
     rejected = false;
     try { bool n = bad_order.is_normalized(NormalizationForm.Nfc); }
-    catch (IndexError e) { rejected = true; }
+    catch (IndexException e) { rejected = true; }
     if not rejected { return 7; }
     return 0;
 }

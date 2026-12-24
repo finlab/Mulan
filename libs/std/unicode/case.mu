@@ -31,7 +31,7 @@ private struct FullMapping {
 
 private int __checked(utf8.Codepoint codepoint) {
     const int value = codepoint as int;
-    if value < 0 or value > 0x10FFFF { throw InvalidOperationError(); }
+    if value < 0 or value > 0x10FFFF { throw InvalidOperationException(); }
     return value;
 }
 
@@ -184,7 +184,7 @@ private bool __followed_by_cased(const ref String text, isize offset, isize case
                 if __in_ranges(ignorable_base, codepoint) { continue; }
                 return __in_ranges(cased_base, codepoint);
             }
-            None: { throw IndexError(); }
+            None: { throw IndexException(); }
         }
     }
     return false;
@@ -228,7 +228,7 @@ private String __map_full(const ref String text, isize base) {
                     __lookup_full(base, value.codepoint as int);
                 total += __mapping_width(mapping);
             }
-            None: { throw IndexError(); }
+            None: { throw IndexException(); }
         }
     }
     byte[] buffer = new byte[total];
@@ -243,7 +243,7 @@ private String __map_full(const ref String text, isize base) {
                     __lookup_full(base, value.codepoint as int);
                 at += __encode_mapping(buffer, at, mapping);
             }
-            None: { throw IndexError(); }
+            None: { throw IndexException(); }
         }
     }
     return String.__from_owned(buffer, at);
@@ -280,7 +280,7 @@ public extend String {
                     }
                     offset = after;
                 }
-                None: { throw IndexError(); }
+                None: { throw IndexException(); }
             }
         }
 
@@ -308,7 +308,7 @@ public extend String {
                     }
                     offset = after;
                 }
-                None: { throw IndexError(); }
+                None: { throw IndexException(); }
             }
         }
         return String.__from_owned(buffer, at);

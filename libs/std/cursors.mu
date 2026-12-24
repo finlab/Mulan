@@ -107,7 +107,7 @@ public struct TakeCursor<T, C> : ICursor<T> {
     private isize remaining;
 
     public TakeCursor(C inner, isize count) {
-        if count < 0 { throw InvalidOperationError(); }
+        if count < 0 { throw InvalidOperationException(); }
         this.inner = move inner;
         this.remaining = count;
     }
@@ -131,7 +131,7 @@ public struct SkipCursor<T, C> : ICursor<T> {
     private isize to_skip;
 
     public SkipCursor(C inner, isize count) {
-        if count < 0 { throw InvalidOperationError(); }
+        if count < 0 { throw InvalidOperationException(); }
         this.inner = move inner;
         this.to_skip = count;
     }
@@ -279,7 +279,7 @@ public struct TakeRefCursor<T, C> : IConstRefCursor<T> {
     private T* cur_ptr;
 
     public TakeRefCursor(C inner, isize count) {
-        if count < 0 { throw InvalidOperationError(); }
+        if count < 0 { throw InvalidOperationException(); }
         this.inner = move inner;
         this.remaining = count;
         this.cur_ptr = null;
@@ -309,7 +309,7 @@ public struct SkipRefCursor<T, C> : IConstRefCursor<T> {
     private T* cur_ptr;
 
     public SkipRefCursor(C inner, isize count) {
-        if count < 0 { throw InvalidOperationError(); }
+        if count < 0 { throw InvalidOperationException(); }
         this.inner = move inner;
         this.to_skip = count;
         this.cur_ptr = null;

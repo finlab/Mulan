@@ -41,7 +41,7 @@ int main() {
         try {
             Duration wrapped = big + Duration.from_nanoseconds(1);
             if wrapped.is_zero() { return 20; }
-        } catch (ArithmeticError e) {
+        } catch (ArithmeticException e) {
             caught = true;
         }
     }
@@ -53,7 +53,7 @@ int main() {
         try {
             Duration wrapped = Duration.from_nanoseconds(-9223372036854775807 - 1) - Duration.from_nanoseconds(1);
             if wrapped.is_zero() { return 22; }
-        } catch (ArithmeticError e) {
+        } catch (ArithmeticException e) {
             caught = true;
         }
     }
@@ -65,7 +65,7 @@ int main() {
         try {
             Duration wrapped = big * 2;
             if wrapped.is_zero() { return 24; }
-        } catch (ArithmeticError e) {
+        } catch (ArithmeticException e) {
             caught = true;
         }
     }
@@ -77,7 +77,7 @@ int main() {
         try {
             Duration wrapped = Duration.from_seconds(9223372037);
             if wrapped.is_zero() { return 26; }
-        } catch (ArithmeticError e) {
+        } catch (ArithmeticException e) {
             caught = true;
         }
     }
@@ -89,7 +89,7 @@ int main() {
         try {
             Duration wrapped = Duration.from_microseconds(-9223372036854776);
             if wrapped.is_zero() { return 28; }
-        } catch (ArithmeticError e) {
+        } catch (ArithmeticException e) {
             caught = true;
         }
     }
@@ -108,7 +108,7 @@ int main() {
         try {
             Duration wrapped = min_d * -1;
             if wrapped.is_zero() { return 330; }
-        } catch (ArithmeticError e) {
+        } catch (ArithmeticException e) {
             caught = true;
         }
     }

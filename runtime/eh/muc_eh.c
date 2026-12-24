@@ -56,7 +56,7 @@ static void set_exception_message(struct muc_exception* exception, const char* m
   exception->message_owned = 1;
 }
 
-// Preallocated records for OutOfMemoryError. The pool is a fixed static array so raising
+// Preallocated records for OutOfMemoryException. The pool is a fixed static array so raising
 // an allocation failure never needs malloc; slots are claimed atomically and returned by
 // end-catch or the unwinder cleanup. Running out means OOM while unwinding (terminate).
 #define MUC_OOM_POOL_SIZE 8

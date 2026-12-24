@@ -7,7 +7,7 @@ interface IShow {
 }
 
 T make_show<T>() where T: IShow {
-    throw InvalidOperationError();
+    throw InvalidOperationException();
 }
 
 U choose<U>(U a, U b) {

@@ -24,7 +24,7 @@ int main() {
         try {
             Timestamp big = from_time_t(9223372036854775807);
             if big.unix_microseconds() == 0 { return 8; }
-        } catch (ArithmeticError e) {
+        } catch (ArithmeticException e) {
             threw = true;
         }
     }
@@ -55,7 +55,7 @@ int main() {
             bad.tm_year = 126; bad.tm_mon = 12; bad.tm_mday = 1;
             DateTime ignored = from_tm(bad);
             if ignored.year() == 0 { return 13; }
-        } catch (DateTimeError e) {
+        } catch (DateTimeException e) {
             threw = true;
         }
     }
@@ -69,7 +69,7 @@ int main() {
             bad.tm_year = 126; bad.tm_mon = 0; bad.tm_mday = 1; bad.tm_sec = 60;
             DateTime ignored = from_tm(bad);
             if ignored.year() == 0 { return 15; }
-        } catch (DateTimeError e) {
+        } catch (DateTimeException e) {
             threw = true;
         }
     }
@@ -83,7 +83,7 @@ int main() {
             bad.tm_year = 123; bad.tm_mon = 1; bad.tm_mday = 29; // 2023-02-29
             DateTime ignored = from_tm(bad);
             if ignored.year() == 0 { return 17; }
-        } catch (DateTimeError e) {
+        } catch (DateTimeException e) {
             threw = true;
         }
     }
@@ -97,7 +97,7 @@ int main() {
             bad.tm_year = 2147483647; bad.tm_mon = 0; bad.tm_mday = 1;
             DateTime ignored = from_tm(bad);
             if ignored.year() == 0 { return 19; }
-        } catch (DateTimeError e) {
+        } catch (DateTimeException e) {
             threw = true;
         }
     }

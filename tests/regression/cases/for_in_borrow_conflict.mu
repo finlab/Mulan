@@ -1,6 +1,6 @@
 // for_in_borrow_conflict — fixed-storage dynamic arrays use the loop-start snapshot:
 // rebinding the source handle and writing elements through aliases are shallow aliases
-// and do not raise BorrowConflictError.
+// and do not raise BorrowConflictException.
 unit for_in_borrow_conflict;
 
 use cstd.stdio;

@@ -6,7 +6,7 @@ int main() {
     try {
         int[] values = new int[negative];
         if (values.length() == (-1L as isize)) { return 1; }
-    } catch (ArithmeticError e) {
+    } catch (ArithmeticException e) {
         caught = caught + 1;
     }
     if (caught != 1) { return 2; }

@@ -108,7 +108,7 @@ int check_malformed_utf8() {
     unsafe { bad = String.from_bytes_unchecked(malformed); }
     bool rejected = false;
     try { LineBreakCursor c = bad.line_breaks(); }
-    catch (IndexError e) { rejected = true; }
+    catch (IndexException e) { rejected = true; }
     if not rejected { return 1; }
     return 0;
 }

@@ -374,7 +374,7 @@ MU_TEST(mir, lowers_dynamic_interface_dispatch) {
 MU_TEST(mir, lowers_safety_checks_to_raises) {
   LoweredMir lowered(
       "int main() { int[2] a = [1, 2]; try { return a[5]; } "
-      "catch (IndexError e) { return 3; } }\n");
+      "catch (IndexException e) { return 3; } }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
   std::size_t raises = 0;
@@ -393,7 +393,7 @@ MU_TEST(mir, lowers_safety_checks_to_raises) {
 
 MU_TEST(mir, lowers_exceptions_to_pending_checks) {
   LoweredMir lowered(
-      "const class E : Error { private int v; E(int x) { v = x; } int get() const { return v; } }\n"
+      "const class E : Exception { private int v; E(int x) { v = x; } int get() const { return v; } }\n"
       "int f(int x) { try { throw new E(x); } catch (E e) { return e.get(); } }\n"
       "int main() { return f(-2); }\n");
   CHECK(!lowered.diag.has_errors());

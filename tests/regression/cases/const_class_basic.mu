@@ -2,7 +2,7 @@ unit const_class_basic;
 
 use cstd.stdio;
 
-const class E : Error {
+const class E : Exception {
 private:
     int a;
     int b;

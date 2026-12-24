@@ -2,7 +2,7 @@ unit catch_binding_scope;
 
 use cstd.stdio;
 
-const class PayloadErr : Error {
+const class PayloadErr : Exception {
 public:
     const int v;
     PayloadErr(int x) : v(x) { }
@@ -22,7 +22,7 @@ int main() {
     int after = e.v;
     try {
         throw new PayloadErr(3);
-    } catch (Error inner) {
+    } catch (Exception inner) {
         seen += 3;
     }
     int inner = 5;

@@ -45,13 +45,13 @@ int main() {
     try {
         int value = null_wc.get();
         if value >= 0 { return 5; }
-    } catch (NullReferenceError e) {
+    } catch (NullReferenceException e) {
     }
     WI null_wi = {};
     try {
         int value = null_wi.get();
         if value >= 0 { return 6; }
-    } catch (NullReferenceError e) {
+    } catch (NullReferenceException e) {
     }
 
     // SAFETY: the driver only writes its status line through C stdio.

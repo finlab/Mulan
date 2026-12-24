@@ -17,7 +17,7 @@ int main() {
             }
             B: { }
         }
-    } catch (BorrowConflictError e) {
+    } catch (BorrowConflictException e) {
         caught = 1;
     }
     if caught != 1 { return 1; }

@@ -76,9 +76,9 @@ int main() {
     {
         auto it = lit.items();
         int blocked = 0;
-        try { lit.push(9); } catch (BorrowConflictError e) { blocked += 1; }
-        try { auto p = lit.pop(); } catch (BorrowConflictError e) { blocked += 1; }
-        try { lit.clear(); } catch (BorrowConflictError e) { blocked += 1; }
+        try { lit.push(9); } catch (BorrowConflictException e) { blocked += 1; }
+        try { auto p = lit.pop(); } catch (BorrowConflictException e) { blocked += 1; }
+        try { lit.clear(); } catch (BorrowConflictException e) { blocked += 1; }
         if blocked != 3 { return 15; }
         if lit.peek().unwrap() != 7 or lit.length() != 4 { return 16; }
     }
@@ -91,11 +91,11 @@ int main() {
         {
             auto it3 = it2;
             int blocked = 0;
-            try { lit.push(9); } catch (BorrowConflictError e) { blocked += 1; }
+            try { lit.push(9); } catch (BorrowConflictException e) { blocked += 1; }
             if blocked != 1 { return 18; }
         }
         int still = 0;
-        try { lit.push(9); } catch (BorrowConflictError e) { still += 1; }
+        try { lit.push(9); } catch (BorrowConflictException e) { still += 1; }
         if still != 1 { return 19; }
     }
     lit.push(9);
@@ -105,8 +105,8 @@ int main() {
     {
         auto mut_it = lit.items_mut();
         int blocked = 0;
-        try { auto r = lit.items(); } catch (BorrowConflictError e) { blocked += 1; }
-        try { lit.push(10); } catch (BorrowConflictError e) { blocked += 1; }
+        try { auto r = lit.items(); } catch (BorrowConflictException e) { blocked += 1; }
+        try { lit.push(10); } catch (BorrowConflictException e) { blocked += 1; }
         if blocked != 2 { return 21; }
     }
 
@@ -114,7 +114,7 @@ int main() {
     {
         auto it4 = lit.items();
         int bad = 0;
-        try { int v = it4.current(); } catch (IndexError e) { bad += 1; }
+        try { int v = it4.current(); } catch (IndexException e) { bad += 1; }
         if bad != 1 { return 22; }
         int n = 0;
         while it4.next() { n += 1; }
@@ -130,24 +130,24 @@ int main() {
                 auto it_b = gs.items();
                 it_b = it_a;
                 int blocked = 0;
-                try { gs.push(4); } catch (BorrowConflictError e) { blocked += 1; }
+                try { gs.push(4); } catch (BorrowConflictException e) { blocked += 1; }
                 if blocked != 1 { return 29; }
             }
             int still = 0;
-            try { gs.push(4); } catch (BorrowConflictError e) { still += 1; }
+            try { gs.push(4); } catch (BorrowConflictException e) { still += 1; }
             if still != 1 { return 30; }
         }
         {
             StackBorrowGuard<int> g = gs.acquire_read();
             int blocked = 0;
-            try { gs.pop(); } catch (BorrowConflictError e) { blocked += 1; }
+            try { gs.pop(); } catch (BorrowConflictException e) { blocked += 1; }
             if blocked != 1 { return 31; }
         }
         {
             StackBorrowGuard<int> w = gs.acquire_write();
             int blocked = 0;
-            try { auto r = gs.items(); } catch (BorrowConflictError e) { blocked += 1; }
-            try { gs.clear(); } catch (BorrowConflictError e) { blocked += 1; }
+            try { auto r = gs.items(); } catch (BorrowConflictException e) { blocked += 1; }
+            try { gs.clear(); } catch (BorrowConflictException e) { blocked += 1; }
             if blocked != 2 { return 32; }
         }
         gs.push(4);
@@ -171,7 +171,7 @@ int main() {
             auto it_a = ms.items();
             auto it_b = move it_a;
             int blocked = 0;
-            try { ms.push(4); } catch (BorrowConflictError e) { blocked += 1; }
+            try { ms.push(4); } catch (BorrowConflictException e) { blocked += 1; }
             if blocked != 1 { return 36; }
             int n = 0;
             while it_b.next() { n += 1; }
@@ -190,7 +190,7 @@ int main() {
 
     // Negative capacity is rejected.
     int rejected = 0;
-    try { auto bad_stack = Stack<int>.with_capacity(-1); } catch (InvalidOperationError e) {
+    try { auto bad_stack = Stack<int>.with_capacity(-1); } catch (InvalidOperationException e) {
         rejected = 1;
     }
     if rejected != 1 { return 26; }

@@ -1,6 +1,6 @@
 unit const_class_for_ref_mutate;
 
-const class E : Error {
+const class E : Exception {
 private:
     int[2] xs;
 

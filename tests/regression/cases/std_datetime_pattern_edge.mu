@@ -46,7 +46,7 @@ bool date_pthrows(String text, String pattern) {
         try {
             Result<Date, DateTimeParseError> r = Date.parse(text, pattern);
             if r.is_ok() { return false; }
-        } catch (DateTimeError e) {
+        } catch (DateTimeException e) {
             threw = true;
         }
     }
@@ -60,7 +60,7 @@ bool time_pthrows(String text, String pattern) {
         try {
             Result<Time, DateTimeParseError> r = Time.parse(text, pattern);
             if r.is_ok() { return false; }
-        } catch (DateTimeError e) {
+        } catch (DateTimeException e) {
             threw = true;
         }
     }
@@ -74,7 +74,7 @@ bool dt_pthrows(String text, String pattern) {
         try {
             Result<DateTime, DateTimeParseError> r = DateTime.parse(text, pattern);
             if r.is_ok() { return false; }
-        } catch (DateTimeError e) {
+        } catch (DateTimeException e) {
             threw = true;
         }
     }
@@ -88,7 +88,7 @@ bool ts_pthrows(String text, String pattern) {
         try {
             Result<Timestamp, DateTimeParseError> r = Timestamp.parse(text, pattern);
             if r.is_ok() { return false; }
-        } catch (DateTimeError e) {
+        } catch (DateTimeException e) {
             threw = true;
         }
     }
@@ -102,7 +102,7 @@ bool nano_pthrows(String text, String pattern) {
         try {
             Result<NanoTimestamp, DateTimeParseError> r = NanoTimestamp.parse(text, pattern);
             if r.is_ok() { return false; }
-        } catch (DateTimeError e) {
+        } catch (DateTimeException e) {
             threw = true;
         }
     }
@@ -116,7 +116,7 @@ bool date_fthrows(Date d, String pattern) {
         try {
             String s = d.to_string(pattern);
             if s.length() < 0 { return false; }
-        } catch (DateTimeError e) {
+        } catch (DateTimeException e) {
             threw = true;
         }
     }
@@ -130,7 +130,7 @@ bool time_fthrows(Time t, String pattern) {
         try {
             String s = t.to_string(pattern);
             if s.length() < 0 { return false; }
-        } catch (DateTimeError e) {
+        } catch (DateTimeException e) {
             threw = true;
         }
     }
@@ -144,7 +144,7 @@ bool ts_fthrows(Timestamp ts, String pattern) {
         try {
             String s = ts.to_string(pattern);
             if s.length() < 0 { return false; }
-        } catch (DateTimeError e) {
+        } catch (DateTimeException e) {
             threw = true;
         }
     }
@@ -158,7 +158,7 @@ bool nano_fthrows(NanoTimestamp ns, String pattern) {
         try {
             String s = ns.to_string(pattern);
             if s.length() < 0 { return false; }
-        } catch (DateTimeError e) {
+        } catch (DateTimeException e) {
             threw = true;
         }
     }
@@ -172,7 +172,7 @@ bool dt_fthrows(DateTime dt, String pattern) {
         try {
             String s = dt.to_string(pattern);
             if s.length() < 0 { return false; }
-        } catch (DateTimeError e) {
+        } catch (DateTimeException e) {
             threw = true;
         }
     }
@@ -265,7 +265,7 @@ bool ts_offset_overflow(Timestamp ts, int offset_seconds) {
         try {
             String s = ts.to_string("yyyy-MM-dd HH:mm:ss", UtcOffset.from_seconds(offset_seconds));
             if s.length() < 0 { return false; }
-        } catch (ArithmeticError e) {
+        } catch (ArithmeticException e) {
             threw = true;
         }
     }
@@ -477,7 +477,7 @@ int main() {
     if dec22.to_string("-/. ") != "-/. " { return 117; }
     if Time.from_hms(8, 4, 5, 123456).to_string("ss-s/SSS-S") != "05-5/123-1" { return 118; }
 
-    // --- malformed formatting patterns (DateTimeError) ---
+    // --- malformed formatting patterns (DateTimeException) ---
     if not date_fthrows(dec22, "yy") { return 120; }
     if not date_fthrows(dec22, "y") { return 121; }
     if not date_fthrows(dec22, "yyy") { return 122; }

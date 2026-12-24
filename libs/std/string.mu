@@ -34,7 +34,7 @@ public struct ByteCursor {
     }
 }
 
-// Code-point view cursor over UTF-8. Malformed input throws `IndexError`.
+// Code-point view cursor over UTF-8. Malformed input throws `IndexException`.
 public struct CodepointCursor {
     private String source;
     private isize offset;
@@ -52,7 +52,7 @@ public struct CodepointCursor {
                 offset += value.width;
                 return Some(value.codepoint);
             }
-            None: { throw IndexError(); }
+            None: { throw IndexException(); }
         }
         return None;
     }
@@ -118,7 +118,7 @@ public struct SplitAnyCursor : ICursor<String> {
                     if value.codepoint == codepoint { return true; }
                     at += value.width;
                 }
-                None: { throw IndexError(); }
+                None: { throw IndexException(); }
             }
         }
         return false;
@@ -142,7 +142,7 @@ public struct SplitAnyCursor : ICursor<String> {
                     codepoint = value.codepoint;
                     width = value.width;
                 }
-                None: { throw IndexError(); }
+                None: { throw IndexException(); }
             }
             if this.in_separators(codepoint) {
                 offset = i + width;
@@ -236,9 +236,9 @@ public struct LineCursor : ICursor<String> {
 
 public extend String {
     // Unicode code point at a code-point index. Out-of-range, truncated, overlong,
-    // surrogate, and otherwise malformed sequences throw `IndexError`.
+    // surrogate, and otherwise malformed sequences throw `IndexException`.
     utf8.Codepoint codepoint_at(isize index) const {
-        if index < 0 { throw IndexError(); }
+        if index < 0 { throw IndexException(); }
         isize offset = 0;
         isize position = 0;
         const isize len = this.length();
@@ -250,10 +250,10 @@ public extend String {
                     position += 1;
                     offset += value.width;
                 }
-                None: { throw IndexError(); }
+                None: { throw IndexException(); }
             }
         }
-        throw IndexError();
+        throw IndexException();
     }
 
     isize codepoint_count() const {
@@ -267,7 +267,7 @@ public extend String {
                     count += 1;
                     offset += value.width;
                 }
-                None: { throw IndexError(); }
+                None: { throw IndexException(); }
             }
         }
         return count;
@@ -301,11 +301,11 @@ public extend String {
         // SAFETY: the C block is exactly `len + 1` bytes; ownership is returned.
         unsafe {
             if len < 0 or len >= (0x7FFFFFFFFFFFFFFF as isize >> 2) {
-                throw OutOfMemoryError();
+                throw OutOfMemoryException();
             }
             const isize allocation_size = len + 1;
             char* copy = malloc(allocation_size as usize) as char*;
-            if copy == null { throw OutOfMemoryError(); }
+            if copy == null { throw OutOfMemoryException(); }
             for i in 0..len { copy[i] = this[i] as char; }
             copy[len] = 0 as char;
             return copy;
@@ -413,12 +413,12 @@ public extend String {
     }
 
     // First/last `n` bytes; `n` beyond the string returns the whole string, and a byte
-    // boundary inside a UTF-8 sequence or a negative `n` throws `IndexError`.
+    // boundary inside a UTF-8 sequence or a negative `n` throws `IndexException`.
     String left(isize n) const {
         String self = String();
         // SAFETY: the receiver is a live value for the duration of this call.
         unsafe { self = *this; }
-        if n < 0 { throw IndexError(); }
+        if n < 0 { throw IndexException(); }
         if n >= self.length() { return self; }
         return self.substr(0, n);
     }
@@ -427,7 +427,7 @@ public extend String {
         String self = String();
         // SAFETY: the receiver is a live value for the duration of this call.
         unsafe { self = *this; }
-        if n < 0 { throw IndexError(); }
+        if n < 0 { throw IndexException(); }
         const isize len = self.length();
         if n >= len { return self; }
         return self.substr(len - n, n);
@@ -438,7 +438,7 @@ public extend String {
         String self = String();
         // SAFETY: the receiver is a live value for the duration of this call.
         unsafe { self = *this; }
-        if n < 0 { throw IndexError(); }
+        if n < 0 { throw IndexException(); }
         if n == 0 { return ""; }
         const isize len = self.length();
         isize offset = 0;
@@ -450,7 +450,7 @@ public extend String {
                     offset += value.width;
                     count += 1;
                 }
-                None: { throw IndexError(); }
+                None: { throw IndexException(); }
             }
         }
         if offset >= len { return self; }
@@ -461,7 +461,7 @@ public extend String {
         String self = String();
         // SAFETY: the receiver is a live value for the duration of this call.
         unsafe { self = *this; }
-        if n < 0 { throw IndexError(); }
+        if n < 0 { throw IndexException(); }
         if n == 0 { return ""; }
         const isize total = self.codepoint_count();
         if n >= total { return self; }
@@ -476,7 +476,7 @@ public extend String {
                     offset += value.width;
                     count += 1;
                 }
-                None: { throw IndexError(); }
+                None: { throw IndexException(); }
             }
         }
         return self.substr(offset, len - offset);
@@ -488,9 +488,9 @@ public extend String {
         String self = String();
         // SAFETY: the receiver is a live value for the duration of this call.
         unsafe { self = *this; }
-        if width < 0 { throw IndexError(); }
+        if width < 0 { throw IndexException(); }
         const int raw_fill = fill as int;
-        if raw_fill < 0 or raw_fill > 0x7F { throw InvalidOperationError(); }
+        if raw_fill < 0 or raw_fill > 0x7F { throw InvalidOperationException(); }
         const isize len = self.length();
         if width <= len { return self; }
         const isize pad = width - len;
@@ -508,9 +508,9 @@ public extend String {
         String self = String();
         // SAFETY: the receiver is a live value for the duration of this call.
         unsafe { self = *this; }
-        if width < 0 { throw IndexError(); }
+        if width < 0 { throw IndexException(); }
         const int raw_fill = fill as int;
-        if raw_fill < 0 or raw_fill > 0x7F { throw InvalidOperationError(); }
+        if raw_fill < 0 or raw_fill > 0x7F { throw InvalidOperationException(); }
         const isize len = self.length();
         if width <= len { return self; }
         // SAFETY: the fresh buffer is exactly `width` bytes and every byte is written below.
@@ -529,7 +529,7 @@ public extend String {
         String self = String();
         // SAFETY: the receiver is a live value for the duration of this call.
         unsafe { self = *this; }
-        if width < 0 { throw IndexError(); }
+        if width < 0 { throw IndexException(); }
         byte[] fill_bytes = new byte[4];
         const isize fill_width = utf8.encode_into(fill_bytes, 0, fill);
         const isize count = self.codepoint_count();
@@ -537,7 +537,7 @@ public extend String {
         const isize pad = width - count;
         const isize len = self.length();
         const isize maximum = 0x7FFFFFFFFFFFFFFF as isize >> 2;
-        if pad > (maximum - len) / fill_width { throw OutOfMemoryError(); }
+        if pad > (maximum - len) / fill_width { throw OutOfMemoryException(); }
         const isize total = len + pad * fill_width;
         // SAFETY: the fresh buffer is exactly `total` bytes and every byte is written below.
         unsafe {
@@ -556,7 +556,7 @@ public extend String {
         String self = String();
         // SAFETY: the receiver is a live value for the duration of this call.
         unsafe { self = *this; }
-        if width < 0 { throw IndexError(); }
+        if width < 0 { throw IndexException(); }
         byte[] fill_bytes = new byte[4];
         const isize fill_width = utf8.encode_into(fill_bytes, 0, fill);
         const isize count = self.codepoint_count();
@@ -564,7 +564,7 @@ public extend String {
         const isize pad = width - count;
         const isize len = self.length();
         const isize maximum = 0x7FFFFFFFFFFFFFFF as isize >> 2;
-        if pad > (maximum - len) / fill_width { throw OutOfMemoryError(); }
+        if pad > (maximum - len) / fill_width { throw OutOfMemoryException(); }
         const isize total = len + pad * fill_width;
         // SAFETY: the fresh buffer is exactly `total` bytes and every byte is written below.
         unsafe {
@@ -589,13 +589,13 @@ public extend String {
     }
 
     // Replaces every occurrence of `needle` with `replacement`. An empty needle is
-    // rejected with `InvalidOperationError`.
+    // rejected with `InvalidOperationException`.
     String replace(String needle, String replacement) const {
         String self = String();
         // SAFETY: the receiver is a live value for the duration of this call.
         unsafe { self = *this; }
         const isize needle_len = needle.length();
-        if needle_len == 0 { throw InvalidOperationError(); }
+        if needle_len == 0 { throw InvalidOperationException(); }
         const isize repl_len = replacement.length();
         const isize len = self.length();
         isize occurrences = 0;
@@ -603,7 +603,7 @@ public extend String {
         while at <= len {
             isize found = find_from(self, at, needle);
             if found < 0 { break; }
-            if occurrences == 0x7FFFFFFFFFFFFFFF as isize { throw OutOfMemoryError(); }
+            if occurrences == 0x7FFFFFFFFFFFFFFF as isize { throw OutOfMemoryException(); }
             occurrences += 1;
             at = found + needle_len;
         }
@@ -613,7 +613,7 @@ public extend String {
             const isize growth = repl_len - needle_len;
             const isize maximum = 0x7FFFFFFFFFFFFFFF as isize >> 2;
             if growth > 0 and occurrences > (maximum - total) / growth {
-                throw OutOfMemoryError();
+                throw OutOfMemoryException();
             }
             total += occurrences * growth;
         } else {
@@ -731,11 +731,11 @@ public extend String {
     }
 
     String repeat(isize count) const {
-        if count < 0 { throw IndexError(); }
+        if count < 0 { throw IndexException(); }
         if count == 0 or this.length() == 0 { return ""; }
         const isize len = this.length();
         const isize maximum = 0x7FFFFFFFFFFFFFFF as isize >> 2;
-        if len > maximum / count { throw OutOfMemoryError(); }
+        if len > maximum / count { throw OutOfMemoryException(); }
         const isize total = len * count;
         // SAFETY: the fresh buffer holds `total` bytes and every byte is filled below.
         unsafe {
@@ -780,9 +780,9 @@ public extend String {
 
     // Centers in a byte target width (extra padding byte goes on the right).
     String center_pad(isize width, char fill = ' ') const {
-        if width < 0 { throw IndexError(); }
+        if width < 0 { throw IndexException(); }
         const int raw_fill = fill as int;
-        if raw_fill < 0 or raw_fill > 0x7F { throw InvalidOperationError(); }
+        if raw_fill < 0 or raw_fill > 0x7F { throw InvalidOperationException(); }
         const isize len = this.length();
         if width <= len {
             String copy = String();
@@ -806,7 +806,7 @@ public extend String {
 
     // Centers in a code-point target width (extra padding code point goes on the right).
     String codepoint_center_pad(isize width, utf8.Codepoint fill = 32) const {
-        if width < 0 { throw IndexError(); }
+        if width < 0 { throw IndexException(); }
         byte[] fill_bytes = new byte[4];
         const isize fill_width = utf8.encode_into(fill_bytes, 0, fill);
         const isize count = this.codepoint_count();
@@ -821,7 +821,7 @@ public extend String {
         const isize right_pad = pad - left_pad;
         const isize len = this.length();
         const isize maximum = 0x7FFFFFFFFFFFFFFF as isize >> 2;
-        if pad > (maximum - len) / fill_width { throw OutOfMemoryError(); }
+        if pad > (maximum - len) / fill_width { throw OutOfMemoryException(); }
         const isize total = len + pad * fill_width;
         // SAFETY: the fresh buffer is exactly `total` bytes and every byte is written below.
         unsafe {
@@ -870,7 +870,7 @@ public struct StringBuilder {
         buffer = GrowableBuffer<byte>();
     }
 
-    // Copy hooks allocate a fresh buffer and may raise OutOfMemoryError, so they are not
+    // Copy hooks allocate a fresh buffer and may raise OutOfMemoryException, so they are not
     // noexcept (move and destructor hooks remain noexcept).
     public StringBuilder(const ref StringBuilder other) {
         buffer = other.buffer.clone();
@@ -893,7 +893,7 @@ public struct StringBuilder {
     ~StringBuilder() noexcept { }
 
     public static StringBuilder with_capacity(isize capacity) {
-        if capacity < 0 { throw InvalidOperationError(); }
+        if capacity < 0 { throw InvalidOperationException(); }
         StringBuilder builder = StringBuilder();
         if capacity > 0 {
             builder.buffer = GrowableBuffer<byte>(capacity);
@@ -914,7 +914,7 @@ public struct StringBuilder {
 
     // Keeps the first `new_length` bytes; values beyond the current length are ignored.
     public void truncate(isize new_length) {
-        if new_length < 0 { throw IndexError(); }
+        if new_length < 0 { throw IndexException(); }
         if new_length < buffer.length() { buffer.truncate(new_length); }
     }
 
@@ -922,9 +922,9 @@ public struct StringBuilder {
         const isize maximum = 0x7FFFFFFFFFFFFFFF as isize;
         const isize max_length = maximum >> 2;
         const isize used = buffer.length();
-        if extra < 0 or used < 0 { throw InvalidOperationError(); }
+        if extra < 0 or used < 0 { throw InvalidOperationException(); }
         if extra > max_length or used > max_length - extra {
-            throw OutOfMemoryError();
+            throw OutOfMemoryException();
         }
         buffer.reserve(extra);
     }
@@ -939,7 +939,7 @@ public struct StringBuilder {
 
     public void append_char(char value) {
         const int raw = value as int;
-        if raw < 0 or raw > 0x7F { throw InvalidOperationError(); }
+        if raw < 0 or raw > 0x7F { throw InvalidOperationException(); }
         ensure_extra(1);
         buffer.push_back(value as byte);
     }

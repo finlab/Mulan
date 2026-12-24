@@ -10,11 +10,11 @@ int main() {
     }
     bool rejected = false;
     try { String bad = "a".center_pad(-1); }
-    catch (IndexError e) { rejected = true; }
+    catch (IndexException e) { rejected = true; }
     if not rejected { return 2; }
     rejected = false;
     try { String bad = "a".center_pad(3, '\xFF'); }
-    catch (InvalidOperationError e) { rejected = true; }
+    catch (InvalidOperationException e) { rejected = true; }
     if not rejected { return 3; }
 
     if "é".codepoint_center_pad(4) != " é  " or
@@ -25,11 +25,11 @@ int main() {
     }
     rejected = false;
     try { String bad = "a".codepoint_center_pad(2, 0xD800); }
-    catch (InvalidOperationError e) { rejected = true; }
+    catch (InvalidOperationException e) { rejected = true; }
     if not rejected { return 5; }
     rejected = false;
     try { String bad = "a".codepoint_center_pad(1, 0xD800); }
-    catch (InvalidOperationError e) { rejected = true; }
+    catch (InvalidOperationException e) { rejected = true; }
     if not rejected { return 18; }
 
     byte[] bytes = "aé".to_bytes();
@@ -70,7 +70,7 @@ int main() {
     if builder.length() != 3 { return 24; }
     rejected = false;
     try { builder.truncate(-1); }
-    catch (IndexError e) { rejected = true; }
+    catch (IndexException e) { rejected = true; }
     if not rejected { return 25; }
 
     // SAFETY: the test driver only writes to stdout through C stdio.

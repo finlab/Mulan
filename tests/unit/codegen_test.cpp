@@ -446,7 +446,7 @@ MU_TEST(codegen, builds_interface_tables_for_interface_catch) {
 
 MU_TEST(codegen, lowers_exceptions_without_setjmp) {
   Emitted emitted(
-      "const class E : Error { private int v; E(int x) { v = x; } int get() const { return v; } }\n"
+      "const class E : Exception { private int v; E(int x) { v = x; } int get() const { return v; } }\n"
       "int f(int x) { try { throw new E(x); } catch (E e) { return e.get(); } }\n"
       "int main() { return f(-2); }\n");
   CHECK(emitted.result.ok);
@@ -677,7 +677,7 @@ MU_TEST(codegen, folds_sizeof_to_a_constant) {
 MU_TEST(codegen, safety_checks_raise_instead_of_aborting) {
   Emitted emitted(
       "int main() { int[2] a = [1, 2]; try { return a[5]; } "
-      "catch (IndexError e) { return 3; } }\n");
+      "catch (IndexException e) { return 3; } }\n");
   CHECK(emitted.result.ok);
   if (!emitted.result.ok) return;
   CHECK(emitted.result.ir.find("call void @muc_rt_bounds_fail") == std::string::npos);

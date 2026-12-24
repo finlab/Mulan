@@ -9,7 +9,7 @@ void check() noexcept {
 int main() {
     try {
         check();
-    } catch (AssertionError error) {
+    } catch (AssertionException error) {
         return 0;
     }
     return 1;

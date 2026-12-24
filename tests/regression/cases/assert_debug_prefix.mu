@@ -7,7 +7,7 @@ use std.string;
 int main() {
     try {
         debug_assert(false);
-    } catch (AssertionError error) {
+    } catch (AssertionException error) {
         if not error.message.starts_with("debug assertion failed") {
             return 1;
         }

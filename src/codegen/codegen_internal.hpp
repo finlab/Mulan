@@ -143,7 +143,7 @@ class Generator {
   llvm::Value* string_literal(std::string_view text);
   [[nodiscard]] std::pair<std::string, int> source_location(Span span) const;
   // Toolchain runtime hooks: they report the failure and terminate. Replacing terminate with
-  // Mulan Error handling waits on the exception model.
+// Mulan exception handling relies on the exception model.
   void create_runtime();
   // All heap storage goes through the runtime allocator: it owns the header and zeroes the
   // payload, so `free` needs no size (runtime-abi.md §4). `align` must be a power of two.
@@ -180,14 +180,14 @@ class Generator {
   // Allocates a zeroed class object with its refcount set; used for safety-error payloads.
   llvm::Value* emit_exception_object(llvm::IRBuilder<>& builder, TypeId class_type);
   // True when the class header flags word carries the static/immortal object bit.
-  // Such objects (the preallocated OutOfMemoryError payload) are never retained or freed.
+  // Such objects (the preallocated OutOfMemoryException payload) are never retained or freed.
   static constexpr std::uint32_t kStaticObjectFlag = 1u << 0;
   llvm::Value* is_static_object(llvm::IRBuilder<>& builder, llvm::Value* pointer);
-  // The module-global preallocated OutOfMemoryError payload (no allocation on OOM).
+  // The module-global preallocated OutOfMemoryException payload (no allocation on OOM).
   llvm::Value* oom_payload_object();
   // True when `concrete` conforms (transitively) to `interface_type` in this unit.
   [[nodiscard]] bool conforms_to(TypeId concrete, TypeId interface_type) const;
-  // Class tags that conform to Error or Exception (deduplicated).
+  // Class tags that conform to Exception (deduplicated).
   [[nodiscard]] std::vector<TypeId> throwable_classes() const;
   // i64 tag -> runtime descriptor (null when the tag is not throwable). Unwind mode.
   llvm::Function* tag_descriptor_function();

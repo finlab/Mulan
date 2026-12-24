@@ -18,15 +18,15 @@ int main() {
     }
     bool rejected = false;
     try { String bad = s.left(2); }
-    catch (IndexError e) { rejected = true; }
+    catch (IndexException e) { rejected = true; }
     if not rejected { return 4; }
     rejected = false;
     try { String bad = s.right(2); }
-    catch (IndexError e) { rejected = true; }
+    catch (IndexException e) { rejected = true; }
     if not rejected { return 5; }
     rejected = false;
     try { String bad = s.left(-1); }
-    catch (IndexError e) { rejected = true; }
+    catch (IndexException e) { rejected = true; }
     if not rejected { return 6; }
 
     if s.codepoint_left(2) != "aé" or s.codepoint_left(3) != "aé中" or
@@ -39,11 +39,11 @@ int main() {
     }
     rejected = false;
     try { String bad = s.codepoint_left(-1); }
-    catch (IndexError e) { rejected = true; }
+    catch (IndexException e) { rejected = true; }
     if not rejected { return 12; }
     rejected = false;
     try { String bad = s.codepoint_right(-1); }
-    catch (IndexError e) { rejected = true; }
+    catch (IndexException e) { rejected = true; }
     if not rejected { return 13; }
 
     if "abc".left_pad(5) != "  abc" or "abc".left_pad(5, '0') != "00abc" or
@@ -59,11 +59,11 @@ int main() {
     }
     rejected = false;
     try { String bad = "a".left_pad(-1); }
-    catch (IndexError e) { rejected = true; }
+    catch (IndexException e) { rejected = true; }
     if not rejected { return 23; }
     rejected = false;
     try { String bad = "a".left_pad(3, '\xFF'); }
-    catch (InvalidOperationError e) { rejected = true; }
+    catch (InvalidOperationException e) { rejected = true; }
     if not rejected { return 24; }
 
     if "é".codepoint_left_pad(3) != "  é" or "é".codepoint_right_pad(3) != "é  " {
@@ -79,19 +79,19 @@ int main() {
     }
     rejected = false;
     try { String bad = "a".codepoint_left_pad(2, 0xD800); }
-    catch (InvalidOperationError e) { rejected = true; }
+    catch (InvalidOperationException e) { rejected = true; }
     if not rejected { return 33; }
     rejected = false;
     try { String bad = "a".codepoint_right_pad(-1); }
-    catch (IndexError e) { rejected = true; }
+    catch (IndexException e) { rejected = true; }
     if not rejected { return 34; }
     rejected = false;
     try { String bad = "a".codepoint_left_pad(1, 0xD800); }
-    catch (InvalidOperationError e) { rejected = true; }
+    catch (InvalidOperationException e) { rejected = true; }
     if not rejected { return 35; }
     rejected = false;
     try { String bad = "a".codepoint_right_pad(1, 0xD800); }
-    catch (InvalidOperationError e) { rejected = true; }
+    catch (InvalidOperationException e) { rejected = true; }
     if not rejected { return 36; }
 
     // SAFETY: the test driver only writes to stdout through C stdio.

@@ -428,7 +428,6 @@ std::optional<HirBuilder::ParaLiftedSection> HirBuilder::lift_para_section(
       return hir::HirCatch{interface_type, binding, capture, true,
                            exception_value, exception_tag};
     };
-    catches.push_back(make_catch(types_.error_interface_type()));
     catches.push_back(make_catch(types_.exception_interface_type()));
     wrapped = unit_.add_stmt(
         span, hir::HirTry{section_block, std::move(catches)});

@@ -318,17 +318,15 @@ std::optional<TypeId> HirBuilder::sizeof_operand_type(const ast::Expr& expr) {
 }
 
 std::optional<TypeId> HirBuilder::named_builtin_type(std::string_view name) {
-  if (name == "IndexError") return types_.index_error_type();
-  if (name == "KeyError") return types_.key_error_type();
-  if (name == "NullReferenceError") return types_.null_reference_error_type();
-  if (name == "TypeCastError") return types_.type_cast_error_type();
-  if (name == "WeakExpiredError") return types_.weak_error_type();
-  if (name == "BorrowConflictError") return types_.borrow_conflict_error_type();
-  if (name == "InvalidOperationError") return types_.invalid_operation_error_type();
-  if (name == "ArithmeticError") return types_.arithmetic_error_type();
-  if (name == "OutOfMemoryError") return types_.out_of_memory_error_type();
-  if (name == "ThreadStartError") return types_.thread_start_error_type();
-  if (name == "Error") return types_.error_interface_type();
+  if (name == "IndexException") return types_.index_exception_type();
+  if (name == "KeyException") return types_.key_exception_type();
+  if (name == "NullReferenceException") return types_.null_reference_exception_type();
+  if (name == "TypeCastException") return types_.type_cast_exception_type();
+  if (name == "BorrowConflictException") return types_.borrow_conflict_exception_type();
+  if (name == "InvalidOperationException") return types_.invalid_operation_exception_type();
+  if (name == "ArithmeticException") return types_.arithmetic_exception_type();
+  if (name == "OutOfMemoryException") return types_.out_of_memory_exception_type();
+  if (name == "ThreadStartException") return types_.thread_start_exception_type();
   if (name == "Exception") return types_.exception_interface_type();
   return types_.builtin_from(name);
 }

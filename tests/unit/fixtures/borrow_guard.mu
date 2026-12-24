@@ -34,12 +34,12 @@ int main() {
     v.bump();
     if v.get() != 4 { return 3; }
 
-    // A structural mutation inside a live borrow raises BorrowConflictError.
+    // A structural mutation inside a live borrow raises BorrowConflictException.
     int caught = 0;
     for const ref y in v {
         try {
             v.bump();
-        } catch (BorrowConflictError e) {
+        } catch (BorrowConflictException e) {
             caught = caught + 1;
         }
         break;
@@ -58,7 +58,7 @@ int main() {
     int uncaught = 0;
     try {
         raise_inside(v);
-    } catch (IndexError e) {
+    } catch (IndexException e) {
         uncaught = 1;
     }
     if uncaught != 1 { return 8; }

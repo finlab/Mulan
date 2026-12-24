@@ -1,2 +1,2 @@
 @exit abort
-uncaught ArithmeticError: integer division by zero or signed overflow
+uncaught ArithmeticException: integer division by zero or signed overflow

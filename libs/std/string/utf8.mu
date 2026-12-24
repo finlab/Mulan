@@ -91,12 +91,12 @@ public bool is_valid(const ref String text) {
 }
 
 // Encode a Unicode scalar into `buffer` at `offset`; returns the number of bytes written.
-// Invalid scalars throw `InvalidOperationError`; a short buffer or bad offset throws
-// `IndexError`.
+// Invalid scalars throw `InvalidOperationException`; a short buffer or bad offset throws
+// `IndexException`.
 public isize encode_into(byte[] buffer, isize offset, Codepoint codepoint) {
     if codepoint < 0 or codepoint > 0x10FFFF or
        (codepoint >= 0xD800 and codepoint <= 0xDFFF) {
-        throw InvalidOperationError();
+        throw InvalidOperationException();
     }
     isize width = 1;
     if codepoint >= 0x80 {
@@ -108,7 +108,7 @@ public isize encode_into(byte[] buffer, isize offset, Codepoint codepoint) {
             width = 4;
         }
     }
-    if offset < 0 or offset > buffer.length() - width { throw IndexError(); }
+    if offset < 0 or offset > buffer.length() - width { throw IndexException(); }
     if width == 1 {
         buffer[offset] = codepoint as byte;
     } else if width == 2 {

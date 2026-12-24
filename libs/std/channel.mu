@@ -186,11 +186,11 @@ private:
 
 public:
     public Channel(isize capacity) {
-        if capacity < 1 { throw InvalidOperationError(); }
+        if capacity < 1 { throw InvalidOperationException(); }
         T* storage = null;
         // SAFETY: allocate raw ring storage for capacity uninitialized slots.
         unsafe { storage = alloc_object_array<T>(capacity); }
-        if storage == null { throw OutOfMemoryError(); }
+        if storage == null { throw OutOfMemoryException(); }
         ChannelState<T> initial = ChannelState<T>(storage, capacity);
         __state = Mutex<ChannelState<T>>(move initial);
         __can_send = Condvar();
@@ -219,7 +219,7 @@ public:
             guard = __can_send.wait<ChannelState<T>>(guard);
         }
         // SAFETY: unreachable after an unconditional loop.
-        unsafe { throw InvalidOperationError(); }
+        unsafe { throw InvalidOperationException(); }
     }
 
     public Result<Void, TrySendError<T>> try_send(T value) const {
@@ -268,7 +268,7 @@ public:
             guard = __can_receive.wait<ChannelState<T>>(guard);
         }
         // SAFETY: unreachable after an unconditional loop.
-        unsafe { throw InvalidOperationError(); }
+        unsafe { throw InvalidOperationException(); }
     }
 
     public Result<T, TryReceiveError> try_receive() const {

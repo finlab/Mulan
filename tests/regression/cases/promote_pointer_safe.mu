@@ -40,13 +40,13 @@ int main() {
     try {
         int value = null_method.get();
         if value >= 0 { return 6; }
-    } catch (NullReferenceError e) {
+    } catch (NullReferenceException e) {
     }
     WPA null_field = {};
     try {
         int value = null_field.v;
         if value >= 0 { return 7; }
-    } catch (NullReferenceError e) {
+    } catch (NullReferenceException e) {
     }
 
     // SAFETY: the driver only writes its status line through C stdio.

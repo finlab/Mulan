@@ -24,7 +24,7 @@ public void mu_free(void* pointer) {
 }
 
 // Allocates `bytes` of raw storage aligned to `align` (a power of two). Failure raises
-// OutOfMemoryError (S13.3.R01.2); release the block with `free_aligned`, never `mu_free`.
+// OutOfMemoryException (S13.3.R01.2); release the block with `free_aligned`, never `mu_free`.
 // The allocation goes through the runtime allocator, which supplies the alignment and
 // private metadata (debug tracking); no preceding pointer slot is stored here.
 /// # Safety
@@ -32,15 +32,15 @@ public void mu_free(void* pointer) {
 /// before it is read.
 public unsafe void* alloc_aligned(isize bytes, isize align) {
     if bytes < 0 {
-        throw InvalidOperationError();
+        throw InvalidOperationException();
     }
     if align <= 0 or (align & (align - 1)) != 0 {
-        throw InvalidOperationError();
+        throw InvalidOperationException();
     }
     // SAFETY: validated isize size/alignment are passed as usize to the runtime allocator.
     unsafe {
         void* block = muc_rt_alloc_uninit(bytes as usize, align as usize);
-        if block == null { throw OutOfMemoryError(); }
+        if block == null { throw OutOfMemoryException(); }
         return block;
     }
 }
@@ -106,7 +106,7 @@ public builtin T[] array_from_block<T>(void* block);
 /// # Safety
 /// The returned storage is uninitialized; the caller constructs the elements before use.
 public unsafe T* alloc_object_array<T>(isize n) where T: is_value(T) | is_reference(T) {
-    if n < 0 { throw InvalidOperationError(); }
+    if n < 0 { throw InvalidOperationException(); }
     if n == 0 { return null; }
     if sizeof(T) == 0 {
         // All elements share one canonical aligned address; no storage is allocated.
@@ -114,7 +114,7 @@ public unsafe T* alloc_object_array<T>(isize n) where T: is_value(T) | is_refere
     }
     isize element = sizeof(T) as isize;
     if element <= 0 or n > (0x7FFFFFFFFFFFFFFF as isize) / element {
-        throw ArithmeticError();
+        throw ArithmeticException();
     }
     isize bytes = n * element;
     // SAFETY: raw storage of `bytes`; the caller initializes the objects.
@@ -124,7 +124,7 @@ public unsafe T* alloc_object_array<T>(isize n) where T: is_value(T) | is_refere
             raw = alloc_aligned(bytes, alignof(T));
         } else {
             raw = mu_alloc(bytes as usize);
-            if raw == null { throw OutOfMemoryError(); }
+            if raw == null { throw OutOfMemoryException(); }
         }
         return raw as T*;
     }
@@ -150,14 +150,10 @@ public T* new_object<T>() where T: is_value(T) & has_default(T) {
     T* pointer = null;
     // SAFETY: the pointer is only used for the matching construct/free pair below.
     unsafe { pointer = alloc_object<T>(); }
-    if pointer == null { throw OutOfMemoryError(); }
+    if pointer == null { throw OutOfMemoryException(); }
     try {
         // SAFETY: pointer came from alloc_object<T> and is aligned raw storage.
         unsafe { return construct_at<T>(pointer); }
-    } catch (Error e) {
-        // SAFETY: the object was not constructed; only the storage is released.
-        unsafe { free_object<T>(pointer); }
-        throw;
     } catch (Exception e) {
         // SAFETY: the object was not constructed; only the storage is released.
         unsafe { free_object<T>(pointer); }
@@ -177,7 +173,7 @@ public void delete_object<T>(T* pointer) where T: is_value(T) {
 // Allocates and default-constructs n values. On failure, already constructed elements are
 // destroyed and the storage is released.
 public T* new_object_array<T>(isize n) where T: is_value(T) & has_default(T) {
-    if n < 0 { throw InvalidOperationError(); }
+    if n < 0 { throw InvalidOperationException(); }
     if n == 0 { return null; }
     T* pointer = null;
     // SAFETY: raw storage for n values; the loop constructs them below.
@@ -189,16 +185,6 @@ public T* new_object_array<T>(isize n) where T: is_value(T) & has_default(T) {
             unsafe { construct_at<T>(pointer + constructed); }
             constructed += 1;
         }
-    } catch (Error e) {
-        isize i = 0;
-        while i < constructed {
-            // SAFETY: i < constructed, so pointer + i stays inside the block.
-            unsafe { destroy_at<T>(pointer + i); }
-            i += 1;
-        }
-        // SAFETY: storage came from alloc_object_array and is released exactly once.
-        unsafe { free_object_array<T>(pointer, n); }
-        throw;
     } catch (Exception e) {
         isize i = 0;
         while i < constructed {
@@ -236,7 +222,7 @@ public void fill<T>(T[] dst, T value) {
 }
 
 // Element-wise copy from `src` into `dst`. A destination shorter than the source raises
-// `IndexError` at the first out-of-range index (S02.2.R04.6).
+// `IndexException` at the first out-of-range index (S02.2.R04.6).
 public void copy<T>(T[] dst, const T[] src) {
     if src == null or dst == null { return; }
     for i in 0..src.length() {
@@ -252,15 +238,15 @@ public void copy_static<T, N: isize>(ref T[N] dst, const ref T[N] src) {
 }
 
 // Rounds `value` up to the next multiple of `alignment`. The alignment must be a positive
-// power of two; anything else raises `InvalidOperationError`. Rounding past the isize
-// maximum raises `ArithmeticError` in every profile.
+// power of two; anything else raises `InvalidOperationException`. Rounding past the isize
+// maximum raises `ArithmeticException` in every profile.
 public isize align_up(isize value, isize alignment) {
     if alignment <= 0 or (alignment & (alignment - 1)) != 0 {
-        throw InvalidOperationError();
+        throw InvalidOperationException();
     }
     isize mask = alignment - 1;
     if value > (0x7FFFFFFFFFFFFFFF as isize) - mask {
-        throw ArithmeticError();
+        throw ArithmeticException();
     }
     return (value + mask) & ~mask;
 }
@@ -313,12 +299,12 @@ private:
     }
 
     private byte* __alloc_block(isize capacity) const {
-        if capacity < 0 { throw OutOfMemoryError(); }
+        if capacity < 0 { throw OutOfMemoryException(); }
         const isize maximum = 0x7FFFFFFFFFFFFFFF as isize;
         const isize offset = __data_offset();
         const isize element = sizeof(T) as isize;
         if element > 0 and capacity > (maximum - offset) / element {
-            throw OutOfMemoryError();
+            throw OutOfMemoryException();
         }
         const isize bytes = offset + capacity * element;
         isize alignment = alignof(T) as isize;
@@ -326,7 +312,7 @@ private:
         void* block = null;
         // SAFETY: raw runtime allocation of `bytes` with array-compatible alignment.
         unsafe { block = muc_rt_alloc_uninit(bytes as usize, alignment as usize); }
-        if block == null { throw OutOfMemoryError(); }
+        if block == null { throw OutOfMemoryException(); }
         // SAFETY: block is a non-null runtime allocation.
         unsafe { return block as byte*; }
     }
@@ -358,11 +344,11 @@ private:
     }
 
     private isize __grow_capacity(isize needed) const {
-        if needed < 0 { throw OutOfMemoryError(); }
+        if needed < 0 { throw OutOfMemoryException(); }
         const isize maximum = 0x7FFFFFFFFFFFFFFF as isize;
         const isize element_size = sizeof(T) as isize;
         if element_size > 0 and needed > maximum / element_size {
-            throw OutOfMemoryError();
+            throw OutOfMemoryException();
         }
         isize capacity = cap;
         if capacity < 4 { capacity = 4; }
@@ -408,14 +394,6 @@ private:
                 }
                 constructed += 1;
             }
-        } catch (Error e) {
-            // SAFETY: fresh holds `constructed` move-constructed elements; old stays valid.
-            unsafe {
-                isize i = 0;
-                while i < constructed { destroy_at<T>(fresh + i); i += 1; }
-                if fresh_block != null { muc_rt_free(fresh_block as void*); }
-            }
-            throw;
         } catch (Exception e) {
             // SAFETY: fresh holds `constructed` move-constructed elements; old stays valid.
             unsafe {
@@ -446,7 +424,7 @@ public:
         data_ptr = null;
         len = 0;
         cap = 0;
-        if capacity < 0 { throw InvalidOperationError(); }
+        if capacity < 0 { throw InvalidOperationException(); }
         if capacity == 0 { return; }
         byte* block = __alloc_block(capacity);
         // SAFETY: block is a live array-layout block with `capacity` raw slots.
@@ -485,9 +463,9 @@ public:
     public bool is_empty() const { return len == 0; }
 
     public void reserve(isize additional) {
-        if additional < 0 { throw InvalidOperationError(); }
+        if additional < 0 { throw InvalidOperationException(); }
         const isize maximum = 0x7FFFFFFFFFFFFFFF as isize;
-        if additional > maximum - len { throw OutOfMemoryError(); }
+        if additional > maximum - len { throw OutOfMemoryException(); }
         const isize needed = len + additional;
         if needed <= cap { return; }
         __reallocate(__grow_capacity(needed));
@@ -496,9 +474,9 @@ public:
     public bool try_reserve(isize additional) {
         try {
             reserve(additional);
-        } catch (OutOfMemoryError e) {
+        } catch (OutOfMemoryException e) {
             return false;
-        } catch (InvalidOperationError e) {
+        } catch (InvalidOperationException e) {
             return false;
         }
         return true;
@@ -523,7 +501,7 @@ public:
     }
 
     public void truncate(isize new_length) {
-        if new_length < 0 { throw IndexError(); }
+        if new_length < 0 { throw IndexException(); }
         if new_length >= len { return; }
         // SAFETY: destroys slots [new_length, len).
         unsafe {
@@ -536,7 +514,7 @@ public:
     public void push_back(T value) {
         if len == cap {
             const isize maximum = 0x7FFFFFFFFFFFFFFF as isize;
-            if len >= maximum { throw OutOfMemoryError(); }
+            if len >= maximum { throw OutOfMemoryException(); }
             __reallocate(__grow_capacity(len + 1));
         }
         // SAFETY: len < cap and slot len is uninitialized raw storage.
@@ -567,13 +545,6 @@ public:
                 unsafe { construct_at<T>(data_ptr + len + added, move item); }
                 added += 1;
             }
-        } catch (Error e) {
-            // SAFETY: destroy the partially appended prefix; len is unchanged.
-            unsafe {
-                isize i = 0;
-                while i < added { destroy_at<T>(data_ptr + len + i); i += 1; }
-            }
-            throw;
         } catch (Exception e) {
             // SAFETY: destroy the partially appended prefix; len is unchanged.
             unsafe {
@@ -599,13 +570,6 @@ public:
                 unsafe { construct_at<T>(data_ptr + len + added, move item); }
                 added += 1;
             }
-        } catch (Error e) {
-            // SAFETY: destroy the partially appended prefix; len is unchanged.
-            unsafe {
-                isize i = 0;
-                while i < added { destroy_at<T>(data_ptr + len + i); i += 1; }
-            }
-            throw;
         } catch (Exception e) {
             // SAFETY: destroy the partially appended prefix; len is unchanged.
             unsafe {
@@ -621,9 +585,9 @@ public:
     /// `source` must be readable for `count` POD elements and must not overlap this
     /// buffer's storage.
     public unsafe void append_pod(const T* source, isize count) where T: is_pod(T) {
-        if count < 0 { throw InvalidOperationError(); }
+        if count < 0 { throw InvalidOperationException(); }
         if count == 0 { return; }
-        if source == null { throw NullReferenceError(); }
+        if source == null { throw NullReferenceException(); }
         reserve(count);
         // SAFETY: reserve provides count slots; memcpy copies count POD elements.
         unsafe {
@@ -645,10 +609,10 @@ public:
     }
 
     public void insert_at(isize index, T value) {
-        if index < 0 or index > len { throw IndexError(); }
+        if index < 0 or index > len { throw IndexException(); }
         if len == cap {
             const isize maximum = 0x7FFFFFFFFFFFFFFF as isize;
-            if len >= maximum { throw OutOfMemoryError(); }
+            if len >= maximum { throw OutOfMemoryException(); }
             __reallocate(__grow_capacity(len + 1));
         }
         if index == len {
@@ -668,10 +632,6 @@ public:
             }
             // SAFETY: slot index is constructed; move the new value into it.
             unsafe { data_ptr[index] = move value; }
-        } catch (Error e) {
-            // SAFETY: provisional slot len was constructed; earlier slots stay constructed.
-            unsafe { destroy_at<T>(data_ptr + len); }
-            throw;
         } catch (Exception e) {
             // SAFETY: provisional slot len was constructed; earlier slots stay constructed.
             unsafe { destroy_at<T>(data_ptr + len); }
@@ -681,7 +641,7 @@ public:
     }
 
     public T remove_at(isize index) {
-        if index < 0 or index >= len { throw IndexError(); }
+        if index < 0 or index >= len { throw IndexException(); }
         // SAFETY: index < len; moves the element out of its slot.
         T removed = unsafe { move *(data_ptr + index) };
         isize i = index;
@@ -697,7 +657,7 @@ public:
     }
 
     public T swap_remove_at(isize index) {
-        if index < 0 or index >= len { throw IndexError(); }
+        if index < 0 or index >= len { throw IndexException(); }
         const isize last = len - 1;
         // SAFETY: index < len; moves the element out of its slot.
         T removed = unsafe { move *(data_ptr + index) };
@@ -735,14 +695,6 @@ public:
                 }
                 read_index += 1;
             }
-        } catch (Error e) {
-            // SAFETY: cleans up the partially built fresh buffer; old slots stay valid.
-            unsafe {
-                isize j = 0;
-                while j < written { destroy_at<T>(fresh + j); j += 1; }
-                if fresh_block != null { muc_rt_free(fresh_block as void*); }
-            }
-            throw;
         } catch (Exception e) {
             // SAFETY: cleans up the partially built fresh buffer; old slots stay valid.
             unsafe {
@@ -764,7 +716,7 @@ public:
     }
 
     public GrowableBuffer<T> split_off(isize index) {
-        if index < 0 or index > len { throw IndexError(); }
+        if index < 0 or index > len { throw IndexException(); }
         const isize tail = len - index;
         GrowableBuffer<T> result = GrowableBuffer<T>(tail);
         isize i = 0;
@@ -871,13 +823,13 @@ public:
     }
 
     public const ref T __at(isize index) const {
-        if index < 0 or index >= len { throw IndexError(); }
+        if index < 0 or index >= len { throw IndexException(); }
         // SAFETY: bounds checked above.
         unsafe { return data_ptr[index]; }
     }
 
     public ref T __at_mut(isize index) {
-        if index < 0 or index >= len { throw IndexError(); }
+        if index < 0 or index >= len { throw IndexException(); }
         // SAFETY: bounds checked above.
         unsafe { return data_ptr[index]; }
     }

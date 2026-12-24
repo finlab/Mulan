@@ -47,17 +47,17 @@ public extend Result<T, E> {
     T unwrap() move {
         match move this {
             Ok(item): { return item; }
-            Err(_): { throw InvalidOperationError(); }
+            Err(_): { throw InvalidOperationException(); }
         }
-        throw InvalidOperationError();
+        throw InvalidOperationException();
     }
 
     E unwrap_error() move {
         match move this {
-            Ok(_): { throw InvalidOperationError(); }
+            Ok(_): { throw InvalidOperationException(); }
             Err(error): { return error; }
         }
-        throw InvalidOperationError();
+        throw InvalidOperationException();
     }
 
     // Alias of `unwrap_error` matching the `unwrap` / `unwrap_or` naming family.
@@ -68,37 +68,37 @@ public extend Result<T, E> {
     Result<U, E> map<U>(delegate (T) => U f) move {
         if this.is_ok() { return Ok(f((move this).unwrap())); }
         match move this {
-            Ok(_): { throw InvalidOperationError(); }
+            Ok(_): { throw InvalidOperationException(); }
             Err(error): { return Err(move error); }
         }
-        throw InvalidOperationError();
+        throw InvalidOperationException();
     }
 
     Result<T, F> map_err<F>(delegate (E) => F f) move {
         if not this.is_ok() { return Err(f((move this).unwrap_error())); }
         match move this {
             Ok(item): { return Ok(move item); }
-            Err(_): { throw InvalidOperationError(); }
+            Err(_): { throw InvalidOperationException(); }
         }
-        throw InvalidOperationError();
+        throw InvalidOperationException();
     }
 
     Result<U, E> and_then<U>(delegate (T) => Result<U, E> f) move {
         if this.is_ok() { return f((move this).unwrap()); }
         match move this {
-            Ok(_): { throw InvalidOperationError(); }
+            Ok(_): { throw InvalidOperationException(); }
             Err(error): { return Err(move error); }
         }
-        throw InvalidOperationError();
+        throw InvalidOperationException();
     }
 
     Result<T, F> or_else<F>(delegate (E) => Result<T, F> f) move {
         if this.is_ok() {
             match move this {
                 Ok(item): { return Ok(move item); }
-                Err(_): { throw InvalidOperationError(); }
+                Err(_): { throw InvalidOperationException(); }
             }
-            throw InvalidOperationError();
+            throw InvalidOperationException();
         }
         return f((move this).unwrap_error());
     }
@@ -190,9 +190,9 @@ public extend Option<T> {
     T unwrap() move {
         match move this {
             Some(item): { return item; }
-            None: { throw InvalidOperationError(); }
+            None: { throw InvalidOperationException(); }
         }
-        throw InvalidOperationError();
+        throw InvalidOperationException();
     }
 
     Option<U> map<U>(delegate (T) => U f) move {
@@ -268,7 +268,7 @@ public extend Option<T> {
 // Unique heap ownership with a single pointer and no RC header (13 S13.2.R01);
 // move-only, live Box is non-null, moved-from Box is unusable. The owned value
 // is accessed explicitly through value/with/borrow/get/into_inner (no auto-deref
-// or promoted members). Allocation failure raises OutOfMemoryError.
+// or promoted members). Allocation failure raises OutOfMemoryException.
 public nocopy struct Box<T> where T: is_value(T) | is_reference(T) {
 private:
     T* slot;
@@ -289,14 +289,11 @@ public:
         T* storage = null;
         // SAFETY: raw uninitialized storage for one T; construct_at below initializes it.
         unsafe { storage = alloc_object<T>(); }
-        if storage == null { throw OutOfMemoryError(); }
+        if storage == null { throw OutOfMemoryException(); }
         // SAFETY: storage owns uninitialized T storage; construct_at transfers value.
         unsafe {
             try {
                 construct_at<T>(storage, move value);
-            } catch (Error error) {
-                free_object<T>(storage);
-                throw;
             } catch (Exception error) {
                 free_object<T>(storage);
                 throw;
@@ -350,7 +347,7 @@ public:
     // Consume the Box and move out the owned value; frees the allocation once.
     public T into_inner() move where T: movable(T) {
         T* storage = slot;
-        if storage == null { throw InvalidOperationError(); }
+        if storage == null { throw InvalidOperationException(); }
         slot = null;
         // Extract the owned value, destroy the moved-from shell and release storage
         // exactly once on normal and exceptional exits.
@@ -361,10 +358,6 @@ public:
                 destroy_at<T>(storage);
                 free_object<T>(storage);
                 return move extracted;
-            } catch (Error error) {
-                destroy_at<T>(storage);
-                free_object<T>(storage);
-                throw;
             } catch (Exception error) {
                 destroy_at<T>(storage);
                 free_object<T>(storage);

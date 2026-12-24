@@ -37,8 +37,7 @@ const std::vector<HirBuilder::InterfaceSig>* HirBuilder::interface_signatures(
     TypeId interface_type) {
   const auto cached = interface_sigs_.find(interface_type.value());
   if (cached != interface_sigs_.end()) return &cached->second;
-  if (interface_type == types_.error_interface_type() ||
-      interface_type == types_.exception_interface_type()) {
+  if (interface_type == types_.exception_interface_type()) {
     auto& empty = interface_sigs_[interface_type.value()];
     return &empty;
   }
@@ -525,8 +524,7 @@ void HirBuilder::check_conformance() {
               SeenConformance{true, item.evidence_index};
           evidence.validated = true;
         }
-        const bool builtin_root = interface_type == types_.error_interface_type() ||
-                                  interface_type == types_.exception_interface_type();
+        const bool builtin_root = interface_type == types_.exception_interface_type();
         if (builtin_root) continue;
         const ast::InterfaceDecl* interface_decl = nullptr;
         std::pair<const ast::InterfaceDecl*, std::uint32_t> found_decl;
@@ -1074,16 +1072,6 @@ void HirBuilder::check_conformance() {
         }
       }
       if (!own_conformed.empty()) {
-        const bool conforms_error =
-            std::find(own_conformed.begin(), own_conformed.end(),
-                      types_.error_interface_type()) != own_conformed.end();
-        const bool conforms_exception =
-            std::find(own_conformed.begin(), own_conformed.end(),
-                      types_.exception_interface_type()) != own_conformed.end();
-        if (conforms_error && conforms_exception) {
-          error(declaration->span, DiagId::ThrowableBothRoots,
-                "a class cannot implement both Error and Exception");
-        }
         // Sealed interfaces require implementers in the same library (S09.3.R01.6).
         std::unordered_set<std::uint32_t> reported_sealed;
         for (TypeId iface : own_conformed) {
@@ -1103,25 +1091,15 @@ void HirBuilder::check_conformance() {
     }
   }
 
-  // Builtin safety errors conform to Error.
-  class_interfaces_[types_.index_error_type().value()] = {types_.error_interface_type()};
-  class_interfaces_[types_.key_error_type().value()] = {types_.error_interface_type()};
-  class_interfaces_[types_.null_reference_error_type().value()] = {
-      types_.error_interface_type()};
-  class_interfaces_[types_.type_cast_error_type().value()] = {
-      types_.error_interface_type()};
-  class_interfaces_[types_.weak_error_type().value()] = {
-      types_.error_interface_type()};
-  class_interfaces_[types_.borrow_conflict_error_type().value()] = {
-      types_.error_interface_type()};
-  class_interfaces_[types_.invalid_operation_error_type().value()] = {
-      types_.error_interface_type()};
-  class_interfaces_[types_.arithmetic_error_type().value()] = {
-      types_.error_interface_type()};
-  class_interfaces_[types_.out_of_memory_error_type().value()] = {
-      types_.error_interface_type()};
-  class_interfaces_[types_.thread_start_error_type().value()] = {
-      types_.error_interface_type()};
+  // Built-in exceptions implement the single Exception root.
+  for (TypeId builtin :
+       {types_.index_exception_type(), types_.key_exception_type(),
+        types_.null_reference_exception_type(), types_.type_cast_exception_type(),
+        types_.weak_exception_type(), types_.borrow_conflict_exception_type(),
+        types_.invalid_operation_exception_type(), types_.arithmetic_exception_type(),
+        types_.out_of_memory_exception_type(), types_.thread_start_exception_type()}) {
+    class_interfaces_[builtin.value()] = {types_.exception_interface_type()};
+  }
 
   for (const auto& [concrete, interfaces] : class_interfaces_) {
     for (TypeId interface_type : interfaces) {

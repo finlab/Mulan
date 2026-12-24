@@ -79,9 +79,9 @@ int main() {
     {
         auto it = q2.items();
         int blocked = 0;
-        try { q2.push(9); } catch (BorrowConflictError e) { blocked += 1; }
-        try { auto p = q2.pop(); } catch (BorrowConflictError e) { blocked += 1; }
-        try { q2.clear(); } catch (BorrowConflictError e) { blocked += 1; }
+        try { q2.push(9); } catch (BorrowConflictException e) { blocked += 1; }
+        try { auto p = q2.pop(); } catch (BorrowConflictException e) { blocked += 1; }
+        try { q2.clear(); } catch (BorrowConflictException e) { blocked += 1; }
         if blocked != 3 { return 17; }
         if q2.peek().unwrap() != 4 or q2.length() != 4 { return 18; }
     }
@@ -94,11 +94,11 @@ int main() {
         {
             auto it3 = it2;
             int blocked = 0;
-            try { q2.push(9); } catch (BorrowConflictError e) { blocked += 1; }
+            try { q2.push(9); } catch (BorrowConflictException e) { blocked += 1; }
             if blocked != 1 { return 20; }
         }
         int still = 0;
-        try { q2.push(9); } catch (BorrowConflictError e) { still += 1; }
+        try { q2.push(9); } catch (BorrowConflictException e) { still += 1; }
         if still != 1 { return 21; }
     }
     q2.push(9);
@@ -108,8 +108,8 @@ int main() {
     {
         auto mut_it = q2.items_mut();
         int blocked = 0;
-        try { auto r = q2.items(); } catch (BorrowConflictError e) { blocked += 1; }
-        try { q2.push(10); } catch (BorrowConflictError e) { blocked += 1; }
+        try { auto r = q2.items(); } catch (BorrowConflictException e) { blocked += 1; }
+        try { q2.push(10); } catch (BorrowConflictException e) { blocked += 1; }
         if blocked != 2 { return 23; }
     }
 
@@ -117,7 +117,7 @@ int main() {
     {
         auto it4 = q2.items();
         int bad = 0;
-        try { int v = it4.current(); } catch (IndexError e) { bad += 1; }
+        try { int v = it4.current(); } catch (IndexException e) { bad += 1; }
         if bad != 1 { return 24; }
         int n = 0;
         while it4.next() { n += 1; }
@@ -133,24 +133,24 @@ int main() {
                 auto it_b = gs.items();
                 it_b = it_a;
                 int blocked = 0;
-                try { gs.push(4); } catch (BorrowConflictError e) { blocked += 1; }
+                try { gs.push(4); } catch (BorrowConflictException e) { blocked += 1; }
                 if blocked != 1 { return 26; }
             }
             int still = 0;
-            try { gs.push(4); } catch (BorrowConflictError e) { still += 1; }
+            try { gs.push(4); } catch (BorrowConflictException e) { still += 1; }
             if still != 1 { return 27; }
         }
         {
             QueueBorrowGuard<int> g = gs.acquire_read();
             int blocked = 0;
-            try { gs.pop(); } catch (BorrowConflictError e) { blocked += 1; }
+            try { gs.pop(); } catch (BorrowConflictException e) { blocked += 1; }
             if blocked != 1 { return 28; }
         }
         {
             QueueBorrowGuard<int> w = gs.acquire_write();
             int blocked = 0;
-            try { auto r = gs.items(); } catch (BorrowConflictError e) { blocked += 1; }
-            try { gs.clear(); } catch (BorrowConflictError e) { blocked += 1; }
+            try { auto r = gs.items(); } catch (BorrowConflictException e) { blocked += 1; }
+            try { gs.clear(); } catch (BorrowConflictException e) { blocked += 1; }
             if blocked != 2 { return 29; }
         }
         gs.push(4);
@@ -174,7 +174,7 @@ int main() {
             auto it_a = ms.items();
             auto it_b = move it_a;
             int blocked = 0;
-            try { ms.push(4); } catch (BorrowConflictError e) { blocked += 1; }
+            try { ms.push(4); } catch (BorrowConflictException e) { blocked += 1; }
             if blocked != 1 { return 32; }
             int n = 0;
             while it_b.next() { n += 1; }
@@ -193,7 +193,7 @@ int main() {
 
     // Negative capacity is rejected.
     int rejected = 0;
-    try { auto bad_queue = Queue<int>.with_capacity(-1); } catch (InvalidOperationError e) {
+    try { auto bad_queue = Queue<int>.with_capacity(-1); } catch (InvalidOperationException e) {
         rejected = 1;
     }
     if rejected != 1 { return 37; }

@@ -25,7 +25,7 @@ enum class Sanitizer : std::uint8_t { Address = 0, Thread = 1, Undefined = 2 };
 struct CheckPolicy {
   bool bounds = true;
   bool null = true;
-  // Signed overflow and invalid shift counts throw ArithmeticError when enabled; release
+  // Signed overflow and invalid shift counts throw ArithmeticException when enabled; release
   // wraps (two's complement / masked shift) instead. Division by zero is always checked.
   bool overflow = true;
 };

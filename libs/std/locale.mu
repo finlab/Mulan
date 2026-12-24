@@ -221,7 +221,7 @@ public:
 
     // Locale-sensitive full lowercase mapping. Generic locales use the Unicode
     // default mapping; `tr`/`az` apply Turkic I/İ/ı/i rules and `lt` applies the
-    // Lithuanian More_Above and I-with-dot rules. Malformed UTF-8 throws `IndexError`.
+    // Lithuanian More_Above and I-with-dot rules. Malformed UTF-8 throws `IndexException`.
     public String to_lower(String text) const {
         if language_value == "tr" or language_value == "az" {
             return __turkic_lower(text);
@@ -267,7 +267,7 @@ private int[] __decode_cps(const ref String text) {
                 offset += value.width;
                 count += 1;
             }
-            None: { throw IndexError(); }
+            None: { throw IndexException(); }
         }
     }
     int[] cps = new int[count];
@@ -281,7 +281,7 @@ private int[] __decode_cps(const ref String text) {
                 index += 1;
                 offset += value.width;
             }
-            None: { throw IndexError(); }
+            None: { throw IndexException(); }
         }
     }
     return cps;

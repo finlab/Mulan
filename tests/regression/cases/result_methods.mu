@@ -73,7 +73,7 @@ int main() {
         Result<int, int> good = Ok(1);
         int bad = (move good).unwrap_error();
         calls += bad;
-    } catch (InvalidOperationError error) {
+    } catch (InvalidOperationException error) {
         threw = true;
     }
     if not threw { return 15; }

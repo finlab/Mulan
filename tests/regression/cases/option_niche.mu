@@ -44,7 +44,7 @@ int main() {
     try {
         C nil = null;
         Option<C> bad = Option<C>.Some(nil);
-    } catch (NullReferenceError e) {
+    } catch (NullReferenceException e) {
         threw = true;
     }
     if not threw { return 7; }

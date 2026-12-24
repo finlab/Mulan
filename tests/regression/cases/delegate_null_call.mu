@@ -11,7 +11,7 @@ int main() {
         int caught = 0;
         try {
             int r = f(1);
-        } catch (Error e) {
+        } catch (Exception e) {
             caught += 1;
         }
         if caught != 1 {

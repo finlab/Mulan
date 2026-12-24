@@ -14,7 +14,7 @@ int main() {
         total += x;
         try {
             v.push_back(9);
-        } catch (BorrowConflictError e) {
+        } catch (BorrowConflictException e) {
             guarded += 1;
         }
     }
@@ -24,7 +24,7 @@ int main() {
     int threw = 0;
     try {
         v.push_back(4);
-    } catch (BorrowConflictError e) {
+    } catch (BorrowConflictException e) {
         threw = 1;
     }
     // SAFETY: the test driver only writes to stdout through C stdio.

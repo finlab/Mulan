@@ -68,24 +68,24 @@ TypeTable::TypeTable(const TargetInfo& target)
   self_info.kind = TypeKind::Self;
   self_info.name = "Self";
   types_.push_back(std::move(self_info));
-  // Language-provided error classes for safety checks; they are catchable by name.
-  error_interface_ = interface_type("Error", "Error");
+  // The single exception root and the language-provided concrete exception classes.
   exception_interface_ = interface_type("Exception", "Exception");
-  index_error_ = class_type("IndexError", {});
-  key_error_ = class_type("KeyError", {});
-  null_error_ = class_type("NullReferenceError", {});
-  type_cast_error_ = class_type("TypeCastError", {});
-  borrow_conflict_error_ = class_type("BorrowConflictError", {});
-  weak_error_ = class_type("WeakExpiredError", {});
-  invalid_operation_error_ = class_type("InvalidOperationError", {});
-  arithmetic_error_ = class_type("ArithmeticError", {});
-  out_of_memory_error_ = class_type("OutOfMemoryError", {});
-  thread_start_error_ = class_type("ThreadStartError", {});
-  // Language-provided error classes are the built-in const throwables (decision 109).
-  for (TypeId error : {index_error_, key_error_, null_error_, type_cast_error_,
-                       borrow_conflict_error_, weak_error_, invalid_operation_error_,
-                       arithmetic_error_, out_of_memory_error_, thread_start_error_}) {
-    mark_const_decl(error);
+  index_exception_ = class_type("IndexException", {});
+  key_exception_ = class_type("KeyException", {});
+  null_reference_exception_ = class_type("NullReferenceException", {});
+  type_cast_exception_ = class_type("TypeCastException", {});
+  borrow_conflict_exception_ = class_type("BorrowConflictException", {});
+  weak_exception_ = class_type("WeakExpiredException", {});
+  invalid_operation_exception_ = class_type("InvalidOperationException", {});
+  arithmetic_exception_ = class_type("ArithmeticException", {});
+  out_of_memory_exception_ = class_type("OutOfMemoryException", {});
+  thread_start_exception_ = class_type("ThreadStartException", {});
+  // Built-in concrete exceptions are const throwables (decisions 109/164).
+  for (TypeId exception :
+       {index_exception_, key_exception_, null_reference_exception_, type_cast_exception_,
+        borrow_conflict_exception_, weak_exception_, invalid_operation_exception_,
+        arithmetic_exception_, out_of_memory_exception_, thread_start_exception_}) {
+    mark_const_decl(exception);
   }
 }
 
