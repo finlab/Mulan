@@ -749,7 +749,8 @@ class Evaluator {
            name == "has_default" || name == "is_pod" || name == "packed_safe" ||
            name == "union_member_safe" || name == "is_value" || name == "is_reference" ||
            name == "is_class" || name == "is_const" || name == "sendable" ||
-           name == "shareable" || name == "const_shareable";
+           name == "shareable" || name == "const_shareable" ||
+           name == "atomic_scalar" || name == "atomic_integer";
   }
 
   DirectiveValue parse_predicate(const Token& name_token) {

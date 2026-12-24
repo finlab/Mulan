@@ -968,6 +968,46 @@ class Verifier {
               return;
             }
             if (expr.type != types_.info(pointer).element) fail("deref: type mismatch");
+          } else if constexpr (std::is_same_v<T, hir::HirAtomic>) {
+            if (data.op == hir::AtomicOp::SpinHint || data.op == hir::AtomicOp::Fence) return;
+            if (!types_.valid(data.value_type) || types_.is_error(data.value_type)) return;
+            {
+              const TypeKind kind = types_.kind(types_.unqualified(data.value_type));
+              const bool scalar =
+                  kind == TypeKind::Byte || kind == TypeKind::Char ||
+                  kind == TypeKind::Short || kind == TypeKind::UShort ||
+                  kind == TypeKind::Int || kind == TypeKind::UInt ||
+                  kind == TypeKind::Long || kind == TypeKind::ULong ||
+                  kind == TypeKind::Bool || kind == TypeKind::Pointer;
+              if (!scalar) {
+                fail("atomic: non-scalar operand type");
+                return;
+              }
+            }
+            const TypeId pointer = operand_type(data.address);
+            if (!error_.empty() || types_.is_error(pointer)) return;
+            if (!types_.is_pointer(pointer) ||
+                types_.unqualified(types_.info(pointer).element) !=
+                    types_.unqualified(data.value_type)) {
+              fail("atomic: address/operand type mismatch");
+              return;
+            }
+            if (data.value.valid()) {
+              const TypeId value = operand_type(data.value);
+              if (!error_.empty() || types_.is_error(value)) return;
+              if (types_.unqualified(value) != types_.unqualified(data.value_type)) {
+                fail("atomic: value type mismatch");
+                return;
+              }
+            }
+            if (data.has_expected) {
+              const std::optional<TypeId> expected =
+                  verify_place(function, data.expected, "atomic");
+              if (!expected) return;
+              if (types_.unqualified(*expected) != types_.unqualified(data.value_type)) {
+                fail("atomic: expected place type mismatch");
+              }
+            }
           } else if constexpr (std::is_same_v<T, hir::HirUnary>) {
             const TypeId operand = operand_type(data.operand);
             if (!error_.empty() || types_.is_error(operand) || types_.is_error(expr.type)) return;

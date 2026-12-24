@@ -571,6 +571,45 @@ struct ReleaseStmt {
   Operand value;
 };
 
+// Atomic primitive (16 S16.1.R05 / std.atomic). `address` points to the atomic slot
+// (invalid for Fence/SpinHint); `value` carries the store/RMW/CAS desired value (invalid
+// for Load/Fence/SpinHint); `expected` is the CAS in/out place (valid only for CAS).
+enum class AtomicOp : std::uint8_t {
+  Load,
+  Store,
+  Swap,
+  FetchAdd,
+  FetchSub,
+  FetchAnd,
+  FetchOr,
+  FetchXor,
+  CompareExchange,
+  CompareExchangeWeak,
+  Fence,
+  SpinHint,
+};
+
+enum class AtomicOrder : std::uint8_t {
+  Relaxed = 0,
+  Acquire = 1,
+  Release = 2,
+  AcqRel = 3,
+  SeqCst = 4,
+};
+
+struct AtomicStmt {
+  AtomicOp op = AtomicOp::Load;
+  TypeId value_type;
+  AtomicOrder order = AtomicOrder::Relaxed;
+  AtomicOrder failure_order = AtomicOrder::Relaxed;
+  Operand address;
+  Operand value;
+  Place expected;
+  bool has_expected = false;
+  bool has_destination = false;
+  MirLocalId destination;
+};
+
 using StmtData = std::variant<AssignStmt, ClearStmt, CallStmt, CheckBoundsStmt, CheckNullStmt,
                               CheckArithmeticStmt,
                               CheckFloatToIntStmt,
@@ -601,7 +640,7 @@ using StmtData = std::variant<AssignStmt, ClearStmt, CallStmt, CheckBoundsStmt, 
                               RestoreExceptionStateStmt,
                               ThrowStmt, UncaughtCheckStmt, CatchMatchStmt, CatchBindStmt,
                               LandingPadStmt, ResumeStmt, EndCatchStmt, TerminateStmt,
-                              RaiseExceptionStmt>;
+                              RaiseExceptionStmt, AtomicStmt>;
 
 // Why a statement is unsafe: raw pointer access, a call into an unsafe function, or a raw
 // storage intrinsic. `None` means either the statement is safe or the unsafe marking comes

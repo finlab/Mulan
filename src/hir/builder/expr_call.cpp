@@ -46,6 +46,10 @@ HirExprId HirBuilder::build_call_expression(const ast::CallExpr& call, const ast
         if (*kind == BuiltinKind::ArrayFromBlock) {
           return build_builtin_array_from_block(call, expr.span);
         }
+        if (*kind != BuiltinKind::Assert && *kind != BuiltinKind::DebugAssert &&
+            *kind != BuiltinKind::DestroyAt) {
+          return finish(build_builtin_atomic(call, *kind, expr.span));
+        }
         error(expr.span, DiagId::AssertAsValue,
               *kind == BuiltinKind::DestroyAt
                   ? "'destroy_at' cannot be used as a value"
@@ -945,6 +949,11 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
           error(expr.span, DiagId::SemaUnknownName,
                 "weak references only support 'upgrade()'");
           return make_error(expr.span);
+        }
+        if (const auto atomic_call = build_atomic_method_call(
+                call, member, *receiver, receiver_type, expr.span);
+            atomic_call.has_value()) {
+          return finish(*atomic_call);
         }
         // A promoted member only participates when the receiver has no own/interface/extension
         // member of that name (03 S03.2.R03.7/.9). Rewrite to the field path and resolve the

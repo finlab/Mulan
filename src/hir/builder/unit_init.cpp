@@ -140,6 +140,10 @@ class InitScanner {
           } else if constexpr (std::is_same_v<T, hir::HirCall>) {
             if (data.callee.valid()) calls.push_back(data.callee);
             for (HirExprId argument : data.args) scan_expr(argument);
+          } else if constexpr (std::is_same_v<T, hir::HirAtomic>) {
+            if (data.address.valid()) scan_expr(data.address);
+            if (data.value.valid()) scan_expr(data.value);
+            if (data.has_expected) scan_place(data.expected);
           } else {
             static_assert(sizeof(T) == 0, "unhandled HIR expression in init scan");
           }

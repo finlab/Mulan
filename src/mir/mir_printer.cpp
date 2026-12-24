@@ -425,6 +425,8 @@ class Printer {
           } else if constexpr (std::is_same_v<T, mir::TaskSpawnStmt>) {
             line(3, place(function, mir::Place{data.destination, {}}) +
                         " = task-spawn " + operand(function, data.delegate));
+          } else if constexpr (std::is_same_v<T, mir::AtomicStmt>) {
+            line(3, "atomic op " + std::to_string(static_cast<int>(data.op)));
           } else if constexpr (std::is_same_v<T, mir::TaskJoinStmt>) {
             line(3, "task-join " + operand(function, data.handle));
           } else if constexpr (std::is_same_v<T, mir::TaskExceptionPresentStmt>) {

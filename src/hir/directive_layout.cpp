@@ -391,6 +391,16 @@ class LayoutProbe {
     if (predicate == "sendable") return trait_sendable(id, seen);
     if (predicate == "shareable") return trait_shareable(id, seen);
     if (predicate == "const_shareable") return trait_shareable(id, seen);
+    if (predicate == "atomic_scalar" || predicate == "atomic_integer") {
+      if (types_.is_const(id)) return false;
+      const TypeKind kind = types_.kind(id);
+      const bool integer = kind == TypeKind::Byte || kind == TypeKind::Char ||
+                           kind == TypeKind::Short || kind == TypeKind::UShort ||
+                           kind == TypeKind::Int || kind == TypeKind::UInt ||
+                           kind == TypeKind::Long || kind == TypeKind::ULong;
+      if (predicate == "atomic_integer") return integer;
+      return integer || kind == TypeKind::Bool || kind == TypeKind::Pointer;
+    }
     return std::nullopt;
   }
 

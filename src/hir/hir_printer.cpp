@@ -406,6 +406,8 @@ class Printer {
             return "(addr " + place(*current_function_, data.place) + suffix;
           } else if constexpr (std::is_same_v<T, hir::HirDeref>) {
             return "(deref " + expr(data.pointer) + suffix;
+          } else if constexpr (std::is_same_v<T, hir::HirAtomic>) {
+            return "(atomic " + std::to_string(static_cast<int>(data.op)) + suffix;
           } else if constexpr (std::is_same_v<T, hir::HirUnary>) {
             return "(" + std::string(unary_op_name(data.op)) + " " + expr(data.operand) + suffix;
           } else if constexpr (std::is_same_v<T, hir::HirBinary>) {

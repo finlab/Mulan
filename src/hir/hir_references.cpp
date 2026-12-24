@@ -70,6 +70,10 @@ class Collector {
             scan_expr(data.value);
           } else if constexpr (std::is_same_v<T, hir::HirDeref>) {
             scan_expr(data.pointer);
+          } else if constexpr (std::is_same_v<T, hir::HirAtomic>) {
+            if (data.address.valid()) scan_expr(data.address);
+            if (data.value.valid()) scan_expr(data.value);
+            if (data.has_expected) scan_place(data.expected);
           } else if constexpr (std::is_same_v<T, hir::HirUnary>) {
             scan_expr(data.operand);
           } else if constexpr (std::is_same_v<T, hir::HirMove>) {

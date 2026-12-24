@@ -135,6 +135,15 @@ std::optional<HirBuilder::BuiltinKind> HirBuilder::builtin_call_kind(
     name = std::string(interner_.view(qualified->trailing[0]));
     qualified_unit = qualified->unit;
   }
+  if (const auto atomic_kind = atomic_builtin_kind_for(name); atomic_kind.has_value()) {
+    const auto found = atomic_builtins_.find(name);
+    if (found == atomic_builtins_.end()) return std::nullopt;
+    if (!can_see(found->second.unit, found->second.visibility)) return std::nullopt;
+    if (qualified_unit.has_value() && *qualified_unit != found->second.unit) {
+      return std::nullopt;
+    }
+    return *atomic_kind;
+  }
   const std::optional<BuiltinSymbol>* symbol = nullptr;
   BuiltinKind kind = BuiltinKind::Assert;
   if (name == "assert") {

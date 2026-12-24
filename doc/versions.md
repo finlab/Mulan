@@ -6690,6 +6690,47 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 893 — 2026-12-24
+
+`std.atomic` and compiler atomic operations (spec: `Mulan-Agents:spec/lib_spec/atomic-api.md`,
+16 S16.1.R05; plan: `Mulan-Agents:discuss/2026-12-24-concurrency-implementation-plan.md` S1).
+
+- Predicates: new compile-time predicates `atomic_scalar(T)` (1/2/4/8-byte integer types,
+  `bool`, raw pointers) and `atomic_integer(T)` (the eight integer types); evaluated in
+  `where` constraints, `#if` (HIR layout and source directive evaluation), and exposed through
+  `std.atomic` constraints.
+- `libs/std/atomic.mu`: `MemoryOrder` (`Relaxed`/`Acquire`/`Release`/`AcqRel`/`SeqCst`),
+  `Atomic<T>` (`nocopy` movable single-field struct, `Atomic(T)` constructor, `const`
+  methods `load/store/swap/compare_exchange/fetch_add/sub/and/or/xor`), and compiler builtin
+  declarations for the unsafe primitives (`atomic_load/store/swap/fetch_*/compare_exchange/
+  compare_exchange_weak/fence`) plus safe `spin_hint()`.
+- HIR/MIR: new `HirAtomic` expression and `mir::AtomicStmt`. Atomic primitive calls and
+  `Atomic<T>` method calls are recognized by the HIR builder (`src/hir/builder/atomic.cpp`);
+  the memory order argument must be a compile-time constant `MemoryOrder` and legal for the
+  operation (load: Relaxed/Acquire/SeqCst; store: Relaxed/Release/SeqCst; CAS failure:
+  Relaxed/Acquire/SeqCst and not stronger than success; fence: Acquire/Release/AcqRel/SeqCst);
+  non-constant or invalid combinations are compile errors (`E_SEMA_NOT_CONSTANT`,
+  `E_ATOMIC_UNSUPPORTED`); operand types are checked against `atomic_scalar`/`atomic_integer`;
+  CAS `expected` must be a mutable lvalue of `T`; primitive calls require an `unsafe` block.
+- Codegen: LLVM atomic load/store (`load atomic`/`store atomic` with the mapped ordering and
+  natural alignment), `atomicrmw` (`xchg/add/sub/and/or/xor`), `cmpxchg` (weak for the weak
+  primitive; writes the observed value back to `expected`), `fence`, and `spin_hint`
+  (`pause` on x86_64, `yield` on AArch64, no-op elsewhere).
+- Semantics: `compare_exchange` is strong and returns `bool` (failure writes current value to
+  `expected`); `fetch_*` returns the previous value and operates on `atomic_integer` only
+  (wrap-around modulo 2^N, no UB); `swap`/C++ ordering rules; `sizeof(Atomic<T>) ==
+  sizeof(T)` and natural alignment; `String`-style lazy std-unit loading adds `std.atomic`.
+- Tests: new regressions `std_atomic_core` (single-thread semantics, bool/pointer atomics,
+  move/struct field, primitive calls incl. weak CAS, cross-task `para` counter and CAS spin
+  lock) and `atomic_predicates`; negative `atomic_order_{load,store,cas_failure,cas_strength,
+  fence,not_constant,wrong_type}`, `atomic_operand_float`, `atomic_fetch_bool`,
+  `atomic_fetch_pointer`, `atomic_primitive_safe`, `atomic_address_const_store`,
+  `atomic_cas_expected_non_lvalue`, `atomic_predicate_float`. Full regression 1546/1546,
+  CTest 342/342; clean build adds no new warnings.
+- Performance/size: existing lowering paths are unchanged; the new MIR/codegen branch emits
+  exactly one LLVM atomic instruction per operation. No L1 benchmark or linked-size comparison
+  was run, so no "faster/smaller" claim is made.
+
 #### build 892 — 2026-12-24
 
 Hash protocol and `HashMap`/`HashSet` standard library (APIs:

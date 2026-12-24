@@ -33,6 +33,7 @@
 #include <llvm/IR/DerivedTypes.h>
 #include <llvm/IR/Function.h>
 #include <llvm/IR/IRBuilder.h>
+#include <llvm/IR/InlineAsm.h>
 #include <llvm/IR/Intrinsics.h>
 #include <llvm/IR/LegacyPassManager.h>
 #include <llvm/IR/LLVMContext.h>
@@ -995,6 +996,84 @@ namespace codegen_detail {
                     code, llvm::ConstantPointerNull::get(
                               llvm::PointerType::getUnqual(context_))),
                 slot(data.destination));
+          } else if constexpr (std::is_same_v<T, mir::AtomicStmt>) {
+            const auto atomic_order = [](mir::AtomicOrder order) {
+              switch (order) {
+                case mir::AtomicOrder::Relaxed: return llvm::AtomicOrdering::Monotonic;
+                case mir::AtomicOrder::Acquire: return llvm::AtomicOrdering::Acquire;
+                case mir::AtomicOrder::Release: return llvm::AtomicOrdering::Release;
+                case mir::AtomicOrder::AcqRel:
+                  return llvm::AtomicOrdering::AcquireRelease;
+                case mir::AtomicOrder::SeqCst:
+                  return llvm::AtomicOrdering::SequentiallyConsistent;
+              }
+              return llvm::AtomicOrdering::Monotonic;
+            };
+            if (data.op == mir::AtomicOp::SpinHint) {
+              const llvm::Triple triple(module_->getTargetTriple());
+              const char* instruction = nullptr;
+              if (triple.getArch() == llvm::Triple::x86_64) {
+                instruction = "pause";
+              } else if (triple.getArch() == llvm::Triple::aarch64) {
+                instruction = "yield";
+              }
+              if (instruction != nullptr) {
+                llvm::FunctionType* asm_type =
+                    llvm::FunctionType::get(llvm::Type::getVoidTy(context_), false);
+                llvm::InlineAsm* asm_text =
+                    llvm::InlineAsm::get(asm_type, instruction, "~{memory}", true);
+                builder.CreateCall(asm_text, {});
+              }
+            } else if (data.op == mir::AtomicOp::Fence) {
+              builder.CreateFence(atomic_order(data.order));
+            } else {
+              llvm::Type* value_type = type(data.value_type);
+              const std::uint32_t value_align = types_.info(data.value_type).align;
+              const llvm::MaybeAlign maybe_align(value_align);
+              llvm::Value* address = operand(builder, data.address);
+              const auto ordering = atomic_order(data.order);
+              if (data.op == mir::AtomicOp::Load) {
+                llvm::LoadInst* load = builder.CreateLoad(value_type, address);
+                load->setAtomic(ordering);
+                load->setAlignment(llvm::Align(value_align));
+                builder.CreateStore(load, slot(data.destination));
+              } else if (data.op == mir::AtomicOp::Store) {
+                llvm::Value* value = operand(builder, data.value);
+                llvm::StoreInst* store = builder.CreateStore(value, address);
+                store->setAtomic(ordering);
+                store->setAlignment(llvm::Align(value_align));
+              } else if (data.op == mir::AtomicOp::CompareExchange ||
+                         data.op == mir::AtomicOp::CompareExchangeWeak) {
+                llvm::Value* desired = operand(builder, data.value);
+                llvm::Value* expected_pointer = place_address(builder, data.expected);
+                llvm::Value* expected_value =
+                    builder.CreateLoad(value_type, expected_pointer);
+                llvm::AtomicCmpXchgInst* exchange = builder.CreateAtomicCmpXchg(
+                    address, expected_value, desired, maybe_align, ordering,
+                    atomic_order(data.failure_order));
+                if (data.op == mir::AtomicOp::CompareExchangeWeak) exchange->setWeak(true);
+                llvm::Value* previous = builder.CreateExtractValue(exchange, {0});
+                llvm::Value* success = builder.CreateExtractValue(exchange, {1});
+                builder.CreateStore(previous, expected_pointer);
+                builder.CreateStore(
+                    builder.CreateZExt(success, llvm::Type::getInt8Ty(context_)),
+                    slot(data.destination));
+              } else {
+                llvm::AtomicRMWInst::BinOp binop = llvm::AtomicRMWInst::Xchg;
+                switch (data.op) {
+                  case mir::AtomicOp::FetchAdd: binop = llvm::AtomicRMWInst::Add; break;
+                  case mir::AtomicOp::FetchSub: binop = llvm::AtomicRMWInst::Sub; break;
+                  case mir::AtomicOp::FetchAnd: binop = llvm::AtomicRMWInst::And; break;
+                  case mir::AtomicOp::FetchOr: binop = llvm::AtomicRMWInst::Or; break;
+                  case mir::AtomicOp::FetchXor: binop = llvm::AtomicRMWInst::Xor; break;
+                  default: break;
+                }
+                llvm::Value* value = operand(builder, data.value);
+                llvm::Value* previous = builder.CreateAtomicRMW(
+                    binop, address, value, maybe_align, ordering);
+                builder.CreateStore(previous, slot(data.destination));
+              }
+            }
           } else if constexpr (std::is_same_v<T, mir::DynamicLengthStmt>) {
             llvm::Type* i64 = llvm::Type::getInt64Ty(context_);
             llvm::Value* handle = operand(builder, data.value);

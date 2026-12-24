@@ -127,6 +127,54 @@ void HirBuilder::declare_functions() {
     for (const ast::FuncDecl* function : programs_[unit]->functions) {
     const std::string name(interner_.view(function->name));
     const ast::Visibility visibility = effective_visibility(function->visibility);
+    if (function->is_builtin && atomic_builtin_kind_for(name).has_value()) {
+      std::string path;
+      if (unit < programs_.size() && programs_[unit] != nullptr) {
+        if (programs_[unit]->file.valid()) {
+          path = std::string(sources_.file(programs_[unit]->file).path);
+          for (char& character : path) {
+            if (character == '\\') character = '/';
+          }
+        }
+      }
+      const bool in_std_atomic =
+          (unit < programs_.size() && programs_[unit] != nullptr &&
+           programs_[unit]->unit_name == "std.atomic") ||
+          path.ends_with("std/atomic.mu");
+      const std::size_t expected_type_params =
+          (name == "spin_hint" || name == "atomic_fence") ? 0 : 1;
+      const std::size_t expected_params =
+          name == "spin_hint" ? 0
+          : name == "atomic_fence" ? 1
+          : name == "atomic_load" ? 2
+          : (name == "atomic_store" || name == "atomic_swap" ||
+             name == "atomic_fetch_add" || name == "atomic_fetch_sub" ||
+             name == "atomic_fetch_and" || name == "atomic_fetch_or" ||
+             name == "atomic_fetch_xor") ? 3
+          : 5;
+      if (!in_std_atomic) {
+        error(function->span, DiagId::SemaUnsupported,
+              "'" + name + "' builtin is only allowed in std.atomic");
+        continue;
+      }
+      if (function->type_params.size() != expected_type_params ||
+          function->params.size() != expected_params || function->is_extern ||
+          function->is_export || function->is_variadic || function->is_noexcept) {
+        error(function->span, DiagId::AssertBuiltinSignature,
+              "'" + name + "' builtin signature is invalid");
+        continue;
+      }
+      if (visibility != ast::Visibility::Public) {
+        error(function->span, DiagId::AssertBuiltinSignature,
+              "'" + name + "' builtin must be public");
+        continue;
+      }
+      BuiltinSymbol symbol{};
+      symbol.unit = static_cast<std::uint32_t>(unit);
+      symbol.visibility = visibility;
+      atomic_builtins_.try_emplace(name, symbol);
+      continue;
+    }
     if (function->is_builtin &&
         (name == "construct_at" || name == "destroy_at" || name == "array_from_block")) {
       std::string path;

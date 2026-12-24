@@ -148,12 +148,14 @@ add_library(muc_core STATIC
   src/hir/builder/unit_init.cpp
   src/hir/builder/member_init.cpp
   src/hir/builder/builtins.cpp
+  src/hir/builder/atomic.cpp
   src/hir/builder/bodies.cpp
   src/hir/builder/derived.cpp
   src/hir/builder/inference.cpp
   src/hir/builder/generic.cpp
   src/hir/builder/generic_call.cpp
   src/hir/builder/traits.cpp
+  src/hir/builder/atomic_traits.cpp
   src/hir/builder/shared_capabilities.cpp
   src/hir/builder/instantiate_interface.cpp
   src/hir/builder/instantiate_type.cpp

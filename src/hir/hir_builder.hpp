@@ -231,7 +231,12 @@ class HirBuilder {
   void declare_functions();
   // Compiler-recognized builtins: `std.debug` assertions (S18.5.R12) and `std.mem`
   // placement construction/destruction (S13.3.R04/R05).
-  enum class BuiltinKind { Assert, DebugAssert, ConstructAt, DestroyAt, ArrayFromBlock };
+  enum class BuiltinKind {
+    Assert, DebugAssert, ConstructAt, DestroyAt, ArrayFromBlock,
+    AtomicLoad, AtomicStore, AtomicSwap, AtomicFetchAdd, AtomicFetchSub, AtomicFetchAnd,
+    AtomicFetchOr, AtomicFetchXor, AtomicCompareExchange, AtomicCompareExchangeWeak,
+    AtomicFence, SpinHint,
+  };
   struct BuiltinSymbol {
     FuncId id;
     std::uint32_t unit = 0;
@@ -247,6 +252,18 @@ class HirBuilder {
   [[nodiscard]] HirExprId build_builtin_construct_at(const ast::CallExpr& call, Span span);
   [[nodiscard]] HirStmtId build_builtin_destroy_at(const ast::CallExpr& call, Span span);
   [[nodiscard]] HirExprId build_builtin_array_from_block(const ast::CallExpr& call, Span span);
+  // std.atomic builtins and Atomic<T> method interception (hir/builder/atomic.cpp).
+  [[nodiscard]] std::optional<BuiltinKind> atomic_builtin_kind_for(
+      std::string_view name) const;
+  [[nodiscard]] std::optional<TypeId> atomic_element_type(TypeId type) const;
+  [[nodiscard]] bool is_memory_order_type(TypeId type) const;
+  [[nodiscard]] std::optional<hir::AtomicOrder> atomic_order_argument(
+      const ast::Expr* expression, Span span);
+  [[nodiscard]] HirExprId build_builtin_atomic(const ast::CallExpr& call, BuiltinKind kind,
+                                               Span span);
+  [[nodiscard]] std::optional<HirExprId> build_atomic_method_call(
+      const ast::CallExpr& call, const ast::FieldExpr& member, const hir::HirPlace& receiver,
+      TypeId receiver_type, Span span);
   [[nodiscard]] std::optional<FuncId> find_unit_function(std::uint32_t unit,
                                                          std::string_view name);
   [[nodiscard]] std::optional<TypeId> find_unit_type(std::uint32_t unit,
@@ -256,6 +273,7 @@ class HirBuilder {
   std::optional<BuiltinSymbol> construct_at_builtin_;
   std::optional<BuiltinSymbol> destroy_at_builtin_;
   std::optional<BuiltinSymbol> array_from_block_builtin_;
+  std::unordered_map<std::string, BuiltinSymbol> atomic_builtins_;
   bool debug_assertions_ = true;
   void synthesize_default_constructors();
   // Builds bodies: every non-lazy body, then the lazy bodies reachable from them.
@@ -775,6 +793,11 @@ class HirBuilder {
                                             std::unordered_set<std::uint32_t>& seen) const;
   [[nodiscard]] bool type_is_pod(TypeId type,
                                  std::unordered_set<std::uint32_t>& seen) const;
+  // S10.6.R03 / 16 S16.1.R05: atomic operand predicates. `atomic_scalar` covers the eight
+  // 1/2/4/8-byte integer types, bool, and raw pointers; `atomic_integer` excludes bool and
+  // pointers. `const T` is not an atomic operand type.
+  [[nodiscard]] bool type_atomic_scalar(TypeId type) const;
+  [[nodiscard]] bool type_atomic_integer(TypeId type) const;
   // Whether the all-zero byte representation is a valid value of `type` (used for the
   // union zero-value hint). Conservative: unknown/incomplete types return true.
   [[nodiscard]] bool zero_representation_valid(

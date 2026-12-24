@@ -107,6 +107,8 @@ HirBuilder::ConstraintOutcome HirBuilder::evaluate_constraint(
     if (name == "sendable") return predicate(type_sendable(subject, seen));
     if (name == "shareable") return predicate(type_shareable(subject, seen));
     if (name == "const_shareable") return predicate(type_shareable(subject, seen));
+    if (name == "atomic_scalar") return predicate(type_atomic_scalar(subject));
+    if (name == "atomic_integer") return predicate(type_atomic_integer(subject));
     if (unknown_predicate != nullptr) *unknown_predicate = constraint.predicate;
     return ConstraintOutcome::UnknownPredicate;
   }

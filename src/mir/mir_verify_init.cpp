@@ -236,6 +236,10 @@ namespace mir_verify_detail {
                 if (data.destination.valid()) {
                   set_bit(data.destination.value());
                 }
+              } else if constexpr (std::is_same_v<T, mir::AtomicStmt>) {
+                if (data.has_destination && data.destination.valid()) {
+                  set_bit(data.destination.value());
+                }
               } else if constexpr (std::is_same_v<T, mir::TaskListCreateStmt>) {
                 if (data.destination.valid()) set_bit(data.destination.value());
               } else if constexpr (std::is_same_v<T, mir::TaskListJoinStmt>) {
@@ -507,6 +511,22 @@ namespace mir_verify_detail {
                 check_operand_initialized(function, function_index, b, data.delegate,
                                           initialized);
                 if (data.destination.valid()) {
+                  initialized[data.destination.value()] = true;
+                }
+              } else if constexpr (std::is_same_v<T, mir::AtomicStmt>) {
+                if (data.address.type.valid()) {
+                  check_operand_initialized(function, function_index, b, data.address,
+                                            initialized);
+                }
+                if (data.value.type.valid()) {
+                  check_operand_initialized(function, function_index, b, data.value,
+                                            initialized);
+                }
+                if (data.has_expected) {
+                  check_place_initialized(function, function_index, b, data.expected,
+                                          initialized, false);
+                }
+                if (data.has_destination && data.destination.valid()) {
                   initialized[data.destination.value()] = true;
                 }
               } else if constexpr (std::is_same_v<T, mir::TaskPendingRethrowStmt>) {

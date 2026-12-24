@@ -315,6 +315,41 @@ struct HirGlobalAddress {
   TypeId base_type;
 };
 
+// Atomic primitive operations (16 S16.1.R05, `std.atomic`). The order values mirror
+// `std.atomic.MemoryOrder`; literal validity was checked in HIR building.
+enum class AtomicOp : std::uint8_t {
+  Load,
+  Store,
+  Swap,
+  FetchAdd,
+  FetchSub,
+  FetchAnd,
+  FetchOr,
+  FetchXor,
+  CompareExchange,
+  CompareExchangeWeak,
+  Fence,
+  SpinHint,
+};
+
+enum class AtomicOrder : std::uint8_t { Relaxed = 0, Acquire = 1, Release = 2, AcqRel = 3, SeqCst = 4 };
+
+// One atomic operation. `address` is a pointer operand (invalid for Fence/SpinHint); `value`
+// is the store value / RMW operand / CAS desired value (invalid for Load/Fence/SpinHint);
+// `expected` is the CAS in/out place (valid only for CompareExchange*). `value_type` is the
+// atomic operand type T (invalid for Fence/SpinHint).
+struct HirAtomic {
+  AtomicOp op = AtomicOp::Load;
+  TypeId value_type;
+  AtomicOrder order = AtomicOrder::Relaxed;
+  AtomicOrder failure_order = AtomicOrder::Relaxed;
+  bool weak = false;
+  HirExprId address;
+  HirExprId value;
+  HirPlace expected;
+  bool has_expected = false;
+};
+
 using HirExprData =
     std::variant<HirError, HirIntLiteral, HirFloatLiteral, HirCharLiteral, HirBoolLiteral,
                  HirNullLiteral, HirPlaceRead, HirWeakUpgrade, HirWeakUpgradeOption, HirMove, HirAddressOfRead,
@@ -328,7 +363,7 @@ using HirExprData =
                  HirAddressOf,
                  HirDeref, HirUnary,
                  HirBinary,
-                 HirConditional, HirCall, HirConvert, HirCast>;
+                 HirConditional, HirCall, HirConvert, HirCast, HirAtomic>;
 
 struct HirExpr {
   HirId id;

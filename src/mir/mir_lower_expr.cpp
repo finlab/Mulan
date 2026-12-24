@@ -388,6 +388,54 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
           place.projections.push_back(
               mir::Projection{mir::Projection::Kind::Deref, MirLocalId{}, 0});
           return mir::Operand{expr.type, std::move(place)};
+        } else if constexpr (std::is_same_v<T, hir::HirAtomic>) {
+          mir::AtomicStmt statement;
+          switch (data.op) {
+            case hir::AtomicOp::Load: statement.op = mir::AtomicOp::Load; break;
+            case hir::AtomicOp::Store: statement.op = mir::AtomicOp::Store; break;
+            case hir::AtomicOp::Swap: statement.op = mir::AtomicOp::Swap; break;
+            case hir::AtomicOp::FetchAdd: statement.op = mir::AtomicOp::FetchAdd; break;
+            case hir::AtomicOp::FetchSub: statement.op = mir::AtomicOp::FetchSub; break;
+            case hir::AtomicOp::FetchAnd: statement.op = mir::AtomicOp::FetchAnd; break;
+            case hir::AtomicOp::FetchOr: statement.op = mir::AtomicOp::FetchOr; break;
+            case hir::AtomicOp::FetchXor: statement.op = mir::AtomicOp::FetchXor; break;
+            case hir::AtomicOp::CompareExchange:
+              statement.op = mir::AtomicOp::CompareExchange;
+              break;
+            case hir::AtomicOp::CompareExchangeWeak:
+              statement.op = mir::AtomicOp::CompareExchangeWeak;
+              break;
+            case hir::AtomicOp::Fence: statement.op = mir::AtomicOp::Fence; break;
+            case hir::AtomicOp::SpinHint: statement.op = mir::AtomicOp::SpinHint; break;
+          }
+          statement.value_type = data.value_type;
+          statement.order =
+              static_cast<mir::AtomicOrder>(static_cast<unsigned>(data.order));
+          statement.failure_order =
+              static_cast<mir::AtomicOrder>(static_cast<unsigned>(data.failure_order));
+          if (data.address.valid()) statement.address = lower_expr(data.address);
+          if (data.value.valid()) statement.value = lower_expr(data.value);
+          if (data.has_expected) {
+            TypeId expected_type = types_.error_type();
+            statement.expected = lower_place(data.expected, &expected_type, expr.span);
+            statement.has_expected = true;
+          }
+          const bool produces =
+              data.op == hir::AtomicOp::Load || data.op == hir::AtomicOp::Swap ||
+              data.op == hir::AtomicOp::FetchAdd || data.op == hir::AtomicOp::FetchSub ||
+              data.op == hir::AtomicOp::FetchAnd || data.op == hir::AtomicOp::FetchOr ||
+              data.op == hir::AtomicOp::FetchXor ||
+              data.op == hir::AtomicOp::CompareExchange ||
+              data.op == hir::AtomicOp::CompareExchangeWeak;
+          if (!produces) {
+            emit(mir::Stmt{expr.span, std::move(statement)});
+            return void_operand(expr.type);
+          }
+          const MirLocalId destination = new_temp(expr.type);
+          statement.destination = destination;
+          statement.has_destination = true;
+          emit(mir::Stmt{expr.span, std::move(statement)});
+          return copy_of(destination, expr.type);
         } else if constexpr (std::is_same_v<T, hir::HirUnary>) {
           mir::Operand operand = lower_expr(data.operand);
           if (overflow_checks_ && data.op == UnaryOp::Negate &&

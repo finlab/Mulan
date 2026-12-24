@@ -165,6 +165,25 @@ DirectiveSpliceResult splice_impl(const TokenStream& tokens, const SourceManager
           result = builtin->bits != 0;
         } else if (p == "sendable" || p == "shareable" || p == "const_shareable") {
           result = pod;
+        } else if (p == "atomic_scalar" || p == "atomic_integer") {
+          bool pointer = false;
+          bool aggregate = false;
+          for (const DirectiveTypeOp& op : type.ops) {
+            if (op.kind == DirectiveTypeOpKind::Pointer) {
+              pointer = true;
+            } else {
+              aggregate = true;
+            }
+          }
+          const bool integer_base =
+              type.name == "byte" || type.name == "char" || type.name == "short" ||
+              type.name == "ushort" || type.name == "int" || type.name == "uint" ||
+              type.name == "long" || type.name == "ulong";
+          const bool scalar = !type.is_const && !type.is_dynamic && !type.is_weak &&
+                              !has_dynamic_array && !aggregate &&
+                              (integer_base || type.name == "bool" ||
+                               (pointer && type.ops.size() == 1));
+          result = p == "atomic_integer" ? (scalar && integer_base) : scalar;
         } else {
           return std::nullopt;
         }

@@ -766,6 +766,10 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
             const HirExprId value = build_builtin_array_from_block(call, expr_stmt.span);
             return unit_.add_stmt(expr_stmt.span, hir::HirExprStmt{value});
           }
+          if (*kind != BuiltinKind::Assert && *kind != BuiltinKind::DebugAssert) {
+            const HirExprId value = build_builtin_atomic(call, *kind, expr_stmt.span);
+            return unit_.add_stmt(expr_stmt.span, hir::HirExprStmt{value});
+          }
           return build_builtin_assert(call, *kind, expr_stmt.span);
         }
       }
