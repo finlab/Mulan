@@ -6690,6 +6690,45 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 897 — 2026-12-24
+
+`std.sync`: blocking synchronization primitives (plan S4; `Mulan-Agents:spec/lib_spec/sync-api.md`
+§4, 16 S16.1.R05; runtime-abi §8.3).
+
+- New on-demand std unit `libs/std/sync.mu` (registered in `src/main.cpp` alongside `std.atomic`
+  and `std.rc`): `Mutex<T>`/`MutexGuard<T>`, `SpinLock<T>`/`SpinLockGuard<T>`,
+  `RwLock<T>`/`RwLockReadGuard<T>`/`RwLockWriteGuard<T>`, `Condvar`, `Once`, `Barrier`,
+  `Semaphore`. All state methods are `const` (interior mutability via audited `unsafe`
+  atomic helpers); guards are `nocopy` movable with destructor release (including exception
+  unwinding) and manual move assignment.
+- Blocking primitives use `std.atomic` state words plus the runtime address wait/wake hooks
+  (`extern muc_rt_wait32`/`muc_rt_wake32`, timeout `-1`): tasks park a task, plain OS threads
+  block the thread; ordinary uncontended lock/unlock paths only touch atomics. `SpinLock` is
+  pure `std.atomic` + `spin_hint()` and does not call the wait hook.
+- Semantics: `Mutex`/`SpinLock` are exclusive non-recursive non-poisoning locks;
+  `RwLock` is write-preferring (waiting writers block new readers), with `try_*` non-blocking
+  variants; `Condvar::wait` atomically releases the guard's mutex, waits on a per-condvar
+  sequence word (spurious wakeups allowed), then re-acquires and returns the active guard
+  (input guard is suspended); `Once` resets state on body exception so later callers retry;
+  `Barrier` is reusable across generations; `Semaphore` uses 32-bit count with argument
+  validation (`InvalidOperationError` for `count < 0` or above `0x7FFFFFFF`, `ArithmeticError`
+  on release overflow). Constraints: `Mutex<T>`/`SpinLock<T>` require
+  `T: sendable(T) & movable(T)`; `RwLock<T>` requires
+  `T: sendable(T) & shareable(T) & movable(T)`; guards are declared non-sendable/non-shareable
+  through the build-896 capability overrides.
+- Tests: new regressions `std_sync_core` (single-thread semantics, guard move/exception release,
+  `with`, `Once` retry, `Barrier` reuse, `Semaphore` accounting) and `std_sync_parallel`
+  (`Arc<Mutex<int>>` contention, condvar handoff/notify_all, `Once`, `Barrier` reuse,
+  `Semaphore` exclusion, `RwLock` reader/writer, `SpinLock` across tasks); negative
+  `sync_mutex_payload_not_sendable` (`E_SEMA_TYPE_MISMATCH`) and
+  `sync_guard_capture_not_sendable` (`E_SEMA_PARA_CONTROL` +
+  `E_THREAD_CAPTURE_NOT_SENDABLE`). Full regression 1553/1553, CTest 342/342, unit 663/663.
+- Known limitations: `Semaphore` count is capped at 31 bits (spec says `isize` overflow
+  threshold); `Mutex`/`SpinLock`/`RwLock` constraints additionally require `T: movable(T)` for
+  value construction; block-bodied void lambdas are not expressible in the current language, so
+  the spec's `with(lambda (ref T v) => { v += 1; })` example needs a value-returning body.
+  No L1 benchmark or linked-size comparison was run, so no faster/smaller claim is made.
+
 #### build 896 — 2026-12-24
 
 `std.rc`: reference-counted ownership library and declared library capabilities (plan S3;
