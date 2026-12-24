@@ -372,6 +372,7 @@ struct ThreadSpawnStmt {
 
 // Join a task handle. The runtime transfers any boundary exception record into the two
 // pointer destinations (null when none). The caller's MIR branches on payload != null.
+// A non-OK runtime status is an internal invariant failure; codegen aborts on it.
 struct TaskJoinStmt {
   Operand handle;
   MirLocalId exception_type;
@@ -405,6 +406,8 @@ struct TaskListSpawnStmt {
   Operand delegate;
   BlockId oom_fail;
 };
+// Join every task in a task list. Non-OK runtime status is an internal invariant failure;
+// codegen aborts on it.
 struct TaskListJoinStmt {
   Operand list;
   MirLocalId exception_type;

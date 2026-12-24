@@ -152,6 +152,8 @@ class Generator {
   void emit_free(llvm::IRBuilder<>& builder, llvm::Value* pointer);
   void branch_on_failure(llvm::IRBuilder<>& builder, llvm::Value* condition,
                          BlockId fail_block);
+  // Joins must not continue with a runtime error status; generated code aborts.
+  void emit_task_join_status_check(llvm::IRBuilder<>& builder, llvm::Value* status);
   void emit_guard(llvm::IRBuilder<>& builder, llvm::Value* condition, llvm::Function* hook,
                   const std::vector<llvm::Value*>& args);
   llvm::Function* env_drop(TypeId env_type);

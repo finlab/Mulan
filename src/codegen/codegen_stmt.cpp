@@ -1510,7 +1510,9 @@ namespace codegen_detail {
             llvm::ArrayType* exception_type = llvm::ArrayType::get(ptr, 3);
             llvm::Value* exception = entry_alloca(builder, exception_type, 8);
             builder.CreateStore(llvm::Constant::getNullValue(exception_type), exception);
-            builder.CreateCall(join, {operand(builder, data.list), exception});
+            llvm::Value* status =
+                builder.CreateCall(join, {operand(builder, data.list), exception});
+            emit_task_join_status_check(builder, status);
             builder.CreateStore(
                 builder.CreateLoad(ptr, builder.CreateConstGEP1_32(ptr, exception, 0)),
                 slot(data.exception_type));
@@ -1528,7 +1530,9 @@ namespace codegen_detail {
             llvm::ArrayType* exception_type = llvm::ArrayType::get(ptr, 3);
             llvm::Value* exception = entry_alloca(builder, exception_type, 8);
             builder.CreateStore(llvm::Constant::getNullValue(exception_type), exception);
-            builder.CreateCall(join, {operand(builder, data.handle), exception});
+            llvm::Value* status =
+                builder.CreateCall(join, {operand(builder, data.handle), exception});
+            emit_task_join_status_check(builder, status);
             builder.CreateStore(
                 builder.CreateLoad(ptr, builder.CreateConstGEP1_32(ptr, exception, 0)),
                 slot(data.exception_type));

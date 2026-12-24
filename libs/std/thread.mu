@@ -139,16 +139,17 @@ public:
         void* exception_payload = null;
         void* exception_drop = null;
         int status = 0;
-        // SAFETY: `__handle` is the live OS thread handle; join waits and frees it.
+        // A non-OK status leaves the handle and result slot owned by this JoinHandle (the
+        // thread may still be running); only a successful join clears them below.
+        // SAFETY: `__handle` is the live OS thread handle owned by this JoinHandle.
         unsafe {
             status = muc_rt_thread_join(__handle as void*, &exception_type,
                                         &exception_payload, &exception_drop);
         }
-        __handle = null;
         if status != 0 {
-            __discard();
             throw InvalidOperationError();
         }
+        __handle = null;
         if exception_payload != null {
             __discard();
             JoinError error = JoinError.__from_record(exception_type, exception_payload,

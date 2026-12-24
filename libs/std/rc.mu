@@ -6,6 +6,16 @@ public unit;
 use std.mem;
 use std.atomic;
 
+extern void muc_rt_rc_overflow();
+
+// Reference-count overflow is not recoverable: terminate instead of wrapping the 32-bit
+// counter (13 S13.2.R00.2, S13.2.R04.8). The compiler runtime prints a diagnostic and
+// aborts the process.
+private void __rc_overflow() {
+    // SAFETY: compiler-emitted runtime hook; does not return.
+    unsafe { muc_rt_rc_overflow(); }
+}
+
 // std.rc — reference-counted ownership types (13 S13.2, sync-api §3).
 //
 // `Arc<T>` / `WeakArc<T>` use atomic counters and may cross task/thread boundaries when
@@ -40,7 +50,11 @@ private:
     private void __retain(ArcInner<T>* raw) {
         if raw == null { return; }
         // SAFETY: raw points to a live control block; increment its strong count.
-        unsafe { atomic_fetch_add<uint>(&raw->strong, 1u, MemoryOrder.Relaxed); }
+        unsafe {
+            const uint previous =
+                atomic_fetch_add<uint>(&raw->strong, 1u, MemoryOrder.Relaxed);
+            if previous == 0xFFFFFFFFu { __rc_overflow(); }
+        }
     }
 
     private void __drop_strong(ArcInner<T>* raw) {
@@ -144,9 +158,10 @@ public:
 
     public WeakArc<T> downgrade() const {
         // SAFETY: inner is live while this strong handle exists; add one weak handle.
-        // SAFETY: inner is live; the caller receives one new weak handle.
         unsafe {
-            atomic_fetch_add<uint>(&inner->weak_refs, 1u, MemoryOrder.Relaxed);
+            const uint previous =
+                atomic_fetch_add<uint>(&inner->weak_refs, 1u, MemoryOrder.Relaxed);
+            if previous == 0xFFFFFFFFu { __rc_overflow(); }
             return WeakArc<T>.__from_inner(inner as void*);
         }
     }
@@ -163,7 +178,11 @@ private:
     private void __retain_weak(ArcInner<T>* raw) {
         if raw == null { return; }
         // SAFETY: raw points to a live control block; add one weak handle.
-        unsafe { atomic_fetch_add<uint>(&raw->weak_refs, 1u, MemoryOrder.Relaxed); }
+        unsafe {
+            const uint previous =
+                atomic_fetch_add<uint>(&raw->weak_refs, 1u, MemoryOrder.Relaxed);
+            if previous == 0xFFFFFFFFu { __rc_overflow(); }
+        }
     }
 
     private void __drop_weak(ArcInner<T>* raw) {
@@ -225,16 +244,17 @@ public:
             uint observed = 0u;
             // SAFETY: inner is live while this weak handle exists.
             unsafe {
-                observed = atomic_load<uint>(&inner->strong, MemoryOrder.Acquire);
+                observed = atomic_load<uint>(&inner->strong, MemoryOrder.Relaxed);
             }
             if observed == 0u { return None; }
+            if observed == 0xFFFFFFFFu { __rc_overflow(); }
             uint expected = observed;
             bool taken = false;
-            // SAFETY: CAS takes one strong ownership only when the count is nonzero.
+            // SAFETY: CAS increments only a nonzero, non-maximum strong count.
             unsafe {
                 taken = atomic_compare_exchange<uint>(&inner->strong, expected,
-                                                      observed + 1u, MemoryOrder.AcqRel,
-                                                      MemoryOrder.Acquire);
+                                                      observed + 1u, MemoryOrder.Acquire,
+                                                      MemoryOrder.Relaxed);
             }
             if taken {
                 // SAFETY: the CAS added one strong reference on the live control block.
@@ -309,8 +329,11 @@ public:
 
     public Rc(const ref Rc<T> other) {
         inner = other.inner;
-        // SAFETY: single-thread non-atomic strong count.
-        unsafe { inner->strong = inner->strong + 1u; }
+        // SAFETY: single-thread non-atomic strong count; overflow terminates.
+        unsafe {
+            if inner->strong == 0xFFFFFFFFu { __rc_overflow(); }
+            inner->strong = inner->strong + 1u;
+        }
     }
 
     public Rc(move Rc<T> other) {
@@ -321,8 +344,11 @@ public:
     public void operator=(const ref Rc<T> other) {
         if (&other == this) { return; }
         RcInner<T>* next = other.inner;
-        // SAFETY: single-thread non-atomic strong count.
-        unsafe { next->strong = next->strong + 1u; }
+        // SAFETY: single-thread non-atomic strong count; overflow terminates.
+        unsafe {
+            if next->strong == 0xFFFFFFFFu { __rc_overflow(); }
+            next->strong = next->strong + 1u;
+        }
         RcInner<T>* previous = inner;
         inner = next;
         __drop_strong(previous);
@@ -369,6 +395,7 @@ public:
         // SAFETY: strip the read-only view to update the non-atomic weak count.
         unsafe {
             raw = (inner as void*) as RcInner<T>*;
+            if raw->weak_refs == 0xFFFFFFFFu { __rc_overflow(); }
             raw->weak_refs = raw->weak_refs + 1u;
             return Weak<T>.__from_inner(raw as void*);
         }
@@ -404,8 +431,11 @@ public:
 
     public Weak(const ref Weak<T> other) {
         inner = other.inner;
-        // SAFETY: single-thread non-atomic weak count.
-        unsafe { inner->weak_refs = inner->weak_refs + 1u; }
+        // SAFETY: single-thread non-atomic weak count; overflow terminates.
+        unsafe {
+            if inner->weak_refs == 0xFFFFFFFFu { __rc_overflow(); }
+            inner->weak_refs = inner->weak_refs + 1u;
+        }
     }
 
     public Weak(move Weak<T> other) {
@@ -416,8 +446,11 @@ public:
     public void operator=(const ref Weak<T> other) {
         if (&other == this) { return; }
         RcInner<T>* next = other.inner;
-        // SAFETY: single-thread non-atomic weak count.
-        unsafe { next->weak_refs = next->weak_refs + 1u; }
+        // SAFETY: single-thread non-atomic weak count; overflow terminates.
+        unsafe {
+            if next->weak_refs == 0xFFFFFFFFu { __rc_overflow(); }
+            next->weak_refs = next->weak_refs + 1u;
+        }
         RcInner<T>* previous = inner;
         inner = next;
         __drop_weak(previous);
@@ -444,6 +477,7 @@ public:
         unsafe {
             raw = (inner as void*) as RcInner<T>*;
             if raw->strong == 0u { return None; }
+            if raw->strong == 0xFFFFFFFFu { __rc_overflow(); }
             raw->strong = raw->strong + 1u;
             return Some(Rc<T>.__from_inner(raw as void*));
         }

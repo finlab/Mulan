@@ -6690,6 +6690,35 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 905 — 2026-12-24
+
+Concurrency audit follow-up: reference-count overflow aborts, join error handling, and
+spec clarifications for the remaining low-risk items.
+
+- **Reference-count overflow (`13 S13.2.R00.2/R04.8`, `std.rc`)**: `Arc`/`WeakArc`/`Rc`/`Weak`
+  strong and weak increments now check the 32-bit counter and abort through the new
+  compiler-emitted runtime hook `muc_rt_rc_overflow` (`muc: reference count overflow`)
+  instead of wrapping. `WeakArc::upgrade` now uses the spec order (Relaxed load,
+  Acquire/Relaxed CAS) and aborts when the strong count is at its maximum.
+- **Join error handling**: `JoinHandle::join` keeps the OS-thread handle and result slot
+  when `muc_rt_thread_join` returns non-OK (for example a self-join attempted from the
+  thread itself) and throws `InvalidOperationError`, so a later join from the owning
+  thread succeeds. Generated task joins (`TaskJoinStmt`/`TaskListJoinStmt`) now abort with
+  `muc: task join failed (status N)` when the runtime reports a non-OK status (defensive
+  invariant check; normal schedules never take this path).
+- **Spec clarifications**: concurrent container `K::hash` is a const pure function computed
+  outside the shard lock for shard selection; `equals` and table access stay under the shard
+  lock (`concurrent-api.md` §4, `hash-api.md` §2.2; removed the stale "known deviation"
+  pointer). `TaskLimitError` remains a reserved `std.task` error type not thrown in 0.1
+  (`sync-api.md` §7). Scheduler fairness is not promised (cooperative scheduling) and the
+  shared-class `lock{}` no-yield check stays debug-only (`runtime-abi.md` §8.3). Remaining
+  0.2 items (pre-main runtime init, attach_thread, task-local, timers, Atomic wait/notify,
+  timeouts, TaskGroup exception list) stay out of 0.1 scope per decision 162.
+- **Tests**: new `rc_arc_overflow_abort`, `rc_rc_overflow_abort`,
+  `rc_weak_arc_overflow_abort`, `rc_weak_overflow_abort`, `rc_upgrade_overflow_abort`,
+  `thread_join_retry`. Regression 1600/1600, CTest 344/344, unit 668/668; clean build zero
+  warnings. Overflow aborts were also checked under `--eh=none` and `--release`.
+
 #### build 904 — 2026-12-24
 
 `Box<T>` implementation and `std.core.utils` prelude consolidation.

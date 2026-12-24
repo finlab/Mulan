@@ -1112,6 +1112,43 @@ namespace codegen_detail {
       builder.CreateCall(abort_);
       builder.CreateUnreachable();
     }
+
+    // Library reference-count overflow (std.rc) must abort in every build mode, including
+    // --eh=none/--release without a linked runtime object, so emit the hook into the
+    // module alongside the other generated runtime helpers.
+    llvm::Function* rc_overflow_hook = llvm::Function::Create(
+        llvm::FunctionType::get(void_type, {}, false),
+        llvm::Function::ExternalLinkage, "muc_rt_rc_overflow", *module_);
+    {
+      llvm::IRBuilder<> builder(
+          llvm::BasicBlock::Create(context_, "entry", rc_overflow_hook));
+      builder.CreateCall(printf_, {string_literal("muc: reference count overflow\n")});
+      builder.CreateCall(fflush_,
+                         {llvm::ConstantPointerNull::get(
+                             llvm::PointerType::getUnqual(context_))});
+      builder.CreateCall(abort_);
+      builder.CreateUnreachable();
+    }
+  }
+
+  void Generator::emit_task_join_status_check(llvm::IRBuilder<>& builder,
+                                              llvm::Value* status) {
+    llvm::Type* i32 = llvm::Type::getInt32Ty(context_);
+    llvm::BasicBlock* failed =
+        llvm::BasicBlock::Create(context_, "join.fail", current_llvm_function_);
+    llvm::BasicBlock* ok =
+        llvm::BasicBlock::Create(context_, "join.ok", current_llvm_function_);
+    builder.CreateCondBr(
+        builder.CreateICmpNE(status, llvm::ConstantInt::get(i32, 0)), failed, ok);
+    builder.SetInsertPoint(failed);
+    llvm::Value* format = string_literal("muc: task join failed (status %d)\n");
+    builder.CreateCall(printf_, {format, status});
+    builder.CreateCall(fflush_,
+                       {llvm::ConstantPointerNull::get(
+                           llvm::PointerType::getUnqual(context_))});
+    builder.CreateCall(abort_);
+    builder.CreateUnreachable();
+    builder.SetInsertPoint(ok);
   }
 
 
