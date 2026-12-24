@@ -6690,6 +6690,33 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 894 — 2026-12-24
+
+Task runtime address wait/wake hooks (`muc_rt_wait32`/`muc_rt_wake32`; spec
+`Mulan-Agents:spec/design_spec/runtime-abi.md` §8.3; plan S2a).
+
+- `runtime/task/muc_task.h` (runtime ABI version 6): `MucWaitStatus`
+  (`MUC_WAIT_OK/TIMEOUT/INVALID`) and the two hooks. `timeout_ns < 0` is the only
+  supported form in 0.1; `timeout_ns >= 0` returns `MUC_WAIT_INVALID`.
+- `runtime/task/muc_task.c`: 64-bucket address wait table protected by the scheduler lock,
+  with wait nodes embedded on the waiting task's fiber stack or the waiting OS thread's
+  stack. `wait32` validates a non-null 4-byte-aligned address, returns immediately when the
+  word differs from `expected`, rechecks under the lock and then parks the task (carrier
+  keeps running) or, for a plain OS thread, blocks on a per-waiter condition variable.
+  `wake32` unlinks and wakes up to `count` waiters on the address (`count < 0` all,
+  `count == 0` no-op), covering task waiters and OS-thread waiters; it does not establish
+  happens-before. Lazy `muc_task_runtime_init` when a wait starts outside a task.
+- Driver: a module that references `@muc_rt_wait32`/`@muc_rt_wake32` links the task runtime
+  object even without `para`/task spawn statements.
+- Tests: 4 new unit tests (`wait32_validates_arguments_and_rechecks_value`,
+  `wait32_wakes_task_on_other_carrier`, `wait32_wake_count_wakes_one_waiter_at_a_time`,
+  `wait32_blocks_and_wakes_os_thread`); unit 662/662, full CTest 342/342, regression
+  1546/1546 unchanged. Clean build adds no new warnings (C runtime compiles under the test
+  configuration).
+- Performance/size: no existing scheduler or sync-primitive path changes; the hooks are only
+  referenced by the new wait table. No L1 benchmark or linked-size comparison was run, so no
+  "faster/smaller" claim is made.
+
 #### build 893 — 2026-12-24
 
 `std.atomic` and compiler atomic operations (spec: `Mulan-Agents:spec/lib_spec/atomic-api.md`,

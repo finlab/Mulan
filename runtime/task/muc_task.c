@@ -128,6 +128,23 @@ typedef struct MucRuntime {
 
 static MucRuntime g_runtime;
 
+// Address-keyed wait table for `muc_rt_wait32`/`muc_rt_wake32`. Buckets are protected
+// by g_runtime.lock. Wait nodes live on the waiting task's fiber stack (stable across
+// suspension) or on the waiting OS thread's stack; wake unlinks them before returning.
+#define MUC_WAIT_BUCKETS 64u
+typedef struct MucWaitNode {
+  struct MucWaitNode* next;
+  MucTask* task;  // non-NULL for a fiber task waiter, NULL for an OS-thread waiter
+  int woken;      // OS-thread waiter flag
+  MucCond cond;   // OS-thread waiter condition variable
+} MucWaitNode;
+
+static MucWaitNode* g_wait_buckets[MUC_WAIT_BUCKETS];
+
+static unsigned wait_bucket_index(void* address) {
+  return (unsigned)((((uintptr_t)address) >> 2) & (MUC_WAIT_BUCKETS - 1u));
+}
+
 // A task may resume on a different carrier thread after a context switch; volatile keeps
 // the compiler from caching these thread-local values across a switch.
 static _Thread_local MucCarrier* volatile tls_carrier = NULL;
@@ -509,6 +526,7 @@ MucTaskStatus muc_task_runtime_init_config(const MucTaskConfig* config) {
     return MUC_TASK_ERR_INVALID_ARGUMENT;
   }
   memset(&g_runtime, 0, sizeof(g_runtime));
+  memset(g_wait_buckets, 0, sizeof(g_wait_buckets));
   if (!mutex_init(&g_runtime.lock)) return MUC_TASK_ERR_OUT_OF_MEMORY;
   if (!cond_init(&g_runtime.work_cond)) {
     mutex_destroy(&g_runtime.lock);
@@ -1163,6 +1181,87 @@ void muc_task_rwlock_write_unlock(MucTaskRwLock* lock) {
   lock->writer = 0;
   wake_waiters_locked(&lock->waiters);
   cond_broadcast(&g_runtime.work_cond);
+  mutex_unlock(&g_runtime.lock);
+}
+
+MucWaitStatus muc_rt_wait32(void* address, uint32_t expected, int64_t timeout_ns) {
+  if (address == NULL || (((uintptr_t)address) & 3u) != 0) return MUC_WAIT_INVALID;
+  if (timeout_ns >= 0) return MUC_WAIT_INVALID;
+  uint32_t* word = (uint32_t*)address;
+  if (__atomic_load_n(word, __ATOMIC_ACQUIRE) != expected) return MUC_WAIT_OK;
+  check_no_yield_locked();
+  if (!g_runtime.initialized) {
+    // A lock/condvar outside any task triggers the same lazy initialization a first
+    // spawn would; std.sync programs without tasks still get a usable wait table.
+    if (muc_task_runtime_init() != MUC_TASK_OK) return MUC_WAIT_INVALID;
+  }
+  const unsigned bucket = wait_bucket_index(address);
+  MucTask* self = current_task_tls();
+  if (self != NULL && tls_carrier != NULL) {
+    MucWaitNode node;
+    node.next = NULL;
+    node.task = self;
+    node.woken = 0;
+    mutex_lock(&g_runtime.lock);
+    if (__atomic_load_n(word, __ATOMIC_ACQUIRE) != expected) {
+      mutex_unlock(&g_runtime.lock);
+      return MUC_WAIT_OK;
+    }
+    node.next = g_wait_buckets[bucket];
+    g_wait_buckets[bucket] = &node;
+    check_no_yield_locked();
+    self->state = MUC_TASK_BLOCKED;
+    mutex_unlock(&g_runtime.lock);
+    muc_ctx_switch(&self->context, &current_carrier_tls()->root_context);
+    return MUC_WAIT_OK;
+  }
+  // Plain OS thread (or the main thread before it becomes a root task): block on a
+  // per-waiter condition variable while releasing the wait-table lock.
+  MucWaitNode node;
+  node.next = NULL;
+  node.task = NULL;
+  node.woken = 0;
+  if (!cond_init(&node.cond)) return MUC_WAIT_INVALID;
+  mutex_lock(&g_runtime.lock);
+  if (__atomic_load_n(word, __ATOMIC_ACQUIRE) != expected) {
+    mutex_unlock(&g_runtime.lock);
+    cond_destroy(&node.cond);
+    return MUC_WAIT_OK;
+  }
+  node.next = g_wait_buckets[bucket];
+  g_wait_buckets[bucket] = &node;
+  while (!node.woken) cond_wait(&node.cond, &g_runtime.lock);
+  mutex_unlock(&g_runtime.lock);
+  cond_destroy(&node.cond);
+  return MUC_WAIT_OK;
+}
+
+void muc_rt_wake32(void* address, int32_t count) {
+  if (address == NULL || (((uintptr_t)address) & 3u) != 0 || count == 0) return;
+  if (!g_runtime.initialized) return;
+  const unsigned bucket = wait_bucket_index(address);
+  int woken_tasks = 0;
+  mutex_lock(&g_runtime.lock);
+  MucWaitNode** link = &g_wait_buckets[bucket];
+  int32_t woken = 0;
+  while (*link != NULL && (count < 0 || woken < count)) {
+    MucWaitNode* node = *link;
+    *link = node->next;
+    node->next = NULL;
+    ++woken;
+    if (node->task != NULL) {
+      MucTask* task = node->task;
+      if (task->state == MUC_TASK_BLOCKED) {
+        task->state = MUC_TASK_READY;
+        if (task->running_on == NULL) enqueue_task_locked(task);
+        ++woken_tasks;
+      }
+    } else {
+      node->woken = 1;
+      cond_broadcast(&node->cond);
+    }
+  }
+  if (woken_tasks > 0) cond_broadcast(&g_runtime.work_cond);
   mutex_unlock(&g_runtime.lock);
 }
 

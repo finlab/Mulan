@@ -15,7 +15,7 @@
 extern "C" {
 #endif
 
-#define MUC_TASK_RUNTIME_VERSION 5u
+#define MUC_TASK_RUNTIME_VERSION 6u
 #define MUC_TASK_DEFAULT_STACK_BYTES (256u * 1024u)
 #define MUC_TASK_MIN_STACK_BYTES (16u * 1024u)
 #define MUC_TASK_MAX_STACK_BYTES (1024u * 1024u * 1024u)
@@ -126,6 +126,27 @@ void muc_task_stack_check(void);
 // destructors for task-local values remain pending (16 S16.5.R02).
 void* muc_task_local_get(void);
 void muc_task_local_set(void* value);
+
+// Address-keyed blocking wait/wake (16 S16.3.R02.12, runtime-abi.md §8.3).
+// `address` must point to a 4-byte naturally aligned atomic word maintained by the
+// caller with std.atomic. `wait32`:
+//   - returns MUC_WAIT_INVALID when address is null/misaligned or timeout_ns >= 0
+//     (0.1 supports only timeout_ns < 0, i.e. infinite);
+//   - returns immediately when the word does not equal `expected`;
+//   - otherwise parks the current task (carrier keeps scheduling) or blocks a plain
+//     OS thread until woken. Spurious wake-ups are allowed: callers re-check the word.
+// `wake32` wakes at most `count` waiters on the same address (`count < 0` = all,
+// `count == 0` = no-op); it covers task waiters and OS-thread waiters. wait/wake are
+// wake-up hints only: they do not establish happens-before; callers order the word with
+// release/acquire. `timeout_ns >= 0` is reserved for the timer stage.
+typedef enum MucWaitStatus {
+  MUC_WAIT_OK = 0,
+  MUC_WAIT_TIMEOUT = 1,
+  MUC_WAIT_INVALID = 2,
+} MucWaitStatus;
+
+MucWaitStatus muc_rt_wait32(void* address, uint32_t expected, int64_t timeout_ns);
+void muc_rt_wake32(void* address, int32_t count);
 
 #ifdef __cplusplus
 }

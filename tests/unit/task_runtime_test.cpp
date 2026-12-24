@@ -7,7 +7,9 @@
 // concept:   task runtime
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
+#include <thread>
 #include <vector>
 
 #include "muc_task.h"
@@ -495,7 +497,109 @@ void local_task_entry(void* argument) {
   if (muc_task_local_get() != probe->marker) probe->after_yield = nullptr;
 }
 
+struct WaitCountProbe {
+  alignas(8) std::uint32_t word = 0;
+  std::atomic<int> ready{0};
+  std::atomic<int> finished{0};
+};
+
+void wait_count_entry(void* argument) {
+  auto* probe = static_cast<WaitCountProbe*>(argument);
+  probe->ready.fetch_add(1);
+  while (__atomic_load_n(&probe->word, __ATOMIC_ACQUIRE) == 0) {
+    if (muc_rt_wait32(&probe->word, 0, -1) != MUC_WAIT_OK) return;
+  }
+  probe->finished.fetch_add(1);
+}
+
 }  // namespace
+
+MU_TEST(task, wait32_validates_arguments_and_rechecks_value) {
+  CHECK_EQ(muc_rt_wait32(nullptr, 0, -1), MUC_WAIT_INVALID);
+  alignas(8) std::uint32_t word = 0;
+  CHECK_EQ(muc_rt_wait32(reinterpret_cast<char*>(&word) + 1, 0, -1),
+           MUC_WAIT_INVALID);
+  CHECK_EQ(muc_rt_wait32(&word, 0, 0), MUC_WAIT_INVALID);
+  // Value already differs from expected: return without blocking or initializing.
+  word = 7;
+  CHECK_EQ(muc_rt_wait32(&word, 0, -1), MUC_WAIT_OK);
+  CHECK_EQ(muc_rt_wait32(&word, 7, 100), MUC_WAIT_INVALID);
+  muc_rt_wake32(&word, 1);  // no waiter: no-op
+  muc_rt_wake32(&word, 0);
+}
+
+MU_TEST(task, wait32_wakes_task_on_other_carrier) {
+  CHECK_EQ(init_multi(2), MUC_TASK_OK);
+  alignas(8) std::uint32_t word = 0;
+  std::atomic<int> entered{0};
+  const auto wait_target = &word;
+  auto entry = +[](void* argument) {
+    auto* state = static_cast<std::pair<std::uint32_t*, std::atomic<int>*>*>(argument);
+    state->second->fetch_add(1);
+    while (__atomic_load_n(state->first, __ATOMIC_ACQUIRE) == 0) {
+      if (muc_rt_wait32(state->first, 0, -1) != MUC_WAIT_OK) return;
+    }
+  };
+  std::pair<std::uint32_t*, std::atomic<int>*> state{wait_target, &entered};
+  MucTask* task = nullptr;
+  CHECK_EQ(muc_task_spawn(entry, &state, 0, &task), MUC_TASK_OK);
+  // Wait until the waiter has run; it may already be parked or about to recheck.
+  for (int i = 0; i < 1000000 && entered.load() == 0; ++i) {
+    std::this_thread::yield();
+  }
+  CHECK_EQ(entered.load(), 1);
+  std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  __atomic_store_n(&word, 1, __ATOMIC_RELEASE);
+  muc_rt_wake32(&word, -1);
+  CHECK_EQ(muc_task_join(task, nullptr), MUC_TASK_OK);
+  muc_task_runtime_shutdown();
+}
+
+MU_TEST(task, wait32_wake_count_wakes_one_waiter_at_a_time) {
+  CHECK_EQ(init_single(), MUC_TASK_OK);
+  WaitCountProbe probe;
+  MucTask* first = nullptr;
+  MucTask* second = nullptr;
+  CHECK_EQ(muc_task_spawn(wait_count_entry, &probe, 0, &first), MUC_TASK_OK);
+  CHECK_EQ(muc_task_spawn(wait_count_entry, &probe, 0, &second), MUC_TASK_OK);
+  // Each yield runs one ready task until it parks on the wait.
+  for (int i = 0; i < 100 && probe.ready.load() < 2; ++i) muc_task_yield();
+  CHECK_EQ(probe.ready.load(), 2);
+  muc_task_yield();
+  muc_task_yield();
+  __atomic_store_n(&probe.word, 1, __ATOMIC_RELEASE);
+  muc_rt_wake32(&probe.word, 1);
+  muc_task_yield();
+  CHECK_EQ(probe.finished.load(), 1);
+  muc_task_yield();
+  CHECK_EQ(probe.finished.load(), 1);
+  muc_rt_wake32(&probe.word, 1);
+  muc_task_yield();
+  CHECK_EQ(probe.finished.load(), 2);
+  CHECK_EQ(muc_task_join(first, nullptr), MUC_TASK_OK);
+  CHECK_EQ(muc_task_join(second, nullptr), MUC_TASK_OK);
+  muc_task_runtime_shutdown();
+}
+
+MU_TEST(task, wait32_blocks_and_wakes_os_thread) {
+  CHECK_EQ(init_single(), MUC_TASK_OK);
+  alignas(8) std::uint32_t word = 0;
+  std::atomic<int> stage{0};
+  std::thread waiter([&]() {
+    stage.fetch_add(1);
+    while (__atomic_load_n(&word, __ATOMIC_ACQUIRE) == 0) {
+      if (muc_rt_wait32(&word, 0, -1) != MUC_WAIT_OK) return;
+    }
+    stage.fetch_add(1);
+  });
+  while (stage.load() < 1) std::this_thread::yield();
+  std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  __atomic_store_n(&word, 1, __ATOMIC_RELEASE);
+  muc_rt_wake32(&word, 1);
+  waiter.join();
+  CHECK_EQ(stage.load(), 2);
+  muc_task_runtime_shutdown();
+}
 
 MU_TEST(task, local_slot_is_per_task_and_survives_yield) {
   CHECK_EQ(init_multi(2), MUC_TASK_OK);
