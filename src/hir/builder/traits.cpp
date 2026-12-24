@@ -1006,6 +1006,36 @@ bool HirBuilder::type_sendable(TypeId type,
   // use a non-atomic owner, so String is not Send there.
   if (is_string_type(type)) return !single_threaded_;
   if (!seen.insert(type.value()).second) return true;
+  // Library-declared capabilities (16 S16.1.R08.4): structural derivation would treat
+  // raw pointers and atomic words as sendable/shareable, so these types are explicit.
+  if (is_std_type(type, "std.rc", "Rc") || is_std_type(type, "std.rc", "Weak")) return false;
+  if (const auto arg = std_generic_type_argument(type, "std.rc", "Arc")) {
+    return type_sendable(*arg, seen) && type_shareable(*arg, seen);
+  }
+  if (const auto arg = std_generic_type_argument(type, "std.rc", "WeakArc")) {
+    return type_sendable(*arg, seen) && type_shareable(*arg, seen);
+  }
+  if (is_std_type(type, "std.atomic", "Atomic")) return true;
+  if (const auto arg = std_generic_type_argument(type, "std.sync", "Mutex")) {
+    return type_sendable(*arg, seen);
+  }
+  if (const auto arg = std_generic_type_argument(type, "std.sync", "SpinLock")) {
+    return type_sendable(*arg, seen);
+  }
+  if (const auto arg = std_generic_type_argument(type, "std.sync", "RwLock")) {
+    return type_sendable(*arg, seen) && type_shareable(*arg, seen);
+  }
+  if (is_std_type(type, "std.sync", "Condvar") || is_std_type(type, "std.sync", "Once") ||
+      is_std_type(type, "std.sync", "Barrier") ||
+      is_std_type(type, "std.sync", "Semaphore")) {
+    return true;
+  }
+  if (std_generic_type_argument(type, "std.sync", "MutexGuard") ||
+      std_generic_type_argument(type, "std.sync", "SpinLockGuard") ||
+      std_generic_type_argument(type, "std.sync", "RwLockReadGuard") ||
+      std_generic_type_argument(type, "std.sync", "RwLockWriteGuard")) {
+    return false;
+  }
   switch (types_.kind(type)) {
     case TypeKind::Struct:
     case TypeKind::Union:
@@ -1046,6 +1076,35 @@ bool HirBuilder::type_shareable(TypeId type,
   // use a non-atomic owner, so String is not Send there.
   if (is_string_type(type)) return !single_threaded_;
   if (!seen.insert(type.value()).second) return true;
+  // Library-declared capabilities (16 S16.1.R08.4).
+  if (is_std_type(type, "std.rc", "Rc") || is_std_type(type, "std.rc", "Weak")) return false;
+  if (const auto arg = std_generic_type_argument(type, "std.rc", "Arc")) {
+    return type_sendable(*arg, seen) && type_shareable(*arg, seen);
+  }
+  if (const auto arg = std_generic_type_argument(type, "std.rc", "WeakArc")) {
+    return type_sendable(*arg, seen) && type_shareable(*arg, seen);
+  }
+  if (is_std_type(type, "std.atomic", "Atomic")) return true;
+  if (const auto arg = std_generic_type_argument(type, "std.sync", "Mutex")) {
+    return type_sendable(*arg, seen);
+  }
+  if (const auto arg = std_generic_type_argument(type, "std.sync", "SpinLock")) {
+    return type_sendable(*arg, seen);
+  }
+  if (const auto arg = std_generic_type_argument(type, "std.sync", "RwLock")) {
+    return type_sendable(*arg, seen) && type_shareable(*arg, seen);
+  }
+  if (is_std_type(type, "std.sync", "Condvar") || is_std_type(type, "std.sync", "Once") ||
+      is_std_type(type, "std.sync", "Barrier") ||
+      is_std_type(type, "std.sync", "Semaphore")) {
+    return true;
+  }
+  if (std_generic_type_argument(type, "std.sync", "MutexGuard") ||
+      std_generic_type_argument(type, "std.sync", "SpinLockGuard") ||
+      std_generic_type_argument(type, "std.sync", "RwLockReadGuard") ||
+      std_generic_type_argument(type, "std.sync", "RwLockWriteGuard")) {
+    return false;
+  }
   switch (types_.kind(type)) {
     case TypeKind::Struct:
     case TypeKind::Union:

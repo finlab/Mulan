@@ -257,6 +257,11 @@ class HirBuilder {
       std::string_view name) const;
   [[nodiscard]] std::optional<TypeId> atomic_element_type(TypeId type) const;
   [[nodiscard]] bool is_memory_order_type(TypeId type) const;
+  // std-library type identification for declared capability overrides (16 S16.1.R08.4).
+  [[nodiscard]] bool is_std_type(TypeId type, std::string_view unit_name,
+                                 std::string_view type_name) const;
+  [[nodiscard]] std::optional<TypeId> std_generic_type_argument(
+      TypeId type, std::string_view unit_name, std::string_view type_name) const;
   [[nodiscard]] std::optional<hir::AtomicOrder> atomic_order_argument(
       const ast::Expr* expression, Span span);
   [[nodiscard]] HirExprId build_builtin_atomic(const ast::CallExpr& call, BuiltinKind kind,

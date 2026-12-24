@@ -353,18 +353,6 @@ TypeId HirBuilder::lower_type_impl(const ast::TypeExpr& type) {
         return option_variant_type(arguments[0], type.span);
       } else if (!qualified_unit.has_value() && name == "Result" && arguments.size() == 2) {
         return result_variant_type(arguments[0], arguments[1], type.span);
-      } else if (!qualified_unit.has_value() && name == "Weak" && arguments.size() == 1) {
-        if (!types_.is_class(arguments[0])) {
-          error(type.span, DiagId::SemaTypeMismatch,
-                "Weak<T> requires a class type argument");
-          return types_.error_type();
-        }
-        if (types_.is_shared_class(arguments[0])) {
-          error(type.span, DiagId::SemaUnsupported,
-                "weak references to a shared class are not supported in 0.1");
-          return types_.error_type();
-        }
-        return types_.weak_to(arguments[0]);
       } else if (aliases_.contains(std::string(name))) {
         const auto alias = find_alias(name, type.span);
         if (!alias.has_value()) return types_.error_type();
@@ -506,6 +494,21 @@ TypeId HirBuilder::lower_type_impl(const ast::TypeExpr& type) {
                                  type.span);
         return instantiate_generic_class(selected_generic, type_arguments,
                                          value_arguments, type.span);
+      } else if (!qualified_unit.has_value() && name == "Weak" && arguments.size() == 1) {
+        // Built-in weak class reference (`Weak<C>`, also written as a `weak` field).
+        // When `std.rc` is imported, its generic `Weak<T>` class above takes precedence
+        // (13 S13.2.R04); without it the class weak-reference form remains available.
+        if (!types_.is_class(arguments[0])) {
+          error(type.span, DiagId::SemaTypeMismatch,
+                "Weak<T> requires a class type argument");
+          return types_.error_type();
+        }
+        if (types_.is_shared_class(arguments[0])) {
+          error(type.span, DiagId::SemaUnsupported,
+                "weak references to a shared class are not supported in 0.1");
+          return types_.error_type();
+        }
+        return types_.weak_to(arguments[0]);
       } else if (const auto generic_union = generic_union_decls_.find(std::string(name));
                  generic_union != generic_union_decls_.end() &&
                  !generic_union->second.empty()) {

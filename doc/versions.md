@@ -6690,6 +6690,39 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 896 — 2026-12-24
+
+`std.rc`: reference-counted ownership library and declared library capabilities (plan S3;
+spec `Mulan-Agents:spec/lib_spec/sync-api.md` §3, 13 S13.2).
+
+- `libs/std/rc.mu`: `Arc<T>` / `WeakArc<T>` (atomic counters, `T: sendable & shareable &
+  movable`) and `Rc<T>` / `Weak<T>` (plain non-atomic counters, `T: movable`). Each owns a
+  generic control block (`strong` + `weak` counts 32-bit unsigned; `weak` includes a token
+  held while any strong handle exists, so concurrent last-strong/last-weak drops cannot both
+  free the block). Public API: `Arc(T)`/`Rc(T)`, `value() const -> const ref T`,
+  `downgrade() const`, `strong_count()`/`weak_count()`, `WeakArc::upgrade()` /
+  `Weak<T>::upgrade() -> Option<...>`; copy/move constructors and assignments, destructors;
+  manual lifecycle hooks. `Arc` uses Relaxed retain, AcqRel release/upgrade CAS (no
+  resurrection from zero); `Rc` uses plain increments/decrements. `std.rc` is loaded on
+  demand.
+- Compiler capabilities (`src/hir/builder/std_capabilities.cpp`, `traits.cpp`): declared
+  library overrides for `Arc`/`WeakArc` (sendable & shareable iff `T: sendable & shareable`),
+  `Rc`/`Weak` (never), `Atomic` (always), and the `std.sync` types
+  (`Mutex`/`SpinLock`/`RwLock` payload rules, `Condvar`/`Once`/`Barrier`/`Semaphore`
+  always, guards never) ahead of the `std.sync` library landing.
+- Type name resolution (`src/hir/builder/type.cpp`): a visible generic class named `Weak`
+  (from `use std.rc;`) now wins over the built-in class weak-reference form
+  `Weak<C>`; without `std.rc` imported the built-in weak reference form is unchanged, so
+  existing weak-field tests keep passing.
+- Tests: new regression `std_rc_core` (Arc/WeakArc counts, copy/move, downgrade/upgrade,
+  stale weak, `Arc<Atomic<int>>` cross-task counter via `para`, nested `Arc<Arc<int>>`,
+  Rc/Weak); negative `rc_capture_not_sendable` (`E_THREAD_CAPTURE_NOT_SENDABLE`) and
+  `rc_arc_payload_not_shareable` (`E_SEMA_TYPE_MISMATCH`). Full regression 1549/1549, CTest
+  342/342; unit count unchanged (663/663 in the standalone runner).
+- Known limitation: 32-bit counters do not actively trap overflow in this first landing
+  (spec S13.2.R04.8 asks terminate/abort); no L1 benchmark or linked-size comparison was run,
+  so no "faster/smaller" claim is made.
+
 #### build 895 — 2026-12-24
 
 Task runtime root task model for the main thread (plan S2b; 16 S16.6.R03; runtime-abi §8.3).
