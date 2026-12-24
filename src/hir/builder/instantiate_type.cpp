@@ -8,6 +8,7 @@
 
 #include "hir/hir_builder.hpp"
 #include "hir/builder/detail.hpp"
+#include "config/generic_limits.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -72,9 +73,10 @@ TypeId HirBuilder::instantiate_generic_class(
   }
 
   InstantiationDepthGuard depth_guard(generic_depth_);
-  if (generic_depth_ > 256) {
+  if (generic_depth_ > kGenericInstantiationLimit) {
     error(span, DiagId::SemaUnsupported,
-          "generic instantiation does not terminate (more than 256 nested instances)");
+          "generic instantiation does not terminate (more than " +
+              std::to_string(kGenericInstantiationLimit) + " nested instances)");
     return types_.error_type();
   }
   std::string display = std::string(interner_.view(declaration->name)) + "<";
@@ -670,9 +672,10 @@ TypeId HirBuilder::instantiate_generic_variant(
   }
 
   InstantiationDepthGuard depth_guard(generic_depth_);
-  if (generic_depth_ > 256) {
+  if (generic_depth_ > kGenericInstantiationLimit) {
     error(span, DiagId::SemaUnsupported,
-          "generic instantiation does not terminate (more than 256 nested instances)");
+          "generic instantiation does not terminate (more than " +
+              std::to_string(kGenericInstantiationLimit) + " nested instances)");
     return types_.error_type();
   }
   std::string display = std::string(interner_.view(declaration->name)) + "<";
@@ -798,9 +801,10 @@ TypeId HirBuilder::instantiate_generic_union(
   }
 
   InstantiationDepthGuard depth_guard(generic_depth_);
-  if (generic_depth_ > 256) {
+  if (generic_depth_ > kGenericInstantiationLimit) {
     error(span, DiagId::SemaUnsupported,
-          "generic instantiation does not terminate (more than 256 nested instances)");
+          "generic instantiation does not terminate (more than " +
+              std::to_string(kGenericInstantiationLimit) + " nested instances)");
     return types_.error_type();
   }
   std::string display = std::string(interner_.view(declaration->name)) + "<";

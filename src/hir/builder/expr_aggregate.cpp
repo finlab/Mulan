@@ -228,7 +228,8 @@ HirExprId HirBuilder::build_array_literal_expression(const ast::Expr& expr, Type
   if (literal.bracketed) {
     return build_bracketed_array_literal(literal, expected, expr.span);
   }
-  if (!types_.valid(expected) || types_.is_error(expected)) {
+  if (types_.is_error(expected)) return make_error(expr.span);
+  if (!types_.valid(expected)) {
     error(expr.span, DiagId::SemaTypeMismatch,
           "brace initializer '{...}' requires a struct or union type");
     return make_error(expr.span);

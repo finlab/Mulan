@@ -8,6 +8,7 @@
 
 #include "hir/hir_builder.hpp"
 #include "hir/builder/detail.hpp"
+#include "config/generic_limits.hpp"
 #include "hir/builder/infer_shared.hpp"
 
 #include <algorithm>
@@ -341,6 +342,7 @@ std::optional<FuncId> HirBuilder::resolve_generic_method(
               std::to_string(required_params) + " to " +
               std::to_string(declaration->params.size()) + " argument(s), got " +
               std::to_string(call.args.size()));
+    return std::nullopt;
   }
   const auto saved_bindings = type_bindings_;
   const auto saved_values = value_bindings_;
@@ -865,9 +867,10 @@ std::optional<FuncId> HirBuilder::resolve_generic_method(
                     std::to_string(location.line) + ")";
   }
   instance_notes.push_back(std::move(request_note));
-  if (current_instance_notes_.size() >= 256) {
+  if (current_instance_notes_.size() >= kGenericInstantiationLimit) {
     error(span, DiagId::SemaUnsupported,
-          "generic instantiation does not terminate (more than 256 nested instances)");
+          "generic instantiation does not terminate (more than " +
+              std::to_string(kGenericInstantiationLimit) + " nested instances)");
   } else {
     bodies_.push_back({id, declaration, nullptr, owner, this_local,
                        lowered.is_const_method, generic.unit, std::move(bindings),

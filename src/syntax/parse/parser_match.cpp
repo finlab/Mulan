@@ -209,13 +209,15 @@ ast::Stmt* Parser::parse_match_statement() {
     arm.span = peek().span;
     const std::size_t arm_begin = pos_;
     const std::uint32_t arm_id = peek().directive_arm;
-    const bool wildcard =
+    const bool else_spelling =
         at(TokenKind::KwElse) ||
-        (at(TokenKind::Identifier) &&
-         (token_text(peek()) == "_" || token_text(peek()) == "else"));
+        (at(TokenKind::Identifier) && token_text(peek()) == "else");
+    const bool wildcard =
+        else_spelling || (at(TokenKind::Identifier) && token_text(peek()) == "_");
     if (wildcard) {
       advance();
       arm.pattern = nullptr;
+      arm.is_else = else_spelling;
     } else {
       bool type_pattern = false;
       if (at_primitive_type() || at(TokenKind::Identifier)) {
@@ -341,13 +343,15 @@ ast::Expr* Parser::parse_match_expression() {
     arm.span = peek().span;
     const std::size_t arm_begin = pos_;
     const std::uint32_t arm_id = peek().directive_arm;
-    const bool wildcard =
+    const bool else_spelling =
         at(TokenKind::KwElse) ||
-        (at(TokenKind::Identifier) &&
-         (token_text(peek()) == "_" || token_text(peek()) == "else"));
+        (at(TokenKind::Identifier) && token_text(peek()) == "else");
+    const bool wildcard =
+        else_spelling || (at(TokenKind::Identifier) && token_text(peek()) == "_");
     if (wildcard) {
       advance();
       arm.pattern = nullptr;
+      arm.is_else = else_spelling;
     } else {
       bool type_pattern = false;
       if (at_primitive_type() || at(TokenKind::Identifier)) {

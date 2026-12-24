@@ -587,6 +587,19 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
                   synthesize_static_interface_default(*owner, *signature);
               if (!instance.has_value()) return make_error(expr.span);
               const hir::HirFunction& function = unit_.function(*instance);
+              const std::vector<ast::Param>& declared = signature->declaration->params;
+              std::size_t required = declared.size();
+              while (required > 0 && declared[required - 1].default_value != nullptr) {
+                --required;
+              }
+              if (call.args.size() < required || call.args.size() > declared.size()) {
+                error(expr.span, DiagId::SemaArgumentCount,
+                      "static method '" + std::string(interner_.view(member.field)) +
+                          "' expects " + std::to_string(required) + " to " +
+                          std::to_string(declared.size()) + " argument(s), got " +
+                          std::to_string(call.args.size()));
+                return make_error(expr.span);
+              }
               if (function.is_unsafe && unsafe_depth_ == 0) {
                 error(expr.span, DiagId::SemaUnsafeRequired,
                       "calling unsafe static method '" +
@@ -610,6 +623,7 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
                 args.push_back(materialize_copy(
                     build_argument(*call.args[i], parameter, expr.span), expr.span));
               }
+              fill_default_arguments(*instance, args, expr.span);
               note_call_arguments(*instance, 0, args, expr.span);
               HirExprId call_expr = add(function.return_type,
                                         hir::HirCall{*instance, std::move(args)});

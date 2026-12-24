@@ -545,6 +545,7 @@ struct MatchArmAst {
   Expr* guard = nullptr;
   BlockStmt* body = nullptr;  // block arm
   Stmt* single = nullptr;     // single-statement arm (may be ExprStmt for value arms)
+  bool is_else = false;       // wildcard written as `else` rather than `_`
 };
 
 // `match expr { ... }` in expression position; each arm yields a value.

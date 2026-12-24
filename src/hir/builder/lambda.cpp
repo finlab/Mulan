@@ -184,7 +184,8 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
         }
       }
       const TypeId field_type =
-          is_ref ? types_.pointer_to(capture_type) : capture_type;
+          is_ref ? types_.pointer_to(capture_type)
+                 : (is_weak ? types_.weak_to(capture_type) : capture_type);
       // Every ref capture stores an address; a by-value capture of a value that already
       // carries a borrow keeps carrying it. Weak captures own nothing.
       EscapeOrigins origins;
@@ -301,6 +302,13 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
   const int saved_move_barrier = move_barrier_depth_;
   // A lambda body is a separate function: `break`/`continue`/`return` cannot target the
   // enclosing function's loops or a `para` section.
+  std::unordered_set<InternedString> enclosing_names;
+  enclosing_names.reserve(saved_scope.size());
+  for (const auto& [name, local] : saved_scope) {
+    (void)local;
+    enclosing_names.insert(name);
+  }
+  lambda_enclosing_scopes_.push_back(std::move(enclosing_names));
   const int saved_loop_depth = loop_depth_;
   const int saved_para_depth = para_section_depth_;
   auto saved_para_floors = std::move(para_loop_floors_);
@@ -366,9 +374,10 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
     // updates the closure's own copy (persisting across calls) without writing the outer
     // variable. Weak and `[this]` captures keep their dedicated local bindings.
     const bool alias_env = !capture.is_ref && !capture.is_weak && !capture.is_this;
-    const TypeId local_type = (capture.is_ref || alias_env)
-                                  ? types_.pointer_to(capture.type)
-                                  : capture.type;
+    const TypeId local_type =
+        (capture.is_ref || alias_env) ? types_.pointer_to(capture.type)
+        : capture.is_weak           ? types_.weak_to(capture.type)
+                                    : capture.type;
     // A struct `[ref this]` already stores a pointer; it must not become a ref-to-pointer binding.
     const bool binding_is_ref =
         (capture.is_ref && !capture.struct_this) || alias_env;
@@ -384,13 +393,8 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
     } else {
       const HirExprId value =
           unit_.add_expr(local_type, lambda.span, hir::HirPlaceRead{place});
-      if (capture.is_weak) {
-        prologue.push_back(
-            unit_.add_stmt(lambda.span, hir::HirWeakBind{copy, value}));
-      } else {
-        prologue.push_back(unit_.add_stmt(
-            lambda.span, hir::HirAssign{hir::HirPlace{copy, {}}, value}));
-      }
+      prologue.push_back(unit_.add_stmt(
+          lambda.span, hir::HirAssign{hir::HirPlace{copy, {}}, value}));
     }
     if (capture.is_this) {
       current_this_ = copy;
@@ -612,6 +616,7 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
     const HirExprId finished = coerce(delegate_expr, expected, lambda.span);
     safe_delegate_exprs_[finished.value()] = lambda_captures_sendable;
     callable_sendable_depth_ = saved_callable_depth;
+    lambda_enclosing_scopes_.pop_back();
     return finished;
   }
   const TypeId function_type =
@@ -634,6 +639,7 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
   const HirExprId finished_value = coerce(function_value, expected, lambda.span);
   safe_delegate_exprs_[finished_value.value()] = true;
   callable_sendable_depth_ = saved_callable_depth;
+  lambda_enclosing_scopes_.pop_back();
   return finished_value;
 }
 }  // namespace muc

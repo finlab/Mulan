@@ -140,6 +140,7 @@ add_library(muc_core STATIC
   src/hir/builder/conformance.cpp
   src/hir/builder/symbols.cpp
   src/hir/builder/extensions.cpp
+  src/hir/builder/alias_graph.cpp
   src/hir/builder/interface_extensions.cpp
   src/hir/builder/extension_evidence.cpp
   src/hir/builder/std_protocols.cpp
@@ -550,6 +551,30 @@ if(MUC_BUILD_TESTS)
       -DEXPECT_STATUS=1
       "-DEXPECT_REGEX=no tests matched filter 'zzz_nomatch'"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/run_cli_reject.cmake")
+  add_test(NAME cli_value_options_space_form
+    COMMAND muc --check --eh none --bounds off --null off --overflow off "${MUC_MINIMAL}")
+  set_tests_properties(cli_value_options_space_form PROPERTIES
+    PASS_REGULAR_EXPRESSION "ok: ")
+  add_test(NAME cli_check_unknown_option_rejected
+    COMMAND ${CMAKE_COMMAND}
+      -DMUC=$<TARGET_FILE:muc>
+      "-DARGS=--check;--jobs;4;${MUC_MINIMAL}"
+      -DEXPECT_STATUS=2
+      "-DEXPECT_REGEX=unknown option '--jobs'"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/run_cli_reject.cmake")
+  add_test(NAME cli_list_tests_unknown_filter_rejected
+    COMMAND ${CMAKE_COMMAND}
+      -DMUC=$<TARGET_FILE:muc>
+      "-DARGS=--list-tests;--filter=zzz;${MUC_MINIMAL}"
+      -DEXPECT_STATUS=2
+      "-DEXPECT_REGEX=unknown option '--filter=zzz'"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/run_cli_reject.cmake")
+  add_test(NAME cli_build_cc_equals_form
+    COMMAND muc build "${MUC_MINIMAL}"
+            -o "${CMAKE_CURRENT_BINARY_DIR}/tests/minimal_cc_equals${CMAKE_EXECUTABLE_SUFFIX}"
+            "--cc=${CMAKE_C_COMPILER}")
+  set_tests_properties(cli_build_cc_equals_form PROPERTIES
+    PASS_REGULAR_EXPRESSION "ok: ")
 
   # The prelude core compiles eagerly when it is the entry unit; keep every body checked.
   set(MUC_PRELUDE "${CMAKE_CURRENT_SOURCE_DIR}/libs/std/core/string.mu")

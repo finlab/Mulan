@@ -702,8 +702,22 @@ std::optional<hir::HirPlace> HirBuilder::resolve_place_impl(const ast::Expr& tar
           unit_.add_stmt(target.span, hir::HirLocalDecl{temp, value}));
       return hir::HirPlace{temp, {}};
     }
-    error(target.span, DiagId::SemaUnknownName,
-          "unknown name '" + std::string(interner_.view(identifier.name)) + "'");
+    bool enclosing_local = false;
+    for (auto scope = lambda_enclosing_scopes_.rbegin();
+         scope != lambda_enclosing_scopes_.rend(); ++scope) {
+      if (scope->contains(identifier.name)) {
+        enclosing_local = true;
+        break;
+      }
+    }
+    if (current_is_lambda_ && enclosing_local) {
+      error(target.span, DiagId::LambdaCaptureMissing,
+            "variable '" + std::string(interner_.view(identifier.name)) +
+                "' is not captured; add it to the lambda capture list");
+    } else {
+      error(target.span, DiagId::SemaUnknownName,
+            "unknown name '" + std::string(interner_.view(identifier.name)) + "'");
+    }
     return std::nullopt;
   }
   if (target.kind == ast::NodeKind::This) {
@@ -715,7 +729,8 @@ std::optional<hir::HirPlace> HirBuilder::resolve_place_impl(const ast::Expr& tar
     }
     if (active_captures_ != nullptr) captured_this_ = true;
     if (current_this_.value() < current_->locals.size() &&
-        types_.is_class(current_->locals[current_this_.value()].type)) {
+        (types_.is_class(current_->locals[current_this_.value()].type) ||
+         types_.is_weak(current_->locals[current_this_.value()].type))) {
       return hir::HirPlace{current_this_, {}};
     }
     return hir::HirPlace{current_this_,

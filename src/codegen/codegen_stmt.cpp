@@ -556,42 +556,51 @@ namespace codegen_detail {
             }
             llvm::BasicBlock* ok =
                 llvm::BasicBlock::Create(context_, "cast.ok", current_llvm_function_);
-            builder.CreateCondBr(match, ok, current_blocks_->at(data.fail.value()));
+            llvm::Value* null_data = builder.CreateICmpEQ(
+                data_value,
+                llvm::ConstantPointerNull::get(
+                    llvm::PointerType::getUnqual(context_)));
+            llvm::Value* accept = builder.CreateOr(match, null_data);
+            builder.CreateCondBr(accept, ok, current_blocks_->at(data.fail.value()));
             builder.SetInsertPoint(ok);
             {
-              // A matched dynamic value has a non-null data pointer; the source itable flag
-              // selects the atomic retain for shared concrete classes.
-              llvm::Value* null_data = builder.CreateICmpEQ(
-                  data_value,
-                  llvm::ConstantPointerNull::get(
-                      llvm::PointerType::getUnqual(context_)));
+              // S09.5.R06.3/R07.3: a null dynamic value casts to null for both class and
+              // interface targets; no tag match or retain is needed.
+              const TypeId destination_type =
+                  current_function_->locals[data.destination.value()].type;
               llvm::BasicBlock* nonnull = llvm::BasicBlock::Create(
                   context_, "cast.retain", current_llvm_function_);
+              llvm::BasicBlock* null_store = llvm::BasicBlock::Create(
+                  context_, "cast.null", current_llvm_function_);
               llvm::BasicBlock* done = llvm::BasicBlock::Create(
                   context_, "cast.done", current_llvm_function_);
-              builder.CreateCondBr(null_data, done, nonnull);
+              builder.CreateCondBr(null_data, null_store, nonnull);
               builder.SetInsertPoint(nonnull);
+              // The source itable flag selects the atomic retain for shared concrete classes.
               emit_retain_dynamic(builder, data_value, source_itable);
+              if (types_.is_dynamic_interface(destination_type)) {
+                llvm::Value* table =
+                    builder.CreateCall(iface_table(data.concrete), {tag});
+                llvm::Value* destination_address = slot(data.destination);
+                builder.CreateStore(
+                    data_value,
+                    builder.CreateStructGEP(type(destination_type), destination_address, 0));
+                builder.CreateStore(
+                    table,
+                    builder.CreateStructGEP(type(destination_type), destination_address, 1));
+                builder.CreateStore(
+                    tag,
+                    builder.CreateStructGEP(type(destination_type), destination_address, 2));
+              } else {
+                builder.CreateStore(data_value, slot(data.destination));
+              }
+              builder.CreateBr(done);
+              builder.SetInsertPoint(null_store);
+              builder.CreateStore(
+                  llvm::Constant::getNullValue(type(destination_type)),
+                  slot(data.destination));
               builder.CreateBr(done);
               builder.SetInsertPoint(done);
-            }
-            const TypeId destination_type =
-                current_function_->locals[data.destination.value()].type;
-            if (types_.is_dynamic_interface(destination_type)) {
-              llvm::Value* table =
-                  builder.CreateCall(iface_table(data.concrete), {tag});
-              llvm::Value* destination_address = slot(data.destination);
-              builder.CreateStore(
-                  data_value,
-                  builder.CreateStructGEP(type(destination_type), destination_address, 0));
-              builder.CreateStore(
-                  table,
-                  builder.CreateStructGEP(type(destination_type), destination_address, 1));
-              builder.CreateStore(
-                  tag,
-                  builder.CreateStructGEP(type(destination_type), destination_address, 2));
-            } else {
-              builder.CreateStore(data_value, slot(data.destination));
             }
           } else if constexpr (std::is_same_v<T, mir::DynamicCallStmt>) {
             const TypeId dynamic_type =
@@ -1193,13 +1202,12 @@ namespace codegen_detail {
                 continue;
               }
               llvm::Value* capture = operand(builder, data.captures[i]);
-              const bool weak_capture = env_info.fields[i + 2].is_weak;
-              if (types_.is_class(capture_type)) {
-                if (weak_capture) {
-                  builder.CreateCall(weak_retain_hook_, {capture});
-                } else {
-                  emit_retain_handle(builder, capture_type, capture);
-                }
+              const bool weak_capture =
+                  env_info.fields[i + 2].is_weak || types_.is_weak(capture_type);
+              if (weak_capture) {
+                builder.CreateCall(weak_retain_hook_, {capture});
+              } else if (types_.is_class(capture_type)) {
+                emit_retain_handle(builder, capture_type, capture);
               } else if (types_.is_delegate(capture_type)) {
                 builder.CreateCall(
                     env_retain_hook_,

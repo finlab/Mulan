@@ -525,9 +525,29 @@ void HirBuilder::declare_functions() {
           error(function->span, DiagId::SemaUnsupported,
                 "an export function requires a body");
         }
-        if (!function->is_noexcept) {
+        const auto catches_both_roots = [&](const ast::BlockStmt* body) {
+          if (body == nullptr || body->stmts.size() != 1 || body->stmts[0] == nullptr ||
+              body->stmts[0]->kind != ast::NodeKind::TryStmt) {
+            return false;
+          }
+          const auto& boundary = static_cast<const ast::TryStmt&>(*body->stmts[0]);
+          bool catches_error = false;
+          bool catches_exception = false;
+          for (const ast::CatchClause& clause : boundary.catches) {
+            if (clause.type == nullptr ||
+                clause.type->kind != ast::NodeKind::NamedType) {
+              continue;
+            }
+            const std::string_view root = interner_.view(
+                static_cast<const ast::NamedType&>(*clause.type).name);
+            catches_error = catches_error || root == "Error";
+            catches_exception = catches_exception || root == "Exception";
+          }
+          return catches_error && catches_exception;
+        };
+        if (!function->is_noexcept && !catches_both_roots(function->body)) {
           error(function->span, DiagId::SemaUnsupported,
-                "export functions must be noexcept until catch-all boundaries exist");
+                "export function must be noexcept or catch Error and Exception at its boundary");
         }
       }
     }

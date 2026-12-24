@@ -5,20 +5,22 @@ class Box {
     int get(int unused) const { return v; }
 }
 
-delegate (int) => int make_dead() {
+delegate (int) => Option<Box> make_dead() {
     Box gone = new Box(9);
-    return lambda [weak gone](int x) => gone.get(x);
+    return lambda [weak gone](int x) => gone.upgrade();
 }
 
 int main() {
     Box live = new Box(7);
-    auto ok = lambda [weak live](int x) => live.get(x);
-    if ok(0) != 7 { return 1; }
+    auto ok = lambda [weak live](int x) => live.upgrade();
+    Option<Box> held = ok(0);
+    if held.is_none() { return 1; }
+    Box up = held.unwrap();
+    if up.get(0) != 7 { return 2; }
 
     auto dead = make_dead();
-    try {
-        return dead(0) + 10;
-    } catch (WeakExpiredError e) {
-        return 0;
-    }
+    Option<Box> expired = dead(0);
+    if expired.is_some() { return 3; }
+    if dead(0).is_some() { return 4; }
+    return 0;
 }

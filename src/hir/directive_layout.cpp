@@ -1435,7 +1435,7 @@ struct CachedPrefix {
 struct DirectiveLayoutResolver::Impl {
   const SourceManager& sources;
   StringInterner& interner;
-  const TargetInfo& target;
+  TargetInfo target;
   std::uint32_t max_nesting = 256;
   std::unique_ptr<CachedPrefix> cache;
 };

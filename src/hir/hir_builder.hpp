@@ -1480,6 +1480,8 @@ class HirBuilder {
   bool current_method_is_const_ = false;
   bool current_method_is_static_ = false;
   bool current_is_lambda_ = false;
+  // Visible local names of each enclosing function while a lambda body is being built.
+  std::vector<std::unordered_set<InternedString>> lambda_enclosing_scopes_;
   int lock_depth_ = 0;
   struct SharedClassState {
     bool shareable_violation = false;
@@ -1753,6 +1755,7 @@ class HirBuilder {
   };
   std::unordered_map<std::string, std::vector<AliasSymbol>> aliases_;
   void declare_aliases();
+  void diagnose_recursive_aliases();
   // An alias and a type name cannot denote the same name in the same unit.
   void check_type_name_conflicts();
   [[nodiscard]] std::optional<AliasSymbol> find_alias(std::string_view name, Span span);
@@ -1764,6 +1767,8 @@ class HirBuilder {
   int alias_depth_ = 0;
   // Aliases currently being expanded; a repeat is a recursive alias (S10.3.R06.6).
   std::unordered_set<const ast::TypeAliasDecl*> alias_visiting_;
+  // Aliases already diagnosed as directly or indirectly recursive at declaration time.
+  std::unordered_set<const ast::TypeAliasDecl*> recursive_aliases_;
   // `extend T { methods }`; keyed by the resolved owner type. Methods of generic builtins
   // (`Option<T>` / `Result<T, E>`, or a user generic struct/class) are stored per instance
   // and registered when the instance is created.

@@ -44,7 +44,9 @@ BUILD_ROOT = ROOT / "build" / "regression"
 
 # The compiler writes progress/status lines to stdout; they are not program output.
 COMPILER_PREFIXES = ("+ ", "ok: ")
-RUN_TIMEOUT = 120
+# A single case covers compiling, linking, and running in one budget. Large pending-lowering
+# cases take well over two minutes on shared Windows runners, so keep enough headroom.
+RUN_TIMEOUT = 300
 
 
 def default_muc() -> Path:

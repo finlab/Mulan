@@ -136,11 +136,19 @@ void HirBuilder::check_type_parameter_shadowing() {
                               const std::vector<bool>& value_params, Span span,
                               const std::vector<InternedString>& outer,
                               std::string_view owner_kind, std::string_view owner_name) {
+    std::vector<InternedString> seen;
     for (std::size_t i = 0; i < params.size(); ++i) {
-      if (i < value_params.size() && value_params[i]) continue;
       const InternedString param = params[i];
       if (!param.valid()) continue;
       const std::string name(interner_.view(param));
+      if (std::find(seen.begin(), seen.end(), param) != seen.end()) {
+        error(span, DiagId::SemaDuplicateName,
+              "duplicate generic parameter '" + name + "' in " +
+                  std::string(owner_kind) + " '" + std::string(owner_name) + "'");
+        continue;
+      }
+      seen.push_back(param);
+      if (i < value_params.size() && value_params[i]) continue;
       if (std::find(outer.begin(), outer.end(), param) != outer.end()) {
         error(span, DiagId::SemaDuplicateName,
               "type parameter '" + name + "' shadows an enclosing type parameter of " +

@@ -61,7 +61,9 @@ int main() {
     // Roots and powers.
     if sqrt(16.0) != 4.0 or sqrt(16.0f) != 4.0f { return 26; }
     if not is_nan(sqrt(-1.0)) { return 27; }
-    if cbrt(27.0) != 3.0 or cbrt(-8.0) != -2.0 or cbrt(27.0f) != 3.0f { return 28; }
+    if not close(cbrt(27.0), 3.0) or not close(cbrt(-8.0), -2.0) or not close32(cbrt(27.0f), 3.0f) {
+        return 28;
+    }
     if pow(2.0, 10.0) != 1024.0 or pow(2.0f, 5.0f) != 32.0f { return 29; }
     if hypot(3.0, 4.0) != 5.0 or hypot(3.0f, 4.0f) != 5.0f { return 30; }
 

@@ -656,6 +656,12 @@ int build_file(const char* path, const std::string& output, const std::string& c
 // error instead of being silently dropped (`build` already rejects them).
 bool rejects_extra_sources(std::string_view command,
                            const std::vector<std::string>& args) {
+  for (std::size_t i = 2; i < args.size(); ++i) {
+    if (!args[i].empty() && args[i][0] == '-') {
+      std::cerr << "muc: unknown option '" << args[i] << "'\n";
+      return true;
+    }
+  }
   if (args.size() <= 3) return false;
   std::cerr << "muc: " << command << " accepts one source file\n";
   return true;
@@ -670,16 +676,22 @@ int run_build(const std::vector<std::string>& args,
   bool run = false;
   for (std::size_t i = 2; i < args.size(); ++i) {
     const std::string_view argument = args[i];
-    if (argument == "-o" || argument == "--cc") {
+    if (argument == "-o") {
       if (i + 1 >= args.size()) {
-        std::cerr << "muc: " << argument << " requires a value\n";
+        std::cerr << "muc: -o requires a value\n";
         return kExitUsage;
       }
-      if (argument == "-o") {
-        output = args[++i];
-        has_output = true;
-      } else {
+      output = args[++i];
+      has_output = true;
+    } else if (argument == "--cc" || argument.rfind("--cc=", 0) == 0) {
+      if (argument == "--cc") {
+        if (i + 1 >= args.size()) {
+          std::cerr << "muc: --cc requires a value\n";
+          return kExitUsage;
+        }
         cc = args[++i];
+      } else {
+        cc = std::string(argument.substr(5));
       }
     } else if (argument == "--run") {
       run = true;
@@ -782,12 +794,13 @@ int run(int argc, char** argv) {
       g_include_roots.emplace_back(std::string(argument.substr(2)));
       continue;
     }
-    if (argument == "--define") {
-      if (i + 1 >= argc) {
+    if (argument == "--define" || argument.rfind("--define=", 0) == 0) {
+      if (argument == "--define" && i + 1 >= argc) {
         std::cerr << "muc: --define requires NAME[=VALUE]\n";
         return kExitUsage;
       }
-      const std::string spec = argv[++i];
+      const std::string spec =
+          argument == "--define" ? std::string(argv[++i]) : std::string(argument.substr(9));
       std::string name = spec;
       std::string value = "1";
       if (const auto equals = spec.find('='); equals != std::string::npos) {
@@ -835,12 +848,21 @@ int run(int argc, char** argv) {
       }
       continue;
     }
-    const auto parse_check_override = [](std::string_view argument,
-                                         std::string_view name,
-                                         std::optional<bool>& out) -> int {
+    const auto parse_check_override = [&](std::string_view name,
+                                          std::optional<bool>& out) -> int {
       const std::string prefix = std::string(name) + "=";
-      if (argument.rfind(prefix, 0) != 0) return 0;
-      const std::string_view value = argument.substr(prefix.size());
+      std::string_view value;
+      if (argument == name) {
+        if (i + 1 >= argc) {
+          std::cerr << "muc: " << name << " requires 'on' or 'off'\n";
+          return -1;
+        }
+        value = argv[++i];
+      } else if (argument.rfind(prefix, 0) == 0) {
+        value = argument.substr(prefix.size());
+      } else {
+        return 0;
+      }
       if (value == "on") {
         out = true;
       } else if (value == "off") {
@@ -851,17 +873,26 @@ int run(int argc, char** argv) {
       }
       return 1;
     };
-    int check_override = parse_check_override(argument, "--bounds", g_bounds_override);
+    int check_override = parse_check_override("--bounds", g_bounds_override);
     if (check_override < 0) return kExitUsage;
     if (check_override > 0) continue;
-    check_override = parse_check_override(argument, "--null", g_null_override);
+    check_override = parse_check_override("--null", g_null_override);
     if (check_override < 0) return kExitUsage;
     if (check_override > 0) continue;
-    check_override = parse_check_override(argument, "--overflow", g_overflow_override);
+    check_override = parse_check_override("--overflow", g_overflow_override);
     if (check_override < 0) return kExitUsage;
     if (check_override > 0) continue;
-    if (argument.rfind("--eh=", 0) == 0) {
-      const std::string_view value = argument.substr(5);
+    if (argument == "--eh" || argument.rfind("--eh=", 0) == 0) {
+      std::string_view value;
+      if (argument == "--eh") {
+        if (i + 1 >= argc) {
+          std::cerr << "muc: --eh requires 'pending', 'unwind', or 'none'\n";
+          return kExitUsage;
+        }
+        value = argv[++i];
+      } else {
+        value = argument.substr(5);
+      }
       if (value == "pending") {
         g_exception_mode_override = muc::ExceptionMode::Pending;
       } else if (value == "unwind") {

@@ -8,6 +8,7 @@
 
 #include "hir/hir_builder.hpp"
 #include "hir/builder/detail.hpp"
+#include "config/generic_limits.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -606,9 +607,10 @@ std::optional<FuncId> HirBuilder::resolve_generic_call(
   }
   instance_notes.push_back(std::move(request_note));
   if (!inference_failed) {
-    if (current_instance_notes_.size() >= 256) {
+    if (current_instance_notes_.size() >= kGenericInstantiationLimit) {
       error(span, DiagId::SemaUnsupported,
-            "generic instantiation does not terminate (more than 256 nested instances)");
+            "generic instantiation does not terminate (more than " +
+                std::to_string(kGenericInstantiationLimit) + " nested instances)");
     } else {
       bodies_.push_back({id, declaration, nullptr, TypeId{}, LocalId{}, false,
                          generic.unit, std::move(bindings), std::move(body_values), false,

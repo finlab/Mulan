@@ -471,7 +471,7 @@ MU_TEST(hir, rejects_bad_matches) {
             "enum C { A }\nint f(C c) { match c { C.A: { return 1; } C.A: { return 2; } } }\n")
             .reports(muc::DiagId::SemaDuplicateName));
   CHECK(Lowered("int f(int x) { match x { _: { return 1; } 0: { return 2; } } }\n")
-            .reports(muc::DiagId::SemaUnsupported));
+            .reports(muc::DiagId::MatchArmPosition));
 }
 
 MU_TEST(hir, lowers_methods_this_and_calls) {
@@ -3100,7 +3100,7 @@ MU_TEST(hir, lowers_weak_capture_and_rejects_non_class) {
       "int main() { return 0; }\n");
   CHECK(!good.diag.has_errors());
   CHECK(!good.verify().has_value());
-  CHECK(good.dump().find("weak-bind") != std::string_view::npos);
+  CHECK(good.dump().find("weak-bind") == std::string_view::npos);
   Lowered bad(
       "struct S { int v; }\n"
       "delegate (int) => int make(S s) { return lambda [weak s](int x) => x; }\n"

@@ -1,0 +1,1 @@
+@error E_RECURSIVE_TYPE_ALIAS

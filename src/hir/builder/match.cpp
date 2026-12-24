@@ -255,14 +255,15 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
     for (const ast::MatchArmAst& arm : arm_list) {
       if (arm.pattern == nullptr) {
         if (saw_fallback && arm.guard == nullptr) {
-          error(arm.span, DiagId::SemaDuplicateName, "duplicate '_' match arm");
+          error(arm.span, DiagId::SemaDuplicateName,
+                std::string("duplicate '") + (arm.is_else ? "else" : "_") + "' match arm");
         }
         if (arm.guard == nullptr) saw_fallback = true;
         continue;
       }
       if (saw_fallback) {
-        error(arm.span, DiagId::SemaUnsupported,
-              "the '_' match arm must be last");
+        error(arm.span, DiagId::MatchArmPosition,
+              std::string("the '") + (arm.is_else ? "else" : "_") + "' match arm must be last");
       }
       if (arm.pattern->kind == ast::NodeKind::RangePatternExpr) {
         const auto& range = static_cast<const ast::RangePatternExpr&>(*arm.pattern);
@@ -1214,7 +1215,8 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
     const ast::MatchArmAst& arm = arm_list[i];
     if (arm.pattern == nullptr) {
       if (wildcard.has_value()) {
-        error(arm.span, DiagId::SemaDuplicateName, "duplicate '_' match arm");
+        error(arm.span, DiagId::SemaDuplicateName,
+              std::string("duplicate '") + (arm.is_else ? "else" : "_") + "' match arm");
       } else {
         wildcard = i;
       }
@@ -1361,8 +1363,9 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
   }
 
   if (wildcard.has_value() && *wildcard + 1 != arm_list.size()) {
-    error(arm_list[*wildcard].span, DiagId::SemaUnsupported,
-          "the '_' match arm must be last");
+    const ast::MatchArmAst& wildcard_arm = arm_list[*wildcard];
+    error(wildcard_arm.span, DiagId::MatchArmPosition,
+          std::string("the '") + (wildcard_arm.is_else ? "else" : "_") + "' match arm must be last");
   }
 
   if (!wildcard.has_value()) {

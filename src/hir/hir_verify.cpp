@@ -745,7 +745,12 @@ class Verifier {
             for (std::size_t i = 0; i < data.captures.size(); ++i) {
               verify_expr(function, data.captures[i]);
               if (!error_.empty()) return;
-              if (unit_.expr(data.captures[i]).type != env.fields[i + 2].type) {
+              const TypeId capture_type = unit_.expr(data.captures[i]).type;
+              const TypeId field_type = env.fields[i + 2].type;
+              const bool weak_capture = types_.is_weak(field_type) &&
+                                        types_.is_class(capture_type) &&
+                                        types_.info(field_type).element == capture_type;
+              if (capture_type != field_type && !weak_capture) {
                 fail("capturing delegate: capture type mismatch");
               }
             }

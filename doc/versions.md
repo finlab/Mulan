@@ -6690,6 +6690,52 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 906 — 2026-12-24
+
+Resolve the build-883 issue batch (#560–#575) and restore CI on current main.
+
+- **Memory/lifetime (`#560`, `#561`, `#562`)**: generated non-entry `main` symbol names now
+  live in a named `std::string` covering `llvm::Function::Create`; `DirectiveLayoutResolver::Impl`
+  stores `TargetInfo` by value, so the unit test's temporary cannot dangle. AddressSanitizer+
+  UBSan Linux builds now use a sanitizer-aware generic-instantiation guard of 64 (normal
+  builds stay at 256) so recursive generic input reports `E_SEMA_UNSUPPORTED` instead of
+  overflowing an 8 MB stack.
+- **Calls and generics (`#563`, `#564`, `#567`, `#569`)**: invalid method arity stops
+  `resolve_generic_method` before inference indexes parameters; interface static methods
+  (including defaults) get the same argument-count diagnostic; duplicate generic type/value
+  parameter names are rejected in declaration order; recursive type aliases are detected
+  from the visible alias graph at declaration time, reported as `E_RECURSIVE_TYPE_ALIAS`
+  (including unused aliases), and no longer cascade into brace-initializer errors.
+- **Diagnostics (`#565`, `#566`, `#570`)**: value-taking long options accept both
+  `--opt value` and `--opt=value`, unknown options after single-source commands are named,
+  and `build --cc=...` is accepted. Match fallback arms use the spelling written (`else` vs
+  `_`) and report `E_MATCH_ARM_POSITION`; lambda bodies that reference an uncaptured
+  enclosing local report `E_LAMBDA_CAPTURE_MISSING`.
+- **Runtime semantics (`#571`, `#572`, `#574`)**: a null `dynamic I` cast with `as` returns
+  null for class and interface targets; `[weak x]`/`[weak this]` bind a `Weak<T>` value whose
+  `.upgrade()` returns `Option<T>` instead of throwing `WeakExpiredError`, and direct weak
+  member access is rejected. An `export` function without `noexcept` is accepted when its
+  body is a single boundary `try` that catches both `Error` and `Exception`.
+- **Already resolved / not reproducible (`#568`, `#573`, `#575`)**: outer-`where` method
+  bodies are already skipped by the current constraint guard (the original reproducer's
+  remaining error is a genuine copy of move-only `M` in its constructor); the build-902 task
+  list join fixed the `para` exception leak; the Vector API contradiction was already
+  removed by `Mulan-Agents` commit `99598ef9`. Added regressions for the valid outer-where
+  and three-exception cases. New diagnostics are synced in
+  `Mulan-Agents:spec/lang_spec/zh/19-conformance.md`.
+- **CI**: `std_math_core` compares `cbrt` with the existing float/double tolerance instead
+  of exact equality (glibc returns `3.0000000000000004`); the regression runner's per-case
+  compile+run budget is 300 s because the large `std_datetime_pattern_edge` case exceeds
+  120 s on shared Ubuntu/Windows runners while passing normally.
+- **Verification**: Windows CTest 348/348 (unit 668/668, regression 1611/1611 in unwind and
+  pending modes). Linux rebuild passes `std_math_core`, `std_datetime_pattern_edge` (both
+  modes), and the new runtime/negative cases. AddressSanitizer+UBSan Linux: private-main
+  `muc test` 3/3, resolver lifetime unit case passes, recursive generic check emits the
+  diagnostic without sanitizer errors.
+- **Performance/size**: no faster/smaller claim. The symbol-name change only affects
+  compile-time lifetime; weak captures now store a `Weak<T>` handle and take the standard
+  Option-returning upgrade path; dynamic casts add one null branch.
+
 #### build 905 — 2026-12-24
 
 Concurrency audit follow-up: reference-count overflow aborts, join error handling, and
@@ -10101,4 +10147,3 @@ Implement `enum E : T` underlying integer types (decision 114).
   explicit `as isize` produced, and the operator fix only adds a cast where
   codegen previously left the argument at the wrong width. Linked size and
   representative loads are unchanged.
-

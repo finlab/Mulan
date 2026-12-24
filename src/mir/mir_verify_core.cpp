@@ -869,7 +869,12 @@ namespace mir_verify_detail {
                                    "capturing delegate capture")) {
                   return;
                 }
-                if (data.captures[i].type != env.fields[i + 2].type) {
+                const TypeId field_type = env.fields[i + 2].type;
+                const bool weak_capture = types_.is_weak(field_type) &&
+                                          types_.is_class(data.captures[i].type) &&
+                                          types_.info(field_type).element ==
+                                              data.captures[i].type;
+                if (data.captures[i].type != field_type && !weak_capture) {
                   fail("capturing delegate: capture type mismatch");
                 }
               }

@@ -351,21 +351,7 @@ void HirBuilder::declare_aliases() {
       aliases_[name].push_back({declaration, current_unit_, visibility});
     }
   }
-}
-
-void HirBuilder::check_type_name_conflicts() {
-  for (const auto& [name, symbols] : aliases_) {
-    const auto found = type_symbols_.find(interner_.intern(name));
-    if (found == type_symbols_.end()) continue;
-    for (const AliasSymbol& alias : symbols) {
-      for (const TypeSymbol& type : found->second) {
-        if (type.unit != alias.unit) continue;
-        error(alias.declaration->span, DiagId::SemaDuplicateName,
-              "type '" + name + "' is declared more than once in the same unit");
-        break;
-      }
-    }
-  }
+  diagnose_recursive_aliases();
 }
 
 std::optional<HirBuilder::AliasSymbol> HirBuilder::find_alias(std::string_view name,
@@ -393,6 +379,7 @@ TypeId HirBuilder::expand_alias(const AliasSymbol& alias,
                                 const std::vector<std::int64_t>& value_arguments,
                                 Span span) {
   const ast::TypeAliasDecl* declaration = alias.declaration;
+  if (recursive_aliases_.contains(declaration)) return types_.error_type();
   std::size_t type_param_count = 0;
   for (std::size_t i = 0; i < declaration->type_params.size(); ++i) {
     if (i >= declaration->value_params.size() || !declaration->value_params[i]) {
@@ -408,12 +395,12 @@ TypeId HirBuilder::expand_alias(const AliasSymbol& alias,
     return types_.error_type();
   }
   if (alias_depth_ >= 256) {
-    error(span, DiagId::SemaUnsupported,
+    error(span, DiagId::RecursiveTypeAlias,
           "type alias expansion exceeds 256 levels (recursive alias?)");
     return types_.error_type();
   }
   if (!alias_visiting_.insert(declaration).second) {
-    error(span, DiagId::SemaUnsupported,
+    error(span, DiagId::RecursiveTypeAlias,
           "recursive type alias '" +
               std::string(interner_.view(declaration->name)) + "'");
     return types_.error_type();
