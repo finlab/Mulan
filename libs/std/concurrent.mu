@@ -18,7 +18,21 @@ use std.sync;
 // operations are `const`; callbacks run synchronously while the shard/stack lock is held
 // and must not reenter the same container.
 
-private const isize __DEFAULT_SHARDS = 16;
+extern ulong muc_rt_hardware_concurrency();
+
+// Default shard count: clamp(next_pow2(hw_concurrency), 1, 64).
+private isize __default_shards() {
+    ulong cpus = 1ul;
+    // SAFETY: runtime hardware concurrency query has no preconditions.
+    unsafe { cpus = muc_rt_hardware_concurrency(); }
+    if cpus < 1ul { cpus = 1ul; }
+    isize shards = 1;
+    while (shards as ulong) < cpus {
+        shards *= 2;
+    }
+    if shards > 64 { shards = 64; }
+    return shards;
+}
 
 internal struct __ConcurrentTable<K, V>
 where K: movable(K) & IEqual & IHash & (is_value(K) | is_reference(K)),
@@ -496,7 +510,7 @@ public:
     }
 }
 
-public class ConcurrentStack<T> where T: movable(T) & sendable(T) {
+public shared class ConcurrentStack<T> where T: movable(T) & sendable(T) {
 private:
     Mutex<GrowableBuffer<T>> __items;
 
@@ -554,7 +568,7 @@ public:
     }
 }
 
-public class ConcurrentMap<K, V>
+public shared class ConcurrentMap<K, V>
 where K: movable(K) & sendable(K) & IEqual & IHash & (is_value(K) | is_reference(K)),
       V: movable(V) & sendable(V) & (is_value(V) | is_reference(V)) {
 private:
@@ -633,7 +647,7 @@ public:
         __shard_count = 0;
         __shard_mask = 0;
         __seed = 0ul;
-        __init_shards(__DEFAULT_SHARDS, random_seed());
+        __init_shards(__default_shards(), random_seed());
     }
 
     public static ConcurrentMap<K, V> with_shards(isize shards) {
@@ -644,7 +658,7 @@ public:
     }
 
     public static ConcurrentMap<K, V> with_seed(ulong seed) {
-        return new ConcurrentMap<K, V>(__DEFAULT_SHARDS, seed);
+        return new ConcurrentMap<K, V>(__default_shards(), seed);
     }
 
     public isize length() const {
@@ -781,7 +795,7 @@ public:
     }
 }
 
-public class ConcurrentSet<K>
+public shared class ConcurrentSet<K>
 where K: movable(K) & sendable(K) & IEqual & IHash & (is_value(K) | is_reference(K)) {
 private:
     ConcurrentMap<K, Void> __map;

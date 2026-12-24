@@ -15,7 +15,7 @@
 extern "C" {
 #endif
 
-#define MUC_TASK_RUNTIME_VERSION 7u
+#define MUC_TASK_RUNTIME_VERSION 8u
 #define MUC_TASK_DEFAULT_STACK_BYTES (256u * 1024u)
 #define MUC_TASK_MIN_STACK_BYTES (16u * 1024u)
 #define MUC_TASK_MAX_STACK_BYTES (1024u * 1024u * 1024u)
@@ -174,6 +174,10 @@ MucTaskStatus muc_rt_thread_join(void* handle, const void** out_type, void** out
                                  void (**out_drop)(void*));
 int muc_rt_thread_is_finished(void* handle);
 uint64_t muc_rt_thread_current_id(void);
+
+// Host usable hardware concurrency (clamped to [1, MUC_TASK_CPUS_MAX]); used by library
+// containers that derive a default shard count from the host without exposing runtime config.
+size_t muc_rt_hardware_concurrency(void);
 
 // Aborts the process for unjoined handles (TaskGroup/JoinHandle destructors).
 void muc_rt_task_terminate(void);

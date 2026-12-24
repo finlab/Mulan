@@ -255,6 +255,14 @@ uint64_t muc_rt_task_current_id(void) {
 
 void* muc_rt_gate_acquire(void** slot) {
   if (slot == NULL) return NULL;
+  const uint64_t owner = muc_rt_task_current_id();
+  if (owner == 0) {
+    // 16 S16.6.R03.4: unattached external threads have no execution context and must not
+    // enter shared-class locks; owner 0 is reserved for the unlocked gate state.
+    fprintf(stderr, "muc: shared class lock called outside a task context\n");
+    fflush(stderr);
+    abort();
+  }
   MucGate* gate = (MucGate*)gate_load_slot(slot);
   if (gate == NULL) {
     MucGate* fresh = (MucGate*)malloc(sizeof(MucGate));
@@ -270,13 +278,19 @@ void* muc_rt_gate_acquire(void** slot) {
       gate = fresh;
     }
   }
-  gate_lock(gate, muc_rt_task_current_id());
+  gate_lock(gate, owner);
   return gate;
 }
 
 void muc_rt_gate_release(void* gate) {
   if (gate == NULL) return;
-  gate_unlock((MucGate*)gate, muc_rt_task_current_id());
+  const uint64_t owner = muc_rt_task_current_id();
+  if (owner == 0) {
+    fprintf(stderr, "muc: shared class lock called outside a task context\n");
+    fflush(stderr);
+    abort();
+  }
+  gate_unlock((MucGate*)gate, owner);
 }
 
 void muc_rt_gate_destroy(void* gate) {

@@ -448,6 +448,10 @@ public:
         uint* waiting_ptr = null;
         T* value_ptr = null;
         __pointers(&state_ptr, &waiting_ptr, &value_ptr);
+        uint waiting = 0u;
+        // SAFETY: waiting_ptr points to the live writers_waiting word.
+        unsafe { waiting = atomic_load<uint>(waiting_ptr, MemoryOrder.Acquire); }
+        if waiting != 0u { return None; }
         uint expected = 0u;
         bool acquired = false;
         // SAFETY: CAS installs the writer bit only when the word is completely free.
@@ -705,18 +709,25 @@ public:
 // ---------------------------------------------------------------------------
 // Barrier
 
+internal struct BarrierState {
+public:
+    public uint arrived;
+    public uint parties;
+
+    public BarrierState(uint arrived_arg, uint parties_arg) {
+        arrived = arrived_arg;
+        parties = parties_arg;
+    }
+}
+
 public nocopy struct Barrier {
 private:
-    uint arrived;
-    uint generation;
-    uint parties;
+    Mutex<BarrierState> __state;
+    uint __generation;
 
-    private void __pointers(uint** arrived_out, uint** generation_out) const {
-        // SAFETY: fields are live while the Barrier root exists.
-        unsafe {
-            *arrived_out = (&arrived) as uint*;
-            *generation_out = (&generation) as uint*;
-        }
+    private uint* __generation_pointer() const {
+        // SAFETY: __generation is a live naturally aligned atomic word.
+        unsafe { return (&__generation) as uint*; }
     }
 
 public:
@@ -724,30 +735,33 @@ public:
         if parties < 1 or parties > 0x7FFFFFFF {
             throw InvalidOperationError();
         }
-        arrived = 0u;
-        generation = 0u;
-        this.parties = parties as uint;
+        __state = Mutex<BarrierState>(BarrierState(0u, parties as uint));
+        __generation = 0u;
     }
 
     public void wait() const {
-        uint* arrived_ptr = null;
-        uint* generation_ptr = null;
-        __pointers(&arrived_ptr, &generation_ptr);
+        uint* generation_ptr = __generation_pointer();
         uint my_generation = 0u;
-        // SAFETY: generation_ptr points to the live generation word.
-        unsafe { my_generation = atomic_load<uint>(generation_ptr, MemoryOrder.Acquire); }
-        uint previous = 0u;
-        // SAFETY: arrived_ptr points to the live arrival counter.
-        unsafe {
-            previous = atomic_fetch_add<uint>(arrived_ptr, 1u, MemoryOrder.AcqRel);
-        }
-        if previous + 1u >= parties {
-            // Last arriver: reset the counter for the next generation, then publish.
-            // SAFETY: reset and publish via the generation word.
+        bool last = false;
+        {
+            MutexGuard<BarrierState> guard = __state.lock();
+            ref BarrierState current_state = guard.value();
+            // SAFETY: generation_ptr points to the live generation word.
             unsafe {
-                atomic_store<uint>(arrived_ptr, 0u, MemoryOrder.Relaxed);
-                atomic_fetch_add<uint>(generation_ptr, 1u, MemoryOrder.Release);
+                my_generation = atomic_load<uint>(generation_ptr, MemoryOrder.Acquire);
             }
+            current_state.arrived += 1u;
+            if current_state.arrived == current_state.parties {
+                current_state.arrived = 0u;
+                // SAFETY: generation_ptr points to the live generation word.
+                unsafe {
+                    atomic_store<uint>(generation_ptr, my_generation + 1u,
+                                       MemoryOrder.Release);
+                }
+                last = true;
+            }
+        }
+        if last {
             __sync_wake(generation_ptr, -1);
             return;
         }

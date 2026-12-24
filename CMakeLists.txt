@@ -430,6 +430,13 @@ if(MUC_BUILD_TESTS)
   add_test(NAME cli_dump_config_single_thread COMMAND muc --dump-config --single-thread)
   set_tests_properties(cli_dump_config_single_thread PROPERTIES
     PASS_REGULAR_EXPRESSION "is_single_threaded = true")
+  add_test(NAME cli_single_thread_task_group_rejected
+    COMMAND ${CMAKE_COMMAND}
+      -DMUC=$<TARGET_FILE:muc>
+      "-DARGS=--single-thread;--check;${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/fixtures/single_thread_task_group.mu"
+      -DEXPECT_STATUS=1
+      "-DEXPECT_REGEX=std\\.task.*not available in single-threaded builds"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/run_cli_reject.cmake")
   # Safety switches and the exception lowering mode are internal build options, not
   # language-visible build constants: --dump-config prints the seven target/build
   # constants and defines only (18 S18.5.R11.8).

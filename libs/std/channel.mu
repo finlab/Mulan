@@ -178,7 +178,7 @@ internal unsafe Result<T, TryReceiveError> __channel_try_receive_ok<T>(T* slot)
     }
 }
 
-public class Channel<T> where T: sendable(T) & (is_value(T) | is_reference(T)) {
+public shared class Channel<T> where T: sendable(T) & (is_value(T) | is_reference(T)) {
 private:
     Mutex<ChannelState<T>> __state;
     Condvar __can_send;

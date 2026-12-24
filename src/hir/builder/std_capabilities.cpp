@@ -65,6 +65,21 @@ std::optional<std::vector<TypeId>> HirBuilder::std_generic_type_arguments(
   return args->second.type_arguments;
 }
 
+bool HirBuilder::is_std_declared_shared_class(TypeId type) const {
+  if (std_generic_type_argument(type, "std.channel", "Channel").has_value()) return true;
+  if (std_generic_type_argument(type, "std.concurrent", "ConcurrentSet").has_value()) {
+    return true;
+  }
+  if (std_generic_type_argument(type, "std.concurrent", "ConcurrentStack").has_value()) {
+    return true;
+  }
+  if (const auto args =
+          std_generic_type_arguments(type, "std.concurrent", "ConcurrentMap")) {
+    return args->size() == 2;
+  }
+  return false;
+}
+
 std::optional<TypeId> HirBuilder::std_generic_type_argument(
     TypeId type, std::string_view unit_name, std::string_view type_name) const {
   if (!types_.valid(type) || types_.is_error(type)) return std::nullopt;

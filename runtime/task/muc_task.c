@@ -168,6 +168,13 @@ typedef struct MucWaitNode {
 static MucWaitNode* g_wait_buckets[MUC_WAIT_BUCKETS];
 static MucWaitNode* g_wait_bucket_tails[MUC_WAIT_BUCKETS];
 
+// Releases one boundary exception record's payload outside the scheduler lock. The drop
+// hook is the dynamic class drop function captured at the task boundary.
+static void release_exception_record(void* payload, void (*drop)(void*)) {
+  if (payload == NULL || drop == NULL) return;
+  drop(payload);
+}
+
 static void wait_bucket_append_locked(unsigned bucket, MucWaitNode* node) {
   node->next = NULL;
   node->prev = g_wait_bucket_tails[bucket];
@@ -717,6 +724,8 @@ uint64_t muc_rt_thread_current_id(void) {
 #endif
 }
 
+size_t muc_rt_hardware_concurrency(void) { return hardware_carrier_count(); }
+
 void muc_rt_task_terminate(void) {
   runtime_abort("handle destroyed without join");
 }
@@ -1005,6 +1014,7 @@ MucTaskStatus muc_task_list_join(MucTaskList* list, MucTaskException* out_except
   if (out_exception != NULL) {
     out_exception->type_descriptor = NULL;
     out_exception->payload = NULL;
+    out_exception->drop = NULL;
   }
   MucTaskStatus result = MUC_TASK_OK;
   for (size_t i = 0; i < list->count; ++i) {
@@ -1019,9 +1029,12 @@ MucTaskStatus muc_task_list_join(MucTaskList* list, MucTaskException* out_except
       result = status;
       continue;
     }
-    if (out_exception != NULL && out_exception->type_descriptor == NULL &&
-        exception.type_descriptor != NULL) {
+    if (exception.type_descriptor == NULL) continue;
+    if (out_exception != NULL && out_exception->type_descriptor == NULL) {
       *out_exception = exception;
+    } else {
+      // The join result carries only the first boundary exception; release the rest.
+      release_exception_record(exception.payload, exception.drop);
     }
   }
   free(list->tasks);
@@ -1043,6 +1056,7 @@ MucTaskStatus muc_task_list_join_all(MucTaskList* list, MucTaskException** out_r
       for (size_t i = 0; i < list->count; ++i) {
         MucTaskException discarded = {NULL, NULL, NULL};
         (void)muc_task_join(list->tasks[i], &discarded);
+        release_exception_record(discarded.payload, discarded.drop);
       }
       free(list->tasks);
       free(list);
@@ -1055,6 +1069,7 @@ MucTaskStatus muc_task_list_join_all(MucTaskList* list, MucTaskException** out_r
     MucTaskException exception = {NULL, NULL, NULL};
     const MucTaskStatus status = muc_task_join(list->tasks[i], &exception);
     if (status != MUC_TASK_OK) {
+      release_exception_record(exception.payload, exception.drop);
       if (result == MUC_TASK_OK) result = status;
       continue;
     }
@@ -1064,7 +1079,14 @@ MucTaskStatus muc_task_list_join_all(MucTaskList* list, MucTaskException** out_r
   }
   free(list->tasks);
   free(list);
-  if (count == 0) {
+  if (result != MUC_TASK_OK) {
+    for (size_t i = 0; i < count; ++i) {
+      release_exception_record(records[i].payload, records[i].drop);
+    }
+    free(records);
+    records = NULL;
+    count = 0;
+  } else if (count == 0) {
     free(records);
     records = NULL;
   }
@@ -1109,7 +1131,10 @@ MucTaskStatus muc_task_join(MucTask* task, MucTaskException* out_exception) {
   if (out_exception != NULL) {
     out_exception->type_descriptor = NULL;
     out_exception->payload = NULL;
+    out_exception->drop = NULL;
   }
+  void* discarded_payload = NULL;
+  void (*discarded_drop)(void*) = NULL;
 
   bool lock_held = false;
   if (tls_current == NULL) {
@@ -1150,6 +1175,9 @@ MucTaskStatus muc_task_join(MucTask* task, MucTaskException* out_exception) {
       out_exception->type_descriptor = task->exception_type;
       out_exception->payload = task->exception_payload;
       out_exception->drop = task->exception_drop;
+    } else {
+      discarded_payload = task->exception_payload;
+      discarded_drop = task->exception_drop;
     }
     task->exception_present = 0;
     task->exception_type = NULL;
@@ -1158,6 +1186,11 @@ MucTaskStatus muc_task_join(MucTask* task, MucTaskException* out_exception) {
   }
   if (g_runtime.live_tasks > 0) --g_runtime.live_tasks;
   mutex_unlock(&g_runtime.lock);
+  // Release a discarded boundary exception outside the scheduler lock: the dynamic
+  // drop hook may call into Mulan code.
+  if (discarded_payload != NULL || discarded_drop != NULL) {
+    release_exception_record(discarded_payload, discarded_drop);
+  }
   stack_free(&task->stack);
   free(task);
   return MUC_TASK_OK;

@@ -1419,10 +1419,18 @@ namespace codegen_detail {
             llvm::Value* status = builder.CreateCall(
                 spawn, {code, env, env_release_hook_,
                         llvm::ConstantInt::get(i64, 0), slot(data.destination)});
-            branch_on_failure(
-                builder,
-                builder.CreateICmpNE(status, llvm::ConstantInt::get(i32, 0)),
-                data.oom_fail);
+            // The runtime adopts the environment only on success; release the extra
+            // reference on the failure path before raising the OOM diagnostic.
+            llvm::BasicBlock* failed = llvm::BasicBlock::Create(
+                context_, "task.fail", current_llvm_function_);
+            llvm::BasicBlock* done = llvm::BasicBlock::Create(
+                context_, "task.done", current_llvm_function_);
+            builder.CreateCondBr(
+                builder.CreateICmpNE(status, llvm::ConstantInt::get(i32, 0)), failed, done);
+            builder.SetInsertPoint(failed);
+            builder.CreateCall(env_release_hook_, {env});
+            builder.CreateBr(current_blocks_->at(data.oom_fail.value()));
+            builder.SetInsertPoint(done);
           } else if constexpr (std::is_same_v<T, mir::ThreadSpawnStmt>) {
             uses_task_runtime_ = true;
             check_unit_init_task_guard(builder);
@@ -1480,10 +1488,17 @@ namespace codegen_detail {
             llvm::Value* status = builder.CreateCall(
                 spawn, {list, code, env, env_release_hook_,
                         llvm::ConstantInt::get(i64, 0)});
-            branch_on_failure(
-                builder,
-                builder.CreateICmpNE(status, llvm::ConstantInt::get(i32, 0)),
-                data.oom_fail);
+            // The runtime adopts the environment only on success (see TaskSpawnStmt).
+            llvm::BasicBlock* failed = llvm::BasicBlock::Create(
+                context_, "task.fail", current_llvm_function_);
+            llvm::BasicBlock* done = llvm::BasicBlock::Create(
+                context_, "task.done", current_llvm_function_);
+            builder.CreateCondBr(
+                builder.CreateICmpNE(status, llvm::ConstantInt::get(i32, 0)), failed, done);
+            builder.SetInsertPoint(failed);
+            builder.CreateCall(env_release_hook_, {env});
+            builder.CreateBr(current_blocks_->at(data.oom_fail.value()));
+            builder.SetInsertPoint(done);
           } else if constexpr (std::is_same_v<T, mir::TaskListJoinStmt>) {
             uses_task_runtime_ = true;
             llvm::Type* ptr = llvm::PointerType::getUnqual(context_);
@@ -1491,8 +1506,10 @@ namespace codegen_detail {
             llvm::FunctionCallee join = module_->getOrInsertFunction(
                 "muc_task_list_join",
                 llvm::FunctionType::get(i32, {ptr, ptr}, false));
-            llvm::Value* exception =
-                builder.CreateAlloca(llvm::ArrayType::get(ptr, 2), nullptr, "task.ex");
+            // MucTaskException holds three pointers (type, payload, drop).
+            llvm::ArrayType* exception_type = llvm::ArrayType::get(ptr, 3);
+            llvm::Value* exception = entry_alloca(builder, exception_type, 8);
+            builder.CreateStore(llvm::Constant::getNullValue(exception_type), exception);
             builder.CreateCall(join, {operand(builder, data.list), exception});
             builder.CreateStore(
                 builder.CreateLoad(ptr, builder.CreateConstGEP1_32(ptr, exception, 0)),
@@ -1506,8 +1523,11 @@ namespace codegen_detail {
             llvm::Type* i32 = llvm::Type::getInt32Ty(context_);
             llvm::FunctionCallee join = module_->getOrInsertFunction(
                 "muc_task_join", llvm::FunctionType::get(i32, {ptr, ptr}, false));
-            llvm::Value* exception =
-                builder.CreateAlloca(llvm::ArrayType::get(ptr, 2), nullptr, "task.ex");
+            // MucTaskException holds three pointers (type, payload, drop); zero the
+            // record so an early runtime error cannot be read as an exception.
+            llvm::ArrayType* exception_type = llvm::ArrayType::get(ptr, 3);
+            llvm::Value* exception = entry_alloca(builder, exception_type, 8);
+            builder.CreateStore(llvm::Constant::getNullValue(exception_type), exception);
             builder.CreateCall(join, {operand(builder, data.handle), exception});
             builder.CreateStore(
                 builder.CreateLoad(ptr, builder.CreateConstGEP1_32(ptr, exception, 0)),

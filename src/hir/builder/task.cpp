@@ -268,6 +268,11 @@ HirBuilder::TaskWrapper HirBuilder::lift_task_wrapper(TypeId delegate_type,
 }
 
 HirExprId HirBuilder::build_builtin_task_group_spawn(const ast::CallExpr& call, Span span) {
+  if (single_threaded_) {
+    error(span, DiagId::SemaUnsupported,
+          "'std.task' is not available in single-threaded builds");
+    return make_error(span);
+  }
   if (call.args.size() != 2 || task_call_has_value_arguments(call)) {
     error(span, DiagId::SemaArgumentCount,
           "'__task_group_spawn' expects (byte* list, delegate body)");

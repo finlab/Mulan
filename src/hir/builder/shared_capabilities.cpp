@@ -141,7 +141,8 @@ void HirBuilder::finalize_shared_classes() {
   // A `const T` field (T a shared class) is judged by const_shareable(T); the const qualifier
   // lives in the field flag, not necessarily in the type id.
   const auto field_capable = [&](TypeId type, bool is_const) {
-    if (is_const && types_.is_shared_class(type)) {
+    if (is_const && types_.is_shared_class(type) &&
+        !is_std_declared_shared_class(type)) {
       return shared_class_const_shareable(type);
     }
     std::unordered_set<std::uint32_t> seen;

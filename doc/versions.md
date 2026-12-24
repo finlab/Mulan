@@ -6690,6 +6690,49 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 902 — 2026-12-24
+
+Concurrency audit fixes (follow-up to build 901).
+
+- `para` / `para for` exception path:
+  - `para` fixed-section lowering now uses `HirTaskListCreate/Spawn/Join` instead of
+    per-section `HirTaskSpawn/Join`, so every section is joined before the first boundary
+    exception is rethrown and remaining records are released by the runtime.
+  - `TaskJoinStmt` / `TaskListJoinStmt` allocate the full three-pointer
+    `MucTaskException` in the entry block (`entry_alloca`, zeroed) instead of a two-pointer
+    alloca in the current block. Fixes an 8-byte stack overwrite when a boundary exception
+    carried a `drop` hook and avoids per-iteration stack growth in loops.
+  - Runtime `muc_task_join` / `muc_task_list_join` / `muc_task_list_join_all` release
+    discarded boundary exception records through their drop hooks outside the scheduler lock
+    (including `out_exception == NULL`, extra exceptions, and OOM/error paths); `muc_task_join`
+    initializes the `drop` field too.
+  - `TaskSpawnStmt` / `TaskListSpawnStmt` release the retained delegate environment on runtime
+    spawn failure before raising OOM.
+- `std.sync`: `Barrier` serializes generation reset/arrival under an internal `Mutex` plus a
+  separate atomic generation wait word, removing the reset/publish race and using an exact
+  party count; `RwLock::try_write` returns `None` while a writer is waiting.
+- Library class-handle RC atomicity: `Channel<T>`, `ConcurrentMap<K, V>`, `ConcurrentSet<K>`,
+  and `ConcurrentStack<T>` are declared `shared class` so handle retain/release uses the
+  atomic shared-class RC (ordinary class RC is non-atomic and could race when handles are
+  copied/dropped across tasks). Capability overrides keep their sendable/shareable contract,
+  including `const` views (`traits.cpp` checks library-declared shared classes before derived
+  `shared_class_const_shareable`). No `lock{}` is used; internal synchronization remains
+  `Mutex`/`Condvar`; `weak` references to these shared-class handles are not available.
+- `std.concurrent`: default shard count uses `clamp(next_pow2(hw_concurrency), 1, 64)` via
+  `muc_rt_hardware_concurrency()` (runtime ABI version 8); key `hash` remains computed before
+  the shard lock (documented deviation).
+- `std.task`: single-threaded builds reject `TaskGroup.spawn` (`E_SEMA_UNSUPPORTED`),
+  matching S16.1.R04.2; new CLI CTest `cli_single_thread_task_group_rejected`.
+- `runtime/sync/muc_gate.c`: unattached OS threads (`muc_task_current_id() == 0`) calling
+  shared-class gate acquire/release abort with a diagnostic instead of aliasing owner 0 with
+  the unlocked state.
+- Tests: new regressions `para_exception_multi` and `std_sync_barrier_parallel`; new unit
+  `join_discard_releases_boundary_exception`; CLI single-thread TaskGroup rejection.
+  Regression 1580/1580, CTest 343/343, unit 668/668, clean build zero warnings.
+- Known remaining deviations: guard root-binding/escape enforcement, move-only captures into
+  TaskGroup/std.thread lambdas, `Arc`/`Rc` count-overflow trap, `TaskLimitError` not thrown
+  (OOM path), hash outside the shard lock, task-local/attach/timers/sleep task awareness.
+
 #### build 901 — 2026-12-24
 
 Concurrency close-out (plan S8): thread-root blocking fix, conformance boundary tests,

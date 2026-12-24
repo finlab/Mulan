@@ -564,7 +564,6 @@ HirStmtId HirBuilder::build_parallel_para_statement(const ast::ParaStmt& para, S
   struct Item {
     ParaLiftedSection section;
     LocalId delegate;
-    LocalId handle;
   };
   std::vector<Item> items;
   items.reserve(para.sections.size());
@@ -573,19 +572,20 @@ HirStmtId HirBuilder::build_parallel_para_statement(const ast::ParaStmt& para, S
     if (!lifted.has_value()) return {};
     ParaCaptureList captures = para_capture_values(*lifted, span);
     const LocalId delegate = add_para_delegate(*lifted, std::move(captures), span);
-    const LocalId handle = add_para_handle(span);
-    items.push_back(Item{*lifted, delegate, handle});
+    items.push_back(Item{*lifted, delegate});
   }
+  const LocalId list = add_para_handle(span);
   hir::HirBlock body;
   body.stmts = std::move(pending_stmts_);
   pending_stmts_.clear();
+  body.stmts.push_back(unit_.add_stmt(span, hir::HirTaskListCreate{list}));
   for (const Item& item : items) {
     body.stmts.push_back(unit_.add_stmt(
-        span, hir::HirTaskSpawn{item.delegate, item.handle}));
+        span, hir::HirTaskListSpawn{list, item.delegate}));
   }
-  for (const Item& item : items) {
-    body.stmts.push_back(unit_.add_stmt(span, hir::HirTaskJoin{item.handle}));
-  }
+  // Join all sections before rethrowing: the runtime transfers the first exception in
+  // section order and releases the remaining records.
+  body.stmts.push_back(unit_.add_stmt(span, hir::HirTaskListJoin{list}));
   return unit_.add_stmt(span, std::move(body));
 }
 
@@ -594,7 +594,6 @@ HirExprId HirBuilder::build_parallel_para_expression(const ast::ParaExpr& para,
   struct Item {
     ParaLiftedSection section;
     LocalId delegate;
-    LocalId handle;
     LocalId result_slot;
   };
   std::vector<Item> items;
@@ -636,17 +635,15 @@ HirExprId HirBuilder::build_parallel_para_expression(const ast::ParaExpr& para,
     captures.moves.push_back(false);
     captures.hooks.push_back(FuncId{});
     const LocalId delegate = add_para_delegate(*lifted, std::move(captures), span);
-    const LocalId handle = add_para_handle(span);
-    items.push_back(Item{*lifted, delegate, handle, slot});
+    items.push_back(Item{*lifted, delegate, slot});
   }
+  const LocalId list = add_para_handle(span);
+  pending_stmts_.push_back(unit_.add_stmt(span, hir::HirTaskListCreate{list}));
   for (const Item& item : items) {
     pending_stmts_.push_back(
-        unit_.add_stmt(span, hir::HirTaskSpawn{item.delegate, item.handle}));
+        unit_.add_stmt(span, hir::HirTaskListSpawn{list, item.delegate}));
   }
-  for (const Item& item : items) {
-    pending_stmts_.push_back(
-        unit_.add_stmt(span, hir::HirTaskJoin{item.handle}));
-  }
+  pending_stmts_.push_back(unit_.add_stmt(span, hir::HirTaskListJoin{list}));
   std::vector<HirExprId> values;
   values.reserve(items.size());
   for (const Item& item : items) {

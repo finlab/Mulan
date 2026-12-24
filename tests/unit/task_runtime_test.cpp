@@ -269,6 +269,35 @@ MU_TEST(task, boundary_exception_one_time_transfer) {
   muc_task_runtime_shutdown();
 }
 
+namespace {
+
+int join_discard_drop_calls = 0;
+int join_discard_tag = 0;
+int join_discard_payload = 0;
+
+void join_discard_drop(void* payload) {
+  (void)payload;
+  join_discard_drop_calls += 1;
+}
+
+void join_discard_entry(void* argument) {
+  (void)argument;
+  muc_task_set_exception_drop(&join_discard_tag, &join_discard_payload,
+                              join_discard_drop);
+}
+
+}  // namespace
+
+MU_TEST(task, join_discard_releases_boundary_exception) {
+  CHECK_EQ(init_single(), MUC_TASK_OK);
+  join_discard_drop_calls = 0;
+  MucTask* task = nullptr;
+  CHECK_EQ(muc_task_spawn(join_discard_entry, nullptr, 0, &task), MUC_TASK_OK);
+  CHECK_EQ(muc_task_join(task, nullptr), MUC_TASK_OK);
+  CHECK_EQ(join_discard_drop_calls, 1);
+  muc_task_runtime_shutdown();
+}
+
 MU_TEST(task, stack_size_validation_and_bounds) {
   CHECK_EQ(init_single(), MUC_TASK_OK);
   MucTask* task = nullptr;

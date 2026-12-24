@@ -272,6 +272,9 @@ class HirBuilder {
       TypeId type, std::string_view unit_name, std::string_view type_name) const;
   [[nodiscard]] std::optional<std::vector<TypeId>> std_generic_type_arguments(
       TypeId type, std::string_view unit_name, std::string_view type_name) const;
+  // Library-declared sendable/shareable class handles use the shared-class atomic RC even
+  // though their const-view capability comes from the library contract, not lock{}.
+  [[nodiscard]] bool is_std_declared_shared_class(TypeId type) const;
   [[nodiscard]] std::optional<hir::AtomicOrder> atomic_order_argument(
       const ast::Expr* expression, Span span);
   [[nodiscard]] HirExprId build_builtin_atomic(const ast::CallExpr& call, BuiltinKind kind,

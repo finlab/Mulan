@@ -999,7 +999,9 @@ bool HirBuilder::type_sendable(TypeId type,
   if (types_.is_elements(type)) return false;
   if (types_.is_const(type)) {
     const TypeId base = types_.unqualified(type);
-    if (types_.is_shared_class(base)) return shared_class_const_shareable(base);
+    if (types_.is_shared_class(base) && !is_std_declared_shared_class(base)) {
+      return shared_class_const_shareable(base);
+    }
     return type_sendable(base, seen);
   }
   // S13.4.R02.5: the parallel-build owner is an atomic ARC; the single-thread build may
@@ -1086,7 +1088,9 @@ bool HirBuilder::type_shareable(TypeId type,
   if (types_.is_elements(type)) return false;
   if (types_.is_const(type)) {
     const TypeId base = types_.unqualified(type);
-    if (types_.is_shared_class(base)) return shared_class_const_shareable(base);
+    if (types_.is_shared_class(base) && !is_std_declared_shared_class(base)) {
+      return shared_class_const_shareable(base);
+    }
     return type_shareable(base, seen);
   }
   // S13.4.R02.5: the parallel-build owner is an atomic ARC; the single-thread build may
