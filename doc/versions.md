@@ -6690,6 +6690,48 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 904 — 2026-12-24
+
+`Box<T>` implementation and `std.core.utils` prelude consolidation.
+
+- **Prelude consolidation**: new `libs/std/core/utils.mu` (`std.core.utils`) contains the
+  existing `Option`/`Result` helper extensions, `Void`, and the new `Box<T>`. The old
+  `libs/std/option.mu` / `libs/std/result.mu` become empty compatibility units;
+  `kPreludeUnitNames` is now `std.core.string`, `std.core.fmt`, `std.core.utils`.
+  `std.core.utils` explicitly uses `std.mem`; `kPreludeSupportUnitNames` marks `std.mem` as
+  a prelude support unit that does not implicitly import the prelude (cycle-free), and
+  `std.mem` bodies are built lazily.
+- **Box<T>**: pure library `nocopy struct Box<T> where T: is_value(T) | is_reference(T)`
+  with a single `T*` slot, no RC, live non-empty, move-only. API:
+  `Box(T value) where T: movable(T)`, move constructor/assignment, destructor,
+  `value() const -> const ref T`, `with<R>(delegate (ref T) => R)`, `borrow() -> ref T`,
+  `unsafe get() -> T*`, `into_inner() move -> T where T: movable(T)`. Storage uses
+  `std.mem` `alloc_object`/`free_object`/`construct_at`/`destroy_at`; OOM raises
+  `OutOfMemoryError`; `Box<ZST>` does not allocate; recursive `Box<Node>` /
+  `Option<Box<Node>>` layouts work; no `Copy`, default constructor, `replace`/`take`, or
+  `Option<Box<T>>` niche in 0.1.
+- **Capabilities**: `traits.cpp` recognizes `std.core.utils.Box`:
+  `sendable(Box<T>) ⇔ sendable(T)`, `shareable(Box<T>) ⇔ shareable(T)`. Guard-escape
+  detection treats `Box<Guard>` as carrying a guard (rejecting local-root escape), while
+  `Box<Rc<T>>` is rejected across task/thread captures. `Box<dynamic I>` works.
+- **Name resolution for prelude generics**: local declarations shadow prelude/imported
+  same-name types; explicit imports shadow the prelude; directive `sizeof` imported-generic
+  resolution follows the same non-prelude-over-prelude rule. New
+  `src/hir/builder/generic_shadow.cpp` centralizes generic candidate filtering; declaration
+  duplicate checks are unit-local for generic overload groups. Existing user `Box` types in
+  the regression corpus continue to resolve locally.
+- **Tests**: new `box_core` (value/with/borrow/get/into_inner/move assign/ZST/nested/
+  recursive/Option<Box> destructor counts), `box_capabilities` (Arc<Box>, Arc<Mutex<Box>>,
+  TaskGroup move capture), and negatives `box_copy_rejected`,
+  `box_rc_capture_not_sendable`, `box_guard_escape`; new CTest `cli_check_prelude_utils`.
+- **Verification**: regression 1594/1594, CTest 344/344, unit 668/668; clean build zero
+  warnings.
+- **Known limits**: no default `Box<T>()`/in-place delegate constructor (support for
+  `nocopy nomove` payloads remains open); `Option<Box<T>>` has no niche optimization;
+  existing remaining audit items (Arc/Rc counter overflow, concurrent hash outside shard
+  lock, TaskLimitError/join status, runtime lazy init/timers/task-local/attach thread)
+  remain unchanged.
+
 #### build 903 — 2026-12-24
 
 Concurrency follow-up: guard root binding/escape enforcement and move-only capture.

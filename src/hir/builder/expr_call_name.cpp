@@ -313,10 +313,11 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
           return finish(add(variant_instance,
                             hir::HirVariantConstruct{0, std::move(args)}));
         }
-        if (const auto generic = generic_decls_.find(generic_name);
-            generic != generic_decls_.end() && !generic->second.empty()) {
+        const std::vector<GenericDecl> class_candidates =
+            preferred_generic_classes(generic_name);
+        if (!class_candidates.empty()) {
           const GenericDecl& selected =
-              select_generic_class(generic->second, explicit_types, {}, expr.span);
+              select_generic_class(class_candidates, explicit_types, {}, expr.span);
           const TypeId instance =
               instantiate_generic_class(selected, explicit_types, {}, expr.span);
           if (types_.is_error(instance)) return make_error(expr.span);
@@ -417,10 +418,11 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
           return finish(add(instance,
                             hir::HirConstruct{ctor_id, std::move(args)}));
         }
-        if (const auto generic = generic_union_decls_.find(generic_name);
-            generic != generic_union_decls_.end() && !generic->second.empty()) {
+        const std::vector<GenericUnionDecl> union_candidates =
+            preferred_generic_unions(generic_name);
+        if (!union_candidates.empty()) {
           const TypeId instance = instantiate_generic_union(
-              select_generic_union(generic->second, explicit_types, {}, expr.span),
+              select_generic_union(union_candidates, explicit_types, {}, expr.span),
               explicit_types, {}, expr.span);
           if (types_.is_error(instance)) return make_error(expr.span);
           return finish(build_union_construction(instance, call, expr.span));
@@ -783,11 +785,11 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
         // A bare generic struct value construction infers its type arguments from the
         // arguments when no target type is known (10 S10.4.R02.1/R02.3).
         const std::string generic_name(interner_.view(callee_name));
-        if (const auto generic = generic_decls_.find(generic_name);
-            generic != generic_decls_.end() && !generic->second.empty() &&
-            generic->second.front().declaration != nullptr &&
-            !generic->second.front().declaration->is_class) {
-          const ast::StructDecl& declaration = *generic->second.front().declaration;
+        const std::vector<GenericDecl> candidates =
+            preferred_generic_classes(generic_name);
+        if (!candidates.empty() && candidates.front().declaration != nullptr &&
+            !candidates.front().declaration->is_class) {
+          const ast::StructDecl& declaration = *candidates.front().declaration;
           bool has_value_param = false;
           for (std::size_t i = 0; i < declaration.type_params.size(); ++i) {
             if (i < declaration.value_params.size() && declaration.value_params[i]) {
@@ -799,7 +801,7 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
                                                                  expr.span);
                 inferred.has_value()) {
               const GenericDecl& selected =
-                  select_generic_class(generic->second, *inferred, {}, expr.span);
+                  select_generic_class(candidates, *inferred, {}, expr.span);
               const TypeId instance =
                   instantiate_generic_class(selected, *inferred, {}, expr.span);
               if (!types_.is_error(instance)) {
@@ -815,9 +817,10 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
         const TypeId target = types_.unqualified(expected);
         if (const auto args = generic_instance_args_.find(target.value());
             args != generic_instance_args_.end()) {
-          const auto generic = generic_decls_.find(args->second.name);
-          if (generic != generic_decls_.end() && !generic->second.empty() &&
-              !generic->second.front().declaration->is_class) {
+          const std::vector<GenericDecl> candidates =
+              preferred_generic_classes(args->second.name);
+          if (!candidates.empty() &&
+              !candidates.front().declaration->is_class) {
             const TypeId struct_type = target;
             const TypeInfo& info = types_.info(struct_type);
             bool any_named = false;

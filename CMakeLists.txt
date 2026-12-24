@@ -152,6 +152,7 @@ add_library(muc_core STATIC
   src/hir/builder/atomic.cpp
   src/hir/builder/bodies.cpp
   src/hir/builder/guard.cpp
+  src/hir/builder/generic_shadow.cpp
   src/hir/builder/derived.cpp
   src/hir/builder/inference.cpp
   src/hir/builder/generic.cpp
@@ -554,6 +555,10 @@ if(MUC_BUILD_TESTS)
   set(MUC_PRELUDE "${CMAKE_CURRENT_SOURCE_DIR}/libs/std/core/string.mu")
   add_test(NAME cli_check_prelude COMMAND muc --check -I "${CMAKE_CURRENT_SOURCE_DIR}/libs/std" "${MUC_PRELUDE}")
   set_tests_properties(cli_check_prelude PROPERTIES
+    PASS_REGULAR_EXPRESSION "ok: .* functions")
+  set(MUC_PRELUDE_UTILS "${CMAKE_CURRENT_SOURCE_DIR}/libs/std/core/utils.mu")
+  add_test(NAME cli_check_prelude_utils COMMAND muc --check -I "${CMAKE_CURRENT_SOURCE_DIR}/libs/std" "${MUC_PRELUDE_UTILS}")
+  set_tests_properties(cli_check_prelude_utils PROPERTIES
     PASS_REGULAR_EXPRESSION "ok: .* functions")
 
   set(MUC_WARNING "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/fixtures/warning_directive.mu")

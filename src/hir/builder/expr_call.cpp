@@ -101,9 +101,10 @@ HirExprId HirBuilder::build_call_expression(const ast::CallExpr& call, const ast
           const std::string generic_name(interner_.view(callee.name));
           // `B<T>(field = expr)` names aggregate fields of a generic struct.
           if (!construction) {
-            if (const auto generic = generic_decls_.find(generic_name);
-                generic != generic_decls_.end() && !generic->second.empty() &&
-                !generic->second.front().declaration->is_class) {
+            const std::vector<GenericDecl> candidates =
+                preferred_generic_classes(generic_name);
+            if (!candidates.empty() &&
+                !candidates.front().declaration->is_class) {
               construction = true;
             }
           }

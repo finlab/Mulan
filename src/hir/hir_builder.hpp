@@ -1905,6 +1905,18 @@ class HirBuilder {
       const std::vector<bool>& value_flags,
       const std::vector<TypeId>& type_args,
       const std::vector<std::int64_t>& value_args, std::uint32_t unit);
+  // Generic declarations are stored across all loaded units. A declaration in the current
+  // unit shadows same-name declarations from imported/prelude units (15 S15.5.R02.3), so
+  // callers resolve generic names through these filtered accessors.
+  [[nodiscard]] bool has_local_named_type(std::string_view name) const;
+  [[nodiscard]] std::vector<GenericDecl> preferred_generic_classes(
+      std::string_view name) const;
+  [[nodiscard]] std::vector<GenericVariantDecl> preferred_generic_variants(
+      std::string_view name) const;
+  [[nodiscard]] std::vector<GenericUnionDecl> preferred_generic_unions(
+      std::string_view name) const;
+  [[nodiscard]] std::vector<GenericInterfaceDecl> preferred_generic_interfaces(
+      std::string_view name) const;
   const GenericDecl& select_generic_class(const std::vector<GenericDecl>& candidates,
                                           const std::vector<TypeId>& type_args,
                                           const std::vector<std::int64_t>& value_args,

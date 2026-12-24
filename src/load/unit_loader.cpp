@@ -726,6 +726,12 @@ class Loader {
         prelude_paths.push_back(*prelude_path);
       }
     }
+    for (std::string_view support_name : kPreludeSupportUnitNames) {
+      if (const auto support_path = resolve_use(std::string(support_name), from_dir);
+          support_path.has_value() && canonical_key(*support_path) == key) {
+        is_prelude = true;
+      }
+    }
     const auto add_used_unit = [&](std::size_t index) {
       if (std::find(used_units.begin(), used_units.end(), index) == used_units.end()) {
         used_units.push_back(index);

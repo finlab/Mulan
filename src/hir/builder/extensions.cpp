@@ -500,8 +500,9 @@ void HirBuilder::declare_extensions() {
   // (S12.4.R06).
   for (const auto& [name, extensions] : builtin_extensions_) {
     const bool builtin = name == "Option" || name == "Result";
-    const auto generic = generic_decls_.find(name);
-    if (generic == generic_decls_.end()) {
+    const std::vector<GenericDecl> generic_candidates =
+        preferred_generic_classes(name);
+    if (generic_candidates.empty()) {
       if (const auto iface = generic_interfaces_.find(name);
           iface != generic_interfaces_.end() && !iface->second.empty()) {
         for (const GenericInterfaceDecl& interface_decl : iface->second) {
@@ -528,13 +529,13 @@ void HirBuilder::declare_extensions() {
         }
         continue;
       }
-      if (generic == generic_decls_.end()) {
+      if (generic_candidates.empty()) {
         error(extension.span, DiagId::SemaTypeMismatch,
               "generic extension target '" + name +
                   "' is not a generic struct or class");
         continue;
       }
-      const GenericDecl& primary_generic = generic->second.front();
+      const GenericDecl& primary_generic = generic_candidates.front();
       if (extension.has_target_unit &&
           primary_generic.unit != extension.target_unit) {
         error(extension.span, DiagId::SemaUnknownName,

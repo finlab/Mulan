@@ -48,11 +48,11 @@ HirExprId HirBuilder::build_new_expression(const ast::Expr& expr, TypeId expecte
             // constructor arguments (10 S10.4.R02.1).
             const auto& named = static_cast<const ast::NamedType&>(*new_expr.type);
             const std::string generic_name(interner_.view(named.name));
-            if (const auto generic = generic_decls_.find(generic_name);
-                generic != generic_decls_.end() && !generic->second.empty() &&
-                generic->second.front().declaration != nullptr &&
-                generic->second.front().declaration->is_class) {
-              const ast::StructDecl& declaration = *generic->second.front().declaration;
+            const std::vector<GenericDecl> candidates =
+                preferred_generic_classes(generic_name);
+            if (!candidates.empty() && candidates.front().declaration != nullptr &&
+                candidates.front().declaration->is_class) {
+              const ast::StructDecl& declaration = *candidates.front().declaration;
               bool has_value_param = false;
               for (std::size_t i = 0; i < declaration.type_params.size(); ++i) {
                 if (i < declaration.value_params.size() && declaration.value_params[i]) {
@@ -65,7 +65,7 @@ HirExprId HirBuilder::build_new_expression(const ast::Expr& expr, TypeId expecte
                         declaration, new_expr.args, expr.span);
                     inferred.has_value()) {
                   const GenericDecl& selected =
-                      select_generic_class(generic->second, *inferred, {}, expr.span);
+                      select_generic_class(candidates, *inferred, {}, expr.span);
                   class_type =
                       instantiate_generic_class(selected, *inferred, {}, expr.span);
                 }

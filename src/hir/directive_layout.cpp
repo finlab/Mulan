@@ -1335,20 +1335,40 @@ ImportCandidates import_candidates(
   return result;
 }
 
+bool is_prelude_unit(std::string_view name) {
+  for (std::string_view prelude : kPreludeUnitNames) {
+    if (name == prelude) return true;
+  }
+  return false;
+}
+
 // Internal to this translation unit: resolves a non-generic name against a unit's direct
-// imports. An unqualified name must be exported by exactly one direct import.
+// imports. An unqualified name must be exported by exactly one direct import; imported
+// non-prelude units take precedence over implicit prelude units (15 S15.5.R02).
 std::optional<ImportedTypeLayout> resolve_imported_layout(
     const std::unordered_map<std::string, std::unique_ptr<LayoutProbe>>& units,
     const ImportBindings& bindings, std::string_view name) {
   const ImportCandidates candidates = import_candidates(units, bindings, name);
   std::optional<ImportedTypeLayout> result;
+  bool result_is_prelude = false;
   for (const ImportCandidate& candidate : candidates.probes) {
     const auto layout = candidate.probe->exported_layout(candidates.type_name);
     if (!layout.has_value()) continue;
-    if (result.has_value()) return std::nullopt;  // ambiguous unqualified name
-    result = ImportedTypeLayout{candidate.unit_name + "." + candidates.type_name,
-                                layout->bits, layout->align, layout->is_class,
-                                layout->traits};
+    const bool candidate_is_prelude = is_prelude_unit(candidate.unit_name);
+    const ImportedTypeLayout imported{candidate.unit_name + "." + candidates.type_name,
+                                      layout->bits, layout->align, layout->is_class,
+                                      layout->traits};
+    if (!result.has_value()) {
+      result = imported;
+      result_is_prelude = candidate_is_prelude;
+    } else if (candidate_is_prelude && !result_is_prelude) {
+      continue;
+    } else if (!candidate_is_prelude && result_is_prelude) {
+      result = imported;
+      result_is_prelude = false;
+    } else {
+      return std::nullopt;  // ambiguous unqualified name
+    }
   }
   return result;
 }
@@ -1361,11 +1381,12 @@ std::optional<ImportedTypeLayout> resolve_imported_generic(
     const std::vector<ImportedTypeArg>& arguments) {
   const ImportCandidates candidates = import_candidates(units, bindings, name);
   std::optional<ImportedTypeLayout> result;
+  bool result_is_prelude = false;
   for (const ImportCandidate& candidate : candidates.probes) {
     const auto layout =
         candidate.probe->exported_generic_layout(candidates.type_name, arguments);
     if (!layout.has_value()) continue;
-    if (result.has_value()) return std::nullopt;  // ambiguous unqualified name
+    const bool candidate_is_prelude = is_prelude_unit(candidate.unit_name);
     std::string qualified =
         candidate.unit_name + "." + candidates.type_name + "<";
     for (std::size_t i = 0; i < arguments.size(); ++i) {
@@ -1375,8 +1396,19 @@ std::optional<ImportedTypeLayout> resolve_imported_generic(
                    "/" + std::to_string(arguments[i].traits);
     }
     qualified += ">";
-    result = ImportedTypeLayout{std::move(qualified), layout->bits, layout->align,
+    ImportedTypeLayout imported{std::move(qualified), layout->bits, layout->align,
                                 layout->is_class, layout->traits};
+    if (!result.has_value()) {
+      result = std::move(imported);
+      result_is_prelude = candidate_is_prelude;
+    } else if (candidate_is_prelude && !result_is_prelude) {
+      continue;
+    } else if (!candidate_is_prelude && result_is_prelude) {
+      result = std::move(imported);
+      result_is_prelude = false;
+    } else {
+      return std::nullopt;  // ambiguous unqualified name
+    }
   }
   return result;
 }

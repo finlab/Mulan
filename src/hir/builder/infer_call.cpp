@@ -537,11 +537,11 @@ std::optional<TypeId> HirBuilder::infer_call_impl(const ast::CallExpr& call, Typ
   }
   if (!has_visible_mulan) {
     const std::string generic_name(callee_name);
-    if (const auto generic = generic_decls_.find(generic_name);
-        generic != generic_decls_.end() && !generic->second.empty() &&
-        generic->second.front().declaration != nullptr &&
-        !generic->second.front().declaration->is_class) {
-      const ast::StructDecl& declaration = *generic->second.front().declaration;
+    const std::vector<GenericDecl> candidates =
+        preferred_generic_classes(generic_name);
+    if (!candidates.empty() && candidates.front().declaration != nullptr &&
+        !candidates.front().declaration->is_class) {
+      const ast::StructDecl& declaration = *candidates.front().declaration;
       if (!call.type_args.empty()) {
         std::vector<TypeId> explicit_types;
         explicit_types.reserve(call.type_args.size());
@@ -550,7 +550,7 @@ std::optional<TypeId> HirBuilder::infer_call_impl(const ast::CallExpr& call, Typ
                                                        : types_.error_type());
         }
         const GenericDecl& selected =
-            select_generic_class(generic->second, explicit_types, {}, call.span);
+            select_generic_class(candidates, explicit_types, {}, call.span);
         const TypeId instance =
             instantiate_generic_class(selected, explicit_types, {}, call.span);
         if (types_.valid(instance) && !types_.is_error(instance)) return instance;
@@ -567,7 +567,7 @@ std::optional<TypeId> HirBuilder::infer_call_impl(const ast::CallExpr& call, Typ
                                                                call.span, false);
         if (inferred.has_value()) {
           const GenericDecl& selected =
-              select_generic_class(generic->second, *inferred, {}, call.span);
+              select_generic_class(candidates, *inferred, {}, call.span);
           const TypeId instance =
               instantiate_generic_class(selected, *inferred, {}, call.span);
           if (types_.valid(instance) && !types_.is_error(instance)) return instance;

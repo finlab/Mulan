@@ -43,6 +43,10 @@ bool HirBuilder::type_contains_sync_guard(TypeId type) const {
     if (!types_.valid(current) || types_.is_error(current)) continue;
     if (is_sync_guard_type(current)) return true;
     if (!seen.insert(current.value()).second) continue;
+    if (const auto boxed = std_generic_type_argument(current, "std.core.utils", "Box")) {
+      work.push_back(*boxed);
+      continue;
+    }
     switch (types_.kind(current)) {
       case TypeKind::Struct:
       case TypeKind::Union:

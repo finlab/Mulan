@@ -145,6 +145,10 @@ TypeId HirBuilder::lower_type_impl(const ast::TypeExpr& type) {
         }
         base = expand_alias(*alias, {}, {}, type.span);
         if (types_.is_error(base)) return base;
+      } else if (const auto user = peek_type(name); user.has_value()) {
+        // A visible non-generic declaration shadows generic declarations with the same
+        // name from other units (15 S15.5.R02.3), including the prelude.
+        base = *user;
       } else if (const auto generic_hit = [&]() -> bool {
         const std::string generic_name(name);
         const auto report_missing = [&](std::size_t count, std::uint32_t unit,
@@ -341,13 +345,13 @@ TypeId HirBuilder::lower_type_impl(const ast::TypeExpr& type) {
           }
         }
       }
-      if (!qualified_unit.has_value() &&
-          generic_variant_decls_.contains(std::string(name)) &&
-          !generic_variant_decls_.at(std::string(name)).empty()) {
-        return instantiate_generic_variant(
-            select_generic_variant(generic_variant_decls_.at(std::string(name)),
-                                   arguments, type.span),
-            arguments, type.span);
+      if (!qualified_unit.has_value()) {
+        const auto variant_candidates = preferred_generic_variants(name);
+        if (!variant_candidates.empty()) {
+          return instantiate_generic_variant(
+              select_generic_variant(variant_candidates, arguments, type.span), arguments,
+              type.span);
+        }
       }
       if (!qualified_unit.has_value() && name == "Option" && arguments.size() == 1) {
         return option_variant_type(arguments[0], type.span);
@@ -416,11 +420,10 @@ TypeId HirBuilder::lower_type_impl(const ast::TypeExpr& type) {
           return types_.error_type();
         }
         return types_.dynamic_interface_type(base);
-      } else if (const auto generic_interface =
-                     generic_interfaces_.find(std::string(name));
-                 generic_interface != generic_interfaces_.end() &&
-                 !generic_interface->second.empty()) {
-        const GenericInterfaceDecl& primary_interface = generic_interface->second.front();
+      } else if (const auto interface_candidates =
+                     preferred_generic_interfaces(name);
+                 !interface_candidates.empty()) {
+        const GenericInterfaceDecl& primary_interface = interface_candidates.front();
         if (qualified_unit.has_value() &&
             primary_interface.unit != *qualified_unit) {
           error(type.span, DiagId::SemaUnknownName,
@@ -447,7 +450,7 @@ TypeId HirBuilder::lower_type_impl(const ast::TypeExpr& type) {
                               primary_declaration->value_params, type_arguments,
                               value_arguments);
         const GenericInterfaceDecl& selected_interface =
-            select_generic_interface(generic_interface->second, type_arguments,
+            select_generic_interface(interface_candidates, type_arguments,
                                      value_arguments, type.span);
         const ast::InterfaceDecl* declaration = selected_interface.declaration;
         const TypeId base =
@@ -462,9 +465,9 @@ TypeId HirBuilder::lower_type_impl(const ast::TypeExpr& type) {
           return types_.error_type();
         }
         return types_.dynamic_interface_type(base);
-      } else if (const auto generic_decl = generic_decls_.find(std::string(name));
-                 generic_decl != generic_decls_.end() && !generic_decl->second.empty()) {
-        const GenericDecl& primary_generic = generic_decl->second.front();
+      } else if (const auto class_candidates = preferred_generic_classes(name);
+                 !class_candidates.empty()) {
+        const GenericDecl& primary_generic = class_candidates.front();
         if (qualified_unit.has_value() && primary_generic.unit != *qualified_unit) {
           error(type.span, DiagId::SemaUnknownName,
                 "unit '" + qualified_unit_name + "' has no generic type '" +
@@ -490,7 +493,7 @@ TypeId HirBuilder::lower_type_impl(const ast::TypeExpr& type) {
                               primary_declaration->value_params, type_arguments,
                               value_arguments);
         const GenericDecl& selected_generic =
-            select_generic_class(generic_decl->second, type_arguments, value_arguments,
+            select_generic_class(class_candidates, type_arguments, value_arguments,
                                  type.span);
         return instantiate_generic_class(selected_generic, type_arguments,
                                          value_arguments, type.span);
@@ -509,10 +512,9 @@ TypeId HirBuilder::lower_type_impl(const ast::TypeExpr& type) {
           return types_.error_type();
         }
         return types_.weak_to(arguments[0]);
-      } else if (const auto generic_union = generic_union_decls_.find(std::string(name));
-                 generic_union != generic_union_decls_.end() &&
-                 !generic_union->second.empty()) {
-        const GenericUnionDecl& primary_union = generic_union->second.front();
+      } else if (const auto union_candidates = preferred_generic_unions(name);
+                 !union_candidates.empty()) {
+        const GenericUnionDecl& primary_union = union_candidates.front();
         if (qualified_unit.has_value() && primary_union.unit != *qualified_unit) {
           error(type.span, DiagId::SemaUnknownName,
                 "unit '" + qualified_unit_name + "' has no generic type '" +
@@ -535,7 +537,7 @@ TypeId HirBuilder::lower_type_impl(const ast::TypeExpr& type) {
                               primary_declaration->value_params, type_arguments,
                               value_arguments);
         const GenericUnionDecl& selected_union =
-            select_generic_union(generic_union->second, type_arguments, value_arguments,
+            select_generic_union(union_candidates, type_arguments, value_arguments,
                                  type.span);
         return instantiate_generic_union(selected_union, type_arguments,
                                          value_arguments, type.span);

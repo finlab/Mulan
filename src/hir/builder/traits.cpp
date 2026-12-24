@@ -687,24 +687,23 @@ TypeId HirBuilder::substitute_self_type(TypeId type, TypeId concrete) {
     return type;
   }
   if (kind == TypeKind::Variant) {
-    const auto declaration = generic_variant_decls_.find(name);
-    if (declaration != generic_variant_decls_.end() && !declaration->second.empty()) {
+    const auto declaration = preferred_generic_variants(name);
+    if (!declaration.empty()) {
       return instantiate_generic_variant(
-          select_generic_variant(declaration->second, arguments, Span{}), arguments,
-          Span{});
+          select_generic_variant(declaration, arguments, Span{}), arguments, Span{});
     }
   } else if (kind == TypeKind::Union) {
-    const auto declaration = generic_union_decls_.find(name);
-    if (declaration != generic_union_decls_.end() && !declaration->second.empty()) {
+    const auto declaration = preferred_generic_unions(name);
+    if (!declaration.empty()) {
       return instantiate_generic_union(
-          select_generic_union(declaration->second, arguments, value_arguments, Span{}),
+          select_generic_union(declaration, arguments, value_arguments, Span{}),
           arguments, value_arguments, Span{});
     }
   } else {
-    const auto declaration = generic_decls_.find(name);
-    if (declaration != generic_decls_.end() && !declaration->second.empty()) {
+    const auto declaration = preferred_generic_classes(name);
+    if (!declaration.empty()) {
       return instantiate_generic_class(
-          select_generic_class(declaration->second, arguments, value_arguments, Span{}),
+          select_generic_class(declaration, arguments, value_arguments, Span{}),
           arguments, value_arguments, Span{});
     }
   }
@@ -1015,6 +1014,10 @@ bool HirBuilder::type_sendable(TypeId type,
   if (!seen.insert(type.value()).second) return true;
   // Library-declared capabilities (16 S16.1.R08.4): structural derivation would treat
   // raw pointers and atomic words as sendable/shareable, so these types are explicit.
+  // Box<T> is a pure library struct with a T* field but follows T's capabilities.
+  if (const auto arg = std_generic_type_argument(type, "std.core.utils", "Box")) {
+    return type_sendable(*arg, seen);
+  }
   if (is_std_type(type, "std.rc", "Rc") || is_std_type(type, "std.rc", "Weak")) return false;
   if (const auto arg = std_generic_type_argument(type, "std.rc", "Arc")) {
     return type_sendable(*arg, seen) && type_shareable(*arg, seen);
@@ -1103,6 +1106,9 @@ bool HirBuilder::type_shareable(TypeId type,
   if (is_string_type(type)) return !single_threaded_;
   if (!seen.insert(type.value()).second) return true;
   // Library-declared capabilities (16 S16.1.R08.4).
+  if (const auto arg = std_generic_type_argument(type, "std.core.utils", "Box")) {
+    return type_shareable(*arg, seen);
+  }
   if (is_std_type(type, "std.rc", "Rc") || is_std_type(type, "std.rc", "Weak")) return false;
   if (const auto arg = std_generic_type_argument(type, "std.rc", "Arc")) {
     return type_sendable(*arg, seen) && type_shareable(*arg, seen);

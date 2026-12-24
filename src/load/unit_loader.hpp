@@ -43,10 +43,15 @@ struct UnitSource {
 // Compiler-coupled core units implicitly imported by every unit. The prelude is a fixed
 // set of units (not a single file): String core and the compiler literal/f-string contract
 // live in std.core.string; the formatting contract IFormattable lives in std.core.fmt;
-// Option/Result helper methods (and std.result.Void) are provided by std.option /
-// std.result. Future compiler-related units join std.core.*.
+// Option/Result helpers, Void and Box live in std.core.utils. Future compiler-related
+// units join std.core.*.
 inline constexpr std::string_view kPreludeUnitNames[] = {
-    "std.core.string", "std.core.fmt", "std.option", "std.result"};
+    "std.core.string", "std.core.fmt", "std.core.utils"};
+
+// Support units that prelude units explicitly use (std.core.utils uses std.mem for Box).
+// They do not implicitly import the prelude themselves, matching prelude units' no-cycle
+// rule, while remaining ordinary on-demand units for user code.
+inline constexpr std::string_view kPreludeSupportUnitNames[] = {"std.mem"};
 
 struct LoadedUnits {
   std::vector<UnitSource> units;  // dependencies first, entry last
