@@ -6729,7 +6729,10 @@ Resolve the build-883 issue batch (#560–#575) and restore CI on current main.
 - **CI**: `std_math_core` compares `cbrt` with the existing float/double tolerance instead
   of exact equality (glibc returns `3.0000000000000004`); the regression runner's per-case
   compile+run budget is 300 s because the large `std_datetime_pattern_edge` case exceeds
-  120 s on shared Ubuntu/Windows runners while passing normally.
+  120 s on shared Ubuntu/Windows runners while passing normally. Concurrency/task-runtime
+  positive regressions (19 existing/new cases) now declare `@requires parallel-para`, so
+  arm64 Linux and arm64 macOS skip them instead of running the unsupported parallel-lowering
+  runtime that x86_64 Windows/Linux provides.
 - **Verification**: Windows CTest 348/348 (unit 668/668, regression 1612/1612 in unwind and
   pending modes). Linux rebuild passes `std_math_core`, `std_datetime_pattern_edge` (both
   modes), and the new runtime/negative cases. AddressSanitizer+UBSan Linux: private-main

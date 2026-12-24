@@ -1,1 +1,2 @@
 para exception three ok
+@requires parallel-para

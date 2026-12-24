@@ -1,1 +1,2 @@
 spawn move capture ok
+@requires parallel-para
