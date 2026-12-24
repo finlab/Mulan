@@ -134,7 +134,8 @@ void HirBuilder::check_const_field_write(const hir::HirPlace& place, Span span) 
 HirStmtId HirBuilder::build_local_declaration(TypeId type, bool is_const,
                                             InternedString name,
                                             const ast::Expr* init_expr, Span span,
-                                            HirExprId prebuilt_init, bool is_ref) {
+                                            HirExprId prebuilt_init, bool is_ref,
+                                            const ast::Expr* guard_expr) {
   const std::string name_text(interner_.view(name));
   if (const auto existing = find_local(name); existing.has_value()) {
     // Shadowing an outer binding is legal; reusing a name in the same scope is not.
@@ -341,6 +342,7 @@ HirStmtId HirBuilder::build_local_declaration(TypeId type, bool is_const,
     grouped.push_back(declaration);
     return unit_.add_stmt(span, hir::HirStmtGroup{std::move(grouped)});
   }
+  const ast::Expr* root_expr = guard_expr != nullptr ? guard_expr : init_expr;
   HirExprId init = prebuilt_init;
   bool has_initializer = init.valid() || init_expr != nullptr;
   if (!init.valid()) {
@@ -359,7 +361,16 @@ HirStmtId HirBuilder::build_local_declaration(TypeId type, bool is_const,
     error(span, DiagId::SemaVoidValue, "local variable cannot have type 'void'");
     type = types_.error_type();
   }
+  {
+    const TypeId check_type = types_.unqualified(type);
+    if (!types_.is_error(check_type) &&
+        (types_.kind(check_type) == TypeKind::Array ||
+         types_.is_dynamic_array(check_type))) {
+      check_guard_storage_type(type, span, "an array");
+    }
+  }
   const LocalId local = add_local(name, type, false, is_const, span);
+  bind_declared_guard(local, type, root_expr, span);
   if (!has_initializer) initialized_locals_.erase(local.value());
   merge_origins(local, expr_origins(init));
   const bool from_lvalue = init.valid() && is_place_value(init);
@@ -748,6 +759,7 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
         error(ret.span, DiagId::BorrowEscape,
               "a ref capture of a function-local cannot escape by return");
       }
+      check_guard_return_root(expected, ret.value, ret.span);
       note_escape(returned);
       return unit_.add_stmt(ret.span, hir::HirReturn{value});
     }
@@ -1392,7 +1404,7 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
           return {};
         }
         return build_local_declaration(type, decl.is_const, decl.name, nullptr,
-                                       decl.span, init);
+                                       decl.span, init, false, decl.init);
       }
       const TypeId type =
           decl.type != nullptr ? lower_type(*decl.type) : types_.error_type();

@@ -49,6 +49,7 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
     bool is_weak = false;
     bool is_this = false;
     bool struct_this = false;
+    bool moving = false;
     EscapeOrigins origins;
   };
   std::vector<CaptureInfo> capture_infos;
@@ -123,6 +124,11 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
               "'Elements<T>' is a borrowed view and cannot be captured by a lambda");
         continue;
       }
+      if (!types_.is_error(capture_type) && type_contains_sync_guard(capture_type)) {
+        error(lambda.span, DiagId::SyncGuardEscape,
+              "a sync guard cannot be captured by a lambda");
+        continue;
+      }
       if (capture.is_this && !struct_this && !types_.is_class(capture_type)) {
         error(lambda.span, DiagId::SemaUnsupported,
               "only class or struct 'this' can be captured");
@@ -140,13 +146,41 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
               "weak captures of a shared class are not supported in 0.1");
         continue;
       }
+      bool moving = false;
       if (!is_ref && !is_weak) {
         std::unordered_set<std::uint32_t> copy_seen;
         if (!type_copyable(capture_type, copy_seen)) {
-          error(lambda.span, DiagId::SemaUnsupported,
-                "cannot capture a non-copyable value by value: '" +
-                    std::string(interner_.view(capture_name)) + "'");
-          continue;
+          std::unordered_set<std::uint32_t> move_seen;
+          const bool movable = type_movable(capture_type, move_seen);
+          if (capture.is_this) {
+            error(lambda.span, DiagId::SemaUnsupported,
+                  "cannot capture a non-copyable value by value: '" +
+                      std::string(interner_.view(capture_name)) + "'");
+            continue;
+          }
+          if (!movable) {
+            error(lambda.span, DiagId::SemaUnsupported,
+                  "cannot capture a non-copyable, non-movable value by value: '" +
+                      std::string(interner_.view(capture_name)) + "'");
+            continue;
+          }
+          const hir::HirLocal& source_local = current_->locals[local_id.value()];
+          if (source_local.is_const || types_.is_const(source_local.type) ||
+              types_.is_const(capture_type)) {
+            error(lambda.span, DiagId::SemaConstAssignment,
+                  "cannot move a const value into a lambda capture: '" +
+                      std::string(interner_.view(capture_name)) + "'");
+            continue;
+          }
+          if (source_local.is_ref || source_local.capture_env_alias) {
+            error(lambda.span, DiagId::SemaUnsupported,
+                  "cannot move a referenced or previously captured value into a lambda "
+                  "capture: '" +
+                      std::string(interner_.view(capture_name)) + "'");
+            continue;
+          }
+          check_local_borrow_move(hir::HirPlace{local_id, {}}, lambda.span);
+          moving = true;
         }
       }
       const TypeId field_type =
@@ -165,7 +199,8 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
         }
       }
       capture_infos.push_back({capture_name, local_id, capture_type, is_ref, is_weak,
-                               capture.is_this, struct_this, std::move(origins)});
+                               capture.is_this, struct_this, moving,
+                               std::move(origins)});
       fields.push_back({std::string(interner_.view(capture_name)), field_type,
                         false, is_weak});
     }
@@ -417,6 +452,7 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
                   "` does not match expected `" + type_name(return_hint) + "`");
       }
     }
+    check_guard_return_root(return_type, lambda.body, lambda.span);
     const HirStmtId ret = unit_.add_stmt(lambda.span, hir::HirReturn{body});
     std::vector<HirStmtId> body_stmts = std::move(pending_stmts_);
     pending_stmts_ = std::move(saved_pending);
@@ -524,8 +560,16 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
           source.projections.push_back(
               hir::HirProjection{hir::HirProjection::Kind::Deref, HirExprId{}, 0});
         }
-        capture_values.push_back(unit_.add_expr(
-            capture.type, lambda.span, hir::HirPlaceRead{source}));
+        if (capture.moving) {
+          check_moved_place(source, lambda.span);
+          check_local_borrow_move(source, lambda.span);
+          mark_place_moved(place_key(source));
+          capture_values.push_back(unit_.add_expr(
+              capture.type, lambda.span, hir::HirMove{source}));
+        } else {
+          capture_values.push_back(unit_.add_expr(
+              capture.type, lambda.span, hir::HirPlaceRead{source}));
+        }
       }
     }
     bool has_frame_ref = false;
@@ -537,9 +581,9 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
       }
     }
     // Every capture is described to the environment builder: a by-value capture of an
-    // aggregate with lifecycle hooks is constructed through its copy hook (a raw byte copy
-    // would share managed payloads with the outer variable and double-release them); ref
-    // and weak captures carry no hook.
+    // aggregate with lifecycle hooks is constructed through its copy/move hook (a raw byte
+    // copy would share managed payloads with the outer variable and double-release them);
+    // ref and weak captures carry no hook.
     std::vector<bool> capture_moves;
     std::vector<FuncId> capture_hooks;
     capture_moves.reserve(capture_infos.size());
@@ -550,12 +594,12 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
       const TypeId base = types_.unqualified(capture.type);
       if (by_value && (types_.is_struct(base) || types_.is_variant(base) ||
                        types_.kind(base) == TypeKind::Array)) {
-        if (const auto found = hook_for(base, /*is_move=*/false, /*assignment=*/false);
+        if (const auto found = hook_for(base, capture.moving, /*assignment=*/false);
             found.has_value()) {
           hook = *found;
         }
       }
-      capture_moves.push_back(false);
+      capture_moves.push_back(capture.moving);
       capture_hooks.push_back(hook);
     }
     hir::HirMakeCapturingDelegate make{id, env_type, std::move(capture_values),

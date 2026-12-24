@@ -816,6 +816,11 @@ void HirBuilder::validate_para_captures() {
     for (std::size_t i = 0; i < pending.local_types.size(); ++i) {
       const TypeId type = pending.local_types[i];
       const InternedString name = pending.local_names[i];
+      if (type_contains_sync_guard(type)) {
+        error(pending.span, DiagId::SyncGuardEscape,
+              "'para' cannot capture sync guard '" +
+                  std::string(interner_.view(name)) + "'");
+      }
       std::unordered_set<std::uint32_t> sendable_seen;
       if (!type_sendable(type, sendable_seen)) {
         const TypeId base = types_.unqualified(type);

@@ -481,10 +481,12 @@ void HirBuilder::check_local_borrow_access(const hir::HirPlace& place, Span span
   }
   // Access through a ref binding itself is the intended use of that binding.
   for (const LocalBorrow& borrow : active_local_borrows_) {
+    if (borrow.is_guard || borrow.disabled) continue;
     if (borrow.ref_local == place.local) return;
   }
   const LocalId root = effective_ref_root(place.local);
   for (const LocalBorrow& borrow : active_local_borrows_) {
+    if (borrow.is_guard || borrow.disabled) continue;
     if (borrow.root_local != root) continue;
     if (!write && borrow.is_const) continue;  // shared read alongside a const borrow
     const std::string root_name(
@@ -504,8 +506,10 @@ void HirBuilder::check_local_borrow_move(const hir::HirPlace& place, Span span) 
       place.local.value() >= current_->locals.size()) {
     return;
   }
+  check_guard_root_stable(place, span, "move");
   const LocalId root = effective_ref_root(place.local);
   for (const LocalBorrow& borrow : active_local_borrows_) {
+    if (borrow.is_guard || borrow.disabled) continue;
     if (borrow.root_local != root) continue;
     const std::string root_name(
         interner_.view(current_->locals[root.value()].name));
@@ -521,7 +525,11 @@ void HirBuilder::check_local_borrow_borrow(LocalId root, bool is_const, Span spa
   if (current_ == nullptr || !root.valid() || root.value() >= current_->locals.size()) {
     return;
   }
+  if (!is_const) {
+    check_guard_root_stable(hir::HirPlace{root, {}}, span, "borrow");
+  }
   for (const LocalBorrow& borrow : active_local_borrows_) {
+    if (borrow.is_guard || borrow.disabled) continue;
     if (borrow.root_local != root) continue;
     if (is_const && borrow.is_const) continue;
     const std::string root_name(

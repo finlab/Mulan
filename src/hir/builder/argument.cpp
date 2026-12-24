@@ -122,6 +122,7 @@ HirExprId HirBuilder::build_argument(const ast::Expr& argument,
   {
     bool through_active_ref = false;
     for (const LocalBorrow& borrow : active_local_borrows_) {
+      if (borrow.is_guard || borrow.disabled) continue;
       if (borrow.ref_local == place->local) {
         through_active_ref = true;
         break;

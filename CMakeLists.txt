@@ -151,6 +151,7 @@ add_library(muc_core STATIC
   src/hir/builder/builtins.cpp
   src/hir/builder/atomic.cpp
   src/hir/builder/bodies.cpp
+  src/hir/builder/guard.cpp
   src/hir/builder/derived.cpp
   src/hir/builder/inference.cpp
   src/hir/builder/generic.cpp

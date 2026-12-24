@@ -139,6 +139,7 @@ HirStmtId HirBuilder::build_assignment(const ast::AssignStmt& assign) {
   }
   check_para_place_use(*place, assign.span, "assign to");
   check_local_borrow_access(*place, assign.span, true);
+  check_guard_root_stable(*place, assign.span, "modify");
   if (assign.op != ast::AssignOp::Assign) {
     check_moved_place(*place, assign.span);
     check_union_field_read(*place, assign.span);
@@ -229,7 +230,16 @@ HirStmtId HirBuilder::build_assignment(const ast::AssignStmt& assign) {
             "pointer or construct a new value in place");
       return {};
     }
+    const bool target_carries_guard = type_contains_sync_guard(target_type);
+    if (target_carries_guard && !place->projections.empty()) {
+      error(assign.span, DiagId::SyncGuardEscape,
+            "a sync guard cannot be assigned through a field or index");
+      return {};
+    }
     HirExprId value = build_expr(*assign.value, target_type, false, false);
+    if (target_carries_guard) {
+      bind_assigned_guard(place->local, target_type, *assign.value, assign.span);
+    }
     if (const auto* move = std::get_if<hir::HirMove>(&unit_.expr(value).data);
         move != nullptr && same_place(move->place, *place)) {
       error(assign.span, DiagId::SemaUnsupported, "cannot move a value into itself");

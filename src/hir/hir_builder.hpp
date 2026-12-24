@@ -359,7 +359,8 @@ class HirBuilder {
                                                   InternedString name,
                                                   const ast::Expr* init_expr, Span span,
                                                   HirExprId prebuilt_init = {},
-                                                  bool is_ref = false);
+                                                  bool is_ref = false,
+                                                  const ast::Expr* guard_expr = nullptr);
   void check_local_initialized(LocalId local, Span span);
   void check_const_field_write(const hir::HirPlace& place, Span span);
   [[nodiscard]] std::vector<HirStmtId> build_member_initializers(
@@ -663,11 +664,33 @@ class HirBuilder {
     LocalId ref_local;
     LocalId root_local;
     bool is_const = false;
+    // Guard bindings share the block-scoped vector so block exit releases them; they are
+    // not ref bindings for ref-alias checks.
+    bool is_guard = false;
+    bool disabled = false;
+  };
+  struct GuardRootInfo {
+    LocalId root{};
+    LocalId consumed{};
   };
   [[nodiscard]] LocalId effective_ref_root(LocalId local) const;
   void check_local_borrow_access(const hir::HirPlace& place, Span span, bool write);
   void check_local_borrow_move(const hir::HirPlace& place, Span span);
   void check_local_borrow_borrow(LocalId root, bool is_const, Span span);
+  // std.sync guard root binding/escape enforcement (16 S16.1.R07).
+  [[nodiscard]] bool is_sync_guard_type(TypeId type) const;
+  [[nodiscard]] bool type_contains_sync_guard(TypeId type) const;
+  [[nodiscard]] std::optional<LocalId> guard_root_of_local(LocalId local) const;
+  void bind_guard_root(LocalId guard_local, LocalId root, Span span);
+  void release_guard_root(LocalId guard_local);
+  void bind_declared_guard(LocalId guard_local, TypeId type, const ast::Expr* root_expr,
+                           Span span);
+  void bind_assigned_guard(LocalId guard_local, TypeId type, const ast::Expr& value,
+                           Span span);
+  [[nodiscard]] GuardRootInfo guard_root_of_expr(const ast::Expr& expr, Span span);
+  void check_guard_root_stable(const hir::HirPlace& place, Span span, const char* action);
+  void check_guard_return_root(TypeId returned_type, const ast::Expr* value, Span span);
+  void check_guard_storage_type(TypeId type, Span span, const char* context);
   [[nodiscard]] std::optional<LocalId> ref_call_root(const ast::Expr& init,
                                                       const hir::HirExpr* pointer,
                                                       Span span);

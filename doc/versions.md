@@ -6690,6 +6690,41 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 903 — 2026-12-24
+
+Concurrency follow-up: guard root binding/escape enforcement and move-only capture.
+
+- **Guard root binding/escape (`16 S16.1.R07`, `sync-api` §2.1/§4)**:
+  - New `src/hir/builder/guard.cpp`: tracks `std.sync` guard locals
+    (`MutexGuard`/`SpinLockGuard`/`RwLockReadGuard`/`RwLockWriteGuard`, plus
+    `Option`/`Result` wrappers that carry a guard) to their root local through method
+    receivers (including borrowed views such as `a.value().lock()` and implicit `this`
+    methods), guard helpers returning from a `ref` parameter/`this`, `move` transfers,
+    `Option::unwrap`/`Condvar::wait`, and `Option` guard state (`None` placeholders).
+  - While a guard is live, its root cannot be moved, reassigned/modified, or mutably
+    borrowed (`E_SYNC_GUARD_ESCAPE`); method calls such as `try_lock()` remain allowed
+    and `move` transfers the guard binding to the destination.
+  - Rejects returning a guard rooted in a function-local, rebinding a guard variable to a
+    different root, and storing guards in fields, arrays, variant payloads, or lambda
+    captures; `Option<MutexGuard>`/`Option<SpinLockGuard>`/etc. remain supported and keep
+    their root. Guard parameters/match bindings stay opaque and can be forwarded
+    (`Option::unwrap` etc.).
+  - Tests: `guard_root_valid` (positive: ref-param/`this` helpers, guard move, release);
+    negatives `guard_root_reassign`, `guard_root_move`, `guard_return_local`,
+    `guard_field_store`, `guard_rebind_root`, `guard_lambda_capture`.
+- **Move-only spawn capture (`16 S16.1.R06.4`, `06 S06.4.R03`)**:
+  - Lambda by-value captures now copy copyable values and move non-copyable movable
+    values (`capture_moves` + move hook); moved captures mark the source moved-from,
+    reject `const`/ref/alias moves and non-copyable/non-movable values, and work for
+    direct lambdas, `TaskGroup.spawn`, `std.thread.spawn`, and delegate variables.
+    Values are released exactly once through the environment drop hook.
+  - Tests: `spawn_move_capture` (lambda, TaskGroup, thread, delegate variable);
+    negative `task_spawn_move_capture_twice`.
+- **Specs/docs**: updated lambda capture rules, guard root/escape rules, `sync-api`
+  implementation notes, implementation status, test matrix and conformance rule map.
+- **Verification**: regression 1589/1589, CTest 343/343, unit 668/668; clean build zero
+  warnings.
+
 #### build 902 — 2026-12-24
 
 Concurrency audit fixes (follow-up to build 901).

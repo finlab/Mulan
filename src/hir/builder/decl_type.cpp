@@ -654,6 +654,11 @@ void HirBuilder::complete_union_body(const PendingUnion& entry) {
             "'Elements<T>' is a borrowed view and cannot be stored in a field");
       type = types_.error_type();
     }
+    if (!types_.is_error(type) && type_contains_sync_guard(type)) {
+      error(field.span, DiagId::SyncGuardEscape,
+            "a sync guard cannot be stored in a field");
+      type = types_.error_type();
+    }
     if (!storage_type_complete(type)) {
       error(field.span, DiagId::SemaTypeMismatch,
             "union member '" + field_name + "' has incomplete type '" +
@@ -771,6 +776,11 @@ void HirBuilder::complete_variant_body(const PendingVariant& entry) {
       if (types_.is_elements(type)) {
         error(alt.span, DiagId::SemaTypeMismatch,
               "'Elements<T>' is a borrowed view and cannot be a variant payload");
+        type = types_.error_type();
+      }
+      if (!types_.is_error(type) && type_contains_sync_guard(type)) {
+        error(alt.span, DiagId::SyncGuardEscape,
+              "a sync guard cannot be stored in a variant payload");
         type = types_.error_type();
       }
       if (!storage_type_complete(type)) {
@@ -1238,6 +1248,11 @@ void HirBuilder::complete_struct_body(const PendingAggregate& entry) {
     if (types_.is_elements(type)) {
       error(field.span, DiagId::SemaTypeMismatch,
             "'Elements<T>' is a borrowed view and cannot be stored in a field");
+      type = types_.error_type();
+    }
+    if (!types_.is_error(type) && type_contains_sync_guard(type)) {
+      error(field.span, DiagId::SyncGuardEscape,
+            "a sync guard cannot be stored in a field");
       type = types_.error_type();
     }
     if (types_.is_weak(type) && !declaration->is_class) {
