@@ -10,6 +10,7 @@
 
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace muc {
 
@@ -43,6 +44,25 @@ bool HirBuilder::is_std_type(TypeId type, std::string_view unit_name,
     return false;
   }
   return display_name_matches(types_.name(base), type_name);
+}
+
+std::optional<std::vector<TypeId>> HirBuilder::std_generic_type_arguments(
+    TypeId type, std::string_view unit_name, std::string_view type_name) const {
+  if (!types_.valid(type) || types_.is_error(type)) return std::nullopt;
+  const TypeId base = types_.unqualified(type);
+  const auto args = generic_instance_args_.find(base.value());
+  if (args == generic_instance_args_.end() ||
+      std::string_view(args->second.name) != type_name) {
+    return std::nullopt;
+  }
+  const auto origin = generic_type_origins_.find(base.value());
+  if (origin == generic_type_origins_.end()) return std::nullopt;
+  if (origin->second.unit >= programs_.size() ||
+      programs_[origin->second.unit] == nullptr ||
+      programs_[origin->second.unit]->unit_name != unit_name) {
+    return std::nullopt;
+  }
+  return args->second.type_arguments;
 }
 
 std::optional<TypeId> HirBuilder::std_generic_type_argument(

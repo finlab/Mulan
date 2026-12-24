@@ -6690,6 +6690,47 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 900 — 2026-12-24
+
+`std.concurrent`: shared container library (plan S7; `Mulan-Agents:spec/lib_spec/concurrent-api.md`,
+16 S16.1.R08.4).
+
+- New on-demand std unit `libs/std/concurrent.mu` (registered in `src/main.cpp`):
+  - `ConcurrentStack<T> where T: movable(T) & sendable(T)`: mutex-protected
+    `GrowableBuffer<T>`; `push`, `pop`, `peek` (`T: copyable`), `with_top<R>` (const ref
+    callback under lock via raw top slot), `length`, `is_empty`, `clear`. Element
+    destructors run when the last handle drops.
+  - `ConcurrentMap<K, V>` with fixed power-of-two sharded tables (each shard a
+    `Mutex<__ConcurrentTable<K,V>>`; open-addressed linear probing, load 3/4, backward
+    shift deletion, stored 64-bit hash with 0 remapped to 1): `insert`/`insert_new`/
+    `get_or_insert`/`remove`/`get` (`V: copyable`)/`contains_key`/`with<R>`/`clear`/
+    `for_each`/`length`/`is_empty`, static `with_shards(isize shards)` (power of two >= 1,
+    else `InvalidOperationError`) and `with_seed(ulong seed)`; default seed from
+    `std.random.random_seed()`; keys use `Hasher.with_seed` + `IHash`/`IEqual`. Shards
+    allocate tables lazily; `clear` keeps table storage; destructor releases every shard
+    table and the shard cell block. `get_or_insert` calls the factory only on a missing
+    key under the shard lock; throwing capacity/key/value hooks keep the table valid.
+  - `ConcurrentSet<K>` (same constraints) wraps `ConcurrentMap<K, Void>`: `insert`/`remove`/
+    `contains`/`length`/`is_empty`/`clear`/`for_each`, `with_shards`, `with_seed`.
+- Compiler capability declaration: `ConcurrentMap<K,V>`, `ConcurrentSet<K>`,
+  `ConcurrentStack<T>` are sendable & shareable when their payload/key/value types are
+  sendable (`src/hir/builder/std_capabilities.cpp` adds a multi-argument generic lookup used
+  by `traits.cpp`).
+- Tests: new regressions `std_concurrent_core` (stack/map/set API semantics, seeded and
+  sharded constructors, invalid shard count, map/set/stack concurrent TaskGroup workload,
+  map `for_each` sum vs stack pop sum) and `std_concurrent_types` (destructor cleanup for
+  stack/map, move-only map/stack payloads, backward-shift deletion at scale); negatives
+  `concurrent_map_payload_not_sendable`, `concurrent_stack_payload_not_sendable`,
+  `concurrent_key_not_hashable` (all `E_SEMA_TYPE_MISMATCH`). Regression 1570/1570, CTest
+  342/342, unit 666/666.
+- Known limits/implementation notes: default shard count is fixed at 16 (not derived from
+  hardware concurrency as spec suggests); key `hash` runs before taking the shard lock
+  (equals runs under the lock, hash/equals results remain pure-contract); map/set/stack
+  declarations add `(is_value(T) | is_reference(T))` storage constraints (satisfied by
+  every sendable payload); callbacks run under the shard/stack lock and must not reenter
+  the same container; no `Entry`/compute/update/snapshot/iterator APIs; no L1 benchmark or
+  linked-size comparison was run, so no faster/smaller claim is made.
+
 #### build 899 — 2026-12-24
 
 `std.channel`: bounded MPMC message channel (plan S6; `Mulan-Agents:spec/lib_spec/sync-api.md`

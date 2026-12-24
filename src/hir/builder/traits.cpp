@@ -1039,6 +1039,18 @@ bool HirBuilder::type_sendable(TypeId type,
   if (const auto arg = std_generic_type_argument(type, "std.channel", "Channel")) {
     return type_sendable(*arg, seen);
   }
+  if (const auto args =
+          std_generic_type_arguments(type, "std.concurrent", "ConcurrentMap")) {
+    return args->size() == 2 && type_sendable((*args)[0], seen) &&
+           type_sendable((*args)[1], seen);
+  }
+  if (const auto arg = std_generic_type_argument(type, "std.concurrent", "ConcurrentSet")) {
+    return type_sendable(*arg, seen);
+  }
+  if (const auto arg =
+          std_generic_type_argument(type, "std.concurrent", "ConcurrentStack")) {
+    return type_sendable(*arg, seen);
+  }
   if (is_std_type(type, "std.task", "CancellationToken")) return true;
   if (is_std_type(type, "std.thread", "JoinHandle")) return false;
   switch (types_.kind(type)) {
@@ -1111,6 +1123,18 @@ bool HirBuilder::type_shareable(TypeId type,
     return false;
   }
   if (const auto arg = std_generic_type_argument(type, "std.channel", "Channel")) {
+    return type_sendable(*arg, seen);
+  }
+  if (const auto args =
+          std_generic_type_arguments(type, "std.concurrent", "ConcurrentMap")) {
+    return args->size() == 2 && type_sendable((*args)[0], seen) &&
+           type_sendable((*args)[1], seen);
+  }
+  if (const auto arg = std_generic_type_argument(type, "std.concurrent", "ConcurrentSet")) {
+    return type_sendable(*arg, seen);
+  }
+  if (const auto arg =
+          std_generic_type_argument(type, "std.concurrent", "ConcurrentStack")) {
     return type_sendable(*arg, seen);
   }
   if (is_std_type(type, "std.task", "CancellationToken")) return true;
