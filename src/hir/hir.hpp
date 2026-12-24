@@ -477,6 +477,12 @@ struct HirTaskSpawn {
   LocalId handle;
 };
 
+// Spawn an OS thread from a delegate whose code is a boundary-wrapped task entry.
+struct HirThreadSpawn {
+  LocalId delegate;
+  LocalId handle;
+};
+
 // Join a runtime task handle; rethrows a boundary exception record at the join point.
 struct HirTaskJoin {
   LocalId handle;
@@ -540,8 +546,8 @@ using HirStmtData =
     std::variant<HirBlock, HirReturn, HirExprStmt, HirLocalDecl, HirAssign, HirWeakBind,
                  HirIf, HirWhile,
                  HirFor, HirBreak, HirContinue, HirUnsafeBlock, HirLock, HirUnreachable, HirThrow,
-                 HirTry, HirExternStore, HirPara, HirTaskSpawn, HirTaskJoin,
-                 HirTaskBoundaryCapture, HirTaskListCreate, HirTaskListSpawn,
+                 HirTry, HirExternStore, HirPara, HirTaskSpawn, HirThreadSpawn,
+                 HirTaskJoin, HirTaskBoundaryCapture, HirTaskListCreate, HirTaskListSpawn,
                  HirTaskListJoin, HirStmtGroup, HirBorrowAcquire,
                  HirTagCheck, HirRelease, HirZeroPlace, HirInitPlace>;
 

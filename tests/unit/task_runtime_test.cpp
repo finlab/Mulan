@@ -666,3 +666,97 @@ MU_TEST(task, lock_depth_tracks_current_context) {
   CHECK_EQ(muc_task_current_lock_depth(), 0);
   muc_task_runtime_shutdown();
 }
+
+namespace {
+
+struct ThreadProbe {
+  std::atomic<int> ran{0};
+  std::atomic<int> release{0};
+  MucTask* current = nullptr;
+  uint64_t task_id = 0;
+  uint64_t os_id = 0;
+  int stack_bounds = 0;
+  int child_ok = 0;
+};
+
+void thread_child_entry(void* argument) {
+  *static_cast<int*>(argument) = 5;
+}
+
+void thread_probe_entry(void* argument) {
+  auto* probe = static_cast<ThreadProbe*>(argument);
+  while (probe->release.load() == 0) std::this_thread::yield();
+  probe->current = muc_task_current();
+  probe->task_id = muc_task_current_id();
+  probe->os_id = muc_rt_thread_current_id();
+  void* low = nullptr;
+  void* high = nullptr;
+  probe->stack_bounds = muc_task_current_stack_bounds(&low, &high);
+  int value = 0;
+  MucTask* child = nullptr;
+  if (muc_task_spawn(thread_child_entry, &value, 0, &child) == MUC_TASK_OK &&
+      muc_task_join(child, nullptr) == MUC_TASK_OK) {
+    probe->child_ok = value;
+  }
+  probe->ran.store(1);
+}
+
+int thread_drop_calls = 0;
+
+void thread_drop_hook(void* payload) {
+  (void)payload;
+  thread_drop_calls += 1;
+}
+
+void thread_exception_entry(void* argument) {
+  (void)argument;
+  static int descriptor_storage = 0;
+  static int payload_storage = 0;
+  muc_task_set_exception_drop(&descriptor_storage, &payload_storage, thread_drop_hook);
+}
+
+}  // namespace
+
+MU_TEST(task, thread_spawn_join_hosts_root_task) {
+  CHECK_EQ(init_single(), MUC_TASK_OK);
+  ThreadProbe probe;
+  void* handle = muc_rt_thread_spawn(thread_probe_entry, &probe, nullptr);
+  CHECK(handle != nullptr);
+  CHECK_EQ(muc_rt_thread_is_finished(handle), 0);
+  probe.release.store(1);
+  const void* exception_type = nullptr;
+  void* exception_payload = nullptr;
+  void (*exception_drop)(void*) = nullptr;
+  CHECK_EQ(muc_rt_thread_join(handle, &exception_type, &exception_payload,
+                              &exception_drop), MUC_TASK_OK);
+  CHECK_EQ(probe.ran.load(), 1);
+  CHECK(probe.current != nullptr);
+  CHECK(probe.task_id >= 2u);
+  CHECK(probe.task_id != muc_task_current_id());
+  CHECK(probe.os_id != 0u);
+  CHECK(probe.os_id != muc_rt_thread_current_id());
+  CHECK_EQ(probe.stack_bounds, 1);
+  CHECK_EQ(probe.child_ok, 5);
+  CHECK_EQ(exception_type, nullptr);
+  CHECK_EQ(exception_payload, nullptr);
+  CHECK_EQ(exception_drop, nullptr);
+  muc_task_runtime_shutdown();
+}
+
+MU_TEST(task, thread_join_transfers_boundary_exception_record) {
+  CHECK_EQ(init_single(), MUC_TASK_OK);
+  void* handle = muc_rt_thread_spawn(thread_exception_entry, nullptr, nullptr);
+  CHECK(handle != nullptr);
+  const void* exception_type = nullptr;
+  void* exception_payload = nullptr;
+  void (*exception_drop)(void*) = nullptr;
+  CHECK_EQ(muc_rt_thread_join(handle, &exception_type, &exception_payload,
+                              &exception_drop), MUC_TASK_OK);
+  CHECK(exception_type != nullptr);
+  CHECK(exception_payload != nullptr);
+  CHECK(exception_drop == thread_drop_hook);
+  exception_drop(exception_payload);
+  CHECK_EQ(thread_drop_calls, 1);
+  muc_task_runtime_shutdown();
+}
+

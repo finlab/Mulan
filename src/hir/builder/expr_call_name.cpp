@@ -33,6 +33,26 @@ namespace muc {
 
 using namespace hir_detail;
 
+namespace {
+
+struct SpawnCallableGuard {
+  HirBuilder* builder;
+  bool active = false;
+  explicit SpawnCallableGuard(HirBuilder* value) : builder(value) {}
+  SpawnCallableGuard(const SpawnCallableGuard&) = delete;
+  SpawnCallableGuard& operator=(const SpawnCallableGuard&) = delete;
+  void enable() {
+    if (active) return;
+    active = true;
+    builder->begin_spawn_callable_check();
+  }
+  ~SpawnCallableGuard() {
+    if (active) builder->end_spawn_callable_check();
+  }
+};
+
+}  // namespace
+
 HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call, const ast::Expr& expr, TypeId expected, bool want_ref_pointer) {
   const auto finish = [&](HirExprId id) { return coerce(id, expected, expr.span); };
   const auto add = [&](TypeId type, hir::HirExprData data) {
@@ -230,6 +250,8 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
         if (generic == nullptr && !candidates.empty()) return make_error(expr.span);
         if (generic != nullptr) {
           std::vector<HirExprId> explicit_args;
+          SpawnCallableGuard spawn_guard(this);
+          if (is_std_thread_spawn_generic(generic)) spawn_guard.enable();
           if (auto instance = resolve_generic_call(*generic, callee_name, call,
                                                    expr.span, explicit_args,
                                                    &explicit_types, expected,
@@ -588,6 +610,8 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
             &generic_bindings, expected);
         if (generic == nullptr && !candidates.empty()) return make_error(expr.span);
         if (generic != nullptr) {
+          SpawnCallableGuard spawn_guard(this);
+          if (is_std_thread_spawn_generic(generic)) spawn_guard.enable();
           if (auto instance = resolve_generic_call(*generic, callee_name, call,
                                                    expr.span, generic_args, nullptr,
                                                    expected, &generic_bindings)) {

@@ -215,6 +215,15 @@ HirExprId HirBuilder::build_argument(const ast::Expr& argument,
 HirExprId HirBuilder::adapt_value_argument(HirExprId value, TypeId parameter_type,
                                            Span span) {
   if (!value.valid()) return value;
+  if (spawn_callable_check_active() &&
+      types_.is_delegate(types_.unqualified(parameter_type))) {
+    const bool direct_lambda =
+        std::holds_alternative<hir::HirMakeCapturingDelegate>(unit_.expr(value).data);
+    if (!direct_lambda && !delegate_expr_sendable(value)) {
+      error(span, DiagId::ThreadCaptureNotSendable,
+            "task callable argument must be a sendable delegate");
+    }
+  }
   if ((types_.is_struct(parameter_type) || types_.is_variant(parameter_type) ||
        types_.kind(parameter_type) == TypeKind::Array) &&
       is_place_value(value) && !move_exprs_.contains(value.value())) {

@@ -15,7 +15,7 @@
 extern "C" {
 #endif
 
-#define MUC_TASK_RUNTIME_VERSION 6u
+#define MUC_TASK_RUNTIME_VERSION 7u
 #define MUC_TASK_DEFAULT_STACK_BYTES (256u * 1024u)
 #define MUC_TASK_MIN_STACK_BYTES (16u * 1024u)
 #define MUC_TASK_MAX_STACK_BYTES (1024u * 1024u * 1024u)
@@ -39,6 +39,9 @@ typedef void (*MucTaskEntry)(void* argument);
 typedef struct MucTaskException {
   const void* type_descriptor;
   void* payload;
+  // Dynamic class-drop function for `payload` (itable slot 1), invoked once when the
+  // receiver of the transferred record releases it. Null for records created without one.
+  void (*drop)(void*);
 } MucTaskException;
 
 // Runtime configuration. Zero fields select defaults:
@@ -78,6 +81,14 @@ MucTaskStatus muc_task_list_spawn(MucTaskList* list, MucTaskEntry entry, void* a
 // Joins every task (transferring the first boundary exception to `out_exception` when
 // non-null) and releases the list.
 MucTaskStatus muc_task_list_join(MucTaskList* list, MucTaskException* out_exception);
+
+// Joins every task and returns all boundary exception records in spawn order (one-time
+// ownership transfer, `out_count` entries; the array is freed by
+// `muc_task_exceptions_free` after the caller releases each payload). Always releases the
+// list handle. Used by `TaskGroup.join`.
+MucTaskStatus muc_task_list_join_all(MucTaskList* list, MucTaskException** out_records,
+                                     size_t* out_count);
+void muc_task_exceptions_free(MucTaskException* records);
 
 // Waits for `task` to finish and releases its stack and handle. On the main/root context
 // the caller participates as a carrier while waiting; inside a task the calling task is
@@ -147,6 +158,31 @@ typedef enum MucWaitStatus {
 
 MucWaitStatus muc_rt_wait32(void* address, uint32_t expected, int64_t timeout_ns);
 void muc_rt_wake32(void* address, int32_t count);
+
+// OS threads for `std.thread` (build 898): each spawned thread hosts its own root task
+// (a real MucTask pinned to the thread, not scheduled on the carrier pool) so the body may
+// use `para`/TaskGroup and the blocking wait primitives. The runtime takes ownership of
+// `argument` on success and calls `release(argument)` once after the entry returns (the
+// compiler's delegate environment release hook). On failure NULL is returned and the caller
+// still owns `argument`.
+typedef void (*MucThreadEntry)(void* argument);
+void* muc_rt_thread_spawn(MucThreadEntry entry, void* argument, void (*release)(void*));
+
+// Waits for the OS thread to finish and releases its handle. Any boundary exception record
+// is transferred once through `out_type`/`out_payload` (caller owns the payload reference).
+MucTaskStatus muc_rt_thread_join(void* handle, const void** out_type, void** out_payload,
+                                 void (**out_drop)(void*));
+int muc_rt_thread_is_finished(void* handle);
+uint64_t muc_rt_thread_current_id(void);
+
+// Aborts the process for unjoined handles (TaskGroup/JoinHandle destructors).
+void muc_rt_task_terminate(void);
+
+// Releases one transferred boundary-exception payload through its dynamic class drop
+// function (stored in the record). Null payload or drop is a no-op.
+void muc_rt_exception_release(void* payload, void* drop);
+void muc_task_set_exception_drop(const void* type_descriptor, void* payload,
+                                 void (*drop)(void*));
 
 #ifdef __cplusplus
 }

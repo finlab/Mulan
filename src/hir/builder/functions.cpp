@@ -176,6 +176,52 @@ void HirBuilder::declare_functions() {
       continue;
     }
     if (function->is_builtin &&
+        (name == "__task_group_spawn" || name == "__thread_spawn_raw")) {
+      std::string path;
+      if (unit < programs_.size() && programs_[unit] != nullptr) {
+        if (programs_[unit]->file.valid()) {
+          path = std::string(sources_.file(programs_[unit]->file).path);
+          for (char& character : path) {
+            if (character == '\\') character = '/';
+          }
+        }
+      }
+      const bool group_spawn = name == "__task_group_spawn";
+      const std::string unit_name = group_spawn ? "std.task" : "std.thread";
+      const std::string path_suffix = group_spawn ? "std/task.mu" : "std/thread.mu";
+      const bool in_unit =
+          (unit < programs_.size() && programs_[unit] != nullptr &&
+           programs_[unit]->unit_name == unit_name) ||
+          path.ends_with(path_suffix);
+      if (!in_unit) {
+        error(function->span, DiagId::SemaUnsupported,
+              "'" + name + "' builtin is only allowed in " + unit_name);
+        continue;
+      }
+      const std::size_t expected_type_params = group_spawn ? 0 : 1;
+      if (function->type_params.size() != expected_type_params ||
+          function->params.size() != 2 || function->is_extern || function->is_export ||
+          function->is_variadic || function->is_noexcept) {
+        error(function->span, DiagId::AssertBuiltinSignature,
+              "'" + name + "' builtin signature is invalid");
+        continue;
+      }
+      if (visibility != ast::Visibility::Public) {
+        error(function->span, DiagId::AssertBuiltinSignature,
+              "'" + name + "' builtin must be public");
+        continue;
+      }
+      BuiltinSymbol symbol{};
+      symbol.unit = static_cast<std::uint32_t>(unit);
+      symbol.visibility = visibility;
+      if (group_spawn) {
+        if (!task_group_spawn_builtin_.has_value()) task_group_spawn_builtin_ = symbol;
+      } else {
+        if (!thread_spawn_raw_builtin_.has_value()) thread_spawn_raw_builtin_ = symbol;
+      }
+      continue;
+    }
+    if (function->is_builtin &&
         (name == "construct_at" || name == "destroy_at" || name == "array_from_block")) {
       std::string path;
       if (unit < programs_.size() && programs_[unit] != nullptr) {

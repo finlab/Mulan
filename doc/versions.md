@@ -6690,6 +6690,63 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 898 — 2026-12-24
+
+`std.task` + `std.thread`: structured M:N task groups and OS-thread handles (plan S5;
+`Mulan-Agents:spec/lib_spec/sync-api.md` §6–§7, 16 S16.1.R06/S16.6).
+
+- New on-demand std units `libs/std/task.mu` and `libs/std/thread.mu` (registered in
+  `src/main.cpp`):
+  - `std.task`: `TaskGroup` (`spawn`/`join`/`cancel`/`token`), `CancellationToken`
+    (copyable value handle over `Arc<Atomic<bool>>`), `yield()`, `TaskGroupError` (holds
+    and releases aggregated boundary exception records), `TaskLimitError`.
+  - `std.thread`: `spawn<T>(delegate () => T body) -> JoinHandle<T>` (with
+    `T: sendable & movable & (is_value | is_reference)`), `JoinHandle<T>` (`join` ->
+    `Result<T, JoinError>`, `is_finished`, move-only, destructor terminates on unjoined
+    handle), `JoinError` (holds/releases one boundary exception record), `ThreadId`
+    (value; `==`/`!=`), `current_id()`.
+- Compiler support (`src/hir/builder/task.cpp`, HIR/MIR/codegen): callable arguments for
+  `TaskGroup.spawn` and `std.thread.spawn` are checked at call sites for sendable captures
+  (no ref/weak captures, non-sendable captured values rejected, guards get
+  `E_SYNC_GUARD_ESCAPE`, `JoinHandle`/`TaskGroup` rejected as captures); spawn calls lower
+  to compiler-generated entry wrappers that invoke the delegate under a task-boundary
+  `try/catch` (`Error`/`Exception`) and capture the exception record with its dynamic drop
+  hook. New builtins `__task_group_spawn` / `__thread_spawn_raw`, new `HirThreadSpawn` /
+  `mir::ThreadSpawnStmt` (calls `muc_rt_thread_spawn`, releases the env on failure).
+  `TaskGroup` spawn uses the existing runtime task list; `std.thread` threads execute on
+  OS threads. Capability overrides for `CancellationToken` (sendable/shareable) and
+  `JoinHandle` (neither).
+- Task runtime ABI version 7 (`runtime/task/muc_task.[ch]`): `muc_rt_thread_spawn`,
+  `muc_rt_thread_join`, `muc_rt_thread_is_finished`, `muc_rt_thread_current_id`,
+  `muc_rt_task_terminate`; each `std.thread` OS thread hosts its own root task (real
+  `MucTask`, not enqueued, own context id/stack bounds, participates in join/wait/wake);
+  joining a thread waits through the wait table so a joining root task/task parks instead of
+  losing a carrier; thread root task joins tasks via OS-condvar wait (no carrier context).
+  `muc_task_list_join_all` collects all child exception records; `MucTaskException` gains
+  the dynamic `drop` hook, `muc_task_set_exception_drop` / `muc_rt_exception_release`
+  release transferred payloads through the dynamic class drop function (TaskGroupError /
+  JoinError destructors).
+- Codegen: `TaskBoundaryCaptureStmt` passes the dynamic class drop function from the catch
+  binding itable; `llvm_codegen` links the task runtime when any `@muc_task_*` /
+  `@muc_rt_thread*` / `@muc_rt_task*` symbol is referenced.
+- Tests: new regressions `std_task_core` (TaskGroup work, exception aggregation and payload
+  release, cancellation token copies, nested groups, `yield`) and `std_thread_core` (value/
+  String/Arc results, `ThreadId`, exception payload release, para and condvar inside a
+  thread, two OS threads sharing an atomic counter); negative
+  `task_spawn_capture_not_sendable`, `task_spawn_ref_capture`,
+  `thread_spawn_capture_not_sendable`, `thread_spawn_ref_capture`,
+  `thread_spawn_variable_capture_not_sendable`, `taskgroup_escape`, `joinhandle_escape`.
+  Runtime unit tests: `thread_spawn_join_hosts_root_task`,
+  `thread_join_transfers_boundary_exception_record` (unit 665/665, regression 1562/1562,
+  CTest 342/342).
+- Known limitations: `spawn` result cannot be `void` (Mulan generic arguments cannot be
+  `void`; callers return a value or `Void`); `JoinHandle`/`spawn` constraints include
+  `(is_value | is_reference)` for raw result-slot storage; `TaskGroupError`/`JoinError`/
+  `TaskLimitError` are library-declared error classes (not in the built-in error type
+  table); a copied `TaskGroup` handle aliases the same group (only sendability/escape is
+  rejected); task list spawn failure currently surfaces `OutOfMemoryError`; no L1
+  benchmark or linked-size comparison was run, so no faster/smaller claim is made.
+
 #### build 897 — 2026-12-24
 
 `std.sync`: blocking synchronization primitives (plan S4; `Mulan-Agents:spec/lib_spec/sync-api.md`

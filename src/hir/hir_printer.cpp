@@ -249,6 +249,11 @@ class Printer {
                        local_name(spawn->handle));
       return;
     }
+    if (const auto* spawn = std::get_if<hir::HirThreadSpawn>(&statement.data)) {
+      line(indent, "thread-spawn " + local_name(spawn->delegate) + " -> " +
+                       local_name(spawn->handle));
+      return;
+    }
     if (const auto* join = std::get_if<hir::HirTaskJoin>(&statement.data)) {
       line(indent, "task-join " + local_name(join->handle));
       return;

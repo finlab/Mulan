@@ -1423,6 +1423,34 @@ namespace codegen_detail {
                 builder,
                 builder.CreateICmpNE(status, llvm::ConstantInt::get(i32, 0)),
                 data.oom_fail);
+          } else if constexpr (std::is_same_v<T, mir::ThreadSpawnStmt>) {
+            uses_task_runtime_ = true;
+            check_unit_init_task_guard(builder);
+            llvm::Type* ptr = llvm::PointerType::getUnqual(context_);
+            llvm::FunctionCallee spawn = module_->getOrInsertFunction(
+                "muc_rt_thread_spawn",
+                llvm::FunctionType::get(ptr, {ptr, ptr, ptr}, false));
+            llvm::Value* delegate = operand(builder, data.delegate);
+            llvm::Value* code = builder.CreateExtractValue(delegate, {0});
+            llvm::Value* env = builder.CreateExtractValue(delegate, {1});
+            builder.CreateCall(env_retain_hook_, {env});
+            llvm::Value* handle = builder.CreateCall(
+                spawn, {code, env, env_release_hook_});
+            llvm::BasicBlock* failed = llvm::BasicBlock::Create(
+                context_, "thread.fail", current_llvm_function_);
+            llvm::BasicBlock* done = llvm::BasicBlock::Create(
+                context_, "thread.done", current_llvm_function_);
+            builder.CreateCondBr(
+                builder.CreateICmpEQ(
+                    handle, llvm::ConstantPointerNull::get(
+                                llvm::cast<llvm::PointerType>(ptr))),
+                failed, done);
+            builder.SetInsertPoint(failed);
+            // The runtime only adopts the environment on success.
+            builder.CreateCall(env_release_hook_, {env});
+            builder.CreateBr(done);
+            builder.SetInsertPoint(done);
+            builder.CreateStore(handle, slot(data.destination));
           } else if constexpr (std::is_same_v<T, mir::TaskListCreateStmt>) {
             uses_task_runtime_ = true;
             llvm::Type* ptr = llvm::PointerType::getUnqual(context_);
@@ -1508,10 +1536,16 @@ namespace codegen_detail {
               descriptor = builder.CreateIntToPtr(tag, ptr);
             }
             emit_retain_dynamic(builder, payload, itable);
+            llvm::Value* drop = builder.CreateLoad(
+                ptr, builder.CreateGEP(
+                         ptr, itable,
+                         llvm::ConstantInt::get(
+                             llvm::Type::getInt64Ty(context_), 1)));
             llvm::FunctionCallee capture = module_->getOrInsertFunction(
-                "muc_task_set_exception", llvm::FunctionType::get(
-                    llvm::Type::getVoidTy(context_), {ptr, ptr}, false));
-            builder.CreateCall(capture, {descriptor, payload});
+                "muc_task_set_exception_drop",
+                llvm::FunctionType::get(llvm::Type::getVoidTy(context_),
+                                        {ptr, ptr, ptr}, false));
+            builder.CreateCall(capture, {descriptor, payload, drop});
           } else if constexpr (std::is_same_v<T, mir::TaskPendingRethrowStmt>) {
             llvm::Type* i64 = llvm::Type::getInt64Ty(context_);
             llvm::Type* i8 = llvm::Type::getInt8Ty(context_);

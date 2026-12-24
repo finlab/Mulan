@@ -33,6 +33,26 @@ namespace muc {
 
 using namespace hir_detail;
 
+namespace {
+
+struct SpawnCallableGuard {
+  HirBuilder* builder;
+  bool active = false;
+  explicit SpawnCallableGuard(HirBuilder* value) : builder(value) {}
+  SpawnCallableGuard(const SpawnCallableGuard&) = delete;
+  SpawnCallableGuard& operator=(const SpawnCallableGuard&) = delete;
+  void enable() {
+    if (active) return;
+    active = true;
+    builder->begin_spawn_callable_check();
+  }
+  ~SpawnCallableGuard() {
+    if (active) builder->end_spawn_callable_check();
+  }
+};
+
+}  // namespace
+
 HirExprId HirBuilder::build_call_expression(const ast::CallExpr& call, const ast::Expr& expr, TypeId expected, bool want_ref_pointer) {
   const auto finish = [&](HirExprId id) { return coerce(id, expected, expr.span); };
   const auto add = [&](TypeId type, hir::HirExprData data) {
@@ -45,6 +65,12 @@ HirExprId HirBuilder::build_call_expression(const ast::CallExpr& call, const ast
         }
         if (*kind == BuiltinKind::ArrayFromBlock) {
           return build_builtin_array_from_block(call, expr.span);
+        }
+        if (*kind == BuiltinKind::TaskGroupSpawn) {
+          return finish(build_builtin_task_group_spawn(call, expr.span));
+        }
+        if (*kind == BuiltinKind::ThreadSpawnRaw) {
+          return finish(build_builtin_thread_spawn_raw(call, expr.span));
         }
         if (*kind != BuiltinKind::Assert && *kind != BuiltinKind::DebugAssert &&
             *kind != BuiltinKind::DestroyAt) {
@@ -258,6 +284,8 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
                   }
                 }
                 std::vector<HirExprId> args;
+                SpawnCallableGuard spawn_guard(this);
+                if (is_std_thread_spawn_generic(generic)) spawn_guard.enable();
                 if (auto instance = resolve_generic_call(
                         *generic, callee_name, call, expr.span, args,
                         call.type_args.empty() ? nullptr : &explicit_types, expected,
@@ -954,6 +982,12 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
                 call, member, *receiver, receiver_type, expr.span);
             atomic_call.has_value()) {
           return finish(*atomic_call);
+        }
+        SpawnCallableGuard spawn_guard(this);
+        if (types_.is_class(types_.unqualified(receiver_type)) &&
+            is_std_type(receiver_type, "std.task", "TaskGroup") &&
+            interner_.view(member.field) == "spawn") {
+          spawn_guard.enable();
         }
         // A promoted member only participates when the receiver has no own/interface/extension
         // member of that name (03 S03.2.R03.7/.9). Rewrite to the field path and resolve the

@@ -72,6 +72,12 @@ class HirBuilder {
   // first so bodies may call functions declared later in the file.
   hir::HirUnit build();
 
+  // RAII-friendly flags used while lowering a spawn callable argument (hir/builder/task.cpp).
+  void begin_spawn_callable_check() { ++callable_sendable_depth_; }
+  void end_spawn_callable_check() {
+    if (callable_sendable_depth_ > 0) --callable_sendable_depth_;
+  }
+
   // Makes the `std.comptime` target/build constants and user defines available as ordinary
   // values (S18.5). The defines map must outlive the build.
   void set_comptime_environment(const TargetInfo& target, const BuildConfig& build,
@@ -229,6 +235,7 @@ class HirBuilder {
   void validate_generic_manual_lifecycle();
   void check_conformance();
   void declare_functions();
+  struct GenericFuncDecl;
   // Compiler-recognized builtins: `std.debug` assertions (S18.5.R12) and `std.mem`
   // placement construction/destruction (S13.3.R04/R05).
   enum class BuiltinKind {
@@ -236,6 +243,7 @@ class HirBuilder {
     AtomicLoad, AtomicStore, AtomicSwap, AtomicFetchAdd, AtomicFetchSub, AtomicFetchAnd,
     AtomicFetchOr, AtomicFetchXor, AtomicCompareExchange, AtomicCompareExchangeWeak,
     AtomicFence, SpinHint,
+    TaskGroupSpawn, ThreadSpawnRaw,
   };
   struct BuiltinSymbol {
     FuncId id;
@@ -269,6 +277,26 @@ class HirBuilder {
   [[nodiscard]] std::optional<HirExprId> build_atomic_method_call(
       const ast::CallExpr& call, const ast::FieldExpr& member, const hir::HirPlace& receiver,
       TypeId receiver_type, Span span);
+  // std.task / std.thread compiler support (hir/builder/task.cpp): lifted wrappers around
+  // callable delegates with a task boundary, and the spawn builtins.
+  struct TaskWrapper {
+    FuncId function;
+    TypeId env_type;
+  };
+  [[nodiscard]] TaskWrapper lift_task_wrapper(TypeId delegate_type, TypeId result_type,
+                                              bool has_result, Span span);
+  [[nodiscard]] HirExprId build_builtin_task_group_spawn(const ast::CallExpr& call,
+                                                         Span span);
+  [[nodiscard]] HirExprId build_builtin_thread_spawn_raw(const ast::CallExpr& call,
+                                                         Span span);
+  void validate_spawn_callable_capture(TypeId type, InternedString name, bool is_ref,
+                                       bool is_this, bool is_weak, Span span);
+  [[nodiscard]] bool is_std_thread_spawn_generic(const GenericFuncDecl* declaration) const;
+  [[nodiscard]] bool delegate_expr_sendable(HirExprId expression) const;
+  void note_delegate_local_init(LocalId local, HirExprId init);
+  [[nodiscard]] bool spawn_callable_check_active() const {
+    return callable_sendable_depth_ > 0;
+  }
   [[nodiscard]] std::optional<FuncId> find_unit_function(std::uint32_t unit,
                                                          std::string_view name);
   [[nodiscard]] std::optional<TypeId> find_unit_type(std::uint32_t unit,
@@ -278,7 +306,12 @@ class HirBuilder {
   std::optional<BuiltinSymbol> construct_at_builtin_;
   std::optional<BuiltinSymbol> destroy_at_builtin_;
   std::optional<BuiltinSymbol> array_from_block_builtin_;
+  std::optional<BuiltinSymbol> task_group_spawn_builtin_;
+  std::optional<BuiltinSymbol> thread_spawn_raw_builtin_;
   std::unordered_map<std::string, BuiltinSymbol> atomic_builtins_;
+  int callable_sendable_depth_ = 0;
+  std::unordered_map<std::uint32_t, bool> safe_delegate_exprs_;
+  std::unordered_map<std::uint64_t, bool> safe_delegate_locals_;
   bool debug_assertions_ = true;
   void synthesize_default_constructors();
   // Builds bodies: every non-lazy body, then the lazy bodies reachable from them.

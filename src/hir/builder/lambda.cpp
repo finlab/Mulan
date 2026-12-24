@@ -172,6 +172,38 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
     env_type = types_.struct_type("_mulan_lambda_env_" + name, name + " env",
                                   fields);
   }
+  bool lambda_captures_sendable = true;
+  for (const CaptureInfo& capture : capture_infos) {
+    if (capture.is_ref || capture.is_weak) {
+      lambda_captures_sendable = false;
+      continue;
+    }
+    if (capture.is_this) {
+      const TypeId base = types_.unqualified(capture.type);
+      if (!types_.is_shared_class(base)) {
+        lambda_captures_sendable = false;
+        continue;
+      }
+      const bool ok = types_.is_const(capture.type)
+                          ? shared_class_const_shareable(base)
+                          : shared_class_shareable(base);
+      if (!ok) lambda_captures_sendable = false;
+      continue;
+    }
+    std::unordered_set<std::uint32_t> sendable_seen;
+    if (!type_sendable(capture.type, sendable_seen)) lambda_captures_sendable = false;
+  }
+  const int saved_callable_depth = callable_sendable_depth_;
+  if (spawn_callable_check_active()) {
+    for (const CaptureInfo& capture : capture_infos) {
+      validate_spawn_callable_capture(capture.type, capture.name, capture.is_ref,
+                                      capture.is_this, capture.is_weak, lambda.span);
+    }
+  }
+  // Nested lambdas inside the callable body are ordinary single-task lambdas; only the
+  // spawn argument itself is subject to the sendable-capture rule. A nested spawn call
+  // raises the depth again around its own argument.
+  callable_sendable_depth_ = 0;
   TypeId return_hint = types_.error_type();
   if (expected.valid() && !types_.is_error(expected) &&
       (types_.is_delegate(expected) || types_.is_function_pointer(expected))) {
@@ -530,8 +562,13 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
                                        has_frame_ref, frame_depth};
     make.capture_moves = std::move(capture_moves);
     make.capture_hooks = std::move(capture_hooks);
-    return coerce(unit_.add_expr(delegate_type, lambda.span, std::move(make)), expected,
-                  lambda.span);
+    const HirExprId delegate_expr =
+        unit_.add_expr(delegate_type, lambda.span, std::move(make));
+    safe_delegate_exprs_[delegate_expr.value()] = lambda_captures_sendable;
+    const HirExprId finished = coerce(delegate_expr, expected, lambda.span);
+    safe_delegate_exprs_[finished.value()] = lambda_captures_sendable;
+    callable_sendable_depth_ = saved_callable_depth;
+    return finished;
   }
   const TypeId function_type =
       types_.function_pointer_type(params, return_type, false, lambda.is_noexcept,
@@ -549,6 +586,10 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
     function_value =
         unit_.add_expr(delegate_type, lambda.span, hir::HirMakeDelegate{function_value, id});
   }
-  return coerce(function_value, expected, lambda.span);
+  safe_delegate_exprs_[function_value.value()] = true;
+  const HirExprId finished_value = coerce(function_value, expected, lambda.span);
+  safe_delegate_exprs_[finished_value.value()] = true;
+  callable_sendable_depth_ = saved_callable_depth;
+  return finished_value;
 }
 }  // namespace muc

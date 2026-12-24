@@ -160,6 +160,12 @@ std::optional<HirBuilder::BuiltinKind> HirBuilder::builtin_call_kind(
   } else if (name == "array_from_block") {
     symbol = &array_from_block_builtin_;
     kind = BuiltinKind::ArrayFromBlock;
+  } else if (name == "__task_group_spawn") {
+    symbol = &task_group_spawn_builtin_;
+    kind = BuiltinKind::TaskGroupSpawn;
+  } else if (name == "__thread_spawn_raw") {
+    symbol = &thread_spawn_raw_builtin_;
+    kind = BuiltinKind::ThreadSpawnRaw;
   } else {
     return std::nullopt;
   }

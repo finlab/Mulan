@@ -1,0 +1,117 @@
+unit std_task_core;
+
+use std.task;
+use std.rc;
+use std.atomic;
+
+unsafe int dropped_errors;
+
+void note_drop() {
+    // SAFETY: test-driver counter shared with the main thread after join.
+    unsafe { dropped_errors += 1; }
+}
+
+int drop_count() {
+    // SAFETY: test-driver counter.
+    unsafe { return dropped_errors; }
+}
+
+const class TaskBoom : Error {
+    public TaskBoom() {
+    }
+    ~TaskBoom() {
+        note_drop();
+    }
+}
+
+const class TaskBang : Exception {
+    public TaskBang() {
+    }
+    ~TaskBang() {
+        note_drop();
+    }
+}
+
+int main() {
+    // Concurrent work in a TaskGroup.
+    {
+        Arc<Atomic<int>> counter = Arc<Atomic<int>>(Atomic<int>(0));
+        TaskGroup group = new TaskGroup();
+        group.spawn(lambda [counter] () => {
+            int i = 0;
+            while i < 300 {
+                counter.value().fetch_add(1, MemoryOrder.Relaxed);
+                i += 1;
+            }
+        });
+        group.spawn(lambda [counter] () => {
+            int i = 0;
+            while i < 300 {
+                counter.value().fetch_add(1, MemoryOrder.Relaxed);
+                i += 1;
+            }
+        });
+        group.spawn(lambda [counter] () => {
+            int i = 0;
+            while i < 300 {
+                counter.value().fetch_add(1, MemoryOrder.Relaxed);
+                i += 1;
+            }
+        });
+        Result<Void, TaskGroupError> result = group.join();
+        if result.is_err() { return 1; }
+        if counter.value().load(MemoryOrder.Acquire) != 900 { return 2; }
+    }
+
+    // Exceptions are aggregated into TaskGroupError and payloads live until it is dropped.
+    {
+        TaskGroup group = new TaskGroup();
+        group.spawn(lambda () => { throw new TaskBoom(); });
+        group.spawn(lambda () => { throw new TaskBang(); });
+        group.spawn(lambda () => { yield(); });
+        Result<Void, TaskGroupError> result = group.join();
+        if result.is_ok() { return 3; }
+        if drop_count() != 0 { return 4; }
+    }
+    if drop_count() != 2 { return 10 + drop_count(); }
+
+    // Cooperative cancellation shares state through CancellationToken copies.
+    {
+        TaskGroup group = new TaskGroup();
+        CancellationToken token = group.token();
+        if token.is_cancelled() { return 5; }
+        Arc<Atomic<int>> saw_cancel = Arc<Atomic<int>>(Atomic<int>(0));
+        group.spawn(lambda [token, saw_cancel] () => {
+            while not token.is_cancelled() {
+                yield();
+            }
+            saw_cancel.value().store(1, MemoryOrder.Release);
+        });
+        group.cancel();
+        if not token.is_cancelled() { return 6; }
+        Result<Void, TaskGroupError> result = group.join();
+        if result.is_err() { return 7; }
+        if saw_cancel.value().load(MemoryOrder.Acquire) != 1 { return 8; }
+    }
+
+    // Nested TaskGroup inside a spawned task.
+    {
+        Arc<Atomic<int>> nested = Arc<Atomic<int>>(Atomic<int>(0));
+        TaskGroup outer = new TaskGroup();
+        outer.spawn(lambda [nested] () => {
+            TaskGroup inner = new TaskGroup();
+            inner.spawn(lambda [nested] () => {
+                nested.value().fetch_add(1, MemoryOrder.Relaxed);
+            });
+            if inner.join().is_err() {
+                nested.value().store(100, MemoryOrder.Relaxed);
+            }
+        });
+        Result<Void, TaskGroupError> result = outer.join();
+        if result.is_err() { return 9; }
+        if nested.value().load(MemoryOrder.Acquire) != 1 { return 11; }
+    }
+
+    yield();
+    return 0;
+}

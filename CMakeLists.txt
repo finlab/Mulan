@@ -129,6 +129,7 @@ add_library(muc_core STATIC
   src/hir/builder/detail.cpp
   src/hir/builder/driver.cpp
   src/hir/builder/para.cpp
+  src/hir/builder/task.cpp
   src/hir/builder/operator.cpp
   src/hir/builder/comptime.cpp
   src/hir/builder/decl_type.cpp

@@ -86,6 +86,7 @@ struct MucTask {
   int exception_present;
   const void* exception_type;
   void* exception_payload;
+  void (*exception_drop)(void*);
   int lock_depth;
   void* local;
 };
@@ -136,6 +137,18 @@ typedef struct MucRuntime {
 } MucRuntime;
 
 static MucRuntime g_runtime;
+
+// One OS thread spawned by `std.thread`. The embedded root task is a real `MucTask` on this
+// thread's OS stack: it is visible through `muc_task_current*` and owns the thread's boundary
+// exception/lock/local state, but it is never enqueued on the carrier pool.
+typedef struct MucOsThread {
+  MucThread thread;
+  MucTask root_task;
+  MucTaskEntry entry;
+  void* argument;
+  void (*argument_release)(void*);
+  uint32_t finished;  // atomic; also the wait32 word for join
+} MucOsThread;
 
 // Address-keyed wait table for `muc_rt_wait32`/`muc_rt_wake32`. Buckets are protected
 // by g_runtime.lock. Wait nodes live on the waiting task's fiber stack (stable across
@@ -557,6 +570,130 @@ static void main_stack_bounds(void** out_base, void** out_limit, void** out_deal
 #endif
 }
 
+static void os_thread_main(MucOsThread* handle) {
+  tls_carrier = NULL;
+  tls_is_main_thread = 0;
+  MucTask* root = &handle->root_task;
+  void* stack_base = NULL;
+  void* stack_limit = NULL;
+  void* stack_deallocation = NULL;
+  main_stack_bounds(&stack_base, &stack_limit, &stack_deallocation);
+  root->stack.stack_high = stack_base;
+  root->stack.stack_low = stack_limit;
+  if (stack_base != NULL && stack_limit != NULL &&
+      (char*)stack_base > (char*)stack_limit) {
+    root->stack.usable_bytes = (size_t)((char*)stack_base - (char*)stack_limit);
+  }
+  root->context.stack_base = stack_base;
+  root->context.stack_limit = stack_limit;
+  root->context.deallocation = stack_deallocation;
+  root->state = MUC_TASK_RUNNING;
+  root->running_on = NULL;
+  tls_current = root;
+  handle->entry(handle->argument);
+  if (handle->argument_release != NULL) handle->argument_release(handle->argument);
+  mutex_lock(&g_runtime.lock);
+  root->state = MUC_TASK_DONE;
+  if (g_runtime.live_tasks > 0) --g_runtime.live_tasks;
+  __atomic_store_n(&handle->finished, 1u, __ATOMIC_RELEASE);
+  cond_broadcast(&g_runtime.work_cond);
+  mutex_unlock(&g_runtime.lock);
+  muc_rt_wake32(&handle->finished, -1);
+  tls_current = NULL;
+}
+
+#if defined(_WIN32)
+static DWORD WINAPI os_thread_entry(LPVOID argument) {
+  os_thread_main((MucOsThread*)argument);
+  return 0;
+}
+static int os_thread_create(MucThread* thread, MucOsThread* handle) {
+  *thread = CreateThread(NULL, 0, os_thread_entry, handle, 0, NULL);
+  return *thread != NULL;
+}
+#else
+static void* os_thread_entry(void* argument) {
+  os_thread_main((MucOsThread*)argument);
+  return NULL;
+}
+static int os_thread_create(MucThread* thread, MucOsThread* handle) {
+  return pthread_create(thread, NULL, os_thread_entry, handle) == 0;
+}
+#endif
+
+void* muc_rt_thread_spawn(MucThreadEntry entry, void* argument, void (*release)(void*)) {
+  if (entry == NULL) return NULL;
+  if (!g_runtime.initialized) {
+    if (muc_task_runtime_init() != MUC_TASK_OK) return NULL;
+  }
+  MucOsThread* handle = (MucOsThread*)calloc(1, sizeof(*handle));
+  if (handle == NULL) return NULL;
+  handle->entry = entry;
+  handle->argument = argument;
+  handle->argument_release = release;
+  handle->root_task.state = MUC_TASK_RUNNING;
+  mutex_lock(&g_runtime.lock);
+  handle->root_task.id = g_runtime.next_task_id++;
+  ++g_runtime.live_tasks;
+  mutex_unlock(&g_runtime.lock);
+  if (!os_thread_create(&handle->thread, handle)) {
+    mutex_lock(&g_runtime.lock);
+    if (g_runtime.live_tasks > 0) --g_runtime.live_tasks;
+    mutex_unlock(&g_runtime.lock);
+    free(handle);
+    return NULL;
+  }
+  return handle;
+}
+
+MucTaskStatus muc_rt_thread_join(void* handle_ptr, const void** out_type,
+                                 void** out_payload, void (**out_drop)(void*)) {
+  if (out_type != NULL) *out_type = NULL;
+  if (out_payload != NULL) *out_payload = NULL;
+  if (out_drop != NULL) *out_drop = NULL;
+  if (handle_ptr == NULL) return MUC_TASK_ERR_INVALID_ARGUMENT;
+  MucOsThread* handle = (MucOsThread*)handle_ptr;
+  if (tls_current != NULL && tls_current == &handle->root_task) {
+    return MUC_TASK_ERR_BUSY;
+  }
+  // Wait through the address wait table so a joining task/root task parks instead of
+  // losing a carrier while the target thread (and any tasks it spawned) still run.
+  while (__atomic_load_n(&handle->finished, __ATOMIC_ACQUIRE) == 0u) {
+    if (muc_rt_wait32(&handle->finished, 0u, -1) != MUC_WAIT_OK) break;
+  }
+  thread_join(&handle->thread);
+  MucTask* root = &handle->root_task;
+  if (root->exception_present) {
+    if (out_type != NULL) *out_type = root->exception_type;
+    if (out_payload != NULL) *out_payload = root->exception_payload;
+    if (out_drop != NULL) *out_drop = root->exception_drop;
+    root->exception_present = 0;
+    root->exception_type = NULL;
+    root->exception_payload = NULL;
+    root->exception_drop = NULL;
+  }
+  free(handle);
+  return MUC_TASK_OK;
+}
+
+int muc_rt_thread_is_finished(void* handle_ptr) {
+  if (handle_ptr == NULL) return 1;
+  MucOsThread* handle = (MucOsThread*)handle_ptr;
+  return __atomic_load_n(&handle->finished, __ATOMIC_ACQUIRE) != 0u;
+}
+
+uint64_t muc_rt_thread_current_id(void) {
+#if defined(_WIN32)
+  return (uint64_t)GetCurrentThreadId();
+#else
+  return (uint64_t)(uintptr_t)pthread_self();
+#endif
+}
+
+void muc_rt_task_terminate(void) {
+  runtime_abort("handle destroyed without join");
+}
+
 // Carrier-0 dispatcher: entered the first time the root task blocks; the root task runs
 // on the main OS stack while this dispatcher loop runs on a separate stack prepared in
 // `muc_task_runtime_init_config`. The root task stays pinned to carrier 0.
@@ -847,7 +984,7 @@ MucTaskStatus muc_task_list_join(MucTaskList* list, MucTaskException* out_except
       (void)muc_task_join(list->tasks[i], NULL);
       continue;
     }
-    MucTaskException exception = {NULL, NULL};
+    MucTaskException exception = {NULL, NULL, NULL};
     const MucTaskStatus status =
         muc_task_join(list->tasks[i], out_exception != NULL ? &exception : NULL);
     if (status != MUC_TASK_OK) {
@@ -863,6 +1000,52 @@ MucTaskStatus muc_task_list_join(MucTaskList* list, MucTaskException* out_except
   free(list);
   return result;
 }
+
+MucTaskStatus muc_task_list_join_all(MucTaskList* list, MucTaskException** out_records,
+                                     size_t* out_count) {
+  if (list == NULL || out_records == NULL || out_count == NULL) {
+    return MUC_TASK_ERR_INVALID_ARGUMENT;
+  }
+  *out_records = NULL;
+  *out_count = 0;
+  MucTaskException* records = NULL;
+  if (list->count > 0) {
+    records = (MucTaskException*)calloc(list->count, sizeof(MucTaskException));
+    if (records == NULL) {
+      for (size_t i = 0; i < list->count; ++i) {
+        MucTaskException discarded = {NULL, NULL, NULL};
+        (void)muc_task_join(list->tasks[i], &discarded);
+      }
+      free(list->tasks);
+      free(list);
+      return MUC_TASK_ERR_OUT_OF_MEMORY;
+    }
+  }
+  size_t count = 0;
+  MucTaskStatus result = MUC_TASK_OK;
+  for (size_t i = 0; i < list->count; ++i) {
+    MucTaskException exception = {NULL, NULL, NULL};
+    const MucTaskStatus status = muc_task_join(list->tasks[i], &exception);
+    if (status != MUC_TASK_OK) {
+      if (result == MUC_TASK_OK) result = status;
+      continue;
+    }
+    if (exception.type_descriptor != NULL) {
+      records[count++] = exception;
+    }
+  }
+  free(list->tasks);
+  free(list);
+  if (count == 0) {
+    free(records);
+    records = NULL;
+  }
+  *out_records = records;
+  *out_count = count;
+  return result;
+}
+
+void muc_task_exceptions_free(MucTaskException* records) { free(records); }
 
 static MucTaskStatus run_main_until_done(MucTask* target) {
   MucCarrier* carrier = &g_runtime.carriers[0];
@@ -905,6 +1088,15 @@ MucTaskStatus muc_task_join(MucTask* task, MucTaskException* out_exception) {
     if (!is_main_thread_tls()) return MUC_TASK_ERR_INVALID_ARGUMENT;
     const MucTaskStatus status = run_main_until_done(task);
     if (status != MUC_TASK_OK) return status;
+  } else if (current_carrier_tls() == NULL) {
+    // Thread root task (`std.thread`): it has no carrier context to switch back to and must
+    // never enter the shared ready queues, so block the OS thread until the target finishes.
+    // Carrier loops broadcast `work_cond` whenever a task completes.
+    mutex_lock(&g_runtime.lock);
+    while (!task_finished_locked(task)) {
+      cond_wait(&g_runtime.work_cond, &g_runtime.lock);
+    }
+    lock_held = true;
   } else {
     MucTask* self = current_task_tls();
     mutex_lock(&g_runtime.lock);
@@ -929,10 +1121,12 @@ MucTaskStatus muc_task_join(MucTask* task, MucTaskException* out_exception) {
     if (out_exception != NULL) {
       out_exception->type_descriptor = task->exception_type;
       out_exception->payload = task->exception_payload;
+      out_exception->drop = task->exception_drop;
     }
     task->exception_present = 0;
     task->exception_type = NULL;
     task->exception_payload = NULL;
+    task->exception_drop = NULL;
   }
   if (g_runtime.live_tasks > 0) --g_runtime.live_tasks;
   mutex_unlock(&g_runtime.lock);
@@ -946,6 +1140,7 @@ void muc_task_yield(void) {
   check_no_yield_locked();
   MucTask* current = current_task_tls();
   if (current != NULL) {
+    if (current_carrier_tls() == NULL) return;  // thread root task: no carrier to yield
     mutex_lock(&g_runtime.lock);
     current->state = MUC_TASK_READY;
     mutex_unlock(&g_runtime.lock);
@@ -983,7 +1178,8 @@ uint64_t muc_task_current_carrier_id(void) {
   return current_carrier_tls() != NULL ? (uint64_t)current_carrier_tls()->index + 1u : 0u;
 }
 
-void muc_task_set_exception(const void* type_descriptor, void* payload) {
+void muc_task_set_exception_drop(const void* type_descriptor, void* payload,
+                                 void (*drop)(void*)) {
   if (!g_runtime.initialized || tls_current == NULL) {
     runtime_abort("boundary exception captured outside a task");
   }
@@ -996,7 +1192,18 @@ void muc_task_set_exception(const void* type_descriptor, void* payload) {
   task->exception_present = 1;
   task->exception_type = type_descriptor;
   task->exception_payload = payload;
+  task->exception_drop = drop;
   mutex_unlock(&g_runtime.lock);
+}
+
+void muc_task_set_exception(const void* type_descriptor, void* payload) {
+  muc_task_set_exception_drop(type_descriptor, payload, NULL);
+}
+
+void muc_rt_exception_release(void* payload, void* drop) {
+  if (payload == NULL || drop == NULL) return;
+  void (*release)(void*) = (void (*)(void*))drop;
+  release(payload);
 }
 
 int muc_task_current_stack_bounds(void** out_low, void** out_high) {

@@ -408,6 +408,7 @@ HirStmtId HirBuilder::build_local_declaration(TypeId type, bool is_const,
       unit_.expr(init).data = hir::HirMove{moved_place};
     }
   }
+  note_delegate_local_init(local, init);
   return unit_.add_stmt(span, hir::HirLocalDecl{local, init});
 }
 
@@ -764,6 +765,14 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
           }
           if (*kind == BuiltinKind::ArrayFromBlock) {
             const HirExprId value = build_builtin_array_from_block(call, expr_stmt.span);
+            return unit_.add_stmt(expr_stmt.span, hir::HirExprStmt{value});
+          }
+          if (*kind == BuiltinKind::TaskGroupSpawn) {
+            const HirExprId value = build_builtin_task_group_spawn(call, expr_stmt.span);
+            return unit_.add_stmt(expr_stmt.span, hir::HirExprStmt{value});
+          }
+          if (*kind == BuiltinKind::ThreadSpawnRaw) {
+            const HirExprId value = build_builtin_thread_spawn_raw(call, expr_stmt.span);
             return unit_.add_stmt(expr_stmt.span, hir::HirExprStmt{value});
           }
           if (*kind != BuiltinKind::Assert && *kind != BuiltinKind::DebugAssert) {

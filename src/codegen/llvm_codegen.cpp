@@ -38,7 +38,10 @@ CodegenResult codegen_llvm(const mir::MirUnit& unit, const TypeTable& types,
   // library code (std.sync/std.channel) even if the module spawns no tasks itself.
   result.uses_task_runtime =
       generator.uses_task_runtime() || result.ir.find("@muc_rt_wait32") != std::string::npos ||
-      result.ir.find("@muc_rt_wake32") != std::string::npos;
+      result.ir.find("@muc_rt_wake32") != std::string::npos ||
+      result.ir.find("@muc_task_") != std::string::npos ||
+      result.ir.find("@muc_rt_thread") != std::string::npos ||
+      result.ir.find("@muc_rt_task") != std::string::npos;
   result.ok = true;
   return result;
 }

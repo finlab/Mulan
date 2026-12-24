@@ -208,7 +208,8 @@ class InitScanner {
           } else if constexpr (std::is_same_v<T, hir::HirPara>) {
             parallel = true;
             for (HirStmtId section : data.sections) scan_stmt(section);
-          } else if constexpr (std::is_same_v<T, hir::HirTaskSpawn>) {
+          } else if constexpr (std::is_same_v<T, hir::HirTaskSpawn> ||
+                               std::is_same_v<T, hir::HirThreadSpawn>) {
             parallel = true;
           } else if constexpr (std::is_same_v<T, hir::HirTaskJoin> ||
                                std::is_same_v<T, hir::HirTaskBoundaryCapture>) {

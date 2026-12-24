@@ -339,6 +339,9 @@ HirStmtId HirBuilder::build_assignment(const ast::AssignStmt& assign) {
                 " a value whose member type declares no matching assignment");
       return {};
     }
+    if (place->projections.empty()) {
+      note_delegate_local_init(place->local, value);
+    }
     return unit_.add_stmt(assign.span, hir::HirAssign{*place, value});
   }
 

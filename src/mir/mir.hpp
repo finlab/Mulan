@@ -363,6 +363,13 @@ struct TaskSpawnStmt {
   BlockId oom_fail;
 };
 
+// Spawn an OS thread from a delegate value; the destination receives the opaque thread
+// handle (`void*`) or null when the OS thread could not be created.
+struct ThreadSpawnStmt {
+  Operand delegate;
+  MirLocalId destination;
+};
+
 // Join a task handle. The runtime transfers any boundary exception record into the two
 // pointer destinations (null when none). The caller's MIR branches on payload != null.
 struct TaskJoinStmt {
@@ -616,7 +623,7 @@ using StmtData = std::variant<AssignStmt, ClearStmt, CallStmt, CheckBoundsStmt, 
                               CheckEnumValueStmt,
                               WeakUpgradeStmt, BorrowAcquireStmt, BorrowReleaseStmt,
                               LockEnterStmt, LockExitStmt,
-                              TaskSpawnStmt, TaskJoinStmt, TaskExceptionPresentStmt,
+                              TaskSpawnStmt, ThreadSpawnStmt, TaskJoinStmt, TaskExceptionPresentStmt,
                               TaskBoundaryCaptureStmt, TaskPendingRethrowStmt,
                               TaskListCreateStmt,
                               TaskListSpawnStmt, TaskListJoinStmt, ThrowTransferredStmt,

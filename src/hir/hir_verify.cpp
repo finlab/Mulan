@@ -387,6 +387,13 @@ class Verifier {
       }
       return;
     }
+    if (const auto* spawn = std::get_if<hir::HirThreadSpawn>(&statement.data)) {
+      if (!spawn->delegate.valid() || spawn->delegate.value() >= function.locals.size() ||
+          !spawn->handle.valid() || spawn->handle.value() >= function.locals.size()) {
+        fail("thread spawn: local out of range");
+      }
+      return;
+    }
     if (const auto* join = std::get_if<hir::HirTaskJoin>(&statement.data)) {
       if (!join->handle.valid() || join->handle.value() >= function.locals.size()) {
         fail("task join: handle local out of range");

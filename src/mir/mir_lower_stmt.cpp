@@ -920,6 +920,13 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
           spawn.oom_fail =
               emit_raise(types_.out_of_memory_error_type(), statement.span, "out of memory");
           emit(mir::Stmt{statement.span, std::move(spawn)});
+        } else if constexpr (std::is_same_v<T, hir::HirThreadSpawn>) {
+          mir::ThreadSpawnStmt spawn;
+          const TypeId delegate_type = function_->locals[data.delegate.value()].type;
+          spawn.delegate = mir::Operand{
+              delegate_type, mir::Place{MirLocalId{data.delegate.value()}, {}}};
+          spawn.destination = MirLocalId{data.handle.value()};
+          emit(mir::Stmt{statement.span, std::move(spawn)});
         } else if constexpr (std::is_same_v<T, hir::HirTaskJoin>) {
           const TypeId ptr_type = types_.pointer_to(types_.byte_type());
           const TypeId handle_type = function_->locals[data.handle.value()].type;

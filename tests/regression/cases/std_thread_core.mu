@@ -1,0 +1,129 @@
+unit std_thread_core;
+
+use std.thread;
+use std.rc;
+use std.atomic;
+use std.sync;
+
+unsafe int dropped_thread_errors;
+
+void note_thread_drop() {
+    // SAFETY: test-driver counter read by the main thread after join.
+    unsafe { dropped_thread_errors += 1; }
+}
+
+int thread_drop_count() {
+    // SAFETY: test-driver counter.
+    unsafe { return dropped_thread_errors; }
+}
+
+const class ThreadBoom : Error {
+    public ThreadBoom() {
+    }
+    ~ThreadBoom() {
+        note_thread_drop();
+    }
+}
+
+int main() {
+    // Value result, identity, and is_finished after join.
+    {
+        ThreadId main_id = current_id();
+        JoinHandle<ulong> handle = spawn(lambda () => current_id().value());
+        Result<ulong, JoinError> result = handle.join();
+        if result.is_err() { return 1; }
+        if not handle.is_finished() { return 2; }
+        ulong child_id = (move result).unwrap();
+        if child_id == main_id.value() { return 3; }
+    }
+
+    // String result and Arc result cross the thread boundary.
+    {
+        JoinHandle<String> handle = spawn(lambda () => "worker");
+        Result<String, JoinError> result = handle.join();
+        if result.is_err() { return 4; }
+        if (move result).unwrap() != "worker" { return 5; }
+    }
+    {
+        Arc<int> value = Arc<int>(17);
+        JoinHandle<Arc<int>> handle = spawn(lambda [value] () => value);
+        Result<Arc<int>, JoinError> result = handle.join();
+        if result.is_err() { return 6; }
+        Arc<int> got = (move result).unwrap();
+        if got.value() != 17 or got.strong_count() != 1 { return 7; }
+    }
+
+    // Uncaught thread exception is captured in JoinError and released with it.
+    {
+        JoinHandle<int> handle = spawn(lambda () => {
+            throw new ThreadBoom();
+            return 0;
+        });
+        Result<int, JoinError> result = handle.join();
+        if result.is_ok() { return 8; }
+        if thread_drop_count() != 0 { return 9; }
+    }
+    if thread_drop_count() != 1 { return 10 + thread_drop_count(); }
+
+    // A thread body can use para and blocking sync primitives.
+    {
+        JoinHandle<int> handle = spawn(lambda () => {
+            int[2] parts = para {
+                { 20 }
+                { 22 }
+            };
+            return parts[0] + parts[1];
+        });
+        Result<int, JoinError> result = handle.join();
+        if result.is_err() { return 11; }
+        if (move result).unwrap() != 42 { return 12; }
+    }
+    {
+        Arc<Mutex<int>> state = Arc<Mutex<int>>(Mutex<int>(0));
+        Arc<Condvar> cv = Arc<Condvar>(Condvar());
+        Arc<Atomic<int>> woken = Arc<Atomic<int>>(Atomic<int>(0));
+        JoinHandle<int> handle = spawn(lambda [state, cv, woken] () => {
+            MutexGuard<int> g = state.value().lock();
+            while g.value() == 0 {
+                g = cv.value().wait(g);
+            }
+            woken.value().store(1, MemoryOrder.Release);
+            return g.value();
+        });
+        {
+            MutexGuard<int> g = state.value().lock();
+            g.value() = 7;
+            cv.value().notify_all();
+        }
+        Result<int, JoinError> result = handle.join();
+        if result.is_err() { return 13; }
+        if (move result).unwrap() != 7 { return 14; }
+        if woken.value().load(MemoryOrder.Acquire) != 1 { return 15; }
+    }
+
+    // Two OS threads share an atomic counter.
+    {
+        Arc<Atomic<int>> counter = Arc<Atomic<int>>(Atomic<int>(0));
+        JoinHandle<int> first = spawn(lambda [counter] () => {
+            int i = 0;
+            while i < 500 {
+                counter.value().fetch_add(1, MemoryOrder.Relaxed);
+                i += 1;
+            }
+            return 0;
+        });
+        JoinHandle<int> second = spawn(lambda [counter] () => {
+            int i = 0;
+            while i < 500 {
+                counter.value().fetch_add(1, MemoryOrder.Relaxed);
+                i += 1;
+            }
+            return 0;
+        });
+        if first.join().is_err() { return 16; }
+        if second.join().is_err() { return 17; }
+        if counter.value().load(MemoryOrder.Acquire) != 1000 { return 18; }
+    }
+
+    return 0;
+}

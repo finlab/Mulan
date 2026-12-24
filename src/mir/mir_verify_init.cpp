@@ -232,7 +232,8 @@ namespace mir_verify_detail {
                 if (data.destination.valid()) {
                   set_bit(data.destination.value());
                 }
-              } else if constexpr (std::is_same_v<T, mir::TaskSpawnStmt>) {
+              } else if constexpr (std::is_same_v<T, mir::TaskSpawnStmt> ||
+                                   std::is_same_v<T, mir::ThreadSpawnStmt>) {
                 if (data.destination.valid()) {
                   set_bit(data.destination.value());
                 }
@@ -507,7 +508,8 @@ namespace mir_verify_detail {
               } else if constexpr (std::is_same_v<T, mir::CheckEnumValueStmt>) {
                 check_operand_initialized(function, function_index, b, data.value,
                                           initialized);
-              } else if constexpr (std::is_same_v<T, mir::TaskSpawnStmt>) {
+              } else if constexpr (std::is_same_v<T, mir::TaskSpawnStmt> ||
+                                   std::is_same_v<T, mir::ThreadSpawnStmt>) {
                 check_operand_initialized(function, function_index, b, data.delegate,
                                           initialized);
                 if (data.destination.valid()) {
