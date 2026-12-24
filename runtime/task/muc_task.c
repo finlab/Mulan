@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Zhang Guolong
+#if !defined(_WIN32) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#endif
 
 // owns:      task runtime Phase 1: M:N cooperative carriers, stacks, trampoline
 // not:       platform context switch assembly (muc_context_x86_64.S)
@@ -37,6 +40,9 @@
 #define MUC_TASK_CPUS_MAX 256u
 #define MUC_TASK_STACK_GUARD_PAGES 1u
 #define MUC_TASK_STACK_CHECK_MARGIN_BYTES 4096u
+// Dispatcher stack for carrier 0: the main thread's own stack executes the root task,
+// so the carrier-0 scheduler loop needs a separate stack to switch onto.
+#define MUC_TASK_DISPATCH_STACK_BYTES (64u * 1024u)
 
 _Static_assert(offsetof(MucContext, sp) == 0, "context layout is read by assembly");
 _Static_assert(offsetof(MucContext, stack_base) == sizeof(void*),
@@ -124,6 +130,9 @@ typedef struct MucRuntime {
   size_t running_tasks;
   int root_lock_depth;
   void* root_local;
+  // Main thread root task (id 1): runs on the main OS stack, pinned to carrier 0.
+  MucTask root_task;
+  MucStack root_dispatch_stack;
 } MucRuntime;
 
 static MucRuntime g_runtime;
@@ -367,6 +376,9 @@ static size_t ready_task_count_locked(void) {
 }
 
 static void enqueue_task_locked(MucTask* task) {
+  // The root task is pinned to carrier 0 and never enters a shared queue; the carrier-0
+  // dispatcher picks it up whenever it is READY.
+  if (task == &g_runtime.root_task) return;
   if (current_carrier_tls() != NULL) {
     queue_push_back(&current_carrier_tls()->queue, task);
   } else {
@@ -513,6 +525,80 @@ static void carrier_worker_run(MucCarrier* carrier) {
   }
 }
 
+static void main_stack_bounds(void** out_base, void** out_limit, void** out_deallocation) {
+  *out_base = NULL;
+  *out_limit = NULL;
+  *out_deallocation = NULL;
+#if defined(_WIN32)
+  void* base = NULL;
+  void* limit = NULL;
+  void* deallocation = NULL;
+  __asm__ volatile("movq %%gs:0x8, %0" : "=r"(base));
+  __asm__ volatile("movq %%gs:0x10, %0" : "=r"(limit));
+  __asm__ volatile("movq %%gs:0x1478, %0" : "=r"(deallocation));
+  *out_base = base;
+  *out_limit = limit;
+  *out_deallocation = deallocation;
+#elif defined(__linux__)
+  pthread_attr_t attr;
+  if (pthread_getattr_np(pthread_self(), &attr) == 0) {
+    void* address = NULL;
+    size_t size = 0;
+    if (pthread_attr_getstack(&attr, &address, &size) == 0 && address != NULL) {
+      *out_limit = address;
+      *out_base = (void*)((char*)address + size);
+    }
+    pthread_attr_destroy(&attr);
+  }
+#else
+  (void)out_base;
+  (void)out_limit;
+  (void)out_deallocation;
+#endif
+}
+
+// Carrier-0 dispatcher: entered the first time the root task blocks; the root task runs
+// on the main OS stack while this dispatcher loop runs on a separate stack prepared in
+// `muc_task_runtime_init_config`. The root task stays pinned to carrier 0.
+static void carrier0_dispatch_entry(void) {
+  MucCarrier* carrier = &g_runtime.carriers[0];
+  MucTask* root = &g_runtime.root_task;
+  tls_carrier = carrier;
+  tls_current = NULL;
+  mutex_lock(&g_runtime.lock);
+  if (root->running_on != NULL) {
+    root->running_on = NULL;
+    if (g_runtime.running_tasks > 0) --g_runtime.running_tasks;
+  }
+  for (;;) {
+    MucTask* next = NULL;
+    while (!g_runtime.shutting_down &&
+           (next = carrier_take_task_locked(carrier)) == NULL) {
+      if (root->state == MUC_TASK_READY) {
+        root->state = MUC_TASK_RUNNING;
+        root->running_on = carrier;
+        ++g_runtime.running_tasks;
+        next = root;
+        break;
+      }
+      carrier->sleeping = 1;
+      cond_wait(&g_runtime.work_cond, &g_runtime.lock);
+      carrier->sleeping = 0;
+    }
+    if (next == NULL) {
+      mutex_unlock(&g_runtime.lock);
+      runtime_abort("carrier 0 dispatcher stopped unexpectedly");
+    }
+    tls_current = next;
+    mutex_unlock(&g_runtime.lock);
+    muc_ctx_switch(&carrier->root_context, &next->context);
+    tls_current = NULL;
+    mutex_lock(&g_runtime.lock);
+    carrier_after_task_locked(next);
+    cond_broadcast(&g_runtime.work_cond);
+  }
+}
+
 MucTaskStatus muc_task_runtime_init_config(const MucTaskConfig* config) {
   if (g_runtime.initialized) return MUC_TASK_OK;
   MucTaskConfig resolved = {0, 0};
@@ -551,10 +637,46 @@ MucTaskStatus muc_task_runtime_init_config(const MucTaskConfig* config) {
   for (size_t i = 0; i < carrier_count; ++i) {
     g_runtime.carriers[i].index = i;
   }
-  muc_ctx_root_init(&g_runtime.carriers[0].root_context);
+  {
+    void* stack_base = NULL;
+    void* stack_limit = NULL;
+    void* stack_deallocation = NULL;
+    main_stack_bounds(&stack_base, &stack_limit, &stack_deallocation);
+    MucTask* root = &g_runtime.root_task;
+    root->id = 1;
+    root->state = MUC_TASK_RUNNING;
+    root->running_on = &g_runtime.carriers[0];
+    root->stack.stack_low = stack_limit;
+    root->stack.stack_high = stack_base;
+    if (stack_base != NULL && stack_limit != NULL) {
+      root->stack.usable_bytes = (size_t)((char*)stack_base - (char*)stack_limit);
+    }
+    root->context.stack_base = stack_base;
+    root->context.stack_limit = stack_limit;
+    root->context.deallocation = stack_deallocation;
+    root->context.sp = NULL;
+  }
+  {
+    MucStack dispatch;
+    memset(&dispatch, 0, sizeof(dispatch));
+    const MucTaskStatus dispatch_status =
+        stack_alloc(MUC_TASK_DISPATCH_STACK_BYTES, &dispatch);
+    if (dispatch_status != MUC_TASK_OK) {
+      cond_destroy(&g_runtime.work_cond);
+      mutex_destroy(&g_runtime.lock);
+      free(g_runtime.carriers);
+      memset(&g_runtime, 0, sizeof(g_runtime));
+      return dispatch_status;
+    }
+    g_runtime.root_dispatch_stack = dispatch;
+    muc_ctx_prepare(&g_runtime.carriers[0].root_context, dispatch.stack_high,
+                    dispatch.stack_high, dispatch.stack_low, dispatch.reserve_base,
+                    carrier0_dispatch_entry);
+  }
   tls_carrier = &g_runtime.carriers[0];
-  tls_current = NULL;
+  tls_current = &g_runtime.root_task;
   tls_is_main_thread = 1;
+  g_runtime.running_tasks = 1;
   g_runtime.initialized = 1;
 
   for (size_t i = 1; i < carrier_count; ++i) {
@@ -566,6 +688,7 @@ MucTaskStatus muc_task_runtime_init_config(const MucTaskConfig* config) {
       for (size_t j = 1; j < i; ++j) {
         thread_join(&g_runtime.carriers[j].thread);
       }
+      stack_free(&g_runtime.root_dispatch_stack);
       cond_destroy(&g_runtime.work_cond);
       mutex_destroy(&g_runtime.lock);
       free(g_runtime.carriers);
@@ -586,12 +709,19 @@ MucTaskStatus muc_task_runtime_init(void) {
 
 void muc_task_runtime_shutdown(void) {
   if (!g_runtime.initialized) return;
-  if (!is_main_thread_tls() || current_task_tls() != NULL) {
+  MucTask* current = current_task_tls();
+  if (!is_main_thread_tls() ||
+      (current != NULL && current != &g_runtime.root_task)) {
     runtime_abort("runtime shutdown must be called from the main context");
   }
   mutex_lock(&g_runtime.lock);
+  size_t active_running = g_runtime.running_tasks;
+  if (g_runtime.root_task.running_on != NULL &&
+      g_runtime.root_task.state == MUC_TASK_RUNNING && active_running > 0) {
+    --active_running;  // the root task calling shutdown
+  }
   if (g_runtime.live_tasks != 0 || ready_task_count_locked() != 0 ||
-      g_runtime.running_tasks != 0) {
+      active_running != 0) {
     mutex_unlock(&g_runtime.lock);
     runtime_abort("shutdown called with unjoined tasks");
   }
@@ -603,6 +733,9 @@ void muc_task_runtime_shutdown(void) {
       thread_join(&g_runtime.carriers[i].thread);
       g_runtime.carriers[i].thread_started = 0;
     }
+  }
+  if (g_runtime.root_dispatch_stack.reserve_base != NULL) {
+    stack_free(&g_runtime.root_dispatch_stack);
   }
   cond_destroy(&g_runtime.work_cond);
   mutex_destroy(&g_runtime.lock);

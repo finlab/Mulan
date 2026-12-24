@@ -192,7 +192,9 @@ void sync_consumer_entry(void* argument) {
 
 MU_TEST(task, single_carrier_spawn_and_join) {
   CHECK_EQ(init_single(), MUC_TASK_OK);
-  CHECK_EQ(muc_task_current(), nullptr);
+  // The main thread runs inside the root task (id 1) on its OS stack.
+  MucTask* root = muc_task_current();
+  CHECK(root != nullptr);
   CHECK_EQ(muc_task_current_id(), 1u);
 
   SpawnProbe probe;
@@ -208,7 +210,7 @@ MU_TEST(task, single_carrier_spawn_and_join) {
   CHECK(probe.seen_current != nullptr);
   CHECK(probe.seen_id != 0u);
   CHECK(probe.seen_id != probe.main_id);
-  CHECK_EQ(muc_task_current(), nullptr);
+  CHECK_EQ(muc_task_current(), root);
   CHECK_EQ(muc_task_current_id(), 1u);
   muc_task_runtime_shutdown();
 }
@@ -292,12 +294,17 @@ MU_TEST(task, stack_size_validation_and_bounds) {
   CHECK(probe.remaining > 0u);
   CHECK(probe.remaining <= probe.high - probe.low);
 
-  void* low = reinterpret_cast<void*>(static_cast<uintptr_t>(0x1));
-  void* high = reinterpret_cast<void*>(static_cast<uintptr_t>(0x2));
-  CHECK_EQ(muc_task_current_stack_bounds(&low, &high), 0);
-  CHECK_EQ(low, nullptr);
-  CHECK_EQ(high, nullptr);
-  CHECK_EQ(muc_task_current_stack_remaining(), 0u);
+  // The root task reports the main OS stack bounds.
+  void* low = nullptr;
+  void* high = nullptr;
+  CHECK_EQ(muc_task_current_stack_bounds(&low, &high), 1);
+  CHECK(low != nullptr);
+  CHECK(high != nullptr);
+  CHECK(reinterpret_cast<uintptr_t>(high) > reinterpret_cast<uintptr_t>(low));
+  const size_t remaining = muc_task_current_stack_remaining();
+  CHECK(remaining > 0u);
+  CHECK(remaining <=
+        reinterpret_cast<uintptr_t>(high) - reinterpret_cast<uintptr_t>(low));
   muc_task_stack_check();
   muc_task_runtime_shutdown();
 }
@@ -512,7 +519,32 @@ void wait_count_entry(void* argument) {
   probe->finished.fetch_add(1);
 }
 
+struct RootWaitProbe {
+  alignas(8) std::uint32_t word = 0;
+};
+
+void root_wait_waker_entry(void* argument) {
+  auto* probe = static_cast<RootWaitProbe*>(argument);
+  __atomic_store_n(&probe->word, 1, __ATOMIC_RELEASE);
+  muc_rt_wake32(&probe->word, -1);
+}
+
 }  // namespace
+
+MU_TEST(task, root_task_parks_and_resumes_on_wait) {
+  CHECK_EQ(init_single(), MUC_TASK_OK);
+  RootWaitProbe probe;
+  MucTask* task = nullptr;
+  CHECK_EQ(muc_task_spawn(root_wait_waker_entry, &probe, 0, &task), MUC_TASK_OK);
+  while (__atomic_load_n(&probe.word, __ATOMIC_ACQUIRE) == 0) {
+    CHECK_EQ(muc_rt_wait32(&probe.word, 0, -1), MUC_WAIT_OK);
+  }
+  CHECK_EQ(probe.word, 1u);
+  CHECK_EQ(muc_task_join(task, nullptr), MUC_TASK_OK);
+  CHECK_EQ(muc_task_current_id(), 1u);
+  CHECK(muc_task_current() != nullptr);
+  muc_task_runtime_shutdown();
+}
 
 MU_TEST(task, wait32_validates_arguments_and_rechecks_value) {
   CHECK_EQ(muc_rt_wait32(nullptr, 0, -1), MUC_WAIT_INVALID);

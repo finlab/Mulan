@@ -6690,6 +6690,33 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 895 — 2026-12-24
+
+Task runtime root task model for the main thread (plan S2b; 16 S16.6.R03; runtime-abi §8.3).
+
+- `runtime/task/muc_task.c`: the main thread now runs the real root task (id 1, `MucTask`
+  stored in the runtime) on the main OS stack with `muc_task_current()` non-null and
+  `tls_current = &root_task`. The root task is pinned to carrier 0 and never enters a shared
+  ready queue: `enqueue_task_locked` leaves it to the carrier-0 dispatcher, which runs queued
+  tasks first and then the READY root task.
+- Carrier 0 gets a dedicated 64 KiB dispatcher stack (`muc_ctx_prepare` +
+  `carrier0_dispatch_entry`); the first time the root task blocks (join/yield/`wait32`/sync
+  park) it context-switches to that dispatcher, which accounts for the switched-out root and
+  later resumes it via `root_task.context`. Root stack bounds come from the OS (Windows GS
+  TEB fields; Linux `pthread_getattr_np`), so `muc_task_current_stack_bounds` and
+  `muc_task_current_stack_remaining` now report the root stack as well. Lock depth, local
+  slot and gate owner use the root task object through the existing task paths.
+- Shutdown accepts the root task as caller and excludes the running root from the
+  `running_tasks` check; the dispatcher stack is freed on shutdown and init-failure paths.
+  `std.thread`/attached-thread root tasks remain with the `std.thread` slice (S5).
+- Tests: updated main-context expectations in `task_runtime_test.cpp`; new unit test
+  `root_task_parks_and_resumes_on_wait` (root blocks in `muc_rt_wait32`, a task wakes it on
+  the same carrier). Unit 663/663, full CTest 342/342, regression 1546/1546 unchanged; clean
+  build adds no new warnings.
+- Performance/size: one extra 64 KiB dispatcher stack per runtime (only when the task runtime
+  is linked); no change to the existing carrier loop for workers or to task spawn cost. No L1
+  benchmark or linked-size comparison was run, so no "faster/smaller" claim is made.
+
 #### build 894 — 2026-12-24
 
 Task runtime address wait/wake hooks (`muc_rt_wait32`/`muc_rt_wake32`; spec
