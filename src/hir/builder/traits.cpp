@@ -1036,6 +1036,9 @@ bool HirBuilder::type_sendable(TypeId type,
       std_generic_type_argument(type, "std.sync", "RwLockWriteGuard")) {
     return false;
   }
+  if (const auto arg = std_generic_type_argument(type, "std.channel", "Channel")) {
+    return type_sendable(*arg, seen);
+  }
   if (is_std_type(type, "std.task", "CancellationToken")) return true;
   if (is_std_type(type, "std.thread", "JoinHandle")) return false;
   switch (types_.kind(type)) {
@@ -1106,6 +1109,9 @@ bool HirBuilder::type_shareable(TypeId type,
       std_generic_type_argument(type, "std.sync", "RwLockReadGuard") ||
       std_generic_type_argument(type, "std.sync", "RwLockWriteGuard")) {
     return false;
+  }
+  if (const auto arg = std_generic_type_argument(type, "std.channel", "Channel")) {
+    return type_sendable(*arg, seen);
   }
   if (is_std_type(type, "std.task", "CancellationToken")) return true;
   if (is_std_type(type, "std.thread", "JoinHandle")) return false;

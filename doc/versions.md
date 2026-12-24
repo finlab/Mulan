@@ -6690,6 +6690,41 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 899 — 2026-12-24
+
+`std.channel`: bounded MPMC message channel (plan S6; `Mulan-Agents:spec/lib_spec/sync-api.md`
+§5, 16 S16.4).
+
+- New on-demand std unit `libs/std/channel.mu` (registered in `src/main.cpp`): `Channel<T>`
+  (`send`/`try_send`/`receive`/`try_receive`/`close`/`is_closed`/`capacity`/`length`/
+  `is_empty`), `SendError<T>`, `TrySendError<T>` (`Full`/`Closed`), `ReceiveError`,
+  `TryReceiveError` (`Empty`/`Closed`). Ring storage holds `capacity` raw slots; a `Mutex`
+  protects ring state and `Condvar` wait queues implement blocking; raw slots are
+  constructed/destroyed through copy/move-ordered helpers (copyable-only, movable-only,
+  both and zero-sized payloads supported), and the class destructor drains queued values and
+  frees the ring. `close` is idempotent, drains queued messages first, and wakes all waiters
+  (blocked senders return `SendError(value)` carrying their payload; blocked receivers drain
+  then return `ReceiveError`). `send`/`receive` and snapshot queries are `const`; invalid
+  capacity (< 1) throws `InvalidOperationError`.
+- Compiler capability declaration (`src/hir/builder/traits.cpp`): `Channel<T>` is sendable
+  and shareable when `T: sendable(T)` (and remains non-sendable for non-sendable payloads).
+- Runtime wait-table fix in `runtime/task/muc_task.c` (needed for multiple blocking
+  primitives): wait nodes now record their exact wait word and `muc_rt_wake32` wakes only
+  matching addresses; per-bucket wait lists are doubly linked FIFO queues (O(1) append,
+  O(n bucket) scan) so waiter wakeup follows arrival order. New unit
+  `wait32_wakes_only_waiters_on_the_same_address` covers same-bucket address isolation.
+- Tests: new regressions `std_channel_core` (ring wrap FIFO, error values, close wakeups,
+  destructor payload cleanup, main-root blocking receive, bounded 2-producer/2-consumer
+  pipeline) and `std_channel_types` (copy-only, move-only, `String`, zero-sized payloads,
+  throwing copy hook basic guarantee); negative `channel_payload_not_sendable`
+  (`E_SEMA_TYPE_MISMATCH`). Unit 666/666, regression 1565/1565, CTest 342/342.
+- Known limits: `Channel<T>` declaration additionally requires
+  `is_value(T) | is_reference(T)` for raw ring storage (redundant for every sendable type);
+  blocking operations hold the channel mutex while invoking the payload's copy/move hooks
+  (a reentrant hook on the same channel would deadlock); no unbounded/floating capacity 0
+  rendezvous, `select`, timeout, or iteration. No L1 benchmark or linked-size comparison was
+  run, so no faster/smaller claim is made.
+
 #### build 898 — 2026-12-24
 
 `std.task` + `std.thread`: structured M:N task groups and OS-thread handles (plan S5;

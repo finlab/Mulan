@@ -760,3 +760,56 @@ MU_TEST(task, thread_join_transfers_boundary_exception_record) {
   muc_task_runtime_shutdown();
 }
 
+namespace {
+
+struct WaitAddressProbe {
+  uint32_t* word = nullptr;
+  std::atomic<int>* ready = nullptr;
+  std::atomic<int>* finished = nullptr;
+};
+
+void wait_address_entry(void* argument) {
+  auto* probe = static_cast<WaitAddressProbe*>(argument);
+  probe->ready->fetch_add(1);
+  while (__atomic_load_n(probe->word, __ATOMIC_ACQUIRE) == 0) {
+    if (muc_rt_wait32(probe->word, 0, -1) != MUC_WAIT_OK) return;
+  }
+  probe->finished->fetch_add(1);
+}
+
+}  // namespace
+
+MU_TEST(task, wait32_wakes_only_waiters_on_the_same_address) {
+  CHECK_EQ(init_single(), MUC_TASK_OK);
+  alignas(8) std::uint32_t storage[65] = {};
+  std::uint32_t* first_word = &storage[0];
+  std::uint32_t* second_word = &storage[64];
+  CHECK_EQ((((uintptr_t)first_word >> 2) & 63u),
+           (((uintptr_t)second_word >> 2) & 63u));
+  std::atomic<int> ready{0};
+  std::atomic<int> finished_first{0};
+  std::atomic<int> finished_second{0};
+  WaitAddressProbe first_probe{first_word, &ready, &finished_first};
+  WaitAddressProbe second_probe{second_word, &ready, &finished_second};
+  MucTask* first = nullptr;
+  MucTask* second = nullptr;
+  CHECK_EQ(muc_task_spawn(wait_address_entry, &first_probe, 0, &first), MUC_TASK_OK);
+  CHECK_EQ(muc_task_spawn(wait_address_entry, &second_probe, 0, &second), MUC_TASK_OK);
+  for (int i = 0; i < 100 && ready.load() < 2; ++i) muc_task_yield();
+  CHECK_EQ(ready.load(), 2);
+  muc_task_yield();
+  muc_task_yield();
+  __atomic_store_n(first_word, 1u, __ATOMIC_RELEASE);
+  muc_rt_wake32(first_word, 1);
+  muc_task_yield();
+  CHECK_EQ(finished_first.load(), 1);
+  CHECK_EQ(finished_second.load(), 0);
+  __atomic_store_n(second_word, 1u, __ATOMIC_RELEASE);
+  muc_rt_wake32(second_word, 1);
+  muc_task_yield();
+  CHECK_EQ(finished_second.load(), 1);
+  CHECK_EQ(muc_task_join(first, nullptr), MUC_TASK_OK);
+  CHECK_EQ(muc_task_join(second, nullptr), MUC_TASK_OK);
+  muc_task_runtime_shutdown();
+}
+
