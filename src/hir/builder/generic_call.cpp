@@ -534,7 +534,8 @@ std::optional<FuncId> HirBuilder::resolve_generic_call(
     const auto saved_consumer = conformance_consumer_override_;
     current_unit_ = generic.unit;
     conformance_consumer_override_ = saved_constraint_unit;
-    check_type_constraints(check_params, check_constraints, actual_arguments, span);
+    // Reports violated constraints; call construction continues for error recovery.
+    (void)check_type_constraints(check_params, check_constraints, actual_arguments, span);
     conformance_consumer_override_ = saved_consumer;
     current_unit_ = saved_constraint_unit;
   }

@@ -457,7 +457,6 @@ mir::Operand MirLowering::lower_expr_question(const hir::HirExpr& expr,
                                               const hir::HirQuestion& data) {
   mir::Operand value = lower_expr(data.value);
   const TypeId variant_type = value.type;
-  const TypeId variant_base = types_.unqualified(variant_type);
   const auto* value_place = std::get_if<mir::Place>(&value.value);
   const bool value_is_temp =
       value_place != nullptr && value_place->projections.empty() &&

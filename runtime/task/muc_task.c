@@ -70,6 +70,16 @@ typedef enum MucTaskState {
 
 typedef struct MucCarrier MucCarrier;
 
+#if defined(_WIN32)
+typedef CRITICAL_SECTION MucMutex;
+typedef CONDITION_VARIABLE MucCond;
+typedef HANDLE MucThread;
+#else
+typedef pthread_mutex_t MucMutex;
+typedef pthread_cond_t MucCond;
+typedef pthread_t MucThread;
+#endif
+
 struct MucTask {
   MucContext context;
   MucStack stack;
@@ -89,6 +99,8 @@ struct MucTask {
   void (*exception_drop)(void*);
   int lock_depth;
   void* local;
+  int thread_root;            // 1 for an OS-thread root task (never carrier-scheduled)
+  MucCond* thread_wait_cond;  // non-null while a thread-root task blocks on a wait list
 };
 
 typedef struct MucTaskQueue {
@@ -96,16 +108,6 @@ typedef struct MucTaskQueue {
   MucTask* tail;
   size_t count;
 } MucTaskQueue;
-
-#if defined(_WIN32)
-typedef CRITICAL_SECTION MucMutex;
-typedef CONDITION_VARIABLE MucCond;
-typedef HANDLE MucThread;
-#else
-typedef pthread_mutex_t MucMutex;
-typedef pthread_cond_t MucCond;
-typedef pthread_t MucThread;
-#endif
 
 struct MucCarrier {
   size_t index;
@@ -433,16 +435,25 @@ static MucTask* carrier_take_task_locked(MucCarrier* carrier) {
   return task;
 }
 
+static void wake_task_locked(MucTask* task) {
+  if (task->state != MUC_TASK_BLOCKED) return;
+  task->state = MUC_TASK_READY;
+  if (task->thread_root) {
+    // OS-thread root tasks cannot re-enter the carrier queues: block the thread on its
+    // stack-local condition variable instead.
+    if (task->thread_wait_cond != NULL) cond_broadcast(task->thread_wait_cond);
+    return;
+  }
+  if (task->running_on == NULL) enqueue_task_locked(task);
+}
+
 static void wake_waiters_locked(MucTask** waiters) {
   MucTask* task = *waiters;
   *waiters = NULL;
   while (task != NULL) {
     MucTask* next = task->wait_next;
     task->wait_next = NULL;
-    if (task->state == MUC_TASK_BLOCKED) {
-      task->state = MUC_TASK_READY;
-      if (task->running_on == NULL) enqueue_task_locked(task);
-    }
+    wake_task_locked(task);
     task = next;
   }
 }
@@ -603,6 +614,7 @@ static void os_thread_main(MucOsThread* handle) {
   root->context.deallocation = stack_deallocation;
   root->state = MUC_TASK_RUNNING;
   root->running_on = NULL;
+  root->thread_root = 1;
   tls_current = root;
   handle->entry(handle->argument);
   if (handle->argument_release != NULL) handle->argument_release(handle->argument);
@@ -646,6 +658,7 @@ void* muc_rt_thread_spawn(MucThreadEntry entry, void* argument, void (*release)(
   handle->argument = argument;
   handle->argument_release = release;
   handle->root_task.state = MUC_TASK_RUNNING;
+  handle->root_task.thread_root = 1;
   mutex_lock(&g_runtime.lock);
   handle->root_task.id = g_runtime.next_task_id++;
   ++g_runtime.live_tasks;
@@ -1217,7 +1230,10 @@ void muc_task_set_exception(const void* type_descriptor, void* payload) {
 
 void muc_rt_exception_release(void* payload, void* drop) {
   if (payload == NULL || drop == NULL) return;
-  void (*release)(void*) = (void (*)(void*))drop;
+  // The ABI transfers the drop hook as an opaque pointer; copy it into a function pointer
+  // instead of casting an object pointer (ISO C forbids the direct conversion).
+  void (*release)(void*) = NULL;
+  memcpy(&release, &drop, sizeof(release));
   release(payload);
 }
 
@@ -1256,12 +1272,23 @@ void muc_task_stack_check(void) {
   }
 }
 
-static void park_current_locked(MucTask** waiters) {
-  MucTask* self = current_task_tls();
-  if (self == NULL || tls_carrier == NULL) {
-    runtime_abort("blocking synchronization called outside a task");
+// Blocks the current task on `waiters`; caller holds g_runtime.lock and returns with it
+// held. Fiber tasks park on their carrier; OS-thread root tasks cannot switch contexts and
+// block the OS thread on a stack-local condition variable signaled by wake_task_locked.
+static void block_current_locked(MucTask* self, MucTask** waiters) {
+  if (self->thread_root) {
+    MucCond cond;
+    if (!cond_init(&cond)) runtime_abort("condition variable init failed");
+    self->state = MUC_TASK_BLOCKED;
+    self->wait_next = *waiters;
+    *waiters = self;
+    self->thread_wait_cond = &cond;
+    while (self->state == MUC_TASK_BLOCKED) cond_wait(&cond, &g_runtime.lock);
+    self->thread_wait_cond = NULL;
+    cond_destroy(&cond);
+    self->state = MUC_TASK_RUNNING;
+    return;
   }
-  check_no_yield_locked();
   self->state = MUC_TASK_BLOCKED;
   self->wait_next = *waiters;
   *waiters = self;
@@ -1270,15 +1297,20 @@ static void park_current_locked(MucTask** waiters) {
   mutex_lock(&g_runtime.lock);
 }
 
+static void park_current_locked(MucTask** waiters) {
+  MucTask* self = current_task_tls();
+  if (self == NULL || (tls_carrier == NULL && !self->thread_root)) {
+    runtime_abort("blocking synchronization called outside a task");
+  }
+  block_current_locked(self, waiters);
+}
+
 static void wake_one_locked(MucTask** waiters) {
   MucTask* task = *waiters;
   if (task == NULL) return;
   *waiters = task->wait_next;
   task->wait_next = NULL;
-  if (task->state == MUC_TASK_BLOCKED) {
-    task->state = MUC_TASK_READY;
-    if (task->running_on == NULL) enqueue_task_locked(task);
-  }
+  wake_task_locked(task);
 }
 
 void muc_task_mutex_init(MucTaskMutex* mutex) {
@@ -1336,21 +1368,41 @@ void muc_task_condvar_wait(MucTaskCondvar* condvar, MucTaskMutex* mutex) {
     runtime_abort("condvar wait without owning its mutex");
   }
   MucTask* self = current_task_tls();
-  if (self == NULL || tls_carrier == NULL) {
+  if (self == NULL || (tls_carrier == NULL && !self->thread_root)) {
     mutex_unlock(&g_runtime.lock);
     runtime_abort("condvar wait outside a task");
   }
   check_no_yield_locked();
-  mutex->locked = 0;
-  mutex->owner = 0;
-  wake_one_locked(&mutex->waiters);
-  self->state = MUC_TASK_BLOCKED;
-  self->wait_next = condvar->waiters;
-  condvar->waiters = self;
-  cond_broadcast(&g_runtime.work_cond);
-  mutex_unlock(&g_runtime.lock);
-  muc_ctx_switch(&self->context, &current_carrier_tls()->root_context);
-  mutex_lock(&g_runtime.lock);
+  if (self->thread_root) {
+    MucCond cond;
+    if (!cond_init(&cond)) {
+      mutex_unlock(&g_runtime.lock);
+      runtime_abort("condition variable init failed");
+    }
+    mutex->locked = 0;
+    mutex->owner = 0;
+    wake_one_locked(&mutex->waiters);
+    self->state = MUC_TASK_BLOCKED;
+    self->wait_next = condvar->waiters;
+    condvar->waiters = self;
+    self->thread_wait_cond = &cond;
+    cond_broadcast(&g_runtime.work_cond);
+    while (self->state == MUC_TASK_BLOCKED) cond_wait(&cond, &g_runtime.lock);
+    self->thread_wait_cond = NULL;
+    cond_destroy(&cond);
+    self->state = MUC_TASK_RUNNING;
+  } else {
+    mutex->locked = 0;
+    mutex->owner = 0;
+    wake_one_locked(&mutex->waiters);
+    self->state = MUC_TASK_BLOCKED;
+    self->wait_next = condvar->waiters;
+    condvar->waiters = self;
+    cond_broadcast(&g_runtime.work_cond);
+    mutex_unlock(&g_runtime.lock);
+    muc_ctx_switch(&self->context, &current_carrier_tls()->root_context);
+    mutex_lock(&g_runtime.lock);
+  }
   while (mutex->locked) park_current_locked(&mutex->waiters);
   mutex->locked = 1;
   mutex->owner = muc_task_current_id();

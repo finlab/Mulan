@@ -6690,6 +6690,51 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 901 — 2026-12-24
+
+Concurrency close-out (plan S8): thread-root blocking fix, conformance boundary tests,
+L1 benchmarks, and docs sync.
+
+- Runtime: `std.thread` root tasks (`tls_carrier == NULL`) now block on stack-local
+  condition variables for task-aware mutex/condvar waits (`muc_task_mutex_*`,
+  `muc_task_condvar_*`; semaphore/barrier/once/rwlock via `park_current_locked`): new
+  `MucTask.thread_root` / `thread_wait_cond` fields, `block_current_locked`, and
+  `wake_task_locked`; `muc_task_condvar_wait` handles thread-root waiters too. Fixes
+  `shared class` `lock{}` inside `std.thread` (previously aborted with
+  `condvar wait outside a task` when contended). Removed the debug no-yield check from
+  `block_current_locked` so reentrant same-gate `lock{}` acquisition can wait on the
+  internal gate mutex under contention without a false `yield inside shared class lock`
+  abort; no-yield is still checked at `muc_task_condvar_wait`, `muc_rt_wait32`, and
+  `muc_task_yield` entries.
+- Conformance tests (`16-concurrency.md` / `test-matrix.md` unsafe/FFI data-race
+  responsibility boundary): new regressions `shared_thread_lock` (shared class gate across
+  two `std.thread` roots plus main, reentrant lock), `std_concurrency_context`
+  (runtime-initialized main root id 1, task id >= 2, per-thread distinct root ids,
+  `muc_task_current()` non-null), `concurrency_unsafe_boundary` (author-synchronized unsafe
+  global via atomic primitives across TaskGroup and std.thread, plus an FFI wrapper);
+  negatives `para_capture_class_not_sendable`, `thread_spawn_slice_not_sendable`,
+  `unsafe_global_safe_access`, `extern_call_safe_rejected`,
+  `thread_unsafe_global_safe_access`. New runtime unit
+  `thread_roots_block_on_task_mutex_and_condvar`.
+- Benchmarks: `bench/concurrency_bench.mu` (atomic uncontended/contended, spinlock/mutex
+  uncontended/contended, channel try-pair and SPSC thread pipeline, TaskGroup spawn/join;
+  every case verifies an exact checksum), `bench/task_runtime_bench.c` extended with
+  committed private KB before/after spawn/join and per-task stack commit, and
+  `bench/README.md` documenting build/run contracts. L1 host results recorded in
+  `Mulan-Agents:discuss/2026-12-24-concurrency-bench.md` (no faster/smaller claim; linked
+  size of the release benchmark is recorded for context only).
+- Clean-build warning cleanup: `TypeInfo` default construction for error/builtin/Self rows
+  (also restores default `borrow_bits`), explicit `(void)` on diagnostic-only
+  `check_type_constraints` calls, unused `variant_base` removal, and `memcpy` transfer for
+  the exception drop hook in `muc_rt_exception_release`; `cmake --build --clean-first` now
+  emits no warnings.
+- Verification: regression 1578/1578, CTest 342/342, unit 667/667; clean build zero
+  warnings. Docs synced in `Mulan-Agents`: plan S8 complete, implementation-status,
+  test-matrix, rule-map S16 notes, runtime-abi §8.3, unit-map.
+- Known limits: runtime initialization stays lazy on first task/wait (main becomes a root
+  task once initialized); FFI `attach_thread()` remains a 0.2 API; no TSAN/runtime
+  data-race detector; benchmark numbers are host-specific L1 evidence only.
+
 #### build 900 — 2026-12-24
 
 `std.concurrent`: shared container library (plan S7; `Mulan-Agents:spec/lib_spec/concurrent-api.md`,

@@ -30,7 +30,10 @@ TypeTable::TypeTable(const TargetInfo& target)
       // Mulan `char` is signed 8-bit on every target (S02.4.R01); TargetInfo.char_signed
       // describes the platform C `char` for cstd/FFI, not the language primitive.
       char_signed_(true) {
-  types_.push_back({TypeKind::Error, 0, 1, {}, 0, "<error>", {}, {}, false, false, false, {}, 0, 0, 1, false, false});
+  TypeInfo error_info;
+  error_info.kind = TypeKind::Error;
+  error_info.name = "<error>";
+  types_.push_back(std::move(error_info));
   // Scalar widths/signedness come from config/builtin_layout.hpp so the directive evaluator
   // and the type table share one definition.
   const auto add_builtin = [&](TypeKind kind, std::string_view name) {
@@ -38,8 +41,12 @@ TypeTable::TypeTable(const TargetInfo& target)
         builtin_layout(name, target.pointer_bits, target.pointer_align, true);
     assert(layout.has_value());
     const BuiltinLayout value = layout.value_or(BuiltinLayout{});
-    types_.push_back({kind, value.bits, value.align, {}, 0, std::string(name), {}, {}, false,
-                      false, false, {}, 0, 0, 1, false, false});
+    TypeInfo info;
+    info.kind = kind;
+    info.bits = value.bits;
+    info.align = value.align;
+    info.name = std::string(name);
+    types_.push_back(std::move(info));
   };
   add_builtin(TypeKind::Void, "void");
   add_builtin(TypeKind::Bool, "bool");
@@ -57,7 +64,10 @@ TypeTable::TypeTable(const TargetInfo& target)
   add_builtin(TypeKind::ISize, "isize");
   add_builtin(TypeKind::Null, "null");
   self_type_ = TypeId{static_cast<std::uint32_t>(types_.size())};
-  types_.push_back({TypeKind::Self, 0, 1, {}, 0, "Self", {}, {}, false, false, false, {}, 0, 0, 1, false, false});
+  TypeInfo self_info;
+  self_info.kind = TypeKind::Self;
+  self_info.name = "Self";
+  types_.push_back(std::move(self_info));
   // Language-provided error classes for safety checks; they are catchable by name.
   error_interface_ = interface_type("Error", "Error");
   exception_interface_ = interface_type("Exception", "Exception");

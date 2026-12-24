@@ -776,7 +776,8 @@ std::optional<FuncId> HirBuilder::resolve_generic_method(
     actual_arguments.push_back(argument);
     instance_key += std::to_string(argument.value()) + "_";
   }
-  check_type_constraints(check_params, check_constraints, actual_arguments, span);
+  // Reports violated constraints; method instantiation continues for error recovery.
+  (void)check_type_constraints(check_params, check_constraints, actual_arguments, span);
   // Include the declaring unit so same-named generic extensions from different units
   // never share an instance.
   instance_key = std::string(types_.name(owner)) + "." +

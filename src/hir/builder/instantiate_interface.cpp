@@ -130,8 +130,9 @@ TypeId HirBuilder::instantiate_interface(
     if (types_.contains_infer(argument)) has_infer_argument = true;
   }
   if (!has_infer_argument) {
-    check_type_constraints(type_param_names, type_constraints, arguments, span,
-                           interner_.view(declaration->name));
+    // Reports violated constraints; interface instantiation continues for error recovery.
+    (void)check_type_constraints(type_param_names, type_constraints, arguments, span,
+                                 interner_.view(declaration->name));
   }
   const TypeId interface_type = types_.interface_type(instance_key, display);
   const auto saved_override = current_generic_type_override_;

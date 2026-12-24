@@ -440,7 +440,8 @@ TypeId HirBuilder::expand_alias(const AliasSymbol& alias,
                               : nullptr);
     ++type_index;
   }
-  check_type_constraints(param_names, constraints, arguments, span);
+  // Reports violated constraints; instantiation continues for error recovery.
+  (void)check_type_constraints(param_names, constraints, arguments, span);
   ++alias_depth_;
   const TypeId result =
       declaration->target != nullptr ? lower_type(*declaration->target)

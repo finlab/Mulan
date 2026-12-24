@@ -743,6 +743,66 @@ MU_TEST(task, thread_spawn_join_hosts_root_task) {
   muc_task_runtime_shutdown();
 }
 
+namespace {
+
+struct ThreadSyncProbe {
+  MucTaskMutex mutex;
+  MucTaskCondvar cv;
+  int wake_ready = 0;
+  int value = 0;
+  int result = 0;
+  int increments = 0;
+};
+
+void thread_sync_waiter_entry(void* argument) {
+  auto* probe = static_cast<ThreadSyncProbe*>(argument);
+  muc_task_mutex_lock(&probe->mutex);
+  __atomic_fetch_add(&probe->wake_ready, 1, __ATOMIC_RELEASE);
+  while (probe->value == 0) muc_task_condvar_wait(&probe->cv, &probe->mutex);
+  probe->result = probe->value;
+  muc_task_mutex_unlock(&probe->mutex);
+  for (int i = 0; i < 200; ++i) {
+    muc_task_mutex_lock(&probe->mutex);
+    probe->increments += 1;
+    muc_task_mutex_unlock(&probe->mutex);
+  }
+}
+
+void thread_sync_signaler_entry(void* argument) {
+  auto* probe = static_cast<ThreadSyncProbe*>(argument);
+  muc_task_mutex_lock(&probe->mutex);
+  probe->value = 11;
+  muc_task_condvar_signal(&probe->cv);
+  muc_task_mutex_unlock(&probe->mutex);
+  for (int i = 0; i < 200; ++i) {
+    muc_task_mutex_lock(&probe->mutex);
+    probe->increments += 1;
+    muc_task_mutex_unlock(&probe->mutex);
+  }
+}
+
+}  // namespace
+
+MU_TEST(task, thread_roots_block_on_task_mutex_and_condvar) {
+  CHECK_EQ(init_single(), MUC_TASK_OK);
+  ThreadSyncProbe probe{};
+  muc_task_mutex_init(&probe.mutex);
+  muc_task_condvar_init(&probe.cv);
+  void* waiter = muc_rt_thread_spawn(thread_sync_waiter_entry, &probe, nullptr);
+  CHECK(waiter != nullptr);
+  while (__atomic_load_n(&probe.wake_ready, __ATOMIC_ACQUIRE) == 0) {
+    std::this_thread::yield();
+  }
+  std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  void* signaler = muc_rt_thread_spawn(thread_sync_signaler_entry, &probe, nullptr);
+  CHECK(signaler != nullptr);
+  CHECK_EQ(muc_rt_thread_join(signaler, nullptr, nullptr, nullptr), MUC_TASK_OK);
+  CHECK_EQ(muc_rt_thread_join(waiter, nullptr, nullptr, nullptr), MUC_TASK_OK);
+  CHECK_EQ(probe.result, 11);
+  CHECK_EQ(probe.increments, 400);
+  muc_task_runtime_shutdown();
+}
+
 MU_TEST(task, thread_join_transfers_boundary_exception_record) {
   CHECK_EQ(init_single(), MUC_TASK_OK);
   void* handle = muc_rt_thread_spawn(thread_exception_entry, nullptr, nullptr);
