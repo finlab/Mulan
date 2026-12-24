@@ -298,10 +298,11 @@ ast::Expr* Parser::parse_postfix() {
   if (expr == nullptr) return nullptr;
   std::vector<ast::TypeExpr*> pending_type_args;
   std::vector<ast::Expr*> pending_value_args;
+  bool reparsed_type_access = false;
   while (!at_end()) {
     if ((expr->kind == ast::NodeKind::Identifier ||
          expr->kind == ast::NodeKind::Field) &&
-        generic_type_access_ahead()) {
+        !reparsed_type_access && generic_type_access_ahead()) {
       // `Type<Args>.method(...)`: reparse the base as a type, then let the normal
       // postfix loop attach the member access and call.
       pos_ = expr_start;
@@ -309,6 +310,7 @@ ast::Expr* Parser::parse_postfix() {
       ast::TypeExpr* type = parse_type();
       if (type == nullptr) return nullptr;
       expr = program_.make<ast::TypeNameExpr>(finish(start), type);
+      reparsed_type_access = true;
       continue;
     }
     if ((expr->kind == ast::NodeKind::Identifier ||

@@ -6711,6 +6711,9 @@ Resolve the build-883 issue batch (#560–#575) and restore CI on current main.
   and `build --cc=...` is accepted. Match fallback arms use the spelling written (`else` vs
   `_`) and report `E_MATCH_ARM_POSITION`; lambda bodies that reference an uncaptured
   enclosing local report `E_LAMBDA_CAPTURE_MISSING`.
+- **Parser progress (`#576`)**: postfix generic-type reparsing (`Type<...>.member`) is
+  allowed at most once per postfix expression, so a malformed chain such as
+  `n<>e=t<>.n<>.t` terminates with `E_PARSE_UNEXPECTED_TOKEN` instead of looping forever.
 - **Runtime semantics (`#571`, `#572`, `#574`)**: a null `dynamic I` cast with `as` returns
   null for class and interface targets; `[weak x]`/`[weak this]` bind a `Weak<T>` value whose
   `.upgrade()` returns `Option<T>` instead of throwing `WeakExpiredError`, and direct weak
@@ -6727,7 +6730,7 @@ Resolve the build-883 issue batch (#560–#575) and restore CI on current main.
   of exact equality (glibc returns `3.0000000000000004`); the regression runner's per-case
   compile+run budget is 300 s because the large `std_datetime_pattern_edge` case exceeds
   120 s on shared Ubuntu/Windows runners while passing normally.
-- **Verification**: Windows CTest 348/348 (unit 668/668, regression 1611/1611 in unwind and
+- **Verification**: Windows CTest 348/348 (unit 668/668, regression 1612/1612 in unwind and
   pending modes). Linux rebuild passes `std_math_core`, `std_datetime_pattern_edge` (both
   modes), and the new runtime/negative cases. AddressSanitizer+UBSan Linux: private-main
   `muc test` 3/3, resolver lifetime unit case passes, recursive generic check emits the
