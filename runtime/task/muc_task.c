@@ -89,6 +89,7 @@ typedef enum MucTaskState {
 
 typedef struct MucCarrier MucCarrier;
 typedef struct MucTimer MucTimer;
+typedef struct MucWaitLink MucWaitLink;
 
 #if defined(_WIN32)
 typedef CRITICAL_SECTION MucMutex;
@@ -136,6 +137,9 @@ struct MucCarrier {
   MucContext root_context;
   MucTaskQueue queue;
   int sleeping;
+  int in_idle_list;
+  MucCarrier* idle_next;  // intrusive list of sleeping carriers waiting for work
+  MucCond cond;           // per-carrier wake-up condition variable (scheduler lock held)
   int thread_started;
   MucThread thread;
   MucStackPoolEntry* stack_pool[MUC_STACK_CLASS_COUNT];
@@ -146,9 +150,12 @@ typedef struct MucRuntime {
   int initialized;
   int shutting_down;
   MucMutex lock;
-  MucCond work_cond;
   MucCarrier* carriers;
   size_t carrier_count;
+  MucCarrier* idle_carriers;  // sleeping carriers (woken one at a time on new work)
+  MucWaitLink** wait_buckets;
+  MucWaitLink** wait_bucket_tails;
+  size_t wait_bucket_mask;
   MucTaskQueue global_queue;
   uint64_t next_task_id;
   uint64_t root_task_id;
@@ -240,7 +247,7 @@ typedef struct MucOsThread {
 
 typedef struct MucWaitNode MucWaitNode;
 
-typedef struct MucWaitLink {
+struct MucWaitLink {
   struct MucWaitLink* next;
   struct MucWaitLink* prev;
   void* address;   // exact wait word (buckets may hold several addresses)
@@ -248,7 +255,7 @@ typedef struct MucWaitLink {
   size_t index;    // index of the waited word
   int linked;      // 1 while linked in a bucket
   int cancel_link; // 1 for the optional cancel-word slot
-} MucWaitLink;
+};
 
 // Deadline timer used by timed waits and sleeps. Timers live on the waiter's stack; the
 // queue (g_runtime.timers) holds armed timers sorted by ascending deadline.
@@ -272,8 +279,8 @@ struct MucWaitNode {
   MucCond cond;        // OS-thread waiter condition variable
 };
 
-static MucWaitLink* g_wait_buckets[MUC_WAIT_BUCKETS];
-static MucWaitLink* g_wait_bucket_tails[MUC_WAIT_BUCKETS];
+// Wait-table bucket count is chosen at runtime init from the carrier count
+// (power of two, 64..1024); arrays live in g_runtime and are protected by g_runtime.lock.
 
 // Releases one boundary exception record's payload outside the scheduler lock. The drop
 // hook is the dynamic class drop function captured at the task boundary.
@@ -284,18 +291,18 @@ static void release_exception_record(void* payload, void (*drop)(void*)) {
 
 static void wait_bucket_append_locked(unsigned bucket, MucWaitLink* link) {
   link->next = NULL;
-  link->prev = g_wait_bucket_tails[bucket];
+  link->prev = g_runtime.wait_bucket_tails[bucket];
   if (link->prev != NULL) {
     link->prev->next = link;
   } else {
-    g_wait_buckets[bucket] = link;
+    g_runtime.wait_buckets[bucket] = link;
   }
-  g_wait_bucket_tails[bucket] = link;
+  g_runtime.wait_bucket_tails[bucket] = link;
   link->linked = 1;
 }
 
 static unsigned wait_bucket_index(void* address) {
-  return (unsigned)((((uintptr_t)address) >> 2) & (MUC_WAIT_BUCKETS - 1u));
+  return (unsigned)((((uintptr_t)address) >> 2) & g_runtime.wait_bucket_mask);
 }
 
 static void wait_link_remove_locked(MucWaitLink* link) {
@@ -304,12 +311,12 @@ static void wait_link_remove_locked(MucWaitLink* link) {
   if (link->prev != NULL) {
     link->prev->next = link->next;
   } else {
-    g_wait_buckets[bucket] = link->next;
+    g_runtime.wait_buckets[bucket] = link->next;
   }
   if (link->next != NULL) {
     link->next->prev = link->prev;
   } else {
-    g_wait_bucket_tails[bucket] = link->prev;
+    g_runtime.wait_bucket_tails[bucket] = link->prev;
   }
   link->next = NULL;
   link->prev = NULL;
@@ -351,6 +358,7 @@ static void cond_wait(MucCond* cond, MucMutex* mutex) {
   (void)SleepConditionVariableCS(cond, mutex, INFINITE);
 }
 static void cond_broadcast(MucCond* cond) { WakeAllConditionVariable(cond); }
+static void cond_signal(MucCond* cond) { WakeConditionVariable(cond); }
 #else
 static int mutex_init(MucMutex* mutex) {
   return pthread_mutex_init(mutex, NULL) == 0;
@@ -364,6 +372,7 @@ static void cond_wait(MucCond* cond, MucMutex* mutex) {
   pthread_cond_wait(cond, mutex);
 }
 static void cond_broadcast(MucCond* cond) { pthread_cond_broadcast(cond); }
+static void cond_signal(MucCond* cond) { pthread_cond_signal(cond); }
 #endif
 
 // Monotonic nanosecond clock for deadline timers and sleep. Not an ABI surface: the
@@ -735,15 +744,62 @@ static size_t ready_task_count_locked(void) {
   return count;
 }
 
+// Removes `carrier` from the intrusive idle list if it is on it.
+static void idle_list_remove_locked(MucCarrier* carrier) {
+  if (!carrier->in_idle_list) return;
+  MucCarrier** slot = &g_runtime.idle_carriers;
+  while (*slot != NULL) {
+    if (*slot == carrier) {
+      *slot = carrier->idle_next;
+      break;
+    }
+    slot = &(*slot)->idle_next;
+  }
+  carrier->idle_next = NULL;
+  carrier->in_idle_list = 0;
+}
+
+// Wakes exactly one sleeping carrier (targeted wake: no thundering herd).
+static void wake_one_idle_carrier_locked(void) {
+  MucCarrier* carrier = g_runtime.idle_carriers;
+  if (carrier == NULL) return;
+  g_runtime.idle_carriers = carrier->idle_next;
+  carrier->idle_next = NULL;
+  carrier->in_idle_list = 0;
+  cond_signal(&carrier->cond);
+}
+
+// Carrier 0 handles the pinned root task; wake it specifically when the root becomes READY.
+static void wake_carrier0_locked(void) {
+  MucCarrier* carrier = &g_runtime.carriers[0];
+  idle_list_remove_locked(carrier);
+  cond_signal(&carrier->cond);
+}
+
+static void wake_all_carriers_locked(void) {
+  while (g_runtime.idle_carriers != NULL) {
+    MucCarrier* carrier = g_runtime.idle_carriers;
+    g_runtime.idle_carriers = carrier->idle_next;
+    carrier->idle_next = NULL;
+    carrier->in_idle_list = 0;
+    cond_signal(&carrier->cond);
+  }
+  cond_signal(&g_runtime.carriers[0].cond);
+}
+
 static void enqueue_task_locked(MucTask* task) {
   // The root task is pinned to carrier 0 and never enters a shared queue; the carrier-0
-  // dispatcher picks it up whenever it is READY.
-  if (task == &g_runtime.root_task) return;
+  // dispatcher picks it up whenever it is READY. Only carrier 0 can make progress on it.
+  if (task == &g_runtime.root_task) {
+    wake_carrier0_locked();
+    return;
+  }
   if (current_carrier_tls() != NULL) {
     queue_push_back(&current_carrier_tls()->queue, task);
   } else {
     queue_push_back(&g_runtime.global_queue, task);
   }
+  wake_one_idle_carrier_locked();
 }
 
 static MucTask* carrier_take_task_locked(MucCarrier* carrier) {
@@ -957,12 +1013,16 @@ static void carrier_worker_run(MucCarrier* carrier) {
       if (next != NULL) break;
       const uint64_t deadline_ns = timer_next_deadline_locked();
       carrier->sleeping = 1;
+      carrier->idle_next = g_runtime.idle_carriers;
+      g_runtime.idle_carriers = carrier;
+      carrier->in_idle_list = 1;
       if (deadline_ns != 0) {
-        cond_wait_until(&g_runtime.work_cond, &g_runtime.lock, deadline_ns);
+        cond_wait_until(&carrier->cond, &g_runtime.lock, deadline_ns);
       } else {
-        cond_wait(&g_runtime.work_cond, &g_runtime.lock);
+        cond_wait(&carrier->cond, &g_runtime.lock);
       }
       carrier->sleeping = 0;
+      idle_list_remove_locked(carrier);
     }
     if (next == NULL) {
       mutex_unlock(&g_runtime.lock);
@@ -974,7 +1034,6 @@ static void carrier_worker_run(MucCarrier* carrier) {
     tls_current = NULL;
     mutex_lock(&g_runtime.lock);
     carrier_after_task_locked(next);
-    cond_broadcast(&g_runtime.work_cond);
   }
 }
 
@@ -1040,7 +1099,6 @@ static void os_thread_main(MucOsThread* handle) {
   root->state = MUC_TASK_DONE;
   if (g_runtime.live_tasks > 0) --g_runtime.live_tasks;
   __atomic_store_n(&handle->finished, 1u, __ATOMIC_RELEASE);
-  cond_broadcast(&g_runtime.work_cond);
   mutex_unlock(&g_runtime.lock);
   muc_rt_wake32(&handle->finished, -1);
   tls_current = NULL;
@@ -1171,12 +1229,16 @@ static void carrier0_dispatch_entry(void) {
       }
       const uint64_t deadline_ns = timer_next_deadline_locked();
       carrier->sleeping = 1;
+      carrier->idle_next = g_runtime.idle_carriers;
+      g_runtime.idle_carriers = carrier;
+      carrier->in_idle_list = 1;
       if (deadline_ns != 0) {
-        cond_wait_until(&g_runtime.work_cond, &g_runtime.lock, deadline_ns);
+        cond_wait_until(&carrier->cond, &g_runtime.lock, deadline_ns);
       } else {
-        cond_wait(&g_runtime.work_cond, &g_runtime.lock);
+        cond_wait(&carrier->cond, &g_runtime.lock);
       }
       carrier->sleeping = 0;
+      idle_list_remove_locked(carrier);
     }
     if (next == NULL) {
       mutex_unlock(&g_runtime.lock);
@@ -1188,7 +1250,6 @@ static void carrier0_dispatch_entry(void) {
     tls_current = NULL;
     mutex_lock(&g_runtime.lock);
     carrier_after_task_locked(next);
-    cond_broadcast(&g_runtime.work_cond);
   }
 }
 
@@ -1205,8 +1266,6 @@ MucTaskStatus muc_task_runtime_init_config(const MucTaskConfig* config) {
     return MUC_TASK_ERR_INVALID_ARGUMENT;
   }
   memset(&g_runtime, 0, sizeof(g_runtime));
-  memset(g_wait_buckets, 0, sizeof(g_wait_buckets));
-  memset(g_wait_bucket_tails, 0, sizeof(g_wait_bucket_tails));
   // Cooperative safepoint preemption: a running task is asked to yield once its time
   // slice (default 10 ms) is exhausted; MUC_PREEMPT=off/0/false selects deterministic
   // non-preemptive scheduling.
@@ -1219,17 +1278,12 @@ MucTaskStatus muc_task_runtime_init_config(const MucTaskConfig* config) {
     }
   }
   if (!mutex_init(&g_runtime.lock)) return MUC_TASK_ERR_OUT_OF_MEMORY;
-  if (!cond_init(&g_runtime.work_cond)) {
-    mutex_destroy(&g_runtime.lock);
-    return MUC_TASK_ERR_OUT_OF_MEMORY;
-  }
   const size_t carrier_count = resolved.carrier_count == 0
                                    ? hardware_carrier_count()
                                    : resolved.carrier_count;
   g_runtime.carriers =
       (MucCarrier*)calloc(carrier_count, sizeof(MucCarrier));
   if (g_runtime.carriers == NULL) {
-    cond_destroy(&g_runtime.work_cond);
     mutex_destroy(&g_runtime.lock);
     return MUC_TASK_ERR_OUT_OF_MEMORY;
   }
@@ -1239,8 +1293,34 @@ MucTaskStatus muc_task_runtime_init_config(const MucTaskConfig* config) {
   g_runtime.default_stack_bytes =
       resolved.default_stack_bytes == 0 ? MUC_TASK_DEFAULT_STACK_BYTES
                                         : resolved.default_stack_bytes;
+  // Wait-table buckets scale with the carrier count: next power of two >= carriers * 4,
+  // clamped to [64, 1024].
+  {
+    size_t buckets = MUC_WAIT_BUCKETS;
+    while (buckets < carrier_count * 4u && buckets < 1024u) buckets <<= 1;
+    g_runtime.wait_bucket_mask = buckets - 1u;
+    g_runtime.wait_buckets = (MucWaitLink**)calloc(buckets, sizeof(MucWaitLink*));
+    g_runtime.wait_bucket_tails = (MucWaitLink**)calloc(buckets, sizeof(MucWaitLink*));
+    if (g_runtime.wait_buckets == NULL || g_runtime.wait_bucket_tails == NULL) {
+      free(g_runtime.wait_buckets);
+      free(g_runtime.wait_bucket_tails);
+      mutex_destroy(&g_runtime.lock);
+      free(g_runtime.carriers);
+      memset(&g_runtime, 0, sizeof(g_runtime));
+      return MUC_TASK_ERR_OUT_OF_MEMORY;
+    }
+  }
   for (size_t i = 0; i < carrier_count; ++i) {
     g_runtime.carriers[i].index = i;
+    if (!cond_init(&g_runtime.carriers[i].cond)) {
+      for (size_t j = 0; j < i; ++j) cond_destroy(&g_runtime.carriers[j].cond);
+      free(g_runtime.wait_buckets);
+      free(g_runtime.wait_bucket_tails);
+      mutex_destroy(&g_runtime.lock);
+      free(g_runtime.carriers);
+      memset(&g_runtime, 0, sizeof(g_runtime));
+      return MUC_TASK_ERR_OUT_OF_MEMORY;
+    }
   }
   {
     void* stack_base = NULL;
@@ -1267,7 +1347,11 @@ MucTaskStatus muc_task_runtime_init_config(const MucTaskConfig* config) {
     const MucTaskStatus dispatch_status =
         stack_alloc(MUC_TASK_DISPATCH_STACK_BYTES, &dispatch);
     if (dispatch_status != MUC_TASK_OK) {
-      cond_destroy(&g_runtime.work_cond);
+      for (size_t i = 0; i < g_runtime.carrier_count; ++i) {
+        cond_destroy(&g_runtime.carriers[i].cond);
+      }
+      free(g_runtime.wait_buckets);
+      free(g_runtime.wait_bucket_tails);
       mutex_destroy(&g_runtime.lock);
       free(g_runtime.carriers);
       memset(&g_runtime, 0, sizeof(g_runtime));
@@ -1294,14 +1378,18 @@ MucTaskStatus muc_task_runtime_init_config(const MucTaskConfig* config) {
     if (!thread_create(&g_runtime.carriers[i].thread, &g_runtime.carriers[i])) {
       mutex_lock(&g_runtime.lock);
       g_runtime.shutting_down = 1;
-      cond_broadcast(&g_runtime.work_cond);
+      wake_all_carriers_locked();
       mutex_unlock(&g_runtime.lock);
       for (size_t j = 1; j < i; ++j) {
         thread_join(&g_runtime.carriers[j].thread);
       }
       stack_pools_clear();
       stack_destroy(&g_runtime.root_dispatch_stack);
-      cond_destroy(&g_runtime.work_cond);
+      for (size_t j = 0; j < g_runtime.carrier_count; ++j) {
+        cond_destroy(&g_runtime.carriers[j].cond);
+      }
+      free(g_runtime.wait_buckets);
+      free(g_runtime.wait_bucket_tails);
       mutex_destroy(&g_runtime.lock);
       free(g_runtime.carriers);
       memset(&g_runtime, 0, sizeof(g_runtime));
@@ -1338,7 +1426,7 @@ void muc_task_runtime_shutdown(void) {
     runtime_abort("shutdown called with unjoined tasks");
   }
   g_runtime.shutting_down = 1;
-  cond_broadcast(&g_runtime.work_cond);
+  wake_all_carriers_locked();
   mutex_unlock(&g_runtime.lock);
   for (size_t i = 1; i < g_runtime.carrier_count; ++i) {
     if (g_runtime.carriers[i].thread_started) {
@@ -1356,7 +1444,11 @@ void muc_task_runtime_shutdown(void) {
     g_runtime.stack_guard_handler = NULL;
   }
 #endif
-  cond_destroy(&g_runtime.work_cond);
+  for (size_t i = 0; i < g_runtime.carrier_count; ++i) {
+    cond_destroy(&g_runtime.carriers[i].cond);
+  }
+  free(g_runtime.wait_buckets);
+  free(g_runtime.wait_bucket_tails);
   mutex_destroy(&g_runtime.lock);
   free(g_runtime.carriers);
   memset(&g_runtime, 0, sizeof(g_runtime));
@@ -1404,7 +1496,6 @@ static MucTaskStatus spawn_task(MucTaskEntry entry, void* argument,
   task->id = g_runtime.next_task_id++;
   ++g_runtime.live_tasks;
   enqueue_task_locked(task);
-  cond_broadcast(&g_runtime.work_cond);
   mutex_unlock(&g_runtime.lock);
   *out_task = task;
   return MUC_TASK_OK;
@@ -1553,7 +1644,8 @@ static MucTaskStatus run_main_until_done(MucTask* target) {
         mutex_unlock(&g_runtime.lock);
         return MUC_TASK_ERR_DEADLOCK;
       }
-      cond_wait(&g_runtime.work_cond, &g_runtime.lock);
+      // Fallback wait: timed poll on carrier 0's scheduler condition variable.
+      cond_wait_until(&carrier->cond, &g_runtime.lock, monotonic_now_ns() + 1000000ull);
       continue;
     }
     tls_current = next;
@@ -1562,11 +1654,12 @@ static MucTaskStatus run_main_until_done(MucTask* target) {
     tls_current = NULL;
     mutex_lock(&g_runtime.lock);
     carrier_after_task_locked(next);
-    cond_broadcast(&g_runtime.work_cond);
   }
   mutex_unlock(&g_runtime.lock);
   return MUC_TASK_OK;
 }
+
+static void block_current_locked(MucTask* self, MucTask** waiters);
 
 MucTaskStatus muc_task_join(MucTask* task, MucTaskException* out_exception) {
   if (!g_runtime.initialized) return MUC_TASK_ERR_INVALID_ARGUMENT;
@@ -1587,12 +1680,12 @@ MucTaskStatus muc_task_join(MucTask* task, MucTaskException* out_exception) {
     const MucTaskStatus status = run_main_until_done(task);
     if (status != MUC_TASK_OK) return status;
   } else if (current_carrier_tls() == NULL) {
-    // Thread root task (`std.thread`): it has no carrier context to switch back to and must
-    // never enter the shared ready queues, so block the OS thread until the target finishes.
-    // Carrier loops broadcast `work_cond` whenever a task completes.
+    // Thread root task (`std.thread`): it has no carrier context to switch back to, so it
+    // blocks the OS thread on its stack condvar while registered on the target's waiters.
+    MucTask* self = current_task_tls();
     mutex_lock(&g_runtime.lock);
     while (!task_finished_locked(task)) {
-      cond_wait(&g_runtime.work_cond, &g_runtime.lock);
+      block_current_locked(self, &task->waiters);
     }
     lock_held = true;
   } else {
@@ -1668,7 +1761,6 @@ void muc_task_yield(void) {
   tls_current = NULL;
   mutex_lock(&g_runtime.lock);
   carrier_after_task_locked(next);
-  cond_broadcast(&g_runtime.work_cond);
   mutex_unlock(&g_runtime.lock);
 }
 
@@ -1909,7 +2001,6 @@ void muc_task_mutex_unlock(MucTaskMutex* mutex) {
   mutex->locked = 0;
   mutex->owner = 0;
   wake_one_locked(&mutex->waiters);
-  cond_broadcast(&g_runtime.work_cond);
   mutex_unlock(&g_runtime.lock);
 }
 
@@ -1945,7 +2036,6 @@ void muc_task_condvar_wait(MucTaskCondvar* condvar, MucTaskMutex* mutex) {
     self->wait_next = condvar->waiters;
     condvar->waiters = self;
     self->thread_wait_cond = &cond;
-    cond_broadcast(&g_runtime.work_cond);
     while (self->state == MUC_TASK_BLOCKED) cond_wait(&cond, &g_runtime.lock);
     self->thread_wait_cond = NULL;
     cond_destroy(&cond);
@@ -1957,7 +2047,6 @@ void muc_task_condvar_wait(MucTaskCondvar* condvar, MucTaskMutex* mutex) {
     self->state = MUC_TASK_BLOCKED;
     self->wait_next = condvar->waiters;
     condvar->waiters = self;
-    cond_broadcast(&g_runtime.work_cond);
     mutex_unlock(&g_runtime.lock);
     muc_ctx_switch(&self->context, &current_carrier_tls()->root_context);
     mutex_lock(&g_runtime.lock);
@@ -1972,7 +2061,6 @@ void muc_task_condvar_signal(MucTaskCondvar* condvar) {
   if (condvar == NULL) return;
   mutex_lock(&g_runtime.lock);
   wake_one_locked(&condvar->waiters);
-  cond_broadcast(&g_runtime.work_cond);
   mutex_unlock(&g_runtime.lock);
 }
 
@@ -1980,7 +2068,6 @@ void muc_task_condvar_broadcast(MucTaskCondvar* condvar) {
   if (condvar == NULL) return;
   mutex_lock(&g_runtime.lock);
   wake_waiters_locked(&condvar->waiters);
-  cond_broadcast(&g_runtime.work_cond);
   mutex_unlock(&g_runtime.lock);
 }
 
@@ -2016,7 +2103,6 @@ void muc_task_semaphore_release(MucTaskSemaphore* semaphore) {
   mutex_lock(&g_runtime.lock);
   ++semaphore->count;
   wake_one_locked(&semaphore->waiters);
-  cond_broadcast(&g_runtime.work_cond);
   mutex_unlock(&g_runtime.lock);
 }
 
@@ -2036,7 +2122,6 @@ void muc_task_barrier_wait(MucTaskBarrier* barrier) {
     barrier->arrived = 0;
     ++barrier->generation;
     wake_waiters_locked(&barrier->waiters);
-    cond_broadcast(&g_runtime.work_cond);
   } else {
     while (barrier->generation == generation) {
       park_current_locked(&barrier->waiters);
@@ -2064,7 +2149,6 @@ void muc_task_once_call(MucTaskOnce* once, void (*function)(void*), void* argume
   mutex_lock(&g_runtime.lock);
   once->state = 2;
   wake_waiters_locked(&once->waiters);
-  cond_broadcast(&g_runtime.work_cond);
   mutex_unlock(&g_runtime.lock);
 }
 
@@ -2105,7 +2189,6 @@ void muc_task_rwlock_read_unlock(MucTaskRwLock* lock) {
   --lock->readers;
   if (lock->readers == 0) {
     wake_waiters_locked(&lock->waiters);
-    cond_broadcast(&g_runtime.work_cond);
   }
   mutex_unlock(&g_runtime.lock);
 }
@@ -2146,7 +2229,6 @@ void muc_task_rwlock_write_unlock(MucTaskRwLock* lock) {
   lock->writer_active = 0;
   lock->writer = 0;
   wake_waiters_locked(&lock->waiters);
-  cond_broadcast(&g_runtime.work_cond);
   mutex_unlock(&g_runtime.lock);
 }
 
@@ -2289,12 +2371,12 @@ void muc_rt_wake32(void* address, int32_t count) {
   if (address == NULL || (((uintptr_t)address) & 3u) != 0 || count == 0) return;
   if (!g_runtime.initialized) return;
   const unsigned bucket = wait_bucket_index(address);
-  int woken_tasks = 0;
   int32_t woken = 0;
   mutex_lock(&g_runtime.lock);
   for (;;) {
     int woke_one = 0;
-    for (MucWaitLink* link = g_wait_buckets[bucket]; link != NULL; link = link->next) {
+    for (MucWaitLink* link = g_runtime.wait_buckets[bucket]; link != NULL;
+         link = link->next) {
       if (link->address != address) continue;
       if (count > 0 && woken >= count) break;
       MucWaitNode* node = link->owner;
@@ -2304,7 +2386,6 @@ void muc_rt_wake32(void* address, int32_t count) {
       }
       if (node->woken) continue;
       ++woken;
-      if (node->task != NULL) ++woken_tasks;
       wait_node_complete_locked(node,
                                 link->cancel_link ? MUC_WAIT_CANCELED : MUC_WAIT_OK,
                                 link->index);
@@ -2314,7 +2395,6 @@ void muc_rt_wake32(void* address, int32_t count) {
     if (!woke_one) break;
     if (count > 0 && woken >= count) break;
   }
-  if (woken_tasks > 0) cond_broadcast(&g_runtime.work_cond);
   mutex_unlock(&g_runtime.lock);
 }
 

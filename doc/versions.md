@@ -6690,6 +6690,24 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 913 — 2026-12-26
+
+Targeted carrier wake-ups and carrier-scaled wait-table buckets (decision 167, stage A4).
+
+- **Runtime (`runtime/task/muc_task.c`)**: removed the global `work_cond` broadcast. Each
+  carrier owns a condition variable and an intrusive `idle_carriers` list; enqueueing a
+  task signals exactly one idle carrier. Root-task readiness wakes carrier 0 specifically;
+  shutdown and init failure wake all carriers. Wait-table bucket count is chosen at init
+  as next power of two >= carriers * 4 (clamped to 64..1024) with arrays moved into
+  `MucRuntime`. Thread-root `join` now blocks on `task->waiters` via
+  `block_current_locked`; `run_main_until_done` polls carrier 0's condition variable with
+  a 1 ms deadline.
+- **Verification**: unit 676/676; full Windows CTest 348/348.
+- **L1 data** (build 912 vs 913 back-to-back on the same host, `concurrency_bench`):
+  `channel_spsc` 618-623 -> 153-157 ms; `task_spawn_join` 60.1-60.6 -> 14.6-19.5 ms;
+  `mutex_contended_4` 866-887 -> 556-586 ms (host load was high during both runs; compare
+  relative numbers only).
+
 #### build 912 — 2026-12-26
 
 Cooperative safepoint preemption (decision 167, stage A3): entry/loop-backedge polling, time
