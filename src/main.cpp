@@ -303,7 +303,7 @@ struct FrontEnd {
           unit_name == "std.hash_map" || unit_name == "std.hash_set" ||
           unit_name == "std.atomic" || unit_name == "std.rc" ||
           unit_name == "std.sync" || unit_name == "std.channel" ||
-          unit_name == "std.concurrent" || unit_name == "std.task" ||
+          unit_name == "std.concurrent" || unit_name == "std.fiber" ||
           unit_name == "std.thread" ||
           unit_name == "std.time" || unit_name == "std.datetime" ||
           unit_name == "std.datetime.tz" || unit_name == "std.datetime.tz.data" ||

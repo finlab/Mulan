@@ -1,7 +1,7 @@
 unit task_large_local_array;
 
 use cstd.stdio;
-use std.task;
+use std.fiber;
 
 const int N = 14000;
 
@@ -13,7 +13,7 @@ int fill_array() {
 }
 
 int main() {
-    TaskGroup group = new TaskGroup();
+    FiberGroup group = new FiberGroup();
     group.spawn(lambda () => {
         int value = fill_array();
         if value != 4 { return; }

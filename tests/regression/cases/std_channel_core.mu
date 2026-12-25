@@ -1,7 +1,7 @@
 unit std_channel_core;
 
 use std.channel;
-use std.task;
+use std.fiber;
 use std.atomic;
 use std.rc;
 
@@ -120,7 +120,7 @@ int main() {
     // Main root task blocks on receive; a spawned task supplies the value.
     {
         Channel<int> ch = new Channel<int>(1);
-        TaskGroup group = new TaskGroup();
+        FiberGroup group = new FiberGroup();
         group.spawn(lambda [ch] () => {
             if ch.send(123).is_err() { throw InvalidOperationException(); }
         });
@@ -135,7 +135,7 @@ int main() {
         Channel<int> ch = new Channel<int>(2);
         Arc<Atomic<int>> sum0 = Arc<Atomic<int>>(Atomic<int>(0));
         Arc<Atomic<int>> sum1 = Arc<Atomic<int>>(Atomic<int>(0));
-        TaskGroup group = new TaskGroup();
+        FiberGroup group = new FiberGroup();
         group.spawn(lambda [ch] () => {
             int i = 0;
             while i < 50 {
@@ -180,7 +180,7 @@ int main() {
         Channel<int> ch = new Channel<int>(1);
         if ch.try_send(1).is_err() { return 37; }
         Arc<Atomic<int>> send_result = Arc<Atomic<int>>(Atomic<int>(0));
-        TaskGroup group = new TaskGroup();
+        FiberGroup group = new FiberGroup();
         group.spawn(lambda [ch, send_result] () => {
             Result<Void, SendError<int>> r = ch.send(77);
             match move r {
@@ -202,7 +202,7 @@ int main() {
     {
         Channel<int> ch = new Channel<int>(1);
         Arc<Atomic<int>> state = Arc<Atomic<int>>(Atomic<int>(0));
-        TaskGroup group = new TaskGroup();
+        FiberGroup group = new FiberGroup();
         group.spawn(lambda [ch, state] () => {
             if ch.receive().is_err() { state.value().store(1, MemoryOrder.Relaxed); }
         });

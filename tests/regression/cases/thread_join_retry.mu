@@ -5,18 +5,18 @@ use std.thread;
 use std.rc;
 use std.atomic;
 
-// Published pointer to main's JoinHandle; synchronized through `phase` (Release/Acquire).
+// Published pointer to main's Thread; synchronized through `phase` (Release/Acquire).
 unsafe void* g_self_handle;
 
 int main() {
     Arc<Atomic<int>> phase = Arc<Atomic<int>>(Atomic<int>(0));
-    JoinHandle<int> handle = spawn(lambda [phase] () => {
+    Thread<int> handle = spawn(lambda [phase] () => {
         while phase.value().load(MemoryOrder.Acquire) == 0 { }
-        JoinHandle<int>* self = null;
+        Thread<int>* self = null;
         // SAFETY: main publishes g_self_handle (Release) before phase = 1 and keeps it alive.
-        unsafe { self = g_self_handle as JoinHandle<int>*; }
+        unsafe { self = g_self_handle as Thread<int>*; }
         bool rejected = false;
-        // SAFETY: self points to the live JoinHandle owned by main.
+        // SAFETY: self points to the live Thread owned by main.
         unsafe {
             try {
                 // Self-join must fail and leave the handle usable for main's later join.

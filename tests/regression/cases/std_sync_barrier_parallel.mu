@@ -3,7 +3,7 @@ unit std_sync_barrier_parallel;
 use std.sync;
 use std.rc;
 use std.atomic;
-use std.task;
+use std.fiber;
 
 // Multi-generation barrier stress: four tasks pass three barrier phases per round; after
 // the first barrier every participant's bit must be set (no premature release), and the
@@ -14,7 +14,7 @@ int main() {
     Arc<Barrier> third = Arc<Barrier>(Barrier(4));
     Arc<Atomic<int>> mask = Arc<Atomic<int>>(Atomic<int>(0));
     Arc<Atomic<int>> bad = Arc<Atomic<int>>(Atomic<int>(0));
-    TaskGroup group = new TaskGroup();
+    FiberGroup group = new FiberGroup();
     int id = 0;
     while id < 4 {
         group.spawn(lambda [first, second, third, mask, bad, id] () => {

@@ -1,7 +1,7 @@
 unit task_stack_overflow_recursion;
 
 use cstd.stdio;
-use std.task;
+use std.fiber;
 
 int recurse(int n) {
     int[400] pad = [0];
@@ -10,7 +10,7 @@ int recurse(int n) {
 }
 
 int main() {
-    TaskGroup group = new TaskGroup();
+    FiberGroup group = new FiberGroup();
     group.spawn(lambda () => { recurse(0); });
     group.join();
     return 0;

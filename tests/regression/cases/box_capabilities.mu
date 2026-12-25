@@ -2,7 +2,7 @@ unit box_capabilities;
 
 use cstd.stdio;
 use std.rc;
-use std.task;
+use std.fiber;
 use std.atomic;
 use std.sync;
 
@@ -21,7 +21,7 @@ int main() {
 
     Arc<Atomic<int>> seen = Arc<Atomic<int>>(Atomic<int>(0));
     Box<int> moved = Box<int>(7);
-    TaskGroup group = new TaskGroup();
+    FiberGroup group = new FiberGroup();
     group.spawn(lambda [moved, seen] () => {
         moved.with(lambda (ref int x) => { x += 1; return x; });
         seen.value().store(moved.value(), MemoryOrder.Release);

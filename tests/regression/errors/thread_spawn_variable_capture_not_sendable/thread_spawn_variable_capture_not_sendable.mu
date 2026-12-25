@@ -4,6 +4,6 @@ use std.rc;
 int main() {
     Rc<int> value = Rc<int>(1);
     auto body = lambda [value] () => value.value();
-    JoinHandle<int> handle = spawn(body);
+    Thread<int> handle = spawn(body);
     return 0;
 }

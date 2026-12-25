@@ -14,7 +14,7 @@ public:
 
 int main() {
     Counter c = new Counter(0);
-    JoinHandle<int> first = spawn(lambda [c] () => {
+    Thread<int> first = spawn(lambda [c] () => {
         int i = 0;
         while i < 500 {
             c.inc();
@@ -23,7 +23,7 @@ int main() {
         }
         return 0;
     });
-    JoinHandle<int> second = spawn(lambda [c] () => {
+    Thread<int> second = spawn(lambda [c] () => {
         int i = 0;
         while i < 500 {
             c.inc();

@@ -1061,8 +1061,8 @@ bool HirBuilder::type_sendable(TypeId type,
           std_generic_type_argument(type, "std.concurrent", "ConcurrentStack")) {
     return type_sendable(*arg, seen);
   }
-  if (is_std_type(type, "std.task", "CancellationToken")) return true;
-  if (is_std_type(type, "std.thread", "JoinHandle")) return false;
+  if (is_std_type(type, "std.fiber", "CancellationToken")) return true;
+  if (is_std_type(type, "std.thread", "Thread")) return false;
   switch (types_.kind(type)) {
     case TypeKind::Struct:
     case TypeKind::Union:
@@ -1152,8 +1152,8 @@ bool HirBuilder::type_shareable(TypeId type,
           std_generic_type_argument(type, "std.concurrent", "ConcurrentStack")) {
     return type_sendable(*arg, seen);
   }
-  if (is_std_type(type, "std.task", "CancellationToken")) return true;
-  if (is_std_type(type, "std.thread", "JoinHandle")) return false;
+  if (is_std_type(type, "std.fiber", "CancellationToken")) return true;
+  if (is_std_type(type, "std.thread", "Thread")) return false;
   switch (types_.kind(type)) {
     case TypeKind::Struct:
     case TypeKind::Union:

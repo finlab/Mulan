@@ -1,7 +1,7 @@
 unit task_stack_overflow_big_frame;
 
 use cstd.stdio;
-use std.task;
+use std.fiber;
 
 int big_frame_task() {
     int[100000] big = [0];
@@ -10,7 +10,7 @@ int big_frame_task() {
 }
 
 int main() {
-    TaskGroup group = new TaskGroup();
+    FiberGroup group = new FiberGroup();
     group.spawn(lambda () => {
         int value = big_frame_task();
         // SAFETY: diagnostic stdout only.

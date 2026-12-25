@@ -1,6 +1,6 @@
 unit concurrency_unsafe_boundary;
 
-use std.task;
+use std.fiber;
 use std.thread;
 use std.atomic;
 
@@ -27,19 +27,19 @@ int c_abs(int value) {
 }
 
 int main() {
-    // Author-synchronized unsafe state across tasks in a TaskGroup.
-    TaskGroup group = new TaskGroup();
+    // Author-synchronized unsafe state across tasks in a FiberGroup.
+    FiberGroup group = new FiberGroup();
     group.spawn(lambda () => { bump_raw(500); });
     group.spawn(lambda () => { bump_raw(700); });
     if group.join().is_err() { return 1; }
     if read_raw() != 1200L { return 2; }
 
     // The same unsafe state crosses OS-thread roots through the explicit atomic protocol.
-    JoinHandle<int> first = spawn(lambda () => {
+    Thread<int> first = spawn(lambda () => {
         bump_raw(300);
         return 0;
     });
-    JoinHandle<int> second = spawn(lambda () => {
+    Thread<int> second = spawn(lambda () => {
         bump_raw(200);
         return 0;
     });

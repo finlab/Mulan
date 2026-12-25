@@ -6690,6 +6690,24 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 917 — 2026-12-26
+
+Stage B naming sweep (decision 168): `std.task` -> `std.fiber`, `FiberGroup`, `Thread<T>`,
+`JoinError` moved to `std.fiber`.
+
+- **Stdlib**: renamed `libs/std/task.mu` to `libs/std/fiber.mu`; `TaskGroup` ->
+  `FiberGroup`, `TaskGroupError` -> `FiberGroupError`, `TaskLimitException` ->
+  `FiberLimitException`; `std.thread.JoinHandle<T>` -> `std.thread.Thread<T>`; `JoinError`
+  moved from `std.thread` to `std.fiber` (`std.thread` uses `std.fiber`).
+- **Compiler**: `std.task`/`TaskGroup` special cases updated in `hir/builder/expr_call.cpp`,
+  `hir/builder/functions.cpp` (unit + path suffix), `hir/builder/traits.cpp` (capability
+  overrides), `main.cpp` (lazy unit list); `std.thread` capability override now matches
+  `Thread`.
+- **Tests/docs**: regression `.mu` files and `bench/concurrency_bench.mu` migrated; spec
+  text updated for the renamed identifiers.
+- **Verification**: Windows full CTest 348/348 (unit 682/682; regression 1632/1632 in both
+  modes).
+
 #### build 916 — 2026-12-26
 
 Futex / WaitOnAddress waiting for OS-thread waiters (decision 167, stage A4 remainder).

@@ -4,10 +4,11 @@
 public unit;
 
 use std.mem;
+use std.fiber;
 
 // std.thread — OS threads for blocking FFI, thread affinity, and explicit host threads
 // (sync-api §6, 16 S16.6.R02). Each spawned thread hosts its own runtime root task so its
-// body may use `para`/TaskGroup and the blocking primitives.
+// body may use `para`/FiberGroup and the blocking primitives.
 
 extern byte* muc_rt_thread_spawn(byte* entry, void* argument, byte* release);
 extern int muc_rt_thread_join(void* handle, void** out_type, void** out_payload,
@@ -41,68 +42,13 @@ public:
     }
 }
 
-public const class JoinError : IFormattable {
-private:
-    void* __type_descriptor;
-    void* __payload;
-    void* __drop;
-
-    private JoinError(void* type_descriptor, void* payload, void* drop) {
-        __type_descriptor = type_descriptor;
-        __payload = payload;
-        __drop = drop;
-    }
-
-public:
-    public JoinError() {
-        __type_descriptor = null;
-        __payload = null;
-        __drop = null;
-    }
-
-    public bool has_exception() const {
-        return __payload != null;
-    }
-
-    public String exception_type_name() const {
-        if __payload == null { return ""; }
-        // SAFETY: the descriptor is a live compiler-emitted static descriptor for as long as this error owns the captured payload; its name is an immortal static C string.
-        unsafe {
-            const char* name = muc_rt_descriptor_name(__type_descriptor);
-            const ulong length = muc_rt_descriptor_name_len(__type_descriptor);
-            return String.__from_static(name, length as isize);
-        }
-    }
-
-    public String describe() const {
-        if not this.has_exception() { return "thread join failed"; }
-        return f"thread join failed: uncaught {this.exception_type_name()}";
-    }
-
-    public String to_string() const {
-        return this.describe();
-    }
-
-    // SAFETY: `payload` is one boundary exception reference transferred from the thread
-    // task; ownership moves to the returned error.
-    public static JoinError __from_record(void* type_descriptor, void* payload,
-                                          void* drop) {
-        return new JoinError(type_descriptor, payload, drop);
-    }
-
-    public ~JoinError() {
-        // SAFETY: this error owns the one exception payload reference and its drop hook.
-        unsafe { muc_rt_exception_release(__payload, __drop); }
-    }
-}
-
-public nocopy struct JoinHandle<T>
+public nocopy struct Thread<T>
     where T: sendable(T) & movable(T) & (is_value(T) | is_reference(T)) {
 private:
     byte* __handle;
     T* __result;
 
-    private JoinHandle(byte* handle, T* result) {
+    private Thread(byte* handle, T* result) {
         __handle = handle;
         __result = result;
     }
@@ -118,18 +64,18 @@ private:
 public:
     // SAFETY: `handle` must be a live OS thread handle returned by `__thread_spawn_raw`
     // and `result` the raw slot allocated for its result; both ownerships transfer.
-    public static JoinHandle<T> __from_raw(byte* handle, T* result) {
-        return JoinHandle<T>(handle, result);
+    public static Thread<T> __from_raw(byte* handle, T* result) {
+        return Thread<T>(handle, result);
     }
 
-    public JoinHandle(move JoinHandle<T> other) {
+    public Thread(move Thread<T> other) {
         __handle = other.__handle;
         __result = other.__result;
         other.__handle = null;
         other.__result = null;
     }
 
-    public void operator=(move JoinHandle<T> other) {
+    public void operator=(move Thread<T> other) {
         if (&other == this) { return; }
         if __handle != null {
             // SAFETY: an unjoined handle cannot be overwritten.
@@ -142,7 +88,7 @@ public:
         other.__result = null;
     }
 
-    public ~JoinHandle() {
+    public ~Thread() {
         if __handle != null {
             // SAFETY: runtime abort for an OS thread handle destroyed without join.
             unsafe { muc_rt_task_terminate(); }
@@ -153,7 +99,7 @@ public:
     public bool is_finished() const {
         if __handle == null { return true; }
         int finished = 0;
-        // SAFETY: `__handle` is a live thread handle owned by this JoinHandle.
+        // SAFETY: `__handle` is a live thread handle owned by this Thread.
         unsafe { finished = muc_rt_thread_is_finished(__handle as void*); }
         return finished != 0;
     }
@@ -164,9 +110,9 @@ public:
         void* exception_payload = null;
         void* exception_drop = null;
         int status = 0;
-        // A non-OK status leaves the handle and result slot owned by this JoinHandle (the
+        // A non-OK status leaves the handle and result slot owned by this Thread (the
         // thread may still be running); only a successful join clears them below.
-        // SAFETY: `__handle` is the live OS thread handle owned by this JoinHandle.
+        // SAFETY: `__handle` is the live OS thread handle owned by this Thread.
         unsafe {
             status = muc_rt_thread_join(__handle as void*, &exception_type,
                                         &exception_payload, &exception_drop);
@@ -197,7 +143,7 @@ public:
 // the thread entry on success. Returns null when the OS thread could not be created.
 public builtin byte* __thread_spawn_raw<T>(delegate () => T body, T* result);
 
-public JoinHandle<T> spawn<T>(delegate () => T body)
+public Thread<T> spawn<T>(delegate () => T body)
     where T: sendable(T) & movable(T) & (is_value(T) | is_reference(T)) {
     T* slot = null;
     // SAFETY: alloc_object returns raw storage aligned for T; the thread entry constructs it.
@@ -216,7 +162,7 @@ public JoinHandle<T> spawn<T>(delegate () => T body)
         unsafe { free_object<T>(slot); }
         throw ThreadStartException();
     }
-    return JoinHandle<T>.__from_raw(handle, slot);
+    return Thread<T>.__from_raw(handle, slot);
 }
 
 public ThreadId current_id() {

@@ -5,7 +5,7 @@ use std.atomic;
 use std.channel;
 use std.rc;
 use std.sync;
-use std.task;
+use std.fiber;
 use std.thread;
 use std.time;
 
@@ -51,7 +51,7 @@ void run_atomic_uncontended() {
 void run_atomic_contended() {
     Arc<Atomic<ulong>> counter = Arc<Atomic<ulong>>(Atomic<ulong>(0ul));
     const SteadyTime start = SteadyTime.now();
-    TaskGroup group = new TaskGroup();
+    FiberGroup group = new FiberGroup();
     int t = 0;
     while t < 4 {
         group.spawn(lambda [counter] () => {
@@ -101,7 +101,7 @@ void run_mutex_uncontended() {
 void run_mutex_contended() {
     Arc<Mutex<ulong>> lock = Arc<Mutex<ulong>>(Mutex<ulong>(0ul));
     const SteadyTime start = SteadyTime.now();
-    TaskGroup group = new TaskGroup();
+    FiberGroup group = new FiberGroup();
     int t = 0;
     while t < 4 {
         group.spawn(lambda [lock] () => {
@@ -141,7 +141,7 @@ void run_channel_try() {
 void run_channel_spsc() {
     Channel<ulong> channel = new Channel<ulong>(1024);
     const SteadyTime start = SteadyTime.now();
-    JoinHandle<int> producer = spawn(lambda [channel] () => {
+    Thread<int> producer = spawn(lambda [channel] () => {
         ulong i = 0ul;
         while i < SPSC_CHANNEL_OPS {
             if channel.send(i).is_err() { return 1; }
@@ -175,7 +175,7 @@ void run_task_spawn_join() {
     ulong total = 0ul;
     ulong batch = 0ul;
     while batch < TASK_BATCHES {
-        TaskGroup group = new TaskGroup();
+        FiberGroup group = new FiberGroup();
         ulong i = 0ul;
         while i < TASK_PER_BATCH {
             group.spawn(lambda () => { });

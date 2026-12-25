@@ -29,7 +29,7 @@ int main() {
     // Value result, identity, and is_finished after join.
     {
         ThreadId main_id = current_id();
-        JoinHandle<ulong> handle = spawn(lambda () => current_id().value());
+        Thread<ulong> handle = spawn(lambda () => current_id().value());
         Result<ulong, JoinError> result = handle.join();
         if result.is_err() { return 1; }
         if not handle.is_finished() { return 2; }
@@ -39,14 +39,14 @@ int main() {
 
     // String result and Arc result cross the thread boundary.
     {
-        JoinHandle<String> handle = spawn(lambda () => "worker");
+        Thread<String> handle = spawn(lambda () => "worker");
         Result<String, JoinError> result = handle.join();
         if result.is_err() { return 4; }
         if (move result).unwrap() != "worker" { return 5; }
     }
     {
         Arc<int> value = Arc<int>(17);
-        JoinHandle<Arc<int>> handle = spawn(lambda [value] () => value);
+        Thread<Arc<int>> handle = spawn(lambda [value] () => value);
         Result<Arc<int>, JoinError> result = handle.join();
         if result.is_err() { return 6; }
         Arc<int> got = (move result).unwrap();
@@ -55,7 +55,7 @@ int main() {
 
     // Uncaught thread exception is captured in JoinError and released with it.
     {
-        JoinHandle<int> handle = spawn(lambda () => {
+        Thread<int> handle = spawn(lambda () => {
             throw new ThreadBoom();
             return 0;
         });
@@ -76,7 +76,7 @@ int main() {
 
     // A thread body can use para and blocking sync primitives.
     {
-        JoinHandle<int> handle = spawn(lambda () => {
+        Thread<int> handle = spawn(lambda () => {
             int[2] parts = para {
                 { 20 }
                 { 22 }
@@ -91,7 +91,7 @@ int main() {
         Arc<Mutex<int>> state = Arc<Mutex<int>>(Mutex<int>(0));
         Arc<Condvar> cv = Arc<Condvar>(Condvar());
         Arc<Atomic<int>> woken = Arc<Atomic<int>>(Atomic<int>(0));
-        JoinHandle<int> handle = spawn(lambda [state, cv, woken] () => {
+        Thread<int> handle = spawn(lambda [state, cv, woken] () => {
             MutexGuard<int> g = state.value().lock();
             while g.value() == 0 {
                 g = cv.value().wait(g);
@@ -113,7 +113,7 @@ int main() {
     // Two OS threads share an atomic counter.
     {
         Arc<Atomic<int>> counter = Arc<Atomic<int>>(Atomic<int>(0));
-        JoinHandle<int> first = spawn(lambda [counter] () => {
+        Thread<int> first = spawn(lambda [counter] () => {
             int i = 0;
             while i < 500 {
                 counter.value().fetch_add(1, MemoryOrder.Relaxed);
@@ -121,7 +121,7 @@ int main() {
             }
             return 0;
         });
-        JoinHandle<int> second = spawn(lambda [counter] () => {
+        Thread<int> second = spawn(lambda [counter] () => {
             int i = 0;
             while i < 500 {
                 counter.value().fetch_add(1, MemoryOrder.Relaxed);

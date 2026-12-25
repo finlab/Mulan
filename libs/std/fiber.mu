@@ -6,11 +6,11 @@ public unit;
 use std.rc;
 use std.atomic;
 
-// std.task — structured concurrency for M:N fiber tasks (sync-api §7, 16 S16.6).
+// std.fiber — structured concurrency for M:N fiber tasks (sync-api §7, 16 S16.6).
 //
-// `TaskGroup` owns a runtime task list; `spawn` lowers to a compiler-generated task entry
+// `FiberGroup` owns a runtime task list; `spawn` lowers to a compiler-generated task entry
 // wrapper (so uncaught exceptions are captured at the task boundary) and `join` consumes the
-// list, aggregating all boundary exception records into `TaskGroupError`. Cancellation is
+// list, aggregating all boundary exception records into `FiberGroupError`. Cancellation is
 // cooperative and shared through `CancellationToken`.
 
 extern int muc_task_list_create(void** out_list);
@@ -47,32 +47,87 @@ public:
     }
 }
 
-public const class TaskLimitException : Exception {
+public const class FiberLimitException : Exception {
 public:
-    public TaskLimitException() {
+    public FiberLimitException() {
     }
 }
 
-public const class TaskGroupError : IFormattable {
+public const class JoinError : IFormattable {
+private:
+    void* __type_descriptor;
+    void* __payload;
+    void* __drop;
+
+    private JoinError(void* type_descriptor, void* payload, void* drop) {
+        __type_descriptor = type_descriptor;
+        __payload = payload;
+        __drop = drop;
+    }
+
+public:
+    public JoinError() {
+        __type_descriptor = null;
+        __payload = null;
+        __drop = null;
+    }
+
+    public bool has_exception() const {
+        return __payload != null;
+    }
+
+    public String exception_type_name() const {
+        if __payload == null { return ""; }
+        // SAFETY: the descriptor is a live compiler-emitted static descriptor for as long as this error owns the captured payload; its name is an immortal static C string.
+        unsafe {
+            const char* name = muc_rt_descriptor_name(__type_descriptor);
+            const ulong length = muc_rt_descriptor_name_len(__type_descriptor);
+            return String.__from_static(name, length as isize);
+        }
+    }
+
+    public String describe() const {
+        if not this.has_exception() { return "thread join failed"; }
+        return f"thread join failed: uncaught {this.exception_type_name()}";
+    }
+
+    public String to_string() const {
+        return this.describe();
+    }
+
+    // SAFETY: `payload` is one boundary exception reference transferred from the thread
+    // task; ownership moves to the returned error.
+    public static JoinError __from_record(void* type_descriptor, void* payload,
+                                          void* drop) {
+        return new JoinError(type_descriptor, payload, drop);
+    }
+
+    public ~JoinError() {
+        // SAFETY: this error owns the one exception payload reference and its drop hook.
+        unsafe { muc_rt_exception_release(__payload, __drop); }
+    }
+}
+
+public const class FiberGroupError : IFormattable {
 private:
     void* __records;
     isize __count;
 
-    private TaskGroupError(void* records, isize count) {
+    private FiberGroupError(void* records, isize count) {
         __records = records;
         __count = count;
     }
 
 public:
-    public TaskGroupError() {
+    public FiberGroupError() {
         __records = null;
         __count = 0;
     }
 
     // SAFETY: `records` is an array of `count` exception records allocated by the task
     // runtime; ownership transfers to the returned error.
-    public static TaskGroupError __from_records(void* records, isize count) {
-        return new TaskGroupError(records, count);
+    public static FiberGroupError __from_records(void* records, isize count) {
+        return new FiberGroupError(records, count);
     }
 
     public isize length() const {
@@ -104,7 +159,7 @@ public:
         return this.describe();
     }
 
-    public ~TaskGroupError() {
+    public ~FiberGroupError() {
         if __records != null {
             // SAFETY: runtime records; release each payload via drop then free the array.
             unsafe {
@@ -124,13 +179,13 @@ public:
 // boundary-wrapped task entry and captures `body` by value).
 public builtin bool __task_group_spawn(byte* list, delegate () => void body);
 
-public class TaskGroup {
+public class FiberGroup {
 private:
     byte* __list;
     CancellationToken __token;
     bool __joined;
 
-    public TaskGroup() {
+    public FiberGroup() {
         __list = null;
         __joined = false;
         __token = CancellationToken();
@@ -147,10 +202,10 @@ private:
 public:
     public void spawn(delegate () => void body) {
         const bool spawned = __task_group_spawn(__list, body);
-        if not spawned { throw new TaskLimitException(); }
+        if not spawned { throw new FiberLimitException(); }
     }
 
-    public Result<Void, TaskGroupError> join() {
+    public Result<Void, FiberGroupError> join() {
         if __joined { throw InvalidOperationException(); }
         void* records = null;
         isize count = 0;
@@ -163,7 +218,7 @@ public:
         __joined = true;
         if status != 0 { throw InvalidOperationException(); }
         if count > 0 {
-            TaskGroupError error = TaskGroupError.__from_records(records, count);
+            FiberGroupError error = FiberGroupError.__from_records(records, count);
             return Err(move error);
         }
         return Ok(Void());
@@ -177,9 +232,9 @@ public:
         return __token;
     }
 
-    public ~TaskGroup() {
+    public ~FiberGroup() {
         if not __joined {
-            // SAFETY: runtime abort for a TaskGroup destroyed without join.
+            // SAFETY: runtime abort for a FiberGroup destroyed without join.
             unsafe { muc_rt_task_terminate(); }
         }
     }

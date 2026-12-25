@@ -1024,7 +1024,7 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
         }
         SpawnCallableGuard spawn_guard(this);
         if (types_.is_class(types_.unqualified(receiver_type)) &&
-            is_std_type(receiver_type, "std.task", "TaskGroup") &&
+            is_std_type(receiver_type, "std.fiber", "FiberGroup") &&
             interner_.view(member.field) == "spawn") {
           spawn_guard.enable();
         }

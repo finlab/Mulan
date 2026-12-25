@@ -2,11 +2,11 @@ unit spawn_move_capture;
 
 use cstd.stdio;
 use std.mem;
-use std.task;
+use std.fiber;
 use std.thread;
 
 // S16.1.R06.4: move-only captures transfer ownership into the spawned callable's
-// environment for lambda, TaskGroup.spawn, and std.thread.spawn. The source is left
+// environment for lambda, FiberGroup.spawn, and std.thread.spawn. The source is left
 // moved-from and the captured value is released exactly once.
 unsafe int frees;
 unsafe int seen;
@@ -54,7 +54,7 @@ int main() {
 
         {
             Res r = Res(41);
-            TaskGroup group = new TaskGroup();
+            FiberGroup group = new FiberGroup();
             group.spawn(lambda [r] () => {
                 // SAFETY: test-driver counter owned by this unit.
                 unsafe { seen = r.p[0] + 1; }
@@ -66,7 +66,7 @@ int main() {
 
         {
             Res r = Res(8);
-            JoinHandle<int> handle = spawn(lambda [r] () => r.p[0] + 2);
+            Thread<int> handle = spawn(lambda [r] () => r.p[0] + 2);
             Result<int, JoinError> result = handle.join();
             if result.is_err() { return 6; }
             if (move result).unwrap() != 10 { return 7; }
@@ -79,7 +79,7 @@ int main() {
                 // SAFETY: test-driver counter owned by this unit.
                 unsafe { seen = r.p[0] * 2; }
             };
-            TaskGroup group = new TaskGroup();
+            FiberGroup group = new FiberGroup();
             group.spawn(body);
             if group.join().is_err() { return 9; }
             if seen != 6 { return 10; }

@@ -187,8 +187,8 @@ void HirBuilder::declare_functions() {
         }
       }
       const bool group_spawn = name == "__task_group_spawn";
-      const std::string unit_name = group_spawn ? "std.task" : "std.thread";
-      const std::string path_suffix = group_spawn ? "std/task.mu" : "std/thread.mu";
+      const std::string unit_name = group_spawn ? "std.fiber" : "std.thread";
+      const std::string path_suffix = group_spawn ? "std/fiber.mu" : "std/thread.mu";
       const bool in_unit =
           (unit < programs_.size() && programs_[unit] != nullptr &&
            programs_[unit]->unit_name == unit_name) ||

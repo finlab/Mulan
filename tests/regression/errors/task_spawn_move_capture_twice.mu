@@ -1,6 +1,6 @@
 unit task_spawn_move_capture_twice;
 
-use std.task;
+use std.fiber;
 
 nocopy struct Res {
     int* p;
@@ -15,7 +15,7 @@ nocopy struct Res {
 // capture the moved-from local.
 int main() {
     Res r = Res(1);
-    TaskGroup group = new TaskGroup();
+    FiberGroup group = new FiberGroup();
     group.spawn(lambda [r] () => { int x = 1; });
     group.spawn(lambda [r] () => { int x = 2; });
     return 0;

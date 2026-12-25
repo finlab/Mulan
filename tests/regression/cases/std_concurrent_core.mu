@@ -1,7 +1,7 @@
 unit std_concurrent_core;
 
 use std.concurrent;
-use std.task;
+use std.fiber;
 use std.atomic;
 use std.rc;
 
@@ -87,12 +87,12 @@ int main() {
         set.clear();
     }
 
-    // Concurrent operations across TaskGroup.
+    // Concurrent operations across FiberGroup.
     {
         ConcurrentMap<int, int> map = ConcurrentMap<int, int>.with_shards(4);
         ConcurrentStack<int> stack = new ConcurrentStack<int>();
         ConcurrentSet<int> set = new ConcurrentSet<int>();
-        TaskGroup group = new TaskGroup();
+        FiberGroup group = new FiberGroup();
         int task = 0;
         while task < 4 {
             group.spawn(lambda [map, stack, set, task] () => {

@@ -1,6 +1,6 @@
 unit std_task_core;
 
-use std.task;
+use std.fiber;
 use std.rc;
 use std.atomic;
 
@@ -33,10 +33,10 @@ const class TaskBang : Exception {
 }
 
 int main() {
-    // Concurrent work in a TaskGroup.
+    // Concurrent work in a FiberGroup.
     {
         Arc<Atomic<int>> counter = Arc<Atomic<int>>(Atomic<int>(0));
-        TaskGroup group = new TaskGroup();
+        FiberGroup group = new FiberGroup();
         group.spawn(lambda [counter] () => {
             int i = 0;
             while i < 300 {
@@ -58,20 +58,20 @@ int main() {
                 i += 1;
             }
         });
-        Result<Void, TaskGroupError> result = group.join();
+        Result<Void, FiberGroupError> result = group.join();
         if result.is_err() { return 1; }
         if counter.value().load(MemoryOrder.Acquire) != 900 { return 2; }
     }
 
-    // Exceptions are aggregated into TaskGroupError and payloads live until it is dropped.
+    // Exceptions are aggregated into FiberGroupError and payloads live until it is dropped.
     {
-        TaskGroup group = new TaskGroup();
+        FiberGroup group = new FiberGroup();
         group.spawn(lambda () => { throw new TaskBoom(); });
         group.spawn(lambda () => { throw new TaskBang(); });
         group.spawn(lambda () => { yield(); });
-        Result<Void, TaskGroupError> result = group.join();
+        Result<Void, FiberGroupError> result = group.join();
         if result.is_ok() { return 3; }
-        TaskGroupError error = result.unwrap_error();
+        FiberGroupError error = result.unwrap_error();
         if error.is_empty() or error.length() != 2 { return 12; }
         const String first_name = error.exception_type_name(0);
         const String second_name = error.exception_type_name(1);
@@ -89,7 +89,7 @@ int main() {
     }
     if drop_count() != 2 { return 10 + drop_count(); }
 
-    TaskGroupError empty_error = new TaskGroupError();
+    FiberGroupError empty_error = new FiberGroupError();
     if not empty_error.is_empty() or empty_error.length() != 0 { return 19; }
     if empty_error.describe() != "task group failed" or f"{empty_error}" != "task group failed" { return 20; }
     try {
@@ -100,7 +100,7 @@ int main() {
 
     // Cooperative cancellation shares state through CancellationToken copies.
     {
-        TaskGroup group = new TaskGroup();
+        FiberGroup group = new FiberGroup();
         CancellationToken token = group.token();
         if token.is_cancelled() { return 5; }
         Arc<Atomic<int>> saw_cancel = Arc<Atomic<int>>(Atomic<int>(0));
@@ -112,17 +112,17 @@ int main() {
         });
         group.cancel();
         if not token.is_cancelled() { return 6; }
-        Result<Void, TaskGroupError> result = group.join();
+        Result<Void, FiberGroupError> result = group.join();
         if result.is_err() { return 7; }
         if saw_cancel.value().load(MemoryOrder.Acquire) != 1 { return 8; }
     }
 
-    // Nested TaskGroup inside a spawned task.
+    // Nested FiberGroup inside a spawned task.
     {
         Arc<Atomic<int>> nested = Arc<Atomic<int>>(Atomic<int>(0));
-        TaskGroup outer = new TaskGroup();
+        FiberGroup outer = new FiberGroup();
         outer.spawn(lambda [nested] () => {
-            TaskGroup inner = new TaskGroup();
+            FiberGroup inner = new FiberGroup();
             inner.spawn(lambda [nested] () => {
                 nested.value().fetch_add(1, MemoryOrder.Relaxed);
             });
@@ -130,7 +130,7 @@ int main() {
                 nested.value().store(100, MemoryOrder.Relaxed);
             }
         });
-        Result<Void, TaskGroupError> result = outer.join();
+        Result<Void, FiberGroupError> result = outer.join();
         if result.is_err() { return 9; }
         if nested.value().load(MemoryOrder.Acquire) != 1 { return 11; }
     }

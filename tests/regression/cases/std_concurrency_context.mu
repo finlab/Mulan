@@ -1,7 +1,7 @@
 unit std_concurrency_context;
 
 use std.thread;
-use std.task;
+use std.fiber;
 use std.atomic;
 use std.rc;
 
@@ -21,7 +21,7 @@ bool has_context() {
 int main() {
     // Initialize the runtime with a real task before observing the main root context.
     Arc<Atomic<ulong>> first_task_id = Arc<Atomic<ulong>>(Atomic<ulong>(0ul));
-    TaskGroup group = new TaskGroup();
+    FiberGroup group = new FiberGroup();
     group.spawn(lambda [first_task_id] () => {
         first_task_id.value().store(current_context_id(), MemoryOrder.Release);
     });
@@ -34,12 +34,12 @@ int main() {
     // Each std.thread roots its own context with a distinct non-zero id.
     Arc<Atomic<ulong>> first_thread_id = Arc<Atomic<ulong>>(Atomic<ulong>(0ul));
     Arc<Atomic<ulong>> second_thread_id = Arc<Atomic<ulong>>(Atomic<ulong>(0ul));
-    JoinHandle<int> first = spawn(lambda [first_thread_id] () => {
+    Thread<int> first = spawn(lambda [first_thread_id] () => {
         if not has_context() { return 1; }
         first_thread_id.value().store(current_context_id(), MemoryOrder.Release);
         return 0;
     });
-    JoinHandle<int> second = spawn(lambda [second_thread_id] () => {
+    Thread<int> second = spawn(lambda [second_thread_id] () => {
         if not has_context() { return 1; }
         second_thread_id.value().store(current_context_id(), MemoryOrder.Release);
         return 0;

@@ -7,7 +7,7 @@ use std.channel;
 use std.datetime;
 use std.datetime.tz;
 use std.locale;
-use std.task;
+use std.fiber;
 use std.thread;
 use std.unicode.convert;
 
@@ -43,7 +43,7 @@ int main() {
     if f"{re}" != "channel receive failed: closed" { return 15; }
     if describe(TryReceiveError.Empty) != "channel receive failed: empty" { return 16; }
     if describe(TryReceiveError.Closed) != "channel receive failed: closed" { return 17; }
-    TaskGroupError tge = new TaskGroupError();
+    FiberGroupError tge = new FiberGroupError();
     if not tge.is_empty() or tge.length() != 0 or f"{tge}" != "task group failed" { return 18; }
     JoinError je = new JoinError();
     if je.has_exception() or je.exception_type_name() != "" or f"{je}" != "thread join failed" { return 19; }
