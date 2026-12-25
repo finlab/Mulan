@@ -61,9 +61,18 @@ int main() {
         });
         Result<int, JoinError> result = handle.join();
         if result.is_ok() { return 8; }
+        JoinError error = result.unwrap_error();
+        if not error.has_exception() { return 19; }
+        if error.exception_type_name() != "ThreadBoom" { return 20; }
+        if error.describe() != "thread join failed: uncaught ThreadBoom" { return 21; }
+        if f"{error}" != error.describe() { return 22; }
         if thread_drop_count() != 0 { return 9; }
     }
     if thread_drop_count() != 1 { return 10 + thread_drop_count(); }
+
+    JoinError empty_error = new JoinError();
+    if empty_error.has_exception() or empty_error.exception_type_name() != "" { return 23; }
+    if empty_error.describe() != "thread join failed" or f"{empty_error}" != "thread join failed" { return 24; }
 
     // A thread body can use para and blocking sync primitives.
     {

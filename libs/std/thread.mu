@@ -16,6 +16,8 @@ extern int muc_rt_thread_is_finished(void* handle);
 extern ulong muc_rt_thread_current_id();
 extern void muc_rt_exception_release(void* payload, void* drop);
 extern void muc_rt_task_terminate();
+extern const char* muc_rt_descriptor_name(void* descriptor);
+extern ulong muc_rt_descriptor_name_len(void* descriptor);
 
 public struct ThreadId {
 private:
@@ -39,7 +41,7 @@ public:
     }
 }
 
-public const class JoinError {
+public const class JoinError : IFormattable {
 private:
     void* __type_descriptor;
     void* __payload;
@@ -56,6 +58,29 @@ public:
         __type_descriptor = null;
         __payload = null;
         __drop = null;
+    }
+
+    public bool has_exception() const {
+        return __payload != null;
+    }
+
+    public String exception_type_name() const {
+        if __payload == null { return ""; }
+        // SAFETY: the descriptor is a live compiler-emitted static descriptor for as long as this error owns the captured payload; its name is an immortal static C string.
+        unsafe {
+            const char* name = muc_rt_descriptor_name(__type_descriptor);
+            const ulong length = muc_rt_descriptor_name_len(__type_descriptor);
+            return String.__from_static(name, length as isize);
+        }
+    }
+
+    public String describe() const {
+        if not this.has_exception() { return "thread join failed"; }
+        return f"thread join failed: uncaught {this.exception_type_name()}";
+    }
+
+    public String to_string() const {
+        return this.describe();
     }
 
     // SAFETY: `payload` is one boundary exception reference transferred from the thread

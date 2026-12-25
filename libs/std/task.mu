@@ -19,9 +19,11 @@ extern void muc_task_exceptions_free(void* records);
 extern void muc_task_yield();
 extern void muc_rt_exception_release(void* payload, void* drop);
 extern void muc_rt_task_terminate();
+extern const char* muc_rt_descriptor_name(void* descriptor);
+extern ulong muc_rt_descriptor_name_len(void* descriptor);
 
 internal struct __TaskExceptionRecord {
-    const void* type_descriptor;
+    void* type_descriptor;
     void* payload;
     void* drop;
 }
@@ -51,7 +53,7 @@ public:
     }
 }
 
-public const class TaskGroupError {
+public const class TaskGroupError : IFormattable {
 private:
     void* __records;
     isize __count;
@@ -71,6 +73,35 @@ public:
     // runtime; ownership transfers to the returned error.
     public static TaskGroupError __from_records(void* records, isize count) {
         return new TaskGroupError(records, count);
+    }
+
+    public isize length() const {
+        return __count;
+    }
+
+    public bool is_empty() const {
+        return __count == 0;
+    }
+
+    public String exception_type_name(isize index) const {
+        if index < 0 or index >= __count { throw IndexException(); }
+        // SAFETY: a non-empty error owns exactly __count runtime records; each record's descriptor is a live compiler-emitted static descriptor with an immortal name.
+        unsafe {
+            __TaskExceptionRecord* entries = __records as __TaskExceptionRecord*;
+            const char* name = muc_rt_descriptor_name(entries[index].type_descriptor);
+            const ulong length = muc_rt_descriptor_name_len(entries[index].type_descriptor);
+            return String.__from_static(name, length as isize);
+        }
+    }
+
+    public String describe() const {
+        if __count <= 0 { return "task group failed"; }
+        if __count == 1 { return f"task group failed: uncaught {this.exception_type_name(0)}"; }
+        return f"task group failed: {__count} uncaught exceptions (first: {this.exception_type_name(0)})";
+    }
+
+    public String to_string() const {
+        return this.describe();
     }
 
     public ~TaskGroupError() {

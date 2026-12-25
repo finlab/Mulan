@@ -10,19 +10,35 @@ use std.string.utf8;
 // `_le` / `_be` forms serialize those units as bytes in the named byte order.
 // No BOM is added or removed: U+FEFF is ordinary data in both directions.
 
-// `index` is the position of the first ill-formed UTF-16 code unit. For byte-order
-// inputs `index` still counts 16-bit code units, so the byte offset is `index * 2`;
+// `unit_index` is the position of the first ill-formed UTF-16 code unit. For byte-order
+// inputs it still counts 16-bit code units, so the byte offset is `unit_index * 2`;
 // odd-length input is reported at `length / 2`, where the truncated unit starts.
-public struct Utf16Error {
-    public isize index;
+public const struct Utf16Error : IFormattable {
+    public const isize unit_index;
+
+    public String describe() const {
+        return f"invalid UTF-16 at unit index {unit_index}";
+    }
+
+    public String to_string() const {
+        return this.describe();
+    }
 }
 
-// `index` is the position of the first code point that is not a Unicode scalar value
-// (negative, above U+10FFFF, or a surrogate). For byte-order inputs `index` counts
-// 32-bit code units (`byte offset = index * 4`); input whose length is not a multiple
+// `unit_index` is the position of the first code point that is not a Unicode scalar value
+// (negative, above U+10FFFF, or a surrogate). For byte-order inputs it counts
+// 32-bit code units (`byte offset = unit_index * 4`); input whose length is not a multiple
 // of 4 is reported at `length / 4`, where the truncated unit starts.
-public struct Utf32Error {
-    public isize index;
+public const struct Utf32Error : IFormattable {
+    public const isize unit_index;
+
+    public String describe() const {
+        return f"invalid UTF-32 at unit index {unit_index}";
+    }
+
+    public String to_string() const {
+        return this.describe();
+    }
 }
 
 private bool __is_scalar(long value) {
@@ -234,7 +250,7 @@ public Result<String, Utf16Error> from_utf16(const ushort[] units) {
         int second = 0;
         if has_second { second = units[at + 1] as int; }
         const isize width = __utf16_width(first, second, has_second);
-        if width == 0 { return Err(Utf16Error(index = at)); }
+        if width == 0 { return Err(Utf16Error(unit_index = at)); }
         byte_count += __utf8_width(__utf16_scalar(first, second));
         at += width;
     }
@@ -255,7 +271,7 @@ public Result<String, Utf16Error> from_utf16(const ushort[] units) {
 
 public Result<String, Utf16Error> from_utf16_le(const byte[] bytes) {
     const isize length = bytes.length();
-    if length % 2 != 0 { return Err(Utf16Error(index = length / 2)); }
+    if length % 2 != 0 { return Err(Utf16Error(unit_index = length / 2)); }
     const isize count = length / 2;
     ushort[] units = new ushort[count];
     for i in 0..count {
@@ -266,7 +282,7 @@ public Result<String, Utf16Error> from_utf16_le(const byte[] bytes) {
 
 public Result<String, Utf16Error> from_utf16_be(const byte[] bytes) {
     const isize length = bytes.length();
-    if length % 2 != 0 { return Err(Utf16Error(index = length / 2)); }
+    if length % 2 != 0 { return Err(Utf16Error(unit_index = length / 2)); }
     const isize count = length / 2;
     ushort[] units = new ushort[count];
     for i in 0..count {
@@ -325,7 +341,7 @@ public Result<String, Utf32Error> from_utf32(const utf8.Codepoint[] codepoints) 
     isize byte_count = 0;
     for i in 0..count {
         const int value = codepoints[i];
-        if not __is_scalar(value as long) { return Err(Utf32Error(index = i)); }
+        if not __is_scalar(value as long) { return Err(Utf32Error(unit_index = i)); }
         byte_count += __utf8_width(value);
     }
     byte[] buffer = new byte[byte_count];
@@ -338,14 +354,14 @@ public Result<String, Utf32Error> from_utf32(const utf8.Codepoint[] codepoints) 
 
 private Result<String, Utf32Error> __from_utf32_bytes(const byte[] bytes, bool little_endian) {
     const isize length = bytes.length();
-    if length % 4 != 0 { return Err(Utf32Error(index = length / 4)); }
+    if length % 4 != 0 { return Err(Utf32Error(unit_index = length / 4)); }
     const isize count = length / 4;
     utf8.Codepoint[] codepoints = new utf8.Codepoint[count];
     for i in 0..count {
         long value = 0;
         if little_endian { value = __read_u32_le(bytes, i * 4); }
         else { value = __read_u32_be(bytes, i * 4); }
-        if not __is_scalar(value) { return Err(Utf32Error(index = i)); }
+        if not __is_scalar(value) { return Err(Utf32Error(unit_index = i)); }
         codepoints[i] = value as int;
     }
     return from_utf32(codepoints);

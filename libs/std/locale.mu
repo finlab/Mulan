@@ -13,9 +13,17 @@ use std.unicode.case;
 
 const auto __LOCALE_CASE = embed("locale/case.bin");
 
-public struct LocaleParseError {
+public const struct LocaleParseError : IFormattable {
     // Byte offset of the first invalid subtag or character.
-    public isize offset;
+    public const isize byte_offset;
+
+    public String describe() const {
+        return f"invalid locale tag at byte offset {byte_offset}";
+    }
+
+    public String to_string() const {
+        return this.describe();
+    }
 }
 
 private int __read_u32(isize offset) {
@@ -130,16 +138,16 @@ public:
     // region is 2 ASCII letters or 3 digits. Extensions and variants are rejected.
     public static Result<Locale, LocaleParseError> parse(String tag) {
         const isize total = tag.length();
-        if total == 0 { return Err(LocaleParseError(offset = 0)); }
+        if total == 0 { return Err(LocaleParseError(byte_offset = 0)); }
         const isize first_dash = __find_dash(tag, 0);
         const isize lang_end = total if first_dash < 0 else first_dash;
         if lang_end < 2 or lang_end > 3 or not __all_alpha(tag, 0, lang_end) {
-            return Err(LocaleParseError(offset = 0));
+            return Err(LocaleParseError(byte_offset = 0));
         }
         const String language = __canonical_subtag(tag, 0, lang_end, 0);
         if language == "und" {
             if first_dash >= 0 {
-                return Err(LocaleParseError(offset = lang_end + 1));
+                return Err(LocaleParseError(byte_offset = lang_end + 1));
             }
             return Ok(Locale.invariant());
         }
@@ -148,7 +156,7 @@ public:
         if first_dash >= 0 {
             const isize seg_start = first_dash + 1;
             if seg_start >= total {
-                return Err(LocaleParseError(offset = first_dash));
+                return Err(LocaleParseError(byte_offset = first_dash));
             }
             const isize second_dash = __find_dash(tag, seg_start);
             const isize seg_end = total if second_dash < 0 else second_dash;
@@ -161,24 +169,24 @@ public:
                       (seg_len == 3 and __all_digit(tag, seg_start, seg_len)) {
                 region = __canonical_subtag(tag, seg_start, seg_len, 2);
             } else {
-                return Err(LocaleParseError(offset = seg_start));
+                return Err(LocaleParseError(byte_offset = seg_start));
             }
             if second_dash >= 0 {
                 if not has_script {
-                    return Err(LocaleParseError(offset = second_dash + 1));
+                    return Err(LocaleParseError(byte_offset = second_dash + 1));
                 }
                 const isize region_start = second_dash + 1;
                 if region_start >= total {
-                    return Err(LocaleParseError(offset = region_start));
+                    return Err(LocaleParseError(byte_offset = region_start));
                 }
                 const isize third_dash = __find_dash(tag, region_start);
                 if third_dash >= 0 {
-                    return Err(LocaleParseError(offset = third_dash + 1));
+                    return Err(LocaleParseError(byte_offset = third_dash + 1));
                 }
                 const isize region_len = total - region_start;
                 if not ((region_len == 2 and __all_alpha(tag, region_start, region_len)) or
                         (region_len == 3 and __all_digit(tag, region_start, region_len))) {
-                    return Err(LocaleParseError(offset = region_start));
+                    return Err(LocaleParseError(byte_offset = region_start));
                 }
                 region = __canonical_subtag(tag, region_start, region_len, 2);
             }

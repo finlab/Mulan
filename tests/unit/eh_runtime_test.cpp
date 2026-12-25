@@ -7,6 +7,7 @@
 // concept:   exception runtime
 
 #include <cstdint>
+#include <cstring>
 #include <vector>
 
 #include "muc_eh.h"
@@ -41,6 +42,14 @@ muc_type_descriptor class_descriptor(
 }  // namespace
 
 MU_TEST(eh, runtime_version_is_stable) { CHECK_EQ(muc_rt_version(), MUC_RUNTIME_VERSION); }
+
+MU_TEST(eh, descriptor_name_queries_are_null_safe) {
+  muc_type_descriptor named = interface_descriptor("NamedException", 0);
+  CHECK_EQ(std::strcmp(muc_rt_descriptor_name(&named), "NamedException"), 0);
+  CHECK_EQ(muc_rt_descriptor_name_len(&named), 14u);
+  CHECK_EQ(std::strcmp(muc_rt_descriptor_name(nullptr), ""), 0);
+  CHECK_EQ(muc_rt_descriptor_name_len(nullptr), 0u);
+}
 
 MU_TEST(eh, class_catch_is_pointer_equality) {
   std::vector<const muc_type_descriptor*> none;

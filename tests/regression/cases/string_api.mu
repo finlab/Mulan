@@ -39,7 +39,7 @@ int main() {
     Result<String, Utf8Error> malformed_result = String.from_bytes(malformed);
     match malformed_result {
         Ok(_): { return 26; }
-        Err(error): { if error.offset != 1 { return 26; } }
+        Err(error): { if error.byte_offset != 1 { return 26; } }
     }
     String unchecked = "";
     // SAFETY: this only checks raw length; no Unicode operation consumes the invalid bytes.

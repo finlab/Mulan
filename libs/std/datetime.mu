@@ -42,21 +42,19 @@ public enum Weekday {
     Sunday = 7,
 }
 
-public enum DateTimeParseErrorKind {
-    Syntax,
-    Range,
+public variant DateTimeParseError {
+    Syntax isize;
+    Range isize;
 }
 
-public const struct DateTimeParseError {
-    public const DateTimeParseErrorKind kind;
-    public const isize offset;
-
-    public DateTimeParseError()
-        : kind(DateTimeParseErrorKind.Syntax), offset(0) {
-    }
-
-    public DateTimeParseError(DateTimeParseErrorKind error_kind, isize error_offset)
-        : kind(error_kind), offset(error_offset) {
+public extend DateTimeParseError {
+    String describe() const {
+        return match this {
+            DateTimeParseError.Syntax(offset):
+                f"date-time syntax error at byte offset {offset}";
+            DateTimeParseError.Range(offset):
+                f"date-time range error at byte offset {offset}";
+        };
     }
 }
 
@@ -673,9 +671,9 @@ private struct Scan {
 
 private DateTimeParseError parse_error_from(Scan s) {
     if s.range_error {
-        return DateTimeParseError(DateTimeParseErrorKind.Range, s.error_offset);
+        return DateTimeParseError.Range(s.error_offset);
     }
-    return DateTimeParseError(DateTimeParseErrorKind.Syntax, s.error_offset);
+    return DateTimeParseError.Syntax(s.error_offset);
 }
 
 // --- Pattern text (spec/lib_spec/datetime-api.md, "Pattern text") ---
@@ -979,7 +977,7 @@ private PatternParseOut pattern_parse_failed(Scan s) {
 private PatternParseOut pattern_range_error(isize offset) {
     PatternParseOut out = PatternParseOut();
     out.ok = false;
-    out.error = DateTimeParseError(DateTimeParseErrorKind.Range, offset);
+    out.error = DateTimeParseError.Range(offset);
     out.fields = PatternFields();
     out.year_start = 0;
     return out;
@@ -1215,7 +1213,7 @@ private PatternParseOut pattern_parse_fields(String text, String pattern, int ta
     f.offset_seconds = offset_seconds;
     PatternParseOut out = PatternParseOut();
     out.ok = true;
-    out.error = DateTimeParseError();
+    out.error = DateTimeParseError.Syntax(0);
     out.fields = f;
     out.year_start = year_start;
     return out;
@@ -1468,7 +1466,7 @@ public:
         const long epoch_days = days_from_civil(s.year, s.month as int, s.day as int);
         if epoch_days < INT32_MIN or epoch_days > INT32_MAX {
             s.fail_range(s.date_year_start);
-            return Err(DateTimeParseError(DateTimeParseErrorKind.Range, s.date_year_start));
+            return Err(DateTimeParseError.Range(s.date_year_start));
         }
         return Ok(Date(epoch_days as int));
     }
@@ -1479,7 +1477,7 @@ public:
         const PatternFields f = out.fields;
         const long epoch_days = days_from_civil(f.year, f.month, f.day);
         if epoch_days < INT32_MIN or epoch_days > INT32_MAX {
-            return Err(DateTimeParseError(DateTimeParseErrorKind.Range, out.year_start));
+            return Err(DateTimeParseError.Range(out.year_start));
         }
         return Ok(Date(epoch_days as int));
     }
@@ -1788,7 +1786,7 @@ public:
         const MicrosOut out = civil_to_micros(s.year, s.month as int, s.day as int,
             s.hour as int, s.minute as int, s.second as int, subsec);
         if not out.ok {
-            return Err(DateTimeParseError(DateTimeParseErrorKind.Range, s.date_year_start));
+            return Err(DateTimeParseError.Range(s.date_year_start));
         }
         return Ok(DateTime(out.micros));
     }
@@ -1800,7 +1798,7 @@ public:
         const MicrosOut m = civil_to_micros(f.year, f.month, f.day,
             f.hour, f.minute, f.second, f.fraction);
         if not m.ok {
-            return Err(DateTimeParseError(DateTimeParseErrorKind.Range, out.year_start));
+            return Err(DateTimeParseError.Range(out.year_start));
         }
         return Ok(DateTime(m.micros));
     }
@@ -1944,14 +1942,14 @@ public:
         const MicrosOut out = civil_to_micros(s.year, s.month as int, s.day as int,
             s.hour as int, s.minute as int, s.second as int, subsec);
         if not out.ok {
-            return Err(DateTimeParseError(DateTimeParseErrorKind.Range, s.date_year_start));
+            return Err(DateTimeParseError.Range(s.date_year_start));
         }
         const long offset_micros = s.offset_seconds * MICROS_PER_SECOND;
         if offset_micros >= 0 and out.micros < INT64_MIN + offset_micros {
-            return Err(DateTimeParseError(DateTimeParseErrorKind.Range, s.date_year_start));
+            return Err(DateTimeParseError.Range(s.date_year_start));
         }
         if offset_micros < 0 and out.micros > INT64_MAX + offset_micros {
-            return Err(DateTimeParseError(DateTimeParseErrorKind.Range, s.date_year_start));
+            return Err(DateTimeParseError.Range(s.date_year_start));
         }
         return Ok(Timestamp(out.micros - offset_micros));
     }
@@ -1963,14 +1961,14 @@ public:
         const MicrosOut m = civil_to_micros(f.year, f.month, f.day,
             f.hour, f.minute, f.second, f.fraction);
         if not m.ok {
-            return Err(DateTimeParseError(DateTimeParseErrorKind.Range, out.year_start));
+            return Err(DateTimeParseError.Range(out.year_start));
         }
         const long offset_micros = f.offset_seconds * MICROS_PER_SECOND;
         if offset_micros >= 0 and m.micros < INT64_MIN + offset_micros {
-            return Err(DateTimeParseError(DateTimeParseErrorKind.Range, out.year_start));
+            return Err(DateTimeParseError.Range(out.year_start));
         }
         if offset_micros < 0 and m.micros > INT64_MAX + offset_micros {
-            return Err(DateTimeParseError(DateTimeParseErrorKind.Range, out.year_start));
+            return Err(DateTimeParseError.Range(out.year_start));
         }
         return Ok(Timestamp(m.micros - offset_micros));
     }
@@ -2118,14 +2116,14 @@ public:
         const NanosOut out = civil_to_nanos(s.year, s.month as int, s.day as int,
             s.hour as int, s.minute as int, s.second as int, subsec);
         if not out.ok {
-            return Err(DateTimeParseError(DateTimeParseErrorKind.Range, s.date_year_start));
+            return Err(DateTimeParseError.Range(s.date_year_start));
         }
         const long offset_nanos = s.offset_seconds * NANOS_PER_SECOND;
         if offset_nanos >= 0 and out.nanos < INT64_MIN + offset_nanos {
-            return Err(DateTimeParseError(DateTimeParseErrorKind.Range, s.date_year_start));
+            return Err(DateTimeParseError.Range(s.date_year_start));
         }
         if offset_nanos < 0 and out.nanos > INT64_MAX + offset_nanos {
-            return Err(DateTimeParseError(DateTimeParseErrorKind.Range, s.date_year_start));
+            return Err(DateTimeParseError.Range(s.date_year_start));
         }
         return Ok(NanoTimestamp(out.nanos - offset_nanos));
     }
@@ -2137,14 +2135,14 @@ public:
         const NanosOut n = civil_to_nanos(f.year, f.month, f.day,
             f.hour, f.minute, f.second, f.fraction);
         if not n.ok {
-            return Err(DateTimeParseError(DateTimeParseErrorKind.Range, out.year_start));
+            return Err(DateTimeParseError.Range(out.year_start));
         }
         const long offset_nanos = f.offset_seconds * NANOS_PER_SECOND;
         if offset_nanos >= 0 and n.nanos < INT64_MIN + offset_nanos {
-            return Err(DateTimeParseError(DateTimeParseErrorKind.Range, out.year_start));
+            return Err(DateTimeParseError.Range(out.year_start));
         }
         if offset_nanos < 0 and n.nanos > INT64_MAX + offset_nanos {
-            return Err(DateTimeParseError(DateTimeParseErrorKind.Range, out.year_start));
+            return Err(DateTimeParseError.Range(out.year_start));
         }
         return Ok(NanoTimestamp(n.nanos - offset_nanos));
     }

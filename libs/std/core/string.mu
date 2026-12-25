@@ -6,6 +6,7 @@ public unit;
 use cstd.stdio;
 use cstd.stdlib;
 use std.hash;
+use std.core.fmt;
 
 // std.core.string — the compiler-facing `String` core (S13.4.R02).
 //
@@ -47,8 +48,16 @@ private struct StringHeap {
     byte* data;
 }
 
-public struct Utf8Error {
-    public isize offset;
+public const struct Utf8Error : IFormattable {
+    public const isize byte_offset;
+
+    public String describe() const {
+        return f"invalid UTF-8 at byte offset {byte_offset}";
+    }
+
+    public String to_string() const {
+        return this.describe();
+    }
 }
 
 public const struct String {
@@ -337,10 +346,10 @@ public:
     }
 
     // Validated constructor: copies bytes into a String (SSO when short); returns
-    // Err(Utf8Error.offset) at the first invalid UTF-8 byte offset.
+    // Err(Utf8Error.byte_offset) at the first invalid UTF-8 byte offset.
     public static Result<String, Utf8Error> from_bytes(const byte[] bytes) {
         const isize invalid = String.__invalid_utf8_offset(bytes);
-        if invalid >= 0 { return Err(Utf8Error(offset = invalid)); }
+        if invalid >= 0 { return Err(Utf8Error(byte_offset = invalid)); }
         return Ok(String.__from_bytes_raw(bytes));
     }
 

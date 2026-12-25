@@ -71,9 +71,32 @@ int main() {
         group.spawn(lambda () => { yield(); });
         Result<Void, TaskGroupError> result = group.join();
         if result.is_ok() { return 3; }
+        TaskGroupError error = result.unwrap_error();
+        if error.is_empty() or error.length() != 2 { return 12; }
+        const String first_name = error.exception_type_name(0);
+        const String second_name = error.exception_type_name(1);
+        if first_name != "TaskBoom" and first_name != "TaskBang" { return 13; }
+        if second_name != "TaskBoom" and second_name != "TaskBang" { return 14; }
+        if first_name == second_name { return 15; }
+        if error.describe() != f"task group failed: 2 uncaught exceptions (first: {first_name})" { return 16; }
+        if f"{error}" != error.describe() { return 17; }
+        try {
+            const String bad = error.exception_type_name(2);
+            return 18;
+        } catch (IndexException e) {
+        }
         if drop_count() != 0 { return 4; }
     }
     if drop_count() != 2 { return 10 + drop_count(); }
+
+    TaskGroupError empty_error = new TaskGroupError();
+    if not empty_error.is_empty() or empty_error.length() != 0 { return 19; }
+    if empty_error.describe() != "task group failed" or f"{empty_error}" != "task group failed" { return 20; }
+    try {
+        const String bad = empty_error.exception_type_name(0);
+        return 21;
+    } catch (IndexException e) {
+    }
 
     // Cooperative cancellation shares state through CancellationToken copies.
     {

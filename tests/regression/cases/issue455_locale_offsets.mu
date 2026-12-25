@@ -12,7 +12,7 @@ void show(int id, String tag) {
         }
         Err(e): {
             // SAFETY: the test prints through C stdio.
-            unsafe { printf(c"%d err %lld\n", id, e.offset as long); }
+            unsafe { printf(c"%d err %lld\n", id, e.byte_offset as long); }
         }
     }
 }

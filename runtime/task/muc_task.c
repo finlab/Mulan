@@ -1270,6 +1270,21 @@ void muc_rt_exception_release(void* payload, void* drop) {
   release(payload);
 }
 
+// Descriptor queries live in the always-linked task runtime so pending/none builds can
+// inspect aggregated Error values without pulling in the unwinding runtime. The
+// descriptor prefix is shared with compiler-emitted EH metadata: uint64 magic, then name.
+const char* muc_rt_descriptor_name(const void* type_descriptor) {
+  const char* name = NULL;
+  if (type_descriptor != NULL) {
+    memcpy(&name, (const unsigned char*)type_descriptor + sizeof(uint64_t), sizeof(name));
+  }
+  return (name != NULL) ? name : "";
+}
+
+uint64_t muc_rt_descriptor_name_len(const void* type_descriptor) {
+  return (uint64_t)strlen(muc_rt_descriptor_name(type_descriptor));
+}
+
 int muc_task_current_stack_bounds(void** out_low, void** out_high) {
   if (!g_runtime.initialized || tls_current == NULL) {
     if (out_low != NULL) *out_low = NULL;
@@ -1717,4 +1732,3 @@ void muc_rt_wake32(void* address, int32_t count) {
   if (woken_tasks > 0) cond_broadcast(&g_runtime.work_cond);
   mutex_unlock(&g_runtime.lock);
 }
-

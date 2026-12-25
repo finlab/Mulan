@@ -14,8 +14,16 @@ use std.sync;
 // channel destruction. The payload only needs `sendable(T)`; by-value send/receive uses
 // copy for copyable-only types and move when the type is movable.
 
-public struct SendError<T> {
-    public T value;
+public const struct SendError<T> : IFormattable {
+    public const T value;
+
+    public String describe() const {
+        return "channel send failed: closed";
+    }
+
+    public String to_string() const {
+        return this.describe();
+    }
 }
 
 public variant TrySendError<T> {
@@ -23,12 +31,31 @@ public variant TrySendError<T> {
     Closed T;
 }
 
-public struct ReceiveError {
+public String describe<T>(const ref TrySendError<T> error) {
+    return match error {
+            TrySendError<T>.Full(_): "channel send failed: full";
+            TrySendError<T>.Closed(_): "channel send failed: closed";
+    };
+}
+
+public const struct ReceiveError : IFormattable {
+    public String describe() const {
+        return "channel receive failed: closed";
+    }
+
+    public String to_string() const {
+        return this.describe();
+    }
 }
 
 public enum TryReceiveError {
     Empty,
     Closed,
+}
+
+public String describe(TryReceiveError error) {
+    if error == TryReceiveError.Empty { return "channel receive failed: empty"; }
+    return "channel receive failed: closed";
 }
 
 internal struct ChannelState<T> {

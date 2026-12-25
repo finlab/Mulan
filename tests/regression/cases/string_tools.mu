@@ -87,7 +87,7 @@ int main() {
     Result<String, Utf8Error> malformed_result = String.from_bytes(malformed);
     match malformed_result {
         Ok(_): { return 37; }
-        Err(error): { if error.offset != 0 { return 37; } }
+        Err(error): { if error.byte_offset != 0 { return 37; } }
     }
     String bad = "";
     // SAFETY: the bytes are deliberately invalid; only utf8 validation inspects this String.

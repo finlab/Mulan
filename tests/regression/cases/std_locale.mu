@@ -57,11 +57,11 @@ int check_parsing() {
     if step.is_none() or step.unwrap().tag() != "zh" { return 20; }
 
     parsed = Locale.parse("");
-    if parsed.is_ok() or parsed.unwrap_error().offset != 0 { return 21; }
+    if parsed.is_ok() or parsed.unwrap_error().byte_offset != 0 { return 21; }
     parsed = Locale.parse("e");
     if parsed.is_ok() { return 22; }
     parsed = Locale.parse("en-");
-    if parsed.is_ok() or parsed.unwrap_error().offset != 2 { return 23; }
+    if parsed.is_ok() or parsed.unwrap_error().byte_offset != 2 { return 23; }
     parsed = Locale.parse("en--US");
     if parsed.is_ok() { return 24; }
     parsed = Locale.parse("en-USA");

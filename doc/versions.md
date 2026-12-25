@@ -6690,6 +6690,59 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 908 — 2026-12-25
+
+Finish the standard-library Error value style and inspection audit (decision 165).
+
+- **Value-error shapes**: public `std` Result-error structs are now immutable
+  `const struct` with `const` fields. `DateTimeParseError` is
+  `variant { Syntax isize; Range isize; }` (payload is a byte offset);
+  `LocalDatetimeError` is `variant { Nonexistent; Ambiguous Timestamp, Timestamp; }`.
+  Removed `DateTimeParseErrorKind`, `LocalDatetimeErrorKind`, and the previous
+  `kind`/`Option` field combinations; `TrySendError<T>` stays a variant and
+  `TryReceiveError` stays an enum. `TimeZoneError` is renamed to
+  `TimeZoneParseError`; position fields are `byte_offset` (Utf8/Locale) and
+  `unit_index` (Utf16/Utf32). `SendError<T>.value` and every error data field
+  remain readable but cannot be assigned after construction.
+- **Canonical text**: every public `*Error` now provides deterministic, locale-independent
+  `describe()` text derived from typed fields/branches. Struct/class errors (including
+  `TaskGroupError`/`JoinError`) implement `IFormattable` with `to_string()` returning
+  `describe()`. Non-generic variants expose `describe()` through a public extension;
+  enums and generic variants expose a public free `describe(...)` function. No message
+  field, field reflection, or error-to-String identity was introduced.
+- **Aggregate inspection**: `TaskGroupError` exposes `length()`, `is_empty()`,
+  `exception_type_name(index)` (out-of-range throws `IndexException`), `describe()`, and
+  `to_string()`; `JoinError` exposes `has_exception()`, `exception_type_name()`,
+  `describe()`, and `to_string()`. Both remain non-thrown `Result` error classes owning
+  their exception records. 0.1 exposes dynamic type names and counts only; payload and
+  original message inspection/full-list access remain out of scope.
+- **Runtime/compiler**: added `muc_rt_descriptor_name` and
+  `muc_rt_descriptor_name_len` to the always-linked task runtime (also usable from
+  pending/none builds) and bumped `MUC_RUNTIME_VERSION` to 6. Fixed LLVM raw storage for
+  unions/variants to retain Mulan alignment (`[N x i32]` etc. instead of an align-1 byte
+  array), preventing nested variant payload mis-offsets during aggregate copies/returns;
+  added `variant_nested_alignment`. Pending EH lowering now also emits the compiler
+  descriptor type and resolves catch tags to static descriptors at task boundaries;
+  pending task-exception rethrow restores the numeric tag from descriptor field 5. This
+  fixes pending-mode aggregate Error type inspection and preserves para/task/thread
+  exception propagation; `regression_pending` covers both.
+- **Tests/docs**: migrated DateTime pattern/parse, timezone, locale, UTF, and channel
+  regressions to the new variant/field names; added `stdlib_error_format`,
+  `variant_nested_alignment`, and negative `error_field_immutable`; extended
+  `std_task_core`/`std_thread_core` with real exception type-name and description checks.
+  Updated lib_spec errors/style/format/datetime/timezone/locale/string/unicode/sync API,
+  runtime ABI/implementation status, and added decision 165.
+- **Verification**: Windows clean build (`--clean-first`) succeeded with zero warnings;
+  full Windows CTest 348/348, unit 669/669, regression 1617/1617 in both unwind and
+  pending modes. WSL Linux build and full CTest 349/349 (unit 670/670; regression
+  1617/1617 in both modes). Conformance check passed; targeted ASan checks for the
+  changed/migrated Error tests passed (the full ASan suite is not claimed; existing
+  unrelated stack-probe/enum-overflow cases remain outside this change).
+- **Performance/size**: no faster/smaller claim. Error values keep their logical payloads
+  and layout sizes; union/variant raw LLVM types keep the same byte size and only regain
+  their required alignment; descriptor-name queries are read-only and used by Error
+  inspection/formatting, not by hot arithmetic paths.
+
 #### build 907 — 2026-12-25
 
 Unify exception handling under a single `Exception` root (decision 164).

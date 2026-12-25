@@ -19,7 +19,7 @@ extern "C" {
 
 // Bumped when the descriptor/exception ABI changes; the compiler embeds the runtime source
 // together with this version so a stale cached runtime object is never linked.
-#define MUC_RUNTIME_VERSION 5u
+#define MUC_RUNTIME_VERSION 6u
 #define MUC_TYPE_DESCRIPTOR_MAGIC 0x4d554c414e544431ull  // "MULANTD1"
 #define MUC_EXCEPTION_CLASS 0x4d554c414e000001ull        // "MULAN\1"
 
@@ -63,6 +63,10 @@ MUC_NORETURN void muc_rt_rethrow(void* exception);
 MUC_NORETURN void muc_rt_resume(void* exception);
 // The descriptor of the thrown object (null when `exception` is not a Mulan exception).
 const muc_type_descriptor* muc_rt_exception_type(void* exception);
+// Compiler-generated descriptor queries used by aggregate Error inspection. The returned
+// name is a static NUL-terminated string; an unknown/null descriptor yields "" / 0.
+const char* muc_rt_descriptor_name(const void* type_descriptor);
+uint64_t muc_rt_descriptor_name_len(const void* type_descriptor);
 // Releases the active exception record after a boundary handler reported it, so an
 // exiting startup path does not leave the record allocated.
 void muc_rt_unit_boundary_cleanup(void);

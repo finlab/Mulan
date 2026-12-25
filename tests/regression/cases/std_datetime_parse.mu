@@ -4,44 +4,56 @@ use cstd.stdio;
 use std.time;
 use std.datetime;
 
-bool date_err(String text, DateTimeParseErrorKind kind, isize offset) {
+enum ErrKind {
+    Syntax,
+    Range,
+}
+
+bool match_parse_error(DateTimeParseError e, ErrKind kind, isize offset) {
+    return match e {
+        DateTimeParseError.Syntax(pos): kind == ErrKind.Syntax and pos == offset;
+        DateTimeParseError.Range(pos): kind == ErrKind.Range and pos == offset;
+    };
+}
+
+bool date_err(String text, ErrKind kind, isize offset) {
     Result<Date, DateTimeParseError> r = Date.parse(text);
     if not r.is_err() { return false; }
     DateTimeParseError e = r.unwrap_error();
-    return e.kind == kind and e.offset == offset;
+    return match_parse_error(e, kind, offset);
 }
 
-bool time_err(String text, DateTimeParseErrorKind kind, isize offset) {
+bool time_err(String text, ErrKind kind, isize offset) {
     Result<Time, DateTimeParseError> r = Time.parse(text);
     if not r.is_err() { return false; }
     DateTimeParseError e = r.unwrap_error();
-    return e.kind == kind and e.offset == offset;
+    return match_parse_error(e, kind, offset);
 }
 
-bool dt_err(String text, DateTimeParseErrorKind kind, isize offset) {
+bool dt_err(String text, ErrKind kind, isize offset) {
     Result<DateTime, DateTimeParseError> r = DateTime.parse(text);
     if not r.is_err() { return false; }
     DateTimeParseError e = r.unwrap_error();
-    return e.kind == kind and e.offset == offset;
+    return match_parse_error(e, kind, offset);
 }
 
-bool ts_err(String text, DateTimeParseErrorKind kind, isize offset) {
+bool ts_err(String text, ErrKind kind, isize offset) {
     Result<Timestamp, DateTimeParseError> r = Timestamp.parse(text);
     if not r.is_err() { return false; }
     DateTimeParseError e = r.unwrap_error();
-    return e.kind == kind and e.offset == offset;
+    return match_parse_error(e, kind, offset);
 }
 
-bool nano_err(String text, DateTimeParseErrorKind kind, isize offset) {
+bool nano_err(String text, ErrKind kind, isize offset) {
     Result<NanoTimestamp, DateTimeParseError> r = NanoTimestamp.parse(text);
     if not r.is_err() { return false; }
     DateTimeParseError e = r.unwrap_error();
-    return e.kind == kind and e.offset == offset;
+    return match_parse_error(e, kind, offset);
 }
 
 int main() {
-    const DateTimeParseErrorKind SYN = DateTimeParseErrorKind.Syntax;
-    const DateTimeParseErrorKind RNG = DateTimeParseErrorKind.Range;
+    const ErrKind SYN = ErrKind.Syntax;
+    const ErrKind RNG = ErrKind.Range;
 
     // --- Date parse ---
     Date d = Date.parse("1970-01-01").unwrap();

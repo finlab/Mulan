@@ -508,8 +508,21 @@ namespace codegen_detail {
         if (info.kind == TypeKind::Variant && info.is_niche_variant) {
           return type(info.element);
         }
-        return llvm::ArrayType::get(llvm::Type::getInt8Ty(context_),
-                                    (info.bits + 7) / 8);
+        {
+          const std::uint64_t bytes = (info.bits + 7) / 8;
+          const std::uint32_t alignment = info.align == 0 ? 1 : info.align;
+          // Raw aggregate storage must keep the Mulan alignment in the LLVM type as well:
+          // struct fields are accessed by their Mulan byte offsets, while aggregate
+          // copies/returns use LLVM's natural layout. A byte array would lose the alignment
+          // and shift later fields in copies (for example bool + variant + long).
+          std::uint32_t element_bits = alignment * 8;
+          if (element_bits > 128) element_bits = 128;
+          if (element_bits < 8 || element_bits % 8 != 0 || bytes % (element_bits / 8) != 0) {
+            return llvm::ArrayType::get(llvm::Type::getInt8Ty(context_), bytes);
+          }
+          return llvm::ArrayType::get(
+              llvm::IntegerType::get(context_, element_bits), bytes / (element_bits / 8));
+        }
       case TypeKind::FunctionPointer:
       case TypeKind::DynamicArray: return llvm::PointerType::getUnqual(context_);
       case TypeKind::Delegate:

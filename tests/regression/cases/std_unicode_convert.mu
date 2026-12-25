@@ -133,27 +133,27 @@ int check_utf16_errors() {
     Result<String, Utf16Error> r16 = from_utf16(lone_high);
     match r16 {
         Ok(_): { return 36; }
-        Err(e): { if e.index != 0 { return 37; } }
+        Err(e): { if e.unit_index != 0 { return 37; } }
     }
     r16 = from_utf16(high_then_ascii);
     match r16 {
         Ok(_): { return 38; }
-        Err(e): { if e.index != 1 { return 39; } }
+        Err(e): { if e.unit_index != 1 { return 39; } }
     }
     r16 = from_utf16(two_high);
     match r16 {
         Ok(_): { return 40; }
-        Err(e): { if e.index != 0 { return 41; } }
+        Err(e): { if e.unit_index != 0 { return 41; } }
     }
     r16 = from_utf16(reversed_pair);
     match r16 {
         Ok(_): { return 42; }
-        Err(e): { if e.index != 0 { return 43; } }
+        Err(e): { if e.unit_index != 0 { return 43; } }
     }
     r16 = from_utf16(pair_prefix);
     match r16 {
         Ok(_): { return 44; }
-        Err(e): { if e.index != 2 { return 45; } }
+        Err(e): { if e.unit_index != 2 { return 45; } }
     }
     return 0;
 }
@@ -177,22 +177,22 @@ int check_utf16_byte_errors() {
     Result<String, Utf16Error> r16 = from_utf16_le(odd_one);
     match r16 {
         Ok(_): { return 48; }
-        Err(e): { if e.index != 0 { return 49; } }
+        Err(e): { if e.unit_index != 0 { return 49; } }
     }
     r16 = from_utf16_be(odd_three);
     match r16 {
         Ok(_): { return 50; }
-        Err(e): { if e.index != 1 { return 51; } }
+        Err(e): { if e.unit_index != 1 { return 51; } }
     }
     r16 = from_utf16_le(bad_le);
     match r16 {
         Ok(_): { return 52; }
-        Err(e): { if e.index != 0 { return 53; } }
+        Err(e): { if e.unit_index != 0 { return 53; } }
     }
     r16 = from_utf16_be(bad_be);
     match r16 {
         Ok(_): { return 54; }
-        Err(e): { if e.index != 0 { return 55; } }
+        Err(e): { if e.unit_index != 0 { return 55; } }
     }
     return 0;
 }
@@ -211,17 +211,17 @@ int check_utf32_errors() {
     Result<String, Utf32Error> r32 = from_utf32(negative_point);
     match r32 {
         Ok(_): { return 58; }
-        Err(e): { if e.index != 0 { return 59; } }
+        Err(e): { if e.unit_index != 0 { return 59; } }
     }
     r32 = from_utf32(big_point);
     match r32 {
         Ok(_): { return 60; }
-        Err(e): { if e.index != 1 { return 61; } }
+        Err(e): { if e.unit_index != 1 { return 61; } }
     }
     r32 = from_utf32(trailing_surrogate);
     match r32 {
         Ok(_): { return 62; }
-        Err(e): { if e.index != 2 { return 63; } }
+        Err(e): { if e.unit_index != 2 { return 63; } }
     }
     return 0;
 }
@@ -250,27 +250,27 @@ int check_utf32_byte_errors() {
     Result<String, Utf32Error> r32 = from_utf32_le(short32);
     match r32 {
         Ok(_): { return 67; }
-        Err(e): { if e.index != 1 { return 68; } }
+        Err(e): { if e.unit_index != 1 { return 68; } }
     }
     r32 = from_utf32_le(big_le_bytes);
     match r32 {
         Ok(_): { return 69; }
-        Err(e): { if e.index != 0 { return 70; } }
+        Err(e): { if e.unit_index != 0 { return 70; } }
     }
     r32 = from_utf32_le(all_ones);
     match r32 {
         Ok(_): { return 71; }
-        Err(e): { if e.index != 0 { return 72; } }
+        Err(e): { if e.unit_index != 0 { return 72; } }
     }
     r32 = from_utf32_le(surrogate_le_bytes);
     match r32 {
         Ok(_): { return 73; }
-        Err(e): { if e.index != 0 { return 74; } }
+        Err(e): { if e.unit_index != 0 { return 74; } }
     }
     r32 = from_utf32_be(negative_be_bytes);
     match r32 {
         Ok(_): { return 75; }
-        Err(e): { if e.index != 0 { return 76; } }
+        Err(e): { if e.unit_index != 0 { return 76; } }
     }
     return 0;
 }

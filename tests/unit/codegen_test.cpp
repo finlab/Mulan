@@ -591,7 +591,7 @@ MU_TEST(codegen, lowers_variants) {
       "int f() { V b = V.B(3); return (sizeof(V) as int) - 12; }\n");
   CHECK(emitted.result.ok);
   if (!emitted.result.ok) return;
-  CHECK(emitted.result.ir.find("[12 x i8]") != std::string::npos);
+  CHECK(emitted.result.ir.find("[3 x i32]") != std::string::npos);
 }
 
 MU_TEST(codegen, lowers_for_reference_bindings) {
@@ -620,7 +620,7 @@ MU_TEST(codegen, lowers_unions) {
       "int f() { U u = {7}; return u.i; }\n");
   CHECK(emitted.result.ok);
   if (!emitted.result.ok) return;
-  CHECK(emitted.result.ir.find("[4 x i8]") != std::string::npos);
+  CHECK(emitted.result.ir.find("[1 x i32]") != std::string::npos);
 }
 
 MU_TEST(codegen, aligns_union_c_abi_coercion_slots) {
@@ -630,10 +630,10 @@ MU_TEST(codegen, aligns_union_c_abi_coercion_slots) {
       "export int read_u(U u) noexcept { return u.i; }\n");
   CHECK(emitted.result.ok);
   if (!emitted.result.ok) return;
-  // A union lowers to `[N x i8]`; coercion temporaries must carry the union's alignment
-  // instead of the byte array's default 1 (03/17 C ABI).
-  CHECK(emitted.result.ir.find("alloca [4 x i8], align 1") == std::string::npos);
-  CHECK(emitted.result.ir.find("alloca [4 x i8], align 4") != std::string::npos);
+  // A union's aligned raw storage keeps its natural alignment in the LLVM type; coercion
+  // temporaries must not fall back to an align-1 byte array (03/17 C ABI).
+  CHECK(emitted.result.ir.find("alloca [1 x i32], align 1") == std::string::npos);
+  CHECK(emitted.result.ir.find("alloca [1 x i32], align 4") != std::string::npos);
 }
 
 MU_TEST(codegen, lowers_enums) {

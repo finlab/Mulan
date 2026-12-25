@@ -1561,12 +1561,10 @@ namespace codegen_detail {
             llvm::Value* payload = builder.CreateExtractValue(binding, {0});
             llvm::Value* itable = builder.CreateExtractValue(binding, {1});
             llvm::Value* tag = builder.CreateExtractValue(binding, {2});
-            llvm::Value* descriptor = nullptr;
-            if (unit_.unwind_exceptions) {
-              descriptor = builder.CreateCall(tag_descriptor_function(), {tag});
-            } else {
-              descriptor = builder.CreateIntToPtr(tag, ptr);
-            }
+            // Pending mode also records the compiler type tag (not a descriptor pointer)
+            // in the catch binding; resolve it to the static descriptor so aggregate
+            // Error values can inspect dynamic exception type names in every EH mode.
+            llvm::Value* descriptor = builder.CreateCall(tag_descriptor_function(), {tag});
             emit_retain_dynamic(builder, payload, itable);
             llvm::Value* drop = builder.CreateLoad(
                 ptr, builder.CreateGEP(
@@ -1582,9 +1580,12 @@ namespace codegen_detail {
             llvm::Type* i64 = llvm::Type::getInt64Ty(context_);
             llvm::Type* i8 = llvm::Type::getInt8Ty(context_);
             builder.CreateStore(operand(builder, data.payload), exc_value_);
-            builder.CreateStore(
-                builder.CreatePtrToInt(operand(builder, data.type_descriptor), i64),
-                exc_tag_);
+            // Task records store the static descriptor; pending catch matching needs the
+            // numeric compiler tag carried in the descriptor's final field.
+            llvm::Value* descriptor = operand(builder, data.type_descriptor);
+            llvm::Value* tag = builder.CreateLoad(
+                i64, builder.CreateStructGEP(eh_descriptor_type_, descriptor, 5));
+            builder.CreateStore(tag, exc_tag_);
             builder.CreateStore(llvm::ConstantInt::get(i8, 1), exc_pending_);
           } else if constexpr (std::is_same_v<T, mir::ThrowTransferredStmt>) {
             if (invoke_unwind_ == nullptr) {

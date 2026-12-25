@@ -18,20 +18,31 @@ private const long INT64_MAX = 9223372036854775807;
 private const long INT64_MIN = -9223372036854775807 - 1;
 private const int NO_FUTURE_RULE = 65535;
 
-public enum LocalDatetimeErrorKind {
-    Nonexistent,
-    Ambiguous
+public variant LocalDatetimeError {
+    Nonexistent;
+    Ambiguous Timestamp, Timestamp;
 }
 
-public struct LocalDatetimeError {
-    public LocalDatetimeErrorKind kind;
-    // For Ambiguous: both valid instants. For Nonexistent: both None.
-    public Option<Timestamp> earlier;
-    public Option<Timestamp> later;
+public extend LocalDatetimeError {
+    String describe() const {
+        return match this {
+            LocalDatetimeError.Nonexistent: "local date-time does not exist";
+            LocalDatetimeError.Ambiguous(earlier, later):
+                f"local date-time is ambiguous between {earlier} and {later}";
+        };
+    }
 }
 
-public struct TimeZoneError {
-    public String id;
+public const struct TimeZoneParseError : IFormattable {
+    public const String id;
+
+    public String describe() const {
+        return f"unknown time zone '{id}'";
+    }
+
+    public String to_string() const {
+        return this.describe();
+    }
 }
 
 private struct ZoneInfo {
@@ -396,12 +407,12 @@ public:
         index = -1;
     }
 
-    public static Result<TimeZone, TimeZoneError> parse(String id) {
+    public static Result<TimeZone, TimeZoneParseError> parse(String id) {
         const int zone = __find_zone(id);
         if zone >= 0 { return Ok(TimeZone(zone)); }
         const int alias_zone = __find_alias(id);
         if alias_zone >= 0 { return Ok(TimeZone(alias_zone)); }
-        return Err(TimeZoneError(id = move id));
+        return Err(TimeZoneParseError(id = move id));
     }
 
     public static TimeZone local() {
@@ -678,8 +689,7 @@ public extend DateTime {
             }
         }
         if count == 0 {
-            return Err(LocalDatetimeError(kind = LocalDatetimeErrorKind.Nonexistent,
-                                          earlier = None, later = None));
+            return Err(LocalDatetimeError.Nonexistent);
         }
         // Insertion sort by instant; at most a couple of candidates normally.
         for i in 1..count {
@@ -694,10 +704,9 @@ public extend DateTime {
         if count == 1 {
             return Ok(Timestamp.from_unix_microseconds(found[0]));
         }
-        return Err(LocalDatetimeError(
-            kind = LocalDatetimeErrorKind.Ambiguous,
-            earlier = Some(Timestamp.from_unix_microseconds(found[0])),
-            later = Some(Timestamp.from_unix_microseconds(found[count - 1]))));
+        return Err(LocalDatetimeError.Ambiguous(
+            Timestamp.from_unix_microseconds(found[0]),
+            Timestamp.from_unix_microseconds(found[count - 1])));
     }
 }
 

@@ -87,7 +87,6 @@ void Generator::create_unit_init_reporter() {
 }
 
 void Generator::create_eh_runtime() {
-  if (!unit_.unwind_exceptions) return;
   llvm::Type* i32 = llvm::Type::getInt32Ty(context_);
   llvm::Type* i64 = llvm::Type::getInt64Ty(context_);
   llvm::Type* ptr = llvm::PointerType::getUnqual(context_);
@@ -95,6 +94,9 @@ void Generator::create_eh_runtime() {
   eh_descriptor_type_ =
       llvm::StructType::create(context_, {i64, ptr, i32, i32, ptr, i64},
                                "muc.type_descriptor");
+  // Pending mode still captures the static descriptor in task/thread boundary records
+  // so aggregated Error values can inspect the dynamic exception type name.
+  if (!unit_.unwind_exceptions) return;
   const auto declare = [&](const char* name, llvm::Type* result,
                            std::initializer_list<llvm::Type*> params,
                            bool noreturn) {

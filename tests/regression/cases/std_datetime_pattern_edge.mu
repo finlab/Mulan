@@ -4,39 +4,51 @@ use cstd.stdio;
 use std.datetime;
 use std.string;
 
-bool date_err(String text, String pattern, DateTimeParseErrorKind kind, isize offset) {
+enum ErrKind {
+    Syntax,
+    Range,
+}
+
+bool match_parse_error(DateTimeParseError e, ErrKind kind, isize offset) {
+    return match e {
+        DateTimeParseError.Syntax(pos): kind == ErrKind.Syntax and pos == offset;
+        DateTimeParseError.Range(pos): kind == ErrKind.Range and pos == offset;
+    };
+}
+
+bool date_err(String text, String pattern, ErrKind kind, isize offset) {
     Result<Date, DateTimeParseError> r = Date.parse(text, pattern);
     if not r.is_err() { return false; }
     DateTimeParseError e = r.unwrap_error();
-    return e.kind == kind and e.offset == offset;
+    return match_parse_error(e, kind, offset);
 }
 
-bool time_err(String text, String pattern, DateTimeParseErrorKind kind, isize offset) {
+bool time_err(String text, String pattern, ErrKind kind, isize offset) {
     Result<Time, DateTimeParseError> r = Time.parse(text, pattern);
     if not r.is_err() { return false; }
     DateTimeParseError e = r.unwrap_error();
-    return e.kind == kind and e.offset == offset;
+    return match_parse_error(e, kind, offset);
 }
 
-bool dt_err(String text, String pattern, DateTimeParseErrorKind kind, isize offset) {
+bool dt_err(String text, String pattern, ErrKind kind, isize offset) {
     Result<DateTime, DateTimeParseError> r = DateTime.parse(text, pattern);
     if not r.is_err() { return false; }
     DateTimeParseError e = r.unwrap_error();
-    return e.kind == kind and e.offset == offset;
+    return match_parse_error(e, kind, offset);
 }
 
-bool ts_err(String text, String pattern, DateTimeParseErrorKind kind, isize offset) {
+bool ts_err(String text, String pattern, ErrKind kind, isize offset) {
     Result<Timestamp, DateTimeParseError> r = Timestamp.parse(text, pattern);
     if not r.is_err() { return false; }
     DateTimeParseError e = r.unwrap_error();
-    return e.kind == kind and e.offset == offset;
+    return match_parse_error(e, kind, offset);
 }
 
-bool nano_err(String text, String pattern, DateTimeParseErrorKind kind, isize offset) {
+bool nano_err(String text, String pattern, ErrKind kind, isize offset) {
     Result<NanoTimestamp, DateTimeParseError> r = NanoTimestamp.parse(text, pattern);
     if not r.is_err() { return false; }
     DateTimeParseError e = r.unwrap_error();
-    return e.kind == kind and e.offset == offset;
+    return match_parse_error(e, kind, offset);
 }
 
 bool date_pthrows(String text, String pattern) {
@@ -346,8 +358,8 @@ bool date_roundtrip(long days) {
 }
 
 int main() {
-    const DateTimeParseErrorKind SYN = DateTimeParseErrorKind.Syntax;
-    const DateTimeParseErrorKind RNG = DateTimeParseErrorKind.Range;
+    const ErrKind SYN = ErrKind.Syntax;
+    const ErrKind RNG = ErrKind.Range;
 
     if not check_format_token_matrix() { return 390; }
     if not check_ascii_letter_rejection() { return 391; }

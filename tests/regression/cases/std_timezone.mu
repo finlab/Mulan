@@ -9,7 +9,7 @@ int off_sec(const ref TimeZone zone, Timestamp t) {
 }
 
 int check_parse() {
-    Result<TimeZone, TimeZoneError> parsed = TimeZone.parse("Asia/Shanghai");
+    Result<TimeZone, TimeZoneParseError> parsed = TimeZone.parse("Asia/Shanghai");
     if parsed.is_err() { return 1; }
     const TimeZone shanghai = parsed.unwrap();
     if shanghai.id() != "Asia/Shanghai" { return 2; }
@@ -32,7 +32,7 @@ int check_parse() {
 
     parsed = TimeZone.parse("Not/A_Zone");
     if parsed.is_ok() { return 11; }
-    TimeZoneError error = parsed.unwrap_error();
+    TimeZoneParseError error = parsed.unwrap_error();
     if error.id != "Not/A_Zone" { return 12; }
     parsed = TimeZone.parse("");
     if parsed.is_ok() or parsed.unwrap_error().id != "" { return 13; }
@@ -46,7 +46,7 @@ int check_parse() {
 }
 
 int check_offsets() {
-    Result<TimeZone, TimeZoneError> parsed = TimeZone.parse("Etc/UTC");
+    Result<TimeZone, TimeZoneParseError> parsed = TimeZone.parse("Etc/UTC");
     if parsed.is_err() { return 1; }
     const TimeZone utc = parsed.unwrap();
     if off_sec(utc, Timestamp.from_unix_seconds(0)) != 0 { return 2; }
@@ -113,7 +113,7 @@ int check_offsets() {
 }
 
 int check_future() {
-    Result<TimeZone, TimeZoneError> parsed = TimeZone.parse("America/New_York");
+    Result<TimeZone, TimeZoneParseError> parsed = TimeZone.parse("America/New_York");
     if parsed.is_err() { return 1; }
     const TimeZone new_york = parsed.unwrap();
     if off_sec(new_york, Timestamp.from_unix_seconds(4086590400)) != -14400 { return 2; }
@@ -144,7 +144,7 @@ int check_future() {
 }
 
 int check_conversions() {
-    Result<TimeZone, TimeZoneError> parsed = TimeZone.parse("America/New_York");
+    Result<TimeZone, TimeZoneParseError> parsed = TimeZone.parse("America/New_York");
     if parsed.is_err() { return 1; }
     const TimeZone new_york = parsed.unwrap();
     parsed = TimeZone.parse("Asia/Shanghai");
@@ -172,56 +172,60 @@ int check_conversions() {
     converted = DateTime.from_ymd_hms(2026, 3, 8, 2, 30, 0, 0).to_timestamp_in(new_york);
     if converted.is_ok() { return 8; }
     LocalDatetimeError gap = converted.unwrap_error();
-    if gap.kind != LocalDatetimeErrorKind.Nonexistent { return 9; }
-    if gap.earlier.is_some() or gap.later.is_some() { return 10; }
+    match gap {
+        LocalDatetimeError.Nonexistent: {}
+        LocalDatetimeError.Ambiguous(_, _): { return 9; }
+    }
 
     converted = DateTime.from_ymd_hms(2026, 11, 1, 1, 30, 0, 0).to_timestamp_in(new_york);
     if converted.is_ok() { return 11; }
     LocalDatetimeError overlap = converted.unwrap_error();
-    if overlap.kind != LocalDatetimeErrorKind.Ambiguous { return 12; }
-    Option<Timestamp> earlier_opt = overlap.earlier;
-    Option<Timestamp> later_opt = overlap.later;
-    if earlier_opt.is_none() or later_opt.is_none() { return 13; }
-    const Timestamp earlier = earlier_opt.unwrap();
-    const Timestamp later = later_opt.unwrap();
-    if earlier.unix_seconds() != 1793511000 { return 14; }
-    if later.unix_seconds() != 1793514600 { return 15; }
-    if later.unix_microseconds() - earlier.unix_microseconds() != 3600000000 {
-        return 16;
-    }
-    if earlier.to_datetime_in(new_york).hour() != 1 or earlier.to_datetime_in(new_york).minute() != 30 {
-        return 17;
-    }
-    if later.to_datetime_in(new_york).hour() != 1 or later.to_datetime_in(new_york).minute() != 30 {
-        return 18;
+    match overlap {
+        LocalDatetimeError.Ambiguous(earlier, later): {
+            if earlier.unix_seconds() != 1793511000 { return 14; }
+            if later.unix_seconds() != 1793514600 { return 15; }
+            if later.unix_microseconds() - earlier.unix_microseconds() != 3600000000 {
+                return 16;
+            }
+            if earlier.to_datetime_in(new_york).hour() != 1 or earlier.to_datetime_in(new_york).minute() != 30 {
+                return 17;
+            }
+            if later.to_datetime_in(new_york).hour() != 1 or later.to_datetime_in(new_york).minute() != 30 {
+                return 18;
+            }
+        }
+        LocalDatetimeError.Nonexistent: { return 12; }
     }
 
     parsed = TimeZone.parse("Australia/Lord_Howe");
     if parsed.is_err() { return 19; }
     const TimeZone lord_howe = parsed.unwrap();
     converted = DateTime.from_ymd_hms(2026, 10, 4, 2, 15, 0, 0).to_timestamp_in(lord_howe);
-    if converted.is_ok() or
-       converted.unwrap_error().kind != LocalDatetimeErrorKind.Nonexistent {
-        return 20;
+    if converted.is_ok() { return 20; }
+    match converted.unwrap_error() {
+        LocalDatetimeError.Nonexistent: {}
+        LocalDatetimeError.Ambiguous(_, _): { return 20; }
     }
     converted = DateTime.from_ymd_hms(2026, 4, 5, 1, 30, 0, 0).to_timestamp_in(lord_howe);
     if converted.is_ok() { return 21; }
     LocalDatetimeError lh_overlap = converted.unwrap_error();
-    if lh_overlap.kind != LocalDatetimeErrorKind.Ambiguous { return 22; }
-    Option<Timestamp> lh_e = lh_overlap.earlier;
-    Option<Timestamp> lh_l = lh_overlap.later;
-    if lh_e.is_none() or lh_l.is_none() { return 23; }
-    if lh_l.unwrap().unix_microseconds() - lh_e.unwrap().unix_microseconds() != 1800000000 {
-        return 24;
+    match lh_overlap {
+        LocalDatetimeError.Ambiguous(lh_e, lh_l): {
+            if lh_l.unix_microseconds() - lh_e.unix_microseconds() != 1800000000 {
+                return 24;
+            }
+        }
+        LocalDatetimeError.Nonexistent: { return 22; }
     }
 
     parsed = TimeZone.parse("Pacific/Apia");
     if parsed.is_err() { return 25; }
     const TimeZone apia = parsed.unwrap();
     converted = DateTime.from_ymd_hms(2011, 12, 30, 12, 0, 0, 0).to_timestamp_in(apia);
-    if converted.is_ok() or
-       converted.unwrap_error().kind != LocalDatetimeErrorKind.Nonexistent {
-        return 26;
+    if converted.is_ok() { return 26; }
+    match converted.unwrap_error() {
+        LocalDatetimeError.Nonexistent: {}
+        LocalDatetimeError.Ambiguous(_, _): { return 26; }
     }
 
     parsed = TimeZone.parse("Africa/Monrovia");
@@ -240,7 +244,7 @@ int check_local() {
     const TimeZone local = TimeZone.local();
     const String local_id = local.id();
     if local_id.is_empty() { return 1; }
-    Result<TimeZone, TimeZoneError> parsed = TimeZone.parse(local_id);
+    Result<TimeZone, TimeZoneParseError> parsed = TimeZone.parse(local_id);
     if parsed.is_err() { return 2; }
     const TimeZone reparsed = parsed.unwrap();
     if reparsed != local or reparsed.id() != local_id { return 3; }
