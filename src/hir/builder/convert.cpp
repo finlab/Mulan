@@ -460,6 +460,17 @@ bool HirBuilder::can_implicitly_convert(TypeId from, TypeId to) const {
   if (!types_.valid(from) || !types_.valid(to)) return false;
   if (from == to) return true;
   if (types_.implicitly_convertible(from, to)) return true;
+  const TypeId source_base = types_.unqualified(from);
+  const TypeId target_base = types_.unqualified(to);
+  if (types_.is_class(source_base) && types_.is_interface_value(target_base)) {
+    const TypeId interface_type = types_.is_dynamic_interface(target_base)
+                                      ? types_.info(target_base).element
+                                      : target_base;
+    if (types_.is_interface(interface_type) &&
+        class_conforms(source_base, interface_type)) {
+      return true;
+    }
+  }
   if (types_.is_elements(to) && can_convert_to_elements(from, to)) return true;
   const TypeId target = types_.unqualified(to);
   if ((!types_.is_struct(target) && !types_.is_class(target)) ||
