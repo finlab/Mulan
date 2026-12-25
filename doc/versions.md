@@ -6690,6 +6690,29 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 924 — 2026-12-26
+
+Stage A4: split the single runtime lock into wait_lock / timer_lock / scheduler lock
+(decision 171).
+
+- `g_runtime.lock` stays the scheduler lock (ready queues, carrier sleep/idle state, task
+  state, counters, task-side sync wait lists). New `g_runtime.wait_lock` protects the
+  address wait table, wait-node/link state and the reactor wait lists; new
+  `g_runtime.timer_lock` protects the deadline timer queue. Fixed acquisition order:
+  `wait_lock -> timer_lock -> lock` (never in reverse).
+- `wait_words` registers links, arms the timer and parks the task under the full chain;
+  `wait_node_complete_locked` requires wait_lock and takes timer_lock / the scheduler lock
+  nested; `timer_advance()` takes its own locks and carrier loops call it (and
+  `timer_next_deadline()`) outside the scheduler lock.
+- `after_task_switch()`: the trampoline stores `state = DONE` with a release store, the
+  carrier reads it with an acquire load and takes wait_lock before the scheduler lock for
+  finished tasks (finish-word wake); blocking job completion and thread-root finish
+  handling updated (a thread-root finish word has no waiters and is no longer woken).
+- Reactor state (`g_reactor.waiters`, pending queue, started/shutdown) moves to wait_lock.
+- Tests: unit 688/688 (5 consecutive runs), full Windows CTest 348/348; behaviour
+  otherwise unchanged.
+- Not done: per-bucket wait-table locking (wait_lock is still a single lock).
+
 #### build 923 — 2026-12-26
 
 Stage B6: task-local context slot exposed through `std.fiber` (decision 170).
