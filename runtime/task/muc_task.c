@@ -31,6 +31,7 @@
 #else
 #include <errno.h>
 #include <pthread.h>
+#include <signal.h>
 #include <sys/mman.h>
 #include <time.h>
 #include <unistd.h>
@@ -46,6 +47,15 @@
 // so the carrier-0 scheduler loop needs a separate stack to switch onto.
 #define MUC_TASK_DISPATCH_STACK_BYTES (64u * 1024u)
 
+// Stack pool (stage A2): per-carrier cache keyed by power-of-two size classes
+// (16 KiB .. 1 MiB). Stacks are reserved in full virtual address space but committed
+// lazily from the top in chunks as the task's stack pointer approaches the committed low.
+#define MUC_STACK_CLASS_MIN_BYTES (16u * 1024u)
+#define MUC_STACK_CLASS_COUNT 7u
+#define MUC_STACK_POOL_PER_CLASS 8u
+#define MUC_STACK_INITIAL_COMMIT_BYTES (64u * 1024u)
+#define MUC_STACK_GROW_CHUNK_BYTES (64u * 1024u)
+
 _Static_assert(offsetof(MucContext, sp) == 0, "context layout is read by assembly");
 _Static_assert(offsetof(MucContext, stack_base) == sizeof(void*),
                "context layout is read by assembly");
@@ -59,9 +69,16 @@ typedef struct MucStack {
   size_t reserve_size;
   void* stack_high;  // high end of usable stack
   void* stack_low;   // low end of usable stack (above the guard page)
+  void* commit_low;  // lowest committed address in [stack_low, stack_high]
   size_t usable_bytes;
   size_t page_size;
+  int pool_class;  // size-class index when eligible for the per-carrier cache, else -1
 } MucStack;
+
+typedef struct MucStackPoolEntry {
+  struct MucStackPoolEntry* next;
+  MucStack stack;
+} MucStackPoolEntry;
 
 typedef enum MucTaskState {
   MUC_TASK_READY = 0,
@@ -119,6 +136,8 @@ struct MucCarrier {
   int sleeping;
   int thread_started;
   MucThread thread;
+  MucStackPoolEntry* stack_pool[MUC_STACK_CLASS_COUNT];
+  size_t stack_pool_count[MUC_STACK_CLASS_COUNT];
 };
 
 typedef struct MucRuntime {
@@ -148,6 +167,8 @@ typedef struct MucRuntime {
 static MucRuntime g_runtime;
 static _Thread_local MucTask* volatile tls_current = NULL;
 
+static int stack_commit_range(void* low, size_t bytes);
+
 #if defined(_WIN32)
 static LONG CALLBACK task_stack_guard_handler(PEXCEPTION_POINTERS info) {
   if (!g_runtime.initialized || info == NULL || info->ExceptionRecord == NULL ||
@@ -160,7 +181,27 @@ static LONG CALLBACK task_stack_guard_handler(PEXCEPTION_POINTERS info) {
       info->ExceptionRecord->NumberParameters >= 2) {
     const uintptr_t address =
         (uintptr_t)info->ExceptionRecord->ExceptionInformation[1];
-    const MucStack* stack = &tls_current->stack;
+    MucStack* stack = &tls_current->stack;
+    // Demand-commit: a fault in the reserved-but-uncommitted part of a task stack
+    // commits the faulting page(s) and resumes, but only when the faulting stack has
+    // at least one page of committed headroom above the fault page for exception
+    // dispatch; otherwise the stack is treated as overflowed.
+    if (stack->reserve_base != NULL && stack->stack_low != NULL &&
+        stack->commit_low != NULL && address >= (uintptr_t)stack->stack_low &&
+        address < (uintptr_t)stack->commit_low) {
+      const size_t page = stack->page_size != 0 ? stack->page_size : 4096u;
+      const uintptr_t fault_page = address & ~(uintptr_t)(page - 1u);
+      const uintptr_t rsp = info->ContextRecord != NULL
+                                ? (uintptr_t)info->ContextRecord->Rsp
+                                : 0;
+      if (rsp >= fault_page + page &&
+          stack_commit_range((void*)fault_page,
+                             (uintptr_t)stack->commit_low - fault_page)) {
+        stack->commit_low = (void*)fault_page;
+        return EXCEPTION_CONTINUE_EXECUTION;
+      }
+      stack_guard = true;  // no headroom to grow: report a stack overflow
+    }
     if (stack->reserve_base != NULL && stack->stack_low != NULL &&
         address >= (uintptr_t)stack->reserve_base &&
         address < (uintptr_t)stack->stack_low) {
@@ -382,6 +423,62 @@ static void os_sleep_ns(uint64_t nanoseconds) {
 #endif
 }
 
+#if !defined(_WIN32)
+// Per-thread alternate signal stack so a SIGSEGV caused by a fiber stack fault can be
+// handled without touching the faulting stack page.
+static _Thread_local char g_sig_alt_stack[64 * 1024];
+
+static void task_stack_fault_handler(int sig, siginfo_t* info, void* ucontext) {
+  (void)ucontext;
+  MucTask* current = tls_current;
+  const uintptr_t address =
+      (uintptr_t)(info != NULL && info->si_addr != NULL ? info->si_addr : NULL);
+  if (g_runtime.initialized && current != NULL) {
+    MucStack* stack = &current->stack;
+    if (stack->stack_low != NULL && stack->stack_high != NULL &&
+        address >= (uintptr_t)stack->stack_low &&
+        address < (uintptr_t)stack->stack_high) {
+      if (stack->commit_low != NULL && address < (uintptr_t)stack->commit_low) {
+        const size_t page = stack->page_size != 0 ? stack->page_size : 4096u;
+        uintptr_t page_low = address & ~(uintptr_t)(page - 1u);
+        if (page_low < (uintptr_t)stack->stack_low) {
+          page_low = (uintptr_t)stack->stack_low;
+        }
+        if (page_low < (uintptr_t)stack->commit_low &&
+            stack_commit_range((void*)page_low,
+                               (uintptr_t)stack->commit_low - page_low)) {
+          stack->commit_low = (void*)page_low;
+          return;
+        }
+      }
+      static const char message[] = "muc: task stack overflow\n";
+      (void)!write(2, message, sizeof(message) - 1);
+      abort();
+    }
+  }
+  // Not a fiber stack fault: restore the default action and re-raise.
+  signal(sig, SIG_DFL);
+  raise(sig);
+}
+
+// Installs the per-thread alternate stack and the process-wide SIGSEGV handler. Called
+// on every thread that may execute Mulan code (main, carriers, std.thread roots).
+static void install_task_signal_handler(void) {
+  stack_t alt;
+  memset(&alt, 0, sizeof(alt));
+  alt.ss_sp = g_sig_alt_stack;
+  alt.ss_size = sizeof(g_sig_alt_stack);
+  alt.ss_flags = 0;
+  (void)sigaltstack(&alt, NULL);
+  struct sigaction action;
+  memset(&action, 0, sizeof(action));
+  action.sa_sigaction = task_stack_fault_handler;
+  action.sa_flags = SA_SIGINFO | SA_ONSTACK;
+  sigemptyset(&action.sa_mask);
+  (void)sigaction(SIGSEGV, &action, NULL);
+}
+#endif
+
 static _Noreturn void runtime_abort(const char* message) {
   fprintf(stderr, "muc: task runtime: %s\n", message);
   fflush(stderr);
@@ -470,19 +567,58 @@ static size_t hardware_carrier_count(void) {
   return count;
 }
 
+static int stack_size_class(size_t usable) {
+  size_t size = MUC_STACK_CLASS_MIN_BYTES;
+  for (int i = 0; i < (int)MUC_STACK_CLASS_COUNT; ++i) {
+    if (usable <= size) return i;
+    size <<= 1;
+  }
+  return -1;
+}
+
+// Commits `bytes` (page aligned) of a reserved stack range as RW stack memory.
+static int stack_commit_range(void* low, size_t bytes) {
+  if (bytes == 0) return 1;
+#if defined(_WIN32)
+  return VirtualAlloc(low, bytes, MEM_COMMIT, PAGE_READWRITE) != NULL;
+#else
+  return mprotect(low, bytes, PROT_READ | PROT_WRITE) == 0;
+#endif
+}
+
 static MucTaskStatus stack_alloc(size_t requested, MucStack* out) {
+  memset(out, 0, sizeof(*out));
+  out->pool_class = -1;
   const size_t page = platform_page_size();
   if (requested > SIZE_MAX - (page - 1)) return MUC_TASK_ERR_STACK_SIZE;
-  const size_t usable = (requested + page - 1) / page * page;
+  size_t usable = (requested + page - 1) / page * page;
+  const int pool_class = stack_size_class(usable);
+  if (pool_class >= 0) usable = (size_t)MUC_STACK_CLASS_MIN_BYTES << pool_class;
+
+  // Reuse a cached stack of the same size class from the current carrier's pool.
+  MucCarrier* carrier = current_carrier_tls();
+  if (pool_class >= 0 && carrier != NULL && g_runtime.initialized) {
+    MucStackPoolEntry* entry = carrier->stack_pool[pool_class];
+    if (entry != NULL) {
+      carrier->stack_pool[pool_class] = entry->next;
+      carrier->stack_pool_count[pool_class] -= 1;
+      *out = entry->stack;
+      free(entry);
+      return MUC_TASK_OK;
+    }
+  }
+
   const size_t guard = page * MUC_TASK_STACK_GUARD_PAGES;
   if (usable > SIZE_MAX - guard) return MUC_TASK_ERR_STACK_SIZE;
   const size_t reserve_size = usable + guard;
+  size_t initial = usable < MUC_STACK_INITIAL_COMMIT_BYTES ? usable
+                                                           : MUC_STACK_INITIAL_COMMIT_BYTES;
+  initial = (initial + page - 1) / page * page;
 
 #if defined(_WIN32)
   void* base = VirtualAlloc(NULL, reserve_size, MEM_RESERVE, PAGE_NOACCESS);
   if (base == NULL) return MUC_TASK_ERR_OUT_OF_MEMORY;
-  void* committed = VirtualAlloc((char*)base + guard, usable, MEM_COMMIT, PAGE_READWRITE);
-  if (committed == NULL) {
+  if (!stack_commit_range((char*)base + reserve_size - initial, initial)) {
     VirtualFree(base, 0, MEM_RELEASE);
     return MUC_TASK_ERR_OUT_OF_MEMORY;
   }
@@ -493,7 +629,7 @@ static MucTaskStatus stack_alloc(size_t requested, MucStack* out) {
 #endif
   void* base = mmap(NULL, reserve_size, PROT_NONE, flags, -1, 0);
   if (base == MAP_FAILED) return MUC_TASK_ERR_OUT_OF_MEMORY;
-  if (mprotect((char*)base + guard, usable, PROT_READ | PROT_WRITE) != 0) {
+  if (!stack_commit_range((char*)base + reserve_size - initial, initial)) {
     munmap(base, reserve_size);
     return MUC_TASK_ERR_OUT_OF_MEMORY;
   }
@@ -502,12 +638,15 @@ static MucTaskStatus stack_alloc(size_t requested, MucStack* out) {
   out->reserve_size = reserve_size;
   out->stack_low = (char*)base + guard;
   out->stack_high = (char*)base + reserve_size;
+  out->commit_low = (char*)base + reserve_size - initial;
   out->usable_bytes = usable;
   out->page_size = page;
+  out->pool_class = pool_class;
   return MUC_TASK_OK;
 }
 
-static void stack_free(MucStack* stack) {
+// Releases the reserved virtual range without touching the per-carrier pool.
+static void stack_destroy(MucStack* stack) {
   if (stack->reserve_base == NULL) return;
 #if defined(_WIN32)
   VirtualFree(stack->reserve_base, 0, MEM_RELEASE);
@@ -515,6 +654,47 @@ static void stack_free(MucStack* stack) {
   munmap(stack->reserve_base, stack->reserve_size);
 #endif
   memset(stack, 0, sizeof(*stack));
+  stack->pool_class = -1;
+}
+
+// Pushes an eligible stack into the current carrier's size-class pool; otherwise
+// releases it to the OS.
+static void stack_free(MucStack* stack) {
+  if (stack->reserve_base == NULL) return;
+  const int cls = stack->pool_class;
+  MucCarrier* carrier = current_carrier_tls();
+  if (cls >= 0 && cls < (int)MUC_STACK_CLASS_COUNT && carrier != NULL &&
+      g_runtime.initialized &&
+      carrier->stack_pool_count[cls] < MUC_STACK_POOL_PER_CLASS) {
+    MucStackPoolEntry* entry = (MucStackPoolEntry*)malloc(sizeof(*entry));
+    if (entry != NULL) {
+      entry->stack = *stack;
+      entry->next = carrier->stack_pool[cls];
+      carrier->stack_pool[cls] = entry;
+      carrier->stack_pool_count[cls] += 1;
+      memset(stack, 0, sizeof(*stack));
+      stack->pool_class = -1;
+      return;
+    }
+  }
+  stack_destroy(stack);
+}
+
+// Frees every cached stack. Called at runtime shutdown after carrier threads stopped.
+static void stack_pools_clear(void) {
+  for (size_t c = 0; c < g_runtime.carrier_count; ++c) {
+    for (size_t i = 0; i < MUC_STACK_CLASS_COUNT; ++i) {
+      MucStackPoolEntry* entry = g_runtime.carriers[c].stack_pool[i];
+      while (entry != NULL) {
+        MucStackPoolEntry* next = entry->next;
+        stack_destroy(&entry->stack);
+        free(entry);
+        entry = next;
+      }
+      g_runtime.carriers[c].stack_pool[i] = NULL;
+      g_runtime.carriers[c].stack_pool_count[i] = 0;
+    }
+  }
 }
 
 static void queue_push_back(MucTaskQueue* queue, MucTask* task) {
@@ -758,6 +938,9 @@ static void carrier_worker_run(MucCarrier* carrier) {
   tls_carrier = carrier;
   tls_current = NULL;
   tls_is_main_thread = 0;
+#if !defined(_WIN32)
+  install_task_signal_handler();
+#endif
   muc_ctx_root_init(&carrier->root_context);
 
   mutex_lock(&g_runtime.lock);
@@ -825,6 +1008,9 @@ static void main_stack_bounds(void** out_base, void** out_limit, void** out_deal
 static void os_thread_main(MucOsThread* handle) {
   tls_carrier = NULL;
   tls_is_main_thread = 0;
+#if !defined(_WIN32)
+  install_task_signal_handler();
+#endif
   MucTask* root = &handle->root_task;
   void* stack_base = NULL;
   void* stack_limit = NULL;
@@ -1082,6 +1268,8 @@ MucTaskStatus muc_task_runtime_init_config(const MucTaskConfig* config) {
 #if defined(_WIN32)
   g_runtime.stack_guard_handler =
       AddVectoredExceptionHandler(1, task_stack_guard_handler);
+#else
+  install_task_signal_handler();
 #endif
 
   for (size_t i = 1; i < carrier_count; ++i) {
@@ -1093,7 +1281,8 @@ MucTaskStatus muc_task_runtime_init_config(const MucTaskConfig* config) {
       for (size_t j = 1; j < i; ++j) {
         thread_join(&g_runtime.carriers[j].thread);
       }
-      stack_free(&g_runtime.root_dispatch_stack);
+      stack_pools_clear();
+      stack_destroy(&g_runtime.root_dispatch_stack);
       cond_destroy(&g_runtime.work_cond);
       mutex_destroy(&g_runtime.lock);
       free(g_runtime.carriers);
@@ -1139,8 +1328,9 @@ void muc_task_runtime_shutdown(void) {
       g_runtime.carriers[i].thread_started = 0;
     }
   }
+  stack_pools_clear();
   if (g_runtime.root_dispatch_stack.reserve_base != NULL) {
-    stack_free(&g_runtime.root_dispatch_stack);
+    stack_destroy(&g_runtime.root_dispatch_stack);
   }
 #if defined(_WIN32)
   if (g_runtime.stack_guard_handler != NULL) {
@@ -1572,7 +1762,18 @@ void muc_task_stack_check(void) {
 #endif
   const uintptr_t sp = current_stack_pointer_estimate();
   const uintptr_t limit = (uintptr_t)current->stack.stack_low;
-  if (sp < limit + MUC_TASK_STACK_CHECK_MARGIN_BYTES) {
+  uintptr_t commit_low = (uintptr_t)current->stack.commit_low;
+  if (commit_low == 0) commit_low = limit;  // OS-provided stacks (thread roots) commit eagerly
+  // Demand-commit: grow the committed range downward while the stack pointer approaches it.
+  while (sp < commit_low + MUC_TASK_STACK_CHECK_MARGIN_BYTES && commit_low > limit) {
+    const uintptr_t next = (commit_low - limit) > MUC_STACK_GROW_CHUNK_BYTES
+                               ? commit_low - MUC_STACK_GROW_CHUNK_BYTES
+                               : limit;
+    if (!stack_commit_range((void*)next, commit_low - next)) break;
+    current->stack.commit_low = (void*)next;
+    commit_low = next;
+  }
+  if (sp < commit_low + MUC_TASK_STACK_CHECK_MARGIN_BYTES) {
     fprintf(stderr, "muc: task stack overflow (task %llu)\n",
             (unsigned long long)current->id);
     fflush(stderr);

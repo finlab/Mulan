@@ -6690,6 +6690,29 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 911 — 2026-12-26
+
+Stack pool and demand commit for task stacks (decision 167, stage A2).
+
+- **Runtime (`runtime/task/muc_task.c`)**: `MucStack` gains `commit_low`/`pool_class`.
+  Stacks keep the full reserved virtual range but commit only the top
+  `MUC_STACK_INITIAL_COMMIT_BYTES` (64 KiB); `muc_task_stack_check` commits the next
+  `MUC_STACK_GROW_CHUNK_BYTES` chunk while the stack pointer is within 32 KiB of the
+  committed low. The Windows VEH commits the faulting page for access violations in the
+  reserved-but-uncommitted range when exception dispatch has a page of headroom; Linux
+  installs a per-thread alternate stack and SIGSEGV handler that commits uncommitted
+  fiber stack pages with `mprotect`. Per-carrier caches hold up to 8 freed stacks of
+  each power-of-two size class (16 KiB..1 MiB); `stack_destroy` handles dispatch and
+  init-failure paths; shutdown clears pools before releasing the carrier array.
+- **Tests**: added `demand_commit_grows_stack_beyond_initial_chunk` and
+  `stack_pool_reuses_freed_stacks` (unit 675/675; full Windows CTest 348/348).
+- **L1 data**: `task_runtime_bench` 20000 tasks / 256 KiB stacks `commit_per_task_kb`
+  256.87 -> 64.90 KB; sequential spawn+join (single carrier, 20k ops, 256 KiB) 4.7 us/op
+  -> 0.6 us/op.
+- **Known**: C/FFI frames have no entry stack-check hook (fault path only; on Windows an
+  access violation with the stack pointer already inside the uncommitted page cannot be
+  dispatched); Linux handler is not exercised on the Windows host.
+
 #### build 910 — 2026-12-26
 
 Wait-primitive v2, runtime part (decision 167, stage A1): timed waits, cancellation and

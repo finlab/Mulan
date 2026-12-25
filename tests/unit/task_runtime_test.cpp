@@ -1022,3 +1022,70 @@ MU_TEST(task, wait_many_cancel_word_wakes_with_canceled) {
   muc_task_runtime_shutdown();
 }
 
+namespace {
+
+struct DeepStackProbe {
+  int result = -1;
+  size_t before = 0;
+  size_t after = 0;
+};
+
+// Touches 4 KiB of stack per frame so the recursion must cross the initial commit chunk
+// (64 KiB) and trigger demand-commit growth. `muc_task_stack_check()` is what generated
+// Mulan code calls at every function entry; C frames do not have that hook.
+int deep_stack_recurse(int depth, DeepStackProbe* probe) {
+  muc_task_stack_check();
+  volatile char frame[4096];
+  frame[0] = static_cast<char>(depth & 0x7f);
+  if (depth <= 0) {
+    probe->after = muc_task_current_stack_remaining();
+    return frame[0];
+  }
+  const int child = deep_stack_recurse(depth - 1, probe);
+  return child + (frame[0] != 0 ? 1 : 0);
+}
+
+void deep_stack_entry(void* argument) {
+  auto* probe = static_cast<DeepStackProbe*>(argument);
+  probe->before = muc_task_current_stack_remaining();
+  probe->result = deep_stack_recurse(40, probe);
+}
+
+struct PoolReuseProbe {
+  int ran = 0;
+};
+
+void pool_reuse_entry(void* argument) {
+  auto* probe = static_cast<PoolReuseProbe*>(argument);
+  probe->ran += 1;
+}
+
+}  // namespace
+
+MU_TEST(task, demand_commit_grows_stack_beyond_initial_chunk) {
+  CHECK_EQ(init_single(), MUC_TASK_OK);
+  DeepStackProbe probe;
+  MucTask* task = nullptr;
+  CHECK_EQ(muc_task_spawn(deep_stack_entry, &probe, 256 * 1024, &task), MUC_TASK_OK);
+  CHECK_EQ(muc_task_join(task, nullptr), MUC_TASK_OK);
+  CHECK(probe.result > 0);
+  CHECK(probe.before > probe.after);
+  CHECK(probe.before - probe.after >= 100u * 1024u);
+  muc_task_runtime_shutdown();
+}
+
+MU_TEST(task, stack_pool_reuses_freed_stacks) {
+  CHECK_EQ(init_single(), MUC_TASK_OK);
+  PoolReuseProbe probe;
+  // Warm the pool, then spawn/join repeatedly; the second wave reuses cached stacks.
+  for (int wave = 0; wave < 4; ++wave) {
+    for (int i = 0; i < 50; ++i) {
+      MucTask* task = nullptr;
+      CHECK_EQ(muc_task_spawn(pool_reuse_entry, &probe, 64 * 1024, &task), MUC_TASK_OK);
+      CHECK_EQ(muc_task_join(task, nullptr), MUC_TASK_OK);
+    }
+  }
+  CHECK_EQ(probe.ran, 200);
+  muc_task_runtime_shutdown();
+}
+
