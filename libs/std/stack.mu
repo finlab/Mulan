@@ -115,7 +115,7 @@ public:
     }
 
     // Copies the elements in iteration order, so the last element becomes the top.
-    public implicit Stack(Elements<T> xs) {
+    public implicit Stack(Elements<T> xs) where T: copyable(T) {
         this.state = new VectorState<T>();
         const isize count = xs.length();
         this.state.reserve(count);
