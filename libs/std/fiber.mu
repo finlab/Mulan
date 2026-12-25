@@ -6,6 +6,7 @@ public unit;
 use std.rc;
 use std.atomic;
 use std.mem;
+use std.time;
 
 // std.fiber — structured concurrency for M:N fiber tasks (sync-api §7, 16 S16.6).
 //
@@ -36,6 +37,16 @@ extern void muc_task_detach(void* task);
 extern int muc_task_blocking_join(void* job, __FiberTaskException* out_exception);
 extern int muc_task_blocking_is_finished(void* job);
 extern void muc_task_blocking_detach(void* job);
+
+// Wait-word descriptor matching the runtime's `MucWaitWord` layout (runtime-abi 8.3).
+internal struct __WaitWord {
+    void* address;
+    uint expected;
+}
+
+extern int muc_rt_wait_many(void* words, isize count, long timeout_ns, uint* cancel_word, isize* out_index);
+extern uint* muc_task_finish_word(void* task);
+extern uint* muc_task_blocking_finish_word(void* job);
 
 internal struct __TaskExceptionRecord {
     void* type_descriptor;
@@ -295,6 +306,17 @@ public:
         unsafe { return Fiber<T>(job, slot, 1); }
     }
 
+    // Completion word (0 while running, 1 once finished) used by race/timeout waits.
+    public uint* __finish_word() const {
+        if __handle == null { return null; }
+        if __kind == 1 {
+            // SAFETY: `__handle` is a live blocking job handle owned by this Fiber.
+            unsafe { return muc_task_blocking_finish_word(__handle as void*) as uint*; }
+        }
+        // SAFETY: `__handle` is a live task handle owned by this Fiber.
+        unsafe { return muc_task_finish_word(__handle as void*) as uint*; }
+    }
+
     public bool is_finished() const {
         if __handle == null { return true; }
         int finished = 0;
@@ -422,4 +444,136 @@ public Fiber<T> blocking<T>(delegate () => T body)
         throw OutOfMemoryException();
     }
     return Fiber<T>.__from_blocking_raw(job, slot);
+}
+
+// Waits until any fiber in `fibers` finishes; returns the MUC_WAIT_* status and, on OK,
+// the finished fiber index. Throws InvalidOperationException for an empty array or a
+// detached/joined handle.
+private int __wait_any_finished<T>(Fiber<T>[] fibers, long timeout_ns, isize* out_index)
+    where T: sendable(T) & movable(T) & (is_value(T) | is_reference(T)) {
+    // SAFETY: out_index is a live caller-owned out-parameter (non-null at every call site).
+    unsafe { *out_index = -1; }
+    const isize count = fibers.length();
+    if count <= 0 { return 2; }
+    __WaitWord* words = null;
+    // SAFETY: alloc_object_array returns `count` raw value slots for __WaitWord.
+    unsafe { words = alloc_object_array<__WaitWord>(count); }
+    if words == null { throw OutOfMemoryException(); }
+    isize i = 0;
+    while i < count {
+        uint* word = fibers[i].__finish_word();
+        if word == null {
+            // SAFETY: release the word array allocated above.
+            unsafe { free_object_array<__WaitWord>(words, count); }
+            throw InvalidOperationException();
+        }
+        // SAFETY: words[i] is within the `count` allocated slots.
+        unsafe {
+            words[i].address = word as void*;
+            words[i].expected = 0u;
+        }
+        i += 1;
+    }
+    int status = 0;
+    isize index = 0;
+    // SAFETY: words points at `count` live wait words; the runtime unlinks its registrations before returning.
+    unsafe { status = muc_rt_wait_many(words as void*, count, timeout_ns, null, &index); }
+    // SAFETY: release the word array allocated above.
+    unsafe { free_object_array<__WaitWord>(words, count); }
+    // SAFETY: out_index is a live caller-owned out-parameter (non-null at every call site).
+    unsafe { if status == 0 { *out_index = index; } }
+    return status;
+}
+
+// Joins every fiber in order and returns the results in the same order. The first
+// JoinError is returned after all fibers were joined (later errors are dropped).
+public Result<T[], JoinError> join_all<T>(Fiber<T>[] fibers)
+    where T: sendable(T) & movable(T) & (is_value(T) | is_reference(T)) {
+    GrowableBuffer<T> results = GrowableBuffer<T>();
+    JoinError first = null;
+    isize i = 0;
+    while i < fibers.length() {
+        Result<T, JoinError> r = fibers[i].join();
+        if r.is_ok() {
+            T value = (move r).unwrap();
+            results.push_back(move value);
+        } else if first == null {
+            first = (move r).unwrap_error();
+        }
+        i += 1;
+    }
+    if first != null { return Err(move first); }
+    return Ok((move results).into_array());
+}
+
+// Waits for the first fiber in `fibers` to finish and joins it; the remaining fibers are
+// cancelled and detached (their results are discarded).
+public Result<T, JoinError> race<T>(Fiber<T>[] fibers)
+    where T: sendable(T) & movable(T) & (is_value(T) | is_reference(T)) {
+    isize winner = -1;
+    const int status = __wait_any_finished<T>(fibers, -1L, &winner);
+    if status != 0 { throw InvalidOperationException(); }
+    isize i = 0;
+    while i < fibers.length() {
+        if i != winner {
+            fibers[i].cancel();
+            fibers[i].detach();
+        }
+        i += 1;
+    }
+    return fibers[winner].join();
+}
+
+// Waits up to `limit` for `fiber` to finish: Ok(Some(v)) when it finished with a value,
+// Ok(None) when the deadline elapsed first (the fiber is untouched and still owned by the
+// caller), Err(JoinError) when it finished with an uncaught exception.
+public Result<Option<T>, JoinError> timeout<T>(Fiber<T> fiber, Duration limit)
+    where T: sendable(T) & movable(T) & (is_value(T) | is_reference(T)) {
+    uint* word = fiber.__finish_word();
+    if word == null { throw InvalidOperationException(); }
+    __WaitWord wait = __WaitWord();
+    wait.address = word as void*;
+    wait.expected = 0u;
+    long timeout_ns = limit.as_nanoseconds();
+    if timeout_ns < 0 { timeout_ns = 0; }
+    isize index = 0;
+    int status = 0;
+    // SAFETY: `wait` addresses the live finish word owned by the fiber handle.
+    unsafe { status = muc_rt_wait_many((&wait) as void*, 1, timeout_ns, null, &index); }
+    if status == 1 { return Ok(None); }
+    if status != 0 { throw InvalidOperationException(); }
+    Result<T, JoinError> joined = fiber.join();
+    if joined.is_err() { return Err((move joined).unwrap_error()); }
+    return Ok(Some((move joined).unwrap()));
+}
+
+// Spawns one fiber per item running `body(item)` and joins them in item order; returns the
+// results in order, or the first JoinError after every fiber was joined.
+public Result<R[], JoinError> parallel_map<A, R>(A[] items, delegate (A) => R body)
+    where A: sendable(A) & copyable(A) & movable(A) & (is_value(A) | is_reference(A)),
+          R: sendable(R) & movable(R) & (is_value(R) | is_reference(R)) {
+    const isize count = items.length();
+    Fiber<R>[] fibers = new Fiber<R>[count];
+    isize i = 0;
+    while i < count {
+        A item = items[i];
+        Fiber<R> fiber = spawn<R>(lambda [item, body] () => body(item));
+        fibers[i] = fiber;
+        i += 1;
+    }
+    GrowableBuffer<R> results = GrowableBuffer<R>();
+    JoinError first = null;
+    isize j = 0;
+    while j < count {
+        Result<R, JoinError> r = fibers[j].join();
+        if r.is_ok() {
+            R value = (move r).unwrap();
+            results.push_back(move value);
+        } else if first == null {
+            first = (move r).unwrap_error();
+        }
+        j += 1;
+    }
+    if first != null { return Err(move first); }
+    return Ok((move results).into_array());
 }

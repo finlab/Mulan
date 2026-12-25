@@ -5,6 +5,8 @@ public unit;
 
 use std.mem;
 use std.sync;
+use std.time;
+use std.atomic;
 
 // std.channel — bounded MPMC message channel (sync-api §5, 16 S16.4).
 //
@@ -219,6 +221,13 @@ internal unsafe Result<T, TryReceiveError> __channel_try_receive_ok<T>(T* slot)
     }
 }
 
+internal struct __WaitWord {
+    void* address;
+    uint expected;
+}
+
+extern int muc_rt_wait_many(void* words, isize count, long timeout_ns, uint* cancel_word, isize* out_index);
+
 public shared class Channel<T> where T: sendable(T) & (is_value(T) | is_reference(T)) {
 private:
     Mutex<ChannelState<T>> __state;
@@ -335,6 +344,39 @@ public:
         return Err(TryReceiveError.Empty);
     }
 
+    public Result<T, TryReceiveError> receive_timeout(Duration timeout) const {
+        const long timeout_ns = timeout.as_nanoseconds();
+        const SteadyTime start = SteadyTime.now();
+        MutexGuard<ChannelState<T>> guard = __state.lock();
+        while true {
+            {
+                ref ChannelState<T> state = guard.value();
+                if state.length > 0 {
+                    // SAFETY: the ring holds a constructed value at head; take and update the ring state.
+                    unsafe {
+                        isize head = state.head;
+                        Result<T, TryReceiveError> result =
+                            __channel_try_receive_ok<T>(state.buffer + head);
+                        isize next = head + 1;
+                        if next >= state.capacity { next = 0; }
+                        state.head = next;
+                        state.length -= 1;
+                        __can_send.notify_one();
+                        return result;
+                    }
+                }
+                if state.closed { return Err(TryReceiveError.Closed); }
+            }
+            const long left = timeout_ns - start.elapsed().as_nanoseconds();
+            if left <= 0 { return Err(TryReceiveError.Empty); }
+            const bool signaled = __can_receive.wait_timeout<ChannelState<T>>(
+                guard, Duration.from_nanoseconds(left));
+            if not signaled { return Err(TryReceiveError.Empty); }
+        }
+        // SAFETY: unreachable after the unconditional loop.
+        unsafe { throw InvalidOperationException(); }
+    }
+
     public void close() const {
         MutexGuard<ChannelState<T>> guard = __state.lock();
         ref ChannelState<T> state = guard.value();
@@ -342,6 +384,12 @@ public:
         state.closed = true;
         __can_send.notify_all();
         __can_receive.notify_all();
+    }
+
+    // Internal bridge for select/select_timeout: the sequence word bumped whenever a send
+    // or close makes a receive possible.
+    public uint* __receive_word() const {
+        return __can_receive.__wake_address();
     }
 
     public bool is_closed() const {
@@ -389,4 +437,106 @@ public:
             free_object_array<T>(buffer, capacity);
         }
     }
+}
+
+// ---- select / select_timeout (stage B4) ----
+// Multiplexes a receive over several channels: waits until at least one channel can
+// complete a receive (a queued message or closed-and-drained) and reports the lowest
+// ready index. Each channel's wait word is its receiver wake sequence, bumped on every
+// send and on close, so wait_many parks until a channel becomes ready without a race:
+// the word snapshot is taken before probing the queue and re-checked by wait_many.
+
+// Payload of `SelectOutcome.Received`: the ready channel's index and its received value.
+public struct Selected<T> {
+    public isize index;
+    public T value;
+}
+
+public variant SelectOutcome<T> {
+    Received Selected<T>;
+    Closed isize;
+    TimedOut;
+}
+
+private SelectOutcome<T> __select<T>(Channel<T>[] channels, long timeout_ns)
+    where T: sendable(T) & (is_value(T) | is_reference(T)) {
+    const isize count = channels.length();
+    if count <= 0 { throw InvalidOperationException(); }
+    const SteadyTime start = SteadyTime.now();
+    __WaitWord* words = null;
+    // SAFETY: alloc_object_array returns `count` raw value slots for __WaitWord.
+    unsafe { words = alloc_object_array<__WaitWord>(count); }
+    if words == null { throw OutOfMemoryException(); }
+    while true {
+        isize i = 0;
+        while i < count {
+            uint* word = channels[i].__receive_word();
+            uint observed = 0u;
+            // SAFETY: word points at the channel's live, 4-byte aligned wake sequence word.
+            unsafe { observed = atomic_load<uint>(word, MemoryOrder.Acquire); }
+            // SAFETY: words[i] is within the `count` allocated slots.
+            unsafe {
+                words[i].address = word as void*;
+                words[i].expected = observed;
+            }
+            i += 1;
+        }
+        i = 0;
+        while i < count {
+            Result<T, TryReceiveError> r = channels[i].try_receive();
+            if r.is_ok() {
+                Selected<T> selected = { i, (move r).unwrap() };
+                // SAFETY: release the word array allocated above.
+                unsafe { free_object_array<__WaitWord>(words, count); }
+                return SelectOutcome<T>.Received(move selected);
+            }
+            TryReceiveError error = (move r).unwrap_error();
+            if error == TryReceiveError.Closed {
+                // SAFETY: release the word array allocated above.
+                unsafe { free_object_array<__WaitWord>(words, count); }
+                return SelectOutcome<T>.Closed(i);
+            }
+            i += 1;
+        }
+        long left = timeout_ns;
+        if timeout_ns >= 0 {
+            left = timeout_ns - start.elapsed().as_nanoseconds();
+            if left <= 0 {
+                // SAFETY: release the word array allocated above.
+                unsafe { free_object_array<__WaitWord>(words, count); }
+                return SelectOutcome<T>.TimedOut;
+            }
+        }
+        isize index = 0;
+        int status = 0;
+        // SAFETY: words holds `count` live wait words addressing the channels' wake words.
+        unsafe { status = muc_rt_wait_many(words as void*, count, left, null, &index); }
+        if status == 1 {
+            // SAFETY: release the word array allocated above.
+            unsafe { free_object_array<__WaitWord>(words, count); }
+            return SelectOutcome<T>.TimedOut;
+        }
+        if status != 0 {
+            // SAFETY: release the word array allocated above.
+            unsafe { free_object_array<__WaitWord>(words, count); }
+            throw InvalidOperationException();
+        }
+    }
+    // SAFETY: unreachable after the unconditional loop.
+    unsafe { throw InvalidOperationException(); }
+}
+
+// Waits until any channel in `channels` has a message or is closed; returns the lowest
+// ready index. Cancellation of the waiting task throws InvalidOperationException.
+public SelectOutcome<T> select<T>(Channel<T>[] channels)
+    where T: sendable(T) & (is_value(T) | is_reference(T)) {
+    return __select<T>(channels, -1L);
+}
+
+// Like `select`, but returns TimedOut when no channel becomes ready within `timeout`.
+public SelectOutcome<T> select_timeout<T>(Channel<T>[] channels, Duration timeout)
+    where T: sendable(T) & (is_value(T) | is_reference(T)) {
+    long timeout_ns = timeout.as_nanoseconds();
+    if timeout_ns < 0 { timeout_ns = 0; }
+    return __select<T>(channels, timeout_ns);
 }

@@ -128,6 +128,7 @@ struct MucTask {
   uint64_t slice_start_ns;  // preemption poll: start of the current time slice (0 = unset)
   uint32_t poll_ticks;      // preemption poll: safepoint checks since the last clock sample
   uint32_t cancel_flag;     // cooperative cancel request (muc_task_cancel)
+  uint32_t finish_word;     // 0 while running, 1 once finished (B4 waitable finish word)
   int detached;             // handle detached: free the record at completion
   int thread_root;            // 1 for an OS-thread root task (never carrier-scheduled)
   MucCond* thread_wait_cond;  // non-null while a thread-root task blocks on a wait list
@@ -928,6 +929,9 @@ static void wake_task_locked(MucTask* task) {
   if (task->running_on == NULL) enqueue_task_locked(task);
 }
 
+// Completes wait32/wait_many waiters on `address`; the runtime lock must be held.
+static void wake32_locked(void* address, int32_t count);
+
 static void wake_waiters_locked(MucTask** waiters) {
   MucTask* task = *waiters;
   *waiters = NULL;
@@ -1338,6 +1342,8 @@ static MucTask* carrier_after_task_locked(MucTask* task) {
   if (task->state == MUC_TASK_READY) {
     enqueue_task_locked(task);
   } else if (task->state == MUC_TASK_DONE) {
+    __atomic_store_n(&task->finish_word, 1u, __ATOMIC_RELEASE);
+    wake32_locked(&task->finish_word, -1);
     wake_waiters_locked(&task->waiters);
     if (task->detached) {
       if (g_runtime.live_tasks > 0) --g_runtime.live_tasks;
@@ -1554,6 +1560,8 @@ static void os_thread_main(MucOsThread* handle) {
   if (handle->argument_release != NULL) handle->argument_release(handle->argument);
   mutex_lock(&g_runtime.lock);
   root->state = MUC_TASK_DONE;
+  __atomic_store_n(&root->finish_word, 1u, __ATOMIC_RELEASE);
+  wake32_locked(&root->finish_word, -1);
   if (g_runtime.live_tasks > 0) --g_runtime.live_tasks;
   __atomic_store_n(&handle->finished, 1u, __ATOMIC_RELEASE);
   const int detached = __atomic_load_n(&handle->detached, __ATOMIC_ACQUIRE) != 0u;
@@ -1814,6 +1822,7 @@ static void blocking_worker_main(void* argument) {
     int worker_frees = 0;
     mutex_lock(&g_runtime.lock);
     __atomic_store_n(&job->finished, 1u, __ATOMIC_RELEASE);
+    wake32_locked(&job->finished, -1);
     worker_frees = __atomic_load_n(&job->detached, __ATOMIC_ACQUIRE) != 0u;
     mutex_unlock(&g_runtime.lock);
     if (worker_frees) {
@@ -1936,10 +1945,9 @@ MucTaskStatus muc_task_blocking_join(void* job_ptr, MucTaskException* out_except
   }
   if (job_ptr == NULL || !g_runtime.initialized) return MUC_TASK_ERR_INVALID_ARGUMENT;
   MucBlockingJob* job = (MucBlockingJob*)job_ptr;
+  // The worker publishes `finished` and wakes its wait32 waiters under the runtime lock.
   while (__atomic_load_n(&job->finished, __ATOMIC_ACQUIRE) == 0u) {
-    if (muc_rt_wait32(&job->finished, 0u, 50ll * 1000ll * 1000ll) == MUC_WAIT_INVALID) {
-      break;
-    }
+    if (muc_rt_wait32(&job->finished, 0u, -1) == MUC_WAIT_INVALID) break;
   }
   if (__atomic_load_n(&job->finished, __ATOMIC_ACQUIRE) == 0u) return MUC_TASK_ERR_BUSY;
   if (job->has_exception) {
@@ -1958,6 +1966,11 @@ int muc_task_blocking_is_finished(void* job_ptr) {
   if (job_ptr == NULL) return 1;
   MucBlockingJob* job = (MucBlockingJob*)job_ptr;
   return __atomic_load_n(&job->finished, __ATOMIC_ACQUIRE) != 0u;
+}
+
+const uint32_t* muc_task_blocking_finish_word(void* job_ptr) {
+  if (job_ptr == NULL) return NULL;
+  return &((MucBlockingJob*)job_ptr)->finished;
 }
 
 void muc_task_blocking_detach(void* job_ptr) {
@@ -3208,12 +3221,9 @@ MucWaitStatus muc_rt_wait_many(const MucWaitWord* words, size_t count, int64_t t
   return wait_words(words, count, timeout_ns, cancel_word, out_index);
 }
 
-void muc_rt_wake32(void* address, int32_t count) {
-  if (address == NULL || (((uintptr_t)address) & 3u) != 0 || count == 0) return;
-  if (!g_runtime.initialized) return;
+static void wake32_locked(void* address, int32_t count) {
   const unsigned bucket = wait_bucket_index(address);
   int32_t woken = 0;
-  mutex_lock(&g_runtime.lock);
   for (;;) {
     int woke_one = 0;
     for (MucWaitLink* link = g_runtime.wait_buckets[bucket]; link != NULL;
@@ -3236,6 +3246,13 @@ void muc_rt_wake32(void* address, int32_t count) {
     if (!woke_one) break;
     if (count > 0 && woken >= count) break;
   }
+}
+
+void muc_rt_wake32(void* address, int32_t count) {
+  if (address == NULL || (((uintptr_t)address) & 3u) != 0 || count == 0) return;
+  if (!g_runtime.initialized) return;
+  mutex_lock(&g_runtime.lock);
+  wake32_locked(address, count);
   mutex_unlock(&g_runtime.lock);
 }
 
@@ -3243,6 +3260,11 @@ void muc_task_cancel(MucTask* task) {
   if (task == NULL || !g_runtime.initialized) return;
   __atomic_store_n(&task->cancel_flag, 1u, __ATOMIC_RELEASE);
   muc_rt_wake32(&task->cancel_flag, -1);
+}
+
+const uint32_t* muc_task_finish_word(MucTask* task) {
+  if (task == NULL) return NULL;
+  return &task->finish_word;
 }
 
 int muc_task_is_finished(MucTask* task) {

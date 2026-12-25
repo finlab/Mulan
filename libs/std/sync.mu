@@ -4,6 +4,7 @@
 public unit;
 
 use std.atomic;
+use std.time;
 
 // std.sync — blocking synchronization primitives (sync-api §4, 16 S16.1.R05).
 //
@@ -296,6 +297,10 @@ public:
 
     // Internal bridge used by Condvar::wait (the guard must be root-bound by the caller).
     public uint* __state_pointer() const { return state_ptr; }
+    public void __restore_ownership(uint* state, T* value) {
+        state_ptr = state;
+        value_ptr = value;
+    }
     public T* __value_pointer() const { return value_ptr; }
     public void __suspend_ownership() {
         state_ptr = null;
@@ -629,6 +634,45 @@ public:
         __mutex_acquire(state_ptr);
         // SAFETY: the caller resumes holding the same mutex through the returned guard.
         unsafe { return MutexGuard<T>.__from_raw(state_ptr, value_ptr); }
+    }
+
+    public bool wait_timeout<T>(ref MutexGuard<T> guard, Duration timeout) const
+        where T: sendable(T) & movable(T) {
+        uint* state_ptr = guard.__state_pointer();
+        T* value_ptr = guard.__value_pointer();
+        uint* seq_ptr = __sequence_pointer();
+        uint observed = 0u;
+        // SAFETY: seq_ptr points to this condvar's live sequence word.
+        unsafe { observed = atomic_load<uint>(seq_ptr, MemoryOrder.Acquire); }
+        guard.__suspend_ownership();
+        __mutex_release(state_ptr);
+        const long timeout_ns = timeout.as_nanoseconds();
+        const SteadyTime start = SteadyTime.now();
+        bool signaled = false;
+        if timeout_ns > 0 {
+            while true {
+                uint current = 0u;
+                // SAFETY: seq_ptr points to this condvar's live sequence word.
+                unsafe { current = atomic_load<uint>(seq_ptr, MemoryOrder.Acquire); }
+                if current != observed { signaled = true; break; }
+                const long left = timeout_ns - start.elapsed().as_nanoseconds();
+                if left <= 0 { break; }
+                // SAFETY: seq_ptr points to this condvar's live sequence word.
+                unsafe {
+                    const int status = muc_rt_wait32(seq_ptr as void*, observed, left);
+                    if status != 0 and status != 1 { throw InvalidOperationException(); }
+                }
+            }
+        }
+        __mutex_acquire(state_ptr);
+        guard.__restore_ownership(state_ptr, value_ptr);
+        return signaled;
+    }
+
+    // Internal bridge for std.channel select: address of the wake sequence word bumped
+    // by notify_one / notify_all.
+    public uint* __wake_address() const {
+        return __sequence_pointer();
     }
 
     public void notify_one() const {

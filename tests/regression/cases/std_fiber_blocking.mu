@@ -4,6 +4,12 @@ use cstd.stdio;
 use std.fiber;
 use std.rc;
 use std.atomic;
+use std.time;
+
+extern int muc_rt_wait32(void* address, uint expected, long timeout_ns);
+extern void muc_rt_wake32(void* address, int count);
+
+unsafe uint blocking_word;
 
 const class BlockingBoom : Exception {
     public BlockingBoom() {
@@ -77,6 +83,40 @@ int main() {
             }
             if counter.value().load(MemoryOrder.Acquire) != 1 { puts(c"dropped blocking job did not run"); return 1; }
             puts(c"blocking drop ok");
+        }
+        // timeout over a blocking fiber: value when finished in time.
+        {
+            Fiber<int> f = blocking<int>(lambda () => 21);
+            Result<Option<int>, JoinError> r = timeout<int>(f, Duration.from_seconds(5));
+            if r.is_err() { puts(c"blocking timeout failed"); return 1; }
+            Option<int> o = (move r).unwrap();
+            if not o.is_some() { puts(c"blocking timeout missed value"); return 1; }
+            if (move o).unwrap() != 21 { puts(c"blocking timeout wrong value"); return 1; }
+            puts(c"blocking timeout ok");
+        }
+        // timeout over a blocking fiber: deadline passes first, the job still finishes later.
+        {
+            Arc<Atomic<int>> done = Arc<Atomic<int>>(Atomic<int>(0));
+            Fiber<int> f = blocking<int>(lambda [done] () => {
+                int status = 0;
+                // SAFETY: test-driver word; the runtime wait hook takes this word address.
+                status = muc_rt_wait32((&blocking_word) as void*, 0u, -1L);
+                done.value().fetch_add(1, MemoryOrder.Relaxed);
+                return status;
+            });
+            Result<Option<int>, JoinError> r = timeout<int>(f, Duration.from_milliseconds(20));
+            if r.is_err() { puts(c"blocking timeout slow failed"); return 1; }
+            Option<int> o = (move r).unwrap();
+            if o.is_some() { puts(c"blocking timeout did not expire"); return 1; }
+            f.detach();
+            blocking_word = 1u;
+            muc_rt_wake32((&blocking_word) as void*, -1);
+            ulong spins = 0ul;
+            while done.value().load(MemoryOrder.Acquire) == 0 and spins < 100000000ul {
+                spins += 1ul;
+            }
+            if done.value().load(MemoryOrder.Acquire) != 1 { puts(c"blocking timeout job lost"); return 1; }
+            puts(c"blocking timeout expired ok");
         }
     }
     return 0;

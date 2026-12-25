@@ -187,6 +187,11 @@ void muc_task_sleep_ns(int64_t nanoseconds);
 void muc_task_cancel(MucTask* task);
 // Non-blocking completion query (state DONE and switched out); handle stays owned.
 int muc_task_is_finished(MucTask* task);
+// Waitable completion word (stage B4): address of a 32-bit word that reads 0 while the
+// task runs and becomes 1 once it has finished (state DONE and switched out), usable as
+// a muc_rt_wait32/muc_rt_wait_many word with expected 0. The word lives in the task
+// record: valid until the handle is joined or a detached record is released.
+const uint32_t* muc_task_finish_word(MucTask* task);
 // Detach the handle: the task keeps running; the runtime releases its record, stack and
 // boundary exception at completion (or immediately when already finished). The handle
 // must not be used afterwards.
@@ -231,6 +236,9 @@ void* muc_task_blocking_spawn_handle(MucBlockingEntry entry, void* argument,
 MucTaskStatus muc_task_blocking_join(void* job, MucTaskException* out_exception);
 int muc_task_blocking_is_finished(void* job);
 void muc_task_blocking_detach(void* job);
+// Blocking job counterpart of muc_task_finish_word (0 while running, 1 once done);
+// valid until the job is joined or detached.
+const uint32_t* muc_task_blocking_finish_word(void* job);
 
 // OS threads for `std.thread` (build 898): each spawned thread hosts its own root task
 // (a real MucTask pinned to the thread, not scheduled on the carrier pool) so the body may

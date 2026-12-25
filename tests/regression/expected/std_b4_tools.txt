@@ -1,0 +1,11 @@
+join_all ok
+join_all error ok
+race ok
+timeout ok
+timeout expired ok
+parallel_map ok
+condvar timeout ok
+receive_timeout ok
+select ok
+select closed ok
+select time out ok

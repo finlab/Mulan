@@ -6690,6 +6690,34 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 922 — 2026-12-26
+
+Stage B4: fiber pattern tools, channel select/timeout and condvar wait_timeout (decision 169).
+
+- **Runtime**: `MucTask.finish_word` (0 running, 1 finished) stored at completion and woken
+  through a new lock-held `wake32_locked` helper (shared with `muc_rt_wake32`);
+  `muc_task_finish_word` / `muc_task_blocking_finish_word` accessors; blocking worker
+  completion wakes waiters on `job->finished` and `muc_task_blocking_join` waits without
+  the 50 ms poll loop.
+- **Stdlib `std.fiber`**: `join_all<T>(Fiber<T>[]) -> Result<T[], JoinError>` returns the
+  results in order; `race<T>(Fiber<T>[]) -> Result<T, JoinError>`; `timeout<T>(Fiber<T>,
+  Duration) -> Result<Option<T>, JoinError>`; `parallel_map<A, R>(A[], delegate (A) => R)
+  -> Result<R[], JoinError>`; internal `Fiber<T>::__finish_word()`.
+- **Stdlib `std.channel`**: `Channel::receive_timeout(Duration) -> Result<T,
+  TryReceiveError>`; `Selected<T>`, `SelectOutcome<T>`, `select` / `select_timeout` over
+  channel arrays (wait_many on each channel's receive wake sequence word);
+  `Channel::__receive_word()` and `Condvar::__wake_address()` internal bridges.
+- **Stdlib `std.sync`**: `Condvar::wait_timeout(ref MutexGuard<T>, Duration) -> bool`
+  (same release/reacquire contract as `wait`, restores the guard in place).
+- **Tests**: regression `std_b4_tools` (join_all, race, timeout ok/expired, parallel_map,
+  condvar wait_timeout, receive_timeout, select, select closed, select timeout);
+  `std_fiber_blocking` gained blocking timeout cases; unit tests
+  `finish_word_becomes_one_at_completion` and `blocking_job_finish_word_wakes_waiter`
+  (unit 687/687, full Windows CTest 348/348).
+- **Known**: cancellation surfaces as `InvalidOperationException` in B4 waits; `select`
+  reports a closed channel on every call (callers must remove it from the set); race
+  cancels and detaches the losing fibers.
+
 #### build 921 — 2026-12-26
 
 Stage B3: `std.fiber.blocking<T>` on the runtime blocking offload pool (decision 168).

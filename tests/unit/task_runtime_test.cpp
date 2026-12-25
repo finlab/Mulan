@@ -1362,3 +1362,103 @@ MU_TEST(task, thread_self_join_rejected_and_handle_stays_usable) {
   CHECK_EQ(muc_rt_thread_join(handle, nullptr, nullptr, nullptr), MUC_TASK_OK);
   muc_task_runtime_shutdown();
 }
+
+namespace {
+
+struct FinishWordProbe {
+  alignas(8) std::uint32_t gate = 0;
+  const uint32_t* word = nullptr;
+  int timeout_status = -1;
+  int wait_status = -1;
+  size_t index = 99;
+};
+
+void finish_word_gate_entry(void* argument) {
+  auto* probe = static_cast<FinishWordProbe*>(argument);
+  while (__atomic_load_n(&probe->gate, __ATOMIC_ACQUIRE) == 0u) {
+    muc_rt_wait32(&probe->gate, 0u, -1);
+  }
+}
+
+void finish_word_waiter_entry(void* argument) {
+  auto* probe = static_cast<FinishWordProbe*>(argument);
+  MucWaitWord wait;
+  wait.address = const_cast<uint32_t*>(probe->word);
+  wait.expected = 0;
+  probe->timeout_status = static_cast<int>(
+      muc_rt_wait_many(&wait, 1, 5ll * 1000ll * 1000ll, nullptr, &probe->index));
+  probe->wait_status =
+      static_cast<int>(muc_rt_wait_many(&wait, 1, -1, nullptr, &probe->index));
+}
+
+}  // namespace
+
+MU_TEST(task, finish_word_becomes_one_at_completion) {
+  CHECK_EQ(init_single(), MUC_TASK_OK);
+  FinishWordProbe probe;
+  MucTask* gate = nullptr;
+  CHECK_EQ(muc_task_spawn(finish_word_gate_entry, &probe, 0, &gate), MUC_TASK_OK);
+  probe.word = muc_task_finish_word(gate);
+  CHECK(probe.word != nullptr);
+  MucTask* waiter = nullptr;
+  CHECK_EQ(muc_task_spawn(finish_word_waiter_entry, &probe, 0, &waiter), MUC_TASK_OK);
+  for (int i = 0; i < 1000 && probe.timeout_status == -1; ++i) muc_task_yield();
+  if (probe.timeout_status == -1) {
+    // The waiter is parked on its 5 ms deadline; let it expire, then pump the carrier.
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    for (int i = 0; i < 1000 && probe.timeout_status == -1; ++i) muc_task_yield();
+  }
+  CHECK_EQ(probe.timeout_status, static_cast<int>(MUC_WAIT_TIMEOUT));
+  CHECK_EQ(static_cast<int>(__atomic_load_n(probe.word, __ATOMIC_ACQUIRE)), 0);
+  __atomic_store_n(&probe.gate, 1u, __ATOMIC_RELEASE);
+  muc_rt_wake32(&probe.gate, -1);
+  for (int i = 0; i < 1000000 && muc_task_is_finished(gate) == 0; ++i) muc_task_yield();
+  CHECK_EQ(muc_task_is_finished(gate), 1);
+  CHECK_EQ(static_cast<int>(__atomic_load_n(probe.word, __ATOMIC_ACQUIRE)), 1);
+  CHECK_EQ(muc_task_join(gate, nullptr), MUC_TASK_OK);
+  CHECK_EQ(muc_task_join(waiter, nullptr), MUC_TASK_OK);
+  CHECK_EQ(probe.wait_status, static_cast<int>(MUC_WAIT_OK));
+  CHECK_EQ(probe.index, static_cast<size_t>(0));
+  muc_task_runtime_shutdown();
+}
+
+namespace {
+
+struct BlockingFinishProbe {
+  alignas(8) std::uint32_t gate = 0;
+  std::uint32_t started = 0;
+};
+
+void blocking_finish_job(void* argument) {
+  auto* probe = static_cast<BlockingFinishProbe*>(argument);
+  __atomic_store_n(&probe->started, 1u, __ATOMIC_RELEASE);
+  while (__atomic_load_n(&probe->gate, __ATOMIC_ACQUIRE) == 0u) {
+    muc_rt_wait32(&probe->gate, 0u, -1);
+  }
+}
+
+}  // namespace
+
+MU_TEST(task, blocking_job_finish_word_wakes_waiter) {
+  CHECK_EQ(init_single(), MUC_TASK_OK);
+  BlockingFinishProbe probe;
+  void* job = muc_task_blocking_spawn_handle(blocking_finish_job, &probe, nullptr);
+  CHECK(job != nullptr);
+  CHECK(wait_until_at_least(&probe.started, 1u));
+  const uint32_t* word = muc_task_blocking_finish_word(job);
+  CHECK(word != nullptr);
+  MucWaitWord wait;
+  wait.address = const_cast<uint32_t*>(word);
+  wait.expected = 0;
+  size_t index = 7;
+  CHECK_EQ(
+      static_cast<int>(muc_rt_wait_many(&wait, 1, 5ll * 1000ll * 1000ll, nullptr, &index)),
+      static_cast<int>(MUC_WAIT_TIMEOUT));
+  __atomic_store_n(&probe.gate, 1u, __ATOMIC_RELEASE);
+  muc_rt_wake32(&probe.gate, -1);
+  CHECK_EQ(static_cast<int>(
+               muc_rt_wait_many(&wait, 1, 5000ll * 1000ll * 1000ll, nullptr, &index)),
+           static_cast<int>(MUC_WAIT_OK));
+  CHECK_EQ(muc_task_blocking_join(job, nullptr), MUC_TASK_OK);
+  muc_task_runtime_shutdown();
+}
