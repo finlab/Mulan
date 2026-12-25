@@ -517,9 +517,30 @@ void HirBuilder::declare_extensions() {
         continue;
       }
       if (generic_candidates.empty()) {
+        const std::vector<GenericVariantDecl> variant_candidates =
+            preferred_generic_variants(name);
+        if (!variant_candidates.empty()) {
+          const GenericVariantDecl& primary_variant = variant_candidates.front();
+          if (extension.has_target_unit &&
+              primary_variant.unit != extension.target_unit) {
+            error(extension.span, DiagId::SemaUnknownName,
+                  "unit '" +
+                      std::string(programs_[extension.target_unit]->unit_name) +
+                      "' has no generic type '" + name + "'");
+            continue;
+          }
+          const std::size_t expected = primary_variant.declaration->type_params.size();
+          if (extension.type_params.size() != expected ||
+              !extension.value_params.empty()) {
+            error(extension.span, DiagId::SemaArgumentCount,
+                  "generic extension target '" + name + "' expects " +
+                      std::to_string(expected) + " type and 0 value parameter(s)");
+          }
+          continue;
+        }
         error(extension.span, DiagId::SemaTypeMismatch,
               "generic extension target '" + name +
-                  "' is not a generic struct or class");
+                  "' is not a generic struct, class, or variant");
         continue;
       }
       const GenericDecl& primary_generic = generic_candidates.front();

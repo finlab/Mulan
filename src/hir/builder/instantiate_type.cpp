@@ -751,6 +751,8 @@ TypeId HirBuilder::instantiate_generic_variant(
           "a variant needs at least two alternatives");
   }
   types_.complete_variant(instance, alternatives);
+  declare_builtin_extension_methods(interner_.view(declaration->name), arguments,
+                                    instance);
   if (!has_infer_argument && !types_.layout_valid(instance)) {
     error(span, DiagId::SemaTypeMismatch,
           "variant payload layout exceeds the supported offset or size representation");

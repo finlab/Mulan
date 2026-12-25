@@ -67,6 +67,9 @@ HirExprId HirBuilder::build_builtin_to_string(HirExprId value, Span span) {
   if (types_.is_enum(type)) {
     return build_enum_to_string(value, type, span);
   }
+  if (types_.is_variant(type)) {
+    return build_variant_to_string(value, type, span);
+  }
   if (types_.is_integer(type)) {
     const TypeId format_type =
         type;
@@ -145,6 +148,97 @@ HirExprId HirBuilder::build_enum_to_string(HirExprId value, TypeId enum_type, Sp
     const HirExprId name = build_string_literal(variant->name, span);
     result = unit_.add_expr(string_type_, span,
                             hir::HirConditional{condition, name, result});
+  }
+  return result;
+}
+
+HirExprId HirBuilder::build_variant_to_string(HirExprId value, TypeId variant_type,
+                                              Span span) {
+  const TypeId base = types_.unqualified(variant_type);
+  HirExprId input = value;
+  hir::HirPlace place{};
+  bool have_place = false;
+  if (is_place_value(value) &&
+      std::holds_alternative<hir::HirPlaceRead>(unit_.expr(value).data)) {
+    HirExprId source = value;
+    if (const auto resolved = value_reference_place(value, span, &source);
+        resolved.has_value()) {
+      place = *resolved;
+      have_place = true;
+    }
+  }
+  if (!have_place) {
+    const LocalId temp = add_local(
+        interner_.intern("$fmt_variant" + std::to_string(match_counter_++)), base, false,
+        false, span, false);
+    merge_origins(temp, expr_origins(value));
+    pending_stmts_.push_back(unit_.add_stmt(
+        span, hir::HirAssign{hir::HirPlace{temp, {}}, input}));
+    place = hir::HirPlace{temp, {}};
+  }
+  bool first_read = true;
+  const auto read_tag = [&]() -> HirExprId {
+    if (first_read && have_place) {
+      first_read = false;
+      // Consume the original place-read node for the first tag test so the source
+      // expression is not left orphaned; later tests use fresh reads from the same place.
+      if (auto* read = std::get_if<hir::HirPlaceRead>(&unit_.expr(input).data)) {
+        read->place.projections.push_back(
+            hir::HirProjection{hir::HirProjection::Kind::VariantTag, HirExprId{}, 0, 0});
+        unit_.expr(input).type = types_.int_type();
+        return input;
+      }
+    }
+    first_read = false;
+    hir::HirPlace tag_place = place;
+    tag_place.projections.push_back(
+        hir::HirProjection{hir::HirProjection::Kind::VariantTag, HirExprId{}, 0, 0});
+    return unit_.add_expr(types_.int_type(), span, hir::HirPlaceRead{tag_place});
+  };
+  const auto concat = [&](HirExprId left, HirExprId right) -> HirExprId {
+    const auto combined =
+        build_static_binary(std::nullopt, left, std::nullopt, right, BinaryOp::Add, span);
+    if (!combined.has_value()) return make_error(span);
+    return *combined;
+  };
+  const auto read_payload = [&](std::uint32_t alt, std::uint32_t index,
+                                TypeId payload_type) -> HirExprId {
+    hir::HirPlace payload_place = place;
+    payload_place.projections.push_back(hir::HirProjection{
+        hir::HirProjection::Kind::VariantPayload, HirExprId{}, alt, index});
+    return unit_.add_expr(payload_type, span, hir::HirPlaceRead{payload_place});
+  };
+  const auto& alternatives = types_.info(base).alternatives;
+  HirExprId result = build_string_literal("<invalid>", span);
+  for (std::uint32_t alt = static_cast<std::uint32_t>(alternatives.size());
+       alt-- > 0;) {
+    const VariantAlt& alternative = alternatives[alt];
+    const HirExprId tag_value = unit_.add_expr(
+        types_.int_type(), span, hir::HirIntLiteral{static_cast<std::uint64_t>(alt)});
+    const HirExprId condition = unit_.add_expr(
+        types_.bool_type(), span, hir::HirBinary{BinaryOp::Equal, read_tag(), tag_value});
+    std::string display = type_name(base) + "." + alternative.name;
+    if (!alternative.payload.empty()) {
+      std::string opening = display + "(";
+      HirExprId text = build_string_literal(opening, span);
+      for (std::size_t i = 0; i < alternative.payload.size(); ++i) {
+        if (i > 0) {
+          text = concat(text, build_string_literal(", ", span));
+        }
+        const TypeId payload_type = alternative.payload[i];
+        const HirExprId payload = read_payload(
+            alt, static_cast<std::uint32_t>(i), payload_type);
+        const HirExprId payload_text =
+            build_formattable_to_string(payload, payload_type, span);
+        if (types_.is_error(unit_.expr(payload_text).type)) return make_error(span);
+        text = concat(text, payload_text);
+      }
+      text = concat(text, build_string_literal(")", span));
+      result = unit_.add_expr(string_type_, span, hir::HirConditional{condition, text, result});
+    } else {
+      const HirExprId text = build_string_literal(display, span);
+      result = unit_.add_expr(string_type_, span, hir::HirConditional{condition, text, result});
+    }
   }
   return result;
 }

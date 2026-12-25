@@ -61,7 +61,7 @@ bool HirBuilder::check_sealed_conformance(TypeId concrete, TypeId interface_type
 
 bool HirBuilder::is_formattable_builtin(TypeId type) const {
   const TypeId base = types_.unqualified(type);
-  if (is_string_type(base) || types_.is_enum(base)) return true;
+  if (is_string_type(base) || types_.is_enum(base) || types_.is_variant(base)) return true;
   switch (types_.kind(base)) {
     case TypeKind::Bool:
     case TypeKind::Byte:
