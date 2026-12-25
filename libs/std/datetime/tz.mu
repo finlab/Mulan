@@ -533,6 +533,7 @@ public:
 #elif target_os == TargetOS.Linux or target_os == TargetOS.MacOS {
     private extern char* getenv(const char* name);
     private extern isize readlink(const char* path, char* buffer, usize size);
+    private extern char* realpath(const char* path, char* resolved_path);
 
     private String __cstr(const char* p) {
         if p == null { return String(); }
@@ -594,8 +595,19 @@ public:
         int index = __find_zone(value);
         if index >= 0 { return index; }
         const String extracted = __extract_zone_id(value);
-        if extracted.is_empty() { return -1; }
-        return __find_zone(extracted);
+        if not extracted.is_empty() {
+            int found = __find_zone(extracted);
+            if found >= 0 { return found; }
+        }
+        char[4096] resolved = [];
+        char* real = null;
+        // SAFETY: realpath writes a NUL-terminated path of at most PATH_MAX bytes into the buffer, or null.
+        unsafe { real = realpath(value.cstr(), &resolved[0]); }
+        if real == null { return -1; }
+        const String canonical = __cstr(real);
+        const String from_real = __extract_zone_id(canonical);
+        if from_real.is_empty() { return -1; }
+        return __find_zone(from_real);
     }
 
     private int __zone_from_localtime() {
