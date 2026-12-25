@@ -6690,6 +6690,26 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 923 — 2026-12-26
+
+Stage B6: task-local context slot exposed through `std.fiber` (decision 170).
+
+- **Stdlib `std.fiber`**: `task_local() -> byte*`, `set_task_local(byte*)` and the
+  `nocopy` movable RAII `TaskLocalScope` (restores the previous value on destruction,
+  including exception unwinding; moves transfer the restore duty) over the runtime's
+  per-context task-local slot.
+- **Runtime**: writes made before lazy runtime initialization are kept in a pre-init slot
+  and migrated to the main root task's slot on init (previously dropped silently);
+  `muc_task.h` slot comment updated.
+- **Semantics**: every execution context (`spawn` fiber, `blocking` job, `std.thread`
+  root, main root) owns its slot; a spawned task starts null (no inheritance); the value
+  follows the task across carrier migration; the slot holds a borrowed pointer (no
+  ownership, no destructor at task completion).
+- **Tests**: regression `std_task_local` (fiber/blocking/thread isolation, nested scopes,
+  exception unwinding, pre-init main value); unit test
+  `local_slot_writes_before_init_migrate_to_main_root` (unit 688/688, full Windows CTest
+  348/348).
+
 #### build 922 — 2026-12-26
 
 Stage B4: fiber pattern tools, channel select/timeout and condvar wait_timeout (decision 169).

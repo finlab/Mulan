@@ -629,8 +629,13 @@ void muc_task_lock_leave(void) {
 
 int muc_task_current_lock_depth(void) { return current_lock_depth(); }
 
+// Main-context task-local value stored before the runtime is initialized; migrated to
+// the main root task's slot when `muc_task_runtime_init` runs (the main context exists
+// before the runtime does, so its slot must not silently drop writes).
+static void* g_preinit_local;
+
 void* muc_task_local_get(void) {
-  if (!g_runtime.initialized) return NULL;
+  if (!g_runtime.initialized) return g_preinit_local;
   MucTask* task = current_task_tls();
   if (task != NULL) return task->local;
   if (is_main_thread_tls()) return g_runtime.root_local;
@@ -638,7 +643,10 @@ void* muc_task_local_get(void) {
 }
 
 void muc_task_local_set(void* value) {
-  if (!g_runtime.initialized) return;
+  if (!g_runtime.initialized) {
+    g_preinit_local = value;
+    return;
+  }
   MucTask* task = current_task_tls();
   if (task != NULL) {
     task->local = value;
@@ -2180,6 +2188,8 @@ MucTaskStatus muc_task_runtime_init_config(const MucTaskConfig* config) {
     root->context.stack_limit = stack_limit;
     root->context.deallocation = stack_deallocation;
     root->context.sp = NULL;
+    root->local = g_preinit_local;
+    g_preinit_local = NULL;
   }
   {
     MucStack dispatch;

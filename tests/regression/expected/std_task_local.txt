@@ -1,0 +1,5 @@
+fiber slot ok
+blocking slot ok
+thread slot ok
+scope ok
+scope exception ok

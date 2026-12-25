@@ -1462,3 +1462,15 @@ MU_TEST(task, blocking_job_finish_word_wakes_waiter) {
   CHECK_EQ(muc_task_blocking_join(job, nullptr), MUC_TASK_OK);
   muc_task_runtime_shutdown();
 }
+
+MU_TEST(task, local_slot_writes_before_init_migrate_to_main_root) {
+  CHECK_EQ(muc_task_runtime_is_initialized(), 0);
+  int marker = 0;
+  CHECK_EQ(muc_task_local_get(), nullptr);
+  muc_task_local_set(&marker);
+  CHECK_EQ(muc_task_local_get(), static_cast<void*>(&marker));
+  CHECK_EQ(init_single(), MUC_TASK_OK);
+  CHECK_EQ(muc_task_local_get(), static_cast<void*>(&marker));
+  muc_task_runtime_shutdown();
+  CHECK_EQ(muc_task_local_get(), nullptr);
+}

@@ -131,10 +131,11 @@ size_t muc_task_current_stack_remaining(void);
 // stack-overflow diagnostic and terminates the process.
 void muc_task_stack_check(void);
 
-// Reserved per-execution-context storage slot for future task-local APIs. A spawned task
-// starts with null and does not inherit the creator's slot; the root/main context has its
-// own slot. Values follow the task across carrier migration. Language semantics and
-// destructors for task-local values remain pending (16 S16.5.R02).
+// Per-execution-context storage slot (task-local context; exposed via std.fiber
+// `task_local`/`set_task_local`, 16 S16.5.R02). A spawned task starts with null and does
+// not inherit the creator's slot; the root/main context has its own slot. Values follow
+// the task across carrier migration. Writes made before the runtime is initialized are
+// kept and migrate to the main root task's slot on init.
 void* muc_task_local_get(void);
 void muc_task_local_set(void* value);
 

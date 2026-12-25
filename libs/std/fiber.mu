@@ -48,6 +48,10 @@ extern int muc_rt_wait_many(void* words, isize count, long timeout_ns, uint* can
 extern uint* muc_task_finish_word(void* task);
 extern uint* muc_task_blocking_finish_word(void* job);
 
+// Per-execution-context task-local slot (runtime-abi 8.3; 16 S16.5.R02).
+extern byte* muc_task_local_get();
+extern void muc_task_local_set(byte* context);
+
 internal struct __TaskExceptionRecord {
     void* type_descriptor;
     void* payload;
@@ -576,4 +580,64 @@ public Result<R[], JoinError> parallel_map<A, R>(A[] items, delegate (A) => R bo
     }
     if first != null { return Err(move first); }
     return Ok((move results).into_array());
+}
+
+// ---- Task-local context (stage B6) ----
+// The runtime keeps one opaque `byte*` context slot per execution context (each `spawn`
+// fiber, `blocking` job, `std.thread` root and the main root task). The slot starts null
+// for every spawned task (a child never inherits its creator's context), follows its
+// task across carrier migration, and is not shared with other tasks.
+
+// Current task's context pointer (null when unset).
+public byte* task_local() {
+    // SAFETY: runtime read of the current execution context's task-local slot.
+    unsafe { return muc_task_local_get(); }
+}
+
+// Replaces the current task's context pointer (no ownership transfer: the slot holds a
+// borrowed pointer and task completion does not drop anything).
+public void set_task_local(byte* context) {
+    // SAFETY: runtime write of the current execution context's task-local slot.
+    unsafe { muc_task_local_set(context); }
+}
+
+// Scoped task-local override: installs `context` for the scope and restores the value
+// observed before the scope on destruction, including while unwinding an exception.
+// Moving the scope transfers the restore duty to the destination.
+public nocopy struct TaskLocalScope {
+private:
+    byte* __previous;
+    bool __active;
+
+    private void __restore() {
+        if __active {
+            __active = false;
+            set_task_local(__previous);
+        }
+    }
+
+public:
+    public TaskLocalScope(byte* context) {
+        __previous = task_local();
+        __active = true;
+        set_task_local(context);
+    }
+
+    public TaskLocalScope(move TaskLocalScope other) {
+        __previous = other.__previous;
+        __active = other.__active;
+        other.__active = false;
+    }
+
+    public void operator=(move TaskLocalScope other) {
+        if &other == this { return; }
+        __restore();
+        __previous = other.__previous;
+        __active = other.__active;
+        other.__active = false;
+    }
+
+    public ~TaskLocalScope() {
+        __restore();
+    }
 }
