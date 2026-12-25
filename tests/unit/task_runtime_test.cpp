@@ -580,11 +580,19 @@ MU_TEST(task, wait32_validates_arguments_and_rechecks_value) {
   alignas(8) std::uint32_t word = 0;
   CHECK_EQ(muc_rt_wait32(reinterpret_cast<char*>(&word) + 1, 0, -1),
            MUC_WAIT_INVALID);
-  CHECK_EQ(muc_rt_wait32(&word, 0, 0), MUC_WAIT_INVALID);
+  // timeout 0 checks once and reports timeout without parking or initializing.
+  CHECK_EQ(muc_rt_wait32(&word, 0, 0), MUC_WAIT_TIMEOUT);
   // Value already differs from expected: return without blocking or initializing.
   word = 7;
   CHECK_EQ(muc_rt_wait32(&word, 0, -1), MUC_WAIT_OK);
-  CHECK_EQ(muc_rt_wait32(&word, 7, 100), MUC_WAIT_INVALID);
+  CHECK_EQ(muc_rt_wait32(&word, 7, 0), MUC_WAIT_TIMEOUT);
+  CHECK_EQ(muc_rt_wait32(&word, 0, 100), MUC_WAIT_OK);
+  CHECK_EQ(muc_rt_wait_many(nullptr, 0, -1, nullptr, nullptr), MUC_WAIT_INVALID);
+  MucWaitWord bad_word;
+  bad_word.address = reinterpret_cast<char*>(&word) + 1;
+  bad_word.expected = 0;
+  size_t index = 99;
+  CHECK_EQ(muc_rt_wait_many(&bad_word, 1, -1, nullptr, &index), MUC_WAIT_INVALID);
   muc_rt_wake32(&word, 1);  // no waiter: no-op
   muc_rt_wake32(&word, 0);
 }
@@ -899,6 +907,118 @@ MU_TEST(task, wait32_wakes_only_waiters_on_the_same_address) {
   CHECK_EQ(finished_second.load(), 1);
   CHECK_EQ(muc_task_join(first, nullptr), MUC_TASK_OK);
   CHECK_EQ(muc_task_join(second, nullptr), MUC_TASK_OK);
+  muc_task_runtime_shutdown();
+}
+
+namespace {
+
+struct TimedWaitProbe {
+  alignas(8) std::uint32_t word = 0;
+  int status = -1;
+  double elapsed_ms = 0.0;
+};
+
+void timed_wait_entry(void* argument) {
+  auto* probe = static_cast<TimedWaitProbe*>(argument);
+  const auto start = std::chrono::steady_clock::now();
+  probe->status =
+      static_cast<int>(muc_rt_wait32(&probe->word, 0, 20ll * 1000ll * 1000ll));
+  const auto end = std::chrono::steady_clock::now();
+  probe->elapsed_ms = std::chrono::duration<double, std::milli>(end - start).count();
+}
+
+struct SleepOrderProbe {
+  std::atomic<int> ran_b{0};
+  int a_saw_b_after_sleep = 0;
+};
+
+void sleep_order_a_entry(void* argument) {
+  auto* probe = static_cast<SleepOrderProbe*>(argument);
+  muc_task_sleep_ns(20ll * 1000ll * 1000ll);
+  probe->a_saw_b_after_sleep = probe->ran_b.load();
+}
+
+void sleep_order_b_entry(void* argument) {
+  auto* probe = static_cast<SleepOrderProbe*>(argument);
+  probe->ran_b.store(1);
+}
+
+struct WaitManyProbe {
+  alignas(8) std::uint32_t first = 0;
+  alignas(8) std::uint32_t second = 0;
+  alignas(8) std::uint32_t cancel = 0;
+  std::atomic<int> entered{0};
+  int status = -1;
+  size_t out_index = 99;
+  int use_cancel = 0;
+};
+
+void wait_many_entry(void* argument) {
+  auto* probe = static_cast<WaitManyProbe*>(argument);
+  probe->entered.fetch_add(1);
+  MucWaitWord words[2];
+  words[0].address = &probe->first;
+  words[0].expected = 0;
+  words[1].address = &probe->second;
+  words[1].expected = 0;
+  const uint32_t* cancel = probe->use_cancel != 0 ? &probe->cancel : nullptr;
+  probe->status =
+      static_cast<int>(muc_rt_wait_many(words, 2, -1, cancel, &probe->out_index));
+}
+
+}  // namespace
+
+MU_TEST(task, wait32_timeout_parks_task_and_returns_timeout) {
+  CHECK_EQ(init_single(), MUC_TASK_OK);
+  TimedWaitProbe probe;
+  MucTask* task = nullptr;
+  CHECK_EQ(muc_task_spawn(timed_wait_entry, &probe, 0, &task), MUC_TASK_OK);
+  CHECK_EQ(muc_task_join(task, nullptr), MUC_TASK_OK);
+  CHECK_EQ(probe.status, static_cast<int>(MUC_WAIT_TIMEOUT));
+  CHECK(probe.elapsed_ms >= 5.0);
+  muc_task_runtime_shutdown();
+}
+
+MU_TEST(task, sleep_parks_task_and_other_tasks_run) {
+  CHECK_EQ(init_single(), MUC_TASK_OK);
+  SleepOrderProbe probe;
+  MucTask* sleeper = nullptr;
+  MucTask* runner = nullptr;
+  CHECK_EQ(muc_task_spawn(sleep_order_a_entry, &probe, 0, &sleeper), MUC_TASK_OK);
+  CHECK_EQ(muc_task_spawn(sleep_order_b_entry, &probe, 0, &runner), MUC_TASK_OK);
+  CHECK_EQ(muc_task_join(sleeper, nullptr), MUC_TASK_OK);
+  CHECK_EQ(muc_task_join(runner, nullptr), MUC_TASK_OK);
+  CHECK_EQ(probe.a_saw_b_after_sleep, 1);
+  muc_task_runtime_shutdown();
+}
+
+MU_TEST(task, wait_many_returns_woken_word_index) {
+  CHECK_EQ(init_single(), MUC_TASK_OK);
+  WaitManyProbe probe;
+  MucTask* task = nullptr;
+  CHECK_EQ(muc_task_spawn(wait_many_entry, &probe, 0, &task), MUC_TASK_OK);
+  muc_task_yield();  // lets the waiter register and park
+  CHECK_EQ(probe.entered.load(), 1);
+  __atomic_store_n(&probe.second, 1u, __ATOMIC_RELEASE);
+  muc_rt_wake32(&probe.second, -1);
+  CHECK_EQ(muc_task_join(task, nullptr), MUC_TASK_OK);
+  CHECK_EQ(probe.status, static_cast<int>(MUC_WAIT_OK));
+  CHECK_EQ(probe.out_index, static_cast<size_t>(1));
+  muc_task_runtime_shutdown();
+}
+
+MU_TEST(task, wait_many_cancel_word_wakes_with_canceled) {
+  CHECK_EQ(init_single(), MUC_TASK_OK);
+  WaitManyProbe probe;
+  probe.use_cancel = 1;
+  MucTask* task = nullptr;
+  CHECK_EQ(muc_task_spawn(wait_many_entry, &probe, 0, &task), MUC_TASK_OK);
+  muc_task_yield();  // lets the waiter register and park
+  CHECK_EQ(probe.entered.load(), 1);
+  __atomic_store_n(&probe.cancel, 1u, __ATOMIC_RELEASE);
+  muc_rt_wake32(&probe.cancel, -1);
+  CHECK_EQ(muc_task_join(task, nullptr), MUC_TASK_OK);
+  CHECK_EQ(probe.status, static_cast<int>(MUC_WAIT_CANCELED));
   muc_task_runtime_shutdown();
 }
 

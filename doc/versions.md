@@ -6690,6 +6690,35 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 910 — 2026-12-26
+
+Wait-primitive v2, runtime part (decision 167, stage A1): timed waits, cancellation and
+`wait_many`, plus task-aware `std.time.sleep`.
+
+- **Runtime (`runtime/task/muc_task.{h,c}`)**: `muc_rt_wait32` accepts `timeout_ns >= 0`
+  (relative nanoseconds; 0 checks once and returns `MUC_WAIT_TIMEOUT`); `MUC_WAIT_INVALID`
+  is reserved for null/misaligned arguments. The wait table registers one link per waited
+  word on a stack-local waiter node: added `MucWaitWord`,
+  `muc_rt_wait_many(words, count, timeout_ns, cancel_word, out_index)` and
+  `MUC_WAIT_CANCELED` (a non-zero `cancel_word` observed with acquire loads; cancelers
+  store non-zero then call `muc_rt_wake32(cancel_word, -1)`). Deadline timers live on the
+  waiter stack in an ordered runtime timer queue; carriers advance expired timers at
+  scheduling points and bound their idle condition wait by the nearest deadline
+  (OS-thread waiters use a timed condition wait directly). Added `muc_task_sleep_ns`
+  (carrier tasks park until the deadline; `std.thread` roots and plain OS threads sleep
+  the OS thread). Without preemption (stage A3) a CPU-bound task still delays timers on
+  its carrier.
+- **Standard library (`libs/std/time.mu`)**: `sleep` calls `muc_task_sleep_ns` in parallel
+  builds (`#if is_single_threaded` keeps `platform_sleep`).
+- **Tests**: updated `wait32_validates_arguments_and_rechecks_value`; added
+  `wait32_timeout_parks_task_and_returns_timeout`, `sleep_parks_task_and_other_tasks_run`,
+  `wait_many_returns_woken_word_index`, `wait_many_cancel_word_wakes_with_canceled`.
+- **Verification**: Windows full CTest 348/348 (unit 673/673; regression 1632/1632 in both
+  unwind and pending modes).
+- **Performance/size**: no L1 benchmark or linked-size measurement; no faster/smaller
+  claim. The wait path adds one bucket link per waited word and a stack timer node for
+  timed waits.
+
 #### build 909 — 2026-12-25
 
 Unify value formatting behind `to_string()` (decision 166).

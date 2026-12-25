@@ -8,6 +8,10 @@ use std.comptime;
 // std.time — physical duration, monotonic clock point, and thread sleep.
 // See spec/lib_spec/datetime-api.md §2.
 
+// Task-runtime sleep hook (wait-primitive v2): parks a carrier task until its deadline;
+// non-task contexts fall back to an OS sleep inside the runtime.
+extern void muc_task_sleep_ns(long nanoseconds);
+
 private const long INT64_MAX = 9223372036854775807;
 private const long INT64_MIN = -9223372036854775807 - 1;
 
@@ -312,7 +316,14 @@ public:
 public void sleep(Duration duration) {
     const long nanoseconds = duration.as_nanoseconds();
     if nanoseconds <= 0 { return; }
-    // TODO: park the current task through runtime timers once the timer wheel lands; for 0.1
-    // this blocks the calling OS thread.
+#if is_single_threaded {
+    // Single-threaded builds have no task runtime: block the OS thread.
     platform_sleep(nanoseconds);
+}
+#else {
+    // Task-aware: a carrier task (including the main root task) parks until the runtime
+    // timer fires; std.thread root tasks and plain OS threads sleep the OS thread.
+    // SAFETY: runtime sleep hook parks a carrier task or sleeps a plain OS thread.
+    unsafe { muc_task_sleep_ns(nanoseconds); }
+}
 }

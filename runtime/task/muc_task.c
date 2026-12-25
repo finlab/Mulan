@@ -29,8 +29,10 @@
 #endif
 #include <windows.h>
 #else
+#include <errno.h>
 #include <pthread.h>
 #include <sys/mman.h>
+#include <time.h>
 #include <unistd.h>
 #if !defined(MAP_ANONYMOUS) && defined(MAP_ANON)
 #define MAP_ANONYMOUS MAP_ANON
@@ -69,6 +71,7 @@ typedef enum MucTaskState {
 } MucTaskState;
 
 typedef struct MucCarrier MucCarrier;
+typedef struct MucTimer MucTimer;
 
 #if defined(_WIN32)
 typedef CRITICAL_SECTION MucMutex;
@@ -133,6 +136,7 @@ typedef struct MucRuntime {
   size_t running_tasks;
   int root_lock_depth;
   void* root_local;
+  MucTimer* timers;  // armed deadline timers sorted by ascending deadline
   // Main thread root task (id 1): runs on the main OS stack, pinned to carrier 0.
   MucTask root_task;
   MucStack root_dispatch_stack;
@@ -183,21 +187,49 @@ typedef struct MucOsThread {
   uint32_t finished;  // atomic; also the wait32 word for join
 } MucOsThread;
 
-// Address-keyed wait table for `muc_rt_wait32`/`muc_rt_wake32`. Buckets are protected
-// by g_runtime.lock. Wait nodes live on the waiting task's fiber stack (stable across
-// suspension) or on the waiting OS thread's stack; wake unlinks them before returning.
+// Address-keyed wait table for `muc_rt_wait32` / `muc_rt_wake32` / `muc_rt_wait_many`.
+// A waiter node registers one link per waited word. Links live on the waiting task's
+// fiber stack (stable across suspension) or on the waiting OS thread's stack; wake and
+// timer expiry unlink them before the waiter returns. All table and timer state is
+// protected by g_runtime.lock.
 #define MUC_WAIT_BUCKETS 64u
-typedef struct MucWaitNode {
-  struct MucWaitNode* next;
-  struct MucWaitNode* prev;
-  void* address;  // exact wait word (buckets may hold several addresses)
-  MucTask* task;  // non-NULL for a fiber task waiter, NULL for an OS-thread waiter
-  int woken;      // OS-thread waiter flag
-  MucCond cond;   // OS-thread waiter condition variable
-} MucWaitNode;
 
-static MucWaitNode* g_wait_buckets[MUC_WAIT_BUCKETS];
-static MucWaitNode* g_wait_bucket_tails[MUC_WAIT_BUCKETS];
+typedef struct MucWaitNode MucWaitNode;
+
+typedef struct MucWaitLink {
+  struct MucWaitLink* next;
+  struct MucWaitLink* prev;
+  void* address;   // exact wait word (buckets may hold several addresses)
+  MucWaitNode* owner;
+  size_t index;    // index of the waited word
+  int linked;      // 1 while linked in a bucket
+  int cancel_link; // 1 for the optional cancel-word slot
+} MucWaitLink;
+
+// Deadline timer used by timed waits and sleeps. Timers live on the waiter's stack; the
+// queue (g_runtime.timers) holds armed timers sorted by ascending deadline.
+struct MucTimer {
+  struct MucTimer* next;
+  struct MucTimer* prev;
+  uint64_t deadline_ns;  // monotonic
+  MucWaitNode* owner;    // timed wait node to wake, or NULL for a bare sleep
+  MucTask* sleep_task;   // bare sleep target
+  int armed;
+};
+
+struct MucWaitNode {
+  MucTask* task;       // non-NULL for a carrier task waiter, NULL for an OS-thread waiter
+  int woken;           // 0 while waiting; set by wake, cancel or timer expiry
+  int status;          // MUC_WAIT_* reported to the waiter
+  size_t woken_index;  // word index (or cancel slot) that woke the waiter
+  MucWaitLink* links;  // array of link_count stack-local links
+  size_t link_count;
+  MucTimer timer;      // deadline timer (carrier task waiters only)
+  MucCond cond;        // OS-thread waiter condition variable
+};
+
+static MucWaitLink* g_wait_buckets[MUC_WAIT_BUCKETS];
+static MucWaitLink* g_wait_bucket_tails[MUC_WAIT_BUCKETS];
 
 // Releases one boundary exception record's payload outside the scheduler lock. The drop
 // hook is the dynamic class drop function captured at the task boundary.
@@ -206,19 +238,38 @@ static void release_exception_record(void* payload, void (*drop)(void*)) {
   drop(payload);
 }
 
-static void wait_bucket_append_locked(unsigned bucket, MucWaitNode* node) {
-  node->next = NULL;
-  node->prev = g_wait_bucket_tails[bucket];
-  if (node->prev != NULL) {
-    node->prev->next = node;
+static void wait_bucket_append_locked(unsigned bucket, MucWaitLink* link) {
+  link->next = NULL;
+  link->prev = g_wait_bucket_tails[bucket];
+  if (link->prev != NULL) {
+    link->prev->next = link;
   } else {
-    g_wait_buckets[bucket] = node;
+    g_wait_buckets[bucket] = link;
   }
-  g_wait_bucket_tails[bucket] = node;
+  g_wait_bucket_tails[bucket] = link;
+  link->linked = 1;
 }
 
 static unsigned wait_bucket_index(void* address) {
   return (unsigned)((((uintptr_t)address) >> 2) & (MUC_WAIT_BUCKETS - 1u));
+}
+
+static void wait_link_remove_locked(MucWaitLink* link) {
+  if (!link->linked) return;
+  const unsigned bucket = wait_bucket_index(link->address);
+  if (link->prev != NULL) {
+    link->prev->next = link->next;
+  } else {
+    g_wait_buckets[bucket] = link->next;
+  }
+  if (link->next != NULL) {
+    link->next->prev = link->prev;
+  } else {
+    g_wait_bucket_tails[bucket] = link->prev;
+  }
+  link->next = NULL;
+  link->prev = NULL;
+  link->linked = 0;
 }
 
 // A task may resume on a different carrier thread after a context switch; volatile keeps
@@ -270,6 +321,66 @@ static void cond_wait(MucCond* cond, MucMutex* mutex) {
 }
 static void cond_broadcast(MucCond* cond) { pthread_cond_broadcast(cond); }
 #endif
+
+// Monotonic nanosecond clock for deadline timers and sleep. Not an ABI surface: the
+// runtime only compares its own readings.
+static uint64_t monotonic_now_ns(void) {
+#if defined(_WIN32)
+  static volatile LONG64 g_qpc_frequency = 0;
+  if (g_qpc_frequency == 0) {
+    LARGE_INTEGER frequency;
+    QueryPerformanceFrequency(&frequency);
+    InterlockedCompareExchange64(&g_qpc_frequency, frequency.QuadPart, 0);
+  }
+  LARGE_INTEGER counter;
+  QueryPerformanceCounter(&counter);
+  const uint64_t ticks = (uint64_t)counter.QuadPart;
+  const uint64_t frequency = (uint64_t)g_qpc_frequency;
+  // Split whole seconds and remainder before scaling so the multiply cannot overflow.
+  return (ticks / frequency) * 1000000000ull +
+         ((ticks % frequency) * 1000000000ull) / frequency;
+#else
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+#endif
+}
+
+// Waits on `cond` (runtime lock held) until woken or `deadline_ns` (monotonic) passes.
+// Returns 1 when the deadline passed without a wake, 0 when woken.
+static int cond_wait_until(MucCond* cond, MucMutex* mutex, uint64_t deadline_ns) {
+  const uint64_t now = monotonic_now_ns();
+  if (now >= deadline_ns) return 1;
+  const uint64_t remaining = deadline_ns - now;
+#if defined(_WIN32)
+  DWORD ms = (DWORD)((remaining + 999999ull) / 1000000ull);
+  if (ms == 0) ms = 1;
+  const BOOL woken = SleepConditionVariableCS(cond, mutex, ms);
+  return woken == 0 ? 1 : 0;
+#else
+  struct timespec ts;
+  clock_gettime(CLOCK_REALTIME, &ts);
+  const uint64_t real_ns =
+      (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec + remaining;
+  ts.tv_sec = (time_t)(real_ns / 1000000000ull);
+  ts.tv_nsec = (long)(real_ns % 1000000000ull);
+  return pthread_cond_timedwait(cond, mutex, &ts) == ETIMEDOUT ? 1 : 0;
+#endif
+}
+
+static void os_sleep_ns(uint64_t nanoseconds) {
+#if defined(_WIN32)
+  const DWORD ms = (DWORD)((nanoseconds + 999999ull) / 1000000ull);
+  Sleep(ms == 0 ? 1u : ms);
+#else
+  struct timespec ts;
+  ts.tv_sec = (time_t)(nanoseconds / 1000000000ull);
+  ts.tv_nsec = (long)(nanoseconds % 1000000000ull);
+  while (nanosleep(&ts, &ts) != 0) {
+    if (errno != EINTR) break;
+  }
+#endif
+}
 
 static _Noreturn void runtime_abort(const char* message) {
   fprintf(stderr, "muc: task runtime: %s\n", message);
@@ -495,6 +606,78 @@ static void wake_waiters_locked(MucTask** waiters) {
   }
 }
 
+static void wait_node_unlink_links_locked(MucWaitNode* node) {
+  for (size_t i = 0; i < node->link_count; ++i) {
+    wait_link_remove_locked(&node->links[i]);
+  }
+}
+
+static void timer_insert_locked(MucTimer* timer) {
+  MucTimer* cur = g_runtime.timers;
+  timer->armed = 1;
+  timer->prev = NULL;
+  if (cur == NULL || timer->deadline_ns < cur->deadline_ns) {
+    timer->next = cur;
+    if (cur != NULL) cur->prev = timer;
+    g_runtime.timers = timer;
+    return;
+  }
+  while (cur->next != NULL && cur->next->deadline_ns <= timer->deadline_ns) {
+    cur = cur->next;
+  }
+  timer->next = cur->next;
+  if (cur->next != NULL) cur->next->prev = timer;
+  cur->next = timer;
+  timer->prev = cur;
+}
+
+static void timer_remove_locked(MucTimer* timer) {
+  if (!timer->armed) return;
+  if (timer->prev != NULL) {
+    timer->prev->next = timer->next;
+  } else {
+    g_runtime.timers = timer->next;
+  }
+  if (timer->next != NULL) timer->next->prev = timer->prev;
+  timer->next = NULL;
+  timer->prev = NULL;
+  timer->armed = 0;
+}
+
+static uint64_t timer_next_deadline_locked(void) {
+  return g_runtime.timers != NULL ? g_runtime.timers->deadline_ns : 0;
+}
+
+// Completes a waiting node exactly once: marks it woken with `status`, unlinks its
+// registrations, disarms its timer and wakes the waiter.
+static void wait_node_complete_locked(MucWaitNode* node, int status, size_t index) {
+  if (node->woken) return;
+  node->woken = 1;
+  node->status = status;
+  node->woken_index = index;
+  wait_node_unlink_links_locked(node);
+  if (node->timer.armed) timer_remove_locked(&node->timer);
+  if (node->task != NULL) {
+    wake_task_locked(node->task);
+  } else {
+    cond_broadcast(&node->cond);
+  }
+}
+
+// Wakes every timer whose deadline has passed. Called with the runtime lock held at
+// carrier scheduling points and after timed waits.
+static void timer_advance_locked(uint64_t now_ns) {
+  while (g_runtime.timers != NULL && g_runtime.timers->deadline_ns <= now_ns) {
+    MucTimer* timer = g_runtime.timers;
+    timer_remove_locked(timer);
+    if (timer->owner != NULL) {
+      wait_node_complete_locked(timer->owner, MUC_WAIT_TIMEOUT, 0);
+    } else if (timer->sleep_task != NULL) {
+      wake_task_locked(timer->sleep_task);
+    }
+  }
+}
+
 static int task_finished_locked(const MucTask* task) {
   return task->state == MUC_TASK_DONE && task->running_on == NULL;
 }
@@ -580,10 +763,17 @@ static void carrier_worker_run(MucCarrier* carrier) {
   mutex_lock(&g_runtime.lock);
   for (;;) {
     MucTask* next = NULL;
-    while (!g_runtime.shutting_down &&
-           (next = carrier_take_task_locked(carrier)) == NULL) {
+    while (!g_runtime.shutting_down) {
+      timer_advance_locked(monotonic_now_ns());
+      next = carrier_take_task_locked(carrier);
+      if (next != NULL) break;
+      const uint64_t deadline_ns = timer_next_deadline_locked();
       carrier->sleeping = 1;
-      cond_wait(&g_runtime.work_cond, &g_runtime.lock);
+      if (deadline_ns != 0) {
+        cond_wait_until(&g_runtime.work_cond, &g_runtime.lock, deadline_ns);
+      } else {
+        cond_wait(&g_runtime.work_cond, &g_runtime.lock);
+      }
       carrier->sleeping = 0;
     }
     if (next == NULL) {
@@ -775,8 +965,10 @@ static void carrier0_dispatch_entry(void) {
   }
   for (;;) {
     MucTask* next = NULL;
-    while (!g_runtime.shutting_down &&
-           (next = carrier_take_task_locked(carrier)) == NULL) {
+    while (!g_runtime.shutting_down) {
+      timer_advance_locked(monotonic_now_ns());
+      next = carrier_take_task_locked(carrier);
+      if (next != NULL) break;
       if (root->state == MUC_TASK_READY) {
         root->state = MUC_TASK_RUNNING;
         root->running_on = carrier;
@@ -784,8 +976,13 @@ static void carrier0_dispatch_entry(void) {
         next = root;
         break;
       }
+      const uint64_t deadline_ns = timer_next_deadline_locked();
       carrier->sleeping = 1;
-      cond_wait(&g_runtime.work_cond, &g_runtime.lock);
+      if (deadline_ns != 0) {
+        cond_wait_until(&g_runtime.work_cond, &g_runtime.lock, deadline_ns);
+      } else {
+        cond_wait(&g_runtime.work_cond, &g_runtime.lock);
+      }
       carrier->sleeping = 0;
     }
     if (next == NULL) {
@@ -1702,56 +1899,139 @@ void muc_task_rwlock_write_unlock(MucTaskRwLock* lock) {
   mutex_unlock(&g_runtime.lock);
 }
 
-MucWaitStatus muc_rt_wait32(void* address, uint32_t expected, int64_t timeout_ns) {
-  if (address == NULL || (((uintptr_t)address) & 3u) != 0) return MUC_WAIT_INVALID;
-  if (timeout_ns >= 0) return MUC_WAIT_INVALID;
-  uint32_t* word = (uint32_t*)address;
-  if (__atomic_load_n(word, __ATOMIC_ACQUIRE) != expected) return MUC_WAIT_OK;
+// Shared wait core for wait32/wait_many. Validates arguments, re-checks the words under
+// the runtime lock, registers stack-local links and an optional deadline timer, then
+// parks (carrier task) or blocks on a per-waiter condition variable (OS thread).
+static MucWaitStatus wait_words(const MucWaitWord* words, size_t count, int64_t timeout_ns,
+                                const uint32_t* cancel_word, size_t* out_index) {
+  if (out_index != NULL) *out_index = 0;
+  if (words == NULL || count == 0) return MUC_WAIT_INVALID;
+  for (size_t i = 0; i < count; ++i) {
+    if (words[i].address == NULL || (((uintptr_t)words[i].address) & 3u) != 0) {
+      return MUC_WAIT_INVALID;
+    }
+  }
+  const int has_cancel = cancel_word != NULL ? 1 : 0;
+  if (has_cancel) {
+    if ((((uintptr_t)cancel_word) & 3u) != 0) return MUC_WAIT_INVALID;
+    if (__atomic_load_n(cancel_word, __ATOMIC_ACQUIRE) != 0u) return MUC_WAIT_CANCELED;
+  }
+  for (size_t i = 0; i < count; ++i) {
+    if (__atomic_load_n((const uint32_t*)words[i].address, __ATOMIC_ACQUIRE) !=
+        words[i].expected) {
+      if (out_index != NULL) *out_index = i;
+      return MUC_WAIT_OK;
+    }
+  }
+  if (timeout_ns == 0) return MUC_WAIT_TIMEOUT;
   check_no_yield_locked();
   if (!g_runtime.initialized) {
     // A lock/condvar outside any task triggers the same lazy initialization a first
     // spawn would; std.sync programs without tasks still get a usable wait table.
     if (muc_task_runtime_init() != MUC_TASK_OK) return MUC_WAIT_INVALID;
   }
-  const unsigned bucket = wait_bucket_index(address);
+
+  const size_t link_count = count + (has_cancel ? 1u : 0u);
+  MucWaitLink links[link_count];  // stack-local registrations; wake unlinks before return
+  MucWaitNode node;
+  memset(&node, 0, sizeof(node));
+  node.task = NULL;
+  node.links = links;
+  node.link_count = link_count;
+  for (size_t i = 0; i < link_count; ++i) {
+    memset(&links[i], 0, sizeof(links[i]));
+    links[i].owner = &node;
+    links[i].index = i;
+    if (i < count) {
+      links[i].address = words[i].address;
+    } else {
+      links[i].address = (void*)(uintptr_t)cancel_word;
+      links[i].cancel_link = 1;
+    }
+  }
+
   MucTask* self = current_task_tls();
-  if (self != NULL && tls_carrier != NULL) {
-    MucWaitNode node;
-    node.next = NULL;
-    node.address = address;
+  const int carrier_task = self != NULL && tls_carrier != NULL;
+  if (carrier_task) {
     node.task = self;
-    node.woken = 0;
-    mutex_lock(&g_runtime.lock);
-    if (__atomic_load_n(word, __ATOMIC_ACQUIRE) != expected) {
+  } else if (!cond_init(&node.cond)) {
+    return MUC_WAIT_INVALID;
+  }
+  const uint64_t deadline_ns =
+      timeout_ns > 0 ? monotonic_now_ns() + (uint64_t)timeout_ns : 0;
+
+  mutex_lock(&g_runtime.lock);
+  // Re-check under the lock so a concurrent wake cannot slip in before registration.
+  if (has_cancel && __atomic_load_n(cancel_word, __ATOMIC_ACQUIRE) != 0u) {
+    mutex_unlock(&g_runtime.lock);
+    if (!carrier_task) cond_destroy(&node.cond);
+    return MUC_WAIT_CANCELED;
+  }
+  for (size_t i = 0; i < count; ++i) {
+    if (__atomic_load_n((const uint32_t*)words[i].address, __ATOMIC_ACQUIRE) !=
+        words[i].expected) {
       mutex_unlock(&g_runtime.lock);
+      if (!carrier_task) cond_destroy(&node.cond);
+      if (out_index != NULL) *out_index = i;
       return MUC_WAIT_OK;
     }
-    wait_bucket_append_locked(bucket, &node);
+  }
+  for (size_t i = 0; i < link_count; ++i) {
+    wait_bucket_append_locked(wait_bucket_index(links[i].address), &links[i]);
+  }
+  if (carrier_task) {
+    if (deadline_ns != 0) {
+      node.timer.deadline_ns = deadline_ns;
+      node.timer.owner = &node;
+      timer_insert_locked(&node.timer);
+    }
     check_no_yield_locked();
     self->state = MUC_TASK_BLOCKED;
     mutex_unlock(&g_runtime.lock);
     muc_ctx_switch(&self->context, &current_carrier_tls()->root_context);
-    return MUC_WAIT_OK;
-  }
-  // Plain OS thread (or the main thread before it becomes a root task): block on a
-  // per-waiter condition variable while releasing the wait-table lock.
-  MucWaitNode node;
-  node.next = NULL;
-  node.address = address;
-  node.task = NULL;
-  node.woken = 0;
-  if (!cond_init(&node.cond)) return MUC_WAIT_INVALID;
-  mutex_lock(&g_runtime.lock);
-  if (__atomic_load_n(word, __ATOMIC_ACQUIRE) != expected) {
+    mutex_lock(&g_runtime.lock);
+    // Wake/timer expiry normally unlinked everything already; clean up defensively.
+    wait_node_unlink_links_locked(&node);
+    if (node.timer.armed) timer_remove_locked(&node.timer);
+    const int status = node.status;
+    const size_t index = node.woken_index;
     mutex_unlock(&g_runtime.lock);
-    cond_destroy(&node.cond);
-    return MUC_WAIT_OK;
+    if (status == MUC_WAIT_OK && out_index != NULL) *out_index = index;
+    return (MucWaitStatus)status;
   }
-  wait_bucket_append_locked(bucket, &node);
-  while (!node.woken) cond_wait(&node.cond, &g_runtime.lock);
+
+  // Plain OS thread (or a thread-root task / main thread before it becomes a root task):
+  // block on a per-waiter condition variable while releasing the wait-table lock.
+  while (!node.woken) {
+    if (deadline_ns != 0) {
+      if (cond_wait_until(&node.cond, &g_runtime.lock, deadline_ns) && !node.woken) {
+        node.woken = 1;
+        node.status = MUC_WAIT_TIMEOUT;
+        node.woken_index = 0;
+        wait_node_unlink_links_locked(&node);
+      }
+    } else {
+      cond_wait(&node.cond, &g_runtime.lock);
+    }
+  }
+  const int status = node.status;
+  const size_t index = node.woken_index;
   mutex_unlock(&g_runtime.lock);
   cond_destroy(&node.cond);
-  return MUC_WAIT_OK;
+  if (status == MUC_WAIT_OK && out_index != NULL) *out_index = index;
+  return (MucWaitStatus)status;
+}
+
+MucWaitStatus muc_rt_wait32(void* address, uint32_t expected, int64_t timeout_ns) {
+  MucWaitWord word;
+  word.address = address;
+  word.expected = expected;
+  return wait_words(&word, 1, timeout_ns, NULL, NULL);
+}
+
+MucWaitStatus muc_rt_wait_many(const MucWaitWord* words, size_t count, int64_t timeout_ns,
+                               const uint32_t* cancel_word, size_t* out_index) {
+  return wait_words(words, count, timeout_ns, cancel_word, out_index);
 }
 
 void muc_rt_wake32(void* address, int32_t count) {
@@ -1759,39 +2039,53 @@ void muc_rt_wake32(void* address, int32_t count) {
   if (!g_runtime.initialized) return;
   const unsigned bucket = wait_bucket_index(address);
   int woken_tasks = 0;
-  mutex_lock(&g_runtime.lock);
   int32_t woken = 0;
-  MucWaitNode* node = g_wait_buckets[bucket];
-  while (node != NULL && (count < 0 || woken < count)) {
-    MucWaitNode* next = node->next;
-    if (node->address == address) {
-      if (node->prev != NULL) {
-        node->prev->next = node->next;
-      } else {
-        g_wait_buckets[bucket] = node->next;
+  mutex_lock(&g_runtime.lock);
+  for (;;) {
+    int woke_one = 0;
+    for (MucWaitLink* link = g_wait_buckets[bucket]; link != NULL; link = link->next) {
+      if (link->address != address) continue;
+      if (count > 0 && woken >= count) break;
+      MucWaitNode* node = link->owner;
+      if (link->cancel_link &&
+          __atomic_load_n((const uint32_t*)link->address, __ATOMIC_ACQUIRE) == 0u) {
+        continue;
       }
-      if (node->next != NULL) {
-        node->next->prev = node->prev;
-      } else {
-        g_wait_bucket_tails[bucket] = node->prev;
-      }
-      node->next = NULL;
-      node->prev = NULL;
+      if (node->woken) continue;
       ++woken;
-      if (node->task != NULL) {
-        MucTask* task = node->task;
-        if (task->state == MUC_TASK_BLOCKED) {
-          task->state = MUC_TASK_READY;
-          if (task->running_on == NULL) enqueue_task_locked(task);
-          ++woken_tasks;
-        }
-      } else {
-        node->woken = 1;
-        cond_broadcast(&node->cond);
-      }
+      if (node->task != NULL) ++woken_tasks;
+      wait_node_complete_locked(node,
+                                link->cancel_link ? MUC_WAIT_CANCELED : MUC_WAIT_OK,
+                                link->index);
+      woke_one = 1;
+      break;  // the bucket list changed: restart the scan from the head
     }
-    node = next;
+    if (!woke_one) break;
+    if (count > 0 && woken >= count) break;
   }
   if (woken_tasks > 0) cond_broadcast(&g_runtime.work_cond);
+  mutex_unlock(&g_runtime.lock);
+}
+
+void muc_task_sleep_ns(int64_t nanoseconds) {
+  if (nanoseconds <= 0) return;
+  MucTask* self = current_task_tls();
+  if (self == NULL || tls_carrier == NULL) {
+    // std.thread root tasks and plain OS threads: OS sleep.
+    os_sleep_ns((uint64_t)nanoseconds);
+    return;
+  }
+  MucTimer timer;
+  memset(&timer, 0, sizeof(timer));
+  timer.deadline_ns = monotonic_now_ns() + (uint64_t)nanoseconds;
+  timer.sleep_task = self;
+  mutex_lock(&g_runtime.lock);
+  check_no_yield_locked();
+  timer_insert_locked(&timer);
+  self->state = MUC_TASK_BLOCKED;
+  mutex_unlock(&g_runtime.lock);
+  muc_ctx_switch(&self->context, &current_carrier_tls()->root_context);
+  mutex_lock(&g_runtime.lock);
+  if (timer.armed) timer_remove_locked(&timer);
   mutex_unlock(&g_runtime.lock);
 }

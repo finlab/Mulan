@@ -141,23 +141,44 @@ void muc_task_local_set(void* value);
 // Address-keyed blocking wait/wake (16 S16.3.R02.12, runtime-abi.md §8.3).
 // `address` must point to a 4-byte naturally aligned atomic word maintained by the
 // caller with std.atomic. `wait32`:
-//   - returns MUC_WAIT_INVALID when address is null/misaligned or timeout_ns >= 0
-//     (0.1 supports only timeout_ns < 0, i.e. infinite);
+//   - returns MUC_WAIT_INVALID when address is null/misaligned;
+//   - `timeout_ns < 0` waits forever; `timeout_ns >= 0` is a relative timeout in
+//     nanoseconds (0 checks once and returns MUC_WAIT_TIMEOUT without parking);
 //   - returns immediately when the word does not equal `expected`;
 //   - otherwise parks the current task (carrier keeps scheduling) or blocks a plain
-//     OS thread until woken. Spurious wake-ups are allowed: callers re-check the word.
+//     OS thread until woken or the deadline passes (`MUC_WAIT_TIMEOUT`). Spurious
+//     wake-ups are allowed: callers re-check the word.
 // `wake32` wakes at most `count` waiters on the same address (`count < 0` = all,
 // `count == 0` = no-op); it covers task waiters and OS-thread waiters. wait/wake are
 // wake-up hints only: they do not establish happens-before; callers order the word with
-// release/acquire. `timeout_ns >= 0` is reserved for the timer stage.
+// release/acquire.
+// `wait_many` waits on several words at once: returns MUC_WAIT_OK with `*out_index` set
+// to a woken word index, MUC_WAIT_TIMEOUT, or MUC_WAIT_CANCELED when `cancel_word`
+// (optional 4-byte atomic word) reads non-zero. Cancelling callers store a non-zero
+// value to `cancel_word` and call `muc_rt_wake32(cancel_word, -1)`.
 typedef enum MucWaitStatus {
   MUC_WAIT_OK = 0,
   MUC_WAIT_TIMEOUT = 1,
   MUC_WAIT_INVALID = 2,
+  MUC_WAIT_CANCELED = 3,
 } MucWaitStatus;
+
+typedef struct MucWaitWord {
+  void* address;
+  uint32_t expected;
+} MucWaitWord;
 
 MucWaitStatus muc_rt_wait32(void* address, uint32_t expected, int64_t timeout_ns);
 void muc_rt_wake32(void* address, int32_t count);
+MucWaitStatus muc_rt_wait_many(const MucWaitWord* words, size_t count, int64_t timeout_ns,
+                               const uint32_t* cancel_word, size_t* out_index);
+
+// Suspends the current context for at least `nanoseconds` (wait-primitive v2):
+//   - carrier task (including the main root task): parks the task until the deadline so
+//     carriers keep running other tasks;
+//   - `std.thread` root task or plain OS thread: OS sleep.
+// Negative or zero durations return immediately.
+void muc_task_sleep_ns(int64_t nanoseconds);
 
 // OS threads for `std.thread` (build 898): each spawned thread hosts its own root task
 // (a real MucTask pinned to the thread, not scheduled on the carrier pool) so the body may
