@@ -87,7 +87,7 @@ int main() {
         }
         if caught != 1 { return 18; }
 
-        String fmt = f"{ByteE.B}|{CharE.Neg}|{UShortE.Max}|{UIntE.Max}|{LongE.Big}|{LongE.Neg}|{ShortE.Min}|{IntE.Neg:x}";
+        String fmt = f"{ByteE.B}|{CharE.Neg}|{UShortE.Max}|{UIntE.Max}|{LongE.Big}|{LongE.Neg}|{ShortE.Min}|{(IntE.Neg as int):x}";
         printf(c"fmt %s\n", fmt.cstr());
 
         // C variadic promotion widens sub-int enums to int by underlying signedness.

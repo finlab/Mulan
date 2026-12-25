@@ -466,6 +466,30 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
         bool via_pointer = member.arrow;
         if (!via_pointer) {
           if (const auto owner = static_call_owner(*member.base); owner.has_value()) {
+            if (types_.is_enum(types_.unqualified(*owner))) {
+              if (member.field == interner_.intern("parse")) {
+                if (!call.type_args.empty()) {
+                  error(expr.span, DiagId::SemaTypeMismatch, "method 'parse' is not generic");
+                  return make_error(expr.span);
+                }
+                if (call.args.size() != 1 || call.args[0] == nullptr) {
+                  error(expr.span, DiagId::SemaArgumentCount,
+                        "method 'parse' expects 1 argument, got " +
+                            std::to_string(call.args.size()));
+                  return make_error(expr.span);
+                }
+                HirExprId text = build_expr(*call.args[0], string_type_);
+                if (!text.valid() || types_.is_error(unit_.expr(text).type)) {
+                  return make_error(expr.span);
+                }
+                if (types_.unqualified(unit_.expr(text).type) != string_type_) {
+                  error(expr.span, DiagId::SemaTypeMismatch,
+                        "enum parse argument must be String");
+                  return make_error(expr.span);
+                }
+                return finish(build_enum_parse(types_.unqualified(*owner), text, expr.span));
+              }
+            }
             if (types_.is_interface(*owner)) {
               const std::vector<InterfaceSig>* signatures = interface_signatures(*owner);
               const InterfaceSig* signature = nullptr;
@@ -1267,9 +1291,18 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
                   "method 'to_string' is not generic");
             return make_error(expr.span);
           }
-          const HirExprId receiver_value = unit_.add_expr(
-              receiver_type, member.base->span, hir::HirPlaceRead{*receiver});
-          return finish(build_builtin_to_string(receiver_value, expr.span));
+          bool has_override = false;
+          if (types_.is_enum(types_.unqualified(receiver_type)) ||
+              types_.is_variant(types_.unqualified(receiver_type))) {
+            const MethodResolution override_resolution =
+                resolve_method(receiver_type, member.field);
+            has_override = override_resolution.found;
+          }
+          if (!has_override) {
+            const HirExprId receiver_value = unit_.add_expr(
+                receiver_type, member.base->span, hir::HirPlaceRead{*receiver});
+            return finish(build_builtin_to_string(receiver_value, expr.span));
+          }
         }
         if (building_generic_body_) {
           HirExprId built_protocol = {};
@@ -1279,9 +1312,9 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
           }
         }
         if (!types_.is_struct(receiver_type) && !types_.is_class(receiver_type) &&
-            !types_.is_variant(receiver_type)) {
+            !types_.is_variant(receiver_type) && !types_.is_enum(receiver_type)) {
           error(expr.span, DiagId::SemaTypeMismatch,
-                "method call on a value that is not a struct, class, or variant");
+                "method call on a value that is not a struct, class, variant, or enum");
           return make_error(expr.span);
         }
         MethodResolution resolved = resolve_method(receiver_type, member.field);

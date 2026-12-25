@@ -913,7 +913,7 @@ std::optional<TypeId> HirBuilder::static_call_owner(const ast::Expr& base) {
     const auto type = peek_type(interner_.view(identifier.name));
     if (type.has_value() &&
         (types_.is_struct(*type) || types_.is_class(*type) ||
-         types_.is_interface(*type))) {
+         types_.is_interface(*type) || types_.is_enum(*type))) {
       return type;
     }
     return std::nullopt;
@@ -922,7 +922,8 @@ std::optional<TypeId> HirBuilder::static_call_owner(const ast::Expr& base) {
     const auto& type_name = static_cast<const ast::TypeNameExpr&>(base);
     if (type_name.type == nullptr) return std::nullopt;
     const TypeId type = lower_type(*type_name.type);
-    if (types_.is_struct(type) || types_.is_class(type) || types_.is_interface(type)) {
+    if (types_.is_struct(type) || types_.is_class(type) || types_.is_interface(type) ||
+        types_.is_enum(type)) {
       return type;
     }
   }

@@ -369,10 +369,10 @@ HirExprId HirBuilder::build_string_expression(const ast::Expr& expr, TypeId expe
             if (is_string_type(type)) {
               if (raw_type != string_type_) convert_to(piece, string_type_);
               piece = pad_formatted(piece, part.format, part.expression->span);
-            } else if (types_.is_integer(type) || types_.is_enum(type)) {
-              // An enum formats through its underlying integer type (03 S03.3.R02).
-              const TypeId format_type =
-                  types_.is_enum(type) ? types_.enum_underlying(type) : type;
+            } else if (types_.is_integer(type)) {
+              // An enum uses its IFormattable text; cast to its underlying integer for
+              // numeric formatting.
+              const TypeId format_type = type;
               int base = 10;
               bool uppercase = false;
               int width = 0;

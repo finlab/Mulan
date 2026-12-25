@@ -69,7 +69,7 @@ int main() {
     if f"{make_point(2)}" != "(2,3)" { return 3; }
     if f"{l}" != "L5" or l.to_string() != "L5" { return 4; }
     if f"{lab}" != "<hi>" { return 5; }
-    if f"{c}" != "2" or f"{Color.Red}" != "0" { return 6; }
+    if f"{c}" != "Blue" or f"{Color.Red}" != "Red" { return 6; }
     if s.to_string() != "abc" { return 7; }
 
     if std.fmt.to_string(42) != "42" { return 10; }
@@ -80,12 +80,12 @@ int main() {
         return 14;
     }
     if std.fmt.to_string(1.5) != "1.5" { return 15; }
-    if std.fmt.to_string(c) != "2" or std.fmt.to_string(Color.Red) != "0" { return 16; }
+    if std.fmt.to_string(c) != "Blue" or std.fmt.to_string(Color.Red) != "Red" { return 16; }
     if std.fmt.to_string(s) != "abc" { return 17; }
     if std.fmt.to_string(p) != "(3,4)" { return 18; }
     if std.fmt.to_string(lab) != "<hi>" { return 19; }
 
-    if render(9) != "9" or render(true) != "true" or render(c) != "2" or
+    if render(9) != "9" or render(true) != "true" or render(c) != "Blue" or
        render(s) != "abc" or render(p) != "(3,4)" {
         return 20;
     }

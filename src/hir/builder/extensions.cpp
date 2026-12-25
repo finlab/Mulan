@@ -45,7 +45,8 @@ bool HirBuilder::extension_func_visible(FuncId id, std::uint32_t unit) const {
   const ast::Visibility visibility =
       found != extension_func_visibility_.end() ? found->second
                                                 : ast::Visibility::Public;
-  return can_see(unit, visibility);
+  return can_see_from(conformance_consumer_override_.value_or(current_unit_), unit,
+                      visibility);
 }
 
 void HirBuilder::record_extension_visibility(const ast::FuncDecl* declaration,
@@ -468,9 +469,9 @@ void HirBuilder::declare_extensions() {
         continue;
       }
       if (!types_.is_struct(target) && !types_.is_class(target) &&
-          !types_.is_variant(target)) {
+          !types_.is_variant(target) && !types_.is_enum(target)) {
         error(declaration->target->span, DiagId::SemaTypeMismatch,
-              "'extend' target must be a struct, class, variant, or interface");
+              "'extend' target must be a struct, class, variant, enum, or interface");
         continue;
       }
       auto& methods = extension_methods_[target.value()];

@@ -9,7 +9,7 @@ int main() {
     if b != -3 { return 2; }
     int[2] d = [-2..0];
     if d[1] != -1 { return 3; }
-    String s = f"{IntE.Neg:x}";
+    String s = f"{(IntE.Neg as int):x}";
     if s != "ffffffff" { return 4; }
     return 0;
 }

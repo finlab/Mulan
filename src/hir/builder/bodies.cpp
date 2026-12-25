@@ -202,6 +202,10 @@ void HirBuilder::build_function_body(const BodyEntry& entry) {
   const auto saved_values = value_bindings_;
   const bool saved_generic_body = building_generic_body_;
   building_generic_body_ = !entry_bindings.empty() || !entry_value_bindings.empty();
+  const auto saved_consumer = conformance_consumer_override_;
+  if (entry.consumer_unit.has_value()) {
+    conformance_consumer_override_ = entry.consumer_unit;
+  }
   for (const auto& [param, argument] : entry_bindings) {
     type_bindings_[param] = argument;
   }
@@ -246,6 +250,7 @@ void HirBuilder::build_function_body(const BodyEntry& entry) {
   type_bindings_ = saved_bindings;
   value_bindings_ = saved_values;
   building_generic_body_ = saved_generic_body;
+  conformance_consumer_override_ = saved_consumer;
   current_receiver_by_value_ = false;
   current_instance_notes_.clear();
   current_generic_type_override_ = saved_type_override;

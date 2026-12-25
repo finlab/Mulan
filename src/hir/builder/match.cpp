@@ -1323,14 +1323,28 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
         }
       }
     }
-    const HirExprId pattern = build_expr(*arm.pattern, type);
-    const hir::HirExpr& pattern_expr = unit_.expr(pattern);
+    const TypeId pattern_type = types_.is_enum(type) ? types_.unqualified(type) : type;
+    const HirExprId pattern = build_expr(*arm.pattern, pattern_type);
+    const hir::HirExpr* pattern_expr = &unit_.expr(pattern);
+    // A const enum receiver can wrap its literal in a const-compatible conversion; the
+    // pattern is still a constant once the transparent wrapper is removed.
+    while (true) {
+      if (const auto* convert = std::get_if<hir::HirConvert>(&pattern_expr->data)) {
+        pattern_expr = &unit_.expr(convert->value);
+        continue;
+      }
+      if (const auto* cast = std::get_if<hir::HirCast>(&pattern_expr->data)) {
+        pattern_expr = &unit_.expr(cast->value);
+        continue;
+      }
+      break;
+    }
     std::optional<std::uint64_t> key;
-    if (const auto* literal = std::get_if<hir::HirIntLiteral>(&pattern_expr.data)) {
+    if (const auto* literal = std::get_if<hir::HirIntLiteral>(&pattern_expr->data)) {
       key = literal->value;
-    } else if (const auto* literal = std::get_if<hir::HirBoolLiteral>(&pattern_expr.data)) {
+    } else if (const auto* literal = std::get_if<hir::HirBoolLiteral>(&pattern_expr->data)) {
       key = literal->value ? 1 : 0;
-    } else if (const auto* literal = std::get_if<hir::HirCharLiteral>(&pattern_expr.data)) {
+    } else if (const auto* literal = std::get_if<hir::HirCharLiteral>(&pattern_expr->data)) {
       key = literal->value;
     }
     if (!key.has_value()) {

@@ -64,13 +64,13 @@ HirExprId HirBuilder::build_builtin_to_string(HirExprId value, Span span) {
     const HirExprId no = build_string_literal("false", span);
     return unit_.add_expr(string_type_, span, hir::HirConditional{value, yes, no});
   }
-  if (types_.is_integer(type) || types_.is_enum(type)) {
+  if (types_.is_enum(type)) {
+    return build_enum_to_string(value, type, span);
+  }
+  if (types_.is_integer(type)) {
     const TypeId format_type =
-        types_.is_enum(type) ? types_.enum_underlying(type) : type;
+        type;
     HirExprId formatted = value;
-    if (types_.is_enum(type)) {
-      formatted = unit_.add_expr(format_type, span, hir::HirCast{value});
-    }
     const bool signed_value = types_.is_signed_integer(format_type);
     const FuncId helper = signed_value ? string_format_int_ : string_format_uint_;
     return call_string_helper(
@@ -99,10 +99,125 @@ HirExprId HirBuilder::build_builtin_to_string(HirExprId value, Span span) {
   return make_error(span);
 }
 
+HirExprId HirBuilder::build_enum_to_string(HirExprId value, TypeId enum_type, Span span) {
+  const TypeId base = types_.unqualified(enum_type);
+  const TypeId underlying = types_.enum_underlying(base);
+  HirExprId input = value;
+  hir::HirPlace place{};
+  bool have_place = false;
+  if (is_place_value(value)) {
+    HirExprId source = value;
+    if (const auto resolved = value_reference_place(value, span, &source);
+        resolved.has_value()) {
+      place = *resolved;
+      have_place = true;
+    }
+  }
+  if (!have_place) {
+    const LocalId temp = add_local(
+        interner_.intern("$fmt_enum" + std::to_string(match_counter_++)), base, false,
+        false, span, false);
+    merge_origins(temp, expr_origins(value));
+    pending_stmts_.push_back(unit_.add_stmt(
+        span, hir::HirAssign{hir::HirPlace{temp, {}}, input}));
+    place = hir::HirPlace{temp, {}};
+  }
+  bool first_read = true;
+  const auto read_underlying = [&]() -> HirExprId {
+    const HirExprId read =
+        first_read && have_place
+            ? input
+            : unit_.add_expr(base, span, hir::HirPlaceRead{place});
+    first_read = false;
+    return unit_.add_expr(underlying, span, hir::HirCast{read});
+  };
+  // Unknown underlying values keep the old decimal representation so every enum value
+  // remains displayable. Declared aliases choose the first name with that value.
+  HirExprId result = build_builtin_to_string(read_underlying(), span);
+  const auto& variants = types_.info(base).variants;
+  for (auto variant = variants.rbegin(); variant != variants.rend(); ++variant) {
+    const HirExprId candidate =
+        unit_.add_expr(underlying, span,
+                       hir::HirIntLiteral{static_cast<std::uint64_t>(variant->value)});
+    const HirExprId condition = unit_.add_expr(
+        types_.bool_type(), span,
+        hir::HirBinary{BinaryOp::Equal, read_underlying(), candidate});
+    const HirExprId name = build_string_literal(variant->name, span);
+    result = unit_.add_expr(string_type_, span,
+                            hir::HirConditional{condition, name, result});
+  }
+  return result;
+}
+
+HirExprId HirBuilder::build_enum_parse(TypeId enum_type, HirExprId text, Span span) {
+  const TypeId base = types_.unqualified(enum_type);
+  const TypeId option = option_variant_type(base, span);
+  if (types_.is_error(option)) return make_error(span);
+  const HirExprId input = text;
+  const LocalId temp = add_local(
+      interner_.intern("$fmt_enum_parse" + std::to_string(match_counter_++)),
+      string_type_, false, false, span, false);
+  merge_origins(temp, expr_origins(text));
+  pending_stmts_.push_back(unit_.add_stmt(
+      span, hir::HirAssign{hir::HirPlace{temp, {}}, input}));
+  const hir::HirPlace place{temp, {}};
+  const auto read_text = [&]() -> HirExprId {
+    return unit_.add_expr(string_type_, span, hir::HirPlaceRead{place});
+  };
+  HirExprId result =
+      unit_.add_expr(option, span, hir::HirVariantConstruct{0, {}});
+  const std::vector<FuncId> equals = matching_static_operators(
+      string_type_, interner_.intern("=="), string_type_, string_type_);
+  if (equals.empty()) {
+    error(span, DiagId::SemaUnsupported,
+          "enum parse requires String operator==");
+    return make_error(span);
+  }
+  const FuncId equality = equals.front();
+  const auto& variants = types_.info(base).variants;
+  for (auto variant = variants.rbegin(); variant != variants.rend(); ++variant) {
+    const HirExprId name = build_string_literal(variant->name, span);
+    std::vector<HirExprId> comparison{read_text(), name};
+    note_call_arguments(equality, 0, comparison, span);
+    const HirExprId condition = unit_.add_expr(
+        types_.bool_type(), span, hir::HirCall{equality, std::move(comparison)});
+    const HirExprId value =
+        unit_.add_expr(base, span, hir::HirIntLiteral{static_cast<std::uint64_t>(variant->value)});
+    std::vector<HirExprId> payload{value};
+    const HirExprId some =
+        unit_.add_expr(option, span, hir::HirVariantConstruct{1, std::move(payload)});
+    result = unit_.add_expr(option, span, hir::HirConditional{condition, some, result});
+  }
+  return result;
+}
+
 HirExprId HirBuilder::build_formattable_to_string(HirExprId value, TypeId type,
                                                   Span span) {
   const TypeId base = types_.unqualified(type);
   if (types_.is_error(base)) return make_error(span);
+  if (is_formattable_builtin(base)) {
+    if (types_.is_enum(base) || types_.is_variant(base)) {
+      MethodResolution resolved =
+          resolve_method(base, interner_.intern("to_string"));
+      if (resolved.found) {
+        const hir::HirFunction& function = unit_.function(resolved.id);
+        if (function.params.size() != 1 || function.is_static_method ||
+            !function.is_const_method ||
+            types_.unqualified(function.return_type) != string_type_) {
+          error(span, DiagId::SemaUnsupported,
+                "to_string override must have the form 'String to_string() const'");
+          return make_error(span);
+        }
+        return call_formattable_method(value, base, resolved.id, span);
+      }
+      if (resolved.ambiguous) {
+        error(span, DiagId::SemaAmbiguous,
+              "ambiguous to_string override for '" + type_name(base) + "'");
+        return make_error(span);
+      }
+    }
+    return build_builtin_to_string(value, span);
+  }
   if (!is_formattable_interface(formattable_interface_) ||
       !class_conforms(base, formattable_interface_)) {
     error(span, DiagId::SemaUnsupported,
@@ -157,7 +272,12 @@ HirExprId HirBuilder::build_formattable_to_string(HirExprId value, TypeId type,
               "'IFormattable'");
     return make_error(span);
   }
-  const hir::HirFunction& function = unit_.function(*method);
+  return call_formattable_method(value, base, *method, span);
+}
+
+HirExprId HirBuilder::call_formattable_method(HirExprId value, TypeId base, FuncId method,
+                                              Span span) {
+  const hir::HirFunction& function = unit_.function(method);
   if (function.params.empty()) return make_error(span);
   const TypeId this_param = function.locals[function.params[0].value()].type;
   std::vector<HirExprId> args;
@@ -185,9 +305,9 @@ HirExprId HirBuilder::build_formattable_to_string(HirExprId value, TypeId type,
           this_param, span, hir::HirAddressOf{hir::HirPlace{temp, {}}}));
     }
   }
-  note_call_arguments(*method, 0, args, span);
+  note_call_arguments(method, 0, args, span);
   return unit_.add_expr(function.return_type, span,
-                        hir::HirCall{*method, std::move(args)});
+                        hir::HirCall{method, std::move(args)});
 }
 
 }  // namespace muc

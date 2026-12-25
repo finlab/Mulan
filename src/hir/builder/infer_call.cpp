@@ -155,6 +155,9 @@ std::optional<TypeId> HirBuilder::infer_field_call_impl(const ast::CallExpr& cal
   const std::string_view member_name = interner_.view(member.field);
   if (!member.arrow) {
     if (const auto owner = static_call_owner(*member.base); owner.has_value()) {
+      if (types_.is_enum(types_.unqualified(*owner)) && member_name == "parse") {
+        return option_variant_type(types_.unqualified(*owner), call.span);
+      }
       if (const auto static_id = find_static_method(*owner, member.field);
           static_id.has_value()) {
         return infer_callee_result_type(*static_id);

@@ -98,6 +98,9 @@ class HirBuilder {
     bool is_static_method = false;
     // Innermost-last "while instantiating ..." notes attached to diagnostics raised in this body.
     std::vector<std::string> instance_notes;
+    // Call-site unit for a generic instance, so caller-visible extension overrides participate
+    // in formatting lookup without changing declaration-unit name resolution.
+    std::optional<std::uint32_t> consumer_unit;
     Kind kind = Kind::Ast;
   };
   // HIR expression lowering recurses with large frames; the limit is configurable.
@@ -988,6 +991,8 @@ class HirBuilder {
   TypeId formattable_interface_{};
   [[nodiscard]] bool is_formattable_builtin(TypeId type) const;
   [[nodiscard]] HirExprId build_builtin_to_string(HirExprId value, Span span);
+  [[nodiscard]] HirExprId build_enum_to_string(HirExprId value, TypeId enum_type, Span span);
+  [[nodiscard]] HirExprId build_enum_parse(TypeId enum_type, HirExprId text, Span span);
   // Compiler intrinsic equality/hash protocol conformances (std.interfaces.IEqual,
   // std.hash.IHash) for builtin scalars, bool, enum, and String; and lowering of
   // `equals`/`hash` calls on intrinsic builtin receivers inside generic bodies.
@@ -999,6 +1004,8 @@ class HirBuilder {
                                                  HirExprId* result);
   [[nodiscard]] HirExprId build_formattable_to_string(HirExprId value, TypeId type,
                                                       Span span);
+  [[nodiscard]] HirExprId call_formattable_method(HirExprId value, TypeId base, FuncId method,
+                                                  Span span);
   [[nodiscard]] HirExprId build_string_literal(std::string_view bytes, Span span);
   [[nodiscard]] std::optional<FuncId> string_static_method(std::string_view name);
   // Type of a `sizeof`/`alignof` expression operand, resolved as a type name or as a value.

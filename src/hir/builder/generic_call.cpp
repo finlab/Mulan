@@ -614,7 +614,7 @@ std::optional<FuncId> HirBuilder::resolve_generic_call(
     } else {
       bodies_.push_back({id, declaration, nullptr, TypeId{}, LocalId{}, false,
                          generic.unit, std::move(bindings), std::move(body_values), false,
-                         std::move(instance_notes)});
+                         std::move(instance_notes), current_unit_});
     }
   }
   coerce_generic_call_args(id, call, args, 0, span);
