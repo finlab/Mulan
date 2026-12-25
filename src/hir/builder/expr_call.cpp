@@ -1258,9 +1258,10 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
           return finish(add(types_.isize_type(),
                             hir::HirPlaceRead{len_place}));
         }
-        if (building_generic_body_ && call.args.empty() &&
+        if (call.args.empty() &&
             interner_.view(member.field) == "to_string" &&
-            is_formattable_builtin(receiver_type)) {
+            is_formattable_builtin(receiver_type) &&
+            !is_string_type(receiver_type)) {
           if (!call.type_args.empty()) {
             error(expr.span, DiagId::SemaTypeMismatch,
                   "method 'to_string' is not generic");
