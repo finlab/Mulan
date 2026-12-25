@@ -22,7 +22,7 @@
 
 #if defined(_WIN32)
 #ifndef _WIN32_WINNT
-#define _WIN32_WINNT 0x0600
+#define _WIN32_WINNT 0x0602
 #endif
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -30,11 +30,13 @@
 #include <windows.h>
 #else
 #include <errno.h>
+#include <linux/futex.h>
 #include <pthread.h>
 #include <signal.h>
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
 #include <sys/mman.h>
+#include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
 #if !defined(MAP_ANONYMOUS) && defined(MAP_ANON)
@@ -278,7 +280,7 @@ struct MucWaitNode {
   MucWaitLink* links;  // array of link_count stack-local links
   size_t link_count;
   MucTimer timer;      // deadline timer (carrier task waiters only)
-  MucCond cond;        // OS-thread waiter condition variable
+  uint32_t futex_word; // OS-thread waiter futex word (incremented by the waker)
 };
 
 // Wait-table bucket count is chosen at runtime init from the carrier count
@@ -422,6 +424,63 @@ static int cond_wait_until(MucCond* cond, MucMutex* mutex, uint64_t deadline_ns)
   return pthread_cond_timedwait(cond, mutex, &ts) == ETIMEDOUT ? 1 : 0;
 #endif
 }
+
+// Per-waiter futex word block/wake for OS-thread waiters (stage A4): replaces the
+// per-waiter condition variable. Windows uses WaitOnAddress (resolved dynamically so no
+// extra import library is required), Linux uses FUTEX_WAIT_PRIVATE / FUTEX_WAKE_PRIVATE.
+#if defined(_WIN32)
+typedef BOOL(WINAPI* MucWaitOnAddressFn)(volatile VOID*, PVOID, SIZE_T, DWORD);
+typedef VOID(WINAPI* MucWakeByAddressAllFn)(PVOID);
+static MucWaitOnAddressFn g_wait_on_address = NULL;
+static MucWakeByAddressAllFn g_wake_by_address_all = NULL;
+
+static void init_wait_address_api(void) {
+  HMODULE kernel = GetModuleHandleA("kernel32.dll");
+  if (kernel == NULL) return;
+  FARPROC proc = GetProcAddress(kernel, "WaitOnAddress");
+  memcpy(&g_wait_on_address, &proc, sizeof(proc));
+  proc = GetProcAddress(kernel, "WakeByAddressAll");
+  memcpy(&g_wake_by_address_all, &proc, sizeof(proc));
+}
+
+static void wait_word_block(uint32_t* word, uint32_t snapshot, uint64_t deadline_ns) {
+  if (g_wait_on_address == NULL) {  // unsupported OS: coarse fallback poll
+    Sleep(1);
+    return;
+  }
+  if (deadline_ns == 0) {
+    (void)g_wait_on_address(word, &snapshot, sizeof(snapshot), INFINITE);
+    return;
+  }
+  const uint64_t now = monotonic_now_ns();
+  if (deadline_ns <= now) {
+    (void)g_wait_on_address(word, &snapshot, sizeof(snapshot), 0);
+    return;
+  }
+  DWORD ms = (DWORD)((deadline_ns - now + 999999ull) / 1000000ull);
+  if (ms == 0) ms = 1;
+  (void)g_wait_on_address(word, &snapshot, sizeof(snapshot), ms);
+}
+static void wait_word_wake(uint32_t* word) {
+  if (g_wake_by_address_all != NULL) g_wake_by_address_all(word);
+}
+#else
+static void wait_word_block(uint32_t* word, uint32_t snapshot, uint64_t deadline_ns) {
+  struct timespec timeout;
+  const struct timespec* timeout_ptr = NULL;
+  if (deadline_ns != 0) {
+    const uint64_t now = monotonic_now_ns();
+    const uint64_t remaining = deadline_ns > now ? deadline_ns - now : 0;
+    timeout.tv_sec = (time_t)(remaining / 1000000000ull);
+    timeout.tv_nsec = (long)(remaining % 1000000000ull);
+    timeout_ptr = &timeout;
+  }
+  (void)syscall(SYS_futex, word, FUTEX_WAIT_PRIVATE, snapshot, timeout_ptr, NULL, 0);
+}
+static void wait_word_wake(uint32_t* word) {
+  (void)syscall(SYS_futex, word, FUTEX_WAKE_PRIVATE, 0x7fffffff, NULL, NULL, 0);
+}
+#endif
 
 static void os_sleep_ns(uint64_t nanoseconds) {
 #if defined(_WIN32)
@@ -903,7 +962,9 @@ static void wait_node_complete_locked(MucWaitNode* node, int status, size_t inde
   if (node->task != NULL) {
     wake_task_locked(node->task);
   } else {
-    cond_broadcast(&node->cond);
+    // OS-thread waiter: bump the node's futex word and wake the platform waiter.
+    __atomic_fetch_add(&node->futex_word, 1u, __ATOMIC_RELEASE);
+    wait_word_wake(&node->futex_word);
   }
 }
 
@@ -1094,8 +1155,6 @@ MucWaitStatus muc_rt_io_wait(uint64_t key, int64_t timeout_ns) {
   memset(&node, 0, sizeof(node));
   if (carrier_task) {
     node.task = current_task_tls();
-  } else if (!cond_init(&node.cond)) {
-    return MUC_WAIT_INVALID;
   }
   MucReactorWaiter waiter;
   memset(&waiter, 0, sizeof(waiter));
@@ -1107,7 +1166,6 @@ MucWaitStatus muc_rt_io_wait(uint64_t key, int64_t timeout_ns) {
   mutex_lock(&g_runtime.lock);
   if (!reactor_ensure_started_locked()) {
     mutex_unlock(&g_runtime.lock);
-    if (!carrier_task) cond_destroy(&node.cond);
     return MUC_WAIT_INVALID;
   }
   waiter.next = g_reactor.waiters;
@@ -1131,20 +1189,19 @@ MucWaitStatus muc_rt_io_wait(uint64_t key, int64_t timeout_ns) {
     return (MucWaitStatus)status;
   }
   while (!node.woken) {
-    if (deadline_ns != 0) {
-      if (cond_wait_until(&node.cond, &g_runtime.lock, deadline_ns) && !node.woken) {
-        node.woken = 1;
-        node.status = MUC_WAIT_TIMEOUT;
-        node.woken_index = 0;
-      }
-    } else {
-      cond_wait(&node.cond, &g_runtime.lock);
+    const uint32_t snapshot = __atomic_load_n(&node.futex_word, __ATOMIC_ACQUIRE);
+    mutex_unlock(&g_runtime.lock);
+    wait_word_block(&node.futex_word, snapshot, deadline_ns);
+    mutex_lock(&g_runtime.lock);
+    if (!node.woken && deadline_ns != 0 && monotonic_now_ns() >= deadline_ns) {
+      node.woken = 1;
+      node.status = MUC_WAIT_TIMEOUT;
+      node.woken_index = 0;
     }
   }
   reactor_waiter_remove_locked(&waiter);
   const int status = node.status;
   mutex_unlock(&g_runtime.lock);
-  cond_destroy(&node.cond);
   return (MucWaitStatus)status;
 }
 
@@ -1754,6 +1811,9 @@ MucTaskStatus muc_task_runtime_init_config(const MucTaskConfig* config) {
     return MUC_TASK_ERR_INVALID_ARGUMENT;
   }
   memset(&g_runtime, 0, sizeof(g_runtime));
+#if defined(_WIN32)
+  init_wait_address_api();
+#endif
   // Cooperative safepoint preemption: a running task is asked to yield once its time
   // slice (default 10 ms) is exhausted; MUC_PREEMPT=off/0/false selects deterministic
   // non-preemptive scheduling.
@@ -2775,11 +2835,7 @@ static MucWaitStatus wait_words(const MucWaitWord* words, size_t count, int64_t 
 
   MucTask* self = current_task_tls();
   const int carrier_task = self != NULL && tls_carrier != NULL;
-  if (carrier_task) {
-    node.task = self;
-  } else if (!cond_init(&node.cond)) {
-    return MUC_WAIT_INVALID;
-  }
+  if (carrier_task) node.task = self;
   const uint64_t deadline_ns =
       timeout_ns > 0 ? monotonic_now_ns() + (uint64_t)timeout_ns : 0;
 
@@ -2787,14 +2843,12 @@ static MucWaitStatus wait_words(const MucWaitWord* words, size_t count, int64_t 
   // Re-check under the lock so a concurrent wake cannot slip in before registration.
   if (has_cancel && __atomic_load_n(cancel_word, __ATOMIC_ACQUIRE) != 0u) {
     mutex_unlock(&g_runtime.lock);
-    if (!carrier_task) cond_destroy(&node.cond);
     return MUC_WAIT_CANCELED;
   }
   for (size_t i = 0; i < count; ++i) {
     if (__atomic_load_n((const uint32_t*)words[i].address, __ATOMIC_ACQUIRE) !=
         words[i].expected) {
       mutex_unlock(&g_runtime.lock);
-      if (!carrier_task) cond_destroy(&node.cond);
       if (out_index != NULL) *out_index = i;
       return MUC_WAIT_OK;
     }
@@ -2824,23 +2878,23 @@ static MucWaitStatus wait_words(const MucWaitWord* words, size_t count, int64_t 
   }
 
   // Plain OS thread (or a thread-root task / main thread before it becomes a root task):
-  // block on a per-waiter condition variable while releasing the wait-table lock.
+  // wait on this node's futex word (WaitOnAddress / FUTEX_WAIT_PRIVATE) while releasing
+  // the wait-table lock; the waker bumps futex_word and wakes the platform waiter.
   while (!node.woken) {
-    if (deadline_ns != 0) {
-      if (cond_wait_until(&node.cond, &g_runtime.lock, deadline_ns) && !node.woken) {
-        node.woken = 1;
-        node.status = MUC_WAIT_TIMEOUT;
-        node.woken_index = 0;
-        wait_node_unlink_links_locked(&node);
-      }
-    } else {
-      cond_wait(&node.cond, &g_runtime.lock);
+    const uint32_t snapshot = __atomic_load_n(&node.futex_word, __ATOMIC_ACQUIRE);
+    mutex_unlock(&g_runtime.lock);
+    wait_word_block(&node.futex_word, snapshot, deadline_ns);
+    mutex_lock(&g_runtime.lock);
+    if (!node.woken && deadline_ns != 0 && monotonic_now_ns() >= deadline_ns) {
+      node.woken = 1;
+      node.status = MUC_WAIT_TIMEOUT;
+      node.woken_index = 0;
+      wait_node_unlink_links_locked(&node);
     }
   }
   const int status = node.status;
   const size_t index = node.woken_index;
   mutex_unlock(&g_runtime.lock);
-  cond_destroy(&node.cond);
   if (status == MUC_WAIT_OK && out_index != NULL) *out_index = index;
   return (MucWaitStatus)status;
 }

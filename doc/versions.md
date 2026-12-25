@@ -6690,6 +6690,21 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 916 — 2026-12-26
+
+Futex / WaitOnAddress waiting for OS-thread waiters (decision 167, stage A4 remainder).
+
+- **Runtime (`runtime/task/muc_task.c`)**: `MucWaitNode` loses its per-waiter condition
+  variable and gains a 32-bit `futex_word`. `wait_node_complete_locked` bumps the word and
+  wakes via `WakeByAddressAll` (Windows, resolved dynamically from kernel32 through
+  `GetProcAddress`; `_WIN32_WINNT` raised to 0x0602; no extra import library) or
+  `FUTEX_WAKE_PRIVATE` (Linux). `wait_words` and `muc_rt_io_wait` OS-thread paths wait with
+  `WaitOnAddress` / `FUTEX_WAIT_PRIVATE` and relock to re-check; the `Sleep(1)` fallback
+  covers pre-Win8 systems without WaitOnAddress. Removes the per-wait
+  `cond_init`/`cond_destroy` calls.
+- **Verification**: unit 682/682; full Windows CTest 348/348; no compiler warnings.
+- **Not done**: splitting the scheduler lock (scheduler queue / wait table / timer locks).
+
 #### build 915 — 2026-12-26
 
 I/O reactor core (decision 167, stage A6 core): completion reactor thread unified with the
