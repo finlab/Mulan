@@ -31,11 +31,17 @@ public variant TrySendError<T> {
     Closed T;
 }
 
-public String describe<T>(const ref TrySendError<T> error) {
-    return match error {
+public extend TrySendError<T> {
+    String to_string() const {
+        return match this {
             TrySendError<T>.Full(_): "channel send failed: full";
             TrySendError<T>.Closed(_): "channel send failed: closed";
-    };
+        };
+    }
+}
+
+public String describe<T>(const ref TrySendError<T> error) {
+    return error.to_string();
 }
 
 public const struct ReceiveError : IFormattable {
@@ -53,9 +59,17 @@ public enum TryReceiveError {
     Closed,
 }
 
+public extend TryReceiveError {
+    String to_string() const {
+        return match this {
+            TryReceiveError.Empty: "channel receive failed: empty";
+            TryReceiveError.Closed: "channel receive failed: closed";
+        };
+    }
+}
+
 public String describe(TryReceiveError error) {
-    if error == TryReceiveError.Empty { return "channel receive failed: empty"; }
-    return "channel receive failed: closed";
+    return error.to_string();
 }
 
 internal struct ChannelState<T> {

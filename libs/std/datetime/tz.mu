@@ -24,6 +24,10 @@ public variant LocalDatetimeError {
 }
 
 public extend LocalDatetimeError {
+    String to_string() const {
+        return this.describe();
+    }
+
     String describe() const {
         return match this {
             LocalDatetimeError.Nonexistent: "local date-time does not exist";

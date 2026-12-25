@@ -47,6 +47,14 @@ int main() {
     if not tge.is_empty() or tge.length() != 0 or f"{tge}" != "task group failed" { return 18; }
     JoinError je = new JoinError();
     if je.has_exception() or je.exception_type_name() != "" or f"{je}" != "thread join failed" { return 19; }
+    if f"{syn}" != syn.describe() { return 20; }
+    if std.fmt.to_string(rng) != rng.describe() { return 21; }
+    if f"{gap}" != gap.describe() { return 22; }
+    if f"{amb}" != amb.describe() { return 23; }
+    if f"{tf}" != describe(tf) { return 24; }
+    if std.fmt.to_string(tc) != describe(tc) { return 25; }
+    if f"{TryReceiveError.Empty}" != describe(TryReceiveError.Empty) { return 26; }
+    if std.fmt.to_string(TryReceiveError.Closed) != describe(TryReceiveError.Closed) { return 27; }
     // SAFETY: test-driver output through C stdio.
     unsafe { puts(c"stdlib error format ok"); }
     return 0;

@@ -48,6 +48,10 @@ public variant DateTimeParseError {
 }
 
 public extend DateTimeParseError {
+    String to_string() const {
+        return this.describe();
+    }
+
     String describe() const {
         return match this {
             DateTimeParseError.Syntax(offset):
