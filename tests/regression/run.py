@@ -96,6 +96,8 @@ def compiler_features(muc: Path) -> set[str]:
     features: set[str] = set()
     if facts.get("arch") == "x86_64" and facts.get("os") in ("windows", "linux"):
         features.add("parallel-para")
+    if facts.get("os"):
+        features.add(facts["os"])
     return features
 
 

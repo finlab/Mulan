@@ -39,7 +39,7 @@
 
 #define MUC_TASK_CPUS_MAX 256u
 #define MUC_TASK_STACK_GUARD_PAGES 1u
-#define MUC_TASK_STACK_CHECK_MARGIN_BYTES 4096u
+#define MUC_TASK_STACK_CHECK_MARGIN_BYTES (32u * 1024u)
 // Dispatcher stack for carrier 0: the main thread's own stack executes the root task,
 // so the carrier-0 scheduler loop needs a separate stack to switch onto.
 #define MUC_TASK_DISPATCH_STACK_BYTES (64u * 1024u)
@@ -136,9 +136,40 @@ typedef struct MucRuntime {
   // Main thread root task (id 1): runs on the main OS stack, pinned to carrier 0.
   MucTask root_task;
   MucStack root_dispatch_stack;
+#if defined(_WIN32)
+  PVOID stack_guard_handler;
+#endif
 } MucRuntime;
 
 static MucRuntime g_runtime;
+static _Thread_local MucTask* volatile tls_current = NULL;
+
+#if defined(_WIN32)
+static LONG CALLBACK task_stack_guard_handler(PEXCEPTION_POINTERS info) {
+  if (!g_runtime.initialized || info == NULL || info->ExceptionRecord == NULL ||
+      tls_current == NULL) {
+    return EXCEPTION_CONTINUE_SEARCH;
+  }
+  const DWORD code = info->ExceptionRecord->ExceptionCode;
+  bool stack_guard = code == EXCEPTION_STACK_OVERFLOW;
+  if (code == EXCEPTION_ACCESS_VIOLATION &&
+      info->ExceptionRecord->NumberParameters >= 2) {
+    const uintptr_t address =
+        (uintptr_t)info->ExceptionRecord->ExceptionInformation[1];
+    const MucStack* stack = &tls_current->stack;
+    if (stack->reserve_base != NULL && stack->stack_low != NULL &&
+        address >= (uintptr_t)stack->reserve_base &&
+        address < (uintptr_t)stack->stack_low) {
+      stack_guard = true;
+    }
+  }
+  if (!stack_guard) return EXCEPTION_CONTINUE_SEARCH;
+  fprintf(stderr, "muc: task stack overflow (task %llu)\n",
+          (unsigned long long)tls_current->id);
+  fflush(stderr);
+  abort();
+}
+#endif
 
 // One OS thread spawned by `std.thread`. The embedded root task is a real `MucTask` on this
 // thread's OS stack: it is visible through `muc_task_current*` and owns the thread's boundary
@@ -193,7 +224,6 @@ static unsigned wait_bucket_index(void* address) {
 // A task may resume on a different carrier thread after a context switch; volatile keeps
 // the compiler from caching these thread-local values across a switch.
 static _Thread_local MucCarrier* volatile tls_carrier = NULL;
-static _Thread_local MucTask* volatile tls_current = NULL;
 static _Thread_local int tls_is_main_thread = 0;
 
 #if defined(__GNUC__) || defined(__clang__)
@@ -852,6 +882,10 @@ MucTaskStatus muc_task_runtime_init_config(const MucTaskConfig* config) {
   tls_is_main_thread = 1;
   g_runtime.running_tasks = 1;
   g_runtime.initialized = 1;
+#if defined(_WIN32)
+  g_runtime.stack_guard_handler =
+      AddVectoredExceptionHandler(1, task_stack_guard_handler);
+#endif
 
   for (size_t i = 1; i < carrier_count; ++i) {
     if (!thread_create(&g_runtime.carriers[i].thread, &g_runtime.carriers[i])) {
@@ -911,6 +945,12 @@ void muc_task_runtime_shutdown(void) {
   if (g_runtime.root_dispatch_stack.reserve_base != NULL) {
     stack_free(&g_runtime.root_dispatch_stack);
   }
+#if defined(_WIN32)
+  if (g_runtime.stack_guard_handler != NULL) {
+    RemoveVectoredExceptionHandler(g_runtime.stack_guard_handler);
+    g_runtime.stack_guard_handler = NULL;
+  }
+#endif
   cond_destroy(&g_runtime.work_cond);
   mutex_destroy(&g_runtime.lock);
   free(g_runtime.carriers);
@@ -1291,8 +1331,17 @@ int muc_task_current_stack_bounds(void** out_low, void** out_high) {
     if (out_high != NULL) *out_high = NULL;
     return 0;
   }
-  if (out_low != NULL) *out_low = current_task_tls()->stack.stack_low;
-  if (out_high != NULL) *out_high = current_task_tls()->stack.stack_high;
+  MucTask* current = current_task_tls();
+  void* low = current->stack.stack_low;
+#if defined(_WIN32)
+  if (current == &g_runtime.root_task || current->thread_root) {
+    // Root OS stacks grow on demand: TEB StackLimit is the live committed lower bound,
+    // whereas the value captured at runtime init becomes stale after stack growth.
+    __asm__ volatile("movq %%gs:0x10, %0" : "=r"(low));
+  }
+#endif
+  if (out_low != NULL) *out_low = low;
+  if (out_high != NULL) *out_high = current->stack.stack_high;
   return 1;
 }
 
@@ -1304,17 +1353,31 @@ static uintptr_t current_stack_pointer_estimate(void) {
 size_t muc_task_current_stack_remaining(void) {
   if (!g_runtime.initialized || tls_current == NULL) return 0;
   const uintptr_t sp = current_stack_pointer_estimate();
-  const uintptr_t limit = (uintptr_t)current_task_tls()->stack.stack_low;
+  MucTask* current = current_task_tls();
+  uintptr_t limit = (uintptr_t)current->stack.stack_low;
+#if defined(_WIN32)
+  if (current == &g_runtime.root_task || current->thread_root) {
+    void* live_limit = NULL;
+    __asm__ volatile("movq %%gs:0x10, %0" : "=r"(live_limit));
+    limit = (uintptr_t)live_limit;
+  }
+#endif
   return sp > limit ? (size_t)(sp - limit) : 0;
 }
 
 void muc_task_stack_check(void) {
   if (!g_runtime.initialized || tls_current == NULL) return;
+  MucTask* current = current_task_tls();
+#if defined(_WIN32)
+  // Root OS stacks grow on demand; their TEB limit cached at initialization is not a
+  // fixed lower bound. Guard-page/STACK_OVERFLOW faults cover those roots instead.
+  if (current == &g_runtime.root_task || current->thread_root) return;
+#endif
   const uintptr_t sp = current_stack_pointer_estimate();
-  const uintptr_t limit = (uintptr_t)current_task_tls()->stack.stack_low;
+  const uintptr_t limit = (uintptr_t)current->stack.stack_low;
   if (sp < limit + MUC_TASK_STACK_CHECK_MARGIN_BYTES) {
     fprintf(stderr, "muc: task stack overflow (task %llu)\n",
-            (unsigned long long)current_task_tls()->id);
+            (unsigned long long)current->id);
     fflush(stderr);
     abort();
   }

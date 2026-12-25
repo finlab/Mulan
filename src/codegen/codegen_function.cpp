@@ -209,6 +209,13 @@ const mir::UnwindEdge* statement_unwind_edge(const mir::Stmt& statement) {
       }
     }
 
+    // Software stack-limit check at each generated function entry keeps fiber recursion
+    // above the guard page, where the OS can still deliver the Mulan diagnostic message.
+    llvm::FunctionCallee stack_check = module_->getOrInsertFunction(
+        "muc_task_stack_check",
+        llvm::FunctionType::get(llvm::Type::getVoidTy(context_), false));
+    builder.CreateCall(stack_check);
+
     current_function_ = &function;
     current_llvm_function_ = llvm_function;
     current_slots_ = &slots;
