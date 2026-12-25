@@ -335,7 +335,11 @@ DirectiveSpliceResult splice_impl(const TokenStream& tokens, const SourceManager
           member_value = evaluated.integer;
         }
       }
-      next_value = member_value + 1;
+      // Keep the existing wrap-to-INT64_MIN sentinel that the enum validity pass diagnoses,
+      // without evaluating signed overflow in the compiler itself.
+      next_value = member_value == std::numeric_limits<std::int64_t>::max()
+                       ? std::numeric_limits<std::int64_t>::min()
+                       : member_value + 1;
       DirectiveValue value;
       value.kind = DirectiveValue::Kind::Enum;
       value.enum_type = enum_name;
