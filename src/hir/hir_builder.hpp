@@ -981,6 +981,7 @@ class HirBuilder {
   FuncId string_factory_{};
   FuncId string_format_int_{};
   FuncId string_format_uint_{};
+  FuncId string_from_cstr_{};
   FuncId string_format_float_{};
   FuncId string_format_float32_{};
   FuncId string_pad_{};
@@ -995,6 +996,11 @@ class HirBuilder {
   [[nodiscard]] HirExprId build_enum_parse(TypeId enum_type, HirExprId text, Span span);
   [[nodiscard]] HirExprId build_variant_to_string(HirExprId value, TypeId variant_type,
                                                   Span span);
+  [[nodiscard]] HirExprId build_array_to_string(HirExprId value, TypeId array_type, Span span);
+  [[nodiscard]] bool is_formattable_pointer(TypeId type) const;
+  [[nodiscard]] HirExprId build_pointer_to_string(HirExprId value, TypeId pointer_type,
+                                                  Span span);
+  std::unordered_map<std::uint32_t, FuncId> array_formatter_helpers_;
   // Compiler intrinsic equality/hash protocol conformances (std.interfaces.IEqual,
   // std.hash.IHash) for builtin scalars, bool, enum, and String; and lowering of
   // `equals`/`hash` calls on intrinsic builtin receivers inside generic bodies.

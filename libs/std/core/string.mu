@@ -353,6 +353,74 @@ public:
         return Ok(String.__from_bytes_raw(bytes));
     }
 
+    // Formatting contract for NUL-terminated C strings. The caller must guarantee that
+    // `pointer` is readable through its first NUL byte. Null reads as the literal "null";
+    // valid UTF-8 is copied unchanged and each ill-formed byte becomes U+FFFD.
+    public static String __from_cstr(const char* pointer) {
+        if pointer == null { return "null"; }
+        isize count = 0;
+        // SAFETY: callers pass a readable NUL-terminated C string.
+        unsafe {
+            while pointer[count] != (0 as char) { count += 1; }
+        }
+        byte[] raw = new byte[count];
+        // SAFETY: the scan above established that `count` bytes are readable.
+        unsafe {
+            for i in 0..count { raw[i] = pointer[i] as byte; }
+        }
+        if String.__invalid_utf8_offset(raw) < 0 { return String.__from_bytes_raw(raw); }
+        if count > (0x7FFFFFFFFFFFFFFF as isize) / 3 { throw OutOfMemoryException(); }
+        byte[] expanded = new byte[count * 3];
+        isize source = 0;
+        isize out = 0;
+        while source < count {
+            const int lead = raw[source] as int;
+            isize width = 0;
+            if lead < 0x80 {
+                width = 1;
+            } else if lead >= 0xC2 and lead <= 0xDF {
+                width = 2;
+            } else if lead >= 0xE0 and lead <= 0xEF {
+                width = 3;
+            } else if lead >= 0xF0 and lead <= 0xF4 {
+                width = 4;
+            }
+            bool valid = width > 0 and source <= count - width;
+            if valid and width >= 2 {
+                const int second = raw[source + 1] as int;
+                valid = second >= 0x80 and second <= 0xBF;
+                if valid and lead == 0xE0 and second < 0xA0 { valid = false; }
+                if valid and lead == 0xED and second > 0x9F { valid = false; }
+                if valid and lead == 0xF0 and second < 0x90 { valid = false; }
+                if valid and lead == 0xF4 and second > 0x8F { valid = false; }
+            }
+            if valid and width >= 3 {
+                const int third = raw[source + 2] as int;
+                valid = third >= 0x80 and third <= 0xBF;
+            }
+            if valid and width == 4 {
+                const int fourth = raw[source + 3] as int;
+                valid = fourth >= 0x80 and fourth <= 0xBF;
+            }
+            if valid {
+                for j in 0..width {
+                    expanded[out] = raw[source + j];
+                    out += 1;
+                }
+                source += width;
+            } else {
+                expanded[out] = 0xEF as byte;
+                expanded[out + 1] = 0xBF as byte;
+                expanded[out + 2] = 0xBD as byte;
+                out += 3;
+                source += 1;
+            }
+        }
+        byte[] result = new byte[out];
+        for i in 0..out { result[i] = expanded[i]; }
+        return String.__from_bytes_raw(result);
+    }
+
     /// # Safety
     /// `bytes` is not validated as UTF-8; every Unicode/UTF-8 operation requires the caller
     /// to guarantee valid UTF-8.

@@ -61,7 +61,11 @@ bool HirBuilder::check_sealed_conformance(TypeId concrete, TypeId interface_type
 
 bool HirBuilder::is_formattable_builtin(TypeId type) const {
   const TypeId base = types_.unqualified(type);
-  if (is_string_type(base) || types_.is_enum(base) || types_.is_variant(base)) return true;
+  if (is_formattable_pointer(base)) return true;
+  if (is_string_type(base) || types_.is_enum(base) || types_.is_variant(base) ||
+      types_.is_dynamic_array(base) || types_.kind(base) == TypeKind::Array) {
+    return true;
+  }
   switch (types_.kind(base)) {
     case TypeKind::Bool:
     case TypeKind::Byte:
@@ -78,6 +82,13 @@ bool HirBuilder::is_formattable_builtin(TypeId type) const {
     case TypeKind::ISize: return true;
     default: return false;
   }
+}
+
+bool HirBuilder::is_formattable_pointer(TypeId type) const {
+  const TypeId base = types_.unqualified(type);
+  if (!types_.is_pointer(base)) return false;
+  const TypeId element = types_.unqualified(types_.info(base).element);
+  return types_.is_void(element) || element == types_.char_type();
 }
 
 bool HirBuilder::class_conforms_from(std::uint32_t consumer, TypeId concrete,

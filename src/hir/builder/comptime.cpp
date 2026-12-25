@@ -421,6 +421,7 @@ void HirBuilder::resolve_string_contract() {
   string_format_float_ = string_static_method("__format_float").value_or(FuncId{});
   string_format_float32_ = string_static_method("__format_float32").value_or(FuncId{});
   string_pad_ = string_static_method("__pad").value_or(FuncId{});
+  string_from_cstr_ = string_static_method("__from_cstr").value_or(FuncId{});
   const auto check = [&](FuncId id, std::string_view name,
                          const std::vector<TypeId>& expected) {
     if (!id.valid()) {
@@ -456,6 +457,8 @@ void HirBuilder::resolve_string_contract() {
   check(string_format_float32_, "__format_float32",
         {types_.double_type(), character, integer, isize, boolean, boolean});
   check(string_pad_, "__pad", {string_type_, isize, character, integer});
+  check(string_from_cstr_, "__from_cstr",
+        {types_.pointer_to(types_.const_type(character))});
 }
 
 HirExprId HirBuilder::build_string_literal(std::string_view bytes, Span span) {

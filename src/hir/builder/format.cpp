@@ -22,6 +22,24 @@ namespace muc {
 
 using namespace hir_detail;
 
+namespace {
+
+void refresh_index_reads(hir::HirUnit& unit, hir::HirPlace& place, Span span) {
+  for (hir::HirProjection& projection : place.projections) {
+    if ((projection.kind == hir::HirProjection::Kind::Index ||
+         projection.kind == hir::HirProjection::Kind::PtrIndex) &&
+        projection.index.valid()) {
+      if (const auto* index =
+              std::get_if<hir::HirPlaceRead>(&unit.expr(projection.index).data)) {
+        const TypeId type = unit.expr(projection.index).type;
+        projection.index = unit.add_expr(type, span, hir::HirPlaceRead{index->place});
+      }
+    }
+  }
+}
+
+}  // namespace
+
 HirExprId HirBuilder::call_string_helper(FuncId callee, Span span,
                                          std::vector<HirExprId> args) {
   if (!callee.valid() || callee.value() >= unit_.function_count()) {
@@ -69,6 +87,12 @@ HirExprId HirBuilder::build_builtin_to_string(HirExprId value, Span span) {
   }
   if (types_.is_variant(type)) {
     return build_variant_to_string(value, type, span);
+  }
+  if (types_.is_dynamic_array(type) || types_.kind(type) == TypeKind::Array) {
+    return build_array_to_string(value, type, span);
+  }
+  if (types_.is_pointer(type)) {
+    return build_pointer_to_string(value, type, span);
   }
   if (types_.is_integer(type)) {
     const TypeId format_type =
@@ -126,11 +150,22 @@ HirExprId HirBuilder::build_enum_to_string(HirExprId value, TypeId enum_type, Sp
     place = hir::HirPlace{temp, {}};
   }
   bool first_read = true;
+  bool place_index_used = false;
+  const auto take_place = [&]() {
+    hir::HirPlace fresh = place;
+    if (place_index_used) {
+      refresh_index_reads(unit_, fresh, span);
+    } else {
+      place_index_used = true;
+    }
+    return fresh;
+  };
   const auto read_underlying = [&]() -> HirExprId {
-    const HirExprId read =
-        first_read && have_place
-            ? input
-            : unit_.add_expr(base, span, hir::HirPlaceRead{place});
+    HirExprId read = input;
+    if (!first_read || !have_place) {
+      const hir::HirPlace fresh = take_place();
+      read = unit_.add_expr(base, span, hir::HirPlaceRead{fresh});
+    }
     first_read = false;
     return unit_.add_expr(underlying, span, hir::HirCast{read});
   };
@@ -177,6 +212,16 @@ HirExprId HirBuilder::build_variant_to_string(HirExprId value, TypeId variant_ty
     place = hir::HirPlace{temp, {}};
   }
   bool first_read = true;
+  bool place_index_used = false;
+  const auto take_place = [&]() {
+    hir::HirPlace fresh = place;
+    if (place_index_used) {
+      refresh_index_reads(unit_, fresh, span);
+    } else {
+      place_index_used = true;
+    }
+    return fresh;
+  };
   const auto read_tag = [&]() -> HirExprId {
     if (first_read && have_place) {
       first_read = false;
@@ -190,7 +235,7 @@ HirExprId HirBuilder::build_variant_to_string(HirExprId value, TypeId variant_ty
       }
     }
     first_read = false;
-    hir::HirPlace tag_place = place;
+    hir::HirPlace tag_place = take_place();
     tag_place.projections.push_back(
         hir::HirProjection{hir::HirProjection::Kind::VariantTag, HirExprId{}, 0, 0});
     return unit_.add_expr(types_.int_type(), span, hir::HirPlaceRead{tag_place});
@@ -203,7 +248,7 @@ HirExprId HirBuilder::build_variant_to_string(HirExprId value, TypeId variant_ty
   };
   const auto read_payload = [&](std::uint32_t alt, std::uint32_t index,
                                 TypeId payload_type) -> HirExprId {
-    hir::HirPlace payload_place = place;
+    hir::HirPlace payload_place = take_place();
     payload_place.projections.push_back(hir::HirProjection{
         hir::HirProjection::Kind::VariantPayload, HirExprId{}, alt, index});
     return unit_.add_expr(payload_type, span, hir::HirPlaceRead{payload_place});
@@ -241,6 +286,222 @@ HirExprId HirBuilder::build_variant_to_string(HirExprId value, TypeId variant_ty
     }
   }
   return result;
+}
+
+HirExprId HirBuilder::build_array_to_string(HirExprId value, TypeId array_type, Span span) {
+  const TypeId base = types_.unqualified(array_type);
+  const bool dynamic = types_.is_dynamic_array(base);
+  const TypeId element = types_.info(base).element;
+  const TypeId pointer_type = types_.pointer_to(base);
+  const auto add_expr = [&](TypeId type, hir::HirExprData data) {
+    return unit_.add_expr(type, span, std::move(data));
+  };
+  const auto add_stmt = [&](hir::HirStmtData data) {
+    return unit_.add_stmt(span, std::move(data));
+  };
+  // Array values have no nominal type to attach a library extension to. The formatter is
+  // still stdlib-driven for the element text; this compiler-owned loop only handles the
+  // array shape. Build a helper lazily per concrete array type so nested arrays call a
+  // normal function instead of hoisting an inner loop out of the outer loop.
+  FuncId helper{};
+  if (const auto found = array_formatter_helpers_.find(base.value());
+      found != array_formatter_helpers_.end()) {
+    helper = found->second;
+  } else {
+    const FuncId saved_function = current_func_id_;
+    std::vector<HirStmtId> saved_pending;
+    saved_pending.swap(pending_stmts_);
+    hir::HirFunction function;
+    function.name = interner_.intern("$fmt_array_" + std::to_string(base.value()));
+    function.return_type = string_type_;
+    const LocalId array_local{0};
+    const LocalId result_local{1};
+    const LocalId length_local{2};
+    const LocalId index_local{3};
+    function.params.push_back(array_local);
+    function.locals.push_back({interner_.intern("array"), pointer_type, true, false, span, false});
+    function.locals.push_back(
+        {interner_.intern("result"), string_type_, false, false, span, false});
+    function.locals.push_back({interner_.intern("length"), types_.isize_type(), false, false, span, false});
+    function.locals.push_back({interner_.intern("index"), types_.isize_type(), false, false, span, false});
+    helper = unit_.add_function(std::move(function));
+    array_formatter_helpers_[base.value()] = helper;
+    current_func_id_ = helper;
+    current_ = &unit_.function(helper);
+    const auto isize_local_read = [&](LocalId local) -> HirExprId {
+      return add_expr(types_.isize_type(), hir::HirPlaceRead{hir::HirPlace{local, {}}});
+    };
+    const auto result_read = [&]() -> HirExprId {
+      return add_expr(string_type_, hir::HirPlaceRead{hir::HirPlace{result_local, {}}});
+    };
+    const auto array_read = [&]() -> HirExprId {
+      hir::HirProjection deref{
+          hir::HirProjection::Kind::Deref, HirExprId{}, 0};
+      deref.trusted = true;
+      hir::HirPlace read{LocalId{0}, {deref}};
+      return add_expr(base, hir::HirPlaceRead{read});
+    };
+    const auto concat = [&](HirExprId left, HirExprId right) -> HirExprId {
+      const std::vector<FuncId> operators = matching_static_operators(
+          string_type_, interner_.intern("+"), string_type_, string_type_);
+      if (operators.empty()) {
+        error(span, DiagId::SemaUnsupported, "array formatting requires String operator+");
+        return make_error(span);
+      }
+      std::vector<HirExprId> args{left, right};
+      note_call_arguments(operators.front(), 0, args, span);
+      return add_expr(string_type_, hir::HirCall{operators.front(), std::move(args)});
+    };
+    const HirExprId length_init =
+        dynamic ? add_expr(types_.isize_type(), hir::HirDynamicLength{array_read()})
+                : add_expr(types_.isize_type(),
+                           hir::HirIntLiteral{static_cast<std::uint64_t>(types_.info(base).length)});
+    const HirStmtId declare_result = add_stmt(hir::HirLocalDecl{
+        result_local, build_string_literal("[", span)});
+    const HirStmtId declare_length = add_stmt(hir::HirLocalDecl{length_local, length_init});
+    const HirStmtId declare_index = add_stmt(hir::HirLocalDecl{
+        index_local, add_expr(types_.isize_type(), hir::HirIntLiteral{0})});
+    const auto index_read = [&]() { return isize_local_read(index_local); };
+    const auto length_read = [&]() { return isize_local_read(length_local); };
+    const auto element_read = [&]() -> HirExprId {
+      hir::HirProjection deref{
+          hir::HirProjection::Kind::Deref, HirExprId{}, 0};
+      deref.trusted = true;
+      hir::HirPlace read{LocalId{0}, {deref}};
+      read.projections.push_back(hir::HirProjection{
+          hir::HirProjection::Kind::Index, index_read(), 0, 0});
+      return add_expr(element, hir::HirPlaceRead{read});
+    };
+    // if index != 0 { result = result + ", " }
+    const HirExprId nonzero = add_expr(
+        types_.bool_type(),
+        hir::HirBinary{BinaryOp::NotEqual, index_read(),
+                       add_expr(types_.isize_type(), hir::HirIntLiteral{0})});
+    const HirExprId separator =
+        concat(result_read(), build_string_literal(", ", span));
+    const HirStmtId append_separator =
+        add_stmt(hir::HirAssign{hir::HirPlace{result_local, {}}, separator});
+    const HirStmtId separator_block = add_stmt(hir::HirBlock{{append_separator}});
+    const HirStmtId separator_if =
+        add_stmt(hir::HirIf{nonzero, separator_block, HirStmtId{}});
+    // result = result + element.to_string()
+    const HirExprId item_text = build_formattable_to_string(element_read(), element, span);
+    if (types_.is_error(unit_.expr(item_text).type)) {
+      pending_stmts_.swap(saved_pending);
+      current_func_id_ = saved_function;
+      current_ = saved_function.valid() ? &unit_.function(saved_function) : nullptr;
+      return make_error(span);
+    }
+    std::vector<HirStmtId> element_prefix;
+    element_prefix.swap(pending_stmts_);
+    const HirStmtId append_item = add_stmt(hir::HirAssign{
+        hir::HirPlace{result_local, {}}, concat(result_read(), item_text)});
+    // index = index + 1
+    const HirStmtId increment = add_stmt(hir::HirAssign{
+        hir::HirPlace{index_local, {}},
+        add_expr(types_.isize_type(),
+                 hir::HirBinary{BinaryOp::Add, index_read(),
+                                add_expr(types_.isize_type(), hir::HirIntLiteral{1})})});
+    const HirExprId less = add_expr(
+        types_.bool_type(), hir::HirBinary{BinaryOp::Less, index_read(), length_read()});
+    std::vector<HirStmtId> loop_statements = std::move(element_prefix);
+    loop_statements.push_back(separator_if);
+    loop_statements.push_back(append_item);
+    loop_statements.push_back(increment);
+    const HirStmtId loop_body = add_stmt(hir::HirBlock{std::move(loop_statements)});
+    const HirStmtId loop = add_stmt(hir::HirWhile{less, loop_body});
+    const HirStmtId append_close = add_stmt(hir::HirAssign{
+        hir::HirPlace{result_local, {}},
+        concat(result_read(), build_string_literal("]", span))});
+    const HirStmtId return_stmt = add_stmt(hir::HirReturn{result_read()});
+    const HirStmtId body = add_stmt(hir::HirBlock{
+        {declare_result, declare_length, declare_index, loop, append_close, return_stmt}});
+    unit_.function(helper).body = body;
+    pending_stmts_.swap(saved_pending);
+    current_func_id_ = saved_function;
+    current_ = saved_function.valid() ? &unit_.function(saved_function) : nullptr;
+  }
+  std::vector<HirExprId> args;
+  HirExprId source = value;
+  if (is_place_value(value)) {
+    const auto resolved = value_reference_place(value, span, &source);
+    if (!resolved.has_value()) return make_error(span);
+    args.push_back(add_expr(pointer_type, hir::HirAddressOfRead{source, *resolved}));
+  } else {
+    const LocalId temp = add_local(
+        interner_.intern("$fmt_array_arg" + std::to_string(match_counter_++)), base, false,
+        false, span, false);
+    merge_origins(temp, expr_origins(value));
+    pending_stmts_.push_back(add_stmt(
+        hir::HirAssign{hir::HirPlace{temp, {}}, value}));
+    args.push_back(add_expr(pointer_type,
+                            hir::HirAddressOf{hir::HirPlace{temp, {}}}));
+  }
+  note_call_arguments(helper, 0, args, span);
+  return add_expr(string_type_, hir::HirCall{helper, std::move(args)});
+}
+
+HirExprId HirBuilder::build_pointer_to_string(HirExprId value, TypeId pointer_type,
+                                              Span span) {
+  const TypeId base = types_.unqualified(pointer_type);
+  const TypeId element = types_.unqualified(types_.info(base).element);
+  if (!types_.is_void(element) && element == types_.char_type()) {
+    return call_string_helper(string_from_cstr_, span, {value});
+  }
+  if (!types_.is_void(element)) {
+    error(span, DiagId::SemaUnsupported,
+          "only 'char*' and 'void*' pointers have default formatting");
+    return make_error(span);
+  }
+  // Format the address bits without dereferencing the pointee. A place receiver keeps
+  // the null test lazy when formatting a variant payload; an rvalue is evaluated once.
+  HirExprId input = value;
+  hir::HirPlace place{};
+  bool have_place = false;
+  if (is_place_value(value) &&
+      std::holds_alternative<hir::HirPlaceRead>(unit_.expr(value).data)) {
+    HirExprId source = value;
+    if (const auto resolved = value_reference_place(value, span, &source);
+        resolved.has_value()) {
+      place = *resolved;
+      have_place = true;
+    }
+  }
+  HirExprId condition_value = value;
+  HirExprId cast_value = value;
+  if (have_place) {
+    // Consume the original read in the null comparison and use the resolved place once
+    // for the numeric cast.
+    condition_value = input;
+    cast_value = unit_.add_expr(base, span, hir::HirPlaceRead{place});
+  } else {
+    const LocalId temp = add_local(
+        interner_.intern("$fmt_pointer" + std::to_string(match_counter_++)), base, false,
+        false, span, false);
+    merge_origins(temp, expr_origins(value));
+    pending_stmts_.push_back(unit_.add_stmt(span, hir::HirAssign{hir::HirPlace{temp, {}}, value}));
+    condition_value = unit_.add_expr(base, span, hir::HirPlaceRead{hir::HirPlace{temp, {}}});
+    cast_value = unit_.add_expr(base, span, hir::HirPlaceRead{hir::HirPlace{temp, {}}});
+  }
+  const HirExprId null_value =
+      unit_.add_expr(base, span, hir::HirNullLiteral{});
+  const HirExprId nonnull = unit_.add_expr(
+      types_.bool_type(), span, hir::HirBinary{BinaryOp::NotEqual, condition_value, null_value});
+  const HirExprId bits =
+      unit_.add_expr(types_.usize_type(), span, hir::HirCast{cast_value});
+  const HirExprId hex = call_string_helper(
+      string_format_uint_, span,
+      {bits, unit_.add_expr(types_.int_type(), span, hir::HirIntLiteral{16}),
+       unit_.add_expr(types_.bool_type(), span, hir::HirBoolLiteral{false}),
+       unit_.add_expr(types_.isize_type(), span, hir::HirIntLiteral{0}),
+       unit_.add_expr(types_.bool_type(), span, hir::HirBoolLiteral{false}),
+       unit_.add_expr(types_.bool_type(), span, hir::HirBoolLiteral{false})});
+  const auto prefixed = build_static_binary(
+      std::nullopt, build_string_literal("0x", span), std::nullopt, hex, BinaryOp::Add, span);
+  if (!prefixed.has_value()) return make_error(span);
+  return unit_.add_expr(
+      string_type_, span,
+      hir::HirConditional{nonnull, *prefixed, build_string_literal("null", span)});
 }
 
 HirExprId HirBuilder::build_enum_parse(TypeId enum_type, HirExprId text, Span span) {
