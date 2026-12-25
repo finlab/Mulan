@@ -549,8 +549,9 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
                   mir::Operand{types_.isize_type(), mir::IntConstant{1}}};
               emit(mir::Stmt{statement.span, std::move(bump)});
             };
+            const MirLocalId index =
+                literal->elements.empty() ? MirLocalId{} : new_temp(types_.isize_type());
             for (std::size_t i = 0; i < literal->elements.size(); ++i) {
-              const MirLocalId index = new_temp(types_.isize_type());
               mir::AssignStmt store_index;
               store_index.place = mir::Place{index, {}};
               store_index.rvalue = mir::Operand{types_.isize_type(), mir::IntConstant{i}};

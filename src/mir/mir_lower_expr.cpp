@@ -148,8 +148,9 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
           zero.place = mir::Place{destination, {}};
           zero.rvalue = mir::ZeroRvalue{expr.type};
           emit(mir::Stmt{expr.span, std::move(zero)});
+          const MirLocalId index =
+              data.elements.empty() ? MirLocalId{} : new_temp(types_.isize_type());
           for (std::size_t i = 0; i < data.elements.size(); ++i) {
-            const MirLocalId index = new_temp(types_.isize_type());
             mir::AssignStmt store_index;
             store_index.place = mir::Place{index, {}};
             store_index.rvalue = mir::Operand{types_.isize_type(), mir::IntConstant{i}};

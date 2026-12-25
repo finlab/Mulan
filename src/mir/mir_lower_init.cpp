@@ -94,8 +94,9 @@ void MirLowering::lower_init_place(const hir::HirInitPlace& data, Span span) {
     zero.rvalue = mir::ZeroRvalue{type};
     zero.fresh = true;
     emit(mir::Stmt{span, std::move(zero)});
+    const MirLocalId index =
+        literal->elements.empty() ? MirLocalId{} : new_temp(types_.isize_type());
     for (std::size_t i = 0; i < literal->elements.size(); ++i) {
-      const MirLocalId index = new_temp(types_.isize_type());
       mir::AssignStmt store_index;
       store_index.place = mir::Place{index, {}};
       store_index.rvalue =
