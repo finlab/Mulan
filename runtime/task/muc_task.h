@@ -180,6 +180,24 @@ MucWaitStatus muc_rt_wait_many(const MucWaitWord* words, size_t count, int64_t t
 // Negative or zero durations return immediately.
 void muc_task_sleep_ns(int64_t nanoseconds);
 
+// ---- I/O reactor core (stage A6) ----
+// A runtime-owned reactor thread multiplexes OS completion/readiness events (Windows: an
+// IOCP completion port; Linux: an epoll loop with an eventfd wake-up) and resumes tasks
+// parked in `muc_rt_io_wait` through the same wait-node/timer machinery as wait32.
+//
+// `muc_rt_io_wait(key, timeout_ns)` parks the current task until a completion for `key`
+// is delivered, the relative timeout expires (MUC_WAIT_TIMEOUT), or returns
+// MUC_WAIT_INVALID for key 0 / when the reactor cannot start. All waiters on the same
+// key are woken by one completion. `muc_rt_io_complete(key)` delivers a completion for
+// `key` from any thread; like wake32 it carries no happens-before (publish data with
+// release/acquire). `muc_rt_io_watch_fd` is the Linux epoll readiness adapter (one-shot
+// EPOLLIN watch: when readable the reactor removes the watch and delivers `key`; the
+// watch key must fit in 32 bits); on Windows it reports MUC_TASK_ERR_INVALID_ARGUMENT,
+// where overlapped I/O completions are posted with `muc_rt_io_complete`.
+MucWaitStatus muc_rt_io_wait(uint64_t key, int64_t timeout_ns);
+void muc_rt_io_complete(uint64_t key);
+MucTaskStatus muc_rt_io_watch_fd(int fd, uint64_t key);
+
 // ---- Blocking offload pool (stage A5) ----
 // Runs `entry(argument)` on a runtime-owned pool of OS threads (each hosts a root task, so
 // blocking calls and wait primitives work inside). The pool grows on demand up to a cap

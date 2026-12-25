@@ -32,6 +32,8 @@
 #include <errno.h>
 #include <pthread.h>
 #include <signal.h>
+#include <sys/epoll.h>
+#include <sys/eventfd.h>
 #include <sys/mman.h>
 #include <time.h>
 #include <unistd.h>
@@ -919,6 +921,313 @@ static void timer_advance_locked(uint64_t now_ns) {
   }
 }
 
+// ---- I/O reactor core (stage A6) ----
+// One runtime-owned reactor thread multiplexes OS completion/readiness events (Windows:
+// IOCP completion port; Linux: epoll loop + eventfd wake-up) and resumes tasks parked in
+// muc_rt_io_wait through the same wait-node/timer machinery as wait32/wait_many.
+
+typedef struct MucReactorWaiter {
+  struct MucReactorWaiter* next;
+  struct MucReactorWaiter* prev;
+  uint64_t key;
+  MucWaitNode* node;  // waiting context's stack node (woken via wait_node_complete_locked)
+} MucReactorWaiter;
+
+#if !defined(_WIN32)
+typedef struct MucPendingKey {
+  struct MucPendingKey* next;
+  uint64_t key;
+} MucPendingKey;
+#endif
+
+typedef struct MucReactor {
+  int started;
+  int shutdown;
+#if defined(_WIN32)
+  HANDLE iocp;
+  MucThread thread;
+#else
+  int epfd;
+  int wake_fd;
+  pthread_t thread;
+  MucPendingKey* pending_head;
+  MucPendingKey* pending_tail;
+#endif
+  MucReactorWaiter* waiters;  // protected by g_runtime.lock
+} MucReactor;
+
+static MucReactor g_reactor;
+
+static void reactor_deliver_key(uint64_t key) {
+  mutex_lock(&g_runtime.lock);
+  for (MucReactorWaiter* waiter = g_reactor.waiters; waiter != NULL; waiter = waiter->next) {
+    if (waiter->key != key) continue;
+    MucWaitNode* node = waiter->node;
+    if (node->woken) continue;
+    wait_node_complete_locked(node, MUC_WAIT_OK, 0);
+  }
+  mutex_unlock(&g_runtime.lock);
+}
+
+static void reactor_waiter_remove_locked(MucReactorWaiter* waiter) {
+  if (waiter->prev != NULL) {
+    waiter->prev->next = waiter->next;
+  } else if (g_reactor.waiters == waiter) {
+    g_reactor.waiters = waiter->next;
+  }
+  if (waiter->next != NULL) waiter->next->prev = waiter->prev;
+  waiter->prev = NULL;
+  waiter->next = NULL;
+}
+
+#if defined(_WIN32)
+static DWORD WINAPI reactor_thread_entry(LPVOID argument) {
+  (void)argument;
+  for (;;) {
+    DWORD bytes = 0;
+    ULONG_PTR key = 0;
+    LPOVERLAPPED overlapped = NULL;
+    const BOOL ok =
+        GetQueuedCompletionStatus(g_reactor.iocp, &bytes, &key, &overlapped, INFINITE);
+    if (!ok) continue;
+    if (key == 0) break;  // shutdown sentinel
+    reactor_deliver_key((uint64_t)key);
+  }
+  return 0;
+}
+#else
+// Drains reactor-internal completions (muc_rt_io_complete); returns 1 when shutdown was
+// requested and the loop should stop after draining.
+static int reactor_drain_pending(void) {
+  mutex_lock(&g_runtime.lock);
+  MucPendingKey* head = g_reactor.pending_head;
+  g_reactor.pending_head = NULL;
+  g_reactor.pending_tail = NULL;
+  const int stop = g_reactor.shutdown;
+  mutex_unlock(&g_runtime.lock);
+  while (head != NULL) {
+    MucPendingKey* next = head->next;
+    reactor_deliver_key(head->key);
+    free(head);
+    head = next;
+  }
+  return stop;
+}
+
+static void* reactor_thread_entry(void* argument) {
+  (void)argument;
+  struct epoll_event events[16];
+  for (;;) {
+    const int ready = epoll_wait(g_reactor.epfd, events, 16, -1);
+    if (ready < 0) {
+      if (errno == EINTR) continue;
+      break;
+    }
+    int stop = 0;
+    for (int i = 0; i < ready; ++i) {
+      if (events[i].data.fd == g_reactor.wake_fd) {
+        uint64_t value = 0;
+        (void)!read(g_reactor.wake_fd, &value, sizeof(value));
+        stop = reactor_drain_pending();
+      } else {
+        // muc_rt_io_watch_fd packing: low 32 bits fd, high 32 bits completion key.
+        const uint64_t packed = events[i].data.u64;
+        const int fd = (int)(uint32_t)packed;
+        const uint64_t key = packed >> 32;
+        (void)epoll_ctl(g_reactor.epfd, EPOLL_CTL_DEL, fd, NULL);
+        reactor_deliver_key(key);
+      }
+    }
+    if (stop) break;
+  }
+  return NULL;
+}
+#endif
+
+// Caller holds g_runtime.lock.
+static int reactor_ensure_started_locked(void) {
+  if (g_reactor.started) return 1;
+#if defined(_WIN32)
+  g_reactor.iocp = CreateIoCompletionPort(INVALID_HANDLE_VALUE, NULL, 0, 0);
+  if (g_reactor.iocp == NULL) return 0;
+  g_reactor.thread = CreateThread(NULL, 0, reactor_thread_entry, NULL, 0, NULL);
+  if (g_reactor.thread == NULL) {
+    CloseHandle(g_reactor.iocp);
+    g_reactor.iocp = NULL;
+    return 0;
+  }
+#else
+  g_reactor.epfd = epoll_create1(EPOLL_CLOEXEC);
+  if (g_reactor.epfd < 0) return 0;
+  g_reactor.wake_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+  if (g_reactor.wake_fd < 0) {
+    close(g_reactor.epfd);
+    g_reactor.epfd = -1;
+    return 0;
+  }
+  struct epoll_event wake_event;
+  memset(&wake_event, 0, sizeof(wake_event));
+  wake_event.events = EPOLLIN;
+  wake_event.data.fd = g_reactor.wake_fd;
+  if (epoll_ctl(g_reactor.epfd, EPOLL_CTL_ADD, g_reactor.wake_fd, &wake_event) != 0 ||
+      pthread_create(&g_reactor.thread, NULL, reactor_thread_entry, NULL) != 0) {
+    close(g_reactor.wake_fd);
+    close(g_reactor.epfd);
+    g_reactor.wake_fd = -1;
+    g_reactor.epfd = -1;
+    return 0;
+  }
+#endif
+  g_reactor.started = 1;
+  return 1;
+}
+
+MucWaitStatus muc_rt_io_wait(uint64_t key, int64_t timeout_ns) {
+  if (key == 0) return MUC_WAIT_INVALID;
+  check_no_yield_locked();
+  if (!g_runtime.initialized) {
+    if (muc_task_runtime_init() != MUC_TASK_OK) return MUC_WAIT_INVALID;
+  }
+  if (timeout_ns == 0) return MUC_WAIT_TIMEOUT;
+  const int carrier_task = tls_current != NULL && tls_carrier != NULL;
+  MucWaitNode node;
+  memset(&node, 0, sizeof(node));
+  if (carrier_task) {
+    node.task = current_task_tls();
+  } else if (!cond_init(&node.cond)) {
+    return MUC_WAIT_INVALID;
+  }
+  MucReactorWaiter waiter;
+  memset(&waiter, 0, sizeof(waiter));
+  waiter.key = key;
+  waiter.node = &node;
+  const uint64_t deadline_ns =
+      timeout_ns > 0 ? monotonic_now_ns() + (uint64_t)timeout_ns : 0;
+
+  mutex_lock(&g_runtime.lock);
+  if (!reactor_ensure_started_locked()) {
+    mutex_unlock(&g_runtime.lock);
+    if (!carrier_task) cond_destroy(&node.cond);
+    return MUC_WAIT_INVALID;
+  }
+  waiter.next = g_reactor.waiters;
+  if (g_reactor.waiters != NULL) g_reactor.waiters->prev = &waiter;
+  g_reactor.waiters = &waiter;
+  if (carrier_task) {
+    if (deadline_ns != 0) {
+      node.timer.deadline_ns = deadline_ns;
+      node.timer.owner = &node;
+      timer_insert_locked(&node.timer);
+    }
+    check_no_yield_locked();
+    node.task->state = MUC_TASK_BLOCKED;
+    mutex_unlock(&g_runtime.lock);
+    muc_ctx_switch(&node.task->context, &current_carrier_tls()->root_context);
+    mutex_lock(&g_runtime.lock);
+    reactor_waiter_remove_locked(&waiter);
+    if (node.timer.armed) timer_remove_locked(&node.timer);
+    const int status = node.status;
+    mutex_unlock(&g_runtime.lock);
+    return (MucWaitStatus)status;
+  }
+  while (!node.woken) {
+    if (deadline_ns != 0) {
+      if (cond_wait_until(&node.cond, &g_runtime.lock, deadline_ns) && !node.woken) {
+        node.woken = 1;
+        node.status = MUC_WAIT_TIMEOUT;
+        node.woken_index = 0;
+      }
+    } else {
+      cond_wait(&node.cond, &g_runtime.lock);
+    }
+  }
+  reactor_waiter_remove_locked(&waiter);
+  const int status = node.status;
+  mutex_unlock(&g_runtime.lock);
+  cond_destroy(&node.cond);
+  return (MucWaitStatus)status;
+}
+
+void muc_rt_io_complete(uint64_t key) {
+  if (key == 0 || !g_runtime.initialized) return;
+  mutex_lock(&g_runtime.lock);
+  if (!g_reactor.started) {
+    mutex_unlock(&g_runtime.lock);
+    return;
+  }
+#if defined(_WIN32)
+  (void)PostQueuedCompletionStatus(g_reactor.iocp, 0, (ULONG_PTR)key, NULL);
+#else
+  MucPendingKey* pending = (MucPendingKey*)malloc(sizeof(*pending));
+  if (pending != NULL) {
+    pending->key = key;
+    pending->next = NULL;
+    if (g_reactor.pending_tail == NULL) {
+      g_reactor.pending_head = pending;
+    } else {
+      g_reactor.pending_tail->next = pending;
+    }
+    g_reactor.pending_tail = pending;
+    const uint64_t one = 1;
+    (void)!write(g_reactor.wake_fd, &one, sizeof(one));
+  }
+#endif
+  mutex_unlock(&g_runtime.lock);
+}
+
+MucTaskStatus muc_rt_io_watch_fd(int fd, uint64_t key) {
+#if defined(_WIN32)
+  (void)fd;
+  (void)key;
+  return MUC_TASK_ERR_INVALID_ARGUMENT;
+#else
+  if (fd < 0 || key == 0 || key > 0xffffffffull) return MUC_TASK_ERR_INVALID_ARGUMENT;
+  if (!g_runtime.initialized) {
+    if (muc_task_runtime_init() != MUC_TASK_OK) return MUC_TASK_ERR_INVALID_ARGUMENT;
+  }
+  mutex_lock(&g_runtime.lock);
+  int ok = reactor_ensure_started_locked();
+  if (ok) {
+    struct epoll_event event;
+    memset(&event, 0, sizeof(event));
+    event.events = EPOLLIN | EPOLLONESHOT;
+    event.data.u64 = (key << 32) | (uint32_t)fd;
+    if (epoll_ctl(g_reactor.epfd, EPOLL_CTL_ADD, fd, &event) != 0) ok = 0;
+  }
+  mutex_unlock(&g_runtime.lock);
+  return ok ? MUC_TASK_OK : MUC_TASK_ERR_INVALID_ARGUMENT;
+#endif
+}
+
+static void reactor_shutdown(void) {
+  if (!g_reactor.started) return;
+  mutex_lock(&g_runtime.lock);
+  g_reactor.shutdown = 1;
+#if defined(_WIN32)
+  (void)PostQueuedCompletionStatus(g_reactor.iocp, 0, 0, NULL);
+#else
+  const uint64_t one = 1;
+  (void)!write(g_reactor.wake_fd, &one, sizeof(one));
+#endif
+  mutex_unlock(&g_runtime.lock);
+#if defined(_WIN32)
+  WaitForSingleObject(g_reactor.thread, INFINITE);
+  CloseHandle(g_reactor.thread);
+  CloseHandle(g_reactor.iocp);
+#else
+  pthread_join(g_reactor.thread, NULL);
+  close(g_reactor.epfd);
+  close(g_reactor.wake_fd);
+  MucPendingKey* pending = g_reactor.pending_head;
+  while (pending != NULL) {
+    MucPendingKey* next = pending->next;
+    free(pending);
+    pending = next;
+  }
+#endif
+  memset(&g_reactor, 0, sizeof(g_reactor));
+}
+
 static int task_finished_locked(const MucTask* task) {
   return task->state == MUC_TASK_DONE && task->running_on == NULL;
 }
@@ -1594,6 +1903,7 @@ void muc_task_runtime_shutdown(void) {
     runtime_abort("runtime shutdown must be called from the main context");
   }
   blocking_pool_shutdown();
+  reactor_shutdown();
   mutex_lock(&g_runtime.lock);
   size_t active_running = g_runtime.running_tasks;
   if (g_runtime.root_task.running_on != NULL &&

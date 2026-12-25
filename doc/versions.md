@@ -6690,6 +6690,28 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 915 — 2026-12-26
+
+I/O reactor core (decision 167, stage A6 core): completion reactor thread unified with the
+wait-node/timer machinery.
+
+- **Runtime (`runtime/task/muc_task.{h,c}`)**: added the reactor (`MucReactor` + reactor
+  thread; Windows IOCP completion port, Linux epoll loop with eventfd wake-up and a
+  pending-key queue) and `muc_rt_io_wait(key, timeout_ns)` / `muc_rt_io_complete(key)`.
+  Waiters register on the reactor waiter list (protected by the runtime lock) and are
+  resumed via `wait_node_complete_locked`, sharing the deadline timer queue with
+  wait32/wait_many (`MUC_WAIT_TIMEOUT` on expiry). Completions wake every waiter of the
+  same key; key 0 or a reactor start failure returns `MUC_WAIT_INVALID`. Added Linux
+  `muc_rt_io_watch_fd(fd, key)` (EPOLLIN | EPOLLONESHOT, 32-bit key; returns
+  `MUC_TASK_ERR_INVALID_ARGUMENT` on Windows). `muc_task_runtime_shutdown` calls
+  `reactor_shutdown()` after the blocking pool shutdown.
+- **Tests**: added `reactor_io_wait_validates_arguments`, `reactor_wait_wakes_on_completion`,
+  `reactor_wait_times_out`, `reactor_wait_only_wakes_matching_key` (unit 682/682; full
+  Windows CTest 348/348).
+- **Known**: Windows overlapped I/O submission (IOCP association) lands with std.net;
+  completions are delivered through `muc_rt_io_complete` for now. Linux epoll path is not
+  exercised on the Windows host.
+
 #### build 914 — 2026-12-26
 
 Blocking offload pool (decision 167, stage A5).

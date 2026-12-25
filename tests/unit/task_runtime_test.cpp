@@ -1205,3 +1205,71 @@ MU_TEST(task, blocking_pool_grows_for_parallel_jobs) {
   muc_task_runtime_shutdown();
 }
 
+namespace {
+
+struct ReactorProbe {
+  uint64_t key = 0;
+  int64_t timeout_ns = -1;
+  int status = -1;
+};
+
+void reactor_wait_entry(void* argument) {
+  auto* probe = static_cast<ReactorProbe*>(argument);
+  probe->status = static_cast<int>(muc_rt_io_wait(probe->key, probe->timeout_ns));
+}
+
+}  // namespace
+
+MU_TEST(task, reactor_io_wait_validates_arguments) {
+  CHECK_EQ(muc_rt_io_wait(0, -1), MUC_WAIT_INVALID);
+#if defined(_WIN32)
+  CHECK_EQ(muc_rt_io_watch_fd(0, 5), MUC_TASK_ERR_INVALID_ARGUMENT);
+#endif
+}
+
+MU_TEST(task, reactor_wait_wakes_on_completion) {
+  CHECK_EQ(init_single(), MUC_TASK_OK);
+  ReactorProbe probe;
+  probe.key = 7;
+  MucTask* task = nullptr;
+  CHECK_EQ(muc_task_spawn(reactor_wait_entry, &probe, 0, &task), MUC_TASK_OK);
+  muc_task_yield();  // task runs and parks in muc_rt_io_wait
+  muc_rt_io_complete(7);
+  CHECK_EQ(muc_task_join(task, nullptr), MUC_TASK_OK);
+  CHECK_EQ(probe.status, static_cast<int>(MUC_WAIT_OK));
+  muc_task_runtime_shutdown();
+}
+
+MU_TEST(task, reactor_wait_times_out) {
+  CHECK_EQ(init_single(), MUC_TASK_OK);
+  ReactorProbe probe;
+  probe.key = 9;
+  probe.timeout_ns = 20ll * 1000ll * 1000ll;
+  MucTask* task = nullptr;
+  CHECK_EQ(muc_task_spawn(reactor_wait_entry, &probe, 0, &task), MUC_TASK_OK);
+  CHECK_EQ(muc_task_join(task, nullptr), MUC_TASK_OK);
+  CHECK_EQ(probe.status, static_cast<int>(MUC_WAIT_TIMEOUT));
+  muc_task_runtime_shutdown();
+}
+
+MU_TEST(task, reactor_wait_only_wakes_matching_key) {
+  CHECK_EQ(init_single(), MUC_TASK_OK);
+  ReactorProbe first;
+  first.key = 11;
+  ReactorProbe second;
+  second.key = 22;
+  MucTask* first_task = nullptr;
+  MucTask* second_task = nullptr;
+  CHECK_EQ(muc_task_spawn(reactor_wait_entry, &first, 0, &first_task), MUC_TASK_OK);
+  CHECK_EQ(muc_task_spawn(reactor_wait_entry, &second, 0, &second_task), MUC_TASK_OK);
+  muc_task_yield();  // both tasks run and park in muc_rt_io_wait
+  muc_rt_io_complete(22);
+  CHECK_EQ(muc_task_join(second_task, nullptr), MUC_TASK_OK);
+  CHECK_EQ(second.status, static_cast<int>(MUC_WAIT_OK));
+  CHECK_EQ(first.status, -1);  // still waiting: key 11 was not completed
+  muc_rt_io_complete(11);
+  CHECK_EQ(muc_task_join(first_task, nullptr), MUC_TASK_OK);
+  CHECK_EQ(first.status, static_cast<int>(MUC_WAIT_OK));
+  muc_task_runtime_shutdown();
+}
+
