@@ -94,6 +94,8 @@ private:
     ulong s2;
     ulong s3;
 
+    private Random() { }
+
     private ulong __rotl(ulong x, ulong k) {
         return (x << k) | (x >> (64ul - k));
     }
