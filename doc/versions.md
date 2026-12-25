@@ -6690,6 +6690,56 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 909 — 2026-12-25
+
+Unify value formatting behind `to_string()` (decision 166).
+
+- **Scalars and enum**: all integer types, `char`, `bool`, `float`, `double`, and `String`
+  accept direct `.to_string()`; f-string and `std.fmt.to_string` share the existing
+  `std.core.string` numeric helpers. Enum default text is now the declared member name
+  (first declaration wins for duplicate values; undeclared values fall back to underlying
+  decimal). `E.parse(String) -> Option<E>` accepts exact declared names only (case-sensitive,
+  no trimming/flags/numeric forms), returns the value for aliases, and returns `None` for
+  unknown text. A visible `extend E { String to_string() const ... }` overrides display
+  without changing parse syntax; default enum f-strings no longer format as integers (use an
+  explicit cast for numeric specifiers). Default formatting and parse lower on demand at
+  call sites only: unused enums emit no formatter functions or tables.
+- **Variants**: all variants are intrinsically `IFormattable`; default text is
+  `Type.Alt` or `Type.Alt(payload..., ...)` with comma-space separators and recursive
+  const-ref payload formatting. Payloads must be formattable at the formatting call site;
+  an explicit override takes priority and imposes no payload constraint. Generic extension
+  targets now support generic variants, so `TrySendError<T>.to_string()` works without
+  `T: IFormattable`. Unknown tags format as `<invalid>`. Variant formatting lowers on demand
+  as tag branches and allocates no per-type function or runtime table.
+- **Arrays and pointers**: fixed/dynamic arrays format as `[a, b, c]`/`[]` using lazy
+  helpers generated per concrete array type (nested arrays call helpers; elements format
+  const-ref and require `IFormattable`). `void*`/`const void*` format safely as `0x` plus
+  lowercase hex or `null`; other `T*` stay unformattable. `char*`/`const char*` format the
+  owned `String` content up to the first NUL, with `null` for null and deterministic
+  per-ill-formed-byte U+FFFD replacement for invalid UTF-8 (`String.__from_cstr`); callers
+  must guarantee a readable non-null pointer. No implicit unsafe syntax requirement is
+  imposed on formatting intrinsics.
+- **Standard library / docs**: enum and variant Errors now provide explicit `to_string()`
+  extension overrides (`DateTimeParseError`, `LocalDatetimeError`, `TryReceiveError`,
+  generic `TrySendError<T>`); retained `describe` entry points delegate to `to_string()`,
+  preserving the build 908 text. Updated lib_spec format/errors/style/datetime/timezone/sync
+  API, lang_spec 00/03/13/interactions, implementation status, and the value-formatting
+  design note.
+- **Tests**: added `value_to_string_basic`, `value_to_string_enum`,
+  `value_to_string_variant`, `value_to_string_array`, `value_to_string_pointer` and
+  negative diagnostics for non-formattable variant payloads, array elements, and non-void
+  pointers; migrated enum f-string expectations and extended `stdlib_error_format`.
+- **Verification**: Windows clean rebuild (`--clean-first`) succeeded with zero warnings;
+  full Windows CTest 348/348 (669/669 unit tests; regression 1625/1625 in both unwind and
+  pending modes). WSL Linux full CTest 349/349 (670/670 unit tests; both regression modes).
+  Targeted ASan runs passed for all new formatting cases and migrated enum/error cases
+  (the pre-existing `directive.cpp` signed-overflow UBSan report in
+  `enum_underlying_long_next` is unrelated and remains outside this change).
+- **Performance/size**: no faster/smaller claim and no linked-size measurement. Unused
+  enum/variant/array types emit no default formatting functions or tables; used enum and
+  variant formatting is inlined at call sites, while used arrays emit one helper per
+  concrete array type. Pointer/array formatting only runs when called.
+
 #### build 908 — 2026-12-25
 
 Finish the standard-library Error value style and inspection audit (decision 165).

@@ -446,6 +446,11 @@ HirExprId HirBuilder::build_pointer_to_string(HirExprId value, TypeId pointer_ty
   const TypeId base = types_.unqualified(pointer_type);
   const TypeId element = types_.unqualified(types_.info(base).element);
   if (!types_.is_void(element) && element == types_.char_type()) {
+    if (!string_from_cstr_.valid()) {
+      error(span, DiagId::SemaUnknownName,
+            "the prelude 'String' must declare '__from_cstr' to format C strings");
+      return make_error(span);
+    }
     return call_string_helper(string_from_cstr_, span, {value});
   }
   if (!types_.is_void(element)) {

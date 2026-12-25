@@ -457,8 +457,6 @@ void HirBuilder::resolve_string_contract() {
   check(string_format_float32_, "__format_float32",
         {types_.double_type(), character, integer, isize, boolean, boolean});
   check(string_pad_, "__pad", {string_type_, isize, character, integer});
-  check(string_from_cstr_, "__from_cstr",
-        {types_.pointer_to(types_.const_type(character))});
 }
 
 HirExprId HirBuilder::build_string_literal(std::string_view bytes, Span span) {
