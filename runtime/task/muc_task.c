@@ -1068,6 +1068,7 @@ typedef struct MucReactorWaiter {
   struct MucReactorWaiter* prev;
   uint64_t key;
   MucWaitNode* node;  // waiting context's stack node (woken via wait_node_complete_locked)
+  MucIoCompletion completion;  // details copied in by the delivering completion
 } MucReactorWaiter;
 
 #if !defined(_WIN32)
@@ -1095,12 +1096,18 @@ typedef struct MucReactor {
 
 static MucReactor g_reactor;
 
-static void reactor_deliver_key(uint64_t key) {
+// Delivers one completion for `key` to every waiter registered on it (all waiters on a
+// key see the same details; the caller must not hold any runtime lock).
+static void reactor_deliver_key(uint64_t key, uint64_t bytes, uint32_t error,
+                                void* overlapped) {
   mutex_lock(&g_runtime.wait_lock);
   for (MucReactorWaiter* waiter = g_reactor.waiters; waiter != NULL; waiter = waiter->next) {
     if (waiter->key != key) continue;
     MucWaitNode* node = waiter->node;
     if (node->woken) continue;
+    waiter->completion.bytes = bytes;
+    waiter->completion.error = error;
+    waiter->completion.overlapped = overlapped;
     wait_node_complete_locked(node, MUC_WAIT_OK, 0);
   }
   mutex_unlock(&g_runtime.wait_lock);
@@ -1126,9 +1133,23 @@ static DWORD WINAPI reactor_thread_entry(LPVOID argument) {
     LPOVERLAPPED overlapped = NULL;
     const BOOL ok =
         GetQueuedCompletionStatus(g_reactor.iocp, &bytes, &key, &overlapped, INFINITE);
-    if (!ok) continue;
-    if (key == 0) break;  // shutdown sentinel
-    reactor_deliver_key((uint64_t)key);
+    if (overlapped == NULL) {
+      // Runtime-posted packet (PostQueuedCompletionStatus): key 0 is the shutdown
+      // sentinel; a failed dequeue reports no overlapped pointer either and is ignored.
+      if (!ok) continue;
+      if (key == 0) break;
+      reactor_deliver_key((uint64_t)key, (uint64_t)bytes, 0u, NULL);
+      continue;
+    }
+    // An overlapped operation completed. A failed or cancelled operation makes
+    // GetQueuedCompletionStatus return FALSE with GetLastError() set (a request cancelled
+    // via CancelIoEx reports ERROR_OPERATION_ABORTED), but the packet still carries the
+    // completion key and the OVERLAPPED: deliver it with the error instead of dropping it.
+    const uint32_t error = ok ? 0u : (uint32_t)GetLastError();
+    if (key != 0) {
+      reactor_deliver_key((uint64_t)key, (uint64_t)bytes, error,
+                          (void*)(uintptr_t)overlapped);
+    }
   }
   return 0;
 }
@@ -1144,7 +1165,7 @@ static int reactor_drain_pending(void) {
   mutex_unlock(&g_runtime.wait_lock);
   while (head != NULL) {
     MucPendingKey* next = head->next;
-    reactor_deliver_key(head->key);
+    reactor_deliver_key(head->key, 0u, 0u, NULL);
     free(head);
     head = next;
   }
@@ -1172,7 +1193,7 @@ static void* reactor_thread_entry(void* argument) {
         const int fd = (int)(uint32_t)packed;
         const uint64_t key = packed >> 32;
         (void)epoll_ctl(g_reactor.epfd, EPOLL_CTL_DEL, fd, NULL);
-        reactor_deliver_key(key);
+        reactor_deliver_key(key, 0u, 0u, NULL);
       }
     }
     if (stop) break;
@@ -1220,6 +1241,11 @@ static int reactor_ensure_started_locked(void) {
 }
 
 MucWaitStatus muc_rt_io_wait(uint64_t key, int64_t timeout_ns) {
+  return muc_rt_io_wait_ex(key, timeout_ns, NULL);
+}
+
+MucWaitStatus muc_rt_io_wait_ex(uint64_t key, int64_t timeout_ns, MucIoCompletion* out) {
+  if (out != NULL) memset(out, 0, sizeof(*out));
   if (key == 0) return MUC_WAIT_INVALID;
   check_no_yield_locked();
   if (!g_runtime.initialized) {
@@ -1269,6 +1295,7 @@ MucWaitStatus muc_rt_io_wait(uint64_t key, int64_t timeout_ns) {
       mutex_unlock(&g_runtime.timer_lock);
     }
     const int status = node.status;
+    if (status == MUC_WAIT_OK && out != NULL) *out = waiter.completion;
     mutex_unlock(&g_runtime.wait_lock);
     return (MucWaitStatus)status;
   }
@@ -1285,6 +1312,7 @@ MucWaitStatus muc_rt_io_wait(uint64_t key, int64_t timeout_ns) {
   }
   reactor_waiter_remove_locked(&waiter);
   const int status = node.status;
+  if (status == MUC_WAIT_OK && out != NULL) *out = waiter.completion;
   mutex_unlock(&g_runtime.wait_lock);
   return (MucWaitStatus)status;
 }
@@ -1339,6 +1367,50 @@ MucTaskStatus muc_rt_io_watch_fd(int fd, uint64_t key) {
   return ok ? MUC_TASK_OK : MUC_TASK_ERR_INVALID_ARGUMENT;
 #endif
 }
+
+#if defined(_WIN32)
+MucTaskStatus muc_rt_io_register_handle(void* handle, uint64_t key) {
+  if (handle == NULL || key == 0) return MUC_TASK_ERR_INVALID_ARGUMENT;
+  if (!g_runtime.initialized) {
+    if (muc_task_runtime_init() != MUC_TASK_OK) return MUC_TASK_ERR_INVALID_ARGUMENT;
+  }
+  mutex_lock(&g_runtime.wait_lock);
+  int ok = reactor_ensure_started_locked();
+  if (ok) {
+    ok = CreateIoCompletionPort((HANDLE)handle, g_reactor.iocp, (ULONG_PTR)key, 0) != NULL;
+  }
+  mutex_unlock(&g_runtime.wait_lock);
+  return ok ? MUC_TASK_OK : MUC_TASK_ERR_INVALID_ARGUMENT;
+}
+
+MucTaskStatus muc_rt_io_submit(uint64_t key, void* overlapped, uint64_t bytes) {
+  if (key == 0) return MUC_TASK_ERR_INVALID_ARGUMENT;
+  if (!g_runtime.initialized) {
+    if (muc_task_runtime_init() != MUC_TASK_OK) return MUC_TASK_ERR_INVALID_ARGUMENT;
+  }
+  mutex_lock(&g_runtime.wait_lock);
+  int ok = reactor_ensure_started_locked();
+  if (ok) {
+    ok = PostQueuedCompletionStatus(g_reactor.iocp, (DWORD)bytes, (ULONG_PTR)key,
+                                    (LPOVERLAPPED)overlapped) != FALSE;
+  }
+  mutex_unlock(&g_runtime.wait_lock);
+  return ok ? MUC_TASK_OK : MUC_TASK_ERR_INVALID_ARGUMENT;
+}
+#else
+MucTaskStatus muc_rt_io_register_handle(void* handle, uint64_t key) {
+  (void)handle;
+  (void)key;
+  return MUC_TASK_ERR_INVALID_ARGUMENT;
+}
+
+MucTaskStatus muc_rt_io_submit(uint64_t key, void* overlapped, uint64_t bytes) {
+  (void)key;
+  (void)overlapped;
+  (void)bytes;
+  return MUC_TASK_ERR_INVALID_ARGUMENT;
+}
+#endif
 
 static void reactor_shutdown(void) {
   if (!g_reactor.started) return;

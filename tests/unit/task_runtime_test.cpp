@@ -9,8 +9,19 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <cstring>
 #include <thread>
 #include <vector>
+
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 #include "muc_task.h"
 #include "muc_task_sync.h"
@@ -1271,6 +1282,170 @@ MU_TEST(task, reactor_wait_only_wakes_matching_key) {
   CHECK_EQ(muc_task_join(first_task, nullptr), MUC_TASK_OK);
   CHECK_EQ(first.status, static_cast<int>(MUC_WAIT_OK));
   muc_task_runtime_shutdown();
+}
+
+namespace {
+
+struct IoExProbe {
+  uint64_t key = 0;
+  int64_t timeout_ns = -1;
+  MucIoCompletion completion{};
+  int status = -1;
+};
+
+void io_ex_wait_entry(void* argument) {
+  auto* probe = static_cast<IoExProbe*>(argument);
+  probe->status =
+      static_cast<int>(muc_rt_io_wait_ex(probe->key, probe->timeout_ns, &probe->completion));
+}
+
+}  // namespace
+
+MU_TEST(task, reactor_wait_ex_times_out_with_zeroed_details) {
+  CHECK_EQ(init_single(), MUC_TASK_OK);
+  IoExProbe probe;
+  probe.key = 61;
+  probe.timeout_ns = 15ll * 1000ll * 1000ll;
+  // Pre-fill the output to verify it is zeroed when the wait times out.
+  probe.completion.bytes = 99;
+  probe.completion.error = 7;
+  MucTask* task = nullptr;
+  CHECK_EQ(muc_task_spawn(io_ex_wait_entry, &probe, 0, &task), MUC_TASK_OK);
+  CHECK_EQ(muc_task_join(task, nullptr), MUC_TASK_OK);
+  CHECK_EQ(probe.status, static_cast<int>(MUC_WAIT_TIMEOUT));
+  CHECK_EQ(probe.completion.bytes, 0ull);
+  CHECK_EQ(probe.completion.error, 0u);
+  CHECK_EQ(probe.completion.overlapped, static_cast<void*>(nullptr));
+  muc_task_runtime_shutdown();
+}
+
+#if defined(_WIN32)
+namespace {
+
+bool make_temp_file_path(wchar_t* out, DWORD capacity) {
+  wchar_t dir[MAX_PATH];
+  const DWORD length = GetTempPathW(MAX_PATH, dir);
+  if (length == 0 || length >= MAX_PATH) return false;
+  const int written = swprintf(out, capacity, L"%smuc-reactor-%lu.tmp", dir,
+                               (unsigned long)GetCurrentProcessId());
+  return written > 0 && static_cast<DWORD>(written) < capacity;
+}
+
+}  // namespace
+
+MU_TEST(task, reactor_submit_delivers_overlapped_details) {
+  CHECK_EQ(init_single(), MUC_TASK_OK);
+  IoExProbe probe;
+  probe.key = 21;
+  MucTask* task = nullptr;
+  CHECK_EQ(muc_task_spawn(io_ex_wait_entry, &probe, 0, &task), MUC_TASK_OK);
+  muc_task_yield();  // waiter registers on key 21 and parks
+  OVERLAPPED overlapped;
+  memset(&overlapped, 0, sizeof(overlapped));
+  CHECK_EQ(muc_rt_io_submit(21, &overlapped, 17u), MUC_TASK_OK);
+  CHECK_EQ(muc_task_join(task, nullptr), MUC_TASK_OK);
+  CHECK_EQ(probe.status, static_cast<int>(MUC_WAIT_OK));
+  CHECK_EQ(probe.completion.bytes, static_cast<uint64_t>(17));
+  CHECK_EQ(probe.completion.error, 0u);
+  CHECK_EQ(probe.completion.overlapped, static_cast<void*>(&overlapped));
+  muc_task_runtime_shutdown();
+}
+
+MU_TEST(task, reactor_overlapped_file_io_wakes_waiter_with_details) {
+  CHECK_EQ(init_single(), MUC_TASK_OK);
+  wchar_t path[MAX_PATH];
+  CHECK(make_temp_file_path(path, MAX_PATH));
+  HANDLE file = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                            FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_OVERLAPPED, nullptr);
+  CHECK(file != INVALID_HANDLE_VALUE);
+  const char payload[] = "mulan-io";
+  const DWORD payload_size = 8;
+  CHECK_EQ(muc_rt_io_register_handle(file, 33), MUC_TASK_OK);
+
+  // Overlapped write: the completion packet carries the OVERLAPPED pointer and 8 bytes.
+  IoExProbe write_probe;
+  write_probe.key = 33;
+  MucTask* write_task = nullptr;
+  CHECK_EQ(muc_task_spawn(io_ex_wait_entry, &write_probe, 0, &write_task), MUC_TASK_OK);
+  muc_task_yield();
+  OVERLAPPED write_ov;
+  memset(&write_ov, 0, sizeof(write_ov));
+  const BOOL wrote = WriteFile(file, payload, payload_size, nullptr, &write_ov);
+  CHECK(wrote != FALSE || GetLastError() == ERROR_IO_PENDING);
+  CHECK_EQ(muc_task_join(write_task, nullptr), MUC_TASK_OK);
+  CHECK_EQ(write_probe.status, static_cast<int>(MUC_WAIT_OK));
+  CHECK_EQ(write_probe.completion.bytes, static_cast<uint64_t>(payload_size));
+  CHECK_EQ(write_probe.completion.error, 0u);
+  CHECK_EQ(write_probe.completion.overlapped, static_cast<void*>(&write_ov));
+
+  // Overlapped read back from offset 0 (OVERLAPPED.Offset is zeroed).
+  IoExProbe read_probe;
+  read_probe.key = 33;
+  MucTask* read_task = nullptr;
+  CHECK_EQ(muc_task_spawn(io_ex_wait_entry, &read_probe, 0, &read_task), MUC_TASK_OK);
+  muc_task_yield();
+  OVERLAPPED read_ov;
+  memset(&read_ov, 0, sizeof(read_ov));
+  char buffer[16] = {0};
+  const BOOL read_ok = ReadFile(file, buffer, payload_size, nullptr, &read_ov);
+  CHECK(read_ok != FALSE || GetLastError() == ERROR_IO_PENDING);
+  CHECK_EQ(muc_task_join(read_task, nullptr), MUC_TASK_OK);
+  CHECK_EQ(read_probe.status, static_cast<int>(MUC_WAIT_OK));
+  CHECK_EQ(read_probe.completion.bytes, static_cast<uint64_t>(payload_size));
+  CHECK_EQ(read_probe.completion.error, 0u);
+  CHECK_EQ(read_probe.completion.overlapped, static_cast<void*>(&read_ov));
+  CHECK(memcmp(buffer, payload, payload_size) == 0);
+
+  CloseHandle(file);
+  DeleteFileW(path);
+  muc_task_runtime_shutdown();
+}
+
+MU_TEST(task, reactor_cancelled_overlapped_reports_aborted_error) {
+  CHECK_EQ(init_single(), MUC_TASK_OK);
+  wchar_t pipe_name[128];
+  const int name_len = swprintf(pipe_name, 128, L"\\\\.\\pipe\\muc-reactor-%lu",
+                                (unsigned long)GetCurrentProcessId());
+  CHECK(name_len > 0);
+  HANDLE server = CreateNamedPipeW(
+      pipe_name, PIPE_ACCESS_INBOUND | FILE_FLAG_OVERLAPPED,
+      PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT, 1, 4096, 4096, 0, nullptr);
+  CHECK(server != INVALID_HANDLE_VALUE);
+  CHECK_EQ(muc_rt_io_register_handle(server, 44), MUC_TASK_OK);
+
+  IoExProbe probe;
+  probe.key = 44;
+  MucTask* task = nullptr;
+  CHECK_EQ(muc_task_spawn(io_ex_wait_entry, &probe, 0, &task), MUC_TASK_OK);
+  muc_task_yield();
+  OVERLAPPED connect_ov;
+  memset(&connect_ov, 0, sizeof(connect_ov));
+  // No client ever connects: ConnectNamedPipe pends until cancelled.
+  const BOOL connected = ConnectNamedPipe(server, &connect_ov);
+  CHECK(connected == FALSE);
+  CHECK_EQ(GetLastError(), static_cast<DWORD>(ERROR_IO_PENDING));
+  CHECK(CancelIoEx(server, &connect_ov) != FALSE);
+  CHECK_EQ(muc_task_join(task, nullptr), MUC_TASK_OK);
+  CHECK_EQ(probe.status, static_cast<int>(MUC_WAIT_OK));
+  CHECK_EQ(probe.completion.error, static_cast<uint32_t>(ERROR_OPERATION_ABORTED));
+  CHECK_EQ(probe.completion.overlapped, static_cast<void*>(&connect_ov));
+
+  CloseHandle(server);
+  muc_task_runtime_shutdown();
+}
+#endif
+
+MU_TEST(task, reactor_submit_api_validates_arguments) {
+  CHECK_EQ(muc_rt_io_submit(0, nullptr, 0), MUC_TASK_ERR_INVALID_ARGUMENT);
+  CHECK_EQ(muc_rt_io_register_handle(nullptr, 5), MUC_TASK_ERR_INVALID_ARGUMENT);
+  CHECK_EQ(muc_rt_io_register_handle(reinterpret_cast<void*>(static_cast<uintptr_t>(1)), 0),
+           MUC_TASK_ERR_INVALID_ARGUMENT);
+  CHECK_EQ(muc_rt_io_wait_ex(0, -1, nullptr), MUC_WAIT_INVALID);
+#if !defined(_WIN32)
+  CHECK_EQ(muc_rt_io_submit(5, nullptr, 0), MUC_TASK_ERR_INVALID_ARGUMENT);
+  CHECK_EQ(muc_rt_io_register_handle(reinterpret_cast<void*>(static_cast<uintptr_t>(1)), 5),
+           MUC_TASK_ERR_INVALID_ARGUMENT);
+#endif
 }
 
 namespace {

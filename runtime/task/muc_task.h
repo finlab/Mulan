@@ -210,11 +210,48 @@ void muc_task_detach(MucTask* task);
 // `key` from any thread; like wake32 it carries no happens-before (publish data with
 // release/acquire). `muc_rt_io_watch_fd` is the Linux epoll readiness adapter (one-shot
 // EPOLLIN watch: when readable the reactor removes the watch and delivers `key`; the
-// watch key must fit in 32 bits); on Windows it reports MUC_TASK_ERR_INVALID_ARGUMENT,
-// where overlapped I/O completions are posted with `muc_rt_io_complete`.
+// watch key must fit in 32 bits); on Windows it reports MUC_TASK_ERR_INVALID_ARGUMENT.
+// On Windows the counterpart is the overlapped submission adapter
+// (`muc_rt_io_register_handle` / `muc_rt_io_submit` below).
+//
+// Completion details (build 925): a completion may carry a byte count, a Win32 error
+// code and an OVERLAPPED pointer. `muc_rt_io_wait_ex(key, timeout_ns, out)` behaves like
+// `muc_rt_io_wait` and copies the details into `*out` when it reports MUC_WAIT_OK
+// (`out` may be NULL; the struct is zeroed on entry).
 MucWaitStatus muc_rt_io_wait(uint64_t key, int64_t timeout_ns);
 void muc_rt_io_complete(uint64_t key);
 MucTaskStatus muc_rt_io_watch_fd(int fd, uint64_t key);
+
+// Completion details delivered with MUC_WAIT_OK by `muc_rt_io_wait_ex`:
+//   `bytes`      - byte count of the completion packet (0 for muc_rt_io_complete);
+//   `error`      - Win32 error code for a failed or cancelled overlapped operation
+//                  (ERROR_OPERATION_ABORTED when cancelled via CancelIoEx); 0 = success;
+//   `overlapped` - OVERLAPPED pointer carried by the packet (NULL for post-only completes).
+typedef struct MucIoCompletion {
+  uint64_t bytes;
+  uint32_t error;
+  uint32_t reserved;
+  void* overlapped;
+} MucIoCompletion;
+
+MucWaitStatus muc_rt_io_wait_ex(uint64_t key, int64_t timeout_ns, MucIoCompletion* out);
+
+// Windows overlapped I/O submission adapter (build 925, the counterpart of the Linux
+// `muc_rt_io_watch_fd` readiness watch):
+//   - `muc_rt_io_register_handle(handle, key)` associates a file/socket/pipe handle with
+//     the runtime IOCP under completion key `key` (CreateIoCompletionPort). Overlapped
+//     operations issued on the handle with an OVERLAPPED complete on the reactor: success,
+//     error and cancellation completions all wake waiters of `key` via
+//     `muc_rt_io_wait_ex` with their details (the error code comes from
+//     GetLastError() of the failed dequeue). Returns MUC_TASK_ERR_INVALID_ARGUMENT for a
+//     null handle, key 0 or when the reactor cannot start.
+//   - `muc_rt_io_submit(key, overlapped, bytes)` posts a completion packet carrying
+//     `overlapped` and `bytes` for `key` (PostQueuedCompletionStatus): waiters of `key`
+//     wake as with `muc_rt_io_complete` and see the details in MucIoCompletion.
+// On Linux both return MUC_TASK_ERR_INVALID_ARGUMENT (use `muc_rt_io_watch_fd` /
+// `muc_rt_io_complete` there).
+MucTaskStatus muc_rt_io_register_handle(void* handle, uint64_t key);
+MucTaskStatus muc_rt_io_submit(uint64_t key, void* overlapped, uint64_t bytes);
 
 // ---- Blocking offload pool (stage A5) ----
 // Runs `entry(argument)` on a runtime-owned pool of OS threads (each hosts a root task, so

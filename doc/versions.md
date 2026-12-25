@@ -6690,6 +6690,32 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 925 — 2026-12-26
+
+Stage A6 follow-up: Windows overlapped I/O submission adapter (decision 172).
+
+- `MucIoCompletion { bytes; error; overlapped }` and
+  `muc_rt_io_wait_ex(key, timeout_ns, out)` (zeroes `*out` on entry, fills details only on
+  MUC_WAIT_OK); `muc_rt_io_wait` is now a wrapper passing NULL.
+- Windows reactor: an overlapped completion that fails (GetQueuedCompletionStatus returns
+  FALSE with GetLastError set, e.g. ERROR_OPERATION_ABORTED after CancelIoEx) still
+  carries the key and OVERLAPPED pointer and is delivered to the key's waiters with the
+  error instead of being dropped; `overlapped == NULL` distinguishes runtime-posted
+  packets and dequeue failures.
+- New Windows submission adapter: `muc_rt_io_register_handle(handle, key)` associates a
+  file/socket/pipe handle with the runtime IOCP under completion key `key`
+  (CreateIoCompletionPort); `muc_rt_io_submit(key, overlapped, bytes)` posts a completion
+  packet carrying the OVERLAPPED pointer and byte count (PostQueuedCompletionStatus). On
+  Linux both return MUC_TASK_ERR_INVALID_ARGUMENT.
+- Tests: `reactor_submit_delivers_overlapped_details`,
+  `reactor_overlapped_file_io_wakes_waiter_with_details` (temp FILE_FLAG_OVERLAPPED file
+  write + read back), `reactor_cancelled_overlapped_reports_aborted_error`
+  (ConnectNamedPipe pending + CancelIoEx -> ERROR_OPERATION_ABORTED),
+  `reactor_wait_ex_times_out_with_zeroed_details`,
+  `reactor_submit_api_validates_arguments` (unit 693/693, full Windows CTest 348/348).
+- Known: Linux epoll path still not exercised on this machine; Linux has no overlapped
+  submission (uses muc_rt_io_watch_fd / muc_rt_io_complete).
+
 #### build 924 — 2026-12-26
 
 Stage A4: split the single runtime lock into wait_lock / timer_lock / scheduler lock
