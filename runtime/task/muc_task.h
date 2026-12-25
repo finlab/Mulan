@@ -180,6 +180,18 @@ MucWaitStatus muc_rt_wait_many(const MucWaitWord* words, size_t count, int64_t t
 // Negative or zero durations return immediately.
 void muc_task_sleep_ns(int64_t nanoseconds);
 
+// ---- Fiber task-handle support (stage B1) ----
+// A carrier task waiting in wait32/wait_many also registers a link on its own cancel
+// flag, so muc_task_cancel wakes those waits with MUC_WAIT_CANCELED.
+// Cooperative cancel request (idempotent; no synchronous interruption).
+void muc_task_cancel(MucTask* task);
+// Non-blocking completion query (state DONE and switched out); handle stays owned.
+int muc_task_is_finished(MucTask* task);
+// Detach the handle: the task keeps running; the runtime releases its record, stack and
+// boundary exception at completion (or immediately when already finished). The handle
+// must not be used afterwards.
+void muc_task_detach(MucTask* task);
+
 // ---- I/O reactor core (stage A6) ----
 // A runtime-owned reactor thread multiplexes OS completion/readiness events (Windows: an
 // IOCP completion port; Linux: an epoll loop with an eventfd wake-up) and resumes tasks

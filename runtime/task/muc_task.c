@@ -126,6 +126,8 @@ struct MucTask {
   void* local;
   uint64_t slice_start_ns;  // preemption poll: start of the current time slice (0 = unset)
   uint32_t poll_ticks;      // preemption poll: safepoint checks since the last clock sample
+  uint32_t cancel_flag;     // cooperative cancel request (muc_task_cancel)
+  int detached;             // handle detached: free the record at completion
   int thread_root;            // 1 for an OS-thread root task (never carrier-scheduled)
   MucCond* thread_wait_cond;  // non-null while a thread-root task blocks on a wait list
 };
@@ -1289,14 +1291,31 @@ static int task_finished_locked(const MucTask* task) {
   return task->state == MUC_TASK_DONE && task->running_on == NULL;
 }
 
-static void carrier_after_task_locked(MucTask* task) {
+// Releases a detached task's record outside the scheduler lock (the exception drop hook
+// is user code and must not run under the runtime lock).
+static void dispose_detached_task(MucTask* task) {
+  if (task->exception_present) {
+    release_exception_record(task->exception_payload, task->exception_drop);
+  }
+  stack_free(&task->stack);
+  free(task);
+}
+
+// Finishes a task after its carrier switch-out. Returns a detached task whose record must
+// be released outside the lock (via dispose_detached_task), or NULL.
+static MucTask* carrier_after_task_locked(MucTask* task) {
   task->running_on = NULL;
   if (g_runtime.running_tasks > 0) --g_runtime.running_tasks;
   if (task->state == MUC_TASK_READY) {
     enqueue_task_locked(task);
   } else if (task->state == MUC_TASK_DONE) {
     wake_waiters_locked(&task->waiters);
+    if (task->detached) {
+      if (g_runtime.live_tasks > 0) --g_runtime.live_tasks;
+      return task;
+    }
   }
+  return NULL;
 }
 
 void muc_ctx_prepare(MucContext* context, void* stack_top, void* stack_base,
@@ -1399,7 +1418,12 @@ static void carrier_worker_run(MucCarrier* carrier) {
     muc_ctx_switch(&carrier->root_context, &next->context);
     tls_current = NULL;
     mutex_lock(&g_runtime.lock);
-    carrier_after_task_locked(next);
+    MucTask* detached_done = carrier_after_task_locked(next);
+    if (detached_done != NULL) {
+      mutex_unlock(&g_runtime.lock);
+      dispose_detached_task(detached_done);
+      mutex_lock(&g_runtime.lock);
+    }
   }
 }
 
@@ -1794,7 +1818,12 @@ static void carrier0_dispatch_entry(void) {
     muc_ctx_switch(&carrier->root_context, &next->context);
     tls_current = NULL;
     mutex_lock(&g_runtime.lock);
-    carrier_after_task_locked(next);
+    MucTask* detached_done = carrier_after_task_locked(next);
+    if (detached_done != NULL) {
+      mutex_unlock(&g_runtime.lock);
+      dispose_detached_task(detached_done);
+      mutex_lock(&g_runtime.lock);
+    }
   }
 }
 
@@ -2203,7 +2232,12 @@ static MucTaskStatus run_main_until_done(MucTask* target) {
     muc_ctx_switch(&carrier->root_context, &next->context);
     tls_current = NULL;
     mutex_lock(&g_runtime.lock);
-    carrier_after_task_locked(next);
+    MucTask* detached_done = carrier_after_task_locked(next);
+    if (detached_done != NULL) {
+      mutex_unlock(&g_runtime.lock);
+      dispose_detached_task(detached_done);
+      mutex_lock(&g_runtime.lock);
+    }
   }
   mutex_unlock(&g_runtime.lock);
   return MUC_TASK_OK;
@@ -2814,27 +2848,36 @@ static MucWaitStatus wait_words(const MucWaitWord* words, size_t count, int64_t 
     if (muc_task_runtime_init() != MUC_TASK_OK) return MUC_WAIT_INVALID;
   }
 
-  const size_t link_count = count + (has_cancel ? 1u : 0u);
+  MucTask* self = current_task_tls();
+  const int carrier_task = self != NULL && tls_carrier != NULL;
+  if (carrier_task && __atomic_load_n(&self->cancel_flag, __ATOMIC_ACQUIRE) != 0u) {
+    return MUC_WAIT_CANCELED;
+  }
+  // A carrier task also registers a link on its own cancel flag: muc_task_cancel bumps
+  // the flag and wakes wait32/wait_many waiters with MUC_WAIT_CANCELED.
+  const int has_task_cancel = carrier_task ? 1 : 0;
+  const size_t link_count = count + (has_cancel ? 1u : 0u) + (has_task_cancel ? 1u : 0u);
   MucWaitLink links[link_count];  // stack-local registrations; wake unlinks before return
   MucWaitNode node;
   memset(&node, 0, sizeof(node));
   node.task = NULL;
   node.links = links;
   node.link_count = link_count;
+  const size_t cancel_slot = count;
   for (size_t i = 0; i < link_count; ++i) {
     memset(&links[i], 0, sizeof(links[i]));
     links[i].owner = &node;
     links[i].index = i;
     if (i < count) {
       links[i].address = words[i].address;
-    } else {
+    } else if (has_cancel && i == cancel_slot) {
       links[i].address = (void*)(uintptr_t)cancel_word;
+      links[i].cancel_link = 1;
+    } else {
+      links[i].address = (void*)&self->cancel_flag;
       links[i].cancel_link = 1;
     }
   }
-
-  MucTask* self = current_task_tls();
-  const int carrier_task = self != NULL && tls_carrier != NULL;
   if (carrier_task) node.task = self;
   const uint64_t deadline_ns =
       timeout_ns > 0 ? monotonic_now_ns() + (uint64_t)timeout_ns : 0;
@@ -2842,6 +2885,10 @@ static MucWaitStatus wait_words(const MucWaitWord* words, size_t count, int64_t 
   mutex_lock(&g_runtime.lock);
   // Re-check under the lock so a concurrent wake cannot slip in before registration.
   if (has_cancel && __atomic_load_n(cancel_word, __ATOMIC_ACQUIRE) != 0u) {
+    mutex_unlock(&g_runtime.lock);
+    return MUC_WAIT_CANCELED;
+  }
+  if (carrier_task && __atomic_load_n(&self->cancel_flag, __ATOMIC_ACQUIRE) != 0u) {
     mutex_unlock(&g_runtime.lock);
     return MUC_WAIT_CANCELED;
   }
@@ -2940,6 +2987,35 @@ void muc_rt_wake32(void* address, int32_t count) {
     if (count > 0 && woken >= count) break;
   }
   mutex_unlock(&g_runtime.lock);
+}
+
+void muc_task_cancel(MucTask* task) {
+  if (task == NULL || !g_runtime.initialized) return;
+  __atomic_store_n(&task->cancel_flag, 1u, __ATOMIC_RELEASE);
+  muc_rt_wake32(&task->cancel_flag, -1);
+}
+
+int muc_task_is_finished(MucTask* task) {
+  if (task == NULL || !g_runtime.initialized) return 0;
+  mutex_lock(&g_runtime.lock);
+  const int finished = task_finished_locked(task);
+  mutex_unlock(&g_runtime.lock);
+  return finished;
+}
+
+void muc_task_detach(MucTask* task) {
+  if (task == NULL || !g_runtime.initialized) return;
+  int dispose_now = 0;
+  mutex_lock(&g_runtime.lock);
+  if (!task->detached) {
+    task->detached = 1;
+    if (task_finished_locked(task)) {
+      if (g_runtime.live_tasks > 0) --g_runtime.live_tasks;
+      dispose_now = 1;
+    }
+  }
+  mutex_unlock(&g_runtime.lock);
+  if (dispose_now) dispose_detached_task(task);
 }
 
 void muc_task_sleep_ns(int64_t nanoseconds) {

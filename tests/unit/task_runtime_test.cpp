@@ -1273,3 +1273,50 @@ MU_TEST(task, reactor_wait_only_wakes_matching_key) {
   muc_task_runtime_shutdown();
 }
 
+namespace {
+
+struct CancelProbe {
+  alignas(8) std::uint32_t word = 0;
+  int status = -1;
+};
+
+void cancel_wait_entry(void* argument) {
+  auto* probe = static_cast<CancelProbe*>(argument);
+  probe->status = static_cast<int>(muc_rt_wait32(&probe->word, 0, -1));
+}
+
+struct DetachProbe {
+  std::atomic<int> ran{0};
+};
+
+void detach_entry(void* argument) {
+  static_cast<DetachProbe*>(argument)->ran.fetch_add(1);
+}
+
+}  // namespace
+
+MU_TEST(task, cancel_wakes_wait_with_canceled) {
+  CHECK_EQ(init_single(), MUC_TASK_OK);
+  CancelProbe probe;
+  MucTask* task = nullptr;
+  CHECK_EQ(muc_task_spawn(cancel_wait_entry, &probe, 0, &task), MUC_TASK_OK);
+  muc_task_yield();  // task parks in wait32
+  CHECK_EQ(muc_task_is_finished(task), 0);
+  muc_task_cancel(task);
+  CHECK_EQ(muc_task_join(task, nullptr), MUC_TASK_OK);
+  CHECK_EQ(probe.status, static_cast<int>(MUC_WAIT_CANCELED));
+  muc_task_runtime_shutdown();
+}
+
+MU_TEST(task, detached_task_frees_itself_before_shutdown) {
+  CHECK_EQ(init_single(), MUC_TASK_OK);
+  DetachProbe probe;
+  MucTask* task = nullptr;
+  CHECK_EQ(muc_task_spawn(detach_entry, &probe, 0, &task), MUC_TASK_OK);
+  muc_task_detach(task);
+  for (int i = 0; i < 100000 && probe.ran.load() == 0; ++i) muc_task_yield();
+  CHECK_EQ(probe.ran.load(), 1);
+  // The detached record must already be released; shutdown aborts on live tasks.
+  muc_task_runtime_shutdown();
+}
+

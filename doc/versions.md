@@ -6690,6 +6690,23 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 918 — 2026-12-26
+
+Runtime task-handle support for `Fiber<T>` (decision 168, stage B1 slice 1): cancel,
+completion query and detached self-release.
+
+- **Runtime (`runtime/task/muc_task.{h,c}`)**: `MucTask.cancel_flag`/`detached`;
+  `muc_task_cancel` stores the cancel flag (Release) and `muc_rt_wake32`s it; `wait_words`
+  registers an extra cancel link on the current carrier task's own cancel flag so those
+  waits wake with `MUC_WAIT_CANCELED`; added `muc_task_is_finished` and `muc_task_detach`
+  (frees immediately when already finished, otherwise `carrier_after_task_locked` hands
+  the record back and the carrier disposes stack/exception payload/live count outside the
+  lock through `dispose_detached_task`).
+- **Tests**: added `cancel_wakes_wait_with_canceled` and
+  `detached_task_frees_itself_before_shutdown` (unit 684/684; full Windows CTest 348/348).
+- **Not done**: compiler `__fiber_spawn_raw<T>` builtin and the `std.fiber.Fiber<T>`
+  class library (next slice).
+
 #### build 917 — 2026-12-26
 
 Stage B naming sweep (decision 168): `std.task` -> `std.fiber`, `FiberGroup`, `Thread<T>`,
