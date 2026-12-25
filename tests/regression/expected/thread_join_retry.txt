@@ -1,2 +1,0 @@
-thread join retry ok
-@requires parallel-para

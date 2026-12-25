@@ -36,6 +36,7 @@
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
 #include <sys/mman.h>
+#include <sys/prctl.h>
 #include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
@@ -241,8 +242,36 @@ typedef struct MucOsThread {
   MucTaskEntry entry;
   void* argument;
   void (*argument_release)(void*);
-  uint32_t finished;  // atomic; also the wait32 word for join
+  uint32_t finished;      // atomic; also the wait32 word for join
+  uint32_t detached;      // atomic: handle detached by muc_rt_thread_detach
+  uint64_t os_thread_id;  // atomic: ThreadId of the hosted OS thread (0 until started)
+  char* name;             // owned UTF-8 thread name copy, or NULL
+  size_t name_len;
+  size_t stack_size;      // requested stack size (0 = OS default)
 } MucOsThread;
+
+// Pending spawn options for the calling thread's next muc_rt_thread_spawn call.
+static _Thread_local struct {
+  char* name;
+  size_t name_len;
+  size_t stack_size;
+} tls_thread_spawn_options;
+
+void muc_rt_thread_set_spawn_options(const char* name, size_t name_len, size_t stack_size) {
+  free(tls_thread_spawn_options.name);
+  tls_thread_spawn_options.name = NULL;
+  tls_thread_spawn_options.name_len = 0;
+  tls_thread_spawn_options.stack_size = stack_size;
+  if (name != NULL && name_len > 0) {
+    char* copy = (char*)malloc(name_len + 1);
+    if (copy != NULL) {
+      memcpy(copy, name, name_len);
+      copy[name_len] = '\0';
+      tls_thread_spawn_options.name = copy;
+      tls_thread_spawn_options.name_len = name_len;
+    }
+  }
+}
 
 // Address-keyed wait table for `muc_rt_wait32` / `muc_rt_wake32` / `muc_rt_wait_many`.
 // A waiter node registers one link per waited word. Links live on the waiting task's
@@ -1459,9 +1488,47 @@ static void main_stack_bounds(void** out_base, void** out_limit, void** out_deal
 #endif
 }
 
+#if defined(_WIN32)
+typedef HRESULT(WINAPI* MucSetThreadDescriptionFn)(HANDLE, PCWSTR);
+static void apply_thread_name(MucOsThread* handle) {
+  if (handle->name == NULL || handle->name_len == 0) return;
+  HMODULE module = GetModuleHandleA("kernelbase.dll");
+  if (module == NULL) module = GetModuleHandleA("kernel32.dll");
+  if (module == NULL) return;
+  FARPROC proc = GetProcAddress(module, "SetThreadDescription");
+  if (proc == NULL) return;
+  MucSetThreadDescriptionFn set_name = NULL;
+  memcpy(&set_name, &proc, sizeof(proc));
+  const int wide_len =
+      MultiByteToWideChar(CP_UTF8, 0, handle->name, (int)handle->name_len, NULL, 0);
+  if (wide_len <= 0) return;
+  wchar_t* wide = (wchar_t*)malloc((size_t)wide_len * sizeof(wchar_t));
+  if (wide == NULL) return;
+  MultiByteToWideChar(CP_UTF8, 0, handle->name, (int)handle->name_len, wide, wide_len);
+  (void)set_name(GetCurrentThread(), wide);
+  free(wide);
+}
+#else
+static void apply_thread_name(MucOsThread* handle) {
+  if (handle->name == NULL || handle->name_len == 0) return;
+  char truncated[16];
+  const size_t n = handle->name_len < 15 ? handle->name_len : 15;
+  memcpy(truncated, handle->name, n);
+  truncated[n] = '\0';
+  (void)prctl(PR_SET_NAME, truncated, 0, 0, 0);
+}
+#endif
+
 static void os_thread_main(MucOsThread* handle) {
   tls_carrier = NULL;
   tls_is_main_thread = 0;
+#if defined(_WIN32)
+  __atomic_store_n(&handle->os_thread_id, (uint64_t)GetCurrentThreadId(), __ATOMIC_RELEASE);
+#else
+  __atomic_store_n(&handle->os_thread_id, (uint64_t)(uintptr_t)pthread_self(),
+                   __ATOMIC_RELEASE);
+#endif
+  apply_thread_name(handle);
 #if !defined(_WIN32)
   install_task_signal_handler();
 #endif
@@ -1489,9 +1556,18 @@ static void os_thread_main(MucOsThread* handle) {
   root->state = MUC_TASK_DONE;
   if (g_runtime.live_tasks > 0) --g_runtime.live_tasks;
   __atomic_store_n(&handle->finished, 1u, __ATOMIC_RELEASE);
+  const int detached = __atomic_load_n(&handle->detached, __ATOMIC_ACQUIRE) != 0u;
   mutex_unlock(&g_runtime.lock);
-  muc_rt_wake32(&handle->finished, -1);
   tls_current = NULL;
+  if (detached) {
+#if defined(_WIN32)
+    CloseHandle(handle->thread);
+#endif
+    free(handle->name);
+    free(handle);
+    return;
+  }
+  muc_rt_wake32(&handle->finished, -1);
 }
 
 #if defined(_WIN32)
@@ -1500,7 +1576,8 @@ static DWORD WINAPI os_thread_entry(LPVOID argument) {
   return 0;
 }
 static int os_thread_create(MucThread* thread, MucOsThread* handle) {
-  *thread = CreateThread(NULL, 0, os_thread_entry, handle, 0, NULL);
+  *thread = CreateThread(NULL, (SIZE_T)handle->stack_size, os_thread_entry, handle, 0,
+                         NULL);
   return *thread != NULL;
 }
 #else
@@ -1509,7 +1586,16 @@ static void* os_thread_entry(void* argument) {
   return NULL;
 }
 static int os_thread_create(MucThread* thread, MucOsThread* handle) {
-  return pthread_create(thread, NULL, os_thread_entry, handle) == 0;
+  pthread_attr_t attr;
+  if (pthread_attr_init(&attr) != 0) return 0;
+  int ok = 1;
+  if (handle->stack_size > 0 &&
+      pthread_attr_setstacksize(&attr, handle->stack_size) != 0) {
+    ok = 0;
+  }
+  if (ok) ok = pthread_create(thread, &attr, os_thread_entry, handle) == 0;
+  pthread_attr_destroy(&attr);
+  return ok;
 }
 #endif
 
@@ -1519,10 +1605,22 @@ void* muc_rt_thread_spawn(MucThreadEntry entry, void* argument, void (*release)(
     if (muc_task_runtime_init() != MUC_TASK_OK) return NULL;
   }
   MucOsThread* handle = (MucOsThread*)calloc(1, sizeof(*handle));
-  if (handle == NULL) return NULL;
+  char* const pending_name = tls_thread_spawn_options.name;
+  const size_t pending_name_len = tls_thread_spawn_options.name_len;
+  const size_t pending_stack_size = tls_thread_spawn_options.stack_size;
+  tls_thread_spawn_options.name = NULL;
+  tls_thread_spawn_options.name_len = 0;
+  tls_thread_spawn_options.stack_size = 0;
+  if (handle == NULL) {
+    free(pending_name);
+    return NULL;
+  }
   handle->entry = entry;
   handle->argument = argument;
   handle->argument_release = release;
+  handle->name = pending_name;
+  handle->name_len = pending_name_len;
+  handle->stack_size = pending_stack_size;
   handle->root_task.state = MUC_TASK_RUNNING;
   handle->root_task.thread_root = 1;
   mutex_lock(&g_runtime.lock);
@@ -1533,10 +1631,42 @@ void* muc_rt_thread_spawn(MucThreadEntry entry, void* argument, void (*release)(
     mutex_lock(&g_runtime.lock);
     if (g_runtime.live_tasks > 0) --g_runtime.live_tasks;
     mutex_unlock(&g_runtime.lock);
+    free(handle->name);
     free(handle);
     return NULL;
   }
   return handle;
+}
+
+void muc_rt_thread_detach(void* handle_ptr) {
+  if (handle_ptr == NULL) return;
+  MucOsThread* handle = (MucOsThread*)handle_ptr;
+  mutex_lock(&g_runtime.lock);
+  if (handle->detached) {
+    mutex_unlock(&g_runtime.lock);
+    return;
+  }
+  __atomic_store_n(&handle->detached, 1u, __ATOMIC_RELEASE);
+  const int finished = __atomic_load_n(&handle->finished, __ATOMIC_ACQUIRE) != 0u;
+#if !defined(_WIN32)
+  if (!finished) {
+    (void)pthread_detach(handle->thread);
+  }
+#endif
+  mutex_unlock(&g_runtime.lock);
+  if (finished) {
+    // The thread already passed its detached check: join it (to close the OS handle and
+    // wait for its exit) and release the record here.
+    thread_join(&handle->thread);
+    free(handle->name);
+    free(handle);
+  }
+}
+
+uint64_t muc_rt_thread_id_of(void* handle_ptr) {
+  if (handle_ptr == NULL) return 0;
+  MucOsThread* handle = (MucOsThread*)handle_ptr;
+  return __atomic_load_n(&handle->os_thread_id, __ATOMIC_ACQUIRE);
 }
 
 MucTaskStatus muc_rt_thread_join(void* handle_ptr, const void** out_type,

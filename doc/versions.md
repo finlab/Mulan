@@ -6690,6 +6690,29 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 920 — 2026-12-26
+
+`std.thread.Thread<T>` becomes a class alias handle with `ThreadOptions` (decision 168,
+stage B2).
+
+- **Runtime (`runtime/task/muc_task.{h,c}`)**: `MucOsThread` gains
+  `detached`/`os_thread_id`/`name`/`stack_size`; `muc_rt_thread_set_spawn_options(name,
+  name_len, stack_size)` stores per-thread pending options consumed by the next
+  `muc_rt_thread_spawn`; name applied with `SetThreadDescription` (dynamic lookup) /
+  `prctl(PR_SET_NAME)`, stack size passed to `CreateThread`/`pthread_attr_setstacksize`;
+  added `muc_rt_thread_detach` (thread self-frees at exit or detach frees when already
+  finished) and `muc_rt_thread_id_of`.
+- **Stdlib (`libs/std/thread.mu`)**: `Thread<T>` is now a `class` alias handle whose last
+  alias release detaches when unjoined; added `detach()`, `id()`, `name()`,
+  `ThreadOptions{name, stack_size}` and `spawn<T>(options, body)`; `is_finished`/`join`
+  unchanged in shape.
+- **Tests**: added regression `std_thread_handle`; removed `thread_join_retry` (raw
+  `Thread<int>*` alias invalid for a class handle) and added C++ unit
+  `thread_self_join_rejected_and_handle_stays_usable` (unit 685/685; full Windows CTest
+  348/348).
+- **Known**: `muc_rt_thread_set_spawn_options` is consumed by the next thread spawn on the
+  same OS thread; `Thread<T>::id()` returns 0 until the spawned thread has started.
+
 #### build 919 — 2026-12-26
 
 `__fiber_spawn_raw<T>` builtin and the `std.fiber.Fiber<T>` class handle (decision 168,

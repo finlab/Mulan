@@ -1320,3 +1320,45 @@ MU_TEST(task, detached_task_frees_itself_before_shutdown) {
   muc_task_runtime_shutdown();
 }
 
+
+namespace {
+
+std::atomic<void*> g_thread_retry_handle{nullptr};
+std::atomic<int> g_thread_retry_phase{0};
+
+struct RetryProbe {
+  int self_join_status = 0;
+  int ran = 0;
+};
+
+void retry_thread_entry(void* argument) {
+  auto* probe = static_cast<RetryProbe*>(argument);
+  while (g_thread_retry_phase.load(std::memory_order_acquire) == 0) {
+  }
+  void* handle = g_thread_retry_handle.load(std::memory_order_acquire);
+  probe->self_join_status = (int)muc_rt_thread_join(handle, nullptr, nullptr, nullptr);
+  probe->ran = 1;
+  g_thread_retry_phase.store(2, std::memory_order_release);
+}
+
+}  // namespace
+
+MU_TEST(task, thread_self_join_rejected_and_handle_stays_usable) {
+  CHECK_EQ(init_single(), MUC_TASK_OK);
+  g_thread_retry_handle.store(nullptr);
+  g_thread_retry_phase.store(0);
+  RetryProbe probe;
+  void* handle = muc_rt_thread_spawn(retry_thread_entry, &probe, nullptr);
+  CHECK(handle != nullptr);
+  g_thread_retry_handle.store(handle, std::memory_order_release);
+  g_thread_retry_phase.store(1, std::memory_order_release);
+  for (int i = 0; i < 1000000 && g_thread_retry_phase.load(std::memory_order_acquire) != 2;
+       ++i) {
+    std::this_thread::yield();
+  }
+  CHECK_EQ(g_thread_retry_phase.load(std::memory_order_acquire), 2);
+  CHECK_EQ(probe.self_join_status, (int)MUC_TASK_ERR_BUSY);
+  CHECK_EQ(probe.ran, 1);
+  CHECK_EQ(muc_rt_thread_join(handle, nullptr, nullptr, nullptr), MUC_TASK_OK);
+  muc_task_runtime_shutdown();
+}

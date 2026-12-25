@@ -1,0 +1,5 @@
+options ok
+alias ok
+exception ok
+detach ok
+default name ok

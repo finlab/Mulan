@@ -19,6 +19,9 @@ extern void muc_rt_exception_release(void* payload, void* drop);
 extern void muc_rt_task_terminate();
 extern const char* muc_rt_descriptor_name(void* descriptor);
 extern ulong muc_rt_descriptor_name_len(void* descriptor);
+extern void muc_rt_thread_set_spawn_options(byte* name, isize name_len, isize stack_size);
+extern void muc_rt_thread_detach(void* handle);
+extern ulong muc_rt_thread_id_of(void* handle);
 
 public struct ThreadId {
 private:
@@ -42,15 +45,35 @@ public:
     }
 }
 
-public nocopy struct Thread<T>
+// Portable thread spawn options (stage B2): name is copied and applied to the OS thread
+// where the platform supports it; stack_size 0 selects the OS default.
+public struct ThreadOptions {
+public:
+    public String name;
+    public isize stack_size;
+
+    public ThreadOptions() {
+        name = "";
+        stack_size = 0;
+    }
+
+    public ThreadOptions(String name, isize stack_size) {
+        this.name = name;
+        this.stack_size = stack_size;
+    }
+}
+
+public class Thread<T>
     where T: sendable(T) & movable(T) & (is_value(T) | is_reference(T)) {
 private:
     byte* __handle;
     T* __result;
+    String __name;
 
-    private Thread(byte* handle, T* result) {
+    private Thread(byte* handle, T* result, String name) {
         __handle = handle;
         __result = result;
+        __name = name;
     }
 
     private void __discard() {
@@ -62,36 +85,20 @@ private:
     }
 
 public:
-    // SAFETY: `handle` must be a live OS thread handle returned by `__thread_spawn_raw`
-    // and `result` the raw slot allocated for its result; both ownerships transfer.
-    public static Thread<T> __from_raw(byte* handle, T* result) {
-        return Thread<T>(handle, result);
-    }
-
-    public Thread(move Thread<T> other) {
-        __handle = other.__handle;
-        __result = other.__result;
-        other.__handle = null;
-        other.__result = null;
-    }
-
-    public void operator=(move Thread<T> other) {
-        if (&other == this) { return; }
-        if __handle != null {
-            // SAFETY: an unjoined handle cannot be overwritten.
-            unsafe { muc_rt_task_terminate(); }
-        }
-        __discard();
-        __handle = other.__handle;
-        __result = other.__result;
-        other.__handle = null;
-        other.__result = null;
+    // SAFETY: `handle` must be a live OS thread handle returned by `__thread_spawn_raw`,
+    // `result` the raw slot allocated for its result; both ownerships transfer.
+    public static Thread<T> __from_raw(byte* handle, T* result, String name) {
+        // SAFETY: the caller transfers one live OS thread handle and result slot.
+        unsafe { return Thread<T>(handle, result, name); }
     }
 
     public ~Thread() {
         if __handle != null {
-            // SAFETY: runtime abort for an OS thread handle destroyed without join.
-            unsafe { muc_rt_task_terminate(); }
+            // Last alias released without join: detach (the OS thread keeps running and
+            // the runtime releases its record when it exits).
+            // SAFETY: `__handle` is a live OS thread handle owned by this Thread.
+            unsafe { muc_rt_thread_detach(__handle as void*); }
+            __handle = null;
         }
         __discard();
     }
@@ -102,6 +109,26 @@ public:
         // SAFETY: `__handle` is a live thread handle owned by this Thread.
         unsafe { finished = muc_rt_thread_is_finished(__handle as void*); }
         return finished != 0;
+    }
+
+    public void detach() {
+        if __handle == null { return; }
+        // SAFETY: `__handle` is a live OS thread handle owned by this Thread.
+        unsafe { muc_rt_thread_detach(__handle as void*); }
+        __handle = null;
+        __discard();
+    }
+
+    public ThreadId id() const {
+        if __handle == null { throw InvalidOperationException(); }
+        ulong raw = 0;
+        // SAFETY: `__handle` is a live OS thread handle owned by this Thread.
+        unsafe { raw = muc_rt_thread_id_of(__handle as void*); }
+        return ThreadId(raw);
+    }
+
+    public String name() const {
+        return __name;
     }
 
     public Result<T, JoinError> join() {
@@ -162,7 +189,38 @@ public Thread<T> spawn<T>(delegate () => T body)
         unsafe { free_object<T>(slot); }
         throw ThreadStartException();
     }
-    return Thread<T>.__from_raw(handle, slot);
+    return Thread<T>.__from_raw(handle, slot, "");
+}
+
+public Thread<T> spawn<T>(ThreadOptions options, delegate () => T body)
+    where T: sendable(T) & movable(T) & (is_value(T) | is_reference(T)) {
+    T* slot = null;
+    // SAFETY: alloc_object returns raw storage aligned for T; the thread entry constructs it.
+    unsafe { slot = alloc_object<T>(); }
+    if slot == null { throw OutOfMemoryException(); }
+    byte* handle = null;
+    try {
+        // SAFETY: option bytes are read only during this spawn call; runtime copies them.
+        unsafe {
+            muc_rt_thread_set_spawn_options(options.name.__bytes_data(),
+                                            options.name.length(), options.stack_size);
+        }
+        handle = __thread_spawn_raw<T>(body, slot);
+    } catch (Exception error) {
+        // SAFETY: the thread was not started; reset pending options and release the slot.
+        unsafe { muc_rt_thread_set_spawn_options(null, 0, 0); }
+        // SAFETY: the thread was not started; release the unconsumed result storage.
+        unsafe { free_object<T>(slot); }
+        throw;
+    }
+    if handle == null {
+        // SAFETY: the thread was not started; reset pending options and release the slot.
+        unsafe { muc_rt_thread_set_spawn_options(null, 0, 0); }
+        // SAFETY: the thread was not started; release the unconsumed result storage.
+        unsafe { free_object<T>(slot); }
+        throw ThreadStartException();
+    }
+    return Thread<T>.__from_raw(handle, slot, options.name);
 }
 
 public ThreadId current_id() {

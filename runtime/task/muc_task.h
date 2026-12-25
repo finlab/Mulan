@@ -236,6 +236,19 @@ MucTaskStatus muc_rt_thread_join(void* handle, const void** out_type, void** out
 int muc_rt_thread_is_finished(void* handle);
 uint64_t muc_rt_thread_current_id(void);
 
+// ---- std.thread options / handle support (stage B2) ----
+// Sets the options for the calling thread's next muc_rt_thread_spawn call (consumed by
+// that call): `name` (UTF-8, copied; may be NULL/0) is applied to the spawned OS thread
+// (Windows SetThreadDescription / Linux PR_SET_NAME) and `stack_size` (0 = OS default)
+// is passed to thread creation.
+void muc_rt_thread_set_spawn_options(const char* name, size_t name_len, size_t stack_size);
+// Detaches an OS-thread handle: the thread keeps running; the runtime releases its
+// record when it exits (or immediately when already finished). Handle must not be used
+// afterwards.
+void muc_rt_thread_detach(void* handle);
+// OS thread id of a spawned thread (0 until the thread has started).
+uint64_t muc_rt_thread_id_of(void* handle);
+
 // Host usable hardware concurrency (clamped to [1, MUC_TASK_CPUS_MAX]); used by library
 // containers that derive a default shard count from the host without exposing runtime config.
 size_t muc_rt_hardware_concurrency(void);
