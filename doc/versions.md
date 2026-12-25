@@ -6690,6 +6690,21 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 914 — 2026-12-26
+
+Blocking offload pool (decision 167, stage A5).
+
+- **Runtime (`runtime/task/muc_task.{h,c}`)**: new `MucBlockingEntry` /
+  `muc_task_blocking_spawn(entry, argument, release)`. Jobs run on a runtime-owned pool of
+  OS threads (each created through `muc_rt_thread_spawn`, hosting its own root task). The
+  pool grows on demand up to 64 threads by default (`MUC_BLOCKING_THREADS` overrides,
+  1..1024), keeps its own mutex/cond and intrusive job queue, never runs user code under
+  the scheduler lock, and calls `release(argument)` once after `entry` returns.
+  `muc_task_runtime_shutdown` stops the pool first (joins workers, releases queued jobs);
+  submissions during shutdown return `MUC_TASK_ERR_BUSY`.
+- **Tests**: added `blocking_pool_runs_job_off_carrier` and
+  `blocking_pool_grows_for_parallel_jobs` (unit 678/678; full Windows CTest 348/348).
+
 #### build 913 — 2026-12-26
 
 Targeted carrier wake-ups and carrier-scaled wait-table buckets (decision 167, stage A4).

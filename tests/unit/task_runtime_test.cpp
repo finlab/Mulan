@@ -1131,3 +1131,77 @@ MU_TEST(task, preemption_yields_cpu_bound_task_to_others) {
   muc_task_runtime_shutdown();
 }
 
+namespace {
+
+struct BlockingProbe {
+  alignas(8) std::uint32_t started = 0;
+  alignas(8) std::uint32_t release = 0;
+  alignas(8) std::uint32_t completed = 0;
+  std::atomic<int> other_task_ran{0};
+  std::atomic<int> released_count{0};
+};
+
+void blocking_gate_job(void* argument) {
+  auto* probe = static_cast<BlockingProbe*>(argument);
+  __atomic_fetch_add(&probe->started, 1u, __ATOMIC_RELEASE);
+  muc_rt_wake32(&probe->started, -1);
+  while (__atomic_load_n(&probe->release, __ATOMIC_ACQUIRE) == 0u) {
+    if (muc_rt_wait32(&probe->release, 0u, -1) != MUC_WAIT_OK) break;
+  }
+  __atomic_fetch_add(&probe->completed, 1u, __ATOMIC_RELEASE);
+  muc_rt_wake32(&probe->completed, -1);
+}
+
+void blocking_job_release_callback(void* argument) {
+  auto* probe = static_cast<BlockingProbe*>(argument);
+  probe->released_count.fetch_add(1);
+}
+
+void blocking_other_task_entry(void* argument) {
+  static_cast<BlockingProbe*>(argument)->other_task_ran.fetch_add(1);
+}
+
+bool wait_until_at_least(std::uint32_t* word, std::uint32_t target) {
+  for (int attempt = 0; attempt < 200; ++attempt) {
+    const std::uint32_t observed = __atomic_load_n(word, __ATOMIC_ACQUIRE);
+    if (observed >= target) return true;
+    const MucWaitStatus status = muc_rt_wait32(word, observed, 50ll * 1000ll * 1000ll);
+    if (status == MUC_WAIT_INVALID) return false;
+  }
+  return __atomic_load_n(word, __ATOMIC_ACQUIRE) >= target;
+}
+
+}  // namespace
+
+MU_TEST(task, blocking_pool_runs_job_off_carrier) {
+  CHECK_EQ(init_single(), MUC_TASK_OK);
+  BlockingProbe probe;
+  CHECK_EQ(muc_task_blocking_spawn(blocking_gate_job, &probe,
+                                   blocking_job_release_callback),
+           MUC_TASK_OK);
+  CHECK(wait_until_at_least(&probe.started, 1u));
+  // The carrier stays available: a normal task runs and joins while the pool thread blocks.
+  MucTask* task = nullptr;
+  CHECK_EQ(muc_task_spawn(blocking_other_task_entry, &probe, 0, &task), MUC_TASK_OK);
+  CHECK_EQ(muc_task_join(task, nullptr), MUC_TASK_OK);
+  CHECK_EQ(probe.other_task_ran.load(), 1);
+  __atomic_store_n(&probe.release, 1u, __ATOMIC_RELEASE);
+  muc_rt_wake32(&probe.release, -1);
+  CHECK(wait_until_at_least(&probe.completed, 1u));
+  muc_task_runtime_shutdown();
+  CHECK_EQ(probe.released_count.load(), 1);
+}
+
+MU_TEST(task, blocking_pool_grows_for_parallel_jobs) {
+  CHECK_EQ(init_single(), MUC_TASK_OK);
+  BlockingProbe probe;
+  for (int i = 0; i < 4; ++i) {
+    CHECK_EQ(muc_task_blocking_spawn(blocking_gate_job, &probe, nullptr), MUC_TASK_OK);
+  }
+  CHECK(wait_until_at_least(&probe.started, 4u));
+  __atomic_store_n(&probe.release, 1u, __ATOMIC_RELEASE);
+  muc_rt_wake32(&probe.release, -1);
+  CHECK(wait_until_at_least(&probe.completed, 4u));
+  muc_task_runtime_shutdown();
+}
+

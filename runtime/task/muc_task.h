@@ -180,6 +180,16 @@ MucWaitStatus muc_rt_wait_many(const MucWaitWord* words, size_t count, int64_t t
 // Negative or zero durations return immediately.
 void muc_task_sleep_ns(int64_t nanoseconds);
 
+// ---- Blocking offload pool (stage A5) ----
+// Runs `entry(argument)` on a runtime-owned pool of OS threads (each hosts a root task, so
+// blocking calls and wait primitives work inside). The pool grows on demand up to a cap
+// (default 64 threads; MUC_BLOCKING_THREADS overrides). On success the runtime owns
+// `argument` and calls `release(argument)` once after `entry` returns. Intended for
+// blocking FFI / OS calls that would otherwise stall a carrier task.
+typedef void (*MucBlockingEntry)(void* argument);
+MucTaskStatus muc_task_blocking_spawn(MucBlockingEntry entry, void* argument,
+                                      void (*release)(void*));
+
 // OS threads for `std.thread` (build 898): each spawned thread hosts its own root task
 // (a real MucTask pinned to the thread, not scheduled on the carrier pool) so the body may
 // use `para`/TaskGroup and the blocking wait primitives. The runtime takes ownership of

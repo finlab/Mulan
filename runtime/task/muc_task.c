@@ -1193,6 +1193,185 @@ uint64_t muc_rt_thread_current_id(void) {
 #endif
 }
 
+// ---- Blocking offload pool (stage A5) ----
+
+typedef struct MucBlockingJob {
+  struct MucBlockingJob* next;
+  MucBlockingEntry entry;
+  void* argument;
+  void (*release)(void*);
+} MucBlockingJob;
+
+typedef struct MucBlockingWorkerNode {
+  struct MucBlockingWorkerNode* next;
+  void* thread_handle;  // MucOsThread* returned by muc_rt_thread_spawn
+} MucBlockingWorkerNode;
+
+typedef struct MucBlockingPool {
+  MucMutex lock;
+  MucCond cond;
+  MucBlockingJob* head;
+  MucBlockingJob* tail;
+  MucBlockingWorkerNode* workers;
+  size_t worker_count;
+  size_t idle_workers;
+  size_t max_workers;
+  int shutdown;
+  int initialized;
+} MucBlockingPool;
+
+static MucBlockingPool g_blocking;
+
+// Caller holds g_runtime.lock (init order: runtime lock, then g_blocking.lock).
+static int blocking_pool_ensure_init_locked(void) {
+  if (g_blocking.initialized) return 1;
+  if (!mutex_init(&g_blocking.lock)) return 0;
+  if (!cond_init(&g_blocking.cond)) {
+    mutex_destroy(&g_blocking.lock);
+    return 0;
+  }
+  size_t max_workers = 64;
+  const char* configured = getenv("MUC_BLOCKING_THREADS");
+  if (configured != NULL) {
+    char* end = NULL;
+    const long parsed = strtol(configured, &end, 10);
+    if (end != configured && parsed > 0 && parsed <= 1024) {
+      max_workers = (size_t)parsed;
+    }
+  }
+  g_blocking.max_workers = max_workers;
+  g_blocking.initialized = 1;
+  return 1;
+}
+
+static void blocking_worker_main(void* argument) {
+  (void)argument;
+  for (;;) {
+    mutex_lock(&g_blocking.lock);
+    while (g_blocking.head == NULL && !g_blocking.shutdown) {
+      g_blocking.idle_workers += 1;
+      cond_wait(&g_blocking.cond, &g_blocking.lock);
+      g_blocking.idle_workers -= 1;
+    }
+    if (g_blocking.head == NULL) {  // shutdown and queue drained
+      mutex_unlock(&g_blocking.lock);
+      return;
+    }
+    MucBlockingJob* job = g_blocking.head;
+    g_blocking.head = job->next;
+    if (g_blocking.head == NULL) g_blocking.tail = NULL;
+    mutex_unlock(&g_blocking.lock);
+    job->entry(job->argument);
+    if (job->release != NULL) job->release(job->argument);
+    free(job);
+  }
+}
+
+MucTaskStatus muc_task_blocking_spawn(MucBlockingEntry entry, void* argument,
+                                      void (*release)(void*)) {
+  if (entry == NULL) return MUC_TASK_ERR_INVALID_ARGUMENT;
+  if (!g_runtime.initialized) {
+    const MucTaskStatus status = muc_task_runtime_init();
+    if (status != MUC_TASK_OK) return status;
+  }
+  mutex_lock(&g_runtime.lock);
+  const int ready = blocking_pool_ensure_init_locked();
+  mutex_unlock(&g_runtime.lock);
+  if (!ready) return MUC_TASK_ERR_OUT_OF_MEMORY;
+
+  MucBlockingJob* job = (MucBlockingJob*)malloc(sizeof(*job));
+  if (job == NULL) return MUC_TASK_ERR_OUT_OF_MEMORY;
+  job->next = NULL;
+  job->entry = entry;
+  job->argument = argument;
+  job->release = release;
+
+  int spawn_worker = 0;
+  MucBlockingWorkerNode* node = NULL;
+  mutex_lock(&g_blocking.lock);
+  if (g_blocking.shutdown) {
+    mutex_unlock(&g_blocking.lock);
+    free(job);
+    return MUC_TASK_ERR_BUSY;
+  }
+  if (g_blocking.tail == NULL) {
+    g_blocking.head = job;
+  } else {
+    g_blocking.tail->next = job;
+  }
+  g_blocking.tail = job;
+  if (g_blocking.idle_workers == 0 && g_blocking.worker_count < g_blocking.max_workers) {
+    node = (MucBlockingWorkerNode*)malloc(sizeof(*node));
+    if (node != NULL) {
+      g_blocking.worker_count += 1;
+      spawn_worker = 1;
+    }
+  }
+  if (!spawn_worker) cond_signal(&g_blocking.cond);
+  mutex_unlock(&g_blocking.lock);
+
+  if (spawn_worker) {
+    void* handle = muc_rt_thread_spawn(blocking_worker_main, NULL, NULL);
+    if (handle == NULL) {
+      // Could not start a worker: undo the reservation. If no worker exists at all the
+      // queued job would never run, so take it back and report out-of-memory.
+      int abandoned = 0;
+      mutex_lock(&g_blocking.lock);
+      g_blocking.worker_count -= 1;
+      if (g_blocking.worker_count == 0 && g_blocking.head == job) {
+        g_blocking.head = job->next;
+        if (g_blocking.head == NULL) g_blocking.tail = NULL;
+        abandoned = 1;
+      }
+      if (g_blocking.idle_workers > 0) cond_signal(&g_blocking.cond);
+      mutex_unlock(&g_blocking.lock);
+      free(node);
+      if (abandoned) {
+        free(job);
+        return MUC_TASK_ERR_OUT_OF_MEMORY;
+      }
+      return MUC_TASK_OK;  // another live worker will drain the queue
+    }
+    node->thread_handle = handle;
+    mutex_lock(&g_blocking.lock);
+    node->next = g_blocking.workers;
+    g_blocking.workers = node;
+    mutex_unlock(&g_blocking.lock);
+  }
+  return MUC_TASK_OK;
+}
+
+// Stops all pool workers and releases queued jobs. Called at the start of runtime shutdown
+// before the unjoined-task validation so worker root tasks are no longer counted live.
+static void blocking_pool_shutdown(void) {
+  if (!g_blocking.initialized) return;
+  mutex_lock(&g_blocking.lock);
+  g_blocking.shutdown = 1;
+  cond_broadcast(&g_blocking.cond);
+  mutex_unlock(&g_blocking.lock);
+  MucBlockingWorkerNode* node = g_blocking.workers;
+  g_blocking.workers = NULL;
+  while (node != NULL) {
+    MucBlockingWorkerNode* next = node->next;
+    if (node->thread_handle != NULL) {
+      (void)muc_rt_thread_join(node->thread_handle, NULL, NULL, NULL);
+    }
+    free(node);
+    node = next;
+  }
+  // Jobs that never started (runtime shutting down) release their argument and storage.
+  MucBlockingJob* job = g_blocking.head;
+  while (job != NULL) {
+    MucBlockingJob* next = job->next;
+    if (job->release != NULL) job->release(job->argument);
+    free(job);
+    job = next;
+  }
+  mutex_destroy(&g_blocking.lock);
+  cond_destroy(&g_blocking.cond);
+  memset(&g_blocking, 0, sizeof(g_blocking));
+}
+
 size_t muc_rt_hardware_concurrency(void) { return hardware_carrier_count(); }
 
 void muc_rt_task_terminate(void) {
@@ -1414,6 +1593,7 @@ void muc_task_runtime_shutdown(void) {
       (current != NULL && current != &g_runtime.root_task)) {
     runtime_abort("runtime shutdown must be called from the main context");
   }
+  blocking_pool_shutdown();
   mutex_lock(&g_runtime.lock);
   size_t active_running = g_runtime.running_tasks;
   if (g_runtime.root_task.running_on != NULL &&
