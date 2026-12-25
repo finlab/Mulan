@@ -119,6 +119,8 @@ struct MucTask {
   void (*exception_drop)(void*);
   int lock_depth;
   void* local;
+  uint64_t slice_start_ns;  // preemption poll: start of the current time slice (0 = unset)
+  uint32_t poll_ticks;      // preemption poll: safepoint checks since the last clock sample
   int thread_root;            // 1 for an OS-thread root task (never carrier-scheduled)
   MucCond* thread_wait_cond;  // non-null while a thread-root task blocks on a wait list
 };
@@ -153,6 +155,7 @@ typedef struct MucRuntime {
   size_t default_stack_bytes;
   size_t live_tasks;
   size_t running_tasks;
+  uint64_t preempt_quantum_ns;  // cooperative safepoint preemption time slice (0 = off)
   int root_lock_depth;
   void* root_local;
   MucTimer* timers;  // armed deadline timers sorted by ascending deadline
@@ -758,6 +761,8 @@ static MucTask* carrier_take_task_locked(MucCarrier* carrier) {
   if (task != NULL) {
     task->state = MUC_TASK_RUNNING;
     task->running_on = carrier;
+    task->slice_start_ns = 0;
+    task->poll_ticks = 0;
     ++g_runtime.running_tasks;
   }
   return task;
@@ -1158,6 +1163,8 @@ static void carrier0_dispatch_entry(void) {
       if (root->state == MUC_TASK_READY) {
         root->state = MUC_TASK_RUNNING;
         root->running_on = carrier;
+        root->slice_start_ns = 0;
+        root->poll_ticks = 0;
         ++g_runtime.running_tasks;
         next = root;
         break;
@@ -1200,6 +1207,17 @@ MucTaskStatus muc_task_runtime_init_config(const MucTaskConfig* config) {
   memset(&g_runtime, 0, sizeof(g_runtime));
   memset(g_wait_buckets, 0, sizeof(g_wait_buckets));
   memset(g_wait_bucket_tails, 0, sizeof(g_wait_bucket_tails));
+  // Cooperative safepoint preemption: a running task is asked to yield once its time
+  // slice (default 10 ms) is exhausted; MUC_PREEMPT=off/0/false selects deterministic
+  // non-preemptive scheduling.
+  g_runtime.preempt_quantum_ns = 10ull * 1000ull * 1000ull;
+  {
+    const char* preempt = getenv("MUC_PREEMPT");
+    if (preempt != NULL && (strcmp(preempt, "off") == 0 || strcmp(preempt, "0") == 0 ||
+                            strcmp(preempt, "false") == 0)) {
+      g_runtime.preempt_quantum_ns = 0;
+    }
+  }
   if (!mutex_init(&g_runtime.lock)) return MUC_TASK_ERR_OUT_OF_MEMORY;
   if (!cond_init(&g_runtime.work_cond)) {
     mutex_destroy(&g_runtime.lock);
@@ -1752,33 +1770,65 @@ size_t muc_task_current_stack_remaining(void) {
   return sp > limit ? (size_t)(sp - limit) : 0;
 }
 
+// Function-entry safepoint (called by generated code at every function entry and by the
+// loop-backedge slow path): validates/grows the current task's stack, then performs the
+// cooperative preemption poll. Preemption is a safepoint poll, not a signal: a task is
+// asked to yield when its time slice (g_runtime.preempt_quantum_ns) is exhausted and it
+// holds no lock section (lock_depth == 0).
 void muc_task_stack_check(void) {
-  if (!g_runtime.initialized || tls_current == NULL) return;
+  if (!g_runtime.initialized) return;
   MucTask* current = current_task_tls();
+  if (current == NULL) return;
 #if defined(_WIN32)
   // Root OS stacks grow on demand; their TEB limit cached at initialization is not a
   // fixed lower bound. Guard-page/STACK_OVERFLOW faults cover those roots instead.
-  if (current == &g_runtime.root_task || current->thread_root) return;
+  const int os_stack_root = (current == &g_runtime.root_task || current->thread_root) ? 1 : 0;
+#else
+  const int os_stack_root = 0;
 #endif
-  const uintptr_t sp = current_stack_pointer_estimate();
-  const uintptr_t limit = (uintptr_t)current->stack.stack_low;
-  uintptr_t commit_low = (uintptr_t)current->stack.commit_low;
-  if (commit_low == 0) commit_low = limit;  // OS-provided stacks (thread roots) commit eagerly
-  // Demand-commit: grow the committed range downward while the stack pointer approaches it.
-  while (sp < commit_low + MUC_TASK_STACK_CHECK_MARGIN_BYTES && commit_low > limit) {
-    const uintptr_t next = (commit_low - limit) > MUC_STACK_GROW_CHUNK_BYTES
-                               ? commit_low - MUC_STACK_GROW_CHUNK_BYTES
-                               : limit;
-    if (!stack_commit_range((void*)next, commit_low - next)) break;
-    current->stack.commit_low = (void*)next;
-    commit_low = next;
+  if (!os_stack_root) {
+    const uintptr_t sp = current_stack_pointer_estimate();
+    const uintptr_t limit = (uintptr_t)current->stack.stack_low;
+    uintptr_t commit_low = (uintptr_t)current->stack.commit_low;
+    if (commit_low == 0) commit_low = limit;  // OS-provided stacks commit eagerly
+    // Demand-commit: grow the committed range downward while the SP approaches it.
+    while (sp < commit_low + MUC_TASK_STACK_CHECK_MARGIN_BYTES && commit_low > limit) {
+      const uintptr_t next = (commit_low - limit) > MUC_STACK_GROW_CHUNK_BYTES
+                                 ? commit_low - MUC_STACK_GROW_CHUNK_BYTES
+                                 : limit;
+      if (!stack_commit_range((void*)next, commit_low - next)) break;
+      current->stack.commit_low = (void*)next;
+      commit_low = next;
+    }
+    if (sp < commit_low + MUC_TASK_STACK_CHECK_MARGIN_BYTES) {
+      fprintf(stderr, "muc: task stack overflow (task %llu)\n",
+              (unsigned long long)current->id);
+      fflush(stderr);
+      abort();
+    }
   }
-  if (sp < commit_low + MUC_TASK_STACK_CHECK_MARGIN_BYTES) {
-    fprintf(stderr, "muc: task stack overflow (task %llu)\n",
-            (unsigned long long)current->id);
-    fflush(stderr);
-    abort();
+
+  // ---- cooperative preemption poll ----
+  if (g_runtime.preempt_quantum_ns == 0) return;
+  if (current->lock_depth > 0) return;  // preemption-disabled (lock{} / SpinLock)
+  MucCarrier* carrier = current_carrier_tls();
+  if (carrier == NULL) return;  // thread-root task or unattached OS thread
+  if (current->slice_start_ns == 0) {
+    current->slice_start_ns = monotonic_now_ns();
+    current->poll_ticks = 0;
+    return;
   }
+  current->poll_ticks += 1u;
+  if ((current->poll_ticks & 15u) != 0u) return;  // sample the clock every 16 safepoints
+  const uint64_t now = monotonic_now_ns();
+  if (now - current->slice_start_ns < g_runtime.preempt_quantum_ns) return;
+  current->slice_start_ns = 0;
+  current->poll_ticks = 0;
+  mutex_lock(&g_runtime.lock);
+  current->state = MUC_TASK_READY;
+  mutex_unlock(&g_runtime.lock);
+  // Returns to the carrier scheduler loop, which enqueues this task at the tail.
+  muc_ctx_switch(&current->context, &carrier->root_context);
 }
 
 // Blocks the current task on `waiters`; caller holds g_runtime.lock and returns with it

@@ -1089,3 +1089,45 @@ MU_TEST(task, stack_pool_reuses_freed_stacks) {
   muc_task_runtime_shutdown();
 }
 
+namespace {
+
+struct PreemptProbe {
+  std::atomic<int> done{0};
+  std::atomic<int> polls{0};
+  int spinner_saw_done = 0;
+};
+
+void preempt_spinner_entry(void* argument) {
+  auto* probe = static_cast<PreemptProbe*>(argument);
+  // Bounded so a broken preemption fails the test instead of hanging.
+  for (int i = 0; i < 20000000; ++i) {
+    muc_task_stack_check();  // what generated Mulan function entries call
+    probe->polls.fetch_add(1, std::memory_order_relaxed);
+    if (probe->done.load(std::memory_order_acquire) != 0) {
+      probe->spinner_saw_done = 1;
+      return;
+    }
+  }
+}
+
+void preempt_setter_entry(void* argument) {
+  auto* probe = static_cast<PreemptProbe*>(argument);
+  probe->done.store(1, std::memory_order_release);
+}
+
+}  // namespace
+
+MU_TEST(task, preemption_yields_cpu_bound_task_to_others) {
+  CHECK_EQ(init_single(), MUC_TASK_OK);
+  PreemptProbe probe;
+  MucTask* spinner = nullptr;
+  MucTask* setter = nullptr;
+  CHECK_EQ(muc_task_spawn(preempt_spinner_entry, &probe, 0, &spinner), MUC_TASK_OK);
+  CHECK_EQ(muc_task_spawn(preempt_setter_entry, &probe, 0, &setter), MUC_TASK_OK);
+  CHECK_EQ(muc_task_join(spinner, nullptr), MUC_TASK_OK);
+  CHECK_EQ(muc_task_join(setter, nullptr), MUC_TASK_OK);
+  CHECK_EQ(probe.spinner_saw_done, 1);
+  CHECK(probe.polls.load() > 0);
+  muc_task_runtime_shutdown();
+}
+

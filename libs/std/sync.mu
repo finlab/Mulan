@@ -15,6 +15,10 @@ use std.atomic;
 
 extern int muc_rt_wait32(void* address, uint expected, long timeout_ns);
 extern void muc_rt_wake32(void* address, int count);
+// Preemption-disable depth shared with the task runtime: a saved lock depth keeps a task
+// from being preempted at a safepoint while it holds a spin lock (deadlock avoidance).
+extern void muc_task_lock_enter();
+extern void muc_task_lock_leave();
 
 private const uint __RW_WRITER = 0x80000000u;
 private const uint __RW_READERS = 0x7FFFFFFFu;
@@ -85,6 +89,8 @@ public:
                                                           MemoryOrder.Relaxed);
             }
             if acquired {
+                // SAFETY: acquired the spin lock; mark this section preemption-disabled.
+                unsafe { muc_task_lock_enter(); }
                 // SAFETY: the guard takes ownership of the acquired lock.
                 unsafe { return SpinLockGuard<T>.__from_raw(state_ptr, value_ptr); }
             }
@@ -112,6 +118,8 @@ public:
                                                       MemoryOrder.Relaxed);
         }
         if not acquired { return None; }
+        // SAFETY: acquired the spin lock; mark this section preemption-disabled.
+        unsafe { muc_task_lock_enter(); }
         // SAFETY: the guard takes ownership of the acquired lock.
         unsafe { return Some(SpinLockGuard<T>.__from_raw(state_ptr, value_ptr)); }
     }
@@ -140,6 +148,8 @@ private:
         if state != null {
             // SAFETY: state points to the SpinLock word owned by this guard.
             unsafe { atomic_store<uint>(state, 0u, MemoryOrder.Release); }
+            // SAFETY: releases the preemption-disable depth taken by lock()/try_lock().
+            unsafe { muc_task_lock_leave(); }
         }
     }
 

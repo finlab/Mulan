@@ -6690,6 +6690,34 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 912 — 2026-12-26
+
+Cooperative safepoint preemption (decision 167, stage A3): entry/loop-backedge polling, time
+slices and spin-lock preemption disable.
+
+- **Runtime (`runtime/task/muc_task.c`)**: `muc_task_stack_check` now also runs the
+  preemption poll; `MucTask.slice_start_ns`/`poll_ticks`, `MucRuntime.preempt_quantum_ns`
+  (default 10 ms, `MUC_PREEMPT=off/0/false` disables). When the slice expires and
+  `lock_depth == 0`, the task is marked READY and switched back to the carrier scheduler
+  (enqueued at the tail); dispatch resets slice state. Thread-root tasks and contexts
+  without a carrier are not preempted.
+- **Stdlib (`libs/std/sync.mu`)**: `SpinLock::lock`/`try_lock` call
+  `muc_task_lock_enter`; `SpinLockGuard` release calls `muc_task_lock_leave`, bringing spin
+  locks into `lock_depth` (no preemption while held; debug builds abort on yield in a lock
+  section).
+- **Compiler (`src/codegen/codegen_function.cpp`)**: blocks reachable from entry through
+  terminators are computed; edges from reachable blocks to targets with an index <= source
+  index mark loop headers (unreachable landingpad/cleanup blocks excluded). Loop headers
+  bump a per-invocation i64 alloca counter (mem2reg -> register phi) and call
+  `muc_task_stack_check` every 64 backedges; function entries still call it once.
+- **Tests**: added `preemption_yields_cpu_bound_task_to_others` (unit 676/676; full Windows
+  CTest 348/348).
+- **L1 data**: `atomic_fetch_add` 69.5 ms (baseline 70.85 ms; non-volatile counter promotes
+  to a register); `spinlock_uncontended` 38.3 -> 54.7 ms (two runtime calls per
+  lock/unlock pair).
+- **Known**: `--preempt=off` is exposed as the runtime env var `MUC_PREEMPT=off` (no CLI
+  plumbing); polling-free C loops are not preemptible.
+
 #### build 911 — 2026-12-26
 
 Stack pool and demand commit for task stacks (decision 167, stage A2).

@@ -211,10 +211,68 @@ const mir::UnwindEdge* statement_unwind_edge(const mir::Stmt& statement) {
 
     // Software stack-limit check at each generated function entry keeps fiber recursion
     // above the guard page, where the OS can still deliver the Mulan diagnostic message.
+    // The same entry safepoint also runs the cooperative preemption poll.
     llvm::FunctionCallee stack_check = module_->getOrInsertFunction(
         "muc_task_stack_check",
         llvm::FunctionType::get(llvm::Type::getVoidTy(context_), false));
     builder.CreateCall(stack_check);
+
+    // Loop-backedge safepoint fast path: every loop-header block bumps a volatile local
+    // counter and calls the runtime safepoint (stack check + preemption poll) once per 64
+    // backedges. Function entries already call muc_task_stack_check directly.
+    // Only edges from blocks reachable via normal control flow are candidates: landingpad
+    // / cleanup blocks (reachable only through unwind edges) also jump to shared cleanup
+    // blocks with lower indices and must not be mistaken for loop backedges.
+    std::vector<bool> reachable(function.blocks.size(), false);
+    {
+      std::vector<std::size_t> worklist;
+      reachable.at(function.entry.value()) = true;
+      worklist.push_back(function.entry.value());
+      auto visit = [&](auto target) {
+        if (!reachable.at(target.value())) {
+          reachable.at(target.value()) = true;
+          worklist.push_back(target.value());
+        }
+      };
+      while (!worklist.empty()) {
+        const std::size_t index = worklist.back();
+        worklist.pop_back();
+        const mir::BasicBlock& block = function.blocks[index];
+        if (!block.terminator.has_value()) continue;
+        if (const auto* gone = std::get_if<mir::GotoTerminator>(&*block.terminator)) {
+          visit(gone->target);
+        } else if (const auto* branch =
+                       std::get_if<mir::BranchTerminator>(&*block.terminator)) {
+          visit(branch->then_block);
+          visit(branch->else_block);
+        }
+      }
+    }
+    std::vector<bool> loop_target(function.blocks.size(), false);
+    for (std::size_t b = 0; b < function.blocks.size(); ++b) {
+      if (!reachable[b]) continue;
+      const mir::BasicBlock& block = function.blocks[b];
+      if (!block.terminator.has_value()) continue;
+      auto mark = [&](auto target) {
+        if (target.value() <= b) loop_target[target.value()] = true;
+      };
+      if (const auto* gone = std::get_if<mir::GotoTerminator>(&*block.terminator)) {
+        mark(gone->target);
+      } else if (const auto* branch =
+                     std::get_if<mir::BranchTerminator>(&*block.terminator)) {
+        mark(branch->then_block);
+        mark(branch->else_block);
+      }
+    }
+    bool has_loop_target = false;
+    for (bool is_target : loop_target) has_loop_target = has_loop_target || is_target;
+    llvm::AllocaInst* poll_counter = nullptr;
+    if (has_loop_target) {
+      // i64 counter (volatile load/store prevents promotion, keeping the poll branch).
+      llvm::Type* poll_i64 = llvm::Type::getInt64Ty(context_);
+      poll_counter = builder.CreateAlloca(poll_i64, nullptr, "poll.counter");
+      builder.CreateStore(llvm::ConstantInt::get(poll_i64, 0), poll_counter);
+    }
 
     current_function_ = &function;
     current_llvm_function_ = llvm_function;
@@ -231,6 +289,32 @@ const mir::UnwindEdge* statement_unwind_edge(const mir::Stmt& statement) {
     }
     for (std::size_t b = 0; b < function.blocks.size(); ++b) {
       builder.SetInsertPoint(blocks.at(b));
+      if (loop_target[b]) {
+        // Loop-header safepoint branch: poll.counter += 1; every 64th backedge calls the
+        // runtime safepoint check. A plain per-invocation alloca (promoted to a register
+        // by mem2reg); the side-effecting callee keeps the branch alive.
+        llvm::Type* poll_i64 = llvm::Type::getInt64Ty(context_);
+        llvm::LoadInst* poll_loaded = builder.CreateLoad(poll_i64, poll_counter, "poll.n");
+        llvm::Value* poll_next = builder.CreateAdd(
+            poll_loaded, llvm::ConstantInt::get(poll_i64, 1), "poll.next");
+        builder.CreateStore(poll_next, poll_counter);
+        llvm::Value* poll_masked =
+            builder.CreateAnd(poll_next, llvm::ConstantInt::get(poll_i64, 63), "poll.mask");
+        llvm::Value* poll_hit = builder.CreateICmpEQ(
+            poll_masked, llvm::ConstantInt::get(poll_i64, 0), "poll.hit");
+        llvm::BasicBlock* poll_slow =
+            llvm::BasicBlock::Create(context_, "poll.slow", current_llvm_function_);
+        llvm::BasicBlock* poll_cont =
+            llvm::BasicBlock::Create(context_, "poll.cont", current_llvm_function_);
+        builder.CreateCondBr(poll_hit, poll_slow, poll_cont);
+        builder.SetInsertPoint(poll_slow);
+        llvm::FunctionCallee safepoint = module_->getOrInsertFunction(
+            "muc_task_stack_check",
+            llvm::FunctionType::get(llvm::Type::getVoidTy(context_), false));
+        builder.CreateCall(safepoint);
+        builder.CreateBr(poll_cont);
+        builder.SetInsertPoint(poll_cont);
+      }
       const mir::BasicBlock& block = function.blocks[b];
       for (const mir::Stmt& statement : block.stmts) {
         if (const mir::UnwindEdge* edge = statement_unwind_edge(statement);
