@@ -867,7 +867,24 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
     }
     case ast::NodeKind::WhileStmt: {
       const auto& while_statement = static_cast<const ast::WhileStmt&>(statement);
+      const auto saved_pending = std::move(pending_stmts_);
+      pending_stmts_.clear();
       const HirExprId condition = build_expr(*while_statement.condition, types_.bool_type());
+      std::vector<HirStmtId> condition_pending = std::move(pending_stmts_);
+      pending_stmts_ = std::move(saved_pending);
+      bool replay_condition = false;
+      for (HirStmtId pending_id : condition_pending) {
+        if (const auto* declaration =
+                std::get_if<hir::HirLocalDecl>(&unit_.stmt(pending_id).data)) {
+          const std::string_view name =
+              interner_.view(current_->locals[declaration->local.value()].name);
+          if (name.starts_with("$tmp_short_circuit")) replay_condition = true;
+        }
+      }
+      if (!replay_condition) {
+        for (HirStmtId pending_id : condition_pending) pending_stmts_.push_back(pending_id);
+        condition_pending.clear();
+      }
       if (!types_.is_bool(unit_.expr(condition).type) &&
           !types_.is_error(unit_.expr(condition).type)) {
         error(while_statement.condition->span, DiagId::SemaTypeMismatch,
@@ -886,7 +903,27 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
       --loop_depth_;
       initialized_locals_ = std::move(initial_init);
       flow_terminated_ = initial_term;
-      return unit_.add_stmt(while_statement.span, hir::HirWhile{condition, body});
+      if (condition_pending.empty()) {
+        return unit_.add_stmt(while_statement.span, hir::HirWhile{condition, body});
+      }
+      // Materialized parts of an and/or condition belong at the loop head: re-run them
+      // before every test, then break when the (now fully evaluated) condition is false.
+      std::vector<HirStmtId> loop_statements = std::move(condition_pending);
+      const HirExprId not_condition = unit_.add_expr(
+          types_.bool_type(), while_statement.span,
+          hir::HirUnary{UnaryOp::LogicalNot, condition});
+      const HirStmtId break_stmt =
+          unit_.add_stmt(while_statement.span, hir::HirBreak{});
+      const HirStmtId break_block =
+          unit_.add_stmt(while_statement.span, hir::HirBlock{{break_stmt}});
+      loop_statements.push_back(unit_.add_stmt(
+          while_statement.span, hir::HirIf{not_condition, break_block, HirStmtId{}}));
+      if (body.valid()) loop_statements.push_back(body);
+      const HirStmtId loop_body = unit_.add_stmt(
+          while_statement.span, hir::HirBlock{std::move(loop_statements)});
+      const HirExprId always = unit_.add_expr(
+          types_.bool_type(), while_statement.span, hir::HirBoolLiteral{true});
+      return unit_.add_stmt(while_statement.span, hir::HirWhile{always, loop_body});
     }
     case ast::NodeKind::ForStmt: {
       const auto& for_statement = static_cast<const ast::ForStmt&>(statement);
@@ -899,8 +936,26 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
       auto after_init = initialized_locals_;
       flow_terminated_ = false;
       HirExprId condition;
+      std::vector<HirStmtId> condition_pending;
       if (for_statement.condition != nullptr) {
+        const auto saved_pending = std::move(pending_stmts_);
+        pending_stmts_.clear();
         condition = build_expr(*for_statement.condition, types_.bool_type());
+        condition_pending = std::move(pending_stmts_);
+        pending_stmts_ = std::move(saved_pending);
+        bool replay_condition = false;
+        for (HirStmtId pending_id : condition_pending) {
+          if (const auto* declaration =
+                  std::get_if<hir::HirLocalDecl>(&unit_.stmt(pending_id).data)) {
+            const std::string_view name =
+                interner_.view(current_->locals[declaration->local.value()].name);
+            if (name.starts_with("$tmp_short_circuit")) replay_condition = true;
+          }
+        }
+        if (!replay_condition) {
+          for (HirStmtId pending_id : condition_pending) pending_stmts_.push_back(pending_id);
+          condition_pending.clear();
+        }
         if (!types_.is_bool(unit_.expr(condition).type) &&
             !types_.is_error(unit_.expr(condition).type)) {
           error(for_statement.condition->span, DiagId::SemaTypeMismatch,
@@ -922,6 +977,25 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
   scope_ = std::move(saved_scope);
       initialized_locals_ = std::move(after_init);
       flow_terminated_ = initial_term;
+      if (!condition_pending.empty()) {
+        std::vector<HirStmtId> loop_statements = std::move(condition_pending);
+        const HirExprId not_condition = unit_.add_expr(
+            types_.bool_type(), for_statement.span,
+            hir::HirUnary{UnaryOp::LogicalNot, condition});
+        const HirStmtId break_stmt =
+            unit_.add_stmt(for_statement.span, hir::HirBreak{});
+        const HirStmtId break_block =
+            unit_.add_stmt(for_statement.span, hir::HirBlock{{break_stmt}});
+        loop_statements.push_back(unit_.add_stmt(
+            for_statement.span, hir::HirIf{not_condition, break_block, HirStmtId{}}));
+        if (body.valid()) loop_statements.push_back(body);
+        const HirStmtId loop_body = unit_.add_stmt(
+            for_statement.span, hir::HirBlock{std::move(loop_statements)});
+        condition = unit_.add_expr(
+            types_.bool_type(), for_statement.span, hir::HirBoolLiteral{true});
+        return unit_.add_stmt(for_statement.span,
+                              hir::HirFor{init, condition, step, loop_body});
+      }
       return unit_.add_stmt(for_statement.span,
                             hir::HirFor{init, condition, step, body});
     }

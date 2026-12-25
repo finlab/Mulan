@@ -1,0 +1,1 @@
+short circuit loop conditions ok
