@@ -75,6 +75,9 @@ HirExprId HirBuilder::build_call_expression(const ast::CallExpr& call, const ast
         if (*kind == BuiltinKind::FiberSpawnRaw) {
           return finish(build_builtin_fiber_spawn_raw(call, expr.span));
         }
+        if (*kind == BuiltinKind::FiberBlockingSpawnRaw) {
+          return finish(build_builtin_fiber_blocking_spawn_raw(call, expr.span));
+        }
         if (*kind != BuiltinKind::Assert && *kind != BuiltinKind::DebugAssert &&
             *kind != BuiltinKind::DestroyAt) {
           return finish(build_builtin_atomic(call, *kind, expr.span));

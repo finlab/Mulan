@@ -1720,6 +1720,13 @@ typedef struct MucBlockingJob {
   MucBlockingEntry entry;
   void* argument;
   void (*release)(void*);
+  int tracked;             // 1 when a handle was returned (join/detach); 0 = fire-and-forget
+  uint32_t finished;       // atomic; also the wait32/join poll word
+  uint32_t detached;       // atomic: handle detached
+  int has_exception;
+  const void* exception_type;
+  void* exception_payload;
+  void (*exception_drop)(void*);
 } MucBlockingJob;
 
 typedef struct MucBlockingWorkerNode {
@@ -1782,29 +1789,74 @@ static void blocking_worker_main(void* argument) {
     if (g_blocking.head == NULL) g_blocking.tail = NULL;
     mutex_unlock(&g_blocking.lock);
     job->entry(job->argument);
+    if (job->tracked) {
+      // The compiler-generated boundary wrapper captured any uncaught exception into the
+      // worker root task's record; move it to the job outcome.
+      MucTask* worker_root = current_task_tls();
+      if (worker_root != NULL && worker_root->exception_present) {
+        job->has_exception = 1;
+        job->exception_type = worker_root->exception_type;
+        job->exception_payload = worker_root->exception_payload;
+        job->exception_drop = worker_root->exception_drop;
+        worker_root->exception_present = 0;
+        worker_root->exception_type = NULL;
+        worker_root->exception_payload = NULL;
+        worker_root->exception_drop = NULL;
+      }
+    }
     if (job->release != NULL) job->release(job->argument);
-    free(job);
+    if (!job->tracked) {
+      free(job);
+      continue;
+    }
+    // Publish completion under the runtime lock; join polls `finished` with a bounded
+    // wait32 so the worker never touches the job after unlocking unless it owns cleanup.
+    int worker_frees = 0;
+    mutex_lock(&g_runtime.lock);
+    __atomic_store_n(&job->finished, 1u, __ATOMIC_RELEASE);
+    worker_frees = __atomic_load_n(&job->detached, __ATOMIC_ACQUIRE) != 0u;
+    mutex_unlock(&g_runtime.lock);
+    if (worker_frees) {
+      if (job->has_exception) {
+        release_exception_record(job->exception_payload, job->exception_drop);
+      }
+      free(job);
+    }
   }
 }
 
-MucTaskStatus muc_task_blocking_spawn(MucBlockingEntry entry, void* argument,
-                                      void (*release)(void*)) {
-  if (entry == NULL) return MUC_TASK_ERR_INVALID_ARGUMENT;
+static MucBlockingJob* blocking_submit(MucBlockingEntry entry, void* argument,
+                                       void (*release)(void*), int tracked,
+                                       MucTaskStatus* out_status) {
+  if (out_status != NULL) *out_status = MUC_TASK_OK;
+  if (entry == NULL) {
+    if (out_status != NULL) *out_status = MUC_TASK_ERR_INVALID_ARGUMENT;
+    return NULL;
+  }
   if (!g_runtime.initialized) {
     const MucTaskStatus status = muc_task_runtime_init();
-    if (status != MUC_TASK_OK) return status;
+    if (status != MUC_TASK_OK) {
+      if (out_status != NULL) *out_status = status;
+      return NULL;
+    }
   }
   mutex_lock(&g_runtime.lock);
   const int ready = blocking_pool_ensure_init_locked();
   mutex_unlock(&g_runtime.lock);
-  if (!ready) return MUC_TASK_ERR_OUT_OF_MEMORY;
+  if (!ready) {
+    if (out_status != NULL) *out_status = MUC_TASK_ERR_OUT_OF_MEMORY;
+    return NULL;
+  }
 
-  MucBlockingJob* job = (MucBlockingJob*)malloc(sizeof(*job));
-  if (job == NULL) return MUC_TASK_ERR_OUT_OF_MEMORY;
-  job->next = NULL;
+  MucBlockingJob* job = (MucBlockingJob*)calloc(1, sizeof(*job));
+  if (job == NULL) {
+    if (out_status != NULL) *out_status = MUC_TASK_ERR_OUT_OF_MEMORY;
+    return NULL;
+  }
   job->entry = entry;
   job->argument = argument;
   job->release = release;
+  job->tracked = tracked;
 
   int spawn_worker = 0;
   MucBlockingWorkerNode* node = NULL;
@@ -1812,7 +1864,8 @@ MucTaskStatus muc_task_blocking_spawn(MucBlockingEntry entry, void* argument,
   if (g_blocking.shutdown) {
     mutex_unlock(&g_blocking.lock);
     free(job);
-    return MUC_TASK_ERR_BUSY;
+    if (out_status != NULL) *out_status = MUC_TASK_ERR_BUSY;
+    return NULL;
   }
   if (g_blocking.tail == NULL) {
     g_blocking.head = job;
@@ -1848,9 +1901,10 @@ MucTaskStatus muc_task_blocking_spawn(MucBlockingEntry entry, void* argument,
       free(node);
       if (abandoned) {
         free(job);
-        return MUC_TASK_ERR_OUT_OF_MEMORY;
+        if (out_status != NULL) *out_status = MUC_TASK_ERR_OUT_OF_MEMORY;
+        return NULL;
       }
-      return MUC_TASK_OK;  // another live worker will drain the queue
+      return job;  // another live worker will drain the queue
     }
     node->thread_handle = handle;
     mutex_lock(&g_blocking.lock);
@@ -1858,7 +1912,73 @@ MucTaskStatus muc_task_blocking_spawn(MucBlockingEntry entry, void* argument,
     g_blocking.workers = node;
     mutex_unlock(&g_blocking.lock);
   }
+  return job;
+}
+
+MucTaskStatus muc_task_blocking_spawn(MucBlockingEntry entry, void* argument,
+                                      void (*release)(void*)) {
+  MucTaskStatus status = MUC_TASK_OK;
+  (void)blocking_submit(entry, argument, release, 0, &status);
+  return status;
+}
+
+void* muc_task_blocking_spawn_handle(MucBlockingEntry entry, void* argument,
+                                     void (*release)(void*)) {
+  MucTaskStatus status = MUC_TASK_OK;
+  return blocking_submit(entry, argument, release, 1, &status);
+}
+
+MucTaskStatus muc_task_blocking_join(void* job_ptr, MucTaskException* out_exception) {
+  if (out_exception != NULL) {
+    out_exception->type_descriptor = NULL;
+    out_exception->payload = NULL;
+    out_exception->drop = NULL;
+  }
+  if (job_ptr == NULL || !g_runtime.initialized) return MUC_TASK_ERR_INVALID_ARGUMENT;
+  MucBlockingJob* job = (MucBlockingJob*)job_ptr;
+  while (__atomic_load_n(&job->finished, __ATOMIC_ACQUIRE) == 0u) {
+    if (muc_rt_wait32(&job->finished, 0u, 50ll * 1000ll * 1000ll) == MUC_WAIT_INVALID) {
+      break;
+    }
+  }
+  if (__atomic_load_n(&job->finished, __ATOMIC_ACQUIRE) == 0u) return MUC_TASK_ERR_BUSY;
+  if (job->has_exception) {
+    if (out_exception != NULL) {
+      out_exception->type_descriptor = job->exception_type;
+      out_exception->payload = job->exception_payload;
+      out_exception->drop = job->exception_drop;
+    }
+    job->has_exception = 0;
+  }
+  free(job);
   return MUC_TASK_OK;
+}
+
+int muc_task_blocking_is_finished(void* job_ptr) {
+  if (job_ptr == NULL) return 1;
+  MucBlockingJob* job = (MucBlockingJob*)job_ptr;
+  return __atomic_load_n(&job->finished, __ATOMIC_ACQUIRE) != 0u;
+}
+
+void muc_task_blocking_detach(void* job_ptr) {
+  if (job_ptr == NULL || !g_runtime.initialized) return;
+  MucBlockingJob* job = (MucBlockingJob*)job_ptr;
+  int free_now = 0;
+  mutex_lock(&g_runtime.lock);
+  if (__atomic_load_n(&job->detached, __ATOMIC_ACQUIRE) == 0u) {
+    if (__atomic_load_n(&job->finished, __ATOMIC_ACQUIRE) != 0u) {
+      free_now = 1;
+    } else {
+      __atomic_store_n(&job->detached, 1u, __ATOMIC_RELEASE);
+    }
+  }
+  mutex_unlock(&g_runtime.lock);
+  if (free_now) {
+    if (job->has_exception) {
+      release_exception_record(job->exception_payload, job->exception_drop);
+    }
+    free(job);
+  }
 }
 
 // Stops all pool workers and releases queued jobs. Called at the start of runtime shutdown

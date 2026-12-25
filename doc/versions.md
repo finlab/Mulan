@@ -6690,6 +6690,28 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 921 — 2026-12-26
+
+Stage B3: `std.fiber.blocking<T>` on the runtime blocking offload pool (decision 168).
+
+- **Runtime**: blocking job handles: `muc_task_blocking_spawn_handle` (opaque job handle),
+  `muc_task_blocking_join` (polls `finished` with a bounded wait32; transfers the boundary
+  exception via `MucTaskException`), `muc_task_blocking_is_finished`,
+  `muc_task_blocking_detach`; worker moves the worker-root boundary exception into the job
+  outcome and frees detached jobs under the runtime lock; `muc_task_blocking_spawn` now
+  shares `blocking_submit`.
+- **Compiler**: new builtin `__fiber_blocking_spawn_raw<T>(delegate () => T body, T*
+  result)` (`BuiltinKind::FiberBlockingSpawnRaw`, std.fiber only);
+  `HirThreadSpawn`/`mir::ThreadSpawnStmt` gain a `blocking` flag routing codegen to
+  `muc_task_blocking_spawn_handle`.
+- **Stdlib (`libs/std/fiber.mu`)**: `Fiber<T>` gains a `__kind` (task handle vs blocking
+  job handle) branch in join/is_finished/cancel/detach/destructor; `blocking<T>(delegate
+  () => T body) -> Fiber<T>`.
+- **Tests**: added regression `std_fiber_blocking` (value, boundary exception, cancel
+  no-op, detach, drop); unit 685/685; full Windows CTest 348/348.
+- **Known**: blocking jobs are not cancellable; `join` polls completion with a 50 ms
+  bounded wait32.
+
 #### build 920 — 2026-12-26
 
 `std.thread.Thread<T>` becomes a class alias handle with `ThreadOptions` (decision 168,

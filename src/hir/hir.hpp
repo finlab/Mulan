@@ -481,6 +481,7 @@ struct HirTaskSpawn {
 struct HirThreadSpawn {
   LocalId delegate;
   LocalId handle;
+  bool blocking = false;  // blocking offload pool job (muc_task_blocking_spawn_handle)
 };
 
 // Join a runtime task handle; rethrows a boundary exception record at the join point.

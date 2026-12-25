@@ -220,6 +220,18 @@ typedef void (*MucBlockingEntry)(void* argument);
 MucTaskStatus muc_task_blocking_spawn(MucBlockingEntry entry, void* argument,
                                       void (*release)(void*));
 
+// ---- Blocking job handles (stage B3, Fiber<T> blocking offload) ----
+// Like muc_task_blocking_spawn but returns an opaque job handle (NULL on failure):
+//   muc_task_blocking_join waits for completion (parks carrier tasks) and transfers any
+//   captured boundary exception record, then frees the job; muc_task_blocking_is_finished
+//   polls completion; muc_task_blocking_detach releases the job when it finishes (or now
+//   when already finished).
+void* muc_task_blocking_spawn_handle(MucBlockingEntry entry, void* argument,
+                                     void (*release)(void*));
+MucTaskStatus muc_task_blocking_join(void* job, MucTaskException* out_exception);
+int muc_task_blocking_is_finished(void* job);
+void muc_task_blocking_detach(void* job);
+
 // OS threads for `std.thread` (build 898): each spawned thread hosts its own root task
 // (a real MucTask pinned to the thread, not scheduled on the carrier pool) so the body may
 // use `para`/TaskGroup and the blocking wait primitives. The runtime takes ownership of

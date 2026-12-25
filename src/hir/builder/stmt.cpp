@@ -791,6 +791,11 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
             const HirExprId value = build_builtin_fiber_spawn_raw(call, expr_stmt.span);
             return unit_.add_stmt(expr_stmt.span, hir::HirExprStmt{value});
           }
+          if (*kind == BuiltinKind::FiberBlockingSpawnRaw) {
+            const HirExprId value =
+                build_builtin_fiber_blocking_spawn_raw(call, expr_stmt.span);
+            return unit_.add_stmt(expr_stmt.span, hir::HirExprStmt{value});
+          }
           if (*kind != BuiltinKind::Assert && *kind != BuiltinKind::DebugAssert) {
             const HirExprId value = build_builtin_atomic(call, *kind, expr_stmt.span);
             return unit_.add_stmt(expr_stmt.span, hir::HirExprStmt{value});

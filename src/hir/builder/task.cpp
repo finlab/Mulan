@@ -532,6 +532,102 @@ HirExprId HirBuilder::build_builtin_fiber_spawn_raw(const ast::CallExpr& call, S
                         hir::HirPlaceRead{hir::HirPlace{handle_local, {}}});
 }
 
+HirExprId HirBuilder::build_builtin_fiber_blocking_spawn_raw(const ast::CallExpr& call,
+                                                               Span span) {
+  if (single_threaded_) {
+    error(span, DiagId::SemaUnsupported,
+          "'std.fiber' is not available in single-threaded builds");
+    return make_error(span);
+  }
+  if (call.args.size() != 2 || task_call_has_value_arguments(call)) {
+    error(span, DiagId::SemaArgumentCount,
+          "'__fiber_blocking_spawn_raw' expects (delegate body, T* result)");
+    return make_error(span);
+  }
+  for (InternedString name : call.arg_names) {
+    if (name.valid()) {
+      error(span, DiagId::SemaUnsupported,
+            "'__fiber_blocking_spawn_raw' does not take named arguments");
+      return make_error(span);
+    }
+  }
+  TypeId result_type{};
+  if (!call.type_args.empty()) {
+    if (call.type_args.size() != 1 || call.type_args[0] == nullptr) {
+      error(span, DiagId::SemaArgumentCount,
+            "'__fiber_blocking_spawn_raw' takes exactly one type argument");
+      return make_error(span);
+    }
+    result_type = lower_type(*call.type_args[0]);
+  }
+  if (!types_.valid(result_type) || types_.is_error(result_type)) {
+    error(span, DiagId::SemaTypeMismatch,
+          "'__fiber_blocking_spawn_raw' requires a result type");
+    return make_error(span);
+  }
+  if (types_.is_void(result_type) || types_.is_elements(result_type)) {
+    error(span, DiagId::SemaUnsupported,
+          "'__fiber_blocking_spawn_raw' requires a non-void result type");
+    return make_error(span);
+  }
+  const TypeId pointer_type = types_.pointer_to(result_type);
+  const TypeId delegate_type = types_.delegate_type({}, result_type, false, false);
+  const HirExprId body_value = build_expr(*call.args[0], delegate_type);
+  if (!body_value.valid() || types_.is_error(unit_.expr(body_value).type)) {
+    return make_error(span);
+  }
+  if (!types_.is_delegate(types_.unqualified(unit_.expr(body_value).type))) {
+    error(call.args[0]->span, DiagId::SemaTypeMismatch,
+          "'__fiber_blocking_spawn_raw' requires a delegate returning T");
+    return make_error(span);
+  }
+  const HirExprId result_value = build_expr(*call.args[1], pointer_type);
+  if (!result_value.valid() || types_.is_error(unit_.expr(result_value).type)) {
+    return make_error(span);
+  }
+  if (types_.unqualified(unit_.expr(result_value).type) != pointer_type) {
+    error(call.args[1]->span, DiagId::SemaTypeMismatch,
+          "'__fiber_blocking_spawn_raw' result slot type mismatch");
+    return make_error(span);
+  }
+  const LocalId body_local =
+      add_local(interner_.intern("$blocking_body_" + std::to_string(match_counter_++)),
+                delegate_type, false, false, span, false);
+  pending_stmts_.push_back(unit_.add_stmt(span, hir::HirLocalDecl{body_local, body_value}));
+  const LocalId result_local =
+      add_local(interner_.intern("$blocking_result_" + std::to_string(match_counter_++)),
+                pointer_type, false, false, span, false);
+  pending_stmts_.push_back(
+      unit_.add_stmt(span, hir::HirLocalDecl{result_local, result_value}));
+
+  const TaskWrapper wrapper = lift_task_wrapper(delegate_type, result_type, true, span);
+  const HirExprId body_read = unit_.add_expr(
+      delegate_type, span, hir::HirPlaceRead{hir::HirPlace{body_local, {}}});
+  const HirExprId result_read = unit_.add_expr(
+      pointer_type, span, hir::HirPlaceRead{hir::HirPlace{result_local, {}}});
+  const LocalId entry_local =
+      add_local(interner_.intern("$blocking_entry_" + std::to_string(match_counter_++)),
+                delegate_type, false, false, span, false);
+  hir::HirMakeCapturingDelegate make{wrapper.function, wrapper.env_type,
+                                     {body_read, result_read}, false};
+  make.capture_moves = {false, false};
+  make.capture_hooks = {FuncId{}, FuncId{}};
+  const HirExprId make_expr = unit_.add_expr(delegate_type, span, std::move(make));
+  pending_stmts_.push_back(
+      unit_.add_stmt(span, hir::HirLocalDecl{entry_local, make_expr}));
+
+  const TypeId handle_type = types_.pointer_to(types_.byte_type());
+  const LocalId handle_local =
+      add_local(interner_.intern("$blocking_handle_" + std::to_string(match_counter_++)),
+                handle_type, false, false, span, false);
+  pending_stmts_.push_back(unit_.add_stmt(
+      span, hir::HirLocalDecl{handle_local, zero_expr(handle_type, span)}));
+  pending_stmts_.push_back(unit_.add_stmt(
+      span, hir::HirThreadSpawn{entry_local, handle_local, true}));
+  return unit_.add_expr(handle_type, span,
+                        hir::HirPlaceRead{hir::HirPlace{handle_local, {}}});
+}
+
 bool HirBuilder::delegate_expr_sendable(HirExprId expression) const {
   if (!expression.valid()) return false;
   const hir::HirExpr& expr = unit_.expr(expression);

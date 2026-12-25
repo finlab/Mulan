@@ -33,6 +33,9 @@ extern int muc_task_join(void* task, __FiberTaskException* out_exception);
 extern int muc_task_is_finished(void* task);
 extern void muc_task_cancel(void* task);
 extern void muc_task_detach(void* task);
+extern int muc_task_blocking_join(void* job, __FiberTaskException* out_exception);
+extern int muc_task_blocking_is_finished(void* job);
+extern void muc_task_blocking_detach(void* job);
 
 internal struct __TaskExceptionRecord {
     void* type_descriptor;
@@ -263,10 +266,12 @@ public class Fiber<T> where T: sendable(T) & movable(T) & (is_value(T) | is_refe
 private:
     byte* __handle;
     T* __slot;
+    int __kind;  // 0 = M:N task handle, 1 = blocking offload job handle
 
-    private Fiber(byte* handle, T* slot) {
+    private Fiber(byte* handle, T* slot, int kind) {
         __handle = handle;
         __slot = slot;
+        __kind = kind;
     }
 
     private void __discard() {
@@ -282,27 +287,42 @@ public:
     // `slot` the raw result storage allocated for it; both ownerships transfer.
     public static Fiber<T> __from_raw(byte* handle, T* slot) {
         // SAFETY: the caller transfers one live task handle and result slot to this Fiber.
-        unsafe { return Fiber<T>(handle, slot); }
+        unsafe { return Fiber<T>(handle, slot, 0); }
+    }
+
+    public static Fiber<T> __from_blocking_raw(byte* job, T* slot) {
+        // SAFETY: the caller transfers one live blocking job handle and result slot.
+        unsafe { return Fiber<T>(job, slot, 1); }
     }
 
     public bool is_finished() const {
         if __handle == null { return true; }
         int finished = 0;
-        // SAFETY: `__handle` is a live task handle owned by this Fiber.
-        unsafe { finished = muc_task_is_finished(__handle as void*); }
+        if __kind == 1 {
+            // SAFETY: `__handle` is a live blocking job handle owned by this Fiber.
+            unsafe { finished = muc_task_blocking_is_finished(__handle as void*); }
+        } else {
+            // SAFETY: `__handle` is a live task handle owned by this Fiber.
+            unsafe { finished = muc_task_is_finished(__handle as void*); }
+        }
         return finished != 0;
     }
 
     public void cancel() const {
-        if __handle == null { return; }
+        if __handle == null or __kind != 0 { return; }
         // SAFETY: `__handle` is a live task handle owned by this Fiber.
         unsafe { muc_task_cancel(__handle as void*); }
     }
 
     public void detach() {
         if __handle == null { return; }
-        // SAFETY: `__handle` is a live task handle; detach hands the record to the runtime.
-        unsafe { muc_task_detach(__handle as void*); }
+        if __kind == 1 {
+            // SAFETY: `__handle` is a live blocking job handle owned by this Fiber.
+            unsafe { muc_task_blocking_detach(__handle as void*); }
+        } else {
+            // SAFETY: `__handle` is a live task handle; detach hands the record to the runtime.
+            unsafe { muc_task_detach(__handle as void*); }
+        }
         __handle = null;
         __discard();
     }
@@ -311,8 +331,13 @@ public:
         if __handle == null { throw InvalidOperationException(); }
         __FiberTaskException record = __FiberTaskException();
         int status = 0;
-        // SAFETY: `__handle` is the live task handle owned by this Fiber; join consumes it.
-        unsafe { status = muc_task_join(__handle as void*, &record); }
+        if __kind == 1 {
+            // SAFETY: `__handle` is the live blocking job handle owned by this Fiber.
+            unsafe { status = muc_task_blocking_join(__handle as void*, &record); }
+        } else {
+            // SAFETY: `__handle` is the live task handle owned by this Fiber; join consumes it.
+            unsafe { status = muc_task_join(__handle as void*, &record); }
+        }
         if status != 0 { throw InvalidOperationException(); }
         __handle = null;
         if record.payload != null {
@@ -335,10 +360,15 @@ public:
         if __handle != null {
             // Unjoined last alias: request cancel + detach without blocking; the runtime
             // releases the task record when it finishes.
-            // SAFETY: `__handle` is a live task handle owned by this Fiber.
-            unsafe { muc_task_cancel(__handle as void*); }
-            // SAFETY: detach transfers the task record ownership to the runtime.
-            unsafe { muc_task_detach(__handle as void*); }
+            if __kind == 0 {
+                // SAFETY: `__handle` is a live task handle owned by this Fiber.
+                unsafe { muc_task_cancel(__handle as void*); }
+                // SAFETY: detach transfers the task record ownership to the runtime.
+                unsafe { muc_task_detach(__handle as void*); }
+            } else {
+                // SAFETY: `__handle` is a live blocking job handle owned by this Fiber.
+                unsafe { muc_task_blocking_detach(__handle as void*); }
+            }
             __handle = null;
         }
         __discard();
@@ -364,4 +394,32 @@ public Fiber<T> spawn<T>(delegate () => T body)
         throw;
     }
     return Fiber<T>.__from_raw(handle, slot);
+}
+
+// Compiler builtin: submit `body` to the runtime blocking offload pool; `result` is raw
+// storage constructed by the job entry on success. Returns the opaque job handle.
+public builtin byte* __fiber_blocking_spawn_raw<T>(delegate () => T body, T* result);
+
+// Runs `body` on the runtime blocking offload pool (for blocking FFI / OS calls that
+// would otherwise stall a carrier task) and returns a Fiber<T> handle over the job.
+public Fiber<T> blocking<T>(delegate () => T body)
+    where T: sendable(T) & movable(T) & (is_value(T) | is_reference(T)) {
+    T* slot = null;
+    // SAFETY: alloc_object returns raw storage aligned for T; the job entry constructs it.
+    unsafe { slot = alloc_object<T>(); }
+    if slot == null { throw OutOfMemoryException(); }
+    byte* job = null;
+    try {
+        job = __fiber_blocking_spawn_raw<T>(body, slot);
+    } catch (Exception error) {
+        // SAFETY: the job was not started; release the unconsumed result storage.
+        unsafe { free_object<T>(slot); }
+        throw;
+    }
+    if job == null {
+        // SAFETY: the job was not started; release the unconsumed result storage.
+        unsafe { free_object<T>(slot); }
+        throw OutOfMemoryException();
+    }
+    return Fiber<T>.__from_blocking_raw(job, slot);
 }

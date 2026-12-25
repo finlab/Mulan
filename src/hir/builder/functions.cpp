@@ -177,7 +177,7 @@ void HirBuilder::declare_functions() {
     }
     if (function->is_builtin &&
         (name == "__task_group_spawn" || name == "__thread_spawn_raw" ||
-         name == "__fiber_spawn_raw")) {
+         name == "__fiber_spawn_raw" || name == "__fiber_blocking_spawn_raw")) {
       std::string path;
       if (unit < programs_.size() && programs_[unit] != nullptr) {
         if (programs_[unit]->file.valid()) {
@@ -188,7 +188,8 @@ void HirBuilder::declare_functions() {
         }
       }
       const bool group_spawn = name == "__task_group_spawn";
-      const bool fiber_spawn = name == "__fiber_spawn_raw";
+      const bool fiber_spawn =
+          name == "__fiber_spawn_raw" || name == "__fiber_blocking_spawn_raw";
       const std::string unit_name = (group_spawn || fiber_spawn) ? "std.fiber" : "std.thread";
       const std::string path_suffix =
           (group_spawn || fiber_spawn) ? "std/fiber.mu" : "std/thread.mu";
@@ -220,7 +221,13 @@ void HirBuilder::declare_functions() {
       if (group_spawn) {
         if (!task_group_spawn_builtin_.has_value()) task_group_spawn_builtin_ = symbol;
       } else if (fiber_spawn) {
-        if (!fiber_spawn_raw_builtin_.has_value()) fiber_spawn_raw_builtin_ = symbol;
+        if (name == "__fiber_blocking_spawn_raw") {
+          if (!fiber_blocking_spawn_raw_builtin_.has_value()) {
+            fiber_blocking_spawn_raw_builtin_ = symbol;
+          }
+        } else if (!fiber_spawn_raw_builtin_.has_value()) {
+          fiber_spawn_raw_builtin_ = symbol;
+        }
       } else {
         if (!thread_spawn_raw_builtin_.has_value()) thread_spawn_raw_builtin_ = symbol;
       }

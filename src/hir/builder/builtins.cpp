@@ -169,6 +169,9 @@ std::optional<HirBuilder::BuiltinKind> HirBuilder::builtin_call_kind(
   } else if (name == "__fiber_spawn_raw") {
     symbol = &fiber_spawn_raw_builtin_;
     kind = BuiltinKind::FiberSpawnRaw;
+  } else if (name == "__fiber_blocking_spawn_raw") {
+    symbol = &fiber_blocking_spawn_raw_builtin_;
+    kind = BuiltinKind::FiberBlockingSpawnRaw;
   } else {
     return std::nullopt;
   }

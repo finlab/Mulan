@@ -1444,7 +1444,7 @@ namespace codegen_detail {
             check_unit_init_task_guard(builder);
             llvm::Type* ptr = llvm::PointerType::getUnqual(context_);
             llvm::FunctionCallee spawn = module_->getOrInsertFunction(
-                "muc_rt_thread_spawn",
+                data.blocking ? "muc_task_blocking_spawn_handle" : "muc_rt_thread_spawn",
                 llvm::FunctionType::get(ptr, {ptr, ptr, ptr}, false));
             llvm::Value* delegate = operand(builder, data.delegate);
             llvm::Value* code = builder.CreateExtractValue(delegate, {0});

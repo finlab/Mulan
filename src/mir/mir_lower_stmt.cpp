@@ -927,6 +927,7 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
           spawn.delegate = mir::Operand{
               delegate_type, mir::Place{MirLocalId{data.delegate.value()}, {}}};
           spawn.destination = MirLocalId{data.handle.value()};
+          spawn.blocking = data.blocking;
           emit(mir::Stmt{statement.span, std::move(spawn)});
         } else if constexpr (std::is_same_v<T, hir::HirTaskJoin>) {
           const TypeId ptr_type = types_.pointer_to(types_.byte_type());

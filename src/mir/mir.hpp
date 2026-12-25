@@ -368,6 +368,7 @@ struct TaskSpawnStmt {
 struct ThreadSpawnStmt {
   Operand delegate;
   MirLocalId destination;
+  bool blocking = false;  // blocking offload pool job instead of a new OS thread
 };
 
 // Join a task handle. The runtime transfers any boundary exception record into the two
