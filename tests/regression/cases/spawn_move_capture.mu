@@ -66,7 +66,7 @@ int main() {
 
         {
             Res r = Res(8);
-            Thread<int> handle = spawn(lambda [r] () => r.p[0] + 2);
+            Thread<int> handle = std.thread.spawn(lambda [r] () => r.p[0] + 2);
             Result<int, JoinError> result = handle.join();
             if result.is_err() { return 6; }
             if (move result).unwrap() != 10 { return 7; }

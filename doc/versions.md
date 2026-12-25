@@ -6690,6 +6690,29 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 919 — 2026-12-26
+
+`__fiber_spawn_raw<T>` builtin and the `std.fiber.Fiber<T>` class handle (decision 168,
+stage B1).
+
+- **Compiler**: new builtin `__fiber_spawn_raw<T>(delegate () => T body, T* result)`
+  (`BuiltinKind::FiberSpawnRaw`, allowed only inside `std.fiber`; mirrors
+  `__thread_spawn_raw` and emits the existing single-task `HirTaskSpawn` statement);
+  wired through `builtins.cpp`, `expr_call.cpp`, `stmt.cpp`, `functions.cpp`.
+- **Stdlib (`libs/std/fiber.mu`)**: `class Fiber<T>` alias handle with `join()` ->
+  `Result<T, JoinError>` (one-shot; second join or join after detach throws
+  `InvalidOperationException`), `cancel()`, `detach()`, `is_finished()`, destructor =
+  cancel + detach when the last alias is released; `spawn<T>(delegate () => T body) ->
+  Fiber<T>`; `__FiberTaskException` + externs for
+  `muc_task_join`/`muc_task_cancel`/`muc_task_is_finished`/`muc_task_detach`.
+  Programs importing both `std.fiber` and `std.thread` must qualify `std.thread.spawn`.
+- **Tests**: added regression `std_fiber_handle`; existing tests/bench that import both
+  units qualify `std.thread.spawn`.
+- **Verification**: unit 684/684; full Windows CTest 348/348.
+- **Known**: `Fiber<Void>`/void-result spawn is not accepted yet (`__fiber_spawn_raw`
+  requires a non-void result type); cancellation is observed at wait points as
+  `MUC_WAIT_CANCELED`.
+
 #### build 918 — 2026-12-26
 
 Runtime task-handle support for `Fiber<T>` (decision 168, stage B1 slice 1): cancel,

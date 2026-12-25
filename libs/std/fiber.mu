@@ -5,6 +5,7 @@ public unit;
 
 use std.rc;
 use std.atomic;
+use std.mem;
 
 // std.fiber — structured concurrency for M:N fiber tasks (sync-api §7, 16 S16.6).
 //
@@ -21,6 +22,17 @@ extern void muc_rt_exception_release(void* payload, void* drop);
 extern void muc_rt_task_terminate();
 extern const char* muc_rt_descriptor_name(void* descriptor);
 extern ulong muc_rt_descriptor_name_len(void* descriptor);
+
+internal struct __FiberTaskException {
+    void* type_descriptor;
+    void* payload;
+    void* drop;
+}
+
+extern int muc_task_join(void* task, __FiberTaskException* out_exception);
+extern int muc_task_is_finished(void* task);
+extern void muc_task_cancel(void* task);
+extern void muc_task_detach(void* task);
 
 internal struct __TaskExceptionRecord {
     void* type_descriptor;
@@ -243,4 +255,113 @@ public:
 public void yield() {
     // SAFETY: runtime cooperative yield; a no-op outside a task/root context.
     unsafe { muc_task_yield(); }
+}
+
+// ---- Fiber<T> handle (stage B1) ----
+
+public class Fiber<T> where T: sendable(T) & movable(T) & (is_value(T) | is_reference(T)) {
+private:
+    byte* __handle;
+    T* __slot;
+
+    private Fiber(byte* handle, T* slot) {
+        __handle = handle;
+        __slot = slot;
+    }
+
+    private void __discard() {
+        if __slot != null {
+            // SAFETY: no result was constructed on the exception/detach path.
+            unsafe { free_object<T>(__slot); }
+            __slot = null;
+        }
+    }
+
+public:
+    // SAFETY: `handle` must be a live task handle returned by `__fiber_spawn_raw` and
+    // `slot` the raw result storage allocated for it; both ownerships transfer.
+    public static Fiber<T> __from_raw(byte* handle, T* slot) {
+        // SAFETY: the caller transfers one live task handle and result slot to this Fiber.
+        unsafe { return Fiber<T>(handle, slot); }
+    }
+
+    public bool is_finished() const {
+        if __handle == null { return true; }
+        int finished = 0;
+        // SAFETY: `__handle` is a live task handle owned by this Fiber.
+        unsafe { finished = muc_task_is_finished(__handle as void*); }
+        return finished != 0;
+    }
+
+    public void cancel() const {
+        if __handle == null { return; }
+        // SAFETY: `__handle` is a live task handle owned by this Fiber.
+        unsafe { muc_task_cancel(__handle as void*); }
+    }
+
+    public void detach() {
+        if __handle == null { return; }
+        // SAFETY: `__handle` is a live task handle; detach hands the record to the runtime.
+        unsafe { muc_task_detach(__handle as void*); }
+        __handle = null;
+        __discard();
+    }
+
+    public Result<T, JoinError> join() {
+        if __handle == null { throw InvalidOperationException(); }
+        __FiberTaskException record = __FiberTaskException();
+        int status = 0;
+        // SAFETY: `__handle` is the live task handle owned by this Fiber; join consumes it.
+        unsafe { status = muc_task_join(__handle as void*, &record); }
+        if status != 0 { throw InvalidOperationException(); }
+        __handle = null;
+        if record.payload != null {
+            __discard();
+            return Err(JoinError.__from_record(record.type_descriptor, record.payload,
+                                               record.drop));
+        }
+        T* slot = __slot;
+        __slot = null;
+        // SAFETY: result constructed by task entry; move out, destroy source, free storage.
+        unsafe {
+            T value = move *slot;
+            destroy_at<T>(slot);
+            free_object<T>(slot);
+            return Ok(move value);
+        }
+    }
+
+    public ~Fiber() {
+        if __handle != null {
+            // Unjoined last alias: request cancel + detach without blocking; the runtime
+            // releases the task record when it finishes.
+            // SAFETY: `__handle` is a live task handle owned by this Fiber.
+            unsafe { muc_task_cancel(__handle as void*); }
+            // SAFETY: detach transfers the task record ownership to the runtime.
+            unsafe { muc_task_detach(__handle as void*); }
+            __handle = null;
+        }
+        __discard();
+    }
+}
+
+// Compiler builtin: spawn `body` on the M:N task runtime; `result` is raw storage
+// constructed by the task entry on success. Returns the opaque task handle.
+public builtin byte* __fiber_spawn_raw<T>(delegate () => T body, T* result);
+
+public Fiber<T> spawn<T>(delegate () => T body)
+    where T: sendable(T) & movable(T) & (is_value(T) | is_reference(T)) {
+    T* slot = null;
+    // SAFETY: alloc_object returns raw storage aligned for T; the task entry constructs it.
+    unsafe { slot = alloc_object<T>(); }
+    if slot == null { throw OutOfMemoryException(); }
+    byte* handle = null;
+    try {
+        handle = __fiber_spawn_raw<T>(body, slot);
+    } catch (Exception error) {
+        // SAFETY: the task was not started; release the unconsumed result storage.
+        unsafe { free_object<T>(slot); }
+        throw;
+    }
+    return Fiber<T>.__from_raw(handle, slot);
 }

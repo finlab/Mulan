@@ -35,11 +35,11 @@ int main() {
     if read_raw() != 1200L { return 2; }
 
     // The same unsafe state crosses OS-thread roots through the explicit atomic protocol.
-    Thread<int> first = spawn(lambda () => {
+    Thread<int> first = std.thread.spawn(lambda () => {
         bump_raw(300);
         return 0;
     });
-    Thread<int> second = spawn(lambda () => {
+    Thread<int> second = std.thread.spawn(lambda () => {
         bump_raw(200);
         return 0;
     });

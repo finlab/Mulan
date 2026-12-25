@@ -141,7 +141,7 @@ void run_channel_try() {
 void run_channel_spsc() {
     Channel<ulong> channel = new Channel<ulong>(1024);
     const SteadyTime start = SteadyTime.now();
-    Thread<int> producer = spawn(lambda [channel] () => {
+    Thread<int> producer = std.thread.spawn(lambda [channel] () => {
         ulong i = 0ul;
         while i < SPSC_CHANNEL_OPS {
             if channel.send(i).is_err() { return 1; }

@@ -246,7 +246,7 @@ class HirBuilder {
     AtomicLoad, AtomicStore, AtomicSwap, AtomicFetchAdd, AtomicFetchSub, AtomicFetchAnd,
     AtomicFetchOr, AtomicFetchXor, AtomicCompareExchange, AtomicCompareExchangeWeak,
     AtomicFence, SpinHint,
-    TaskGroupSpawn, ThreadSpawnRaw,
+    TaskGroupSpawn, ThreadSpawnRaw, FiberSpawnRaw,
   };
   struct BuiltinSymbol {
     FuncId id;
@@ -297,6 +297,8 @@ class HirBuilder {
                                                          Span span);
   [[nodiscard]] HirExprId build_builtin_thread_spawn_raw(const ast::CallExpr& call,
                                                          Span span);
+  [[nodiscard]] HirExprId build_builtin_fiber_spawn_raw(const ast::CallExpr& call,
+                                                        Span span);
   void validate_spawn_callable_capture(TypeId type, InternedString name, bool is_ref,
                                        bool is_this, bool is_weak, Span span);
   [[nodiscard]] bool is_std_thread_spawn_generic(const GenericFuncDecl* declaration) const;
@@ -316,6 +318,7 @@ class HirBuilder {
   std::optional<BuiltinSymbol> array_from_block_builtin_;
   std::optional<BuiltinSymbol> task_group_spawn_builtin_;
   std::optional<BuiltinSymbol> thread_spawn_raw_builtin_;
+  std::optional<BuiltinSymbol> fiber_spawn_raw_builtin_;
   std::unordered_map<std::string, BuiltinSymbol> atomic_builtins_;
   int callable_sendable_depth_ = 0;
   std::unordered_map<std::uint32_t, bool> safe_delegate_exprs_;

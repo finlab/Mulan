@@ -1,0 +1,6 @@
+value ok
+second join throws
+exception ok
+cancel ok
+detach ok
+drop ok
