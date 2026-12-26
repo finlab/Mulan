@@ -541,8 +541,12 @@ static void os_sleep_ns(uint64_t nanoseconds) {
 
 #if !defined(_WIN32)
 // Per-thread alternate signal stack so a SIGSEGV caused by a fiber stack fault can be
-// handled without touching the faulting stack page.
-static _Thread_local char g_sig_alt_stack[64 * 1024];
+// handled without touching the faulting stack page. Heap-allocated and only its pointer
+// lives in TLS: a 64 KiB `_Thread_local` array would inflate the executable's static TLS
+// block, so every pthread (including carrier and std.thread roots) would carry 64 KiB of
+// TLS and `pthread_create` with a 64 KiB stack would fail with EINVAL (build 927).
+#define MUC_SIG_ALT_STACK_BYTES (64u * 1024u)
+static _Thread_local char* g_sig_alt_stack = NULL;
 
 static void task_stack_fault_handler(int sig, siginfo_t* info, void* ucontext) {
   (void)ucontext;
@@ -580,10 +584,14 @@ static void task_stack_fault_handler(int sig, siginfo_t* info, void* ucontext) {
 // Installs the per-thread alternate stack and the process-wide SIGSEGV handler. Called
 // on every thread that may execute Mulan code (main, carriers, std.thread roots).
 static void install_task_signal_handler(void) {
+  if (g_sig_alt_stack == NULL) {
+    g_sig_alt_stack = (char*)malloc(MUC_SIG_ALT_STACK_BYTES);
+    if (g_sig_alt_stack == NULL) return;
+  }
   stack_t alt;
   memset(&alt, 0, sizeof(alt));
   alt.ss_sp = g_sig_alt_stack;
-  alt.ss_size = sizeof(g_sig_alt_stack);
+  alt.ss_size = MUC_SIG_ALT_STACK_BYTES;
   alt.ss_flags = 0;
   (void)sigaltstack(&alt, NULL);
   struct sigaction action;

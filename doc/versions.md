@@ -6690,6 +6690,22 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 927 — 2026-12-26
+
+Linux (WSL2) validation of the concurrency runtime; fix static-TLS inflation from the
+Linux alternate signal stack.
+
+- Linux build (WSL2 Ubuntu 26.04, gcc 15.2, LLVM 18.1.8) of the compiler + runtime:
+  unit 695/695 and full CTest 349/349 pass, including the epoll + eventfd reactor tests
+  (`reactor_wait_wakes_on_completion`, `reactor_wait_times_out`,
+  `reactor_wait_only_wakes_matching_key`) and the futex wait paths.
+- Fix: `runtime/task/muc_task.c` declared the Linux alternate signal stack as
+  `static _Thread_local char g_sig_alt_stack[64 * 1024]`, inflating the executable's
+  static TLS block to 64 KiB so every pthread (carrier / std.thread root) carried 64 KiB
+  of TLS and `pthread_create` with a 64 KiB stack failed with EINVAL. The stack is now
+  heap-allocated (malloc) and TLS only keeps the pointer.
+- Windows: unit 697/697, CTest 348/348 still pass.
+
 #### build 926 — 2026-12-26
 
 Concurrency review fixes (decision 173): finish-word wake lock order, result-slot
