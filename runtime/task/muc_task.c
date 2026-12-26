@@ -1425,10 +1425,16 @@ static void reactor_shutdown(void) {
   mutex_unlock(&g_runtime.wait_lock);
 #if defined(_WIN32)
   WaitForSingleObject(g_reactor.thread, INFINITE);
+#else
+  pthread_join(g_reactor.thread, NULL);
+#endif
+  // Tear the reactor down under wait_lock so a concurrent muc_rt_io_complete/submit/wait
+  // sees started == 0 after the reset instead of racing the freed handles and lists.
+  mutex_lock(&g_runtime.wait_lock);
+#if defined(_WIN32)
   CloseHandle(g_reactor.thread);
   CloseHandle(g_reactor.iocp);
 #else
-  pthread_join(g_reactor.thread, NULL);
   close(g_reactor.epfd);
   close(g_reactor.wake_fd);
   MucPendingKey* pending = g_reactor.pending_head;
@@ -1439,6 +1445,7 @@ static void reactor_shutdown(void) {
   }
 #endif
   memset(&g_reactor, 0, sizeof(g_reactor));
+  mutex_unlock(&g_runtime.wait_lock);
 }
 
 static int task_finished_locked(const MucTask* task) {
@@ -1457,16 +1464,13 @@ static void dispose_detached_task(MucTask* task) {
 
 // Finishes a task after its carrier switch-out. Returns a detached task whose record must
 // be released outside the lock (via dispose_detached_task), or NULL. The caller holds the
-// scheduler lock; when the task finished, wait_lock is held too (see after_task_switch)
-// because the finish-word wake needs it.
+// scheduler lock; the finish-word publish/wake is done by after_task_switch beforehand.
 static MucTask* carrier_after_task_locked(MucTask* task) {
   task->running_on = NULL;
   if (g_runtime.running_tasks > 0) --g_runtime.running_tasks;
   if (task->state == MUC_TASK_READY) {
     enqueue_task_locked(task);
   } else if (task->state == MUC_TASK_DONE) {
-    __atomic_store_n(&task->finish_word, 1u, __ATOMIC_RELEASE);
-    wake32_locked(&task->finish_word, -1);
     wake_waiters_locked(&task->waiters);
     if (task->detached) {
       if (g_runtime.live_tasks > 0) --g_runtime.live_tasks;
@@ -1477,13 +1481,18 @@ static MucTask* carrier_after_task_locked(MucTask* task) {
 }
 
 // Handles a task that switched out on this carrier: re-queues READY tasks and finishes
-// DONE tasks (which wakes finish-word waiters under wait_lock). The trampoline marks the
-// task DONE with a release store before switching out, so the lock-free state read picks
-// the lock chain: finished tasks take wait_lock before the scheduler lock per the lock
-// order. Returns a detached task whose record must be released outside the locks, or NULL.
+// DONE tasks. The trampoline marks the task DONE with a release store before switching
+// out, so the lock-free state read picks the path: a finished task publishes its finish
+// word and wakes finish-word waiters while holding only wait_lock (the completion path
+// then nests timer_lock and the scheduler lock in that order). The record stays alive
+// until carrier_after_task_locked clears running_on (joiners wait for task_finished_locked
+// and detach only sets the flag), so the wake cannot race with the record being freed.
+// Returns a detached task whose record must be released outside the locks, or NULL.
 static MucTask* after_task_switch(MucTask* next) {
   if (__atomic_load_n(&next->state, __ATOMIC_ACQUIRE) == MUC_TASK_DONE) {
     mutex_lock(&g_runtime.wait_lock);
+    __atomic_store_n(&next->finish_word, 1u, __ATOMIC_RELEASE);
+    wake32_locked(&next->finish_word, -1);
     mutex_lock(&g_runtime.lock);
     MucTask* detached_done = carrier_after_task_locked(next);
     mutex_unlock(&g_runtime.lock);
@@ -1835,13 +1844,21 @@ MucTaskStatus muc_rt_thread_join(void* handle_ptr, const void** out_type,
   thread_join(&handle->thread);
   MucTask* root = &handle->root_task;
   if (root->exception_present) {
-    if (out_type != NULL) *out_type = root->exception_type;
-    if (out_payload != NULL) *out_payload = root->exception_payload;
-    if (out_drop != NULL) *out_drop = root->exception_drop;
+    const void* descriptor = root->exception_type;
+    void* payload = root->exception_payload;
+    void (*drop)(void*) = root->exception_drop;
     root->exception_present = 0;
     root->exception_type = NULL;
     root->exception_payload = NULL;
     root->exception_drop = NULL;
+    if (out_type != NULL) *out_type = descriptor;
+    if (out_drop != NULL) *out_drop = drop;
+    if (out_payload != NULL) {
+      *out_payload = payload;
+    } else {
+      // No receiver: release the record instead of leaking its payload.
+      release_exception_record(payload, drop);
+    }
   }
   free(handle);
   return MUC_TASK_OK;
@@ -1937,15 +1954,22 @@ static void blocking_worker_main(void* argument) {
     if (g_blocking.head == NULL) g_blocking.tail = NULL;
     mutex_unlock(&g_blocking.lock);
     job->entry(job->argument);
-    if (job->tracked) {
-      // The compiler-generated boundary wrapper captured any uncaught exception into the
-      // worker root task's record; move it to the job outcome.
+    // The compiler-generated boundary wrapper captured any uncaught exception into the
+    // worker root task's record. Move it to a tracked job's outcome; an untracked job has
+    // nowhere to deliver it, so release it (a stale record must never leak into the next
+    // job handled by this worker).
+    {
       MucTask* worker_root = current_task_tls();
       if (worker_root != NULL && worker_root->exception_present) {
-        job->has_exception = 1;
-        job->exception_type = worker_root->exception_type;
-        job->exception_payload = worker_root->exception_payload;
-        job->exception_drop = worker_root->exception_drop;
+        if (job->tracked) {
+          job->has_exception = 1;
+          job->exception_type = worker_root->exception_type;
+          job->exception_payload = worker_root->exception_payload;
+          job->exception_drop = worker_root->exception_drop;
+        } else {
+          release_exception_record(worker_root->exception_payload,
+                                   worker_root->exception_drop);
+        }
         worker_root->exception_present = 0;
         worker_root->exception_type = NULL;
         worker_root->exception_payload = NULL;
@@ -1957,22 +1981,24 @@ static void blocking_worker_main(void* argument) {
       free(job);
       continue;
     }
-    // Publish completion under the scheduler lock; the finish-word wake needs wait_lock,
-    // which is taken before the scheduler lock per the lock order.
+    // Completion handshake with muc_task_blocking_detach under the scheduler lock (who
+    // frees the job). The finish-word wake runs outside the scheduler lock: wake32_locked
+    // takes wait_lock (and nests timer_lock / the scheduler lock in the documented order).
     int worker_frees = 0;
-    mutex_lock(&g_runtime.wait_lock);
     mutex_lock(&g_runtime.lock);
     __atomic_store_n(&job->finished, 1u, __ATOMIC_RELEASE);
-    wake32_locked(&job->finished, -1);
     worker_frees = __atomic_load_n(&job->detached, __ATOMIC_ACQUIRE) != 0u;
     mutex_unlock(&g_runtime.lock);
-    mutex_unlock(&g_runtime.wait_lock);
     if (worker_frees) {
       if (job->has_exception) {
         release_exception_record(job->exception_payload, job->exception_drop);
       }
       free(job);
+      continue;
     }
+    // A racing detach may free the job before this call; wake32 only uses the address value
+    // (it never dereferences it), and a detached job has no waiters anyway.
+    muc_rt_wake32(&job->finished, -1);
   }
 }
 
@@ -2087,9 +2113,10 @@ MucTaskStatus muc_task_blocking_join(void* job_ptr, MucTaskException* out_except
   }
   if (job_ptr == NULL || !g_runtime.initialized) return MUC_TASK_ERR_INVALID_ARGUMENT;
   MucBlockingJob* job = (MucBlockingJob*)job_ptr;
-  // The worker publishes `finished` and wakes its wait32 waiters under the runtime lock.
+  // The worker publishes `finished` and wakes its wait32 waiters.
   while (__atomic_load_n(&job->finished, __ATOMIC_ACQUIRE) == 0u) {
-    if (muc_rt_wait32(&job->finished, 0u, -1) == MUC_WAIT_INVALID) break;
+    // A cancelled (or invalid) wait must not spin: leave the job owned and report busy.
+    if (muc_rt_wait32(&job->finished, 0u, -1) != MUC_WAIT_OK) break;
   }
   if (__atomic_load_n(&job->finished, __ATOMIC_ACQUIRE) == 0u) return MUC_TASK_ERR_BUSY;
   if (job->has_exception) {
@@ -2097,6 +2124,8 @@ MucTaskStatus muc_task_blocking_join(void* job_ptr, MucTaskException* out_except
       out_exception->type_descriptor = job->exception_type;
       out_exception->payload = job->exception_payload;
       out_exception->drop = job->exception_drop;
+    } else {
+      release_exception_record(job->exception_payload, job->exception_drop);
     }
     job->has_exception = 0;
   }

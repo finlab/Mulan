@@ -67,40 +67,32 @@ public class Thread<T>
     where T: sendable(T) & movable(T) & (is_value(T) | is_reference(T)) {
 private:
     byte* __handle;
-    T* __result;
+    __FiberSlot<T> __cell;
     String __name;
 
-    private Thread(byte* handle, T* result, String name) {
+    private Thread(byte* handle, __FiberSlot<T> cell, String name) {
         __handle = handle;
-        __result = result;
+        __cell = cell;
         __name = name;
-    }
-
-    private void __discard() {
-        if __result != null {
-            // SAFETY: no result was constructed on the error path; release raw storage.
-            unsafe { free_object<T>(__result); }
-            __result = null;
-        }
     }
 
 public:
     // SAFETY: `handle` must be a live OS thread handle returned by `__thread_spawn_raw`,
-    // `result` the raw slot allocated for its result; both ownerships transfer.
-    public static Thread<T> __from_raw(byte* handle, T* result, String name) {
-        // SAFETY: the caller transfers one live OS thread handle and result slot.
-        unsafe { return Thread<T>(handle, result, name); }
+    // `cell` the shared result slot created for it; both ownerships transfer.
+    public static Thread<T> __from_raw(byte* handle, __FiberSlot<T> cell, String name) {
+        // SAFETY: the caller transfers one live OS thread handle and result cell.
+        unsafe { return Thread<T>(handle, cell, name); }
     }
 
     public ~Thread() {
         if __handle != null {
             // Last alias released without join: detach (the OS thread keeps running and
-            // the runtime releases its record when it exits).
+            // the runtime releases its record when it exits; the thread's body closure
+            // keeps the result cell alive until then).
             // SAFETY: `__handle` is a live OS thread handle owned by this Thread.
             unsafe { muc_rt_thread_detach(__handle as void*); }
             __handle = null;
         }
-        __discard();
     }
 
     public bool is_finished() const {
@@ -116,7 +108,9 @@ public:
         // SAFETY: `__handle` is a live OS thread handle owned by this Thread.
         unsafe { muc_rt_thread_detach(__handle as void*); }
         __handle = null;
-        __discard();
+        // The thread body closure keeps its own reference to the result cell until it
+        // finishes, so dropping this one here never frees storage the thread still writes.
+        __cell = null;
     }
 
     public ThreadId id() const {
@@ -137,7 +131,7 @@ public:
         void* exception_payload = null;
         void* exception_drop = null;
         int status = 0;
-        // A non-OK status leaves the handle and result slot owned by this Thread (the
+        // A non-OK status leaves the handle and result cell owned by this Thread (the
         // thread may still be running); only a successful join clears them below.
         // SAFETY: `__handle` is the live OS thread handle owned by this Thread.
         unsafe {
@@ -149,20 +143,14 @@ public:
         }
         __handle = null;
         if exception_payload != null {
-            __discard();
+            __cell = null;
             JoinError error = JoinError.__from_record(exception_type, exception_payload,
                                                       exception_drop);
             return Err(move error);
         }
-        T* slot = __result;
-        __result = null;
-        // SAFETY: result constructed by thread entry; move out, destroy source, free storage.
-        unsafe {
-            T value = move *slot;
-            destroy_at<T>(slot);
-            free_object<T>(slot);
-            return Ok(move value);
-        }
+        T value = __cell.__take();
+        __cell = null;
+        return Ok(move value);
     }
 }
 
@@ -172,32 +160,22 @@ public builtin byte* __thread_spawn_raw<T>(delegate () => T body, T* result);
 
 public Thread<T> spawn<T>(delegate () => T body)
     where T: sendable(T) & movable(T) & (is_value(T) | is_reference(T)) {
-    T* slot = null;
-    // SAFETY: alloc_object returns raw storage aligned for T; the thread entry constructs it.
-    unsafe { slot = alloc_object<T>(); }
-    if slot == null { throw OutOfMemoryException(); }
-    byte* handle = null;
-    try {
-        handle = __thread_spawn_raw<T>(body, slot);
-    } catch (Exception error) {
-        // SAFETY: the thread was not started; release the unconsumed result storage.
-        unsafe { free_object<T>(slot); }
-        throw;
-    }
-    if handle == null {
-        // SAFETY: the thread was not started; release the unconsumed result storage.
-        unsafe { free_object<T>(slot); }
-        throw ThreadStartException();
-    }
-    return Thread<T>.__from_raw(handle, slot, "");
+    __FiberSlot<T> cell = __FiberSlot<T>();
+    // The wrapper's result channel is the cell's trivial `int` word; the payload is moved
+    // into the cell by the thread body closure, which also keeps the cell alive until the
+    // thread finishes (detach/drop can release the handle's reference safely).
+    byte* handle = __thread_spawn_raw<int>(lambda [cell, body] () => {
+        T value = body();
+        cell.__store(move value);
+        return 0;
+    }, cell.__channel_slot());
+    if handle == null { throw ThreadStartException(); }
+    return Thread<T>.__from_raw(handle, cell, "");
 }
 
 public Thread<T> spawn<T>(ThreadOptions options, delegate () => T body)
     where T: sendable(T) & movable(T) & (is_value(T) | is_reference(T)) {
-    T* slot = null;
-    // SAFETY: alloc_object returns raw storage aligned for T; the thread entry constructs it.
-    unsafe { slot = alloc_object<T>(); }
-    if slot == null { throw OutOfMemoryException(); }
+    __FiberSlot<T> cell = __FiberSlot<T>();
     byte* handle = null;
     try {
         // SAFETY: option bytes are read only during this spawn call; runtime copies them.
@@ -205,22 +183,22 @@ public Thread<T> spawn<T>(ThreadOptions options, delegate () => T body)
             muc_rt_thread_set_spawn_options(options.name.__bytes_data(),
                                             options.name.length(), options.stack_size);
         }
-        handle = __thread_spawn_raw<T>(body, slot);
+        handle = __thread_spawn_raw<int>(lambda [cell, body] () => {
+            T value = body();
+            cell.__store(move value);
+            return 0;
+        }, cell.__channel_slot());
     } catch (Exception error) {
-        // SAFETY: the thread was not started; reset pending options and release the slot.
+        // SAFETY: the thread was not started; reset pending options.
         unsafe { muc_rt_thread_set_spawn_options(null, 0, 0); }
-        // SAFETY: the thread was not started; release the unconsumed result storage.
-        unsafe { free_object<T>(slot); }
         throw;
     }
     if handle == null {
-        // SAFETY: the thread was not started; reset pending options and release the slot.
+        // SAFETY: the thread was not started; reset pending options.
         unsafe { muc_rt_thread_set_spawn_options(null, 0, 0); }
-        // SAFETY: the thread was not started; release the unconsumed result storage.
-        unsafe { free_object<T>(slot); }
         throw ThreadStartException();
     }
-    return Thread<T>.__from_raw(handle, slot, options.name);
+    return Thread<T>.__from_raw(handle, cell, options.name);
 }
 
 public ThreadId current_id() {

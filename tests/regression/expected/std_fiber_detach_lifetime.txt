@@ -1,0 +1,4 @@
+detach lifetime ok
+drop lifetime ok
+blocking detach lifetime ok
+thread detach lifetime ok

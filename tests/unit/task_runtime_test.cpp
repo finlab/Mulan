@@ -1649,3 +1649,100 @@ MU_TEST(task, local_slot_writes_before_init_migrate_to_main_root) {
   muc_task_runtime_shutdown();
   CHECK_EQ(muc_task_local_get(), nullptr);
 }
+
+namespace {
+
+struct BlockingCancelProbe {
+  uint32_t gate = 0;
+  int join_status = -999;
+  void* job = nullptr;
+};
+
+void blocking_cancel_job(void* argument) {
+  auto* probe = static_cast<BlockingCancelProbe*>(argument);
+  while (__atomic_load_n(&probe->gate, __ATOMIC_ACQUIRE) == 0u) {
+    muc_rt_wait32(&probe->gate, 0u, 20ll * 1000ll * 1000ll);
+  }
+}
+
+void blocking_cancel_waiter(void* argument) {
+  auto* probe = static_cast<BlockingCancelProbe*>(argument);
+  probe->join_status = (int)muc_task_blocking_join(probe->job, nullptr);
+}
+
+}  // namespace
+
+MU_TEST(task, blocking_join_in_canceled_task_returns_busy) {
+  CHECK_EQ(init_single(), MUC_TASK_OK);
+  BlockingCancelProbe probe;
+  probe.job = muc_task_blocking_spawn_handle(blocking_cancel_job, &probe, nullptr);
+  CHECK(probe.job != nullptr);
+  MucTask* waiter = nullptr;
+  CHECK_EQ(muc_task_spawn(blocking_cancel_waiter, &probe, 0, &waiter), MUC_TASK_OK);
+  muc_task_yield();  // waiter parks in muc_task_blocking_join's wait32
+  muc_task_cancel(waiter);
+  CHECK_EQ(muc_task_join(waiter, nullptr), MUC_TASK_OK);
+  CHECK_EQ(probe.join_status, (int)MUC_TASK_ERR_BUSY);
+  __atomic_store_n(&probe.gate, 1u, __ATOMIC_RELEASE);
+  muc_rt_wake32(&probe.gate, -1);
+  CHECK_EQ(muc_task_blocking_join(probe.job, nullptr), MUC_TASK_OK);
+  muc_task_runtime_shutdown();
+}
+
+namespace {
+
+int blocking_drop_calls = 0;
+
+void blocking_drop_hook(void* payload) {
+  (void)payload;
+  blocking_drop_calls += 1;
+}
+
+void blocking_exception_entry(void* argument) {
+  (void)argument;
+  static int descriptor_storage = 0;
+  static int payload_storage = 0;
+  muc_task_set_exception_drop(&descriptor_storage, &payload_storage, blocking_drop_hook);
+}
+
+void blocking_quiet_entry(void* argument) { (void)argument; }
+
+}  // namespace
+
+MU_TEST(task, blocking_join_null_exception_out_releases_boundary_exception) {
+  CHECK_EQ(init_single(), MUC_TASK_OK);
+  blocking_drop_calls = 0;
+  void* job = muc_task_blocking_spawn_handle(blocking_exception_entry, nullptr, nullptr);
+  CHECK(job != nullptr);
+  CHECK_EQ(muc_task_blocking_join(job, nullptr), MUC_TASK_OK);
+  CHECK_EQ(blocking_drop_calls, 1);
+  muc_task_runtime_shutdown();
+}
+
+MU_TEST(task, blocking_worker_releases_untracked_job_exception) {
+  CHECK_EQ(init_single(), MUC_TASK_OK);
+  blocking_drop_calls = 0;
+  CHECK_EQ(muc_task_blocking_spawn(blocking_exception_entry, nullptr, nullptr), MUC_TASK_OK);
+  // The untracked job has nowhere to deliver its boundary exception: the worker must
+  // release it, and the next (tracked) job must not inherit a stale record.
+  for (int i = 0; i < 2000 && blocking_drop_calls == 0; ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  CHECK_EQ(blocking_drop_calls, 1);
+  void* job = muc_task_blocking_spawn_handle(blocking_quiet_entry, nullptr, nullptr);
+  CHECK(job != nullptr);
+  MucTaskException exception{};
+  CHECK_EQ(muc_task_blocking_join(job, &exception), MUC_TASK_OK);
+  CHECK(exception.payload == nullptr);
+  muc_task_runtime_shutdown();
+}
+
+MU_TEST(task, thread_join_null_outputs_releases_boundary_exception) {
+  CHECK_EQ(init_single(), MUC_TASK_OK);
+  thread_drop_calls = 0;
+  void* handle = muc_rt_thread_spawn(thread_exception_entry, nullptr, nullptr);
+  CHECK(handle != nullptr);
+  CHECK_EQ(muc_rt_thread_join(handle, nullptr, nullptr, nullptr), MUC_TASK_OK);
+  CHECK_EQ(thread_drop_calls, 1);
+  muc_task_runtime_shutdown();
+}

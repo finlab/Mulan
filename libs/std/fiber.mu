@@ -277,37 +277,91 @@ public void yield() {
 
 // ---- Fiber<T> handle (stage B1) ----
 
+// Shared holder for one fiber result slot (build 926 fix): the Fiber handle object and the
+// spawned body closure each hold a reference, so the slot stays alive for as long as the
+// task may still write it (even after detach/drop); the last reference destroys a
+// constructed result and releases the storage. `__channel` is the compiler wrapper's
+// trivial result word -- the payload is moved into the cell by the closure itself, so the
+// handle never frees storage that a running task could still write.
+public shared class __FiberSlot<T> where T: sendable(T) & movable(T) & (is_value(T) | is_reference(T)) {
+private:
+    T* __storage;
+    int __ready;
+    int __channel;
+
+public:
+    public __FiberSlot() {
+        __storage = null;
+        __ready = 0;
+        __channel = 0;
+        // SAFETY: alloc_object returns raw storage aligned for T.
+        unsafe { __storage = alloc_object<T>(); }
+        if __storage == null { throw OutOfMemoryException(); }
+    }
+
+    // Address of the wrapper's (unused) result channel word.
+    public int* __channel_slot() {
+        // SAFETY: address of the stable channel field of this shared cell.
+        unsafe { return (&__channel) as int*; }
+    }
+
+    // Called by the spawned body closure with the value it produced.
+    public void __store(move T value) {
+        // SAFETY: __storage is live raw storage for one T and not yet constructed.
+        unsafe { construct_at<T>(__storage, move value); }
+        __ready = 1;
+    }
+
+    // Moves the result out (join path); precondition: the value was stored.
+    public T __take() {
+        // SAFETY: __storage holds a constructed T; move out and release the storage.
+        unsafe {
+            T value = move *__storage;
+            destroy_at<T>(__storage);
+            free_object<T>(__storage);
+            __ready = 0;
+            __storage = null;
+            return move value;
+        }
+    }
+
+    public ~__FiberSlot() {
+        if __storage != null {
+            if __ready != 0 {
+                // SAFETY: __storage holds a constructed result that was never taken.
+                unsafe { destroy_at<T>(__storage); }
+            }
+            // SAFETY: __storage is a live allocation.
+            unsafe { free_object<T>(__storage); }
+            __storage = null;
+        }
+    }
+}
+
 public class Fiber<T> where T: sendable(T) & movable(T) & (is_value(T) | is_reference(T)) {
 private:
     byte* __handle;
-    T* __slot;
+    __FiberSlot<T> __cell;
     int __kind;  // 0 = M:N task handle, 1 = blocking offload job handle
 
-    private Fiber(byte* handle, T* slot, int kind) {
+    private Fiber(byte* handle, __FiberSlot<T> cell, int kind) {
         __handle = handle;
-        __slot = slot;
+        __cell = cell;
         __kind = kind;
-    }
-
-    private void __discard() {
-        if __slot != null {
-            // SAFETY: no result was constructed on the exception/detach path.
-            unsafe { free_object<T>(__slot); }
-            __slot = null;
-        }
     }
 
 public:
     // SAFETY: `handle` must be a live task handle returned by `__fiber_spawn_raw` and
-    // `slot` the raw result storage allocated for it; both ownerships transfer.
-    public static Fiber<T> __from_raw(byte* handle, T* slot) {
-        // SAFETY: the caller transfers one live task handle and result slot to this Fiber.
-        unsafe { return Fiber<T>(handle, slot, 0); }
+    // `cell` the shared result slot created for it; both ownerships transfer.
+    public static Fiber<T> __from_raw(byte* handle, __FiberSlot<T> cell) {
+        // SAFETY: the caller transfers one live task handle and result cell to this Fiber.
+        unsafe { return Fiber<T>(handle, cell, 0); }
     }
 
-    public static Fiber<T> __from_blocking_raw(byte* job, T* slot) {
-        // SAFETY: the caller transfers one live blocking job handle and result slot.
-        unsafe { return Fiber<T>(job, slot, 1); }
+    // SAFETY: `job` must be a live blocking job handle and `cell` its shared result slot.
+    public static Fiber<T> __from_blocking_raw(byte* job, __FiberSlot<T> cell) {
+        // SAFETY: the caller transfers one live blocking job handle and result cell.
+        unsafe { return Fiber<T>(job, cell, 1); }
     }
 
     // Completion word (0 while running, 1 once finished) used by race/timeout waits.
@@ -350,7 +404,9 @@ public:
             unsafe { muc_task_detach(__handle as void*); }
         }
         __handle = null;
-        __discard();
+        // Dropping this reference is safe even while the task still runs: the body closure
+        // holds its own reference to the result cell until the task finishes.
+        __cell = null;
     }
 
     public Result<T, JoinError> join() {
@@ -367,25 +423,20 @@ public:
         if status != 0 { throw InvalidOperationException(); }
         __handle = null;
         if record.payload != null {
-            __discard();
+            __cell = null;
             return Err(JoinError.__from_record(record.type_descriptor, record.payload,
                                                record.drop));
         }
-        T* slot = __slot;
-        __slot = null;
-        // SAFETY: result constructed by task entry; move out, destroy source, free storage.
-        unsafe {
-            T value = move *slot;
-            destroy_at<T>(slot);
-            free_object<T>(slot);
-            return Ok(move value);
-        }
+        T value = __cell.__take();
+        __cell = null;
+        return Ok(move value);
     }
 
     public ~Fiber() {
         if __handle != null {
             // Unjoined last alias: request cancel + detach without blocking; the runtime
-            // releases the task record when it finishes.
+            // releases the task record when it finishes and the body closure releases its
+            // reference to the result cell then (never before the task stops writing it).
             if __kind == 0 {
                 // SAFETY: `__handle` is a live task handle owned by this Fiber.
                 unsafe { muc_task_cancel(__handle as void*); }
@@ -397,7 +448,6 @@ public:
             }
             __handle = null;
         }
-        __discard();
     }
 }
 
@@ -407,19 +457,16 @@ public builtin byte* __fiber_spawn_raw<T>(delegate () => T body, T* result);
 
 public Fiber<T> spawn<T>(delegate () => T body)
     where T: sendable(T) & movable(T) & (is_value(T) | is_reference(T)) {
-    T* slot = null;
-    // SAFETY: alloc_object returns raw storage aligned for T; the task entry constructs it.
-    unsafe { slot = alloc_object<T>(); }
-    if slot == null { throw OutOfMemoryException(); }
-    byte* handle = null;
-    try {
-        handle = __fiber_spawn_raw<T>(body, slot);
-    } catch (Exception error) {
-        // SAFETY: the task was not started; release the unconsumed result storage.
-        unsafe { free_object<T>(slot); }
-        throw;
-    }
-    return Fiber<T>.__from_raw(handle, slot);
+    __FiberSlot<T> cell = __FiberSlot<T>();
+    // The wrapper's result channel is the cell's trivial `int` word; the actual value is
+    // moved into the cell by the closure, which also keeps the cell alive until the task
+    // ends (so detach/drop can release the handle's reference without a use-after-free).
+    byte* handle = __fiber_spawn_raw<int>(lambda [cell, body] () => {
+        T value = body();
+        cell.__store(move value);
+        return 0;
+    }, cell.__channel_slot());
+    return Fiber<T>.__from_raw(handle, cell);
 }
 
 // Compiler builtin: submit `body` to the runtime blocking offload pool; `result` is raw
@@ -430,24 +477,14 @@ public builtin byte* __fiber_blocking_spawn_raw<T>(delegate () => T body, T* res
 // would otherwise stall a carrier task) and returns a Fiber<T> handle over the job.
 public Fiber<T> blocking<T>(delegate () => T body)
     where T: sendable(T) & movable(T) & (is_value(T) | is_reference(T)) {
-    T* slot = null;
-    // SAFETY: alloc_object returns raw storage aligned for T; the job entry constructs it.
-    unsafe { slot = alloc_object<T>(); }
-    if slot == null { throw OutOfMemoryException(); }
-    byte* job = null;
-    try {
-        job = __fiber_blocking_spawn_raw<T>(body, slot);
-    } catch (Exception error) {
-        // SAFETY: the job was not started; release the unconsumed result storage.
-        unsafe { free_object<T>(slot); }
-        throw;
-    }
-    if job == null {
-        // SAFETY: the job was not started; release the unconsumed result storage.
-        unsafe { free_object<T>(slot); }
-        throw OutOfMemoryException();
-    }
-    return Fiber<T>.__from_blocking_raw(job, slot);
+    __FiberSlot<T> cell = __FiberSlot<T>();
+    byte* job = __fiber_blocking_spawn_raw<int>(lambda [cell, body] () => {
+        T value = body();
+        cell.__store(move value);
+        return 0;
+    }, cell.__channel_slot());
+    if job == null { throw OutOfMemoryException(); }
+    return Fiber<T>.__from_blocking_raw(job, cell);
 }
 
 // Waits until any fiber in `fibers` finishes; returns the MUC_WAIT_* status and, on OK,

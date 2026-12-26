@@ -649,19 +649,19 @@ public:
         const long timeout_ns = timeout.as_nanoseconds();
         const SteadyTime start = SteadyTime.now();
         bool signaled = false;
-        if timeout_ns > 0 {
-            while true {
-                uint current = 0u;
-                // SAFETY: seq_ptr points to this condvar's live sequence word.
-                unsafe { current = atomic_load<uint>(seq_ptr, MemoryOrder.Acquire); }
-                if current != observed { signaled = true; break; }
-                const long left = timeout_ns - start.elapsed().as_nanoseconds();
-                if left <= 0 { break; }
-                // SAFETY: seq_ptr points to this condvar's live sequence word.
-                unsafe {
-                    const int status = muc_rt_wait32(seq_ptr as void*, observed, left);
-                    if status != 0 and status != 1 { throw InvalidOperationException(); }
-                }
+        // The loop always re-checks the wake sequence at least once (also for timeout <= 0,
+        // which never parks): a notify that raced with the observed snapshot is not lost.
+        while true {
+            uint current = 0u;
+            // SAFETY: seq_ptr points to this condvar's live sequence word.
+            unsafe { current = atomic_load<uint>(seq_ptr, MemoryOrder.Acquire); }
+            if current != observed { signaled = true; break; }
+            const long left = timeout_ns - start.elapsed().as_nanoseconds();
+            if left <= 0 { break; }
+            // SAFETY: seq_ptr points to this condvar's live sequence word.
+            unsafe {
+                const int status = muc_rt_wait32(seq_ptr as void*, observed, left);
+                if status != 0 and status != 1 { throw InvalidOperationException(); }
             }
         }
         __mutex_acquire(state_ptr);

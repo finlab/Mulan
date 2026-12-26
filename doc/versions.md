@@ -6690,6 +6690,37 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 926 — 2026-12-26
+
+Concurrency review fixes (decision 173): finish-word wake lock order, result-slot
+lifetime on detach/drop, blocking/thread join cleanup.
+
+- **Runtime (`muc_task.c`)**: `after_task_switch` publishes the finish word and calls
+  `wake32_locked` while holding only `wait_lock`, then takes the scheduler lock for
+  `carrier_after_task_locked` (the old order held the scheduler lock while `wake32_locked`
+  nested `timer_lock` and re-locked the scheduler lock: lock-order inversion and
+  self-deadlock on POSIX). Blocking worker completion stores `finished` and reads
+  `detached` under the scheduler lock, then wakes with `muc_rt_wake32` after unlocking.
+  `muc_task_blocking_join` breaks on any non-OK wait (a cancelled waiter no longer spins)
+  and returns `MUC_TASK_ERR_BUSY`; NULL exception outputs in `muc_task_blocking_join` /
+  `muc_rt_thread_join` release the boundary exception record; untracked blocking jobs
+  release the worker root boundary exception instead of leaking it to the next job;
+  `reactor_shutdown` tears down under `wait_lock`.
+- **Stdlib**: new `__FiberSlot<T>` shared result cell (`std.fiber`) held by both the
+  `Fiber<T>`/`Thread<T>` handle object and the spawned body closure, so detach/drop no
+  longer frees the result slot while the task may still write it; the last reference
+  destroys a constructed result and frees the storage. `spawn`/`blocking`/`thread.spawn`
+  wrap the body to store the value into the cell (wrapper channel is a trivial `int`).
+  `Condvar::wait_timeout` re-checks the wake sequence even for `timeout <= 0`.
+- **Tests**: regression `std_fiber_detach_lifetime` (detach/drop/blocking/thread result
+  destroyed once); unit tests `blocking_join_in_canceled_task_returns_busy`,
+  `blocking_join_null_exception_out_releases_boundary_exception`,
+  `blocking_worker_releases_untracked_job_exception`,
+  `thread_join_null_outputs_releases_boundary_exception` (unit 697/697, full Windows CTest
+  348/348); scratch C stress harness (7 scenarios) passed.
+- **Known**: `blocking_submit` worker-creation failure interleaving can orphan queued jobs
+  (recorded in `discuss/2026-12-26-concurrency-review.md`).
+
 #### build 925 — 2026-12-26
 
 Stage A6 follow-up: Windows overlapped I/O submission adapter (decision 172).
