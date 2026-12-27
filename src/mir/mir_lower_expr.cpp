@@ -48,15 +48,24 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
           return mir::Operand{expr.type, std::move(place)};
         } else if constexpr (std::is_same_v<T, hir::HirStructLiteral>) {
           const MirLocalId destination = new_temp(expr.type);
-          if (data.self.valid()) {
-            mir::AssignStmt bind_self;
-            bind_self.place = mir::Place{MirLocalId{data.self.value()}, {}};
-            bind_self.rvalue = mir::AddressRvalue{mir::Place{destination, {}}};
-            emit(mir::Stmt{expr.span, std::move(bind_self)});
+          const bool bind_self = data.self.valid();
+          if (bind_self) {
+            // Default member initializers may read through `this`; bind the self pointer
+            // only after the destination is initialized (address-of an uninitialized local
+            // is rejected by the verifier). Mirrors lower_init_place.
+            mir::AssignStmt zero;
+            zero.place = mir::Place{destination, {}};
+            zero.rvalue = mir::ZeroRvalue{expr.type};
+            zero.fresh = true;
+            emit(mir::Stmt{expr.span, std::move(zero)});
+            mir::AssignStmt bind_self_stmt;
+            bind_self_stmt.place = mir::Place{MirLocalId{data.self.value()}, {}};
+            bind_self_stmt.rvalue = mir::AddressRvalue{mir::Place{destination, {}}};
+            emit(mir::Stmt{expr.span, std::move(bind_self_stmt)});
           }
           // An empty literal (all fields are ZST) has no field writes; zero it so the
           // temporary is initialized and the verifier accepts the read.
-          if (types_.info(expr.type).bits == 0) {
+          if (!bind_self && types_.info(expr.type).bits == 0) {
             mir::AssignStmt zero;
             zero.place = mir::Place{destination, {}};
             zero.rvalue = mir::ZeroRvalue{expr.type};
@@ -66,7 +75,7 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
             mir::Place place{destination,
                              {mir::Projection{mir::Projection::Kind::Field, MirLocalId{},
                                               static_cast<std::uint32_t>(i)}}};
-            emit_member_init(place, data.fields[i], expr.span);
+            emit_member_init(place, data.fields[i], expr.span, /*fresh=*/bind_self);
           }
           return copy_of(destination, expr.type);
         } else if constexpr (std::is_same_v<T, hir::HirVariantConstruct>) {
