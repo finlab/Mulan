@@ -9,8 +9,12 @@ use std.comptime;
 // See spec/lib_spec/datetime-api.md §2.
 
 // Task-runtime sleep hook (wait-primitive v2): parks a carrier task until its deadline;
-// non-task contexts fall back to an OS sleep inside the runtime.
+// non-task contexts fall back to an OS sleep inside the runtime. Only declared on targets
+// that have the task runtime backend (x86_64 Windows/Linux); elsewhere `sleep` calls
+// `platform_sleep` and the declaration must not pull the task runtime into the link.
+#if not is_single_threaded and target_arch == TargetArch.X86_64 and target_os != TargetOS.MacOS {
 extern void muc_task_sleep_ns(long nanoseconds);
+}
 
 private const long INT64_MAX = 9223372036854775807;
 private const long INT64_MIN = -9223372036854775807 - 1;
@@ -316,8 +320,9 @@ public:
 public void sleep(Duration duration) {
     const long nanoseconds = duration.as_nanoseconds();
     if nanoseconds <= 0 { return; }
-#if is_single_threaded {
-    // Single-threaded builds have no task runtime: block the OS thread.
+#if is_single_threaded or target_arch != TargetArch.X86_64 or target_os == TargetOS.MacOS {
+    // No task runtime on this build/target (single-threaded, non-x86_64, or macOS):
+    // block the OS thread.
     platform_sleep(nanoseconds);
 }
 #else {

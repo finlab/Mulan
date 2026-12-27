@@ -1,1 +1,2 @@
+@requires parallel-para
 @exit abort

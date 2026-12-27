@@ -26,8 +26,7 @@ using namespace hir_detail;
 
 bool HirBuilder::parallel_para_enabled() const {
   if (comptime_target_ == nullptr) return false;
-  return comptime_target_->arch == Arch::X86_64 &&
-         (comptime_target_->os == Os::Windows || comptime_target_->os == Os::Linux);
+  return comptime_target_->supports_task_runtime();
 }
 
 std::optional<HirBuilder::ParaLiftedSection> HirBuilder::lift_para_section(

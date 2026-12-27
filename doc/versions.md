@@ -6692,7 +6692,7 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
 
 #### build 928 — 2026-12-27
 
-Concurrency runtime P2 fixes (#585–#588) and the non-x86_64 unit-test link fix.
+Concurrency runtime P2 fixes (#585–#588), non-x86_64 CI fixes, and detached-lifetime test de-flake.
 
 - **#585** `runtime/sync/muc_gate.c`: `gate_lock`/`gate_unlock` now call
   `muc_task_lock_enter`/`muc_task_lock_leave` unconditionally (previously only under
@@ -6714,16 +6714,37 @@ Concurrency runtime P2 fixes (#585–#588) and the non-x86_64 unit-test link fix
   `kTaskDescriptorNameSource`, compiled as a task-runtime object for generated programs,
   and compiled unconditionally into `muc_unit_tests` (the exception-runtime unit test
   referenced them on targets without the x86_64 task runtime backend).
+- **CI (non-x86_64 builds/CTest)**: added `TargetInfo::supports_task_runtime()`
+  (x86_64 Windows/Linux) and unified the three duplicated checks (codegen safepoint
+  emission, HIR `para` sequential fallback, driver runtime link / `--eh-runtime-objects`).
+  Codegen now emits `muc_task_stack_check` and the loop-backedge poll only when the target
+  has the task runtime backend; previously every function referenced the task runtime, so
+  every `muc build` on aarch64/macOS failed with "task runtime backend is not implemented".
+- **Stdlib**: `std.time.sleep` falls back to `platform_sleep` without a task runtime
+  (`is_single_threaded`, non-x86_64, macOS) and the `muc_task_sleep_ns` extern declaration
+  is conditional on task-runtime targets (the declaration alone pulled the task runtime
+  into every program importing `std.time`). Regression cases that use `std.fiber` /
+  `std.thread` now carry `@requires parallel-para` (`std_b4_tools`, `std_fiber_blocking`,
+  `std_fiber_detach_lifetime`, `std_fiber_handle`, `std_task_local`, `std_thread_handle`,
+  `stdlib_error_format`, `task_large_local_array`, `task_stack_overflow_big_frame`,
+  `task_stack_overflow_recursion`).
+- **Test de-flake**: `std_fiber_detach_lifetime` sleeps 100 ms before `main` returns; the
+  debug-allocator exit leak check raced with detached task/thread teardown still running
+  (observed on Linux, also 24/60 without the change at `cc1ab855`).
 - Tests: unit `gate_lock_depth_is_tracked_in_release_builds`,
   `gate_lock_blocks_safepoint_preemption`,
   `blocking_pool_grows_when_queued_jobs_exceed_idle_workers`,
   `blocking_jobs_start_with_cleared_task_local`,
   `detached_thread_releases_boundary_exception_before_exit`,
-  `detached_thread_releases_boundary_exception_after_finish`.
-  Windows unit 703/703, CTest 348/348; Linux (WSL2) unit 701/701, CTest 349/349.
-- Performance/size: no codegen or layout change; `lock{}` enter/exit adds one TLS-relative
-  lock_depth increment/decrement in release, and the blocking pool compares a counter.
-  No L1 benchmark or linked-size comparison was run, so no faster/smaller claim is made.
+  `detached_thread_releases_boundary_exception_after_finish`,
+  `target.task_runtime_support_is_x86_64_windows_or_linux_only`,
+  `codegen.task_safepoints_only_on_task_runtime_targets`.
+  Windows unit 705/705, CTest 348/348; Linux (WSL2) unit 703/703, CTest 349/349.
+- Performance/size: x86_64 codegen is unchanged (safepoint emission identical when the
+  task runtime is supported); non-x86_64/macOS output drops the safepoint calls and no
+  longer requires the task runtime. `lock{}` enter/exit adds one TLS-relative lock_depth
+  increment/decrement in release, and the blocking pool compares a counter. No L1
+  benchmark or linked-size comparison was run, so no faster/smaller claim is made.
 
 #### build 927 — 2026-12-26
 

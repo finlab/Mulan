@@ -292,8 +292,7 @@ bool ensure_task_runtime(const TargetInfo& target, const std::string& cc,
     error = "the task runtime requires a GCC-compatible C compiler";
     return false;
   }
-  if (target.arch != Arch::X86_64 ||
-      (target.os != Os::Windows && target.os != Os::Linux)) {
+  if (!target.supports_task_runtime()) {
     error = "the task runtime backend is not implemented for target '" +
             target.triple + "'";
     return false;

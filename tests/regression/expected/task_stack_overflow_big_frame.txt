@@ -1,2 +1,3 @@
+@requires parallel-para
 @exit abort
 @requires windows

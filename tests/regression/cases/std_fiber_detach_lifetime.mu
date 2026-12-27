@@ -5,6 +5,7 @@ use std.fiber;
 use std.thread;
 use std.rc;
 use std.atomic;
+use std.time;
 
 extern int muc_rt_wait32(void* address, uint expected, long timeout_ns);
 extern void muc_rt_wake32(void* address, int count);
@@ -130,5 +131,9 @@ int main() {
             puts(c"thread detach lifetime ok");
         }
     }
+    // Detached tasks/threads finish tearing down their runtime records and closure
+    // allocations just after the result is destroyed; let them settle before main returns
+    // so the debug allocator leak check at exit does not observe still-running teardown.
+    sleep(Duration.from_milliseconds(100));
     return 0;
 }

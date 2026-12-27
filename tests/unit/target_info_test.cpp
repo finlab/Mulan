@@ -104,6 +104,19 @@ MU_TEST(target, parses_freestanding_subset) {
   CHECK(!target.has_dynamic_linking);
 }
 
+MU_TEST(target, task_runtime_support_is_x86_64_windows_or_linux_only) {
+  CHECK(muc::parse_target("x86_64-pc-windows-msvc").value().supports_task_runtime());
+  CHECK(muc::parse_target("x86_64-pc-windows-ucrt").value().supports_task_runtime());
+  CHECK(muc::parse_target("x86_64-unknown-linux-gnu").value().supports_task_runtime());
+  CHECK(muc::parse_target("x86_64-unknown-linux-musl").value().supports_task_runtime());
+  CHECK(!muc::parse_target("aarch64-unknown-linux-gnu").value().supports_task_runtime());
+  CHECK(!muc::parse_target("aarch64-pc-windows-msvc").value().supports_task_runtime());
+  CHECK(!muc::parse_target("x86_64-apple-darwin").value().supports_task_runtime());
+  CHECK(!muc::parse_target("aarch64-apple-darwin").value().supports_task_runtime());
+  CHECK(!muc::parse_target("x86_64-unknown-none").value().supports_task_runtime());
+  CHECK(!muc::parse_target("aarch64-unknown-none").value().supports_task_runtime());
+}
+
 MU_TEST(target, rejects_malformed_and_unknown_triples) {
   auto malformed = muc::parse_target("x86_64");
   CHECK(!malformed.has_value());

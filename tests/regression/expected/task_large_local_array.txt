@@ -1,1 +1,2 @@
+@requires parallel-para
 large local array ok

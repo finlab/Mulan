@@ -717,6 +717,29 @@ MU_TEST(codegen, lowers_calls_and_widening) {
   CHECK(emitted.result.ir.find("call i32 @g(i32 3)") != std::string::npos);
 }
 
+MU_TEST(codegen, task_safepoints_only_on_task_runtime_targets) {
+  Emitted host("int f(int x) { return x + 1; }\n");
+  CHECK(host.result.ok);
+  if (!host.result.ok) return;
+  if (muc::host_target().supports_task_runtime()) {
+    CHECK(host.result.ir.find("@muc_task_stack_check") != std::string::npos);
+  } else {
+    CHECK(host.result.ir.find("@muc_task_stack_check") == std::string::npos);
+  }
+#ifdef MUC_TEST_AARCH64_TARGET
+  const auto arm = muc::parse_target("aarch64-unknown-linux-gnu");
+  CHECK(arm.has_value());
+  if (arm.has_value()) {
+    Emitted emitted("int f(int x) { return x + 1; }\n", arm.value());
+    CHECK(emitted.result.ok);
+    if (emitted.result.ok) {
+      CHECK(emitted.result.ir.find("@muc_task_stack_check") == std::string::npos);
+      CHECK(emitted.result.ir.find("poll.slow") == std::string::npos);
+    }
+  }
+#endif
+}
+
 #ifdef MUC_TEST_AARCH64_TARGET
 MU_TEST(codegen, emits_for_non_host_aarch64_target) {
   const auto target = muc::parse_target("aarch64-unknown-linux-gnu");

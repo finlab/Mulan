@@ -988,9 +988,7 @@ int run(int argc, char** argv) {
       std::cerr << "muc: " << error << '\n';
       return kExitFailure;
     }
-    const bool task_runtime =
-        target.arch == muc::Arch::X86_64 &&
-        (target.os == muc::Os::Windows || target.os == muc::Os::Linux);
+    const bool task_runtime = target.supports_task_runtime();
     if (task_runtime && !ensure_task_runtime(target, cc, objects, error)) {
       std::cerr << "muc: " << error << '\n';
       return kExitFailure;
