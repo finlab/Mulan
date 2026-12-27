@@ -2052,3 +2052,58 @@ MU_TEST(task, thread_root_wait_wake_round_trip_does_not_poll) {
   CHECK(elapsed_ms < 100.0);
   muc_task_runtime_shutdown();
 }
+
+namespace {
+
+void set_watchdog_ms_env(const char* value) {
+#if defined(_WIN32)
+  _putenv_s("MUC_WATCHDOG_MS", value);
+#else
+  setenv("MUC_WATCHDOG_MS", value, 1);
+#endif
+}
+
+}  // namespace
+
+MU_TEST(task, watchdog_reports_carrier_stalled_in_non_preemptible_code) {
+  // MUC_WATCHDOG_MS=40: the main root task busy-loops in plain C (no safepoint polls, so
+  // no preemption) and the monitor thread must report the stuck carrier exactly once for
+  // the stall episode.
+  set_watchdog_ms_env("40");
+  CHECK_EQ(init_single(), MUC_TASK_OK);
+  const size_t before = muc_rt_watchdog_report_count();
+  volatile unsigned long long sink = 0;
+  const auto spin_for = [&sink](int ms) {
+    const auto start = std::chrono::steady_clock::now();
+    while (std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::steady_clock::now() - start)
+               .count() < ms) {
+      for (int i = 0; i < 4096; ++i) sink += static_cast<unsigned long long>(i);
+    }
+  };
+  spin_for(250);
+  const size_t after_first = muc_rt_watchdog_report_count();
+  CHECK_EQ(after_first, before + 1);
+  spin_for(120);
+  CHECK_EQ(muc_rt_watchdog_report_count(), after_first);
+  muc_task_runtime_shutdown();
+  set_watchdog_ms_env("");
+}
+
+MU_TEST(task, watchdog_zero_disables_reporting) {
+  // MUC_WATCHDOG_MS=0 turns stall reporting off (the monitor thread and its timer service
+  // stay active).
+  set_watchdog_ms_env("0");
+  CHECK_EQ(init_single(), MUC_TASK_OK);
+  volatile unsigned long long sink = 0;
+  const auto start = std::chrono::steady_clock::now();
+  while (std::chrono::duration_cast<std::chrono::milliseconds>(
+             std::chrono::steady_clock::now() - start)
+             .count() < 120) {
+    for (int i = 0; i < 4096; ++i) sink += static_cast<unsigned long long>(i);
+  }
+  (void)sink;
+  CHECK_EQ(muc_rt_watchdog_report_count(), size_t{0});
+  muc_task_runtime_shutdown();
+  set_watchdog_ms_env("");
+}

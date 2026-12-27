@@ -15,7 +15,7 @@
 extern "C" {
 #endif
 
-#define MUC_TASK_RUNTIME_VERSION 8u
+#define MUC_TASK_RUNTIME_VERSION 9u
 #define MUC_TASK_DEFAULT_STACK_BYTES (256u * 1024u)
 #define MUC_TASK_MIN_STACK_BYTES (16u * 1024u)
 #define MUC_TASK_MAX_STACK_BYTES (1024u * 1024u * 1024u)
@@ -310,6 +310,16 @@ uint64_t muc_rt_thread_id_of(void* handle);
 // Host usable hardware concurrency (clamped to [1, MUC_TASK_CPUS_MAX]); used by library
 // containers that derive a default shard count from the host without exposing runtime config.
 size_t muc_rt_hardware_concurrency(void);
+
+// ---- Runtime monitor diagnostics (build 934) ----
+// The runtime starts one low-frequency monitor thread at initialization (MUC_MONITOR=off
+// disables it): it advances expired deadline timers at the earliest armed deadline and
+// runs the carrier watchdog. The watchdog reports a carrier that stays inside one task
+// for longer than MUC_WATCHDOG_MS (default 1000; 0 disables reporting; the timer service
+// stays) to stderr once per stall episode: a blocking call on a carrier, non-preemptible
+// code or a long lock section. Returns the number of watchdog diagnostics emitted since
+// initialization (0 after shutdown; always 0 when the watchdog/monitor is disabled).
+size_t muc_rt_watchdog_report_count(void);
 
 // Aborts the process for unjoined handles (TaskGroup/JoinHandle destructors).
 void muc_rt_task_terminate(void);

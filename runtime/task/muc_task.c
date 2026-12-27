@@ -150,6 +150,11 @@ struct MucCarrier {
   MucCond cond;           // per-carrier wake-up condition variable (scheduler lock held)
   int thread_started;
   MucThread thread;
+  // Watchdog bookkeeping (scheduler lock): the task currently dispatched on this carrier
+  // and its dispatch time; `stall_reported` debounces one diagnostic per stall episode.
+  MucTask* current_task;
+  uint64_t dispatch_ns;
+  int stall_reported;
   MucStackPoolEntry* stack_pool[MUC_STACK_CLASS_COUNT];
   size_t stack_pool_count[MUC_STACK_CLASS_COUNT];
 };
@@ -948,6 +953,9 @@ static MucTask* carrier_take_task_locked(MucCarrier* carrier) {
     task->slice_start_ns = 0;
     task->poll_ticks = 0;
     ++g_runtime.running_tasks;
+    carrier->current_task = task;
+    carrier->dispatch_ns = monotonic_now_ns();
+    carrier->stall_reported = 0;
   }
   return task;
 }
@@ -984,6 +992,11 @@ static void wait_node_unlink_links_locked(MucWaitNode* node) {
   }
 }
 
+// Defined with the runtime monitor below: tells the monitor thread that a timer was armed
+// so it re-evaluates its next wake-up (called with timer_lock held; takes only the monitor
+// mutex, so timer_lock -> monitor.mutex is the fixed nesting order).
+static void monitor_note_timer(void);
+
 static void timer_insert_locked(MucTimer* timer) {
   MucTimer* cur = g_runtime.timers;
   timer->armed = 1;
@@ -992,15 +1005,16 @@ static void timer_insert_locked(MucTimer* timer) {
     timer->next = cur;
     if (cur != NULL) cur->prev = timer;
     g_runtime.timers = timer;
-    return;
+  } else {
+    while (cur->next != NULL && cur->next->deadline_ns <= timer->deadline_ns) {
+      cur = cur->next;
+    }
+    timer->next = cur->next;
+    if (cur->next != NULL) cur->next->prev = timer;
+    cur->next = timer;
+    timer->prev = cur;
   }
-  while (cur->next != NULL && cur->next->deadline_ns <= timer->deadline_ns) {
-    cur = cur->next;
-  }
-  timer->next = cur->next;
-  if (cur->next != NULL) cur->next->prev = timer;
-  cur->next = timer;
-  timer->prev = cur;
+  monitor_note_timer();
 }
 
 static void timer_remove_locked(MucTimer* timer) {
@@ -1482,6 +1496,12 @@ static void dispose_detached_task(MucTask* task) {
 // be released outside the lock (via dispose_detached_task), or NULL. The caller holds the
 // scheduler lock; the finish-word publish/wake is done by after_task_switch beforehand.
 static MucTask* carrier_after_task_locked(MucTask* task) {
+  MucCarrier* carrier = task->running_on;
+  if (carrier != NULL) {
+    carrier->current_task = NULL;
+    carrier->dispatch_ns = 0;
+    carrier->stall_reported = 0;
+  }
   task->running_on = NULL;
   if (g_runtime.running_tasks > 0) --g_runtime.running_tasks;
   if (task->state == MUC_TASK_READY) {
@@ -1582,6 +1602,189 @@ static int thread_create(MucThread* thread, MucCarrier* carrier) {
 }
 static void thread_join(MucThread* thread) { (void)pthread_join(*thread, NULL); }
 #endif
+
+// ---- Runtime monitor: timer service + carrier watchdog (build 934) ----
+// One low-frequency runtime-owned thread started at init (MUC_MONITOR=off disables it):
+//   - advances expired deadline timers with timer_advance() at the earliest armed deadline,
+//     so timeout/sleep expiry no longer depends on some carrier passing its loop;
+//   - watchdog: reports a carrier that stays inside one task for longer than
+//     MUC_WATCHDOG_MS (default 1000; 0 disables the watchdog, timer service stays): a
+//     blocking FFI/syscall on a carrier, non-preemptible code or a lock section. One
+//     diagnostic per stall episode (re-armed when the carrier returns to its loop).
+// It sleeps on its own mutex/condition variable; that mutex is only taken while holding
+// timer_lock (timer insert notification) or by the monitor thread itself, and is never
+// held while taking a runtime lock, so it adds no lock-order cycle.
+typedef struct MucMonitor {
+  MucMutex mutex;
+  MucCond cond;
+  MucThread thread;
+  int started;
+  int stop;
+  int dirty;  // a timer was armed since the monitor evaluated its wait
+  uint64_t watchdog_threshold_ns;  // 0 = watchdog disabled
+  uint64_t watchdog_period_ns;
+  size_t report_count;  // diagnostic counter (muc_rt_watchdog_report_count)
+} MucMonitor;
+
+static MucMonitor g_monitor;
+
+typedef struct MucWatchdogHit {
+  size_t carrier;
+  uint64_t task_id;
+  uint64_t elapsed_ms;
+  int lock_depth;
+} MucWatchdogHit;
+
+// Caller holds nothing. Takes the scheduler lock only to sample the carrier bookkeeping,
+// then prints outside the lock.
+static void monitor_watchdog_check(uint64_t now) {
+  enum { MUC_WATCHDOG_MAX_HITS = 8 };
+  MucWatchdogHit hits[MUC_WATCHDOG_MAX_HITS];
+  size_t hit_count = 0;
+  mutex_lock(&g_runtime.lock);
+  for (size_t i = 0; i < g_runtime.carrier_count && hit_count < MUC_WATCHDOG_MAX_HITS; ++i) {
+    MucCarrier* carrier = &g_runtime.carriers[i];
+    MucTask* task = carrier->current_task;
+    if (task == NULL || carrier->stall_reported || carrier->dispatch_ns == 0) continue;
+    const uint64_t elapsed = now - carrier->dispatch_ns;
+    if (elapsed < g_monitor.watchdog_threshold_ns) continue;
+    carrier->stall_reported = 1;
+    hits[hit_count].carrier = i;
+    hits[hit_count].task_id = task->id;
+    hits[hit_count].elapsed_ms = elapsed / 1000000ull;
+    hits[hit_count].lock_depth = task->lock_depth;
+    hit_count += 1;
+  }
+  mutex_unlock(&g_runtime.lock);
+  for (size_t i = 0; i < hit_count; ++i) {
+    fprintf(stderr,
+            "muc: watchdog: carrier %llu stuck in task %llu for %llu ms (lock_depth %d): "
+            "blocking call on a carrier, non-preemptible code or a long lock section\n",
+            (unsigned long long)hits[i].carrier, (unsigned long long)hits[i].task_id,
+            (unsigned long long)hits[i].elapsed_ms, hits[i].lock_depth);
+    fflush(stderr);
+    __atomic_fetch_add(&g_monitor.report_count, 1u, __ATOMIC_RELAXED);
+  }
+}
+
+static void monitor_thread_main(void) {
+  uint64_t last_watchdog_ns = monotonic_now_ns();
+  for (;;) {
+    const uint64_t now = monotonic_now_ns();
+    timer_advance(now);
+    if (g_monitor.watchdog_threshold_ns != 0 &&
+        now - last_watchdog_ns >= g_monitor.watchdog_period_ns) {
+      last_watchdog_ns = now;
+      monitor_watchdog_check(now);
+    }
+    uint64_t wake_ns = timer_next_deadline();
+    if (g_monitor.watchdog_threshold_ns != 0) {
+      const uint64_t wd = last_watchdog_ns + g_monitor.watchdog_period_ns;
+      if (wake_ns == 0 || wd < wake_ns) wake_ns = wd;
+    }
+    mutex_lock(&g_monitor.mutex);
+    if (g_monitor.stop) {
+      mutex_unlock(&g_monitor.mutex);
+      break;
+    }
+    if (g_monitor.dirty) {
+      g_monitor.dirty = 0;
+      mutex_unlock(&g_monitor.mutex);
+      continue;
+    }
+    if (wake_ns == 0) {
+      cond_wait(&g_monitor.cond, &g_monitor.mutex);
+    } else {
+      cond_wait_until(&g_monitor.cond, &g_monitor.mutex, wake_ns);
+    }
+    mutex_unlock(&g_monitor.mutex);
+  }
+}
+
+// Called by timer_insert_locked (timer_lock held): the monitor re-evaluates its wait.
+static void monitor_note_timer(void) {
+  if (__atomic_load_n(&g_monitor.started, __ATOMIC_ACQUIRE) == 0) return;
+  mutex_lock(&g_monitor.mutex);
+  g_monitor.dirty = 1;
+  cond_signal(&g_monitor.cond);
+  mutex_unlock(&g_monitor.mutex);
+}
+
+#if defined(_WIN32)
+static DWORD WINAPI monitor_thread_entry(LPVOID argument) {
+  (void)argument;
+  monitor_thread_main();
+  return 0;
+}
+#else
+static void* monitor_thread_entry(void* argument) {
+  (void)argument;
+  monitor_thread_main();
+  return NULL;
+}
+#endif
+
+// Best effort: returns 0 when MUC_MONITOR=off or the thread cannot be created; timer
+// expiry then stays carrier-driven (the pre-build-934 behaviour).
+static int monitor_start(void) {
+  const char* mode = getenv("MUC_MONITOR");
+  if (mode != NULL && (strcmp(mode, "off") == 0 || strcmp(mode, "0") == 0 ||
+                       strcmp(mode, "false") == 0)) {
+    return 0;
+  }
+  uint64_t watchdog_ms = 1000;
+  const char* wd = getenv("MUC_WATCHDOG_MS");
+  if (wd != NULL) {
+    char* end = NULL;
+    const long parsed = strtol(wd, &end, 10);
+    if (end != wd && parsed >= 0 && parsed <= 600000) watchdog_ms = (uint64_t)parsed;
+  }
+  memset(&g_monitor, 0, sizeof(g_monitor));
+  if (!mutex_init(&g_monitor.mutex)) return 0;
+  if (!cond_init(&g_monitor.cond)) {
+    mutex_destroy(&g_monitor.mutex);
+    return 0;
+  }
+  g_monitor.watchdog_threshold_ns = watchdog_ms * 1000ull * 1000ull;
+  {
+    uint64_t period = g_monitor.watchdog_threshold_ns / 4u;
+    if (g_monitor.watchdog_threshold_ns != 0 && period < 10ull * 1000ull * 1000ull) {
+      period = 10ull * 1000ull * 1000ull;
+    }
+    g_monitor.watchdog_period_ns = period;
+  }
+#if defined(_WIN32)
+  g_monitor.thread = CreateThread(NULL, 0, monitor_thread_entry, NULL, 0, NULL);
+  const int created = g_monitor.thread != NULL;
+#else
+  const int created = pthread_create(&g_monitor.thread, NULL, monitor_thread_entry, NULL) == 0;
+#endif
+  if (!created) {
+    cond_destroy(&g_monitor.cond);
+    mutex_destroy(&g_monitor.mutex);
+    memset(&g_monitor, 0, sizeof(g_monitor));
+    return 0;
+  }
+  __atomic_store_n(&g_monitor.started, 1, __ATOMIC_RELEASE);
+  return 1;
+}
+
+static void monitor_shutdown(void) {
+  if (__atomic_load_n(&g_monitor.started, __ATOMIC_ACQUIRE) == 0) return;
+  mutex_lock(&g_monitor.mutex);
+  g_monitor.stop = 1;
+  cond_broadcast(&g_monitor.cond);
+  mutex_unlock(&g_monitor.mutex);
+  thread_join(&g_monitor.thread);
+  cond_destroy(&g_monitor.cond);
+  mutex_destroy(&g_monitor.mutex);
+  __atomic_store_n(&g_monitor.started, 0, __ATOMIC_RELEASE);
+  memset(&g_monitor, 0, sizeof(g_monitor));
+}
+
+size_t muc_rt_watchdog_report_count(void) {
+  return __atomic_load_n(&g_monitor.report_count, __ATOMIC_RELAXED);
+}
 
 static void carrier_worker_run(MucCarrier* carrier) {
   tls_carrier = carrier;
@@ -2285,6 +2488,8 @@ static void carrier0_dispatch_entry(void) {
   mutex_lock(&g_runtime.lock);
   if (root->running_on != NULL) {
     root->running_on = NULL;
+    carrier->current_task = NULL;
+    carrier->dispatch_ns = 0;
     if (g_runtime.running_tasks > 0) --g_runtime.running_tasks;
   }
   mutex_unlock(&g_runtime.lock);
@@ -2303,6 +2508,9 @@ static void carrier0_dispatch_entry(void) {
       root->slice_start_ns = 0;
       root->poll_ticks = 0;
       ++g_runtime.running_tasks;
+      carrier->current_task = root;
+      carrier->dispatch_ns = monotonic_now_ns();
+      carrier->stall_reported = 0;
       next = root;
     }
     if (next == NULL) {
@@ -2426,6 +2634,8 @@ MucTaskStatus muc_task_runtime_init_config(const MucTaskConfig* config) {
     root->id = 1;
     root->state = MUC_TASK_RUNNING;
     root->running_on = &g_runtime.carriers[0];
+    g_runtime.carriers[0].current_task = root;
+    g_runtime.carriers[0].dispatch_ns = monotonic_now_ns();
     root->stack.stack_low = stack_limit;
     root->stack.stack_high = stack_base;
     if (stack_base != NULL && stack_limit != NULL) {
@@ -2497,6 +2707,9 @@ MucTaskStatus muc_task_runtime_init_config(const MucTaskConfig* config) {
     }
     g_runtime.carriers[i].thread_started = 1;
   }
+  // Runtime monitor (timer service + carrier watchdog): best effort; without it timers
+  // stay carrier-driven as before.
+  (void)monitor_start();
   return MUC_TASK_OK;
 }
 
@@ -2511,6 +2724,7 @@ void muc_task_runtime_shutdown(void) {
       (current != NULL && current != &g_runtime.root_task)) {
     runtime_abort("runtime shutdown must be called from the main context");
   }
+  monitor_shutdown();
   blocking_pool_shutdown();
   reactor_shutdown();
   mutex_lock(&g_runtime.lock);

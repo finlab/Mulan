@@ -6690,6 +6690,30 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 934 — 2026-12-27
+
+Runtime monitor thread: deadline timer service and carrier watchdog.
+
+- **`runtime/task/muc_task.c`**: one low-frequency runtime-owned monitor thread started at
+  `muc_task_runtime_init_config` (`MUC_MONITOR=off` disables it; a failed thread creation
+  leaves timers carrier-driven as before):
+  - advances `timer_advance()` at the earliest armed deadline (woken by timer insert via a
+    dirty flag), so timeout/sleep expiry no longer depends on a carrier passing its loop;
+  - carrier watchdog: per-carrier `current_task`/`dispatch_ns`/`stall_reported` set on
+    dispatch and cleared on switch-out; reports a carrier stuck inside one task longer than
+    `MUC_WATCHDOG_MS` (default 1000 ms; 0 disables reporting, the timer service stays) to
+    stderr once per stall episode:
+    `muc: watchdog: carrier <c> stuck in task <id> for <ms> ms (lock_depth <d>): ...`.
+- **`runtime/task/muc_task.h`**: `muc_rt_watchdog_report_count()` diagnostic counter;
+  `MUC_TASK_RUNTIME_VERSION` 8 -> 9.
+- **Tests**: `task_runtime_test.cpp`
+  `watchdog_reports_carrier_stalled_in_non_preemptible_code` (`MUC_WATCHDOG_MS=40`, plain C
+  busy loop; exactly one report per episode) and `watchdog_zero_disables_reporting`.
+  Unit 709/709, full Windows CTest 348/348.
+- Performance/size: one monitor thread (wakes at timer deadlines and at
+  watchdog_period = threshold/4, 250 ms by default); dispatch adds one clock read per task
+  dispatch, each switch-out clears the carrier bookkeeping.
+
 #### build 933 — 2026-12-27
 
 Resolve `WaitOnAddress`/`WakeByAddressAll` from kernelbase.dll on Windows (OS-thread wait
