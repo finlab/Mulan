@@ -294,6 +294,7 @@ file(READ "${MUC_TASK_DIR}/muc_task_sync.h" MUC_TASK_SYNC_HEADER_TEXT)
 file(READ "${MUC_TASK_DIR}/muc_context.h" MUC_TASK_CONTEXT_HEADER_TEXT)
 file(READ "${MUC_TASK_DIR}/muc_task.c" MUC_TASK_SOURCE_TEXT)
 file(READ "${MUC_TASK_DIR}/muc_context_x86_64.S" MUC_TASK_CONTEXT_SOURCE_TEXT)
+file(READ "${MUC_TASK_DIR}/descriptor_name.c" MUC_TASK_DESCRIPTOR_NAME_TEXT)
 file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/generated")
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/generated/runtime_sources.hpp"
 "// generated from runtime/eh and runtime/sync by CMake; do not edit
@@ -309,6 +310,7 @@ inline constexpr const char* kTaskSyncHeader = R\"MUC_TSYNC_HDR(${MUC_TASK_SYNC_
 inline constexpr const char* kTaskContextHeader = R\"MUC_TASK_CTX_HDR(${MUC_TASK_CONTEXT_HEADER_TEXT})MUC_TASK_CTX_HDR\";
 inline constexpr const char* kTaskSource = R\"MUC_TASK_SRC(${MUC_TASK_SOURCE_TEXT})MUC_TASK_SRC\";
 inline constexpr const char* kTaskContextSource = R\"MUC_TASK_CTX_SRC(${MUC_TASK_CONTEXT_SOURCE_TEXT})MUC_TASK_CTX_SRC\";
+inline constexpr const char* kTaskDescriptorNameSource = R\"MUC_DESC_SRC(${MUC_TASK_DESCRIPTOR_NAME_TEXT})MUC_DESC_SRC\";
 }
 ")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
@@ -316,7 +318,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${MUC_SYNC_DIR}/muc_gate.h" "${MUC_SYNC_DIR}/muc_gate.c"
   "${MUC_TASK_DIR}/muc_task.h" "${MUC_TASK_DIR}/muc_task_sync.h"
   "${MUC_TASK_DIR}/muc_context.h" "${MUC_TASK_DIR}/muc_task.c"
-  "${MUC_TASK_DIR}/muc_context_x86_64.S")
+  "${MUC_TASK_DIR}/muc_context_x86_64.S" "${MUC_TASK_DIR}/descriptor_name.c")
 
 add_executable(muc
   src/main.cpp
@@ -359,6 +361,7 @@ if(MUC_BUILD_TESTS)
     tests/unit/codegen_test.cpp
     tests/unit/eh_runtime_test.cpp
     runtime/eh/muc_eh.c
+    runtime/task/descriptor_name.c
   )
   # Phase 0 task runtime currently ships the x86_64 Windows/System V context switch. Other
   # architectures/macOS join in Phase 3; keep their test targets buildable meanwhile.

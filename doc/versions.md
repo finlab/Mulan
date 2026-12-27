@@ -6690,6 +6690,41 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 928 — 2026-12-27
+
+Concurrency runtime P2 fixes (#585–#588) and the non-x86_64 unit-test link fix.
+
+- **#585** `runtime/sync/muc_gate.c`: `gate_lock`/`gate_unlock` now call
+  `muc_task_lock_enter`/`muc_task_lock_leave` unconditionally (previously only under
+  `MUC_TASK_DEBUG`), so `lock{}` raises `lock_depth` in release builds too and safepoint
+  preemption cannot cut a shared-class critical section (matches `SpinLock`).
+- **#586** `runtime/task/muc_task.c`: blocking jobs start with cleared per-context state on
+  the reused worker root task (task-local slot, cancel/finish flags, lock depth, preemption
+  bookkeeping, exception record), so task-local values no longer leak between consecutive
+  blocking jobs.
+- **#587** `muc_task.c`: detached `std.thread` roots release their boundary exception
+  record on both detach paths (thread observes `detached` at exit; `muc_rt_thread_detach`
+  after finish) instead of leaking the payload.
+- **#588** `muc_task.c`: the blocking pool tracks `queue_length` and grows when queued jobs
+  outnumber idle workers, and always signals an idle worker when one exists; a warmed idle
+  worker no longer prevents growth for back-to-back jobs (was serializing/deadlocking
+  pairs under `MUC_BLOCKING_THREADS`).
+- **CI (linux-arm64 link)**: `muc_rt_descriptor_name`/`muc_rt_descriptor_name_len` moved
+  from `muc_task.c` into `runtime/task/descriptor_name.c`; embedded as
+  `kTaskDescriptorNameSource`, compiled as a task-runtime object for generated programs,
+  and compiled unconditionally into `muc_unit_tests` (the exception-runtime unit test
+  referenced them on targets without the x86_64 task runtime backend).
+- Tests: unit `gate_lock_depth_is_tracked_in_release_builds`,
+  `gate_lock_blocks_safepoint_preemption`,
+  `blocking_pool_grows_when_queued_jobs_exceed_idle_workers`,
+  `blocking_jobs_start_with_cleared_task_local`,
+  `detached_thread_releases_boundary_exception_before_exit`,
+  `detached_thread_releases_boundary_exception_after_finish`.
+  Windows unit 703/703, CTest 348/348; Linux (WSL2) unit 701/701, CTest 349/349.
+- Performance/size: no codegen or layout change; `lock{}` enter/exit adds one TLS-relative
+  lock_depth increment/decrement in release, and the blocking pool compares a counter.
+  No L1 benchmark or linked-size comparison was run, so no faster/smaller claim is made.
+
 #### build 927 — 2026-12-26
 
 Linux (WSL2) validation of the concurrency runtime; fix static-TLS inflation from the

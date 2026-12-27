@@ -9,6 +9,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <thread>
 #include <vector>
@@ -1744,5 +1745,233 @@ MU_TEST(task, thread_join_null_outputs_releases_boundary_exception) {
   CHECK(handle != nullptr);
   CHECK_EQ(muc_rt_thread_join(handle, nullptr, nullptr, nullptr), MUC_TASK_OK);
   CHECK_EQ(thread_drop_calls, 1);
+  muc_task_runtime_shutdown();
+}
+
+namespace {
+
+void set_blocking_threads_env(const char* value) {
+#if defined(_WIN32)
+  _putenv_s("MUC_BLOCKING_THREADS", value);
+#else
+  setenv("MUC_BLOCKING_THREADS", value, 1);
+#endif
+}
+
+void clear_blocking_threads_env() {
+#if defined(_WIN32)
+  _putenv_s("MUC_BLOCKING_THREADS", "");
+#else
+  unsetenv("MUC_BLOCKING_THREADS");
+#endif
+}
+
+struct BlockingGrowthProbe {
+  alignas(8) std::uint32_t a_started = 0;
+  alignas(8) std::uint32_t a_release = 0;
+  alignas(8) std::uint32_t b_started = 0;
+};
+
+void blocking_growth_waiter_job(void* argument) {
+  auto* probe = static_cast<BlockingGrowthProbe*>(argument);
+  __atomic_fetch_add(&probe->a_started, 1u, __ATOMIC_RELEASE);
+  muc_rt_wake32(&probe->a_started, -1);
+  while (__atomic_load_n(&probe->a_release, __ATOMIC_ACQUIRE) == 0u) {
+    if (muc_rt_wait32(&probe->a_release, 0u, -1) != MUC_WAIT_OK) break;
+  }
+}
+
+void blocking_growth_setter_job(void* argument) {
+  auto* probe = static_cast<BlockingGrowthProbe*>(argument);
+  __atomic_store_n(&probe->b_started, 1u, __ATOMIC_RELEASE);
+  muc_rt_wake32(&probe->b_started, -1);
+}
+
+int blocking_local_marker = 0;
+
+void blocking_set_local_job(void* argument) {
+  (void)argument;
+  muc_task_local_set(&blocking_local_marker);
+}
+
+void blocking_read_local_job(void* argument) {
+  *static_cast<int*>(argument) = (muc_task_local_get() == nullptr) ? 1 : 0;
+}
+
+struct DetachedExceptionProbe {
+  std::atomic<int> armed{0};
+  std::atomic<int> release{0};
+};
+
+void detached_exception_holding_entry(void* argument) {
+  auto* probe = static_cast<DetachedExceptionProbe*>(argument);
+  static int descriptor_storage = 0;
+  static int payload_storage = 0;
+  muc_task_set_exception_drop(&descriptor_storage, &payload_storage, thread_drop_hook);
+  probe->armed.store(1, std::memory_order_release);
+  while (probe->release.load(std::memory_order_acquire) == 0) std::this_thread::yield();
+}
+
+void detached_exception_fast_entry(void* argument) {
+  (void)argument;
+  static int descriptor_storage = 0;
+  static int payload_storage = 0;
+  muc_task_set_exception_drop(&descriptor_storage, &payload_storage, thread_drop_hook);
+}
+
+}  // namespace
+
+MU_TEST(task, blocking_pool_grows_when_queued_jobs_exceed_idle_workers) {
+  // Issue #588: with a warmed idle worker, two back-to-back jobs (first blocks, second
+  // quick) must still run in parallel when the pool cap allows it.
+  set_blocking_threads_env("4");
+  CHECK_EQ(init_single(), MUC_TASK_OK);
+  void* warm = muc_task_blocking_spawn_handle(blocking_quiet_entry, nullptr, nullptr);
+  CHECK(warm != nullptr);
+  CHECK_EQ(muc_task_blocking_join(warm, nullptr), MUC_TASK_OK);
+  // Let the pool worker return to its condvar so it is counted as idle before the burst.
+  std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  BlockingGrowthProbe probe;
+  void* first = muc_task_blocking_spawn_handle(blocking_growth_waiter_job, &probe, nullptr);
+  CHECK(first != nullptr);
+  void* second = muc_task_blocking_spawn_handle(blocking_growth_setter_job, &probe, nullptr);
+  CHECK(second != nullptr);
+  CHECK(wait_until_at_least(&probe.a_started, 1u));
+  // The quick job must start while the waiter job is still blocked on its gate.
+  CHECK(wait_until_at_least(&probe.b_started, 1u));
+  __atomic_store_n(&probe.a_release, 1u, __ATOMIC_RELEASE);
+  muc_rt_wake32(&probe.a_release, -1);
+  CHECK_EQ(muc_task_blocking_join(first, nullptr), MUC_TASK_OK);
+  CHECK_EQ(muc_task_blocking_join(second, nullptr), MUC_TASK_OK);
+  clear_blocking_threads_env();
+  muc_task_runtime_shutdown();
+}
+
+MU_TEST(task, blocking_jobs_start_with_cleared_task_local) {
+  // Issue #586: each blocking job is an independent execution context. The worker root
+  // task is reused across jobs, so it must not carry the previous job's task-local slot.
+  set_blocking_threads_env("1");
+  CHECK_EQ(init_single(), MUC_TASK_OK);
+  void* first = muc_task_blocking_spawn_handle(blocking_set_local_job, nullptr, nullptr);
+  CHECK(first != nullptr);
+  CHECK_EQ(muc_task_blocking_join(first, nullptr), MUC_TASK_OK);
+  int clear = -1;
+  void* second = muc_task_blocking_spawn_handle(blocking_read_local_job, &clear, nullptr);
+  CHECK(second != nullptr);
+  CHECK_EQ(muc_task_blocking_join(second, nullptr), MUC_TASK_OK);
+  CHECK_EQ(clear, 1);
+  clear_blocking_threads_env();
+  muc_task_runtime_shutdown();
+}
+
+MU_TEST(task, detached_thread_releases_boundary_exception_before_exit) {
+  // Issue #587 path 1: detach happens while the thread is still running, so the thread
+  // itself observes `detached` and must release its boundary exception record.
+  CHECK_EQ(init_single(), MUC_TASK_OK);
+  thread_drop_calls = 0;
+  DetachedExceptionProbe probe;
+  void* handle = muc_rt_thread_spawn(detached_exception_holding_entry, &probe, nullptr);
+  CHECK(handle != nullptr);
+  for (int i = 0; i < 2000 && probe.armed.load(std::memory_order_acquire) == 0; ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  CHECK_EQ(probe.armed.load(), 1);
+  muc_rt_thread_detach(handle);
+  probe.release.store(1, std::memory_order_release);
+  for (int i = 0; i < 2000 && thread_drop_calls == 0; ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  CHECK_EQ(thread_drop_calls, 1);
+  // Let the detached thread finish freeing its handle before shutting the runtime down.
+  std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  muc_task_runtime_shutdown();
+}
+
+MU_TEST(task, detached_thread_releases_boundary_exception_after_finish) {
+  // Issue #587 path 2: the thread finishes before detach; the detach call joins it and
+  // must release the boundary exception record that no join receiver will ever read.
+  CHECK_EQ(init_single(), MUC_TASK_OK);
+  thread_drop_calls = 0;
+  void* handle = muc_rt_thread_spawn(detached_exception_fast_entry, nullptr, nullptr);
+  CHECK(handle != nullptr);
+  for (int i = 0; i < 2000 && muc_rt_thread_is_finished(handle) == 0; ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  CHECK_EQ(muc_rt_thread_is_finished(handle), 1);
+  muc_rt_thread_detach(handle);
+  CHECK_EQ(thread_drop_calls, 1);
+  muc_task_runtime_shutdown();
+}
+
+MU_TEST(task, gate_lock_depth_is_tracked_in_release_builds) {
+  // Issue #585: gate lock{} must raise lock_depth in release builds too, not only under
+  // MUC_TASK_DEBUG; both nested depth and full release must be reflected.
+  CHECK_EQ(init_single(), MUC_TASK_OK);
+  CHECK_EQ(muc_task_current_lock_depth(), 0);
+  void* slot = nullptr;
+  void* gate = muc_rt_gate_acquire(&slot);
+  CHECK(gate != nullptr);
+  CHECK_EQ(muc_task_current_lock_depth(), 1);
+  void* nested = muc_rt_gate_acquire(&slot);
+  CHECK(nested == gate);
+  CHECK_EQ(muc_task_current_lock_depth(), 2);
+  muc_rt_gate_release(nested);
+  CHECK_EQ(muc_task_current_lock_depth(), 1);
+  muc_rt_gate_release(gate);
+  CHECK_EQ(muc_task_current_lock_depth(), 0);
+  muc_rt_gate_destroy(slot);
+  muc_task_runtime_shutdown();
+}
+
+namespace {
+
+struct GatePreemptProbe {
+  void* slot = nullptr;
+  std::atomic<int> done{0};
+  std::atomic<int> polls{0};
+  int saw_done_inside_gate = 0;
+  int acquire_failed = 0;
+};
+
+void gate_preempt_holder_entry(void* argument) {
+  auto* probe = static_cast<GatePreemptProbe*>(argument);
+  void* gate = muc_rt_gate_acquire(&probe->slot);
+  if (gate == nullptr) {
+    probe->acquire_failed = 1;
+    return;
+  }
+  for (int i = 0; i < 20000000; ++i) {
+    muc_task_stack_check();  // what generated Mulan function entries call
+    probe->polls.fetch_add(1, std::memory_order_relaxed);
+    if (probe->done.load(std::memory_order_acquire) != 0) {
+      probe->saw_done_inside_gate = 1;
+      break;
+    }
+  }
+  muc_rt_gate_release(gate);
+}
+
+void gate_preempt_setter_entry(void* argument) {
+  static_cast<GatePreemptProbe*>(argument)->done.store(1, std::memory_order_release);
+}
+
+}  // namespace
+
+MU_TEST(task, gate_lock_blocks_safepoint_preemption) {
+  // Issue #585 behavior: with safepoint preemption enabled, a task looping inside a gate
+  // critical section must not be preempted; the setter only runs after the gate releases.
+  CHECK_EQ(init_single(), MUC_TASK_OK);
+  GatePreemptProbe probe;
+  MucTask* holder = nullptr;
+  MucTask* setter = nullptr;
+  CHECK_EQ(muc_task_spawn(gate_preempt_holder_entry, &probe, 0, &holder), MUC_TASK_OK);
+  CHECK_EQ(muc_task_spawn(gate_preempt_setter_entry, &probe, 0, &setter), MUC_TASK_OK);
+  CHECK_EQ(muc_task_join(holder, nullptr), MUC_TASK_OK);
+  CHECK_EQ(muc_task_join(setter, nullptr), MUC_TASK_OK);
+  CHECK_EQ(probe.acquire_failed, 0);
+  CHECK_EQ(probe.saw_done_inside_gate, 0);
+  CHECK(probe.polls.load() > 0);
+  CHECK_EQ(probe.done.load(), 1);
+  muc_rt_gate_destroy(probe.slot);
   muc_task_runtime_shutdown();
 }

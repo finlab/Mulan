@@ -303,7 +303,8 @@ bool ensure_task_runtime(const TargetInfo& target, const std::string& cc,
                           runtime_src::kTaskSyncHeader +
                           runtime_src::kTaskContextHeader +
                           runtime_src::kTaskSource +
-                          runtime_src::kTaskContextSource + target.triple + cc +
+                          runtime_src::kTaskContextSource +
+                          runtime_src::kTaskDescriptorNameSource + target.triple + cc +
                           (debug_assertions ? "|debug" : "|release");
   std::ostringstream name;
   name << std::hex << fnv1a(key);
@@ -324,13 +325,15 @@ bool ensure_task_runtime(const TargetInfo& target, const std::string& cc,
 
   const std::filesystem::path source = directory / "muc_task.c";
   const std::filesystem::path context = directory / "muc_context_x86_64.S";
+  const std::filesystem::path descriptor = directory / "descriptor_name.c";
   if (!write_if_changed(directory / "muc_task.h", runtime_src::kTaskHeader, error) ||
       !write_if_changed(directory / "muc_task_sync.h",
                         runtime_src::kTaskSyncHeader, error) ||
       !write_if_changed(directory / "muc_context.h", runtime_src::kTaskContextHeader,
                         error) ||
       !write_if_changed(source, runtime_src::kTaskSource, error) ||
-      !write_if_changed(context, runtime_src::kTaskContextSource, error)) {
+      !write_if_changed(context, runtime_src::kTaskContextSource, error) ||
+      !write_if_changed(descriptor, runtime_src::kTaskDescriptorNameSource, error)) {
     return false;
   }
 
@@ -371,9 +374,14 @@ bool ensure_task_runtime(const TargetInfo& target, const std::string& cc,
   };
   const std::filesystem::path source_object = directory / "muc_task.o";
   const std::filesystem::path context_object = directory / "muc_context_x86_64.o";
-  if (!compile(source, source_object) || !compile(context, context_object)) return false;
+  const std::filesystem::path descriptor_object = directory / "descriptor_name.o";
+  if (!compile(source, source_object) || !compile(context, context_object) ||
+      !compile(descriptor, descriptor_object)) {
+    return false;
+  }
   objects.push_back(source_object);
   objects.push_back(context_object);
+  objects.push_back(descriptor_object);
   return true;
 }
 

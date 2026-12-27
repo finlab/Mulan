@@ -1725,6 +1725,11 @@ static void os_thread_main(MucOsThread* handle) {
   mutex_unlock(&g_runtime.lock);
   tls_current = NULL;
   if (detached) {
+    // A detached thread has no join receiver: release its boundary exception record here
+    // instead of leaking the payload (the drop hook runs outside the scheduler lock).
+    if (root->exception_present) {
+      release_exception_record(root->exception_payload, root->exception_drop);
+    }
 #if defined(_WIN32)
     CloseHandle(handle->thread);
 #endif
@@ -1821,8 +1826,14 @@ void muc_rt_thread_detach(void* handle_ptr) {
   mutex_unlock(&g_runtime.lock);
   if (finished) {
     // The thread already passed its detached check: join it (to close the OS handle and
-    // wait for its exit) and release the record here.
+    // wait for its exit) and release the record here. Its boundary exception has no
+    // receiver, so release the payload instead of leaking it.
     thread_join(&handle->thread);
+    MucTask* root = &handle->root_task;
+    if (root->exception_present) {
+      release_exception_record(root->exception_payload, root->exception_drop);
+      root->exception_present = 0;
+    }
     free(handle->name);
     free(handle);
   }
@@ -1912,6 +1923,7 @@ typedef struct MucBlockingPool {
   MucCond cond;
   MucBlockingJob* head;
   MucBlockingJob* tail;
+  size_t queue_length;
   MucBlockingWorkerNode* workers;
   size_t worker_count;
   size_t idle_workers;
@@ -1960,7 +1972,26 @@ static void blocking_worker_main(void* argument) {
     MucBlockingJob* job = g_blocking.head;
     g_blocking.head = job->next;
     if (g_blocking.head == NULL) g_blocking.tail = NULL;
+    g_blocking.queue_length -= 1;
     mutex_unlock(&g_blocking.lock);
+    // Each blocking job is an independent execution context: do not let per-context state
+    // from the previous job leak through the reused worker root task (task-local slot,
+    // cancel/finish flags, lock depth, preemption bookkeeping, stale exception record).
+    {
+      MucTask* worker_root = current_task_tls();
+      if (worker_root != NULL) {
+        worker_root->local = NULL;
+        worker_root->lock_depth = 0;
+        worker_root->slice_start_ns = 0;
+        worker_root->poll_ticks = 0;
+        worker_root->cancel_flag = 0;
+        worker_root->finish_word = 0;
+        worker_root->exception_present = 0;
+        worker_root->exception_type = NULL;
+        worker_root->exception_payload = NULL;
+        worker_root->exception_drop = NULL;
+      }
+    }
     job->entry(job->argument);
     // The compiler-generated boundary wrapper captured any uncaught exception into the
     // worker root task's record. Move it to a tracked job's outcome; an untracked job has
@@ -2058,14 +2089,20 @@ static MucBlockingJob* blocking_submit(MucBlockingEntry entry, void* argument,
     g_blocking.tail->next = job;
   }
   g_blocking.tail = job;
-  if (g_blocking.idle_workers == 0 && g_blocking.worker_count < g_blocking.max_workers) {
+  g_blocking.queue_length += 1;
+  // Wake a sleeping worker for the queued job, then grow the pool only when the queued
+  // jobs outnumber the workers still waiting to pick one up. Comparing against the queue
+  // (not just idle_workers == 0) covers the window where a sleeping worker has been
+  // signaled for an earlier job but has not dequeued it yet.
+  if (g_blocking.idle_workers > 0) cond_signal(&g_blocking.cond);
+  if (g_blocking.queue_length > g_blocking.idle_workers &&
+      g_blocking.worker_count < g_blocking.max_workers) {
     node = (MucBlockingWorkerNode*)malloc(sizeof(*node));
     if (node != NULL) {
       g_blocking.worker_count += 1;
       spawn_worker = 1;
     }
   }
-  if (!spawn_worker) cond_signal(&g_blocking.cond);
   mutex_unlock(&g_blocking.lock);
 
   if (spawn_worker) {
@@ -2079,6 +2116,7 @@ static MucBlockingJob* blocking_submit(MucBlockingEntry entry, void* argument,
       if (g_blocking.worker_count == 0 && g_blocking.head == job) {
         g_blocking.head = job->next;
         if (g_blocking.head == NULL) g_blocking.tail = NULL;
+        g_blocking.queue_length -= 1;
         abandoned = 1;
       }
       if (g_blocking.idle_workers > 0) cond_signal(&g_blocking.cond);
@@ -2840,21 +2878,6 @@ void muc_rt_exception_release(void* payload, void* drop) {
   void (*release)(void*) = NULL;
   memcpy(&release, &drop, sizeof(release));
   release(payload);
-}
-
-// Descriptor queries live in the always-linked task runtime so pending/none builds can
-// inspect aggregated Error values without pulling in the unwinding runtime. The
-// descriptor prefix is shared with compiler-emitted EH metadata: uint64 magic, then name.
-const char* muc_rt_descriptor_name(const void* type_descriptor) {
-  const char* name = NULL;
-  if (type_descriptor != NULL) {
-    memcpy(&name, (const unsigned char*)type_descriptor + sizeof(uint64_t), sizeof(name));
-  }
-  return (name != NULL) ? name : "";
-}
-
-uint64_t muc_rt_descriptor_name_len(const void* type_descriptor) {
-  return (uint64_t)strlen(muc_rt_descriptor_name(type_descriptor));
 }
 
 int muc_task_current_stack_bounds(void** out_low, void** out_high) {
