@@ -6690,6 +6690,49 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 929 — 2026-12-27
+
+Fix #589–#592 (big-frame catch/park unwinding, large fixed-array crash, thread id
+publication, unsafe unit-variable null/empty-array initializers).
+
+- **#589** `runtime/task/muc_context_x86_64.S`: `muc_ctx_switch` now saves the live TEB
+  stack bounds (StackBase/StackLimit/DeallocationStack) into the outgoing context before
+  switching. The main root task shares the main OS stack, which grows on demand; the
+  StackLimit captured at init went stale after a park/resume, so `RtlUnwindEx` rejected
+  valid frames with STATUS_BAD_STACK (big frame + catch + park + throw).
+- **#590** `src/hir/builder/convert.cpp`: `default_value` for static arrays with an
+  all-zero default element type emits one `HirZero` instead of an element-by-element
+  `HirArrayLiteral` (a `byte[65535]` default used to expand 65535 temporaries into the
+  MIR/IR and crash LLVM's SelectionDAG). `src/codegen` (`codegen_stmt.cpp` /
+  `codegen_expr.cpp`): aggregate assignments and clears at or above 4096 bytes lower to
+  `memset`/`memmove` instead of large aggregate SSA load/store (LLVM's SelectionDAG
+  crashes on large aggregate loads/stores); new `large_aggregate_bytes` helper.
+- **#591** `runtime/task/muc_task.c`: publish `os_thread_id` in `muc_rt_thread_spawn`
+  right after creating the OS thread (`GetThreadId` on Windows, the `pthread_create`
+  `pthread_t` on POSIX), so `Thread::id()` is valid as soon as spawn returns.
+- **#592** `src/hir/builder/globals.cpp`: only attempt the static-data path for scalar and
+  static-array types; `unsafe T x = null;` / `= []` for pointers, class handles and
+  dynamic arrays now fall through to the runtime-initialized unit object path instead of
+  being silently dropped (the declaration disappeared and uses reported unknown name).
+- **Pending-mode EH state** `src/codegen/codegen_runtime.cpp`: `muc_exc_value`,
+  `muc_exc_tag`, `muc_exc_pending`, `muc_exc_message` and `muc_exc_message_len` are now
+  thread-local globals. They were module globals shared by all carrier threads, so
+  concurrent throws/catches in pending mode clobbered each other's pending state
+  (observed as intermittently uncaught NullReferenceException / OutOfMemoryException in
+  `std_b4_tools` / `join_all` on Windows, 7–9% of runs; reproduced at `54e8618b`).
+- **Test race** `para_for_move_capture`: the `frees`/`moves` counters use `std.atomic`
+  (`atomic_fetch_add`/`atomic_load`); parallel element destructors previously incremented
+  plain globals and lost updates.
+- Tests: regressions `bigframe_catch_park_throw`, `large_fixed_array_struct`,
+  `std_thread_id_immediate`, `unsafe_unit_null_init`; unit
+  `thread_id_is_published_before_spawn_returns`. Windows unit 706/706, CTest 348/348;
+  Linux (WSL2) unit 704/704, CTest 349/349.
+- Performance/size: x86_64 codegen for small aggregates is unchanged; aggregate copies
+  ≥ 4096 bytes now call memset/memmove (the same lowering LLVM performs for large
+  aggregates); thread spawn adds one atomic store; default zero-init of large arrays uses
+  one zero value instead of per-element temporaries. No L1 benchmark was run; no
+  faster/smaller claim is made.
+
 #### build 928 — 2026-12-27
 
 Concurrency runtime P2 fixes (#585–#588), non-x86_64 CI fixes, and detached-lifetime test de-flake.

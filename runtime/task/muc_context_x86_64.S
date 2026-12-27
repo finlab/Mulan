@@ -36,6 +36,16 @@ muc_ctx_switch:
   fnstcw 164(%rsp)
 
   movq %rsp, 0(%rcx)
+  // Keep the outgoing context's TEB stack snapshot current: the main root task shares the
+  // main OS stack, which grows on demand, so the StackLimit captured at init goes stale
+  // once the stack deepens. Stale limits make RtlUnwindEx reject valid frames with
+  // STATUS_BAD_STACK after a park/resume cycle.
+  movq %gs:8, %rax
+  movq %rax, 8(%rcx)
+  movq %gs:16, %rax
+  movq %rax, 16(%rcx)
+  movq %gs:0x1478, %rax
+  movq %rax, 24(%rcx)
   movq 8(%rdx), %rax
   movq %rax, %gs:8
   movq 16(%rdx), %rax

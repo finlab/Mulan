@@ -160,6 +160,8 @@ class Generator {
   llvm::Function* delegate_thunk(FuncId id);
   llvm::Value* operand(llvm::IRBuilder<>& builder, const mir::Operand& value);
   llvm::Value* rvalue(llvm::IRBuilder<>& builder, const mir::Rvalue& value);
+  // Byte size of an aggregate value that is copied/zeroed as a byte block; 0 otherwise.
+  [[nodiscard]] std::uint64_t large_aggregate_bytes(TypeId type) const;
   llvm::Value* lower_unary(llvm::IRBuilder<>& builder, UnaryOp op, llvm::Value* value,
                            TypeId type_id);
   llvm::Value* compare(llvm::IRBuilder<>& builder, BinaryOp op, llvm::Value* lhs,

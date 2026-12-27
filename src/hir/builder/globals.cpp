@@ -48,7 +48,15 @@ void HirBuilder::declare_global_vars() {
       const ast::Visibility visibility = effective_visibility(declaration->visibility);
       if (declaration->init != nullptr) {
         // A compile-time constant initializer becomes static storage (no runtime init).
-        if (is_static_data_expr(*declaration->init)) {
+        // Only scalar/static-array types have a static data representation: null and empty
+        // array literals are static-data expressions but must fall through to the
+        // runtime-initialized unit object path for pointers, class handles and dynamic
+        // arrays (otherwise the variable is registered nowhere and later lookups fail).
+        const TypeId base = types_.unqualified(type);
+        const bool static_data_type =
+            types_.is_integer(base) || types_.is_float(base) || types_.is_bool(base) ||
+            types_.is_enum(base) || types_.kind(base) == TypeKind::Array;
+        if (static_data_type && is_static_data_expr(*declaration->init)) {
           auto bytes = eval_static_data(*declaration->init, type);
           if (!bytes.has_value()) continue;
           (void)register_static_unit_data(declaration->name, type, /*is_const=*/false,

@@ -1805,6 +1805,16 @@ void* muc_rt_thread_spawn(MucThreadEntry entry, void* argument, void (*release)(
     free(handle);
     return NULL;
   }
+  // Publish the OS thread id before the handle escapes: the child may not have run yet,
+  // and Thread::id() must be valid as soon as spawn returns. The child stores the same
+  // value again from os_thread_main.
+#if defined(_WIN32)
+  __atomic_store_n(&handle->os_thread_id, (uint64_t)GetThreadId(handle->thread),
+                   __ATOMIC_RELEASE);
+#else
+  __atomic_store_n(&handle->os_thread_id, (uint64_t)(uintptr_t)handle->thread,
+                   __ATOMIC_RELEASE);
+#endif
   return handle;
 }
 

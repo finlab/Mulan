@@ -95,8 +95,24 @@ namespace codegen_detail {
   }
 
 
-  llvm::Value* Generator::rvalue(llvm::IRBuilder<>& builder, const mir::Rvalue& value) {
-    return std::visit(
+  std::uint64_t Generator::large_aggregate_bytes(TypeId type) const {
+    const TypeId base = types_.unqualified(type);
+    switch (types_.kind(base)) {
+      case TypeKind::Array:
+      case TypeKind::Struct:
+      case TypeKind::Union:
+      case TypeKind::Variant: {
+        const std::uint64_t bytes = (types_.info(base).bits + 7) / 8;
+        // LLVM's SelectionDAG crashes on large aggregate loads/stores (observed from
+        // 65535-byte fields upward); route large aggregates through memcpy/memset.
+        return bytes >= 4096 ? bytes : 0;
+      }
+      default: return 0;
+    }
+  }
+
+
+  llvm::Value* Generator::rvalue(llvm::IRBuilder<>& builder, const mir::Rvalue& value) {    return std::visit(
         [&](const auto& data) -> llvm::Value* {
           using T = std::decay_t<decltype(data)>;
           if constexpr (std::is_same_v<T, mir::Operand>) {

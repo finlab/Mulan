@@ -2,6 +2,7 @@ unit para_for_move_capture;
 
 use cstd.stdio;
 use std.mem;
+use std.atomic;
 
 // S16.1.R06.4 / S16.2.R02.3: a `para for` element binding can transfer a move-only
 // element into each task environment.
@@ -20,8 +21,8 @@ nocopy struct Res {
     Res(move Res o) {
         p = o.p;
         o.p = null;
-        // SAFETY: test driver owns the counter.
-        unsafe { moves += 1; }
+        // SAFETY: test driver owns the counter; tasks run on different carriers.
+        unsafe { atomic_fetch_add(&moves, 1, MemoryOrder.Relaxed); }
     }
     void operator=(move Res o) {
         if p != null {
@@ -36,8 +37,8 @@ nocopy struct Res {
             // SAFETY: this value owns the buffer.
             unsafe { mu_free(p as void*); }
             p = null;
-            // SAFETY: test driver owns the counter.
-            unsafe { frees += 1; }
+            // SAFETY: test driver owns the counter; destructors run on parallel carriers.
+            unsafe { atomic_fetch_add(&frees, 1, MemoryOrder.Relaxed); }
         }
     }
 }
@@ -53,7 +54,10 @@ int main() {
                 return 1;
             }
         }
-        if frees != 3 { printf(c"expr frees %d\n", frees); return 2; }
+        int freed = 0;
+        // SAFETY: read of the test counter through its atomic API.
+        unsafe { freed = atomic_load(&frees, MemoryOrder.Acquire); }
+        if freed != 3 { printf(c"expr frees %d\n", freed); return 2; }
 
         {
             Res[2] a = [Res(4), Res(5)];
@@ -61,7 +65,9 @@ int main() {
                 if x.p[0] < 4 { puts(c"bad stmt element"); }
             }
         }
-        if frees != 5 { printf(c"stmt frees %d\n", frees); return 3; }
+        // SAFETY: read of the test counter through its atomic API.
+        unsafe { freed = atomic_load(&frees, MemoryOrder.Acquire); }
+        if freed != 5 { printf(c"stmt frees %d\n", freed); return 3; }
         puts(c"para for move capture ok");
     }
     return 0;

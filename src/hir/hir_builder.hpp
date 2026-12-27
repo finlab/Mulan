@@ -631,6 +631,9 @@ class HirBuilder {
   // pointer/function/delegate null, union zero bytes, variant first alternative, static
   // array recursive default, struct default constructor or field defaults.
   [[nodiscard]] HirExprId default_value(TypeId type, Span span);
+  // True when `default_value(type)` is the all-zero bit pattern. Used to emit one HirZero
+  // for large default-initialized static arrays instead of expanding every element.
+  [[nodiscard]] bool default_value_is_zero(TypeId type);
   // Evaluates a const field's default member initializer in the declaring unit/owner context.
   [[nodiscard]] HirExprId build_default_member_initializer(
       const ast::StructDecl* declaration, TypeId owner, const ast::FieldDecl& field,

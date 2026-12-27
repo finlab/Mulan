@@ -52,6 +52,34 @@ HirExprId HirBuilder::default_field_value(TypeId type, Span span) {
   return default_value(type, span);
 }
 
+bool HirBuilder::default_value_is_zero(TypeId type) {
+  const TypeId base = types_.unqualified(type);
+  switch (types_.kind(base)) {
+    case TypeKind::Bool:
+    case TypeKind::Pointer:
+    case TypeKind::Class:
+    case TypeKind::Interface:
+    case TypeKind::DynamicInterface:
+    case TypeKind::FunctionPointer:
+    case TypeKind::Delegate:
+    case TypeKind::DynamicArray:
+    case TypeKind::Weak:
+    case TypeKind::Null:
+    case TypeKind::Union:
+      return true;
+    case TypeKind::Enum: {
+      const auto& variants = types_.info(base).variants;
+      return variants.empty() || variants.front().value == 0;
+    }
+    case TypeKind::Array:
+      return default_value_is_zero(types_.info(base).element);
+    default:
+      // Integer, float, and any other type whose default_value falls back to zero_expr.
+      // Structs (user/default field initializers) and variants stay conservative.
+      return types_.is_integer(base) || types_.is_float(base);
+  }
+}
+
 void HirBuilder::check_default_member_initializer_order(
     const ast::StructDecl* declaration, std::size_t field_index,
     const ast::Expr& value_expr) {
@@ -283,6 +311,11 @@ HirExprId HirBuilder::default_value(TypeId type, Span span) {
     }
     case TypeKind::Array: {
       const auto& array = types_.info(base);
+      if (default_value_is_zero(array.element)) {
+        // All-zero default: one zero value instead of an element literal (a large buffer
+        // such as byte[65535] must not expand 65535 temporaries into the MIR/IR).
+        return zero_expr(base, span);
+      }
       std::uint64_t total_elements = 0;
       if (!static_array_element_count(base, kMaxExpandedArrayElements,
                                       total_elements)) {

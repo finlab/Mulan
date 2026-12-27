@@ -1,0 +1,2 @@
+@requires parallel-para
+thread id ok

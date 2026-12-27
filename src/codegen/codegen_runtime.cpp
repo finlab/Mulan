@@ -701,6 +701,13 @@ namespace codegen_detail {
     exc_message_len_ = new llvm::GlobalVariable(
         *module_, i64, false, llvm::GlobalValue::InternalLinkage,
         llvm::ConstantInt::get(i64, 0), "muc_exc_message_len");
+    // Pending-mode exception state is per execution thread: concurrent carrier tasks
+    // throwing/catching on different OS threads must not clobber each other's pending
+    // flag, tag, payload or message.
+    for (llvm::GlobalVariable* state :
+         {exc_value_, exc_tag_, exc_pending_, exc_message_, exc_message_len_}) {
+      state->setThreadLocalMode(llvm::GlobalValue::GeneralDynamicTLSModel);
+    }
 
     copy_hook_ = llvm::Function::Create(
         llvm::FunctionType::get(llvm::Type::getVoidTy(context_),

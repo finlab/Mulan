@@ -1975,3 +1975,36 @@ MU_TEST(task, gate_lock_blocks_safepoint_preemption) {
   muc_rt_gate_destroy(probe.slot);
   muc_task_runtime_shutdown();
 }
+
+namespace {
+
+struct ThreadIdProbe {
+  std::atomic<int> release{0};
+  std::atomic<int> ready{0};
+  uint64_t current_id = 0;
+};
+
+void thread_id_probe_entry(void* argument) {
+  auto* probe = static_cast<ThreadIdProbe*>(argument);
+  probe->ready.store(1, std::memory_order_release);
+  while (probe->release.load(std::memory_order_acquire) == 0) std::this_thread::yield();
+  probe->current_id = muc_rt_thread_current_id();
+}
+
+}  // namespace
+
+MU_TEST(task, thread_id_is_published_before_spawn_returns) {
+  // Issue #591: Thread::id() must not be 0 when called right after spawn returns.
+  CHECK_EQ(init_single(), MUC_TASK_OK);
+  ThreadIdProbe probe;
+  void* handle = muc_rt_thread_spawn(thread_id_probe_entry, &probe, nullptr);
+  CHECK(handle != nullptr);
+  const uint64_t published = muc_rt_thread_id_of(handle);
+  CHECK(published != 0u);
+  CHECK(published != muc_rt_thread_current_id());
+  probe.release.store(1, std::memory_order_release);
+  CHECK_EQ(muc_rt_thread_join(handle, nullptr, nullptr, nullptr), MUC_TASK_OK);
+  CHECK_EQ(probe.ready.load(), 1);
+  CHECK_EQ(probe.current_id, published);
+  muc_task_runtime_shutdown();
+}

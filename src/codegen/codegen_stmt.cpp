@@ -60,6 +60,29 @@ namespace codegen_detail {
         [&](const auto& data) {
           using T = std::decay_t<decltype(data)>;
           if constexpr (std::is_same_v<T, mir::AssignStmt>) {
+            TypeId assigned_type = types_.error_type();
+            if (const auto* zero = std::get_if<mir::ZeroRvalue>(&data.rvalue)) {
+              assigned_type = zero->type;
+            } else if (const auto* source = std::get_if<mir::Operand>(&data.rvalue)) {
+              assigned_type = source->type;
+            }
+            if (const std::uint64_t bytes = large_aggregate_bytes(assigned_type);
+                bytes != 0) {
+              const llvm::Align align(std::max<std::uint64_t>(
+                  1, types_.info(types_.unqualified(assigned_type)).align));
+              llvm::Value* address = place_address(builder, data.place);
+              if (std::holds_alternative<mir::ZeroRvalue>(data.rvalue)) {
+                builder.CreateMemSet(address, builder.getInt8(0), bytes, align);
+                return;
+              }
+              if (const auto* source = std::get_if<mir::Operand>(&data.rvalue)) {
+                if (const auto* source_place = std::get_if<mir::Place>(&source->value)) {
+                  llvm::Value* source_address = place_address(builder, *source_place);
+                  builder.CreateMemMove(address, align, source_address, align, bytes);
+                  return;
+                }
+              }
+            }
             llvm::Value* value = rvalue(builder, data.rvalue);
             if (value != nullptr) {
               TypeId niche_type;
@@ -81,7 +104,13 @@ namespace codegen_detail {
             }
           } else if constexpr (std::is_same_v<T, mir::ClearStmt>) {
             llvm::Value* address = place_address(builder, data.place);
-            builder.CreateStore(llvm::Constant::getNullValue(type(data.type)), address);
+            if (const std::uint64_t bytes = large_aggregate_bytes(data.type); bytes != 0) {
+              const llvm::Align align(std::max<std::uint64_t>(
+                  1, types_.info(types_.unqualified(data.type)).align));
+              builder.CreateMemSet(address, builder.getInt8(0), bytes, align);
+            } else {
+              builder.CreateStore(llvm::Constant::getNullValue(type(data.type)), address);
+            }
           } else if constexpr (std::is_same_v<T, mir::CheckBoundsStmt>) {
             llvm::Value* index = operand(builder, data.index);
             llvm::Type* index_type = type(types_.isize_type());
