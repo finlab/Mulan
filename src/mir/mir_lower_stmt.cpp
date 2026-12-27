@@ -918,6 +918,9 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
           spawn.delegate = mir::Operand{
               delegate_type, mir::Place{MirLocalId{data.delegate.value()}, {}}};
           spawn.destination = MirLocalId{data.handle.value()};
+          const TypeId stack_type = function_->locals[data.stack_bytes.value()].type;
+          spawn.stack_bytes = mir::Operand{
+              stack_type, mir::Place{MirLocalId{data.stack_bytes.value()}, {}}};
           emit(mir::Stmt{statement.span, std::move(spawn)});
         } else if constexpr (std::is_same_v<T, hir::HirThreadSpawn>) {
           mir::ThreadSpawnStmt spawn;

@@ -514,6 +514,10 @@ namespace mir_verify_detail {
                                    std::is_same_v<T, mir::ThreadSpawnStmt>) {
                 check_operand_initialized(function, function_index, b, data.delegate,
                                           initialized);
+                if constexpr (std::is_same_v<T, mir::TaskSpawnStmt>) {
+                  check_operand_initialized(function, function_index, b, data.stack_bytes,
+                                            initialized);
+                }
                 if (data.destination.valid()) {
                   initialized[data.destination.value()] = true;
                 }

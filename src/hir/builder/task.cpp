@@ -448,9 +448,9 @@ HirExprId HirBuilder::build_builtin_fiber_spawn_raw(const ast::CallExpr& call, S
           "'std.fiber' is not available in single-threaded builds");
     return make_error(span);
   }
-  if (call.args.size() != 2 || task_call_has_value_arguments(call)) {
+  if (call.args.size() != 3 || task_call_has_value_arguments(call)) {
     error(span, DiagId::SemaArgumentCount,
-          "'__fiber_spawn_raw' expects (delegate body, T* result)");
+          "'__fiber_spawn_raw' expects (delegate body, T* result, isize stack_bytes)");
     return make_error(span);
   }
   for (InternedString name : call.arg_names) {
@@ -498,6 +498,16 @@ HirExprId HirBuilder::build_builtin_fiber_spawn_raw(const ast::CallExpr& call, S
           "'__fiber_spawn_raw' result slot type mismatch");
     return make_error(span);
   }
+  const TypeId isize_type = types_.isize_type();
+  const HirExprId stack_value = build_expr(*call.args[2], isize_type);
+  if (!stack_value.valid() || types_.is_error(unit_.expr(stack_value).type)) {
+    return make_error(span);
+  }
+  if (types_.unqualified(unit_.expr(stack_value).type) != isize_type) {
+    error(call.args[2]->span, DiagId::SemaTypeMismatch,
+          "'__fiber_spawn_raw' stack size must be isize");
+    return make_error(span);
+  }
 
   const LocalId body_local =
       add_local(interner_.intern("$fiber_body_" + std::to_string(match_counter_++)),
@@ -508,6 +518,11 @@ HirExprId HirBuilder::build_builtin_fiber_spawn_raw(const ast::CallExpr& call, S
                 pointer_type, false, false, span, false);
   pending_stmts_.push_back(
       unit_.add_stmt(span, hir::HirLocalDecl{result_local, result_value}));
+  const LocalId stack_local =
+      add_local(interner_.intern("$fiber_stack_" + std::to_string(match_counter_++)),
+                isize_type, false, false, span, false);
+  pending_stmts_.push_back(
+      unit_.add_stmt(span, hir::HirLocalDecl{stack_local, stack_value}));
 
   const TaskWrapper wrapper = lift_task_wrapper(delegate_type, result_type, true, span);
   const HirExprId body_read = unit_.add_expr(
@@ -533,7 +548,7 @@ HirExprId HirBuilder::build_builtin_fiber_spawn_raw(const ast::CallExpr& call, S
   pending_stmts_.push_back(unit_.add_stmt(
       span, hir::HirLocalDecl{handle_local, zero_expr(handle_type, span)}));
   pending_stmts_.push_back(
-      unit_.add_stmt(span, hir::HirTaskSpawn{entry_local, handle_local}));
+      unit_.add_stmt(span, hir::HirTaskSpawn{entry_local, handle_local, stack_local}));
   return unit_.add_expr(handle_type, span,
                         hir::HirPlaceRead{hir::HirPlace{handle_local, {}}});
 }

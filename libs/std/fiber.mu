@@ -467,11 +467,20 @@ public:
 }
 
 // Compiler builtin: spawn `body` on the M:N task runtime; `result` is raw storage
-// constructed by the task entry on success. Returns the opaque task handle.
-public builtin byte* __fiber_spawn_raw<T>(delegate () => T body, T* result);
+// constructed by the task entry on success; `stack_bytes` is the requested task stack
+// size (0 = runtime default). Returns the opaque task handle.
+public builtin byte* __fiber_spawn_raw<T>(delegate () => T body, T* result, isize stack_bytes);
 
-public Fiber<T> spawn<T>(delegate () => T body)
+// Spawns `body` on the M:N task runtime. `stack_bytes` == 0 selects the runtime default
+// stack; otherwise it must be in [16 KiB, 1 GiB] (rounded up to the platform page by the
+// runtime) or InvalidOperationException is thrown before anything is created.
+public Fiber<T> spawn<T>(delegate () => T body, isize stack_bytes = 0)
     where T: sendable(T) & movable(T) {
+    if stack_bytes != 0 {
+        if stack_bytes < 16384 or stack_bytes > 1073741824 {
+            throw InvalidOperationException();
+        }
+    }
     __FiberSlot<T> cell = __FiberSlot<T>();
     // The wrapper's result channel is the cell's trivial `int` word; the actual value is
     // moved into the cell by the closure, which also keeps the cell alive until the task
@@ -480,7 +489,7 @@ public Fiber<T> spawn<T>(delegate () => T body)
         T value = body();
         cell.__store(move value);
         return 0;
-    }, cell.__channel_slot());
+    }, cell.__channel_slot(), stack_bytes);
     if handle == null { throw new FiberLimitException(); }
     return Fiber<T>.__from_raw(handle, cell);
 }

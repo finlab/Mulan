@@ -361,6 +361,7 @@ struct LockExitStmt {
 struct TaskSpawnStmt {
   Operand delegate;
   MirLocalId destination;
+  Operand stack_bytes;  // isize: requested task stack size (0 = runtime default)
 };
 
 // Spawn an OS thread from a delegate value; the destination receives the opaque thread

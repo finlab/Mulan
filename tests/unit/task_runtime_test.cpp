@@ -2107,3 +2107,40 @@ MU_TEST(task, watchdog_zero_disables_reporting) {
   muc_task_runtime_shutdown();
   set_watchdog_ms_env("");
 }
+
+namespace {
+
+struct StackBoundsProbe {
+  void* low = nullptr;
+  void* high = nullptr;
+  size_t remaining = 0;
+};
+
+void stack_bounds_probe_entry(void* argument) {
+  auto* probe = static_cast<StackBoundsProbe*>(argument);
+  (void)muc_task_current_stack_bounds(&probe->low, &probe->high);
+  probe->remaining = muc_task_current_stack_remaining();
+}
+
+}  // namespace
+
+MU_TEST(task, spawn_honours_requested_stack_bytes) {
+  // A non-zero stack_bytes request selects the task stack size (64 KiB is a size class,
+  // so the usable range is exactly the requested size); out-of-range requests are
+  // rejected before any stack is allocated.
+  CHECK_EQ(init_single(), MUC_TASK_OK);
+  StackBoundsProbe probe;
+  MucTask* task = nullptr;
+  CHECK_EQ(muc_task_spawn(stack_bounds_probe_entry, &probe, 64u * 1024u, &task), MUC_TASK_OK);
+  CHECK_EQ(muc_task_join(task, nullptr), MUC_TASK_OK);
+  CHECK(probe.low != nullptr);
+  CHECK(probe.high != nullptr);
+  CHECK_EQ(static_cast<size_t>(static_cast<char*>(probe.high) - static_cast<char*>(probe.low)),
+           64u * 1024u);
+  CHECK(probe.remaining > 0u);
+  MucTask* rejected = nullptr;
+  CHECK_EQ(muc_task_spawn(stack_bounds_probe_entry, &probe, 1024u, &rejected),
+           MUC_TASK_ERR_STACK_SIZE);
+  CHECK(rejected == nullptr);
+  muc_task_runtime_shutdown();
+}

@@ -475,6 +475,7 @@ struct HirPara {
 struct HirTaskSpawn {
   LocalId delegate;
   LocalId handle;
+  LocalId stack_bytes;  // isize local: requested task stack (0 = runtime default)
 };
 
 // Spawn an OS thread from a delegate whose code is a boundary-wrapped task entry.

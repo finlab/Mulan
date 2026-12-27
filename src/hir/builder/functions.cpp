@@ -203,9 +203,10 @@ void HirBuilder::declare_functions() {
         continue;
       }
       const std::size_t expected_type_params = group_spawn ? 0 : 1;
+      const std::size_t expected_params = name == "__fiber_spawn_raw" ? 3 : 2;
       if (function->type_params.size() != expected_type_params ||
-          function->params.size() != 2 || function->is_extern || function->is_export ||
-          function->is_variadic || function->is_noexcept) {
+          function->params.size() != expected_params || function->is_extern ||
+          function->is_export || function->is_variadic || function->is_noexcept) {
         error(function->span, DiagId::AssertBuiltinSignature,
               "'" + name + "' builtin signature is invalid");
         continue;

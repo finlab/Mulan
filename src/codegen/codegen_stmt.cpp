@@ -1453,9 +1453,10 @@ namespace codegen_detail {
             // The task owns one environment reference until its trampoline returns; the
             // count is shared with carrier workers, so retain it atomically.
             builder.CreateCall(env_retain_hook_, {env});
+            llvm::Value* stack_bytes = operand(builder, data.stack_bytes);
             llvm::Value* status = builder.CreateCall(
                 spawn, {code, env, env_release_hook_,
-                        llvm::ConstantInt::get(i64, 0), slot(data.destination)});
+                        stack_bytes, slot(data.destination)});
             // The runtime adopts the environment only on success and writes null to the
             // destination on failure; release the extra reference and leave the handle
             // null for the caller to report (same contract as ThreadSpawnStmt).

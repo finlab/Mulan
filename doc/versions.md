@@ -6690,6 +6690,24 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 936 — 2026-12-27
+
+`std.fiber.spawn` exposes the task stack size.
+
+- **`libs/std/fiber.mu`**: `spawn<T>(delegate () => T body, isize stack_bytes = 0) -> Fiber<T>`
+  (trailing default argument); `0`/omitted selects the runtime default stack, otherwise
+  `stack_bytes` must be in [16 KiB, 1 GiB] (16384..1073741824); out-of-range values throw
+  `InvalidOperationException` before anything is created. `__fiber_spawn_raw<T>` takes a third
+  `isize stack_bytes` argument.
+- **Compiler**: `HirTaskSpawn.stack_bytes` (isize local), `mir::TaskSpawnStmt.stack_bytes`
+  operand, codegen passes it to `muc_task_spawn_release` (was a constant 0); the builtin
+  signature check accepts the 3-parameter `__fiber_spawn_raw`; HIR verifier checks the local
+  range; MIR init check covers the operand.
+- **Tests**: regression `std_fiber_stack_bytes` (omitted / explicit 65536 / out-of-range low
+  and high throw `InvalidOperationException`); unit `spawn_honours_requested_stack_bytes`
+  (64 KiB size class -> bounds exactly 64 KiB; 1024 -> `MUC_TASK_ERR_STACK_SIZE`).
+  Unit 710/710, Windows full CTest 348/348.
+
 #### build 935 — 2026-12-27
 
 Deadlock watchdog: the runtime monitor detects global no-progress and aborts.
