@@ -1746,7 +1746,15 @@ static DWORD WINAPI os_thread_entry(LPVOID argument) {
   return 0;
 }
 static int os_thread_create(MucThread* thread, MucOsThread* handle) {
-  *thread = CreateThread(NULL, (SIZE_T)handle->stack_size, os_thread_entry, handle, 0,
+  // Without STACK_SIZE_PARAM_IS_A_RESERVATION, CreateThread treats dwStackSize as the
+  // initial commit and the stack still grows to the PE SizeOfStackReserve (2 MB), so the
+  // requested size had no observable effect. The flag makes it the reserve size, matching
+  // pthread_attr_setstacksize on POSIX.
+  DWORD flags = 0;
+#if defined(STACK_SIZE_PARAM_IS_A_RESERVATION)
+  if (handle->stack_size > 0) flags = STACK_SIZE_PARAM_IS_A_RESERVATION;
+#endif
+  *thread = CreateThread(NULL, (SIZE_T)handle->stack_size, os_thread_entry, handle, flags,
                          NULL);
   return *thread != NULL;
 }

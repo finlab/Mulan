@@ -677,8 +677,17 @@ bool HirBuilder::is_std_thread_spawn_generic(const GenericFuncDecl* declaration)
   if (declaration->unit >= programs_.size() || programs_[declaration->unit] == nullptr) {
     return false;
   }
-  return programs_[declaration->unit]->unit_name == "std.thread" &&
-         interner_.view(declaration->declaration->name) == "spawn";
+  const std::string& unit_name = programs_[declaration->unit]->unit_name;
+  const std::string_view name = interner_.view(declaration->declaration->name);
+  if (unit_name == "std.thread") return name == "spawn";
+  // std.fiber.spawn / std.fiber.blocking place the body on a task; their lambda captures
+  // must satisfy the same sendable rule as para / FiberGroup / std.thread. Internal
+  // std.fiber helpers (parallel_map) forward a caller-provided delegate through spawn;
+  // that forwarding call is trusted and the rule applies at the user's entry call.
+  if (unit_name == "std.fiber") {
+    return (name == "spawn" || name == "blocking") && current_unit_ != declaration->unit;
+  }
+  return false;
 }
 
 void HirBuilder::validate_spawn_callable_capture(TypeId type, InternedString name,

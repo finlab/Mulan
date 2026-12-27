@@ -1,0 +1,2 @@
+@requires windows
+thread stack size ok

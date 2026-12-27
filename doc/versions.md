@@ -6690,6 +6690,29 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 930 — 2026-12-27
+
+Fix #593–#595 (Windows thread stack_size reserve, fiber spawn/blocking capture
+sendable check, join_all/parallel_map cancellation).
+
+- **#593** `runtime/task/muc_task.c` (`os_thread_create` on Windows): pass
+  `STACK_SIZE_PARAM_IS_A_RESERVATION` when `stack_size > 0`, so the requested size is the
+  stack reserve (matching `pthread_attr_setstacksize` on POSIX). Previously `CreateThread`
+  treated it as the initial commit and the stack still grew to the 2 MB PE reserve.
+- **#594** `src/hir/builder/task.cpp`: generic calls to `std.fiber.spawn` and
+  `std.fiber.blocking` now enable the spawn capture guard like `std.thread.spawn` and
+  `FiberGroup.spawn`, so captures must be sendable (`E_THREAD_CAPTURE_NOT_SENDABLE` for
+  `int[]`, ordinary class handles, etc.). Internal `std.fiber` forwarding (e.g.
+  `parallel_map` passing its caller-provided delegate to `spawn`) is exempt.
+- **#595** `libs/std/fiber.mu`: `Fiber<T>::join` waits on the finish word through the wait
+  table (`muc_rt_wait_many`) before the runtime join; cancelling a task waiting in
+  `join_all` / `parallel_map` now wakes it with `MUC_WAIT_CANCELED` and raises
+  `InvalidOperationException` (same as `race` / `timeout`) instead of waiting for the
+  target to finish.
+- Tests: errors `fiber_spawn_capture_array`, `fiber_blocking_capture_array`; regressions
+  `std_thread_stack_size` (Windows), `cancel_join_all_tools`. Windows unit 706/706,
+  CTest 348/348; Linux (WSL2) unit 704/704, CTest 349/349.
+
 #### build 929 — 2026-12-27
 
 Fix #589–#592 (big-frame catch/park unwinding, large fixed-array crash, thread id

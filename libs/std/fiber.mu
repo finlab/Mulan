@@ -411,6 +411,20 @@ public:
 
     public Result<T, JoinError> join() {
         if __handle == null { throw InvalidOperationException(); }
+        // Wait on the finish word through the wait table first: a carrier task also links
+        // its own cancel flag there, so cancelling the waiting task wakes it with
+        // MUC_WAIT_CANCELED (InvalidOperationException) instead of waiting for the target.
+        uint* word = __finish_word();
+        if word != null {
+            __WaitWord wait = __WaitWord();
+            wait.address = word as void*;
+            wait.expected = 0u;
+            isize index = 0;
+            int wait_status = 0;
+            // SAFETY: `word` is the live finish word owned by this fiber handle.
+            unsafe { wait_status = muc_rt_wait_many((&wait) as void*, 1, -1L, null, &index); }
+            if wait_status != 0 { throw InvalidOperationException(); }
+        }
         __FiberTaskException record = __FiberTaskException();
         int status = 0;
         if __kind == 1 {
