@@ -408,25 +408,41 @@ namespace codegen_detail {
             }
             builder.CreateStore(upgraded, slot(data.destination));
           } else if constexpr (std::is_same_v<T, mir::RaiseExceptionStmt>) {
-            if (data.unwind.present) {
-              if (invoke_unwind_ == nullptr) {
-                fail("raise has an unwind edge but no invoke destination");
-                builder.CreateUnreachable();
-                return;
-              }
+            if (unit_.unwind_exceptions) {
               const bool oom_raise =
                   types_.unqualified(data.tag) == types_.out_of_memory_exception_type();
               llvm::Value* payload = oom_raise
                                          ? oom_payload_object()
                                          : emit_exception_object(builder, data.tag);
-              if (oom_raise) {
-                builder.CreateInvoke(eh_throw_oom_, invoke_normal_, invoke_unwind_,
-                                     {type_descriptor(data.tag), payload});
+              llvm::Value* message = nullptr;
+              llvm::Value* message_len = nullptr;
+              if (!oom_raise) {
+                auto built = build_message(builder, data.message, data.message_args);
+                message = built.first;
+                message_len = built.second;
+              }
+              if (data.unwind.present) {
+                if (invoke_unwind_ == nullptr) {
+                  fail("raise has an unwind edge but no invoke destination");
+                  builder.CreateUnreachable();
+                  return;
+                }
+                if (oom_raise) {
+                  builder.CreateInvoke(eh_throw_oom_, invoke_normal_, invoke_unwind_,
+                                       {type_descriptor(data.tag), payload});
+                } else {
+                  builder.CreateInvoke(
+                      eh_throw_msg_, invoke_normal_, invoke_unwind_,
+                      {type_descriptor(data.tag), payload, message, message_len});
+                }
+              } else if (oom_raise) {
+                // The frame has no cleanup at this point: a plain call lets the unwinder
+                // skip the frame through CFI (no landing pad to install and resume).
+                builder.CreateCall(eh_throw_oom_,
+                                   {type_descriptor(data.tag), payload});
               } else {
-                auto [message, message_len] =
-                    build_message(builder, data.message, data.message_args);
-                builder.CreateInvoke(
-                    eh_throw_msg_, invoke_normal_, invoke_unwind_,
+                builder.CreateCall(
+                    eh_throw_msg_,
                     {type_descriptor(data.tag), payload, message, message_len});
               }
               return;
@@ -748,13 +764,23 @@ namespace codegen_detail {
             builder.CreateUnreachable();
             builder.SetInsertPoint(done);
           } else if constexpr (std::is_same_v<T, mir::ThrowStmt>) {
-            if (data.unwind.present) {
+            if (unit_.unwind_exceptions) {
               llvm::Type* ptr = llvm::PointerType::getUnqual(context_);
-              if (invoke_unwind_ == nullptr) {
+              if (data.unwind.present && invoke_unwind_ == nullptr) {
                 fail("throw has an unwind edge but no invoke destination");
                 builder.CreateUnreachable();
                 return;
               }
+              // With no unwind edge the frame has no cleanup or handler at this point:
+              // a plain call lets the unwinder skip the frame through CFI alone.
+              const auto throw_call = [&](llvm::Function* callee,
+                                          llvm::ArrayRef<llvm::Value*> arguments) {
+                if (data.unwind.present) {
+                  builder.CreateInvoke(callee, invoke_normal_, invoke_unwind_, arguments);
+                } else {
+                  builder.CreateCall(callee, arguments);
+                }
+              };
               if (!data.rethrow) {
                 const TypeId thrown_type = types_.unqualified(data.value.type);
                 if (types_.is_dynamic_interface(thrown_type)) {
@@ -778,32 +804,30 @@ namespace codegen_detail {
                   emit_retain_dynamic(builder, payload, payload_itable);
                   llvm::Value* dynamic_message =
                       builder.CreateCall(tag_message_function(), {tag, payload});
-                  builder.CreateInvoke(
-                      eh_throw_msg_, invoke_normal_, invoke_unwind_,
-                      {descriptor, payload,
-                       builder.CreateExtractValue(dynamic_message, {0}),
-                       builder.CreateExtractValue(dynamic_message, {1})});
+                  throw_call(eh_throw_msg_,
+                             {descriptor, payload,
+                              builder.CreateExtractValue(dynamic_message, {0}),
+                              builder.CreateExtractValue(dynamic_message, {1})});
+                  if (!data.unwind.present) builder.CreateUnreachable();
                   builder.SetInsertPoint(type_cast);
                   llvm::Value* object = emit_exception_object(
                       builder, types_.type_cast_exception_type());
                   const char* const not_throwable = "dynamic value is not throwable";
-                  builder.CreateInvoke(
-                      eh_throw_msg_, invoke_normal_, invoke_unwind_,
-                      {type_descriptor(types_.type_cast_exception_type()), object,
-                       string_literal(not_throwable),
-                       llvm::ConstantInt::get(
-                           llvm::Type::getInt64Ty(context_),
-                           static_cast<std::uint64_t>(std::strlen(not_throwable)))});
-                  builder.SetInsertPoint(invoke_normal_);
+                  throw_call(eh_throw_msg_,
+                             {type_descriptor(types_.type_cast_exception_type()), object,
+                              string_literal(not_throwable),
+                              llvm::ConstantInt::get(
+                                  llvm::Type::getInt64Ty(context_),
+                                  static_cast<std::uint64_t>(std::strlen(not_throwable)))});
+                  if (data.unwind.present) builder.SetInsertPoint(invoke_normal_);
                 } else if (types_.is_class(thrown_type)) {
                   llvm::Value* payload = operand(builder, data.value);
                   auto [message, message_len] =
                       exception_message_from_object(builder, thrown_type, payload);
                   // The runtime takes one reference for the exception object.
                   emit_retain_handle(builder, thrown_type, payload);
-                  builder.CreateInvoke(
-                      eh_throw_msg_, invoke_normal_, invoke_unwind_,
-                      {type_descriptor(thrown_type), payload, message, message_len});
+                  throw_call(eh_throw_msg_,
+                             {type_descriptor(thrown_type), payload, message, message_len});
                 } else {
                   fail("throw: value is not a class handle or dynamic interface");
                   builder.CreateUnreachable();
@@ -816,8 +840,7 @@ namespace codegen_detail {
                   return;
                 }
                 llvm::Value* exception = builder.CreateLoad(ptr, slot(data.raw_value));
-                builder.CreateInvoke(eh_rethrow_, invoke_normal_, invoke_unwind_,
-                                     {exception});
+                throw_call(eh_rethrow_, {exception});
               }
               return;
             }
@@ -1630,14 +1653,20 @@ namespace codegen_detail {
             builder.CreateStore(tag, exc_tag_);
             builder.CreateStore(llvm::ConstantInt::get(i8, 1), exc_pending_);
           } else if constexpr (std::is_same_v<T, mir::ThrowTransferredStmt>) {
-            if (invoke_unwind_ == nullptr) {
-              fail("transferred throw has no unwind destination");
-              return;
-            }
-            builder.CreateInvoke(eh_throw_, invoke_normal_, invoke_unwind_,
+            if (data.unwind.present) {
+              if (invoke_unwind_ == nullptr) {
+                fail("transferred throw has no unwind destination");
+                return;
+              }
+              builder.CreateInvoke(eh_throw_, invoke_normal_, invoke_unwind_,
+                                   {operand(builder, data.type_descriptor),
+                                    operand(builder, data.payload)});
+              builder.SetInsertPoint(invoke_normal_);
+            } else {
+              builder.CreateCall(eh_throw_,
                                  {operand(builder, data.type_descriptor),
                                   operand(builder, data.payload)});
-            builder.SetInsertPoint(invoke_normal_);
+            }
           } else {
             const mir::MirFunction& callee = unit_.functions.at(data.callee.value());
             const bool c_abi = callee.is_extern || callee.is_export || callee.is_c_abi;

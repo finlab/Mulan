@@ -6690,6 +6690,32 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 937 — 2026-12-28
+
+Unwind: drop trivial landing pads so the unwinder skips frames through CFI.
+
+- **MIR lowering (`src/mir/mir_lower_function.cpp`, `mir_lower.hpp`)**: new
+  `prune_trivial_unwind_edges()` runs once the function is fully lowered (resume and
+  constructor pads filled). An unwind edge is removed when its landing pad only holds
+  `LandingPadStmt` + the saved-exception `AssignStmt` and jumps, through empty pass-through
+  blocks, to a resume pad that only contains `ResumeStmt`. The call site stays a plain
+  `call`: the unwinder skips the frame through CFI instead of installing a landing pad that
+  saves the exception and resumes (previously every may-throw call got one, so each
+  intermediate frame paid a pad install + `_Unwind_Resume` re-entry during unwinding).
+- **Codegen (`codegen_stmt.cpp`)**: unwind mode is selected by `unit_.unwind_exceptions`
+  (not `data.unwind.present`); `RaiseExceptionStmt`, `ThrowStmt` and `ThrowTransferredStmt`
+  emit a plain call (+ unreachable) when their edge was pruned. Invokes still come from
+  `unwind.present`.
+- **Codegen (`codegen_function.cpp`)**: landing pads not targeted by any live unwind edge
+  are lowered as `unreachable`; functions with no live landing pad no longer get the
+  personality attribute, so the unwinder never calls `muc_personality` for their frames.
+- **Tests**: unit 710/710; Windows CTest 348/348; Linux (WSL) CTest 349/349.
+- **Performance/size (depthbench: recursive `chain(d)` + throw at leaf, 20k throws, -O2)**:
+  Windows before → after: depth 100 3.16–3.26 s → 0.35 s (per frame 1.5 µs → 90 ns),
+  depth 1 0.19–0.22 s → 0.17 s; Linux depth 100 29.5 µs → 8.2 µs per throw (per frame
+  0.29 µs → 74 ns), depth 1 0.95 µs → 0.85 µs. Reference g++ on the same machine:
+  7.1 µs at depth 100 (61 ns/frame), 1.05 µs at depth 1.
+
 #### build 936 — 2026-12-27
 
 `std.fiber.spawn` exposes the task stack size.

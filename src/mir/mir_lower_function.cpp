@@ -402,10 +402,74 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
       block(current_block_).terminator = std::move(terminator);
     }
     fill_ctor_cleanup(function);
+    if (unwind_exceptions_) prune_trivial_unwind_edges();
   }
 
   function_ = nullptr;
   return lowered;
+}
+
+void MirLowering::prune_trivial_unwind_edges() {
+  if (!function_unwind_.valid()) return;
+  // The resume pad does work when it releases owned parameters or top-level locals before
+  // resuming: then every throwing call still needs its landing pad.
+  const mir::BasicBlock& resume = function_->blocks[function_unwind_.value()];
+  if (resume.stmts.size() != 1 ||
+      !std::holds_alternative<mir::ResumeStmt>(resume.stmts.front().data)) {
+    return;
+  }
+  // Follow pass-through blocks (an empty constructor cleanup pad, for example) to the
+  // resume pad.
+  const auto reaches_resume = [&](BlockId target) {
+    for (std::size_t hops = 0; hops < function_->blocks.size(); ++hops) {
+      if (target == function_unwind_) return true;
+      if (!target.valid() || target.value() >= function_->blocks.size()) return false;
+      const mir::BasicBlock& pass = function_->blocks[target.value()];
+      if (!pass.stmts.empty() || !pass.terminator.has_value()) return false;
+      const auto* next = std::get_if<mir::GotoTerminator>(&*pass.terminator);
+      if (next == nullptr) return false;
+      target = next->target;
+    }
+    return false;
+  };
+  const auto pad_is_trivial = [&](BlockId pad) {
+    if (!pad.valid() || pad.value() >= function_->blocks.size()) return false;
+    const mir::BasicBlock& pad_block = function_->blocks[pad.value()];
+    if (pad_block.stmts.size() != 2) return false;
+    const auto* landing = std::get_if<mir::LandingPadStmt>(&pad_block.stmts[0].data);
+    if (landing == nullptr || landing->dispatch) return false;
+    const auto* save = std::get_if<mir::AssignStmt>(&pad_block.stmts[1].data);
+    if (save == nullptr || !save->place.projections.empty() ||
+        save->place.local != inflight_exception_) {
+      return false;
+    }
+    if (!pad_block.terminator.has_value()) return false;
+    const auto* next = std::get_if<mir::GotoTerminator>(&*pad_block.terminator);
+    return next != nullptr && reaches_resume(next->target);
+  };
+  for (mir::BasicBlock& block : function_->blocks) {
+    for (mir::Stmt& statement : block.stmts) {
+      std::visit(
+          [&](auto& data) {
+            using T = std::decay_t<decltype(data)>;
+            if constexpr (std::is_same_v<T, mir::CallStmt> ||
+                          std::is_same_v<T, mir::DynamicCallStmt> ||
+                          std::is_same_v<T, mir::IndirectCallStmt> ||
+                          std::is_same_v<T, mir::ThrowStmt> ||
+                          std::is_same_v<T, mir::ThrowTransferredStmt> ||
+                          std::is_same_v<T, mir::RaiseExceptionStmt>) {
+              if (data.unwind.present && pad_is_trivial(data.unwind.target)) {
+                // Nothing in this frame runs on the exceptional path: a plain call lets
+                // the unwinder skip the frame through CFI alone instead of installing a
+                // landing pad that saves the exception object and resumes immediately.
+                data.unwind.present = false;
+                data.unwind.target = BlockId{};
+              }
+            }
+          },
+          statement.data);
+    }
+  }
 }
 
 void MirLowering::mark_ref_return_values(mir::MirUnit& unit) {

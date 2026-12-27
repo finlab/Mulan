@@ -158,6 +158,22 @@ const mir::UnwindEdge* statement_unwind_edge(const mir::Stmt& statement) {
 
   void Generator::build_function_body(const mir::MirFunction& function) {
     llvm::Function* llvm_function = llvm_functions_.at(function.id.value());
+    // Landing pads that no live unwind edge targets are dead (MIR lowering prunes edges
+    // that have no cleanup to run). They are lowered as `unreachable`, and a function with
+    // no live pad at all drops its personality: the unwinder then never calls into the
+    // runtime for this frame.
+    std::vector<bool> live_pad(function.blocks.size(), false);
+    bool any_live_pad = false;
+    for (const mir::BasicBlock& block : function.blocks) {
+      for (const mir::Stmt& statement : block.stmts) {
+        const mir::UnwindEdge* edge = statement_unwind_edge(statement);
+        if (edge != nullptr && edge->present && edge->target.valid() &&
+            edge->target.value() < live_pad.size()) {
+          live_pad[edge->target.value()] = true;
+          any_live_pad = true;
+        }
+      }
+    }
     std::vector<llvm::BasicBlock*> blocks;
     blocks.reserve(function.blocks.size());
     for (std::size_t i = 0; i < function.blocks.size(); ++i) {
@@ -167,7 +183,7 @@ const mir::UnwindEdge* statement_unwind_edge(const mir::Stmt& statement) {
 
     llvm::IRBuilder<> builder(context_);
     builder.SetInsertPoint(blocks.at(function.entry.value()));
-    if (unit_.unwind_exceptions && personality_ != nullptr) {
+    if (unit_.unwind_exceptions && personality_ != nullptr && any_live_pad) {
       llvm_function->setPersonalityFn(personality_);
     }
 
@@ -294,6 +310,14 @@ const mir::UnwindEdge* statement_unwind_edge(const mir::Stmt& statement) {
     }
     for (std::size_t b = 0; b < function.blocks.size(); ++b) {
       builder.SetInsertPoint(blocks.at(b));
+      const mir::BasicBlock& block = function.blocks[b];
+      if (!block.stmts.empty() &&
+          std::holds_alternative<mir::LandingPadStmt>(block.stmts.front().data) &&
+          !live_pad[b]) {
+        // A landing pad that no live unwind edge targets (pruned in MIR lowering).
+        builder.CreateUnreachable();
+        continue;
+      }
       if (loop_target[b]) {
         // Loop-header safepoint branch: poll.counter += 1; every 64th backedge calls the
         // runtime safepoint check. A plain per-invocation alloca (promoted to a register
@@ -320,7 +344,6 @@ const mir::UnwindEdge* statement_unwind_edge(const mir::Stmt& statement) {
         builder.CreateBr(poll_cont);
         builder.SetInsertPoint(poll_cont);
       }
-      const mir::BasicBlock& block = function.blocks[b];
       for (const mir::Stmt& statement : block.stmts) {
         if (const mir::UnwindEdge* edge = statement_unwind_edge(statement);
             edge != nullptr && edge->present) {

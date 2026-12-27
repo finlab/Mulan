@@ -183,6 +183,11 @@ class MirLowering {
   [[nodiscard]] bool call_may_throw(const mir::Stmt& statement) const;
   // Unwind mode: attaches the landing-pad successor to the statement just emitted.
   void emit_unwind_edge(MirLocalId free_on_failure = {});
+  // Unwind mode, after the function is fully lowered (resume and constructor pads filled):
+  // drops the unwind edges whose landing pad only saves the exception and jumps to a
+  // resume pad that has nothing to release. The unwinder then skips the frame through
+  // CFI alone, instead of installing a landing pad that just resumes.
+  void prune_trivial_unwind_edges();
   [[nodiscard]] BlockId ensure_unwind();
   void lower_try(const hir::HirTry& try_stmt, Span span);
   // Lowers `HirInitPlace`: stores/constructs the initializer directly into the
