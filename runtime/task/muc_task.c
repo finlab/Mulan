@@ -184,6 +184,8 @@ typedef struct MucRuntime {
   size_t live_tasks;
   size_t running_tasks;
   uint64_t preempt_quantum_ns;  // cooperative safepoint preemption time slice (0 = off)
+  uint64_t activity_epoch;      // bumped on every dispatch/wake/enqueue (deadlock watchdog)
+  size_t thread_roots_live;     // live user std.thread roots (blocking-pool workers excluded)
   int root_lock_depth;
   void* root_local;
   MucTimer* timers;  // armed deadline timers sorted by ascending deadline
@@ -263,6 +265,11 @@ typedef struct MucOsThread {
   size_t name_len;
   size_t stack_size;      // requested stack size (0 = OS default)
 } MucOsThread;
+
+// Defined with the blocking offload pool below. Pool workers are spawned through
+// muc_rt_thread_spawn but are not user std.thread roots; the deadlock watchdog must not
+// treat an idle pool worker as a wake source.
+static void blocking_worker_main(void* argument);
 
 // Pending spawn options for the calling thread's next muc_rt_thread_spawn call.
 static _Thread_local struct {
@@ -921,6 +928,7 @@ static void wake_all_carriers_locked(void) {
 }
 
 static void enqueue_task_locked(MucTask* task) {
+  g_runtime.activity_epoch += 1;
   // The root task is pinned to carrier 0 and never enters a shared queue; the carrier-0
   // dispatcher picks it up whenever it is READY. Only carrier 0 can make progress on it.
   if (task == &g_runtime.root_task) {
@@ -956,6 +964,7 @@ static MucTask* carrier_take_task_locked(MucCarrier* carrier) {
     carrier->current_task = task;
     carrier->dispatch_ns = monotonic_now_ns();
     carrier->stall_reported = 0;
+    g_runtime.activity_epoch += 1;
   }
   return task;
 }
@@ -963,6 +972,7 @@ static MucTask* carrier_take_task_locked(MucCarrier* carrier) {
 static void wake_task_locked(MucTask* task) {
   if (task->state != MUC_TASK_BLOCKED) return;
   task->state = MUC_TASK_READY;
+  g_runtime.activity_epoch += 1;
   if (task->thread_root) {
     // OS-thread root tasks cannot re-enter the carrier queues: block the thread on its
     // stack-local condition variable instead.
@@ -1603,14 +1613,55 @@ static int thread_create(MucThread* thread, MucCarrier* carrier) {
 static void thread_join(MucThread* thread) { (void)pthread_join(*thread, NULL); }
 #endif
 
-// ---- Runtime monitor: timer service + carrier watchdog (build 934) ----
+// ---- Blocking offload pool state (stage A5) ----
+typedef struct MucBlockingJob {
+  struct MucBlockingJob* next;
+  MucBlockingEntry entry;
+  void* argument;
+  void (*release)(void*);
+  int tracked;             // 1 when a handle was returned (join/detach); 0 = fire-and-forget
+  uint32_t finished;       // atomic; also the wait32/join poll word
+  uint32_t detached;       // atomic: handle detached
+  int has_exception;
+  const void* exception_type;
+  void* exception_payload;
+  void (*exception_drop)(void*);
+} MucBlockingJob;
+
+typedef struct MucBlockingWorkerNode {
+  struct MucBlockingWorkerNode* next;
+  void* thread_handle;  // MucOsThread* returned by muc_rt_thread_spawn
+} MucBlockingWorkerNode;
+
+typedef struct MucBlockingPool {
+  MucMutex lock;
+  MucCond cond;
+  MucBlockingJob* head;
+  MucBlockingJob* tail;
+  size_t queue_length;
+  MucBlockingWorkerNode* workers;
+  size_t worker_count;
+  size_t idle_workers;
+  size_t active_jobs;  // jobs taken by a worker and not yet finished (deadlock watchdog)
+  size_t max_workers;
+  int shutdown;
+  int initialized;
+} MucBlockingPool;
+
+static MucBlockingPool g_blocking;
+
+// ---- Runtime monitor: timer service + carrier watchdog + deadlock watchdog (build 934/935) ----
 // One low-frequency runtime-owned thread started at init (MUC_MONITOR=off disables it):
 //   - advances expired deadline timers with timer_advance() at the earliest armed deadline,
 //     so timeout/sleep expiry no longer depends on some carrier passing its loop;
 //   - watchdog: reports a carrier that stays inside one task for longer than
 //     MUC_WATCHDOG_MS (default 1000; 0 disables the watchdog, timer service stays): a
 //     blocking FFI/syscall on a carrier, non-preemptible code or a lock section. One
-//     diagnostic per stall episode (re-armed when the carrier returns to its loop).
+//     diagnostic per stall episode (re-armed when the carrier returns to its loop);
+//   - deadlock watchdog: when every task is blocked and no timer, reactor waiter, blocking
+//     pool job or user std.thread root could wake one (the state stays unchanged, tracked
+//     by activity_epoch, for MUC_DEADLOCK_MS; default 1000, 0 disables), prints a deadlock
+//     diagnostic and aborts.
 // It sleeps on its own mutex/condition variable; that mutex is only taken while holding
 // timer_lock (timer insert notification) or by the monitor thread itself, and is never
 // held while taking a runtime lock, so it adds no lock-order cycle.
@@ -1623,6 +1674,10 @@ typedef struct MucMonitor {
   int dirty;  // a timer was armed since the monitor evaluated its wait
   uint64_t watchdog_threshold_ns;  // 0 = watchdog disabled
   uint64_t watchdog_period_ns;
+  uint64_t deadlock_grace_ns;  // 0 = deadlock detection disabled
+  uint64_t deadlock_period_ns;
+  uint64_t no_progress_epoch;      // activity_epoch of the current no-progress window
+  uint64_t no_progress_since_ns;   // 0 = no candidate window open
   size_t report_count;  // diagnostic counter (muc_rt_watchdog_report_count)
 } MucMonitor;
 
@@ -1667,20 +1722,93 @@ static void monitor_watchdog_check(uint64_t now) {
   }
 }
 
+// Deadlock watchdog: a "candidate" snapshot is one where nothing can make progress:
+//   - scheduler: no ready task, no running carrier task, the main root task not READY,
+//     no live user std.thread root, and at least one blocked task (live tasks or a blocked
+//     main root);
+//   - reactor: no I/O waiter registered and no undelivered completion;
+//   - timers: armed list empty;
+//   - blocking pool: no queued and no active job (idle pool workers are not a wake source).
+// A candidate only counts once it has stayed unchanged (same activity_epoch, which is
+// bumped on every dispatch, wake and enqueue) for MUC_DEADLOCK_MS; all samples are taken
+// without nesting the runtime locks, so the epoch re-check is what rules out a snapshot
+// that raced a real transition.
+static void monitor_deadlock_check(uint64_t now) {
+  int candidate = 0;
+  int blocking_initialized = 0;
+  uint64_t epoch = 0;
+  size_t live = 0;
+  mutex_lock(&g_runtime.lock);
+  epoch = g_runtime.activity_epoch;
+  live = g_runtime.live_tasks;
+  blocking_initialized = g_blocking.initialized;
+  const int main_blocked = g_runtime.root_task.state == MUC_TASK_BLOCKED ? 1 : 0;
+  candidate = ready_task_count_locked() == 0 && g_runtime.running_tasks == 0 &&
+              g_runtime.root_task.state != MUC_TASK_READY &&
+              g_runtime.thread_roots_live == 0 && (live > 0 || main_blocked);
+  mutex_unlock(&g_runtime.lock);
+  if (candidate) {
+    mutex_lock(&g_runtime.wait_lock);
+    candidate = g_reactor.waiters == NULL;
+#if !defined(_WIN32)
+    if (candidate && g_reactor.pending_head != NULL) candidate = 0;
+#endif
+    mutex_unlock(&g_runtime.wait_lock);
+  }
+  if (candidate) {
+    mutex_lock(&g_runtime.timer_lock);
+    candidate = g_runtime.timers == NULL;
+    mutex_unlock(&g_runtime.timer_lock);
+  }
+  if (candidate && blocking_initialized) {
+    mutex_lock(&g_blocking.lock);
+    candidate = g_blocking.queue_length == 0 && g_blocking.active_jobs == 0;
+    mutex_unlock(&g_blocking.lock);
+  }
+  if (!candidate) {
+    g_monitor.no_progress_epoch = 0;
+    g_monitor.no_progress_since_ns = 0;
+    return;
+  }
+  if (g_monitor.no_progress_since_ns == 0 || g_monitor.no_progress_epoch != epoch) {
+    g_monitor.no_progress_epoch = epoch;
+    g_monitor.no_progress_since_ns = now;
+    return;
+  }
+  if (now - g_monitor.no_progress_since_ns < g_monitor.deadlock_grace_ns) return;
+  fprintf(stderr,
+          "muc: watchdog: deadlock detected: all tasks are blocked and no timer, I/O "
+          "waiter or blocking job can wake them (live tasks: %llu)\n",
+          (unsigned long long)live);
+  fflush(stderr);
+  abort();
+}
+
 static void monitor_thread_main(void) {
-  uint64_t last_watchdog_ns = monotonic_now_ns();
+  const uint64_t start_ns = monotonic_now_ns();
+  uint64_t next_watchdog_ns = g_monitor.watchdog_threshold_ns != 0
+                                  ? start_ns + g_monitor.watchdog_period_ns
+                                  : 0;
+  uint64_t next_deadlock_ns = g_monitor.deadlock_grace_ns != 0
+                                  ? start_ns + g_monitor.deadlock_period_ns
+                                  : 0;
   for (;;) {
     const uint64_t now = monotonic_now_ns();
     timer_advance(now);
-    if (g_monitor.watchdog_threshold_ns != 0 &&
-        now - last_watchdog_ns >= g_monitor.watchdog_period_ns) {
-      last_watchdog_ns = now;
+    if (next_watchdog_ns != 0 && now >= next_watchdog_ns) {
+      next_watchdog_ns = now + g_monitor.watchdog_period_ns;
       monitor_watchdog_check(now);
     }
+    if (next_deadlock_ns != 0 && now >= next_deadlock_ns) {
+      next_deadlock_ns = now + g_monitor.deadlock_period_ns;
+      monitor_deadlock_check(now);
+    }
     uint64_t wake_ns = timer_next_deadline();
-    if (g_monitor.watchdog_threshold_ns != 0) {
-      const uint64_t wd = last_watchdog_ns + g_monitor.watchdog_period_ns;
-      if (wake_ns == 0 || wd < wake_ns) wake_ns = wd;
+    if (next_watchdog_ns != 0 && (wake_ns == 0 || next_watchdog_ns < wake_ns)) {
+      wake_ns = next_watchdog_ns;
+    }
+    if (next_deadlock_ns != 0 && (wake_ns == 0 || next_deadlock_ns < wake_ns)) {
+      wake_ns = next_deadlock_ns;
     }
     mutex_lock(&g_monitor.mutex);
     if (g_monitor.stop) {
@@ -1739,6 +1867,13 @@ static int monitor_start(void) {
     const long parsed = strtol(wd, &end, 10);
     if (end != wd && parsed >= 0 && parsed <= 600000) watchdog_ms = (uint64_t)parsed;
   }
+  uint64_t deadlock_ms = 1000;
+  const char* dl = getenv("MUC_DEADLOCK_MS");
+  if (dl != NULL) {
+    char* end = NULL;
+    const long parsed = strtol(dl, &end, 10);
+    if (end != dl && parsed >= 0 && parsed <= 600000) deadlock_ms = (uint64_t)parsed;
+  }
   memset(&g_monitor, 0, sizeof(g_monitor));
   if (!mutex_init(&g_monitor.mutex)) return 0;
   if (!cond_init(&g_monitor.cond)) {
@@ -1752,6 +1887,14 @@ static int monitor_start(void) {
       period = 10ull * 1000ull * 1000ull;
     }
     g_monitor.watchdog_period_ns = period;
+  }
+  g_monitor.deadlock_grace_ns = deadlock_ms * 1000ull * 1000ull;
+  {
+    uint64_t period = g_monitor.deadlock_grace_ns / 4u;
+    if (g_monitor.deadlock_grace_ns != 0 && period < 10ull * 1000ull * 1000ull) {
+      period = 10ull * 1000ull * 1000ull;
+    }
+    g_monitor.deadlock_period_ns = period;
   }
 #if defined(_WIN32)
   g_monitor.thread = CreateThread(NULL, 0, monitor_thread_entry, NULL, 0, NULL);
@@ -1931,6 +2074,9 @@ static void os_thread_main(MucOsThread* handle) {
   // A thread-root finish word has no waiters (thread joins wait on handle->finished).
   __atomic_store_n(&root->finish_word, 1u, __ATOMIC_RELEASE);
   if (g_runtime.live_tasks > 0) --g_runtime.live_tasks;
+  if (handle->entry != blocking_worker_main && g_runtime.thread_roots_live > 0) {
+    g_runtime.thread_roots_live -= 1;
+  }
   __atomic_store_n(&handle->finished, 1u, __ATOMIC_RELEASE);
   const int detached = __atomic_load_n(&handle->detached, __ATOMIC_ACQUIRE) != 0u;
   mutex_unlock(&g_runtime.lock);
@@ -2012,13 +2158,16 @@ void* muc_rt_thread_spawn(MucThreadEntry entry, void* argument, void (*release)(
   handle->stack_size = pending_stack_size;
   handle->root_task.state = MUC_TASK_RUNNING;
   handle->root_task.thread_root = 1;
+  const int user_thread_root = entry != blocking_worker_main;
   mutex_lock(&g_runtime.lock);
   handle->root_task.id = g_runtime.next_task_id++;
   ++g_runtime.live_tasks;
+  if (user_thread_root) g_runtime.thread_roots_live += 1;
   mutex_unlock(&g_runtime.lock);
   if (!os_thread_create(&handle->thread, handle)) {
     mutex_lock(&g_runtime.lock);
     if (g_runtime.live_tasks > 0) --g_runtime.live_tasks;
+    if (user_thread_root && g_runtime.thread_roots_live > 0) g_runtime.thread_roots_live -= 1;
     mutex_unlock(&g_runtime.lock);
     free(handle->name);
     free(handle);
@@ -2127,41 +2276,8 @@ uint64_t muc_rt_thread_current_id(void) {
 }
 
 // ---- Blocking offload pool (stage A5) ----
-
-typedef struct MucBlockingJob {
-  struct MucBlockingJob* next;
-  MucBlockingEntry entry;
-  void* argument;
-  void (*release)(void*);
-  int tracked;             // 1 when a handle was returned (join/detach); 0 = fire-and-forget
-  uint32_t finished;       // atomic; also the wait32/join poll word
-  uint32_t detached;       // atomic: handle detached
-  int has_exception;
-  const void* exception_type;
-  void* exception_payload;
-  void (*exception_drop)(void*);
-} MucBlockingJob;
-
-typedef struct MucBlockingWorkerNode {
-  struct MucBlockingWorkerNode* next;
-  void* thread_handle;  // MucOsThread* returned by muc_rt_thread_spawn
-} MucBlockingWorkerNode;
-
-typedef struct MucBlockingPool {
-  MucMutex lock;
-  MucCond cond;
-  MucBlockingJob* head;
-  MucBlockingJob* tail;
-  size_t queue_length;
-  MucBlockingWorkerNode* workers;
-  size_t worker_count;
-  size_t idle_workers;
-  size_t max_workers;
-  int shutdown;
-  int initialized;
-} MucBlockingPool;
-
-static MucBlockingPool g_blocking;
+// (MucBlockingJob / MucBlockingWorkerNode / MucBlockingPool / g_blocking are declared
+// above the runtime monitor so the deadlock watchdog can sample the pool counters.)
 
 // Caller holds g_runtime.lock (init order: runtime lock, then g_blocking.lock).
 static int blocking_pool_ensure_init_locked(void) {
@@ -2202,6 +2318,7 @@ static void blocking_worker_main(void* argument) {
     g_blocking.head = job->next;
     if (g_blocking.head == NULL) g_blocking.tail = NULL;
     g_blocking.queue_length -= 1;
+    g_blocking.active_jobs += 1;
     mutex_unlock(&g_blocking.lock);
     // Each blocking job is an independent execution context: do not let per-context state
     // from the previous job leak through the reused worker root task (task-local slot,
@@ -2245,6 +2362,9 @@ static void blocking_worker_main(void* argument) {
       }
     }
     if (job->release != NULL) job->release(job->argument);
+    mutex_lock(&g_blocking.lock);
+    if (g_blocking.active_jobs > 0) g_blocking.active_jobs -= 1;
+    mutex_unlock(&g_blocking.lock);
     if (!job->tracked) {
       free(job);
       continue;
@@ -2511,6 +2631,7 @@ static void carrier0_dispatch_entry(void) {
       carrier->current_task = root;
       carrier->dispatch_ns = monotonic_now_ns();
       carrier->stall_reported = 0;
+      g_runtime.activity_epoch += 1;
       next = root;
     }
     if (next == NULL) {
@@ -2592,6 +2713,7 @@ MucTaskStatus muc_task_runtime_init_config(const MucTaskConfig* config) {
   }
   g_runtime.carrier_count = carrier_count;
   g_runtime.next_task_id = 2;
+  g_runtime.activity_epoch = 1;
   g_runtime.root_task_id = 1;
   g_runtime.default_stack_bytes =
       resolved.default_stack_bytes == 0 ? MUC_TASK_DEFAULT_STACK_BYTES

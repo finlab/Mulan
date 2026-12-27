@@ -6690,6 +6690,24 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 935 — 2026-12-27
+
+Deadlock watchdog: the runtime monitor detects global no-progress and aborts.
+
+- **`runtime/task/muc_task.c`**:
+  - `activity_epoch` (bumped on every enqueue / wake / dispatch), `thread_roots_live`
+    (live user `std.thread` roots; blocking-pool workers are excluded) and blocking-pool
+    `active_jobs` counters feed the deadlock snapshot.
+  - monitor deadlock check (period = `MUC_DEADLOCK_MS` / 4, grace `MUC_DEADLOCK_MS`,
+    default 1000, `0` disables): candidate = no ready task, no running carrier task, main
+    root not READY, no live user thread root, at least one blocked task, no armed timer, no
+    reactor waiter (incl. Linux pending keys) and no queued/active blocking job. The
+    candidate must persist with the same `activity_epoch` for the grace window; then the
+    monitor prints `muc: watchdog: deadlock detected: ... (live tasks: N)` to stderr and
+    aborts.
+- **Tests**: regression `runtime_deadlock_detected` (`@exit abort`; channel receive with no
+  sender aborts after the grace window). Unit 709/709, full Windows CTest 348/348.
+
 #### build 934 — 2026-12-27
 
 Runtime monitor thread: deadline timer service and carrier watchdog.

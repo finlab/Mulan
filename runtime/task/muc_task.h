@@ -311,14 +311,19 @@ uint64_t muc_rt_thread_id_of(void* handle);
 // containers that derive a default shard count from the host without exposing runtime config.
 size_t muc_rt_hardware_concurrency(void);
 
-// ---- Runtime monitor diagnostics (build 934) ----
+// ---- Runtime monitor diagnostics (build 934/935) ----
 // The runtime starts one low-frequency monitor thread at initialization (MUC_MONITOR=off
 // disables it): it advances expired deadline timers at the earliest armed deadline and
-// runs the carrier watchdog. The watchdog reports a carrier that stays inside one task
-// for longer than MUC_WATCHDOG_MS (default 1000; 0 disables reporting; the timer service
-// stays) to stderr once per stall episode: a blocking call on a carrier, non-preemptible
-// code or a long lock section. Returns the number of watchdog diagnostics emitted since
-// initialization (0 after shutdown; always 0 when the watchdog/monitor is disabled).
+// runs two watchdogs.
+//   - carrier watchdog: reports a carrier that stays inside one task for longer than
+//     MUC_WATCHDOG_MS (default 1000; 0 disables reporting; the timer service stays) to
+//     stderr once per stall episode: a blocking call on a carrier, non-preemptible code
+//     or a long lock section.
+//   - deadlock watchdog: when every task is blocked and no timer, reactor waiter, blocking
+//     pool job or user std.thread root could wake one for MUC_DEADLOCK_MS (default 1000;
+//     0 disables), prints a deadlock diagnostic to stderr and aborts.
+// Returns the number of carrier watchdog diagnostics emitted since initialization (0
+// after shutdown; always 0 when the watchdog/monitor is disabled).
 size_t muc_rt_watchdog_report_count(void);
 
 // Aborts the process for unjoined handles (TaskGroup/JoinHandle destructors).
