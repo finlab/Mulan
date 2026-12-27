@@ -6690,6 +6690,25 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 938 — 2026-12-28
+
+Unwind: transfer the thrown temporary's reference instead of retain + cleanup pad.
+
+- **MIR (`mir.hpp`, `mir_lower_stmt.cpp`)**: `ThrowStmt.value_transferred`; a `throw` whose
+  value is a class-handle expression temporary (`throw new E()`) marks the temporary
+  `is_transferred` and skips the extra retain — the runtime takes over the temporary's
+  reference. The throw site then has no statement temporary to release, so its landing pad
+  is trivial and `prune_trivial_unwind_edges()` removes the edge (previously the pad ran
+  the temp release, which forced a full cleanup-frame install during unwinding). Named
+  locals and borrowed references keep retaining as before (only `is_temp && !is_ref &&
+  class` is transferred).
+- **Codegen (`codegen_stmt.cpp`)**: the class throw emits `emit_retain_handle` only when
+  `!data.value_transferred`.
+- **Tests**: unit 710/710; Windows CTest 348/348; Linux (WSL) CTest 349/349.
+- **Performance/size (depthbench, same-run before → after)**: Windows depth 1 (throw in a
+  callee, catch in main) 4.2 µs → 1.7 µs, depth 100 11.4 µs → 8.9 µs (g++ reference
+  1.25 µs / 7.1 µs); Linux depth 1 0.85 µs → 0.70 µs, depth 100 8.2 µs → 8.0 µs.
+
 #### build 937 — 2026-12-28
 
 Unwind: drop trivial landing pads so the unwinder skips frames through CFI.

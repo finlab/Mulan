@@ -532,6 +532,10 @@ struct ThrowStmt {
   MirLocalId raw_value;
   bool tag_from_local = false;
   MirLocalId tag_local;
+  // The thrown class handle is an expression temporary whose reference is transferred to
+  // the runtime instead of retained: the local is marked `is_transferred` so no cleanup
+  // path releases it (and the throw site keeps no landing pad for a trivial cleanup).
+  bool value_transferred = false;
   UnwindEdge unwind;
 };
 // First statement of a landing-pad block: the unwinder has installed this frame at the block

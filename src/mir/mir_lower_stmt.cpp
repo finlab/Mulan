@@ -880,6 +880,20 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
                   emit_raise(types_.null_reference_exception_type(), statement.span, "null reference");
               emit(mir::Stmt{statement.span, std::move(null_check)});
             }
+            if (unwind_exceptions_ && types_.is_class(thrown.tag)) {
+              // Hand a thrown temporary's reference to the runtime instead of retaining it
+              // and releasing it again on the throw's cleanup path: with no temporary left
+              // to clean up, the throw site needs no landing pad.
+              auto* place = std::get_if<mir::Place>(&thrown.value.value);
+              if (place != nullptr && place->projections.empty() && place->local.valid() &&
+                  place->local.value() < function_->locals.size()) {
+                const mir::MirLocal& local = function_->locals[place->local.value()];
+                if (local.is_temp && !local.is_transferred && !local.is_ref) {
+                  function_->locals[place->local.value()].is_transferred = true;
+                  thrown.value_transferred = true;
+                }
+              }
+            }
           } else if (data.value_binding.valid() && data.tag_binding.valid()) {
             // Concrete-class `throw;`: rethrow the captured handle with its captured tag.
             thrown.raw_value = MirLocalId{data.value_binding.value()};

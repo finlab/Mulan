@@ -824,8 +824,11 @@ namespace codegen_detail {
                   llvm::Value* payload = operand(builder, data.value);
                   auto [message, message_len] =
                       exception_message_from_object(builder, thrown_type, payload);
-                  // The runtime takes one reference for the exception object.
-                  emit_retain_handle(builder, thrown_type, payload);
+                  // The runtime takes one reference for the exception object; a thrown
+                  // temporary already hands its reference over (value_transferred).
+                  if (!data.value_transferred) {
+                    emit_retain_handle(builder, thrown_type, payload);
+                  }
                   throw_call(eh_throw_msg_,
                              {type_descriptor(thrown_type), payload, message, message_len});
                 } else {
