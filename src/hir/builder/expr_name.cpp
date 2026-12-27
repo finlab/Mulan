@@ -273,7 +273,9 @@ HirExprId HirBuilder::build_field_expression(const ast::Expr& expr, TypeId expec
               return make_error(expr.span);
             }
           }
-          if (const auto variant_type = variant_type_of_base(*field_expr.base);
+          TypeId lowered_variant_base{};
+          if (const auto variant_type =
+                  variant_type_of_base(*field_expr.base, &lowered_variant_base);
               variant_type.has_value()) {
             const TypeInfo& info = types_.info(*variant_type);
             for (std::size_t i = 0; i < info.alternatives.size(); ++i) {
@@ -289,6 +291,8 @@ HirExprId HirBuilder::build_field_expression(const ast::Expr& expr, TypeId expec
             error(expr.span, DiagId::SemaUnknownName,
                   "variant '" + std::string(info.name) + "' has no alternative '" +
                       std::string(interner_.view(field_expr.field)) + "'");
+            return make_error(expr.span);
+          } else if (lowered_variant_base.valid() && types_.is_error(lowered_variant_base)) {
             return make_error(expr.span);
           }
           if (const auto owner = static_call_owner(*field_expr.base);

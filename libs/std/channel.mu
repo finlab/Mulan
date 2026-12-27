@@ -228,7 +228,7 @@ internal struct __WaitWord {
 
 extern int muc_rt_wait_many(void* words, isize count, long timeout_ns, uint* cancel_word, isize* out_index);
 
-public shared class Channel<T> where T: sendable(T) & (is_value(T) | is_reference(T)) {
+public shared class Channel<T> where T: sendable(T) {
 private:
     Mutex<ChannelState<T>> __state;
     Condvar __can_send;
@@ -459,7 +459,7 @@ public variant SelectOutcome<T> {
 }
 
 private SelectOutcome<T> __select<T>(Channel<T>[] channels, long timeout_ns)
-    where T: sendable(T) & (is_value(T) | is_reference(T)) {
+    where T: sendable(T) {
     const isize count = channels.length();
     if count <= 0 { throw InvalidOperationException(); }
     const SteadyTime start = SteadyTime.now();
@@ -529,13 +529,13 @@ private SelectOutcome<T> __select<T>(Channel<T>[] channels, long timeout_ns)
 // Waits until any channel in `channels` has a message or is closed; returns the lowest
 // ready index. Cancellation of the waiting task throws InvalidOperationException.
 public SelectOutcome<T> select<T>(Channel<T>[] channels)
-    where T: sendable(T) & (is_value(T) | is_reference(T)) {
+    where T: sendable(T) {
     return __select<T>(channels, -1L);
 }
 
 // Like `select`, but returns TimedOut when no channel becomes ready within `timeout`.
 public SelectOutcome<T> select_timeout<T>(Channel<T>[] channels, Duration timeout)
-    where T: sendable(T) & (is_value(T) | is_reference(T)) {
+    where T: sendable(T) {
     long timeout_ns = timeout.as_nanoseconds();
     if timeout_ns < 0 { timeout_ns = 0; }
     return __select<T>(channels, timeout_ns);

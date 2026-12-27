@@ -432,7 +432,8 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
         if (!member.arrow &&
             (member.base->kind == ast::NodeKind::Identifier ||
              member.base->kind == ast::NodeKind::TypeName)) {
-          if (const auto variant_type = variant_type_of_base(*member.base);
+          TypeId lowered_base{};
+          if (const auto variant_type = variant_type_of_base(*member.base, &lowered_base);
               variant_type.has_value()) {
             const TypeInfo& info = types_.info(*variant_type);
             std::optional<std::uint32_t> alternative;
@@ -467,6 +468,10 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
             }
             return finish(add(*variant_type,
                               hir::HirVariantConstruct{*alternative, std::move(args)}));
+          } else if (lowered_base.valid() && types_.is_error(lowered_base)) {
+            // The base type expression already failed to lower; do not fall through to
+            // method/field lowering, which would lower it again and cascade.
+            return make_error(expr.span);
           }
         }
         bool via_pointer = member.arrow;

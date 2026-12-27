@@ -45,6 +45,22 @@ inline const ast::Expr* match_arm_value_expr(const ast::MatchArmAst& arm) {
   return nullptr;
 }
 
+// Diagnostic message for a generic type argument without a value/reference storage mode
+// (S10.3.R01): `void` and `Elements<T>` are not storable types.
+inline std::string not_storable_type_argument_message(std::string_view type,
+                                                      std::string_view parameter = {}) {
+  std::string message = "type argument '";
+  message.append(type);
+  message += "'";
+  if (!parameter.empty()) {
+    message += " for '";
+    message.append(parameter);
+    message += "'";
+  }
+  message += " is not storable (type arguments must satisfy is_value | is_reference)";
+  return message;
+}
+
 // Counts nested generic type expansions so a non-terminating expansion (`Deep<Box<T>>`)
 // reports a diagnostic instead of overflowing the C++ stack (S10.5.R03.4).
 class InstantiationDepthGuard {

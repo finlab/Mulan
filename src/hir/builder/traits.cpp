@@ -711,9 +711,9 @@ TypeId HirBuilder::substitute_self_type(TypeId type, TypeId concrete) {
 }
 
 TypeId HirBuilder::option_variant_type(TypeId element, Span span) {
-  if (types_.is_elements(element)) {
+  if (!type_is_storable(element)) {
     error(span, DiagId::SemaTypeMismatch,
-          "'Elements<T>' is a borrowed view and cannot be a variant payload");
+          not_storable_type_argument_message(type_name(element)));
     return types_.error_type();
   }
   std::vector<VariantAlt> alternatives;
@@ -761,9 +761,14 @@ bool HirBuilder::validate_niche_option_some(TypeId variant_type,
 }
 
 TypeId HirBuilder::result_variant_type(TypeId ok, TypeId err, Span span) {
-  if (types_.is_elements(ok) || types_.is_elements(err)) {
+  if (!type_is_storable(ok)) {
     error(span, DiagId::SemaTypeMismatch,
-          "'Elements<T>' is a borrowed view and cannot be a variant payload");
+          not_storable_type_argument_message(type_name(ok)));
+    return types_.error_type();
+  }
+  if (!type_is_storable(err)) {
+    error(span, DiagId::SemaTypeMismatch,
+          not_storable_type_argument_message(type_name(err)));
     return types_.error_type();
   }
   std::vector<VariantAlt> alternatives;

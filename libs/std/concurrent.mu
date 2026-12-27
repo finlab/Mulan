@@ -35,8 +35,8 @@ private isize __default_shards() {
 }
 
 internal struct __ConcurrentTable<K, V>
-where K: movable(K) & IEqual & IHash & (is_value(K) | is_reference(K)),
-      V: movable(V) & (is_value(V) | is_reference(V)) {
+where K: movable(K) & IEqual & IHash,
+      V: movable(V) {
 private:
     isize cap;
     isize len;
@@ -543,8 +543,8 @@ public:
 }
 
 public shared class ConcurrentMap<K, V>
-where K: movable(K) & sendable(K) & IEqual & IHash & (is_value(K) | is_reference(K)),
-      V: movable(V) & sendable(V) & (is_value(V) | is_reference(V)) {
+where K: movable(K) & sendable(K) & IEqual & IHash,
+      V: movable(V) & sendable(V) {
 private:
     Mutex<__ConcurrentTable<K, V> >* __shards;
     isize __shard_count;
@@ -766,7 +766,7 @@ public:
 }
 
 public shared class ConcurrentSet<K>
-where K: movable(K) & sendable(K) & IEqual & IHash & (is_value(K) | is_reference(K)) {
+where K: movable(K) & sendable(K) & IEqual & IHash {
 private:
     ConcurrentMap<K, Void> __map;
 

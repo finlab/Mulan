@@ -108,16 +108,29 @@ const HirBuilder::GenericFuncDecl* HirBuilder::choose_generic_function(
     }
     return candidates.front();
   }
+  TypeId non_storable_argument{};
+  InternedString non_storable_param;
   for (const GenericFuncDecl* candidate : candidates) {
     if (candidate == nullptr || candidate->declaration == nullptr) continue;
     GenericCandidateMatch match = match_generic_candidate(
         *candidate->declaration, candidate->unit, {}, call, arguments, explicit_list,
         expected, &infer_state);
-    if (!match.rejected) viable.push_back({candidate, std::move(match)});
+    if (!match.rejected) {
+      viable.push_back({candidate, std::move(match)});
+    } else if (!non_storable_argument.valid() && match.non_storable_argument.valid()) {
+      non_storable_argument = match.non_storable_argument;
+      non_storable_param = match.non_storable_param;
+    }
   }
   if (viable.empty()) {
-    error(span, DiagId::SemaArgumentCount,
-          "no matching overload for generic function '" + std::string(what) + "'");
+    if (non_storable_argument.valid()) {
+      error(span, DiagId::SemaTypeMismatch,
+            not_storable_type_argument_message(type_name(non_storable_argument),
+                                               interner_.view(non_storable_param)));
+    } else {
+      error(span, DiagId::SemaArgumentCount,
+            "no matching overload for generic function '" + std::string(what) + "'");
+    }
     return nullptr;
   }
   // Same-signature declarations with different `where` clauses form an ordered group:
@@ -204,15 +217,28 @@ HirBuilder::GenericMethodChoice HirBuilder::choose_generic_method(
     if (!match.rejected) choice.bindings = match.bindings;
     return choice;
   }
+  TypeId non_storable_argument{};
+  InternedString non_storable_param;
   for (const GenericMethodDecl* candidate : same_kind) {
     GenericCandidateMatch match = match_generic_candidate(
         *candidate->declaration, candidate->unit, candidate->owner_bindings, call,
         arguments, explicit_list, expected, &infer_state);
-    if (!match.rejected) viable.push_back({candidate, std::move(match)});
+    if (!match.rejected) {
+      viable.push_back({candidate, std::move(match)});
+    } else if (!non_storable_argument.valid() && match.non_storable_argument.valid()) {
+      non_storable_argument = match.non_storable_argument;
+      non_storable_param = match.non_storable_param;
+    }
   }
   if (viable.empty()) {
-    error(span, DiagId::SemaArgumentCount,
-          "no matching overload for generic method '" + std::string(what) + "'");
+    if (non_storable_argument.valid()) {
+      error(span, DiagId::SemaTypeMismatch,
+            not_storable_type_argument_message(type_name(non_storable_argument),
+                                               interner_.view(non_storable_param)));
+    } else {
+      error(span, DiagId::SemaArgumentCount,
+            "no matching overload for generic method '" + std::string(what) + "'");
+    }
     choice.reported = true;
     return choice;
   }
@@ -746,9 +772,6 @@ std::optional<FuncId> HirBuilder::resolve_generic_method(
   // declaring unit, not the caller's unit.
   const std::uint32_t saved_declaration_unit = current_unit_;
   current_unit_ = generic.unit;
-  const TypeId return_type =
-      declaration->return_type != nullptr ? lower_type(*declaration->return_type)
-                                          : types_.void_type();
   std::string instance_key = std::string(interner_.view(member.field)) + "$" +
                              std::to_string(generic.ordinal) + "$";
   std::vector<std::pair<InternedString, TypeId>> bindings = generic.owner_bindings;
@@ -778,8 +801,18 @@ std::optional<FuncId> HirBuilder::resolve_generic_method(
     actual_arguments.push_back(argument);
     instance_key += std::to_string(argument.value()) + "_";
   }
-  // Reports violated constraints; method instantiation continues for error recovery.
-  (void)check_type_constraints(check_params, check_constraints, actual_arguments, span);
+  // Report violated constraints before lowering the return type/body: a poisoned
+  // instance would only cascade diagnostics.
+  if (!check_type_constraints(check_params, check_constraints, actual_arguments, span)) {
+    current_unit_ = saved_declaration_unit;
+    type_bindings_ = saved_bindings;
+    value_bindings_ = saved_values;
+    inference_evidence_origin_ = saved_evidence_origin;
+    return std::nullopt;
+  }
+  const TypeId return_type =
+      declaration->return_type != nullptr ? lower_type(*declaration->return_type)
+                                          : types_.void_type();
   // Include the declaring unit so same-named generic extensions from different units
   // never share an instance.
   instance_key = std::string(types_.name(owner)) + "." +

@@ -6690,6 +6690,41 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 931 — 2026-12-27
+
+Implicit storable premise for generic type arguments; drop `is_value | is_reference`
+constraints from the standard library.
+
+- 10 S10.3.R01.9: every type parameter implicitly satisfies `is_value(T) | is_reference(T)`;
+  `void` and `Elements<T>` are rejected as type arguments (explicit, inferred and alias-expanded,
+  even without a `where` clause) with `E_SEMA_TYPE_MISMATCH`
+  (`type argument '...' for 'T' is not storable ...`). Constraints no longer need to spell the
+  disjunction (it remains valid and true); `is_value`/`is_reference` predicate semantics are
+  unchanged.
+- HIR: `type_is_storable`; `check_type_constraints` checks every type argument before its
+  declared constraint (inference variables defer to `check_deferred_constraints`); generic
+  overload selection (`generic_constraints_satisfied`) and overload/return-type viability
+  reject non-storable arguments; generic calls/methods stop before lowering the return type
+  and body when the check fails (no poisoned instances); overload sets whose generic
+  candidates are all rejected by the storable check report the not-storable diagnostic;
+  `Option`/`Result`/`Weak` type arguments use the same diagnostic; `Elements<T>` rejects a
+  nested view element argument; a failed `TypeName` variant base (`Option<...>.Some`) stops
+  instead of re-lowering; type aliases poison non-storable bindings so the alias target does
+  not report the same argument again. Builtin `construct_at`/`destroy_at`/`array_from_block`/
+  `__thread_spawn_raw`/`__fiber_spawn_raw` keep their local storable checks.
+- Stdlib: `Box<T>` and `std.mem.alloc_object*`/`free_object*` drop the `where` clause;
+  `Fiber`/`Thread`/`Channel`/`ConcurrentMap`/`ConcurrentSet`/`ConcurrentStack` drop
+  `& (is_value(T) | is_reference(T))` and keep only capability constraints.
+- Tests: positive `type_arg_storable_constraints`; negative `type_arg_elements_inferred`,
+  `type_arg_elements_explicit`, `type_arg_elements_generic_type`, `type_arg_elements_alias`,
+  `type_arg_elements_alias_generic`, `type_arg_elements_method`, `type_arg_elements_nested`,
+  `type_arg_elements_interface`, `type_arg_elements_overload`,
+  `type_arg_elements_return_option`, `type_arg_elements_option_ctor`,
+  `type_arg_void_unconstrained`, `type_arg_void_type`, `type_arg_void_result`.
+  Unit 706/706, regression 1660/1660, CTest 348/348.
+- Performance/size: compile-time constraint checking only; emitted code, layouts, ABI and
+  linked size are unchanged. No L1 benchmark was run; no faster/smaller claim is made.
+
 #### build 930 — 2026-12-27
 
 Fix #593–#595 (Windows thread stack_size reserve, fiber spawn/blocking capture

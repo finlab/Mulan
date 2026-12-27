@@ -64,7 +64,7 @@ public:
 }
 
 public class Thread<T>
-    where T: sendable(T) & movable(T) & (is_value(T) | is_reference(T)) {
+    where T: sendable(T) & movable(T) {
 private:
     byte* __handle;
     __FiberSlot<T> __cell;
@@ -159,7 +159,7 @@ public:
 public builtin byte* __thread_spawn_raw<T>(delegate () => T body, T* result);
 
 public Thread<T> spawn<T>(delegate () => T body)
-    where T: sendable(T) & movable(T) & (is_value(T) | is_reference(T)) {
+    where T: sendable(T) & movable(T) {
     __FiberSlot<T> cell = __FiberSlot<T>();
     // The wrapper's result channel is the cell's trivial `int` word; the payload is moved
     // into the cell by the thread body closure, which also keeps the cell alive until the
@@ -174,7 +174,7 @@ public Thread<T> spawn<T>(delegate () => T body)
 }
 
 public Thread<T> spawn<T>(ThreadOptions options, delegate () => T body)
-    where T: sendable(T) & movable(T) & (is_value(T) | is_reference(T)) {
+    where T: sendable(T) & movable(T) {
     __FiberSlot<T> cell = __FiberSlot<T>();
     byte* handle = null;
     try {

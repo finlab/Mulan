@@ -427,8 +427,22 @@ TypeId HirBuilder::expand_alias(const AliasSymbol& alias,
                               : nullptr);
     ++type_index;
   }
-  // Reports violated constraints; instantiation continues for error recovery.
+  // Reports violated constraints; instantiation continues for error recovery. Poison
+  // non-storable bindings so a generic alias target does not report the same type
+  // argument again at the alias declaration.
   (void)check_type_constraints(param_names, constraints, arguments, span);
+  {
+    std::size_t type_index = 0;
+    for (std::size_t i = 0; i < declaration->type_params.size(); ++i) {
+      const bool is_value =
+          i < declaration->value_params.size() && declaration->value_params[i];
+      if (is_value) continue;
+      if (type_index < arguments.size() && !type_is_storable(arguments[type_index])) {
+        type_bindings_[declaration->type_params[i]] = types_.error_type();
+      }
+      ++type_index;
+    }
+  }
   ++alias_depth_;
   const TypeId result =
       declaration->target != nullptr ? lower_type(*declaration->target)

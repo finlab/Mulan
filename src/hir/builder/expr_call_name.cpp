@@ -598,10 +598,8 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
       };
       // A non-generic candidate wins whenever it can bind the arguments; otherwise a
       // same-name generic candidate takes the call (S06.3.R01).
-      std::optional<FuncId> rejected_callee;
       if (callee && !load_generics().empty() &&
           !function_accepts_arguments(*callee, call.args)) {
-        rejected_callee = callee;
         callee.reset();
       }
       if (!callee) {
@@ -620,8 +618,8 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
             fill_default_arguments(*instance, generic_args, expr.span);
             callee = instance;
             generic_resolved = true;
-          } else if (rejected_callee.has_value()) {
-            // Generic inference already reported why no candidate fits.
+          } else {
+            // Generic resolution already reported why the call does not fit.
             return make_error(expr.span);
           }
         }

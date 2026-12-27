@@ -269,7 +269,7 @@ public extend Option<T> {
 // move-only, live Box is non-null, moved-from Box is unusable. The owned value
 // is accessed explicitly through value/with/borrow/get/into_inner (no auto-deref
 // or promoted members). Allocation failure raises OutOfMemoryException.
-public nocopy struct Box<T> where T: is_value(T) | is_reference(T) {
+public nocopy struct Box<T> {
 private:
     T* slot;
 

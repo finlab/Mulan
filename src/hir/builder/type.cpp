@@ -225,13 +225,7 @@ TypeId HirBuilder::lower_type_impl(const ast::TypeExpr& type) {
       std::vector<TypeId> arguments;
       for (const ast::TypeExpr* argument : generic.args) {
         if (argument == nullptr) continue;  // a value-argument position (`Buf<3>`)
-        TypeId lowered_arg = lower_type(*argument);
-        if (types_.is_void(lowered_arg)) {
-          error(type.span, DiagId::SemaVoidValue,
-                "generic argument cannot be 'void'");
-          lowered_arg = types_.error_type();
-        }
-        arguments.push_back(lowered_arg);
+        arguments.push_back(lower_type(*argument));
       }
       if (!qualified_unit.has_value() && name == "Elements") {
         if (generic.args.size() != 1 || generic.args[0] == nullptr) {
@@ -240,6 +234,12 @@ TypeId HirBuilder::lower_type_impl(const ast::TypeExpr& type) {
           return types_.error_type();
         }
         if (types_.is_error(arguments[0])) return types_.error_type();
+        // Every type argument must be storable (10 S10.3.R01); a nested view is rejected.
+        if (!type_is_storable(arguments[0])) {
+          error(type.span, DiagId::SemaTypeMismatch,
+                not_storable_type_argument_message(type_name(arguments[0])));
+          return types_.error_type();
+        }
         return types_.elements_type(arguments[0]);
       }
       // Maps explicit arguments to the declaration's type/value parameter kinds
@@ -501,6 +501,11 @@ TypeId HirBuilder::lower_type_impl(const ast::TypeExpr& type) {
         // Built-in weak class reference (`Weak<C>`, also written as a `weak` field).
         // When `std.rc` is imported, its generic `Weak<T>` class above takes precedence
         // (13 S13.2.R04); without it the class weak-reference form remains available.
+        if (!type_is_storable(arguments[0])) {
+          error(type.span, DiagId::SemaTypeMismatch,
+                not_storable_type_argument_message(type_name(arguments[0])));
+          return types_.error_type();
+        }
         if (!types_.is_class(arguments[0])) {
           error(type.span, DiagId::SemaTypeMismatch,
                 "Weak<T> requires a class type argument");

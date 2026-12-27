@@ -442,11 +442,19 @@ HirBuilder::GenericCandidateMatch HirBuilder::match_generic_candidate(
     for (std::size_t i = 0; i < declaration.type_params.size() && viable; ++i) {
       const bool is_value =
           i < declaration.value_params.size() && declaration.value_params[i];
-      if (is_value || i >= declaration.type_constraints.size()) continue;
-      const ast::ConstraintExpr* constraint = declaration.type_constraints[i];
-      if (constraint == nullptr) continue;
+      if (is_value) continue;
       const auto bound = bindings.find(declaration.type_params[i]);
       if (bound == bindings.end()) continue;
+      // Every type parameter implicitly requires a storable type (10 S10.3.R01).
+      if (!type_is_storable(types_.unqualified(bound->second))) {
+        viable = false;
+        result.non_storable_argument = types_.unqualified(bound->second);
+        result.non_storable_param = declaration.type_params[i];
+        break;
+      }
+      if (i >= declaration.type_constraints.size()) continue;
+      const ast::ConstraintExpr* constraint = declaration.type_constraints[i];
+      if (constraint == nullptr) continue;
       if (evaluate_constraint(types_.unqualified(bound->second), *constraint) ==
           ConstraintOutcome::Unsatisfied) {
         viable = false;

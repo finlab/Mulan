@@ -495,9 +495,6 @@ std::optional<FuncId> HirBuilder::resolve_generic_call(
     }
   }
 
-  const TypeId return_type =
-      declaration->return_type != nullptr ? lower_type(*declaration->return_type)
-                                          : types_.void_type();
   std::string instance_key = "g" + std::to_string(generic.unit) + "$" +
                              std::string(interner_.view(name)) + "$" +
                              std::to_string(generic.ordinal) + "$";
@@ -529,17 +526,26 @@ std::optional<FuncId> HirBuilder::resolve_generic_call(
     instance_key += std::to_string(argument.value()) + "_";
   }
   // The bound is resolved where the template is declared, not at the call site; evidence
-  // visibility is judged at the call site (15 S15.6.R02.5).
+  // visibility is judged at the call site (15 S15.6.R02.5). Check before lowering the
+  // return type/body: a poisoned instance would only cascade diagnostics.
   {
     const std::uint32_t saved_constraint_unit = current_unit_;
     const auto saved_consumer = conformance_consumer_override_;
     current_unit_ = generic.unit;
     conformance_consumer_override_ = saved_constraint_unit;
-    // Reports violated constraints; call construction continues for error recovery.
-    (void)check_type_constraints(check_params, check_constraints, actual_arguments, span);
+    const bool constraints_ok =
+        check_type_constraints(check_params, check_constraints, actual_arguments, span);
     conformance_consumer_override_ = saved_consumer;
     current_unit_ = saved_constraint_unit;
+    if (!constraints_ok) {
+      type_bindings_ = saved_bindings;
+      value_bindings_ = saved_values;
+      return std::nullopt;
+    }
   }
+  const TypeId return_type =
+      declaration->return_type != nullptr ? lower_type(*declaration->return_type)
+                                          : types_.void_type();
   if (const auto cached = generic_func_instances_.find(instance_key);
       cached != generic_func_instances_.end()) {
     coerce_generic_call_args(cached->second, call, args, 0, span);
@@ -681,24 +687,34 @@ bool HirBuilder::check_type_constraints(
     const std::vector<TypeId>& arguments, Span span, std::string_view wrapper_name) {
   bool all_satisfied = true;
   for (std::size_t i = 0; i < params.size() && i < arguments.size(); ++i) {
-    if (i >= constraints.size() || constraints[i] == nullptr) continue;
+    const ast::ConstraintExpr* constraint =
+        i < constraints.size() ? constraints[i] : nullptr;
     if (inference_active() && types_.contains_infer(arguments[i])) {
       inference_constraints_.push_back(
-          DeferredConstraint{span, arguments[i], params[i], constraints[i],
+          DeferredConstraint{span, arguments[i], params[i], constraint,
                              current_instance_notes_, type_bindings_, value_bindings_,
                              conformance_consumer_unit(), current_unit_});
       continue;
     }
+    // Every type parameter implicitly requires a storable type (10 S10.3.R01).
+    if (!type_is_storable(arguments[i])) {
+      all_satisfied = false;
+      error(span, DiagId::SemaTypeMismatch,
+            not_storable_type_argument_message(type_name(arguments[i]),
+                                               interner_.view(params[i])));
+      continue;
+    }
+    if (constraint == nullptr) continue;
     if (!shared_capabilities_final_ &&
-        constraint_uses_shared_capability(*constraints[i], interner_)) {
+        constraint_uses_shared_capability(*constraint, interner_)) {
       deferred_constraints_.push_back(
-          DeferredConstraint{span, arguments[i], params[i], constraints[i],
+          DeferredConstraint{span, arguments[i], params[i], constraint,
                              current_instance_notes_, type_bindings_, value_bindings_,
                              conformance_consumer_unit(), current_unit_});
       continue;
     }
     InternedString unknown;
-    switch (evaluate_constraint(arguments[i], *constraints[i], &unknown)) {
+    switch (evaluate_constraint(arguments[i], *constraint, &unknown)) {
       case ConstraintOutcome::Satisfied: break;
       case ConstraintOutcome::Unsatisfied:
         {
@@ -707,10 +723,10 @@ bool HirBuilder::check_type_constraints(
               wrapper_name == "Mutex" || wrapper_name == "RwLock" ||
               wrapper_name == "Channel" || wrapper_name == "Arc";
           std::vector<std::string> notes;
-          if (constraints[i]->kind == ast::ConstraintExpr::Kind::Atom &&
-              !constraints[i]->predicate.valid() &&
-              constraints[i]->atom != nullptr) {
-            const TypeId target = lower_type(*constraints[i]->atom);
+          if (constraint->kind == ast::ConstraintExpr::Kind::Atom &&
+              !constraint->predicate.valid() &&
+              constraint->atom != nullptr) {
+            const TypeId target = lower_type(*constraint->atom);
             if (types_.is_interface(target)) {
               if (auto hint = hidden_evidence_hint(arguments[i], target,
                                                    conformance_consumer_unit())) {
@@ -719,7 +735,7 @@ bool HirBuilder::check_type_constraints(
             }
           }
           error(span,
-                constraint_mentions_nothrow(*constraints[i], interner_)
+                constraint_mentions_nothrow(*constraint, interner_)
                     ? DiagId::NothrowRequired
                     : (sync_payload ? DiagId::SyncPayloadNotSendable
                                     : DiagId::SemaTypeMismatch),
@@ -750,6 +766,20 @@ void HirBuilder::check_deferred_constraints() {
     current_unit_ = check.evaluation_unit;
     const auto saved_consumer = conformance_consumer_override_;
     conformance_consumer_override_ = check.consumer_unit;
+    // Implicit storable requirement (10 S10.3.R01); `constraint` may be null for a
+    // type parameter with no declared `where` clause.
+    if (!type_is_storable(check.argument)) {
+      error(check.span, DiagId::SemaTypeMismatch,
+            not_storable_type_argument_message(type_name(check.argument),
+                                               interner_.view(check.param)),
+            check.notes);
+      conformance_consumer_override_ = saved_consumer;
+      continue;
+    }
+    if (check.constraint == nullptr) {
+      conformance_consumer_override_ = saved_consumer;
+      continue;
+    }
     InternedString unknown;
     switch (evaluate_constraint(check.argument, *check.constraint, &unknown)) {
       case ConstraintOutcome::Satisfied: break;

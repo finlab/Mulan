@@ -843,12 +843,24 @@ class HirBuilder {
                                 std::vector<HirExprId>& args,
                                 std::size_t ast_arg_offset, Span span);
   // Reports every unsatisfied constraint; returns false when at least one failed.
+  // Every type argument must also be storable even when its parameter has no `where`
+  // constraint (10 S10.3.R01).
   [[nodiscard]] bool check_type_constraints(
       const std::vector<InternedString>& params,
       const std::vector<ast::ConstraintExpr*>& constraints,
       const std::vector<TypeId>& arguments, Span span,
       std::string_view wrapper_name = {});
   void check_deferred_constraints();
+  // A storable type has a value or reference storage mode (is_value | is_reference).
+  // Every generic type argument must be storable, so `void` and `Elements<T>` are
+  // rejected even without an explicit constraint. Error and unresolved inference types
+  // pass: the diagnostic was already reported or the check is deferred.
+  [[nodiscard]] bool type_is_storable(TypeId type) const {
+    if (!types_.valid(type) || types_.is_error(type) || types_.contains_infer(type)) {
+      return true;
+    }
+    return !types_.is_void(type) && !types_.is_elements(type);
+  }
   [[nodiscard]] bool type_copyable(TypeId type,
                                    std::unordered_set<std::uint32_t>& seen) const;
   // A field's copyability for struct/union/variant derivation: a static array field is
@@ -1905,7 +1917,11 @@ class HirBuilder {
                                                          InternedString name);
   [[nodiscard]] std::optional<TypeId> static_call_owner(const ast::Expr& base);
   // The variant type named by `V` or `V<T>` in `V.Alt` / `V.Alt(...)`.
-  [[nodiscard]] std::optional<TypeId> variant_type_of_base(const ast::Expr& base);
+  // Variant type named by a `V` / `Gen<...>` base. For a TypeName base, `lowered_base`
+  // receives the lowered type (the error type when lowering failed) so callers can stop
+  // without lowering the same type expression again and cascading diagnostics.
+  [[nodiscard]] std::optional<TypeId> variant_type_of_base(const ast::Expr& base,
+                                                           TypeId* lowered_base = nullptr);
   void record_builtin_extensions();
   void declare_builtin_extension_methods(std::string_view base_name,
                                          const std::vector<TypeId>& arguments,
@@ -2004,6 +2020,10 @@ class HirBuilder {
   // and the returned bindings seed the lowering inference so it need not re-derive them.
   struct GenericCandidateMatch {
     bool rejected = false;
+    // Set when the rejection is due to a non-storable type argument (10 S10.3.R01) so
+    // overload selection can report that instead of a generic "no matching overload".
+    TypeId non_storable_argument{};
+    InternedString non_storable_param;
     std::unordered_map<InternedString, TypeId> bindings;
     std::vector<std::pair<int, int>> quality;
   };

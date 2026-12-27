@@ -283,7 +283,7 @@ public void yield() {
 // constructed result and releases the storage. `__channel` is the compiler wrapper's
 // trivial result word -- the payload is moved into the cell by the closure itself, so the
 // handle never frees storage that a running task could still write.
-public shared class __FiberSlot<T> where T: sendable(T) & movable(T) & (is_value(T) | is_reference(T)) {
+public shared class __FiberSlot<T> where T: sendable(T) & movable(T) {
 private:
     T* __storage;
     int __ready;
@@ -338,7 +338,7 @@ public:
     }
 }
 
-public class Fiber<T> where T: sendable(T) & movable(T) & (is_value(T) | is_reference(T)) {
+public class Fiber<T> where T: sendable(T) & movable(T) {
 private:
     byte* __handle;
     __FiberSlot<T> __cell;
@@ -470,7 +470,7 @@ public:
 public builtin byte* __fiber_spawn_raw<T>(delegate () => T body, T* result);
 
 public Fiber<T> spawn<T>(delegate () => T body)
-    where T: sendable(T) & movable(T) & (is_value(T) | is_reference(T)) {
+    where T: sendable(T) & movable(T) {
     __FiberSlot<T> cell = __FiberSlot<T>();
     // The wrapper's result channel is the cell's trivial `int` word; the actual value is
     // moved into the cell by the closure, which also keeps the cell alive until the task
@@ -490,7 +490,7 @@ public builtin byte* __fiber_blocking_spawn_raw<T>(delegate () => T body, T* res
 // Runs `body` on the runtime blocking offload pool (for blocking FFI / OS calls that
 // would otherwise stall a carrier task) and returns a Fiber<T> handle over the job.
 public Fiber<T> blocking<T>(delegate () => T body)
-    where T: sendable(T) & movable(T) & (is_value(T) | is_reference(T)) {
+    where T: sendable(T) & movable(T) {
     __FiberSlot<T> cell = __FiberSlot<T>();
     byte* job = __fiber_blocking_spawn_raw<int>(lambda [cell, body] () => {
         T value = body();
@@ -505,7 +505,7 @@ public Fiber<T> blocking<T>(delegate () => T body)
 // the finished fiber index. Throws InvalidOperationException for an empty array or a
 // detached/joined handle.
 private int __wait_any_finished<T>(Fiber<T>[] fibers, long timeout_ns, isize* out_index)
-    where T: sendable(T) & movable(T) & (is_value(T) | is_reference(T)) {
+    where T: sendable(T) & movable(T) {
     // SAFETY: out_index is a live caller-owned out-parameter (non-null at every call site).
     unsafe { *out_index = -1; }
     const isize count = fibers.length();
@@ -543,7 +543,7 @@ private int __wait_any_finished<T>(Fiber<T>[] fibers, long timeout_ns, isize* ou
 // Joins every fiber in order and returns the results in the same order. The first
 // JoinError is returned after all fibers were joined (later errors are dropped).
 public Result<T[], JoinError> join_all<T>(Fiber<T>[] fibers)
-    where T: sendable(T) & movable(T) & (is_value(T) | is_reference(T)) {
+    where T: sendable(T) & movable(T) {
     GrowableBuffer<T> results = GrowableBuffer<T>();
     JoinError first = null;
     isize i = 0;
@@ -564,7 +564,7 @@ public Result<T[], JoinError> join_all<T>(Fiber<T>[] fibers)
 // Waits for the first fiber in `fibers` to finish and joins it; the remaining fibers are
 // cancelled and detached (their results are discarded).
 public Result<T, JoinError> race<T>(Fiber<T>[] fibers)
-    where T: sendable(T) & movable(T) & (is_value(T) | is_reference(T)) {
+    where T: sendable(T) & movable(T) {
     isize winner = -1;
     const int status = __wait_any_finished<T>(fibers, -1L, &winner);
     if status != 0 { throw InvalidOperationException(); }
@@ -583,7 +583,7 @@ public Result<T, JoinError> race<T>(Fiber<T>[] fibers)
 // Ok(None) when the deadline elapsed first (the fiber is untouched and still owned by the
 // caller), Err(JoinError) when it finished with an uncaught exception.
 public Result<Option<T>, JoinError> timeout<T>(Fiber<T> fiber, Duration limit)
-    where T: sendable(T) & movable(T) & (is_value(T) | is_reference(T)) {
+    where T: sendable(T) & movable(T) {
     uint* word = fiber.__finish_word();
     if word == null { throw InvalidOperationException(); }
     __WaitWord wait = __WaitWord();
@@ -605,8 +605,8 @@ public Result<Option<T>, JoinError> timeout<T>(Fiber<T> fiber, Duration limit)
 // Spawns one fiber per item running `body(item)` and joins them in item order; returns the
 // results in order, or the first JoinError after every fiber was joined.
 public Result<R[], JoinError> parallel_map<A, R>(A[] items, delegate (A) => R body)
-    where A: sendable(A) & copyable(A) & movable(A) & (is_value(A) | is_reference(A)),
-          R: sendable(R) & movable(R) & (is_value(R) | is_reference(R)) {
+    where A: sendable(A) & copyable(A) & movable(A),
+          R: sendable(R) & movable(R) {
     const isize count = items.length();
     Fiber<R>[] fibers = new Fiber<R>[count];
     isize i = 0;

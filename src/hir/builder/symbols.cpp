@@ -302,8 +302,14 @@ bool HirBuilder::generic_constraints_satisfied(
   bool ok = true;
   for (std::size_t i = 0; i < params.size(); ++i) {
     const bool is_value = i < value_flags.size() && value_flags[i];
-    if (is_value || i >= constraints.size() || constraints[i] == nullptr) continue;
+    if (is_value) continue;
     if (!types_.valid(param_types[i]) || types_.is_error(param_types[i])) continue;
+    // Every type parameter implicitly requires a storable type (10 S10.3.R01).
+    if (!type_is_storable(param_types[i])) {
+      ok = false;
+      break;
+    }
+    if (i >= constraints.size() || constraints[i] == nullptr) continue;
     if (evaluate_constraint(param_types[i], *constraints[i]) ==
         ConstraintOutcome::Unsatisfied) {
       ok = false;
@@ -930,7 +936,8 @@ std::optional<TypeId> HirBuilder::static_call_owner(const ast::Expr& base) {
   return std::nullopt;
 }
 
-std::optional<TypeId> HirBuilder::variant_type_of_base(const ast::Expr& base) {
+std::optional<TypeId> HirBuilder::variant_type_of_base(const ast::Expr& base,
+                                                       TypeId* lowered_base) {
   if (base.kind == ast::NodeKind::Identifier) {
     const auto& identifier = static_cast<const ast::IdentifierExpr&>(base);
     const auto type = peek_type(interner_.view(identifier.name));
@@ -941,6 +948,7 @@ std::optional<TypeId> HirBuilder::variant_type_of_base(const ast::Expr& base) {
     const auto& type_name = static_cast<const ast::TypeNameExpr&>(base);
     if (type_name.type == nullptr) return std::nullopt;
     const TypeId type = lower_type(*type_name.type);
+    if (lowered_base != nullptr) *lowered_base = type;
     if (types_.is_variant(type)) return type;
   }
   return std::nullopt;
