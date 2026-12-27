@@ -267,8 +267,10 @@ class Printer {
       return;
     }
     if (const auto* spawn = std::get_if<hir::HirTaskListSpawn>(&statement.data)) {
-      line(indent, "task-list-spawn " + local_name(spawn->list) + " <- " +
-                       local_name(spawn->delegate));
+      std::string text = "task-list-spawn " + local_name(spawn->list) + " <- " +
+                         local_name(spawn->delegate);
+      if (spawn->result.valid()) text += " -> " + local_name(spawn->result);
+      line(indent, text);
       return;
     }
     if (const auto* join = std::get_if<hir::HirTaskListJoin>(&statement.data)) {

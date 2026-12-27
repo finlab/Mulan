@@ -443,8 +443,12 @@ class Printer {
           } else if constexpr (std::is_same_v<T, mir::TaskListCreateStmt>) {
             line(3, place(function, mir::Place{data.destination, {}}) + " = task-list-create");
           } else if constexpr (std::is_same_v<T, mir::TaskListSpawnStmt>) {
-            line(3, "task-list-spawn " + operand(function, data.list) + " <- " +
-                        operand(function, data.delegate));
+            std::string text = "task-list-spawn " + operand(function, data.list) + " <- " +
+                               operand(function, data.delegate);
+            if (data.destination.valid()) {
+              text = place(function, mir::Place{data.destination, {}}) + " = " + text;
+            }
+            line(3, text);
           } else if constexpr (std::is_same_v<T, mir::TaskListJoinStmt>) {
             line(3, "task-list-join " + operand(function, data.list));
           } else if constexpr (std::is_same_v<T, mir::ThrowTransferredStmt>) {

@@ -579,7 +579,7 @@ HirStmtId HirBuilder::build_parallel_para_statement(const ast::ParaStmt& para, S
   body.stmts.push_back(unit_.add_stmt(span, hir::HirTaskListCreate{list}));
   for (const Item& item : items) {
     body.stmts.push_back(unit_.add_stmt(
-        span, hir::HirTaskListSpawn{list, item.delegate}));
+        span, hir::HirTaskListSpawn{list, item.delegate, LocalId{}}));
   }
   // Join all sections before rethrowing: the runtime transfers the first exception in
   // section order and releases the remaining records.
@@ -639,7 +639,7 @@ HirExprId HirBuilder::build_parallel_para_expression(const ast::ParaExpr& para,
   pending_stmts_.push_back(unit_.add_stmt(span, hir::HirTaskListCreate{list}));
   for (const Item& item : items) {
     pending_stmts_.push_back(
-        unit_.add_stmt(span, hir::HirTaskListSpawn{list, item.delegate}));
+        unit_.add_stmt(span, hir::HirTaskListSpawn{list, item.delegate, LocalId{}}));
   }
   pending_stmts_.push_back(unit_.add_stmt(span, hir::HirTaskListJoin{list}));
   std::vector<HirExprId> values;
@@ -933,7 +933,7 @@ void HirBuilder::build_para_for_body(const ast::ForInStmt& for_in, LocalId value
       unit_.add_stmt(span, hir::HirLocalDecl{delegate, make_expr}));
   if (!context.value_form || context.parallel) {
     body_block.stmts.push_back(unit_.add_stmt(
-        span, hir::HirTaskListSpawn{context.list, delegate}));
+        span, hir::HirTaskListSpawn{context.list, delegate, LocalId{}}));
   } else {
     const HirExprId callee = unit_.add_expr(
         delegate_type, span, hir::HirPlaceRead{hir::HirPlace{delegate, {}}});

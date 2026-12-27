@@ -307,6 +307,8 @@ class Generator {
   llvm::GlobalVariable* quarantine_ring_ = nullptr;
   llvm::GlobalVariable* quarantine_index_ = nullptr;
   bool debug_allocator_ = false;
+  // Eager leak-report registration called from the entry wrapper before unit cleanups.
+  llvm::Function* leak_report_register_ = nullptr;
   llvm::GlobalVariable* exc_value_ = nullptr;
   llvm::GlobalVariable* exc_tag_ = nullptr;
   llvm::GlobalVariable* exc_pending_ = nullptr;

@@ -414,7 +414,8 @@ class Verifier {
     }
     if (const auto* spawn = std::get_if<hir::HirTaskListSpawn>(&statement.data)) {
       if (!spawn->list.valid() || spawn->list.value() >= function.locals.size() ||
-          !spawn->delegate.valid() || spawn->delegate.value() >= function.locals.size()) {
+          !spawn->delegate.valid() || spawn->delegate.value() >= function.locals.size() ||
+          (spawn->result.valid() && spawn->result.value() >= function.locals.size())) {
         fail("task list spawn: local out of range");
       }
       return;

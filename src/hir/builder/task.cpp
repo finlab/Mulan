@@ -334,9 +334,15 @@ HirExprId HirBuilder::build_builtin_task_group_spawn(const ast::CallExpr& call, 
       unit_.add_expr(delegate_type, span, std::move(make));
   pending_stmts_.push_back(
       unit_.add_stmt(span, hir::HirLocalDecl{entry_local, make_expr}));
-  pending_stmts_.push_back(
-      unit_.add_stmt(span, hir::HirTaskListSpawn{list_local, entry_local}));
-  return unit_.add_expr(types_.bool_type(), span, hir::HirBoolLiteral{true});
+  const LocalId result_local = add_local(
+      interner_.intern("$task_group_spawned_" + std::to_string(match_counter_++)),
+      types_.bool_type(), false, false, span, false);
+  pending_stmts_.push_back(unit_.add_stmt(
+      span, hir::HirLocalDecl{result_local, zero_expr(types_.bool_type(), span)}));
+  pending_stmts_.push_back(unit_.add_stmt(
+      span, hir::HirTaskListSpawn{list_local, entry_local, result_local}));
+  return unit_.add_expr(types_.bool_type(), span,
+                        hir::HirPlaceRead{hir::HirPlace{result_local, {}}});
 }
 
 HirExprId HirBuilder::build_builtin_thread_spawn_raw(const ast::CallExpr& call, Span span) {
@@ -680,12 +686,13 @@ bool HirBuilder::is_std_thread_spawn_generic(const GenericFuncDecl* declaration)
   const std::string& unit_name = programs_[declaration->unit]->unit_name;
   const std::string_view name = interner_.view(declaration->declaration->name);
   if (unit_name == "std.thread") return name == "spawn";
-  // std.fiber.spawn / std.fiber.blocking place the body on a task; their lambda captures
-  // must satisfy the same sendable rule as para / FiberGroup / std.thread. Internal
-  // std.fiber helpers (parallel_map) forward a caller-provided delegate through spawn;
-  // that forwarding call is trusted and the rule applies at the user's entry call.
+  // std.fiber.spawn / blocking / parallel_map place the body on tasks; their lambda
+  // captures must satisfy the same sendable rule as para / FiberGroup / std.thread.
+  // Internal std.fiber helpers forward a caller-provided delegate through spawn; that
+  // forwarding call is trusted and the rule applies at the user's entry call.
   if (unit_name == "std.fiber") {
-    return (name == "spawn" || name == "blocking") && current_unit_ != declaration->unit;
+    if (current_unit_ == declaration->unit) return false;
+    return name == "spawn" || name == "blocking" || name == "parallel_map";
   }
   return false;
 }

@@ -6690,6 +6690,38 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 932 — 2026-12-27
+
+Fix #596–#599 (debug leak-report ordering, `Fiber<T>` spawn failure check,
+`parallel_map` body capture check, `FiberGroup` spawn status/after-join guard).
+
+- **#596** `src/codegen/codegen_runtime.cpp`, `codegen_generator.cpp`: the debug allocator
+  registers its leak report eagerly at the start of the entry wrapper, before any unit
+  cleanup handler is registered via `atexit`, so LIFO order runs unit cleanup before the
+  leak report. `unsafe T g = null/{}/[];` unit objects were already runtime unit objects
+  with cleanup; only the report ordering made their release look like a leak.
+- **#597** `libs/std/fiber.mu`: `spawn<T>` checks the handle for null and throws
+  `FiberLimitException`. `src/mir/mir.hpp`, `mir_lower_stmt.cpp`, `codegen_stmt.cpp`:
+  task-spawn failure leaves the handle null and releases the entry environment (matching
+  `ThreadSpawnStmt`) instead of raising `OutOfMemoryException` inside the builtin, so the
+  library check is reachable.
+- **#598** `src/hir/builder/task.cpp`: `std.fiber.parallel_map` joins the call-site
+  spawn-capture check (`E_THREAD_CAPTURE_NOT_SENDABLE` for non-sendable lambda captures);
+  internal `std.fiber` forwarding remains exempt.
+- **#599** `src/hir/{hir.hpp,hir_verify.cpp,hir_printer.cpp}`, `src/mir/{mir.hpp,
+  mir_lower_stmt.cpp,mir_verify_init.cpp,mir_printer.cpp}`, `src/codegen/codegen_stmt.cpp`,
+  `src/hir/builder/task.cpp`: `__task_group_spawn` returns the runtime spawn status via an
+  optional bool destination on task-list spawn (`para`/value-form spawns still raise
+  `OutOfMemoryException` on failure), so `FiberGroup.spawn` throws `FiberLimitException`
+  when a task cannot start; `FiberGroup.spawn` also rejects a joined group with
+  `InvalidOperationException`.
+- Tests: regressions `unsafe_unit_null_assign_cleanup`, `fiber_group_spawn_after_join`;
+  negative `parallel_map_body_capture_not_sendable`. Unit 706/706, regression 1663/1663,
+  CTest 348/348.
+- Performance/size: task-spawn failure paths and debug leak-report registration only;
+  non-debug code and successful spawn paths are unchanged. No L1 benchmark was run; no
+  faster/smaller claim is made.
+
 #### build 931 — 2026-12-27
 
 Implicit storable premise for generic type arguments; drop `is_value | is_reference`

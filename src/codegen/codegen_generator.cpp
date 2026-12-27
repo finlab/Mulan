@@ -267,6 +267,9 @@ namespace codegen_detail {
     builder.CreateStore(llvm::ConstantInt::get(i8, 1), unit_init_guard_);
     llvm::FunctionCallee atexit_fn = module_->getOrInsertFunction(
         "atexit", llvm::FunctionType::get(i32, {ptr}, false));
+    if (debug_allocator_ && leak_report_register_ != nullptr) {
+      builder.CreateCall(leak_report_register_, {});
+    }
     for (const mir::MirUnit::UnitInit& init : unit_.unit_init_order) {
       if (init.init.valid() && init.init.value() < llvm_functions_.size()) {
         builder.CreateCall(llvm_functions_.at(init.init.value()), {});

@@ -1456,8 +1456,9 @@ namespace codegen_detail {
             llvm::Value* status = builder.CreateCall(
                 spawn, {code, env, env_release_hook_,
                         llvm::ConstantInt::get(i64, 0), slot(data.destination)});
-            // The runtime adopts the environment only on success; release the extra
-            // reference on the failure path before raising the OOM diagnostic.
+            // The runtime adopts the environment only on success and writes null to the
+            // destination on failure; release the extra reference and leave the handle
+            // null for the caller to report (same contract as ThreadSpawnStmt).
             llvm::BasicBlock* failed = llvm::BasicBlock::Create(
                 context_, "task.fail", current_llvm_function_);
             llvm::BasicBlock* done = llvm::BasicBlock::Create(
@@ -1466,7 +1467,7 @@ namespace codegen_detail {
                 builder.CreateICmpNE(status, llvm::ConstantInt::get(i32, 0)), failed, done);
             builder.SetInsertPoint(failed);
             builder.CreateCall(env_release_hook_, {env});
-            builder.CreateBr(current_blocks_->at(data.oom_fail.value()));
+            builder.CreateBr(done);
             builder.SetInsertPoint(done);
           } else if constexpr (std::is_same_v<T, mir::ThreadSpawnStmt>) {
             uses_task_runtime_ = true;
@@ -1525,7 +1526,14 @@ namespace codegen_detail {
             llvm::Value* status = builder.CreateCall(
                 spawn, {list, code, env, env_release_hook_,
                         llvm::ConstantInt::get(i64, 0)});
-            // The runtime adopts the environment only on success (see TaskSpawnStmt).
+            llvm::Value* succeeded = builder.CreateICmpEQ(
+                status, llvm::ConstantInt::get(i32, 0));
+            if (data.destination.valid()) {
+              builder.CreateStore(succeeded, slot(data.destination));
+            }
+            // The runtime adopts the environment only on success. With an observable
+            // result the caller maps false to its own failure exception; otherwise the
+            // failure path raises OutOfMemoryException.
             llvm::BasicBlock* failed = llvm::BasicBlock::Create(
                 context_, "task.fail", current_llvm_function_);
             llvm::BasicBlock* done = llvm::BasicBlock::Create(
@@ -1534,7 +1542,11 @@ namespace codegen_detail {
                 builder.CreateICmpNE(status, llvm::ConstantInt::get(i32, 0)), failed, done);
             builder.SetInsertPoint(failed);
             builder.CreateCall(env_release_hook_, {env});
-            builder.CreateBr(current_blocks_->at(data.oom_fail.value()));
+            if (data.destination.valid()) {
+              builder.CreateBr(done);
+            } else {
+              builder.CreateBr(current_blocks_->at(data.oom_fail.value()));
+            }
             builder.SetInsertPoint(done);
           } else if constexpr (std::is_same_v<T, mir::TaskListJoinStmt>) {
             uses_task_runtime_ = true;

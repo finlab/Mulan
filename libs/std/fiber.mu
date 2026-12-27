@@ -231,6 +231,7 @@ private:
 
 public:
     public void spawn(delegate () => void body) {
+        if __joined { throw InvalidOperationException(); }
         const bool spawned = __task_group_spawn(__list, body);
         if not spawned { throw new FiberLimitException(); }
     }
@@ -480,6 +481,7 @@ public Fiber<T> spawn<T>(delegate () => T body)
         cell.__store(move value);
         return 0;
     }, cell.__channel_slot());
+    if handle == null { throw new FiberLimitException(); }
     return Fiber<T>.__from_raw(handle, cell);
 }
 

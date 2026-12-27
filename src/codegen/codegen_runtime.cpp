@@ -170,6 +170,35 @@ namespace codegen_detail {
           "atexit", llvm::FunctionType::get(llvm::Type::getInt32Ty(context_),
                                             {llvm::PointerType::getUnqual(context_)},
                                             false));
+      // atexit handlers run LIFO: register the leak report before any unit cleanup so it
+      // runs after them. Otherwise the first allocation in user code registers it after
+      // the cleanup handlers and reports unit objects as leaked before they are released.
+      leak_report_register_ = llvm::Function::Create(
+          llvm::FunctionType::get(llvm::Type::getVoidTy(context_), false),
+          llvm::Function::ExternalLinkage, "muc_rt_register_leak_report", *module_);
+      {
+        llvm::BasicBlock* entry = llvm::BasicBlock::Create(
+            context_, "entry", leak_report_register_);
+        llvm::BasicBlock* register_block = llvm::BasicBlock::Create(
+            context_, "register", leak_report_register_);
+        llvm::BasicBlock* done = llvm::BasicBlock::Create(
+            context_, "done", leak_report_register_);
+        llvm::IRBuilder<> builder(entry);
+        llvm::Value* was_registered = builder.CreateAtomicRMW(
+            llvm::AtomicRMWInst::Xchg, atexit_registered,
+            llvm::ConstantInt::get(llvm::Type::getInt8Ty(context_), 1),
+            llvm::MaybeAlign(1), llvm::AtomicOrdering::Monotonic);
+        builder.CreateCondBr(
+            builder.CreateICmpEQ(was_registered,
+                                 llvm::ConstantInt::get(
+                                     llvm::Type::getInt8Ty(context_), 0)),
+            register_block, done);
+        builder.SetInsertPoint(register_block);
+        builder.CreateCall(atexit_fn, {leak_report});
+        builder.CreateBr(done);
+        builder.SetInsertPoint(done);
+        builder.CreateRetVoid();
+      }
     }
 
     auto* alloc_type = llvm::FunctionType::get(

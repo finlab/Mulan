@@ -356,11 +356,11 @@ struct LockExitStmt {
 
 // Spawn a Mulan task from a capturing delegate value. `delegate` is a `() -> void`
 // delegate whose code word is called by the task runtime with its environment pointer;
-// `destination` receives the opaque task handle (`byte*`).
+// `destination` receives the opaque task handle (`byte*`) or null when task creation
+// fails (the caller checks the handle).
 struct TaskSpawnStmt {
   Operand delegate;
   MirLocalId destination;
-  BlockId oom_fail;
 };
 
 // Spawn an OS thread from a delegate value; the destination receives the opaque thread
@@ -405,7 +405,8 @@ struct TaskListCreateStmt {
 struct TaskListSpawnStmt {
   Operand list;
   Operand delegate;
-  BlockId oom_fail;
+  BlockId oom_fail;             // used only when `destination` is invalid
+  MirLocalId destination;       // optional bool success result (invalid => raise OOM)
 };
 // Join every task in a task list. Non-OK runtime status is an internal invariant failure;
 // codegen aborts on it.

@@ -918,8 +918,6 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
           spawn.delegate = mir::Operand{
               delegate_type, mir::Place{MirLocalId{data.delegate.value()}, {}}};
           spawn.destination = MirLocalId{data.handle.value()};
-          spawn.oom_fail =
-              emit_raise(types_.out_of_memory_exception_type(), statement.span, "out of memory");
           emit(mir::Stmt{statement.span, std::move(spawn)});
         } else if constexpr (std::is_same_v<T, hir::HirThreadSpawn>) {
           mir::ThreadSpawnStmt spawn;
@@ -993,8 +991,12 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
               list_type, mir::Place{MirLocalId{data.list.value()}, {}}};
           spawn.delegate = mir::Operand{
               delegate_type, mir::Place{MirLocalId{data.delegate.value()}, {}}};
-          spawn.oom_fail =
-              emit_raise(types_.out_of_memory_exception_type(), statement.span, "out of memory");
+          if (data.result.valid()) {
+            spawn.destination = MirLocalId{data.result.value()};
+          } else {
+            spawn.oom_fail = emit_raise(types_.out_of_memory_exception_type(),
+                                        statement.span, "out of memory");
+          }
           (void)ptr_type;
           emit(mir::Stmt{statement.span, std::move(spawn)});
         } else if constexpr (std::is_same_v<T, hir::HirTaskListJoin>) {

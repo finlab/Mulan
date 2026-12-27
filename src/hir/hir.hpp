@@ -502,6 +502,9 @@ struct HirTaskListCreate {
 struct HirTaskListSpawn {
   LocalId list;
   LocalId delegate;
+  // Optional bool destination receiving the spawn status (true on success). Invalid when
+  // the caller cannot observe failure; the failure path then raises OutOfMemoryException.
+  LocalId result;
 };
 struct HirTaskListJoin {
   LocalId list;
