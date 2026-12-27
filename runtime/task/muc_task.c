@@ -478,12 +478,20 @@ static MucWaitOnAddressFn g_wait_on_address = NULL;
 static MucWakeByAddressAllFn g_wake_by_address_all = NULL;
 
 static void init_wait_address_api(void) {
-  HMODULE kernel = GetModuleHandleA("kernel32.dll");
-  if (kernel == NULL) return;
-  FARPROC proc = GetProcAddress(kernel, "WaitOnAddress");
-  memcpy(&g_wait_on_address, &proc, sizeof(proc));
-  proc = GetProcAddress(kernel, "WakeByAddressAll");
-  memcpy(&g_wake_by_address_all, &proc, sizeof(proc));
+  // WaitOnAddress/WakeByAddressAll live in kernelbase.dll (Windows 8+); kernel32.dll does
+  // not export them on current Windows builds (a kernel32-only lookup returned NULL and
+  // silently left OS-thread waiters on the Sleep(1) poll fallback, ~15.6 ms per wake).
+  static const char* const modules[] = {"kernelbase.dll", "kernel32.dll"};
+  for (size_t i = 0; i < sizeof(modules) / sizeof(modules[0]); ++i) {
+    HMODULE kernel = GetModuleHandleA(modules[i]);
+    if (kernel == NULL) continue;
+    FARPROC wait_proc = GetProcAddress(kernel, "WaitOnAddress");
+    FARPROC wake_proc = GetProcAddress(kernel, "WakeByAddressAll");
+    if (wait_proc == NULL || wake_proc == NULL) continue;
+    memcpy(&g_wait_on_address, &wait_proc, sizeof(wait_proc));
+    memcpy(&g_wake_by_address_all, &wake_proc, sizeof(wake_proc));
+    return;
+  }
 }
 
 static void wait_word_block(uint32_t* word, uint32_t snapshot, uint64_t deadline_ns) {

@@ -2008,3 +2008,47 @@ MU_TEST(task, thread_id_is_published_before_spawn_returns) {
   CHECK_EQ(probe.current_id, published);
   muc_task_runtime_shutdown();
 }
+
+namespace {
+
+struct ThreadWaitPingPong {
+  std::atomic<uint32_t> word_a{0};
+  std::atomic<uint32_t> word_b{0};
+};
+
+void thread_wait_pingpong_entry(void* argument) {
+  auto* p = static_cast<ThreadWaitPingPong*>(argument);
+  for (uint32_t i = 1; i <= 200; ++i) {
+    while (p->word_a.load(std::memory_order_acquire) != i) {
+      (void)muc_rt_wait32(&p->word_a, i - 1, -1);
+    }
+    p->word_b.store(i, std::memory_order_release);
+    muc_rt_wake32(&p->word_b, -1);
+  }
+}
+
+}  // namespace
+
+MU_TEST(task, thread_root_wait_wake_round_trip_does_not_poll) {
+  // The Windows futex path must resolve WaitOnAddress/WakeByAddressAll (kernelbase.dll);
+  // a kernel32-only lookup returned NULL and silently left OS-thread waiters on the
+  // Sleep(1) poll fallback (~15.6 ms per hand-off, 200 rounds ~= 3 s). The real round trip
+  // is sub-microsecond, so a wide bound still catches the fallback without being flaky.
+  CHECK_EQ(init_single(), MUC_TASK_OK);
+  ThreadWaitPingPong p;
+  void* handle = muc_rt_thread_spawn(thread_wait_pingpong_entry, &p, nullptr);
+  CHECK(handle != nullptr);
+  const auto start = std::chrono::steady_clock::now();
+  for (uint32_t i = 1; i <= 200; ++i) {
+    p.word_a.store(i, std::memory_order_release);
+    muc_rt_wake32(&p.word_a, -1);
+    while (p.word_b.load(std::memory_order_acquire) != i) {
+      (void)muc_rt_wait32(&p.word_b, i - 1, -1);
+    }
+  }
+  const auto end = std::chrono::steady_clock::now();
+  const double elapsed_ms = std::chrono::duration<double, std::milli>(end - start).count();
+  CHECK_EQ(muc_rt_thread_join(handle, nullptr, nullptr, nullptr), MUC_TASK_OK);
+  CHECK(elapsed_ms < 100.0);
+  muc_task_runtime_shutdown();
+}

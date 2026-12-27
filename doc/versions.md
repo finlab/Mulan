@@ -6690,6 +6690,25 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 933 — 2026-12-27
+
+Resolve `WaitOnAddress`/`WakeByAddressAll` from kernelbase.dll on Windows (OS-thread wait
+wake-up latency).
+
+- **`runtime/task/muc_task.c` (`init_wait_address_api`)**: kernel32.dll does not export
+  `WaitOnAddress`/`WakeByAddressAll` on current Windows builds (they live in
+  kernelbase.dll). The kernel32-only lookup returned NULL, so `wait_word_block` silently
+  stayed on the `Sleep(1)` poll fallback: every OS-thread waiter (`std.thread` root task,
+  plain OS thread) paid a ~15.6 ms timer tick per hand-off. Now tries kernelbase.dll first
+  and falls back to kernel32.dll, resolving both entry points together.
+- **Tests**: `task_runtime_test.cpp` `thread_root_wait_wake_round_trip_does_not_poll`
+  (200 wait32/wake32 ping-pong rounds between the main root task and a `std.thread` root
+  must finish under 100 ms; the poll fallback needs ~3 s and fails the test). Unit
+  707/707, full Windows CTest 348/348.
+- Performance/size: L1 (same host, Windows 11 x86_64, `--release` build): 200-round
+  wait32/wake32 ping-pong 2.5 s -> 0.1 ms; `concurrency_bench` `channel_spsc`
+  36.1 s -> 181 ms (build 901 baseline 311 ms). No code-size change.
+
 #### build 932 — 2026-12-27
 
 Fix #596–#599 (debug leak-report ordering, `Fiber<T>` spawn failure check,
