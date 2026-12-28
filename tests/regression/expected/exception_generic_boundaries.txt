@@ -1,0 +1,5 @@
+@requires parallel-para
+fiber ok
+blocking ok
+thread ok
+group ok

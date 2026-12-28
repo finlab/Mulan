@@ -623,9 +623,6 @@ TypeId HirBuilder::instantiate_generic_class(
     synthesize_interface_defaults(instance, conformed);
     class_interfaces_[instance.value()] = conformed;
     for (TypeId interface_type : conformed) {
-      if (interface_type == types_.exception_interface_type()) {
-        continue;
-      }
       append_conformance(instance, interface_type);
     }
   }
