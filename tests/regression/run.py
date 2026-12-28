@@ -110,7 +110,8 @@ def program_stdout(raw: str) -> str:
     return out
 
 
-def run_capture(cmd: list[str], timeout: int) -> tuple[int, bytes, bytes]:
+def run_capture(cmd: list[str], timeout: int,
+                cwd: Path | None = None) -> tuple[int, bytes, bytes]:
     """Run ``cmd``; on timeout kill the whole tree so an inherited stdio pipe cannot hang us.
 
     ``muc --run`` spawns the built program as a grandchild. Killing only the direct child
@@ -118,10 +119,11 @@ def run_capture(cmd: list[str], timeout: int) -> tuple[int, bytes, bytes]:
     """
     if os.name == "nt":
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                cwd=cwd,
                                 creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
     else:
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                start_new_session=True)
+                                cwd=cwd, start_new_session=True)
     try:
         out, err = proc.communicate(timeout=timeout)
         return proc.returncode, out, err
@@ -174,8 +176,10 @@ def run_case(muc: Path, libs: Path, name: str, entry: Path, include_dir: Path | 
         cmd.append(f"--eh={eh}")
     if release:
         cmd.append("--release")
+    case_dir = workdir / "cases" / name
+    case_dir.mkdir(parents=True, exist_ok=True)
     try:
-        returncode, stdout_bytes, stderr_bytes = run_capture(cmd, RUN_TIMEOUT)
+        returncode, stdout_bytes, stderr_bytes = run_capture(cmd, RUN_TIMEOUT, cwd=case_dir)
     except subprocess.TimeoutExpired:
         return False, [f"FAIL {name}: timed out after {RUN_TIMEOUT}s"]
 
