@@ -572,6 +572,7 @@ bool HirBuilder::build_is_pattern_condition(const ast::IsExpr& is_expr, Span spa
                                             IsPatternCondition& out) {
   const HirExprId value = build_expr(*is_expr.value, TypeId{});
   const TypeId from = unit_.expr(value).type;
+  const auto value_origins = expr_origins(value);
 
   // Variant alternative form: `v is Some(x)`.
   std::optional<std::uint32_t> alternative;
@@ -642,6 +643,7 @@ bool HirBuilder::build_is_pattern_condition(const ast::IsExpr& is_expr, Span spa
       pending_stmts_.push_back(unit_.add_stmt(span,
                                               hir::HirLocalDecl{temp, value}));
     }
+    merge_origins(temp, value_origins);
     const auto tag_place = hir::HirPlace{
         temp, {hir::HirProjection{hir::HirProjection::Kind::VariantTag, HirExprId{}, 0}}};
     const HirExprId tag = unit_.add_expr(types_.int_type(), span,
@@ -674,6 +676,7 @@ bool HirBuilder::build_is_pattern_condition(const ast::IsExpr& is_expr, Span spa
       const LocalId local = add_local(is_expr.bindings[b], binding_type, false, false,
                                       span, false);
       scope_[is_expr.bindings[b]] = local;
+      out.binding_locals.push_back(local);
       out.then_release.push_back(unit_.add_stmt(
           span, hir::HirRelease{hir::HirPlace{local, {}}}));
       const auto payload_place = hir::HirPlace{
@@ -682,6 +685,7 @@ bool HirBuilder::build_is_pattern_condition(const ast::IsExpr& is_expr, Span spa
                                     static_cast<std::uint32_t>(b)}}};
       const HirExprId read = unit_.add_expr(payload_type, span,
                                             hir::HirPlaceRead{payload_place});
+      merge_origins(local, expr_origins(read));
       const TypeId payload_base = types_.unqualified(payload_type);
       const bool aggregate_payload =
           types_.is_struct(payload_base) || types_.is_variant(payload_base) ||
@@ -722,6 +726,7 @@ bool HirBuilder::build_is_pattern_condition(const ast::IsExpr& is_expr, Span spa
         span, false);
     pending_stmts_.push_back(unit_.add_stmt(span,
                                             hir::HirLocalDecl{temp, value}));
+    merge_origins(temp, value_origins);
     const auto read_value = [&]() {
       return unit_.add_expr(from, span,
                             hir::HirPlaceRead{hir::HirPlace{temp, {}}});
@@ -759,6 +764,7 @@ bool HirBuilder::build_is_pattern_condition(const ast::IsExpr& is_expr, Span spa
                                       span, false);
       bound_local = local;
       scope_[is_expr.bindings.front()] = local;
+      out.binding_locals.push_back(local);
       HirExprId bound{};
       if (types_.is_class(target_base)) {
         if (class_to_class && types_.unqualified(from) == target_base) {
@@ -780,6 +786,7 @@ bool HirBuilder::build_is_pattern_condition(const ast::IsExpr& is_expr, Span spa
       } else {
         bound = read_value();  // an interface view is the same value
       }
+      merge_origins(local, expr_origins(bound));
       out.then_prefix.push_back(unit_.add_stmt(
           span, hir::HirLocalDecl{local, bound}));
     }
@@ -807,6 +814,10 @@ HirStmtId HirBuilder::build_is_pattern_if(const ast::IfStmt& statement) {
   }
   hir::HirBlock then_block;
   then_block.stmts = std::move(lowering.then_prefix);
+  ++block_depth_;
+  for (LocalId local : lowering.binding_locals) {
+    local_block_depth_[local.value()] = block_depth_;
+  }
   ++control_depth_;
   if (statement.then_branch != nullptr) {
     for (const ast::Stmt* child : statement.then_branch->stmts) {
@@ -815,6 +826,7 @@ HirStmtId HirBuilder::build_is_pattern_if(const ast::IfStmt& statement) {
     }
   }
   --control_depth_;
+  --block_depth_;
   // The bound payload owns a reference for the duration of the branch.
   for (HirStmtId release : lowering.then_release) {
     then_block.stmts.push_back(release);

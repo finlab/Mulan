@@ -161,6 +161,9 @@ HirExprId HirBuilder::build_value_block_parts(const ast::BlockStmt* block,
 bool HirBuilder::emit_value_into_local(LocalId destination, TypeId type, HirExprId value,
                                        Span span, std::vector<HirStmtId>& out) {
   if (!value.valid() || !destination.valid()) return false;
+  // Result-temporary reads must carry any frame-borrow origins of the branch value so
+  // escape checks still see ref-capturing delegates flowing through block values.
+  merge_origins(destination, expr_origins(value));
   const TypeId unqualified = types_.unqualified(type);
   const bool from_lvalue = is_place_value(value);
   const bool moving = from_lvalue && move_exprs_.contains(value.value());

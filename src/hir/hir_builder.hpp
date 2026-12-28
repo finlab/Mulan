@@ -1463,6 +1463,7 @@ class HirBuilder {
     HirExprId condition;
     std::vector<HirStmtId> then_prefix;
     std::vector<HirStmtId> then_release;
+    std::vector<LocalId> binding_locals;
   };
   [[nodiscard]] bool build_is_pattern_condition(const ast::IsExpr& is_expr, Span span,
                                                 IsPatternCondition& out);

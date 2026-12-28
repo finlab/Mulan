@@ -6709,12 +6709,21 @@ Allow `is` pattern bindings in block-style `if` expression conditions.
   start of the then block and releases after its value assignment; bindings live in a
   branch-local lexical scope. `infer_expr.cpp` overlays binding types while inferring the
   then branch. The non-if-condition binding diagnostic now says `'if' condition`.
+- **Review follow-up**: `expr_origins` now merges `HirConditional` branches and
+  `emit_value_into_local` propagates frame-borrow origins into result temporaries;
+  `build_is_pattern_condition` also propagates scrutinee/payload origins into its
+  temporary and binding locals, and is-pattern binding locals are recorded at the
+  then-block lexical depth. Ref-capturing delegates can no longer escape through an `if`
+  expression's value or a variant payload binding. Added negative cases
+  `if_expr_is_ref_escape`, `if_expr_ref_escape`, `if_expr_is_payload_escape`.
 - **Tests**: new regression `if_expr_is` (variant payload single/multiple, `move` scrutinee,
   `auto` inference, `else if` chains, early-return divergence, class narrowing, binding
-  release); new negative cases `if_expr_is_scope`, `if_expr_is_nocopy`; existing `is_pattern`,
-  `is_iface`, `is_rvalue_release`, `variant_copy_hooks`, `variant_move_match`,
-  `issue270_nocopy_is_binding` and related cases retain their output. Windows full CTest
-  348/348 (unit 712/712, regression 1701/1701); Linux (WSL) full CTest 349/349.
+  release); new negative cases `if_expr_is_scope`, `if_expr_is_nocopy`,
+  `if_expr_is_ref_escape`, `if_expr_ref_escape`, `if_expr_is_payload_escape`; existing
+  `is_pattern`, `is_iface`, `is_rvalue_release`, `variant_copy_hooks`,
+  `variant_move_match`, `issue270_nocopy_is_binding` and related cases retain their output.
+  Windows full CTest 348/348 (unit 712/712, regression 1704/1704); Linux (WSL) full CTest
+  349/349.
 - **Performance/size**: front-end/HIR-only change; programs without condition bindings emit
   unchanged IR, and binding conditions use the existing result-temp + `HirIf` shape. No L1
   benchmark or linked-size comparison was run, so no faster/smaller claim is made.

@@ -289,6 +289,11 @@ HirExprId HirBuilder::build_if_expression(const ast::IfExpr& expr, TypeId expect
       return make_error(expr.span);
     }
     condition = binding_condition.condition;
+    // The binding locals are declared inside the then branch block, one lexical level
+    // deeper than the condition's enclosing scope.
+    for (LocalId local : binding_condition.binding_locals) {
+      local_block_depth_[local.value()] = block_depth_ + 1;
+    }
   } else {
     condition = build_expr(*expr.condition, types_.bool_type());
     if (!types_.is_bool(unit_.expr(condition).type) &&

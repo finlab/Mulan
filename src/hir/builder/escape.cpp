@@ -79,6 +79,9 @@ HirBuilder::EscapeOrigins HirBuilder::expr_origins(HirExprId value) const {
     if (type_carries_delegate(expression.type)) merge_all(call->args);
   } else if (const auto* converted = std::get_if<hir::HirConvert>(&expression.data)) {
     merge(expr_origins(converted->value));
+  } else if (const auto* conditional = std::get_if<hir::HirConditional>(&expression.data)) {
+    merge(expr_origins(conditional->then_expr));
+    merge(expr_origins(conditional->else_expr));
   } else if (const auto* cast = std::get_if<hir::HirCast>(&expression.data)) {
     merge(expr_origins(cast->value));
   } else if (const auto* question = std::get_if<hir::HirQuestion>(&expression.data)) {
