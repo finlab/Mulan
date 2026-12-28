@@ -6690,6 +6690,30 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 945 — 2026-12-28
+
+Thread-safe `std.fmt.print`/`println` (no changes to `Stdin`/`Stdout`/`Stderr`).
+
+- **`libs/std/fmt.mu`**: `print(const String)`, `println(const String)`, `println()` plus
+  generic `print<T>(T)`/`println<T>(T)` (`T: IFormattable`, via `to_string`); all return
+  `Result<Void, IoError>`. `println` appends `\n` in the same local buffer so a line is one
+  write.
+- **`libs/std/io.mu`**: internal `__stdout_write_direct` writes straight to the OS stdout
+  handle without touching the buffered `Stdout` object. On x86_64 Windows/Linux non
+  `--single-thread` builds one process-wide lock word (std.atomic CAS +
+  `muc_rt_wait32`/`muc_rt_wake32`, no `std.sync` dependency) serializes whole calls; the
+  blocking write keeps using the offload pool; exceptions release the lock before rethrow.
+  Single-thread/other targets write directly with no lock. `std.io` now imports
+  `std.atomic` under the same condition as `std.fiber`.
+- **Compiler**: `std.fmt` added to the lazy std unit list (`src/main.cpp`).
+- **Tests**: new regressions `std_fmt_print` (overloads, empty `println`, ignored `Result`s)
+  and `std_fmt_print_threads` (4 threads x 10 lines, `@requires parallel-para`); Windows
+  CTest 348/348, Linux (WSL) CTest 349/349.
+- Performance/size: release `fmt_to_str` control (`use std.fmt; to_string(42)`) linked size
+  125,794 -> 185,095 bytes (L1 local paired builds) because `std.fmt` now depends on `std.io`
+  as specified by `format-api.md`; callers that do not import `std.fmt` are unchanged (lazy
+  unit bodies). No L1 runtime benchmark was run, so no runtime speed claim is made.
+
 #### build 944 — 2026-12-28
 
 Issue round #600–#608 (exception cleanup, diagnostics, concurrency) plus arm64 CI test markers.

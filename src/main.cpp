@@ -305,7 +305,7 @@ struct FrontEnd {
           unit_name == "std.sync" || unit_name == "std.channel" ||
           unit_name == "std.concurrent" || unit_name == "std.fiber" ||
           unit_name == "std.thread" || unit_name == "std.io" ||
-          unit_name == "std.fs" ||
+          unit_name == "std.fs" || unit_name == "std.fmt" ||
           unit_name == "std.time" || unit_name == "std.datetime" ||
           unit_name == "std.datetime.tz" || unit_name == "std.datetime.tz.data" ||
           unit_name == "std.datetime.c";

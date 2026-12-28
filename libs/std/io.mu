@@ -12,6 +12,7 @@ use cstd.errno;
 // Windows/Linux; other targets call the blocking primitives directly.
 #if not is_single_threaded and target_arch == TargetArch.X86_64 and target_os != TargetOS.MacOS {
     use std.fiber;
+    use std.atomic;
 }
 
 // std.io — byte-stream protocols, IoError, default helpers, buffered wrappers, memory
@@ -740,6 +741,85 @@ public:
     }
     private Result<isize, IoError> __std_write(ulong handle, const byte* buffer, isize count) {
         return __std_write_sync(handle, buffer, count);
+    }
+}
+
+// Direct stdout write used by std.fmt.print/println: bypasses the buffered Stdout object
+// and holds no shared mutable state other than the write serialization below.
+private Result<Void, IoError> __stdout_write_direct_unlocked(const byte* data, isize count) {
+    if count <= 0 { return Ok(Void()); }
+    const ulong handle = __std_handle(1);
+    isize done = 0;
+    while done < count {
+        Result<isize, IoError> step = Ok(0);
+        // SAFETY: data holds count readable bytes and done < count.
+        unsafe { step = __std_write(handle, data + done, count - done); }
+        match step {
+            Ok(n): {
+                if n <= 0 { return Err(__io_error(IoErrorKind.WriteZero)); }
+                done += n;
+            }
+            Err(e): { return Err(move e); }
+        }
+    }
+    return Ok(Void());
+}
+
+#if not is_single_threaded and target_arch == TargetArch.X86_64 and target_os != TargetOS.MacOS {
+    extern int muc_rt_wait32(void* address, uint expected, long timeout_ns);
+    extern void muc_rt_wake32(void* address, int count);
+
+    private unsafe uint __stdout_write_lock_word = 0u;
+
+    private void __stdout_write_acquire(uint* state) {
+        while true {
+            uint expected = 0u;
+            bool acquired = false;
+            // SAFETY: state points to a live naturally aligned lock word.
+            unsafe {
+                acquired = atomic_compare_exchange<uint>(state, expected, 1u,
+                                                          MemoryOrder.Acquire,
+                                                          MemoryOrder.Relaxed);
+            }
+            if acquired { return; }
+            if expected != 0u {
+                // SAFETY: wait on the lock word until the holder publishes the release.
+                unsafe {
+                    if muc_rt_wait32(state as void*, expected, -1L) != 0 {
+                        throw InvalidOperationException();
+                    }
+                }
+            }
+        }
+    }
+
+    private void __stdout_write_release(uint* state) {
+        // SAFETY: state is the lock word held by this call.
+        unsafe { atomic_store<uint>(state, 0u, MemoryOrder.Release); }
+        // SAFETY: wake one parked writer after the release is published.
+        unsafe { muc_rt_wake32(state as void*, 1); }
+    }
+
+    internal Result<Void, IoError> __stdout_write_direct(const byte* data, isize count) {
+        if count <= 0 { return Ok(Void()); }
+        uint* state = null;
+        // SAFETY: the lock word is a process-lifetime aligned static.
+        unsafe { state = &__stdout_write_lock_word; }
+        __stdout_write_acquire(state);
+        Result<Void, IoError> result = Ok(Void());
+        try {
+            result = __stdout_write_direct_unlocked(data, count);
+        } catch (Exception error) {
+            __stdout_write_release(state);
+            throw;
+        }
+        __stdout_write_release(state);
+        return result;
+    }
+}
+#else {
+    internal Result<Void, IoError> __stdout_write_direct(const byte* data, isize count) {
+        return __stdout_write_direct_unlocked(data, count);
     }
 }
 
