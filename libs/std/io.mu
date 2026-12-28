@@ -156,6 +156,7 @@ public interface IReader {
 
 public interface IWriter {
     // Write at most `count` bytes; returns how many were accepted (0 <= n <= count).
+    // Any accepted bytes must be reported as Ok(n); Err means this call accepted none.
     Result<isize, IoError> write(const byte[] buffer, isize offset, isize count);
 
     // Virtual so buffered writers can override it; unbuffered writers need not declare it.
