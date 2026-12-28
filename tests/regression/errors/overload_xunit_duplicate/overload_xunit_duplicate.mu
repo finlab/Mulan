@@ -3,8 +3,8 @@ unit overload_xunit_duplicate;
 use xone.api;
 use xtwo.api;
 
-// Visible declarations from different units may overload, but an identical signature is
-// still one declaration too many.
+// Same-signature declarations in different units are separate scopes; an unqualified call
+// with both units imported is ambiguous (unit qualifiers disambiguate).
 
 int main() {
     return dup(1);

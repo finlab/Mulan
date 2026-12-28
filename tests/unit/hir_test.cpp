@@ -657,8 +657,13 @@ MU_TEST(hir, enforces_cross_unit_visibility) {
 }
 
 MU_TEST(hir, enforces_cross_unit_duplicate_rules) {
-  MultiLowered duplicate("int f() { return 1; }\n", "int f() { return 2; }\n", true);
-  CHECK(duplicate.reports(muc::DiagId::SemaDuplicateName));
+  // Same-signature Mulan functions in different units are separate scopes (S15.5.R01);
+  // only same-unit duplicates are rejected. Unqualified calls become ambiguous at use.
+  MultiLowered cross_unit("int f() { return 1; }\n", "int f() { return 2; }\n", true);
+  CHECK(!cross_unit.reports(muc::DiagId::SemaDuplicateName));
+  CHECK(!cross_unit.verify().has_value());
+  CHECK(Lowered("int f() { return 1; }\nint f() { return 2; }\n")
+            .reports(muc::DiagId::SemaDuplicateName));
 
   MultiLowered private_ok("private int f() { return 1; }\n",
                           "private int f() { return 2; }\n", true);

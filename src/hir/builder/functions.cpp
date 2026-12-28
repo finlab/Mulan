@@ -462,15 +462,13 @@ void HirBuilder::declare_functions() {
     }
 
     // Overloads are distinguished by parameter types and modes; an identical signature is
-    // still a duplicate declaration (S06.3.R01.1).
+    // still a duplicate declaration within one unit (S06.3.R01.1). Declarations in other
+    // units are separate scopes (S15.5.R01): importing two same-signature functions makes
+    // unqualified calls ambiguous, and unit qualifiers still disambiguate.
     if (!lowered.is_extern) {
       for (const FunctionSymbol& symbol : function_symbols_[function->name]) {
         if (symbol.id.valid() && symbol.id.value() >= unit_.functions.size()) continue;
-        if (symbol.unit != current_unit_ &&
-            (name == "main" || symbol.visibility == ast::Visibility::Private ||
-             visibility == ast::Visibility::Private)) {
-          continue;
-        }
+        if (symbol.unit != current_unit_) continue;
         const hir::HirFunction& existing = unit_.function(symbol.id);
         if (!existing.is_extern && same_mulan_signature(lowered, existing)) {
           error(function->span, DiagId::SemaDuplicateName,
