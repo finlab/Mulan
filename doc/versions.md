@@ -6690,6 +6690,25 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 939 — 2026-12-28
+
+Unwind runtime: faster LSDA decoding (`runtime/eh/muc_eh.c`).
+
+- `read_uleb` / `read_sleb`: single-byte fast path (almost every LSDA field is one byte);
+  the multi-byte loop only runs when the continuation bit is set.
+- `muc_rt_lsda_lookup`: the call-site table is sorted by start address (Itanium ABI;
+  verified over the regression corpus on Windows and Linux with a temporary abort check,
+  removed again). An entry starting past the lookup IP now ends the search instead of
+  scanning the rest of the table; call-site fields in LLVM's usual encodings get in-line
+  decoders (uleb128 for GNU/ELF, udata4) instead of the `read_encoded` switch per field.
+  Other encodings still go through `read_encoded`.
+- Unchanged: `muc_personality` keeps calling the `_Unwind_Get*` entry points (reading
+  libgcc's private context layout on ELF is not worth the fragility).
+- Tests: unit 710/710; Windows CTest 348/348; Linux (WSL) CTest 349/349.
+- Performance/size: no measurable change on depthbench (LSDA lookups are off the hot path
+  after builds 937/938: depth 100 11.6 ms before → 11.6 ms after for 20k throws, same-run);
+  the fast paths shorten the worst case for functions with many call sites.
+
 #### build 938 — 2026-12-28
 
 Unwind: transfer the thrown temporary's reference instead of retain + cleanup pad.

@@ -96,27 +96,41 @@ enum {
 };
 
 static uint64_t read_uleb(const uint8_t** cursor) {
-  uint64_t value = 0;
-  unsigned shift = 0;
-  for (;;) {
-    const uint8_t byte = *(*cursor)++;
-    value |= (uint64_t)(byte & 0x7f) << shift;
-    if ((byte & 0x80) == 0) break;
-    shift += 7;
+  const uint8_t* p = *cursor;
+  uint8_t byte = *p++;
+  if ((byte & 0x80) == 0) {  // single-byte fast path (nearly every value here)
+    *cursor = p;
+    return byte;
   }
+  uint64_t value = byte & 0x7f;
+  unsigned shift = 7;
+  do {
+    byte = *p++;
+    value |= (uint64_t)(byte & 0x7f) << shift;
+    shift += 7;
+  } while (byte & 0x80);
+  *cursor = p;
   return value;
 }
 
 static int64_t read_sleb(const uint8_t** cursor) {
-  int64_t value = 0;
-  unsigned shift = 0;
-  uint8_t byte = 0;
+  const uint8_t* p = *cursor;
+  uint8_t byte = *p++;
+  if ((byte & 0x80) == 0) {  // single-byte fast path; sign-extend the 7-bit value
+    *cursor = p;
+    int64_t value = (int64_t)byte;
+    if (byte & 0x40) value |= ~(int64_t)0x7f;
+    return value;
+  }
+  int64_t value = byte & 0x7f;
+  unsigned shift = 7;
   do {
-    byte = *(*cursor)++;
+    byte = *p++;
     value |= (int64_t)(byte & 0x7f) << shift;
     shift += 7;
   } while (byte & 0x80);
   if (shift < 64 && (byte & 0x40)) value |= -((int64_t)1 << shift);
+  *cursor = p;
   return value;
 }
 
@@ -213,12 +227,44 @@ int muc_rt_lsda_lookup(const unsigned char* lsda, uintptr_t ip, uintptr_t region
   const uint8_t call_site_encoding = *cursor++;
   const uint64_t call_site_length = read_uleb(&cursor);
   const uint8_t* end = cursor + call_site_length;
+  // The call-site table is sorted by start address (Itanium ABI): an entry starting past
+  // the lookup IP ends the search. LLVM's usual call-site encodings (uleb128 for GNU/ELF,
+  // udata4) get direct field decoders; anything else goes through read_encoded.
+  const int uleb_sites = call_site_encoding == DW_EH_PE_uleb128;
+  const int u32_sites = call_site_encoding == DW_EH_PE_udata4;
   while (cursor < end) {
-    const uintptr_t start = read_encoded(&cursor, call_site_encoding, lpstart);
-    const uintptr_t length = read_encoded(&cursor, call_site_encoding, lpstart);
-    const uintptr_t landing_pad = read_encoded(&cursor, call_site_encoding, lpstart);
+    uintptr_t start;
+    if (uleb_sites) {
+      start = (uintptr_t)read_uleb(&cursor);
+    } else if (u32_sites) {
+      uint32_t raw;
+      memcpy(&raw, cursor, sizeof(raw));
+      cursor += sizeof(raw);
+      start = raw;
+    } else {
+      start = read_encoded(&cursor, call_site_encoding, lpstart);
+    }
+    const uintptr_t entry_start = lpstart + start;
+    if (entry_start > ip) break;
+    uintptr_t length;
+    uintptr_t landing_pad;
+    if (uleb_sites) {
+      length = (uintptr_t)read_uleb(&cursor);
+      landing_pad = (uintptr_t)read_uleb(&cursor);
+    } else if (u32_sites) {
+      uint32_t raw_length;
+      uint32_t raw_pad;
+      memcpy(&raw_length, cursor, sizeof(raw_length));
+      memcpy(&raw_pad, cursor + 4, sizeof(raw_pad));
+      cursor += 8;
+      length = raw_length;
+      landing_pad = raw_pad;
+    } else {
+      length = read_encoded(&cursor, call_site_encoding, lpstart);
+      landing_pad = read_encoded(&cursor, call_site_encoding, lpstart);
+    }
     const uint64_t action = read_uleb(&cursor);
-    if (ip < lpstart + start || ip >= lpstart + start + length) continue;
+    if (ip >= entry_start + length) continue;
     if (landing_pad == 0) return 0;
     out->landing_pad = lpstart + landing_pad;
     out->action = (uint32_t)action;
