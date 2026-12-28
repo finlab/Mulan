@@ -6695,16 +6695,17 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
 Thread-safe `std.fmt.print`/`println` (no changes to `Stdin`/`Stdout`/`Stderr`).
 
 - **`libs/std/fmt.mu`**: `print(const String)`, `println(const String)`, `println()` plus
-  generic `print<T>(T)`/`println<T>(T)` (`T: IFormattable`, via `to_string`); all return
-  `Result<Void, IoError>`. `println` appends `\n` in the same local buffer so a line is one
-  write.
-- **`libs/std/io.mu`**: internal `__stdout_write_direct` writes straight to the OS stdout
-  handle without touching the buffered `Stdout` object. On x86_64 Windows/Linux non
-  `--single-thread` builds one process-wide lock word (std.atomic CAS +
-  `muc_rt_wait32`/`muc_rt_wake32`, no `std.sync` dependency) serializes whole calls; the
-  blocking write keeps using the offload pool; exceptions release the lock before rethrow.
-  Single-thread/other targets write directly with no lock. `std.io` now imports
-  `std.atomic` under the same condition as `std.fiber`.
+  generic `print<T>(T)`/`println<T>(T)` (`T: IFormattable`, via `to_string`, formatted
+  outside the lock); all return `Result<Void, IoError>`.
+- **`libs/std/io.mu`**: `print`/`println` share the process-wide `stdout()` buffered
+  `Stdout` object (same buffer, line/block buffering policy and exit flush). Internal
+  `__stdout_print_string`/`__stdout_println_string` take one process-wide lock (on x86_64
+  Windows/Linux non `--single-thread` builds: `std.atomic` CAS +
+  `muc_rt_wait32`/`muc_rt_wake32`, no `std.sync` dependency), lazily create/copy the
+  `stdout()` handle under the lock, and write through `Stdout.write_string`/`write_all`
+  (blocking writes keep using the offload pool); exceptions unlock before rethrow.
+  Single-thread/other targets do not lock. `std.io` now imports `std.atomic` under the same
+  condition as `std.fiber`.
 - **Compiler**: `std.fmt` added to the lazy std unit list (`src/main.cpp`).
 - **Tests**: new regressions `std_fmt_print` (overloads, empty `println`, ignored `Result`s)
   and `std_fmt_print_threads` (4 threads x 10 lines, `@requires parallel-para`); Windows
