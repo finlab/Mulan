@@ -6690,6 +6690,31 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 954 — 2026-12-29
+
+Make the MIR verifier's check-order availability analysis linear in blocks and checks.
+
+- **Root cause**: `verify_check_order` stored a full `std::set<CheckKey>` (each key carries
+  a `std::string` place path) in `in_sets`/`out_sets`/`edge_states` for every block and
+  every statement, all seeded with the universal set. A function with N bounds/null checks
+  therefore kept O(N²) string-bearing keys: a generated 15358-line audit file with
+  7654-element array literals drove `muc --check` past 96 GB of commit (system froze:
+  `dwm.exe` died with STATUS_INSUFFICIENT_RESOURCES), and a 392-call/19283-token file blew
+  past 6 GB.
+- **Fix**: the availability lattice is a bitset (`CheckKeyBits`) over dense per-function
+  key ids with per-local kill lists; TOP is an empty optional, so only states that differ
+  from TOP are stored and fail-edge states exist only for statements with fail blocks;
+  the dataflow state keeps only facts a later block can consult (locals used outside their
+  assigning blocks plus copy chains) while in-block facts are re-derived by
+  `verify_block_check_order`; `constants` is a sorted flat vector instead of an RB-tree.
+- **Tests**: new regression `mir_check_order_scale` (3000 `s = a[0];` statements).
+  Windows full CTest 349/349 (unit 712/712, regression 1718/1718).
+- **Performance/size**: verifier-only change (no MIR/codegen output change, so no
+  linked-size or runtime benchmark applies). L1 compile-time evidence on the same
+  machine: `muc --check` on the 392-call file > 6 GB -> 278 MB in 1.4 s; on the
+  15358-line file > 96 GB -> 2.3 GB in 15.1 s (remaining cost is the lowering-side
+  cleanup-action collection, unchanged); 600 repeated indexed reads 841 MB -> 15 MB.
+
 #### build 953 — 2026-12-29
 
 Fix actual behavior for reopened #611 and #615 beyond the earlier contract notes.

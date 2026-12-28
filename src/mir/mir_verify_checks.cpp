@@ -27,13 +27,10 @@ namespace muc {
 namespace mir_verify_detail {
 
   void Verifier::kill_check_keys(std::uint32_t root, Verifier::CheckState& state) {
-    for (auto it = state.available.begin(); it != state.available.end();) {
-      const bool bounds_index = it->kind == CheckKey::Kind::Bounds && it->index == root;
-      if (it->root == root || bounds_index) {
-        it = state.available.erase(it);
-      } else {
-        ++it;
-      }
+    // The kill list holds every universe key rooted at this local, plus the bounds keys
+    // that index through it.
+    if (check_keys_ != nullptr && root < check_keys_->kill_lists.size()) {
+      for (const std::uint32_t id : check_keys_->kill_lists[root]) state.available.reset(id);
     }
     state.dynamic_lengths.erase(root);
     for (auto it = state.dynamic_lengths.begin(); it != state.dynamic_lengths.end();) {
@@ -43,7 +40,7 @@ namespace mir_verify_detail {
         ++it;
       }
     }
-    state.constants.erase(root);
+    erase_constant(state, root);
     state.origins.erase(root);
     state.null_pointers.erase(root);
   }
@@ -114,6 +111,66 @@ namespace mir_verify_detail {
   }
 
 
+  std::optional<std::uint32_t> Verifier::check_key_id(const CheckKey& key) const {
+    if (check_keys_ == nullptr) return std::nullopt;
+    const auto found = check_keys_->ids.find(key);
+    if (found == check_keys_->ids.end()) return std::nullopt;
+    return found->second;
+  }
+
+
+  bool Verifier::check_key_available(const CheckState& state, const CheckKey& key) const {
+    const std::optional<std::uint32_t> id = check_key_id(key);
+    return id.has_value() && state.available.test(*id);
+  }
+
+
+  void Verifier::mark_check_key(CheckState& state, const std::optional<CheckKey>& key) const {
+    if (!key.has_value()) return;
+    const std::optional<std::uint32_t> id = check_key_id(*key);
+    if (id.has_value()) state.available.set(*id);
+  }
+
+
+  std::optional<std::uint64_t> Verifier::constant_of(const CheckState& state,
+                                                     std::uint32_t local) {
+    const auto& constants = state.constants;
+    const auto it = std::lower_bound(
+        constants.begin(), constants.end(), local,
+        [](const std::pair<std::uint32_t, std::uint64_t>& entry, std::uint32_t key) {
+          return entry.first < key;
+        });
+    if (it == constants.end() || it->first != local) return std::nullopt;
+    return it->second;
+  }
+
+
+  void Verifier::set_constant(CheckState& state, std::uint32_t local, std::uint64_t value) {
+    auto& constants = state.constants;
+    const auto it = std::lower_bound(
+        constants.begin(), constants.end(), local,
+        [](const std::pair<std::uint32_t, std::uint64_t>& entry, std::uint32_t key) {
+          return entry.first < key;
+        });
+    if (it != constants.end() && it->first == local) {
+      it->second = value;
+    } else {
+      constants.insert(it, {local, value});
+    }
+  }
+
+
+  void Verifier::erase_constant(CheckState& state, std::uint32_t local) {
+    auto& constants = state.constants;
+    const auto it = std::lower_bound(
+        constants.begin(), constants.end(), local,
+        [](const std::pair<std::uint32_t, std::uint64_t>& entry, std::uint32_t key) {
+          return entry.first < key;
+        });
+    if (it != constants.end() && it->first == local) constants.erase(it);
+  }
+
+
   void Verifier::apply_constant_assignment(const mir::Stmt& statement, Verifier::CheckState& state) {
     const auto* assign = std::get_if<mir::AssignStmt>(&statement.data);
     if (assign == nullptr || !assign->place.projections.empty() ||
@@ -123,14 +180,14 @@ namespace mir_verify_detail {
     const std::uint32_t local = assign->place.local.value();
     const auto from_operand = [&](const mir::Operand& operand) {
       if (const auto* constant = std::get_if<mir::IntConstant>(&operand.value)) {
-        state.constants[local] = constant->value;
+        set_constant(state, local, constant->value);
         return;
       }
       if (const auto* place = std::get_if<mir::Place>(&operand.value);
           place != nullptr && place->projections.empty()) {
-        const auto found = state.constants.find(place->local.value());
-        if (found != state.constants.end()) {
-          state.constants[local] = found->second;
+        if (const auto value = constant_of(state, place->local.value());
+            value.has_value()) {
+          set_constant(state, local, *value);
         }
       }
     };
@@ -181,14 +238,15 @@ namespace mir_verify_detail {
           if (types_.kind(type) != TypeKind::Array) return std::nullopt;
           const TypeId element = types_.info(type).element;
           const std::uint64_t element_bytes = type_bytes(element);
-          const auto constant = state.constants.find(projection.index.value());
-          if (constant == state.constants.end() || element_bytes == 0) {
+          const std::optional<std::uint64_t> constant =
+              constant_of(state, projection.index.value());
+          if (!constant.has_value() || element_bytes == 0) {
             origin.offset_known = false;
             origin.capacity_known = false;
             type = element;
             break;
           }
-          const std::int64_t index = static_cast<std::int64_t>(constant->second);
+          const std::int64_t index = static_cast<std::int64_t>(*constant);
           const std::uint64_t length = types_.info(type).length;
           if (index < 0 || static_cast<std::uint64_t>(index) >= length) return std::nullopt;
           origin.offset += static_cast<std::uint64_t>(index) * element_bytes;
@@ -286,8 +344,7 @@ namespace mir_verify_detail {
     }
     if (const auto* place = std::get_if<mir::Place>(&operand.value);
         place != nullptr && place->projections.empty()) {
-      const auto found = state.constants.find(place->local.value());
-      if (found != state.constants.end()) return found->second;
+      return constant_of(state, place->local.value());
     }
     return std::nullopt;
   }
@@ -428,9 +485,9 @@ namespace mir_verify_detail {
     apply_constant_assignment(statement, state);
     apply_pointer_origin(function, statement, state);
     if (const auto* check = std::get_if<mir::CheckBoundsStmt>(&statement.data)) {
-      if (const auto key = bounds_key(*check)) state.available.insert(*key);
+      mark_check_key(state, bounds_key(*check));
     } else if (const auto* check = std::get_if<mir::CheckNullStmt>(&statement.data)) {
-      if (const auto key = null_key(*check)) state.available.insert(*key);
+      mark_check_key(state, null_key(*check));
     }
     return state;
   }
@@ -444,13 +501,24 @@ namespace mir_verify_detail {
 
   Verifier::CheckState Verifier::join_flow_states(const Verifier::CheckState& left, const Verifier::CheckState& right) {
     CheckState joined;
-    std::set_intersection(left.available.begin(), left.available.end(),
-                          right.available.begin(), right.available.end(),
-                          std::inserter(joined.available, joined.available.begin()));
-    for (const auto& constant : left.constants) {
-      const auto found = right.constants.find(constant.first);
-      if (found != right.constants.end() && found->second == constant.second) {
-        joined.constants.insert(constant);
+    joined.available = left.available;
+    joined.available.intersect_with(right.available);
+    {
+      // Both runs are sorted by local id: intersect keys that carry the same value.
+      std::size_t i = 0;
+      std::size_t j = 0;
+      while (i < left.constants.size() && j < right.constants.size()) {
+        const auto& left_entry = left.constants[i];
+        const auto& right_entry = right.constants[j];
+        if (left_entry.first < right_entry.first) {
+          ++i;
+        } else if (right_entry.first < left_entry.first) {
+          ++j;
+        } else {
+          if (left_entry.second == right_entry.second) joined.constants.push_back(left_entry);
+          ++i;
+          ++j;
+        }
       }
     }
     for (const auto& origin : left.origins) {
@@ -469,16 +537,155 @@ namespace mir_verify_detail {
 
   void Verifier::verify_check_order(const mir::MirFunction& function, std::size_t function_index) {
     const std::size_t blocks = function.blocks.size();
-    KeySet universe;
+    // Dense key ids for this function: every bounds/null check's key gets one, and the
+    // kill lists name the ids a write to each local invalidates (its own root records,
+    // and the bounds keys that index through it).
+    CheckKeyTable table;
+    const auto register_key = [&](const CheckKey& key) {
+      if (table.ids.find(key) != table.ids.end()) return;
+      table.ids.emplace(key, static_cast<std::uint32_t>(table.keys.size()));
+      table.keys.push_back(key);
+    };
     for (const mir::BasicBlock& block : function.blocks) {
       for (const mir::Stmt& statement : block.stmts) {
         if (const auto* check = std::get_if<mir::CheckBoundsStmt>(&statement.data)) {
-          if (const auto key = bounds_key(*check)) universe.insert(*key);
+          if (const auto key = bounds_key(*check)) register_key(*key);
         } else if (const auto* check = std::get_if<mir::CheckNullStmt>(&statement.data)) {
-          if (const auto key = null_key(*check)) universe.insert(*key);
+          if (const auto key = null_key(*check)) register_key(*key);
         }
       }
     }
+    table.kill_lists.resize(function.locals.size());
+    for (std::size_t i = 0; i < table.keys.size(); ++i) {
+      const CheckKey& key = table.keys[i];
+      const auto id = static_cast<std::uint32_t>(i);
+      if (key.root < table.kill_lists.size()) table.kill_lists[key.root].push_back(id);
+      if (key.kind == CheckKey::Kind::Bounds && key.index < table.kill_lists.size() &&
+          key.index != key.root) {
+        table.kill_lists[key.index].push_back(id);
+      }
+    }
+    const CheckKeyTable* saved_keys = check_keys_;
+    check_keys_ = &table;
+    // Restores the previous table on every return path below.
+    struct RestoreCheckKeys {
+      const CheckKeyTable*& slot;
+      const CheckKeyTable* saved;
+      ~RestoreCheckKeys() { slot = saved; }
+    } restore_check_keys{check_keys_, saved_keys};
+
+    // Dataflow states only need the facts a later block can consult: verify_block_check_order
+    // re-derives in-block facts from the statements again. A local is relevant when it is
+    // used in a block other than the ones that assign it, plus the copy chains feeding a
+    // relevant local. Facts for every other local are dropped from the per-block and
+    // per-edge dataflow states, so a function with thousands of indexed accesses does not
+    // store a full constant/origin table at every block and every fail edge.
+    std::vector<bool> state_relevant(function.locals.size(), false);
+    {
+      const std::size_t locals = function.locals.size();
+      std::vector<std::vector<std::size_t>> used_blocks(locals);
+      std::vector<std::vector<std::size_t>> assigned_blocks(locals);
+      std::vector<std::pair<std::uint32_t, std::uint32_t>> copy_edges;  // to <- from
+      for (std::size_t b = 0; b < blocks; ++b) {
+        const mir::BasicBlock& block = function.blocks[b];
+        const auto note_place = [&](const mir::Place& place) {
+          if (place.local.valid() && place.local.value() < locals) {
+            used_blocks[place.local.value()].push_back(b);
+          }
+          for (const mir::Projection& projection : place.projections) {
+            if (projection.index.valid() && projection.index.value() < locals) {
+              used_blocks[projection.index.value()].push_back(b);
+            }
+          }
+        };
+        for (const mir::Stmt& statement : block.stmts) {
+          for_each_stmt_place(statement, note_place);
+          const auto* assign = std::get_if<mir::AssignStmt>(&statement.data);
+          if (assign == nullptr || !assign->place.projections.empty() ||
+              !assign->place.local.valid() || assign->place.local.value() >= locals) {
+            continue;
+          }
+          const auto target = static_cast<std::uint32_t>(assign->place.local.value());
+          assigned_blocks[target].push_back(b);
+          const mir::Operand* source = nullptr;
+          if (const auto* operand = std::get_if<mir::Operand>(&assign->rvalue)) {
+            source = operand;
+          } else if (const auto* cast = std::get_if<mir::CastRvalue>(&assign->rvalue)) {
+            source = &cast->operand;
+          }
+          if (source == nullptr) continue;
+          if (const auto* place = std::get_if<mir::Place>(&source->value);
+              place != nullptr && place->projections.empty() && place->local.valid() &&
+              place->local.value() < locals) {
+            copy_edges.push_back({target, static_cast<std::uint32_t>(place->local.value())});
+          }
+        }
+        if (block.terminator.has_value()) {
+          std::visit(
+              [&](const auto& terminator) {
+                using T = std::decay_t<decltype(terminator)>;
+                if constexpr (std::is_same_v<T, mir::BranchTerminator>) {
+                  if (const auto* place =
+                          std::get_if<mir::Place>(&terminator.condition.value)) {
+                    note_place(*place);
+                  }
+                } else if constexpr (std::is_same_v<T, mir::ReturnTerminator>) {
+                  if (terminator.has_value) {
+                    if (const auto* place =
+                            std::get_if<mir::Place>(&terminator.value.value)) {
+                      note_place(*place);
+                    }
+                  }
+                }
+              },
+              *block.terminator);
+        }
+      }
+      for (std::size_t local = 0; local < locals; ++local) {
+        for (const std::size_t b : used_blocks[local]) {
+          if (std::find(assigned_blocks[local].begin(), assigned_blocks[local].end(), b) ==
+              assigned_blocks[local].end()) {
+            state_relevant[local] = true;
+            break;
+          }
+        }
+      }
+      for (bool changed = true; changed;) {
+        changed = false;
+        for (const auto& [to, from] : copy_edges) {
+          if (state_relevant[to] && !state_relevant[from]) {
+            state_relevant[from] = true;
+            changed = true;
+          }
+        }
+      }
+    }
+    const auto prune_state = [&](CheckState& state) {
+      const auto relevant = [&](std::uint32_t local) {
+        return local < state_relevant.size() && state_relevant[local];
+      };
+      auto& constants = state.constants;
+      constants.erase(
+          std::remove_if(constants.begin(), constants.end(),
+                         [&](const std::pair<std::uint32_t, std::uint64_t>& entry) {
+                           return !relevant(entry.first);
+                         }),
+          constants.end());
+      for (auto it = state.origins.begin(); it != state.origins.end();) {
+        if (relevant(it->first)) {
+          ++it;
+        } else {
+          it = state.origins.erase(it);
+        }
+      }
+      for (auto it = state.null_pointers.begin(); it != state.null_pointers.end();) {
+        if (relevant(*it)) {
+          ++it;
+        } else {
+          it = state.null_pointers.erase(it);
+        }
+      }
+    };
 
     std::vector<std::vector<std::pair<std::size_t, std::optional<std::size_t>>>> predecessors(
         blocks);
@@ -510,16 +717,27 @@ namespace mir_verify_detail {
           *block.terminator);
     }
 
+    // Every state slot holds TOP (the universal state: every key available, no facts) as
+    // an empty optional, and the state is only materialized when it differs from TOP.
+    // A function with thousands of checks therefore does not keep a copy of the whole
+    // key universe at every block and every fail edge. Reading an empty slot yields
+    // `top_state`, exactly like the eager initialization did.
     CheckState top_state;
-    top_state.available = universe;
-    std::vector<CheckState> in_sets(blocks, top_state);
-    std::vector<CheckState> out_sets(blocks, top_state);
-    std::map<EdgeKey, CheckState> edge_states;
-    for (std::size_t b = 0; b < blocks; ++b) {
-      for (std::size_t i = 0; i < function.blocks[b].stmts.size(); ++i) {
-        edge_states[{b, i}] = top_state;
+    top_state.available = CheckKeyBits::all(table.keys.size());
+    std::vector<std::optional<CheckState>> in_sets(blocks);
+    std::vector<std::optional<CheckState>> out_sets(blocks);
+    std::map<EdgeKey, std::optional<CheckState>> edge_states;
+    const auto slot_is = [&](const std::optional<CheckState>& slot,
+                             const CheckState& state) {
+      return same_flow_state(slot.has_value() ? *slot : top_state, state);
+    };
+    const auto store_slot = [&](std::optional<CheckState>& slot, const CheckState& state) {
+      if (same_flow_state(top_state, state)) {
+        slot.reset();
+      } else {
+        slot = state;
       }
-    }
+    };
     // Worklist propagation from the universal state downward: a block is revisited only
     // after a predecessor edge's state shrinks, so large functions converge quickly.
     std::vector<std::vector<std::size_t>> normal_successors(blocks);
@@ -556,7 +774,7 @@ namespace mir_verify_detail {
       const std::uint64_t check_budget =
           static_cast<std::uint64_t>(blocks) *
               (static_cast<std::uint64_t>(function.locals.size()) +
-               static_cast<std::uint64_t>(universe.size()) + 2) *
+               static_cast<std::uint64_t>(table.keys.size()) + 2) *
               8 +
           4096;
       if (++iterations > check_budget) {
@@ -570,37 +788,38 @@ namespace mir_verify_detail {
       } else {
         bool first = true;
         for (const auto& predecessor : predecessors[b]) {
-          const CheckState& source =
+          const std::optional<CheckState>& source =
               predecessor.second.has_value()
                   ? edge_states[{predecessor.first, *predecessor.second}]
                   : out_sets[predecessor.first];
+          const CheckState& source_state = source.has_value() ? *source : top_state;
           if (first) {
-            next = source;
+            next = source_state;
             first = false;
           } else {
-            next = join_flow_states(next, source);
+            next = join_flow_states(next, source_state);
           }
         }
       }
-      const bool in_changed = !same_flow_state(in_sets[b], next);
-      in_sets[b] = next;
+      const bool in_changed = !slot_is(in_sets[b], next);
+      store_slot(in_sets[b], next);
       if (!in_changed && processed[b]) continue;
       processed[b] = true;
       CheckState state = std::move(next);
       const mir::BasicBlock& block = function.blocks[b];
       for (std::size_t i = 0; i < block.stmts.size(); ++i) {
         for_each_fail_block(block.stmts[i], [&](BlockId) {
-          if (!same_flow_state(edge_states[{b, i}], state)) {
-            edge_states[{b, i}] = state;
-            for (std::size_t target : edge_successors[b][{b, i}]) {
-              enqueue(target);
-            }
+          if (slot_is(edge_states[{b, i}], state)) return;
+          store_slot(edge_states[{b, i}], state);
+          for (std::size_t target : edge_successors[b][{b, i}]) {
+            enqueue(target);
           }
         });
         state = simulate_out(function, block.stmts[i], std::move(state));
+        prune_state(state);
       }
-      if (!same_flow_state(out_sets[b], state)) {
-        out_sets[b] = std::move(state);
+      if (!slot_is(out_sets[b], state)) {
+        store_slot(out_sets[b], state);
         for (std::size_t succ : normal_successors[b]) {
           enqueue(succ);
         }
@@ -608,7 +827,8 @@ namespace mir_verify_detail {
     }
 
     for (std::size_t b = 0; b < blocks; ++b) {
-      verify_block_check_order(function, function_index, b, in_sets[b]);
+      verify_block_check_order(function, function_index, b,
+                               in_sets[b].has_value() ? *in_sets[b] : top_state);
       if (!error_.empty()) return;
     }
   }
@@ -680,9 +900,9 @@ namespace mir_verify_detail {
             continue;
           }
         }
-        if (const auto key = bounds_key(*check)) state.available.insert(*key);
+        mark_check_key(state, bounds_key(*check));
       } else if (const auto* check = std::get_if<mir::CheckNullStmt>(&statement.data)) {
-        if (const auto key = null_key(*check)) state.available.insert(*key);
+        mark_check_key(state, null_key(*check));
       } else if (const auto* length = std::get_if<mir::DynamicLengthStmt>(&statement.data)) {
         if (length->destination.valid()) {
           if (const auto* place = std::get_if<mir::Place>(&length->value.value)) {
@@ -766,3 +986,8 @@ namespace mir_verify_detail {
 
 }  // namespace mir_verify_detail
 }  // namespace muc
+
+
+
+
+

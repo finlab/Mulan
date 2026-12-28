@@ -436,10 +436,11 @@ namespace mir_verify_detail {
           if (projection.kind == mir::Projection::Kind::Index) {
             const std::optional<TypeId> array_type =
                 lenient_place_type(function, prefix);
-            const auto found = state.constants.find(projection.index.value());
+            const std::optional<std::uint64_t> constant =
+                constant_of(state, projection.index.value());
             if (array_type.has_value() && types_.kind(*array_type) == TypeKind::Array &&
-                found != state.constants.end()) {
-              const std::int64_t value = static_cast<std::int64_t>(found->second);
+                constant.has_value()) {
+              const std::int64_t value = static_cast<std::int64_t>(*constant);
               statically_safe = value >= 0 &&
                                 static_cast<std::uint64_t>(value) <
                                     types_.info(*array_type).length;
@@ -449,7 +450,7 @@ namespace mir_verify_detail {
             const CheckKey key{CheckKey::Kind::Bounds, prefix.local.value(),
                                place_path(prefix),
                                projection.index.valid() ? projection.index.value() : 0};
-            if (!state.available.contains(key)) {
+            if (!check_key_available(state, key)) {
               return fail("indexed access without a preceding bounds check");
             }
           }
@@ -468,7 +469,7 @@ namespace mir_verify_detail {
             if (!receiver_only) {
               const CheckKey key{CheckKey::Kind::Null, prefix.local.value(),
                                  place_path(prefix), ~0u};
-              if (!state.available.contains(key)) {
+              if (!check_key_available(state, key)) {
                 return fail("class dereference without a preceding null check");
               }
             }

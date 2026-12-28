@@ -116,13 +116,67 @@ class Verifier {
     bool capacity_known = false;
     bool operator==(const PointerOrigin&) const = default;
   };
+  // The availability lattice is a bitset over the function's dense check-key ids.
+  // Copying a state is then a few word copies instead of an RB-tree of string-bearing
+  // keys: thousands of bounds checks in one function used to make every per-block and
+  // per-edge state O(keys) memory (quadratic in total).
+  class CheckKeyBits {
+   public:
+    CheckKeyBits() = default;
+    explicit CheckKeyBits(std::size_t count) : words_((count + 63) / 64, 0) {}
+    [[nodiscard]] static CheckKeyBits all(std::size_t count) {
+      CheckKeyBits bits(count);
+      for (std::uint64_t& word : bits.words_) word = ~std::uint64_t{0};
+      if (!bits.words_.empty() && (count & 63) != 0) {
+        bits.words_.back() = (std::uint64_t{1} << (count & 63)) - 1;
+      }
+      return bits;
+    }
+    [[nodiscard]] bool test(std::size_t id) const {
+      const std::size_t word = id >> 6;
+      return word < words_.size() && ((words_[word] >> (id & 63)) & 1) != 0;
+    }
+    void set(std::size_t id) {
+      const std::size_t word = id >> 6;
+      if (word >= words_.size()) words_.resize(word + 1, 0);
+      words_[word] |= std::uint64_t{1} << (id & 63);
+    }
+    void reset(std::size_t id) {
+      const std::size_t word = id >> 6;
+      if (word < words_.size()) words_[word] &= ~(std::uint64_t{1} << (id & 63));
+      trim();
+    }
+    // Keeps only bits also present in `other`.
+    void intersect_with(const CheckKeyBits& other) {
+      if (other.words_.size() < words_.size()) words_.resize(other.words_.size());
+      for (std::size_t i = 0; i < words_.size(); ++i) words_[i] &= other.words_[i];
+      trim();
+    }
+    [[nodiscard]] bool empty() const { return words_.empty(); }
+    [[nodiscard]] std::size_t word_count() const { return words_.size(); }
+    bool operator==(const CheckKeyBits& other) const { return words_ == other.words_; }
+   private:
+    // Trailing zero words are dropped so equal sets compare equal bit for bit.
+    void trim() {
+      while (!words_.empty() && words_.back() == 0) words_.pop_back();
+    }
+    std::vector<std::uint64_t> words_;
+  };
+  // The check-key universe of the function under `verify_check_order`: dense ids, and the
+  // key ids a write to a local invalidates (its own root records, or a bounds index).
+  struct CheckKeyTable {
+    std::vector<CheckKey> keys;
+    std::map<CheckKey, std::uint32_t> ids;
+    std::vector<std::vector<std::uint32_t>> kill_lists;
+  };
   struct CheckState {
-    std::set<CheckKey> available;
+    CheckKeyBits available;
     // Dynamic-length temp -> the array place it was read from.
     std::map<std::uint32_t, std::pair<std::uint32_t, std::string>> dynamic_lengths;
     // Integer locals assigned from a constant in this block (literal indices are in-range by
-    // construction when the array length is static).
-    std::map<std::uint32_t, std::uint64_t> constants;
+    // construction when the array length is static). A flat sorted vector: the state is
+    // copied a lot, so contiguous entries beat one tree node per entry.
+    std::vector<std::pair<std::uint32_t, std::uint64_t>> constants;
     // Pointer-typed locals whose address origin is known (address-of/copy/cast chains).
     std::map<std::uint32_t, PointerOrigin> origins;
     // Pointer-typed locals that are definitely null (null literal or cast of one).
@@ -242,10 +296,19 @@ class Verifier {
   }
   void kill_check_keys(std::uint32_t root, CheckState& state);
   void kill_invalidated(const mir::Stmt& statement, CheckState& state);
-  using KeySet = std::set<CheckKey>;
   using EdgeKey = std::pair<std::size_t, std::size_t>;
   static std::optional<CheckKey> bounds_key(const mir::CheckBoundsStmt& check);
   static std::optional<CheckKey> null_key(const mir::CheckNullStmt& check);
+  // Key id of `key` in the current function's universe; nullopt for a key that no check
+  // in the function establishes.
+  [[nodiscard]] std::optional<std::uint32_t> check_key_id(const CheckKey& key) const;
+  [[nodiscard]] bool check_key_available(const CheckState& state, const CheckKey& key) const;
+  // Marks the key of a check statement as available when the key has a universe id.
+  void mark_check_key(CheckState& state, const std::optional<CheckKey>& key) const;
+  [[nodiscard]] static std::optional<std::uint64_t> constant_of(const CheckState& state,
+                                                                std::uint32_t local);
+  static void set_constant(CheckState& state, std::uint32_t local, std::uint64_t value);
+  static void erase_constant(CheckState& state, std::uint32_t local);
   template <class Fn>
   static void for_each_fail_block(const mir::Stmt& statement, Fn&& fn) {
     std::visit(
@@ -340,6 +403,8 @@ class Verifier {
   const mir::MirUnit& unit_;
   const TypeTable& types_;
   const std::unordered_set<std::uint32_t>* dtor_types_;
+  // Non-null only while verify_check_order runs for the current function.
+  const CheckKeyTable* check_keys_ = nullptr;
   MirVerifyOptions options_;
   std::string error_;
   Span failure_span_;
