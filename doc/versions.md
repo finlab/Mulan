@@ -6690,6 +6690,60 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 944 — 2026-12-28
+
+Issue round #600–#608 (exception cleanup, diagnostics, concurrency) plus arm64 CI test markers.
+
+- **#605 shared exception cleanup chains (`src/mir/mir_lower*.cpp`)**: landing pads and
+  pending failure paths jump to a hash-consed (drop-action, next) chain shared across
+  throw points instead of inlining every live local's drop at each call site
+  (`collect_temp_release_actions` / `collect_scope_drop_actions` / `cleanup_chain`).
+  The 204-statement string-temporary generator compiles in ~1.5 s (was ~9 s) and runs
+  without the 2 MB frame / stack overflow; 260 named String locals compile in ~1.4 s and
+  run clean (MIR 845k -> 38k lines, ~279k -> ~9.9k allocas). Regressions
+  `eh_many_temps_scale`, `eh_many_locals_scale`.
+- **#607 argument temporaries on throw (`mir_lower_expr*.cpp`, `mir_lower_call_args.cpp`
+  new, `mir_lower_init.cpp`)**: by-value aggregate ownership handoff is queued and
+  committed after all arguments are evaluated and the call is emitted
+  (`commit_argument_transfers`); constructed struct temporaries are registered as
+  statement temporaries once the constructor returned. A throw in a later argument now
+  destroys earlier managed/String/struct temporaries in both EH modes. Regression
+  `eh_arg_leak`.
+- **#608 pending catch binding release (`mir_lower.cpp`, `mir_lower_drop.cpp`)**:
+  pending mode pushes catch scopes too; `emit_catch_end` skips `EndCatchStmt` when the
+  scope has no unwind exception slot and releases the catch binding on continue, nested
+  throw and rethrow exits. Regression `eh_catch_exit_cleanup`.
+- **#601 generic exception conformance (`src/hir/builder/instantiate_type.cpp`)**:
+  generic class instances append the built-in `Exception` root conformance to
+  `unit_.conformances`, so `catch (Exception)` and task-boundary catches match generic
+  exception classes. Regressions `exception_generic_root`,
+  `exception_generic_interface`, `exception_generic_boundaries`.
+- **#600 diagnostics cascade (`src/hir/builder/*`)**: when the expected type is already
+  an error type, bare alternatives (`None`, `Err(...)`) no longer emit a secondary
+  unknown-name diagnostic; `@error-exact <DIAG> 0` asserts absence in the runner.
+  Regressions `type_arg_void_option_bare`, `type_arg_void_result_bare`,
+  `type_arg_elements_option_bare`.
+- **#602 thread name NUL (`runtime/task/muc_task.c`)**: `apply_thread_name` allocates
+  `wide_len + 1` UTF-16 units and terminates the string before
+  `SetThreadDescription`. Regression `std_thread_os_name_windows`.
+- **#603 cancelled `Thread.join` (`runtime/task/muc_task.c`)**: a cancelled wait no
+  longer falls back to the OS `thread_join`; `muc_rt_thread_join` returns
+  `MUC_TASK_ERR_BUSY` with the handle kept while the thread is still running (the
+  library throws `InvalidOperationException`; retry succeeds). Regression
+  `fiber_thread_join_cancel`; unit `cancelled_thread_join_returns_busy_and_keeps_handle`.
+- **#604 cancelled `RwLock.write` (`libs/std/sync.mu`)**: an unwind out of a waiting
+  writer clears its `__RW_WRITER` bit and rolls back `writers_waiting` (waking the
+  state/waiting waiters) before rethrowing. Regression `cancel_rwlock_write`.
+- **CI**: `fiber_group_spawn_after_join`, `runtime_deadlock_detected`,
+  `std_fiber_stack_bytes` marked `@requires parallel-para` (they need the x86_64 task
+  runtime; arm64 jobs skip them); `codegen_test` pending exception-state asserts made
+  host-independent (arm64 uses the TLS struct global path). #606 was already fixed by
+  build 933 and verified/closed.
+- **Tests**: unit 712/712; Windows CTest 348/348 (`regression`, `regression_pending`).
+- Performance/size: compile-time and MIR-size reductions above are measured on the
+  issue's generated inputs; no L1 runtime benchmark or linked-size comparison was run,
+  so no faster/smaller runtime claim is made.
+
 #### build 943 — 2026-12-28
 
 Task-local pending-mode exception state (`--eh=pending`).
