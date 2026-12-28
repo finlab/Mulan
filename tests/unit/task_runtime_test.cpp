@@ -2293,6 +2293,18 @@ MU_TEST(task, spawn_honours_requested_stack_bytes) {
   CHECK_EQ(static_cast<size_t>(static_cast<char*>(probe.high) - static_cast<char*>(probe.low)),
            64u * 1024u);
   CHECK(probe.remaining > 0u);
+  // The minimum size class (16 KiB) must pass the entry stack check; a 32 KiB-class
+  // request is similarly usable.
+  for (size_t requested : {16u * 1024u, 24u * 1024u}) {
+    StackBoundsProbe small;
+    MucTask* small_task = nullptr;
+    CHECK_EQ(muc_task_spawn(stack_bounds_probe_entry, &small, requested, &small_task),
+             MUC_TASK_OK);
+    CHECK_EQ(muc_task_join(small_task, nullptr), MUC_TASK_OK);
+    CHECK(small.low != nullptr);
+    CHECK(small.high != nullptr);
+    CHECK(small.remaining > 0u);
+  }
   MucTask* rejected = nullptr;
   CHECK_EQ(muc_task_spawn(stack_bounds_probe_entry, &probe, 1024u, &rejected),
            MUC_TASK_ERR_STACK_SIZE);

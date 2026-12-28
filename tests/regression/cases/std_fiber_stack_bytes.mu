@@ -16,6 +16,17 @@ int main() {
     if rb.is_err() { return 3; }
     if (move rb).unwrap() != 7 { return 4; }
 
+    // The documented minimum and next size class must run a task rather than aborting
+    // the entry stack check.
+    Fiber<int> min_stack = spawn<int>(lambda () => 77, 16384);
+    Result<int, JoinError> rm = min_stack.join();
+    if rm.is_err() { return 9; }
+    if (move rm).unwrap() != 77 { return 10; }
+    Fiber<int> small_stack = spawn<int>(lambda () => 88, 24576);
+    Result<int, JoinError> rs = small_stack.join();
+    if rs.is_err() { return 11; }
+    if (move rs).unwrap() != 88 { return 12; }
+
     bool threw_low = false;
     try {
         Fiber<int> c = spawn<int>(lambda () => 1, 100);

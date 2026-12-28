@@ -761,6 +761,17 @@ static int stack_size_class(size_t usable) {
   return -1;
 }
 
+static size_t stack_check_margin(const MucStack* stack) {
+  size_t margin = MUC_TASK_STACK_CHECK_MARGIN_BYTES;
+  // Small size classes (16/32 KiB) cannot reserve the full 32 KiB margin; cap it at a
+  // quarter of the usable stack so the documented minimum stack still runs normally.
+  const size_t cap = stack->usable_bytes / 4u;
+  if (cap < margin) margin = cap;
+  if (margin < stack->page_size) margin = stack->page_size;
+  if (margin == 0) margin = MUC_TASK_STACK_CHECK_MARGIN_BYTES;
+  return margin;
+}
+
 // Commits `bytes` (page aligned) of a reserved stack range as RW stack memory.
 static int stack_commit_range(void* low, size_t bytes) {
   if (bytes == 0) return 1;
@@ -3349,8 +3360,9 @@ void muc_task_stack_check(void) {
     const uintptr_t limit = (uintptr_t)current->stack.stack_low;
     uintptr_t commit_low = (uintptr_t)current->stack.commit_low;
     if (commit_low == 0) commit_low = limit;  // OS-provided stacks commit eagerly
+    const size_t margin = stack_check_margin(&current->stack);
     // Demand-commit: grow the committed range downward while the SP approaches it.
-    while (sp < commit_low + MUC_TASK_STACK_CHECK_MARGIN_BYTES && commit_low > limit) {
+    while (sp < commit_low + margin && commit_low > limit) {
       const uintptr_t next = (commit_low - limit) > MUC_STACK_GROW_CHUNK_BYTES
                                  ? commit_low - MUC_STACK_GROW_CHUNK_BYTES
                                  : limit;
@@ -3358,7 +3370,7 @@ void muc_task_stack_check(void) {
       current->stack.commit_low = (void*)next;
       commit_low = next;
     }
-    if (sp < commit_low + MUC_TASK_STACK_CHECK_MARGIN_BYTES) {
+    if (sp < commit_low + margin) {
       fprintf(stderr, "muc: task stack overflow (task %llu)\n",
               (unsigned long long)current->id);
       fflush(stderr);
