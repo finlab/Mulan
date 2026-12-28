@@ -86,6 +86,19 @@ public const struct IoError : IFormattable {
     }
 }
 
+// Checked non-negative position arithmetic for seek(): base is a non-negative position
+// and offset may be negative; overflow or a negative result returns None.
+internal Option<isize> __checked_seek_position(isize base, isize offset) {
+    const isize maximum = 0x7FFFFFFFFFFFFFFF as isize;
+    if base < 0 { return None; }
+    if offset > 0 {
+        if offset > maximum - base { return None; }
+    } else if offset < 0 {
+        if offset < -base { return None; }
+    }
+    return Some(base + offset);
+}
+
 internal IoError __io_error(IoErrorKind kind) {
     return IoError(kind = kind, raw_code = 0);
 }
@@ -420,12 +433,47 @@ public:
         return Ok(count);
     }
 
+    private void __drop_flushed(isize done) {
+        if done <= 0 { return; }
+        const isize remaining = this.used - done;
+        isize i = 0;
+        while i < remaining {
+            this.buffer[i] = this.buffer[done + i];
+            i += 1;
+        }
+        this.used = remaining;
+    }
+
     public Result<Void, IoError> flush() {
         if this.used == 0 { return Ok(Void()); }
-        match this.inner.write_all(this.buffer, 0, this.used) {
-            Ok(_): { this.used = 0; return Ok(Void()); }
-            Err(e): { return Err(move e); }
+        isize done = 0;
+        while done < this.used {
+            Result<isize, IoError> step = Ok(0);
+            try {
+                step = this.inner.write(this.buffer, done, this.used - done);
+            } catch (Exception error) {
+                this.__drop_flushed(done);
+                throw;
+            }
+            match step {
+                Ok(n): {
+                    if n < 0 or n > this.used - done {
+                        this.__drop_flushed(done);
+                        throw InvalidOperationException();
+                    }
+                    if n == 0 {
+                        this.__drop_flushed(done);
+                        return Err(__io_error(IoErrorKind.WriteZero));
+                    }
+                    done += n;
+                }
+                Err(e): {
+                    this.__drop_flushed(done);
+                    return Err(move e);
+                }
+            }
         }
+        this.used = 0;
         return Ok(Void());
     }
 
@@ -489,12 +537,17 @@ public:
             SeekWhence.Current: { base = this.pos; }
             SeekWhence.End: { base = this.len; }
         }
-        isize target = base + offset;
-        if target < 0 or target > this.len {
-            return Err(__io_error(IoErrorKind.InvalidInput));
+        match __checked_seek_position(base, offset) {
+            Some(target): {
+                if target < 0 or target > this.len {
+                    return Err(__io_error(IoErrorKind.InvalidInput));
+                }
+                this.pos = target;
+                return Ok(target);
+            }
+            None: { return Err(__io_error(IoErrorKind.InvalidInput)); }
         }
-        this.pos = target;
-        return Ok(target);
+        return Err(__io_error(IoErrorKind.InvalidInput));
     }
 
     public isize length() const { return len; }
@@ -533,12 +586,17 @@ public:
             SeekWhence.Current: { base = this.pos; }
             SeekWhence.End: { base = this.data.length(); }
         }
-        isize target = base + offset;
-        if target < 0 or target > this.data.length() {
-            return Err(__io_error(IoErrorKind.InvalidInput));
+        match __checked_seek_position(base, offset) {
+            Some(target): {
+                if target < 0 or target > this.data.length() {
+                    return Err(__io_error(IoErrorKind.InvalidInput));
+                }
+                this.pos = target;
+                return Ok(target);
+            }
+            None: { return Err(__io_error(IoErrorKind.InvalidInput)); }
         }
-        this.pos = target;
-        return Ok(target);
+        return Err(__io_error(IoErrorKind.InvalidInput));
     }
 
     public isize written() const { return pos; }
@@ -592,6 +650,46 @@ public:
                                  uint* written_count, void* overlapped);
     private extern int GetConsoleMode(void* handle, uint* mode);
     private extern uint GetLastError();
+    private extern uint GetConsoleCP();
+    private extern uint GetConsoleOutputCP();
+    private extern int SetConsoleCP(uint code_page);
+    private extern int SetConsoleOutputCP(uint code_page);
+
+    private const uint __CP_UTF8 = 65001u;
+    private unsafe bool __console_cp_saved = false;
+    private unsafe uint __saved_console_cp = 0u;
+    private unsafe uint __saved_console_output_cp = 0u;
+
+    // Standard streams are UTF-8 byte streams; switch console handles to code page 65001
+    // and restore the previous code pages at normal exit.
+    private void __std_prepare_console(ulong handle) {
+        uint mode = 0u;
+        int ok = 0;
+        // SAFETY: GetConsoleMode writes one uint through mode for a console handle.
+        unsafe { ok = GetConsoleMode(handle as void*, &mode); }
+        if ok == 0 { return; }
+        // SAFETY: console code page accessors are process-wide and valid on a console.
+        unsafe {
+            if not __console_cp_saved {
+                __saved_console_cp = GetConsoleCP();
+                __saved_console_output_cp = GetConsoleOutputCP();
+                __console_cp_saved = true;
+            }
+            SetConsoleCP(__CP_UTF8);
+            SetConsoleOutputCP(__CP_UTF8);
+        }
+    }
+
+    private void __std_restore_console() {
+        // SAFETY: restores the code pages saved by __std_prepare_console.
+        unsafe {
+            if __console_cp_saved {
+                SetConsoleCP(__saved_console_cp);
+                SetConsoleOutputCP(__saved_console_output_cp);
+                __console_cp_saved = false;
+            }
+        }
+    }
 
     private ulong __std_handle(int which) {
         int id = -10;
@@ -623,10 +721,12 @@ public:
 
     private Result<isize, IoError> __std_read_sync(ulong handle, byte* buffer, isize count) {
         if count <= 0 { return Ok(0); }
+        uint want = count as uint;
+        if count > 4294967295 as isize { want = 4294967295u; }
         uint got = 0u;
         int ok = 0;
         // SAFETY: buffer points to count writable bytes; handle is a live standard handle.
-        unsafe { ok = ReadFile(handle as void*, buffer as void*, count as uint, &got, null); }
+        unsafe { ok = ReadFile(handle as void*, buffer as void*, want, &got, null); }
         if ok == 0 {
             uint code = 0u;
             // SAFETY: read the calling thread's last error after ReadFile failed.
@@ -640,10 +740,12 @@ public:
     private Result<isize, IoError> __std_write_sync(ulong handle, const byte* buffer,
                                                     isize count) {
         if count <= 0 { return Ok(0); }
+        uint want = count as uint;
+        if count > 4294967295 as isize { want = 4294967295u; }
         uint wrote = 0u;
         int ok = 0;
         // SAFETY: buffer points to count readable bytes; handle is a live standard handle.
-        unsafe { ok = WriteFile(handle as void*, buffer as void*, count as uint, &wrote, null); }
+        unsafe { ok = WriteFile(handle as void*, buffer as void*, want, &wrote, null); }
         if ok == 0 {
             uint code = 0u;
             // SAFETY: read the calling thread's last error after WriteFile failed.
@@ -669,70 +771,252 @@ public:
         return r != 0;
     }
 
+    private void __std_prepare_console(ulong handle) { }
+    private void __std_restore_console() { }
+
+#if target_os == TargetOS.Linux {
+    private const int __ERRNO_EAGAIN = 11;
+    private const int __ERRNO_ETIMEDOUT = 110;
+}
+#else {
+    private const int __ERRNO_EAGAIN = 35;
+    private const int __ERRNO_ETIMEDOUT = 60;
+}
+
     private IoErrorKind __map_std_errno(int code) {
         if code == 13 { return IoErrorKind.PermissionDenied; }
         if code == 22 or code == 9 { return IoErrorKind.InvalidInput; }
         if code == 32 { return IoErrorKind.BrokenPipe; }
         if code == 4 { return IoErrorKind.Interrupted; }
+        if code == __ERRNO_EAGAIN { return IoErrorKind.WouldBlock; }
+        if code == __ERRNO_ETIMEDOUT { return IoErrorKind.TimedOut; }
         return IoErrorKind.Other;
     }
 
     private Result<isize, IoError> __std_read_sync(ulong handle, byte* buffer, isize count) {
         if count <= 0 { return Ok(0); }
-        isize got = 0;
-        // SAFETY: buffer points to count writable bytes; handle is a live fd.
-        unsafe { got = read(handle as int, buffer as void*, count as usize); }
-        if got < 0 {
+        while true {
+            isize got = 0;
+            // SAFETY: buffer points to count writable bytes; handle is a live fd.
+            unsafe { got = read(handle as int, buffer as void*, count as usize); }
+            if got >= 0 { return Ok(got); }
             int code = 0;
             // SAFETY: errno_ptr returns the calling thread's errno slot.
             unsafe { code = *errno_ptr(); }
+            if code == 4 { continue; }
             return Err(__os_error(__map_std_errno(code), code));
         }
-        return Ok(got);
+        return Ok(0);
     }
 
     private Result<isize, IoError> __std_write_sync(ulong handle, const byte* buffer,
                                                     isize count) {
         if count <= 0 { return Ok(0); }
-        isize wrote = 0;
-        // SAFETY: buffer points to count readable bytes; handle is a live fd.
-        unsafe { wrote = write(handle as int, buffer as const void*, count as usize); }
-        if wrote < 0 {
+        while true {
+            isize wrote = 0;
+            // SAFETY: buffer points to count readable bytes; handle is a live fd.
+            unsafe { wrote = write(handle as int, buffer as const void*, count as usize); }
+            if wrote >= 0 { return Ok(wrote); }
             int code = 0;
             // SAFETY: errno_ptr returns the calling thread's errno slot.
             unsafe { code = *errno_ptr(); }
+            if code == 4 { continue; }
             return Err(__os_error(__map_std_errno(code), code));
         }
-        return Ok(wrote);
+        return Ok(0);
     }
 }
 #else {
     #error "std.io: no standard-stream backend for this target"
 }
 
+// Shared state for one offload read: the job owns the data buffer and releases its
+// reference when done; the waiting task keeps a reference while it copies the result.
+// Detaching on task cancellation is then memory-safe (the last release frees the state).
+internal struct __OffloadReadState {
+    byte* data;
+    isize count;
+    isize capacity;
+    uint refs;
+}
+
 #if not is_single_threaded and target_arch == TargetArch.X86_64 and target_os != TargetOS.MacOS {
-    private Result<isize, IoError> __std_read(ulong handle, byte* buffer, isize count) {
-        Fiber<Result<isize, IoError>> job = blocking<Result<isize, IoError>>(
-            lambda [handle, buffer, count] () => {
-                return __std_read_sync(handle, buffer, count);
-            });
-        match job.join() {
-            Ok(result): { return result; }
-            Err(_): { return Err(__io_error(IoErrorKind.Other)); }
+    internal __OffloadReadState* __offload_read_state_alloc(isize capacity) {
+        __OffloadReadState* state = null;
+        // SAFETY: raw allocation for one POD read state.
+        unsafe { state = alloc_object_array<__OffloadReadState>(1); }
+        if state == null { throw OutOfMemoryException(); }
+        byte* data = null;
+        try {
+            // SAFETY: raw storage for capacity bytes.
+            unsafe { data = alloc_object_array<byte>(capacity); }
+        } catch (Exception error) {
+            // SAFETY: state is a raw allocation not shared yet.
+            unsafe { free_object_array<__OffloadReadState>(state, 1); }
+            throw;
         }
-        return Err(__io_error(IoErrorKind.Other));
+        // SAFETY: state is the live raw read-state allocation.
+        unsafe {
+            state->data = data;
+            state->count = 0;
+            state->capacity = capacity;
+            state->refs = 1u;
+        }
+        return state;
+    }
+
+    internal void __offload_read_state_add_ref(__OffloadReadState* state) {
+        // SAFETY: state points to a live read state and refs is its aligned atomic word.
+        unsafe { atomic_fetch_add<uint>(&state->refs, 1u, MemoryOrder.Relaxed); }
+    }
+
+    internal void __offload_read_state_release(__OffloadReadState* state) {
+        uint old = 0u;
+        // SAFETY: state points to a live read state and refs is its aligned atomic word.
+        unsafe { old = atomic_fetch_sub<uint>(&state->refs, 1u, MemoryOrder.AcqRel); }
+        if old == 1u {
+            // SAFETY: state is the live read state; data/capacity are its owned buffer.
+            unsafe {
+                if state->data != null {
+                    free_object_array<byte>(state->data, state->capacity);
+                }
+            }
+            // SAFETY: state is the live raw state allocation.
+            unsafe { free_object_array<__OffloadReadState>(state, 1); }
+        }
+    }
+
+    private Fiber<Result<isize, IoError>> __spawn_std_read_job(
+        ulong handle, __OffloadReadState* state) {
+        try {
+            return blocking<Result<isize, IoError>>(
+                lambda [handle, state] () => {
+                    Result<isize, IoError> result = Ok(0);
+                    try {
+                        // SAFETY: state->data holds state->capacity writable raw bytes.
+                        unsafe {
+                            result = __std_read_sync(handle, state->data, state->capacity);
+                        }
+                    } catch (Exception error) {
+                        __offload_read_state_release(state);
+                        throw;
+                    }
+                    match result {
+                        Ok(n): {
+                            // SAFETY: state is live and owned by this job reference.
+                            unsafe { state->count = n; }
+                            __offload_read_state_release(state);
+                            return Ok(n);
+                        }
+                        Err(e): {
+                            __offload_read_state_release(state);
+                            return Err(move e);
+                        }
+                    }
+                    return Err(__io_error(IoErrorKind.Other));
+                });
+        } catch (Exception error) {
+            __offload_read_state_release(state);
+            throw;
+        }
+    }
+
+    private Result<isize, IoError> __std_read(ulong handle, byte* buffer, isize count) {
+        if count <= 0 { return __std_read_sync(handle, buffer, count); }
+        __OffloadReadState* state = __offload_read_state_alloc(count);
+        __offload_read_state_add_ref(state);
+        Fiber<Result<isize, IoError>> job = null;
+        try {
+            job = __spawn_std_read_job(handle, state);
+        } catch (Exception error) {
+            __offload_read_state_release(state);
+            throw;
+        }
+        Result<Result<isize, IoError>, JoinError> joined =
+            Ok(Err(__io_error(IoErrorKind.Other)));
+        try {
+            joined = job.join();
+        } catch (InvalidOperationException error) {
+            __offload_read_state_release(state);
+            return Err(__io_error(IoErrorKind.Canceled));
+        } catch (Exception error) {
+            __offload_read_state_release(state);
+            throw;
+        }
+        match move joined {
+            Ok(result): {
+                match result {
+                    Ok(n): {
+                        if n < 0 or n > count {
+                            __offload_read_state_release(state);
+                            return Err(__io_error(IoErrorKind.Other));
+                        }
+                        isize i = 0;
+                        // SAFETY: state->data holds n readable bytes; buffer holds count writable bytes.
+                        unsafe {
+                            while i < n { buffer[i] = state->data[i]; i += 1; }
+                        }
+                        __offload_read_state_release(state);
+                        return Ok(n);
+                    }
+                    Err(e): {
+                        __offload_read_state_release(state);
+                        return Err(move e);
+                    }
+                }
+            }
+            Err(_): {
+                __offload_read_state_release(state);
+                return Err(__io_error(IoErrorKind.Other));
+            }
+        }
+    }
+
+    private Fiber<Result<isize, IoError>> __spawn_std_write_job(
+        ulong handle, byte* owned, isize count) {
+        try {
+            return blocking<Result<isize, IoError>>(
+                lambda [handle, owned, count] () => {
+                    Result<isize, IoError> result = Ok(0);
+                    try {
+                        // SAFETY: owned holds count readable bytes copied for this job.
+                        unsafe { result = __std_write_sync(handle, owned, count); }
+                    } catch (Exception error) {
+                        // SAFETY: owned is the job-owned copy; release before rethrow.
+                        unsafe { free_object_array<byte>(owned, count); }
+                        throw;
+                    }
+                    // SAFETY: owned is the job-owned copy; release after the call.
+                    unsafe { free_object_array<byte>(owned, count); }
+                    return result;
+                });
+        } catch (Exception error) {
+            // SAFETY: blocking() failed before taking ownership of the copy.
+            unsafe { free_object_array<byte>(owned, count); }
+            throw;
+        }
     }
 
     private Result<isize, IoError> __std_write(ulong handle, const byte* buffer, isize count) {
-        Fiber<Result<isize, IoError>> job = blocking<Result<isize, IoError>>(
-            lambda [handle, buffer, count] () => {
-                return __std_write_sync(handle, buffer, count);
-            });
-        match job.join() {
+        if count <= 0 { return __std_write_sync(handle, buffer, count); }
+        byte* owned = null;
+        // SAFETY: count > 0 raw allocation for the job-owned write copy.
+        unsafe { owned = alloc_object_array<byte>(count); }
+        isize i = 0;
+        // SAFETY: buffer holds count readable bytes; owned holds count writable bytes.
+        unsafe { while i < count { owned[i] = buffer[i]; i += 1; } }
+        Fiber<Result<isize, IoError>> job = __spawn_std_write_job(handle, owned, count);
+        Result<Result<isize, IoError>, JoinError> joined =
+            Ok(Err(__io_error(IoErrorKind.Other)));
+        try {
+            joined = job.join();
+        } catch (InvalidOperationException error) {
+            return Err(__io_error(IoErrorKind.Canceled));
+        }
+        match move joined {
             Ok(result): { return result; }
             Err(_): { return Err(__io_error(IoErrorKind.Other)); }
         }
-        return Err(__io_error(IoErrorKind.Other));
     }
 }
 #else {
@@ -754,6 +1038,7 @@ private:
 public:
     public Stdin() {
         this.handle = __std_handle(0);
+        __std_prepare_console(this.handle);
         this.buffer = new byte[DEFAULT_BUFFER_SIZE];
         this.pos = 0;
         this.limit = 0;
@@ -854,6 +1139,7 @@ private:
 public:
     public Stdout() {
         this.handle = __std_handle(1);
+        __std_prepare_console(this.handle);
         this.terminal = __std_is_terminal(this.handle);
         this.line_mode = this.terminal;
         this.buffer = new byte[DEFAULT_BUFFER_SIZE];
@@ -892,6 +1178,17 @@ public:
         return Ok(count);
     }
 
+    private void __drop_flushed(isize done) {
+        if done <= 0 { return; }
+        const isize remaining = this.used - done;
+        isize i = 0;
+        while i < remaining {
+            this.buffer[i] = this.buffer[done + i];
+            i += 1;
+        }
+        this.used = remaining;
+    }
+
     public Result<Void, IoError> flush() {
         isize done = 0;
         while done < this.used {
@@ -902,10 +1199,20 @@ public:
             }
             match step {
                 Ok(n): {
-                    if n <= 0 { return Err(__io_error(IoErrorKind.WriteZero)); }
+                    if n <= 0 {
+                        this.__drop_flushed(done);
+                        return Err(__io_error(IoErrorKind.WriteZero));
+                    }
+                    if n > this.used - done {
+                        this.__drop_flushed(done);
+                        return Err(__io_error(IoErrorKind.Other));
+                    }
                     done += n;
                 }
-                Err(e): { return Err(move e); }
+                Err(e): {
+                    this.__drop_flushed(done);
+                    return Err(move e);
+                }
             }
         }
         this.used = 0;
@@ -945,6 +1252,7 @@ private:
 public:
     public Stderr() {
         this.handle = __std_handle(2);
+        __std_prepare_console(this.handle);
         this.terminal = __std_is_terminal(this.handle);
     }
 
@@ -968,7 +1276,7 @@ unsafe Stdout __stdout_instance = null;
 unsafe Stderr __stderr_instance = null;
 
 public Stdin stdin() {
-    // SAFETY: lazy process-wide handle; a benign first-use race in 0.1.
+    // SAFETY: lazy process-wide handle; not synchronized across tasks/threads (io-api §6).
     unsafe {
         if __stdin_instance == null { __stdin_instance = new Stdin(); }
         return __stdin_instance;
@@ -976,7 +1284,7 @@ public Stdin stdin() {
 }
 
 public Stdout stdout() {
-    // SAFETY: lazy process-wide handle; a benign first-use race in 0.1.
+    // SAFETY: lazy process-wide handle; not synchronized across tasks/threads (io-api §6).
     unsafe {
         if __stdout_instance == null { __stdout_instance = new Stdout(); }
         return __stdout_instance;
@@ -984,7 +1292,7 @@ public Stdout stdout() {
 }
 
 public Stderr stderr() {
-    // SAFETY: lazy process-wide handle; a benign first-use race in 0.1.
+    // SAFETY: lazy process-wide handle; not synchronized across tasks/threads (io-api §6).
     unsafe {
         if __stderr_instance == null { __stderr_instance = new Stderr(); }
         return __stderr_instance;
@@ -1000,7 +1308,7 @@ public Stderr stderr() {
 
     private unsafe uint __stdout_print_lock_word = 0u;
 
-    private void __stdout_print_lock() {
+    private bool __stdout_print_lock() {
         uint* state = null;
         // SAFETY: the lock word is a process-lifetime aligned static.
         unsafe { state = &__stdout_print_lock_word; }
@@ -1013,16 +1321,17 @@ public Stderr stderr() {
                                                           MemoryOrder.Acquire,
                                                           MemoryOrder.Relaxed);
             }
-            if acquired { return; }
+            if acquired { return true; }
             if expected != 0u {
                 // SAFETY: wait on the lock word until the holder publishes the release.
                 unsafe {
                     if muc_rt_wait32(state as void*, expected, -1L) != 0 {
-                        throw InvalidOperationException();
+                        return false;
                     }
                 }
             }
         }
+        return false;
     }
 
     private void __stdout_print_unlock() {
@@ -1036,12 +1345,12 @@ public Stderr stderr() {
     }
 }
 #else {
-    private void __stdout_print_lock() { }
+    private bool __stdout_print_lock() { return true; }
     private void __stdout_print_unlock() { }
 }
 
 private Result<Void, IoError> __stdout_print_locked(const String text, bool newline) {
-    __stdout_print_lock();
+    if not __stdout_print_lock() { return Err(__io_error(IoErrorKind.Canceled)); }
     Result<Void, IoError> result = Ok(Void());
     try {
         Stdout stream = stdout();
@@ -1075,6 +1384,7 @@ private void __flush_stdout_at_exit() {
     unsafe {
         if __stdout_instance != null { __stdout_instance.__flush_best_effort(); }
     }
+    __std_restore_console();
 }
 
 private nocopy nomove struct __StdoutExitFlush {

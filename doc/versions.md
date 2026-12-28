@@ -6690,6 +6690,40 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 946 — 2026-12-28
+
+`std.io` / `std.fs` audit fixes: cancellation safety, flush progress, seek overflow, Windows
+console UTF-8, EINTR/errno and Windows count clamping.
+
+- **Cancellation-safe offload (`libs/std/io.mu`, `libs/std/fs.mu`)**: blocking read/write
+  no longer capture caller pointers. Reads use a refcounted `__OffloadReadState` (job and
+  waiter each hold a reference; the job fills its own buffer and releases; a detached job
+  after task cancellation frees the state when it completes; the waiter copies only after a
+  successful join). Writes copy into a job-owned buffer freed by the job. Cancellation from
+  `Fiber.join()` (`InvalidOperationException`) is caught and returned as
+  `Err(IoError{Canceled})`; `std.fmt.print`/`println` lock-wait cancellation also returns
+  `Canceled`. `fs` open/seek/close became direct syscalls (no offload cancellation ambiguity).
+- **Flush progress (`io.mu`, `fs.mu`)**: `BufferedWriter.flush`, `Stdout.flush` and
+  `File.__flush_write` loop over `write` and drop the delivered prefix before returning an
+  error/WriteZero, so retry/destructor does not resend already-written bytes.
+- **Seek overflow (`io.mu`, `fs.mu`)**: `__checked_seek_position` prevents `base + offset`
+  overflow; SliceReader/SliceWriter/File seek return `Err(InvalidInput)` instead of
+  throwing `ArithmeticException`.
+- **Windows console UTF-8 (`io.mu`)**: standard-stream construction on a console handle
+  sets console input/output code pages to UTF-8 (65001) and restores saved values at normal
+  exit; redirected handles stay raw UTF-8 bytes.
+- **EINTR/errno/counts**: POSIX std.io/fs read/write retry EINTR; io errno map adds
+  `EAGAIN -> WouldBlock` and `ETIMEDOUT -> TimedOut` (Linux/macOS constants); Windows
+  ReadFile/WriteFile DWORD counts clamp instead of truncating.
+- **Tests**: new regression `std_io_edge_cases` (partial flush failure does not resend,
+  seek overflow returns InvalidInput, `into_inner` drops read-ahead, `GrowableWriter` reuse);
+  full CTest Windows 348/348, Linux (WSL) 349/349. Piped-stdin scratch verified
+  `stdin().read` cancellation returns `Canceled` with a detached job still blocked (debug
+  leak report at exit, but no caller-memory access).
+- Performance/size: release `to_string(42)` control linked size 185,095 -> 193,130 bytes
+  (L1 local paired builds) from the offload state helpers; offload read/write copy through
+  job-owned buffers; no L1 runtime benchmark was run.
+
 #### build 945 — 2026-12-28
 
 Thread-safe `std.fmt.print`/`println` (no changes to `Stdin`/`Stdout`/`Stderr`).

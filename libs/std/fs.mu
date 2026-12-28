@@ -120,6 +120,7 @@ public struct FileOpenOptions {
     private Result<isize, IoError> __os_read(ulong handle, byte* buffer, isize count) {
         if count <= 0 { return Ok(0); }
         uint want = count as uint;
+        if count > 4294967295 as isize { want = 4294967295u; }
         uint got = 0u;
         int ok = 0;
         // SAFETY: buffer points to count writable bytes; handle is a live file handle.
@@ -137,6 +138,7 @@ public struct FileOpenOptions {
     private Result<isize, IoError> __os_write(ulong handle, const byte* buffer, isize count) {
         if count <= 0 { return Ok(0); }
         uint want = count as uint;
+        if count > 4294967295 as isize { want = 4294967295u; }
         uint wrote = 0u;
         int ok = 0;
         // SAFETY: buffer points to count readable bytes; handle is a live file handle.
@@ -283,26 +285,30 @@ public struct FileOpenOptions {
 
     private Result<isize, IoError> __os_read(ulong handle, byte* buffer, isize count) {
         if count <= 0 { return Ok(0); }
-        isize got = 0;
-        // SAFETY: buffer points to count writable bytes; handle is a live fd.
-        unsafe { got = read(handle as int, buffer as void*, count as usize); }
-        if got < 0 {
+        while true {
+            isize got = 0;
+            // SAFETY: buffer points to count writable bytes; handle is a live fd.
+            unsafe { got = read(handle as int, buffer as void*, count as usize); }
+            if got >= 0 { return Ok(got); }
             int code = __last_errno();
+            if code == 4 { continue; }
             return Err(__os_error(__map_posix_errno(code), code));
         }
-        return Ok(got);
+        return Ok(0);
     }
 
     private Result<isize, IoError> __os_write(ulong handle, const byte* buffer, isize count) {
         if count <= 0 { return Ok(0); }
-        isize wrote = 0;
-        // SAFETY: buffer points to count readable bytes; handle is a live fd.
-        unsafe { wrote = write(handle as int, buffer as const void*, count as usize); }
-        if wrote < 0 {
+        while true {
+            isize wrote = 0;
+            // SAFETY: buffer points to count readable bytes; handle is a live fd.
+            unsafe { wrote = write(handle as int, buffer as const void*, count as usize); }
+            if wrote >= 0 { return Ok(wrote); }
             int code = __last_errno();
+            if code == 4 { continue; }
             return Err(__os_error(__map_posix_errno(code), code));
         }
-        return Ok(wrote);
+        return Ok(0);
     }
 
     private Result<isize, IoError> __os_seek(ulong handle, isize offset, SeekWhence whence) {
@@ -337,62 +343,157 @@ public struct FileOpenOptions {
     #error "std.fs: no file backend for this target"
 }
 
-// Blocking OS calls run on the runtime blocking pool when a task runtime exists so a
-// fiber task parks instead of stalling its carrier; elsewhere they run directly.
+// Bulk read/write run on the runtime blocking pool when a task runtime exists so a fiber
+// task parks instead of stalling its carrier; open/seek/close are direct metadata/syscall
+// operations. Bulk I/O uses job-owned buffers so task cancellation can detach the job
+// safely (io cancel contract).
 
 #if not is_single_threaded and target_arch == TargetArch.X86_64 and target_os != TargetOS.MacOS {
     private Result<ulong, IoError> __open_handle(const String path, FileOpenOptions options) {
         return __os_open(path, options);
     }
 
-    private Result<isize, IoError> __read_handle(ulong handle, byte* buffer, isize count) {
-        Fiber<Result<isize, IoError>> job = blocking<Result<isize, IoError>>(
-            lambda [handle, buffer, count] () => {
-                return __os_read(handle, buffer, count);
-            });
-        match job.join() {
-            Ok(result): { return result; }
-            Err(_): { return Err(__io_error(IoErrorKind.Other)); }
+    private Fiber<Result<isize, IoError>> __spawn_fs_read_job(
+        ulong handle, __OffloadReadState* state) {
+        try {
+            return blocking<Result<isize, IoError>>(
+                lambda [handle, state] () => {
+                    Result<isize, IoError> result = Ok(0);
+                    try {
+                        // SAFETY: state->data holds state->capacity writable raw bytes.
+                        unsafe {
+                            result = __os_read(handle, state->data, state->capacity);
+                        }
+                    } catch (Exception error) {
+                        __offload_read_state_release(state);
+                        throw;
+                    }
+                    match result {
+                        Ok(n): {
+                            // SAFETY: state is live and owned by this job reference.
+                            unsafe { state->count = n; }
+                            __offload_read_state_release(state);
+                            return Ok(n);
+                        }
+                        Err(e): {
+                            __offload_read_state_release(state);
+                            return Err(move e);
+                        }
+                    }
+                    return Err(__io_error(IoErrorKind.Other));
+                });
+        } catch (Exception error) {
+            __offload_read_state_release(state);
+            throw;
         }
-        return Err(__io_error(IoErrorKind.Other));
+    }
+
+    private Result<isize, IoError> __read_handle(ulong handle, byte* buffer, isize count) {
+        if count <= 0 { return __os_read(handle, buffer, count); }
+        __OffloadReadState* state = __offload_read_state_alloc(count);
+        __offload_read_state_add_ref(state);
+        Fiber<Result<isize, IoError>> job = null;
+        try {
+            job = __spawn_fs_read_job(handle, state);
+        } catch (Exception error) {
+            __offload_read_state_release(state);
+            throw;
+        }
+        Result<Result<isize, IoError>, JoinError> joined =
+            Ok(Err(__io_error(IoErrorKind.Other)));
+        try {
+            joined = job.join();
+        } catch (InvalidOperationException error) {
+            __offload_read_state_release(state);
+            return Err(__io_error(IoErrorKind.Canceled));
+        } catch (Exception error) {
+            __offload_read_state_release(state);
+            throw;
+        }
+        match move joined {
+            Ok(result): {
+                match result {
+                    Ok(n): {
+                        if n < 0 or n > count {
+                            __offload_read_state_release(state);
+                            return Err(__io_error(IoErrorKind.Other));
+                        }
+                        isize i = 0;
+                        // SAFETY: state->data holds n readable bytes; buffer holds count writable bytes.
+                        unsafe {
+                            while i < n { buffer[i] = state->data[i]; i += 1; }
+                        }
+                        __offload_read_state_release(state);
+                        return Ok(n);
+                    }
+                    Err(e): {
+                        __offload_read_state_release(state);
+                        return Err(move e);
+                    }
+                }
+            }
+            Err(_): {
+                __offload_read_state_release(state);
+                return Err(__io_error(IoErrorKind.Other));
+            }
+        }
+    }
+
+    private Fiber<Result<isize, IoError>> __spawn_fs_write_job(
+        ulong handle, byte* owned, isize count) {
+        try {
+            return blocking<Result<isize, IoError>>(
+                lambda [handle, owned, count] () => {
+                    Result<isize, IoError> result = Ok(0);
+                    try {
+                        // SAFETY: owned holds count readable bytes copied for this job.
+                        unsafe { result = __os_write(handle, owned, count); }
+                    } catch (Exception error) {
+                        // SAFETY: owned is the job-owned copy; release before rethrow.
+                        unsafe { free_object_array<byte>(owned, count); }
+                        throw;
+                    }
+                    // SAFETY: owned is the job-owned copy; release after the call.
+                    unsafe { free_object_array<byte>(owned, count); }
+                    return result;
+                });
+        } catch (Exception error) {
+            // SAFETY: blocking() failed before taking ownership of the copy.
+            unsafe { free_object_array<byte>(owned, count); }
+            throw;
+        }
     }
 
     private Result<isize, IoError> __write_handle(ulong handle, const byte* buffer,
                                                   isize count) {
-        Fiber<Result<isize, IoError>> job = blocking<Result<isize, IoError>>(
-            lambda [handle, buffer, count] () => {
-                return __os_write(handle, buffer, count);
-            });
-        match job.join() {
+        if count <= 0 { return __os_write(handle, buffer, count); }
+        byte* owned = null;
+        // SAFETY: count > 0 raw allocation for the job-owned write copy.
+        unsafe { owned = alloc_object_array<byte>(count); }
+        isize i = 0;
+        // SAFETY: buffer holds count readable bytes; owned holds count writable bytes.
+        unsafe { while i < count { owned[i] = buffer[i]; i += 1; } }
+        Fiber<Result<isize, IoError>> job = __spawn_fs_write_job(handle, owned, count);
+        Result<Result<isize, IoError>, JoinError> joined =
+            Ok(Err(__io_error(IoErrorKind.Other)));
+        try {
+            joined = job.join();
+        } catch (InvalidOperationException error) {
+            return Err(__io_error(IoErrorKind.Canceled));
+        }
+        match move joined {
             Ok(result): { return result; }
             Err(_): { return Err(__io_error(IoErrorKind.Other)); }
         }
-        return Err(__io_error(IoErrorKind.Other));
     }
 
     private Result<isize, IoError> __seek_handle(ulong handle, isize offset,
                                                  SeekWhence whence) {
-        Fiber<Result<isize, IoError>> job = blocking<Result<isize, IoError>>(
-            lambda [handle, offset, whence] () => {
-                return __os_seek(handle, offset, whence);
-            });
-        match job.join() {
-            Ok(result): { return result; }
-            Err(_): { return Err(__io_error(IoErrorKind.Other)); }
-        }
-        return Err(__io_error(IoErrorKind.Other));
+        return __os_seek(handle, offset, whence);
     }
 
     private Result<Void, IoError> __close_handle(ulong handle) {
-        Fiber<Result<Void, IoError>> job = blocking<Result<Void, IoError>>(
-            lambda [handle] () => {
-                return __os_close(handle);
-            });
-        match job.join() {
-            Ok(result): { return result; }
-            Err(_): { return Err(__io_error(IoErrorKind.Other)); }
-        }
-        return Err(__io_error(IoErrorKind.Other));
+        return __os_close(handle);
     }
 }
 #else {
@@ -439,6 +540,17 @@ private:
     byte[] wbuf;
     isize wlen;
 
+    private void __drop_flushed(isize done) {
+        if done <= 0 { return; }
+        const isize remaining = this.wlen - done;
+        isize i = 0;
+        while i < remaining {
+            this.wbuf[i] = this.wbuf[done + i];
+            i += 1;
+        }
+        this.wlen = remaining;
+    }
+
     private Result<Void, IoError> __flush_write() {
         if this.wlen == 0 { return Ok(Void()); }
         if this.append {
@@ -457,10 +569,20 @@ private:
             }
             match step {
                 Ok(n): {
-                    if n <= 0 { return Err(__io_error(IoErrorKind.WriteZero)); }
+                    if n <= 0 {
+                        this.__drop_flushed(done);
+                        return Err(__io_error(IoErrorKind.WriteZero));
+                    }
+                    if n > this.wlen - done {
+                        this.__drop_flushed(done);
+                        return Err(__io_error(IoErrorKind.Other));
+                    }
                     done += n;
                 }
-                Err(e): { return Err(move e); }
+                Err(e): {
+                    this.__drop_flushed(done);
+                    return Err(move e);
+                }
             }
         }
         this.wlen = 0;
@@ -824,15 +946,20 @@ public:
                 }
             }
         }
-        isize target = base + offset;
-        if target < 0 { return Err(__io_error(IoErrorKind.InvalidInput)); }
-        match __seek_handle(this.handle, target, SeekWhence.Start) {
-            Ok(pos): {
-                this.rpos = 0;
-                this.rlimit = 0;
-                return Ok(pos);
+        match __checked_seek_position(base, offset) {
+            Some(target): {
+                if target < 0 { return Err(__io_error(IoErrorKind.InvalidInput)); }
+                match __seek_handle(this.handle, target, SeekWhence.Start) {
+                    Ok(pos): {
+                        this.rpos = 0;
+                        this.rlimit = 0;
+                        return Ok(pos);
+                    }
+                    Err(e): { return Err(move e); }
+                }
+                return Err(__io_error(IoErrorKind.Other));
             }
-            Err(e): { return Err(move e); }
+            None: { return Err(__io_error(IoErrorKind.InvalidInput)); }
         }
         return Err(__io_error(IoErrorKind.Other));
     }
