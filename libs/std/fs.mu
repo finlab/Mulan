@@ -5,9 +5,14 @@ public unit;
 
 use std.mem;
 use std.io;
-use std.fiber;
 use std.comptime;
 use cstd.errno;
+
+// The blocking offload path needs the task runtime, which only exists on x86_64
+// Windows/Linux; other targets call the blocking primitives directly.
+#if not is_single_threaded and target_arch == TargetArch.X86_64 and target_os != TargetOS.MacOS {
+    use std.fiber;
+}
 
 // std.fs — file system handles. See spec/lib_spec/fs-api.md (File + FileOpenOptions).
 //
