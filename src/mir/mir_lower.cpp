@@ -305,7 +305,9 @@ void MirLowering::emit_exception_check(MirLocalId free_on_failure) {
       collect_temp_release_actions(actions, from);
     }
     if (try_scope_depths_.empty()) {
-      collect_scope_drop_actions(actions, 0, /*include_top_level=*/true);
+      // Top-level locals and owned parameters stay live for the function's pending unwind
+      // return path, which drops them once before returning.
+      collect_scope_drop_actions(actions, 0, /*include_top_level=*/false);
     } else {
       collect_scope_drop_actions(actions, try_scope_depths_.back(), false);
     }
@@ -346,7 +348,8 @@ BlockId MirLowering::emit_raise(TypeId tag, Span span, std::string message,
     collect_temp_release_actions(actions, from);
   }
   if (try_scope_depths_.empty()) {
-    collect_scope_drop_actions(actions, 0, /*include_top_level=*/true);
+    // Leave top-level locals/owned parameters for the pending unwind return path.
+    collect_scope_drop_actions(actions, 0, /*include_top_level=*/false);
   } else {
     collect_scope_drop_actions(actions, try_scope_depths_.back(), false);
   }

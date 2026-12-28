@@ -907,15 +907,22 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
             set_terminator(mir::UnreachableTerminator{});
             current_block_ = BlockId{};
           } else {
+            // Pending mode: capture/store the exception before scope cleanup so the thrown
+            // value (including catch bindings and block locals) is still live; then run
+            // cleanup with the pending flag already set, suppressing destructor uncaught
+            // checks as on any other unwind-cleanup path.
+            emit(mir::Stmt{statement.span, std::move(thrown)});
+            const bool saved_cleanup = emitting_unwind_cleanup_;
+            emitting_unwind_cleanup_ = true;
             emit_scope_drops(
                 try_scope_depths_.empty() ? 0 : try_scope_depths_.back(),
                 statement.span);
-            emit(mir::Stmt{statement.span, std::move(thrown)});
             // The runtime retained the exception value; abandon the statement's temporaries
             // (including the thrown value expression) on this path.
             if (!statement_temp_marks_.empty()) {
               emit_temp_releases_from(statement_temp_marks_.back(), statement.span);
             }
+            emitting_unwind_cleanup_ = saved_cleanup;
             const BlockId target =
                 exception_targets_.empty() ? ensure_unwind() : exception_targets_.back().block;
             set_terminator(mir::GotoTerminator{target});

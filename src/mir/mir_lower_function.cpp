@@ -346,11 +346,57 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
       } else {
         // Only the entry point reports an uncaught exception; other functions return a default
         // value with the pending flag set so callers can continue unwinding.
-        if (interner_.view(function.name) == "main" || lowered.is_noexcept) {
+        const bool boundary =
+            interner_.view(function.name) == "main" || lowered.is_noexcept;
+        if (boundary) {
+          // The boundary aborts after its cleanup, so it cannot rely on the return-path
+          // passes; drop top-level locals/owned parameters here once, before the check.
+          const bool saved_cleanup = emitting_unwind_cleanup_;
+          emitting_unwind_cleanup_ = true;
+          for (std::size_t i = lowered.locals.size(); i-- > 0;) {
+            const mir::MirLocal& local = lowered.locals[i];
+            if (local.is_transferred || local.block_scoped) continue;
+            if (local.is_param) {
+              const TypeId type = local.type;
+              const bool owned_handle =
+                  types_.is_class(type) || types_.is_interface_value(type) ||
+                  types_.is_dynamic_array(type) || types_.is_delegate(type) ||
+                  types_.is_weak(type);
+              const bool owned_aggregate =
+                  (types_.is_struct(type) || types_.is_union(type) ||
+                   types_.is_variant(type) ||
+                   types_.kind(type) == TypeKind::Array) &&
+                  managed_value(type) && !contains_user_destructor(type);
+              const bool owned_manual =
+                  dtor_value(type) && !lifecycle_hook;
+              if (local.is_receiver || local.is_ref ||
+                  (!owned_handle && !owned_aggregate && !owned_manual)) {
+                continue;
+              }
+            } else if (i >= top_level_locals_.size() || !top_level_locals_[i]) {
+              continue;
+            }
+            mir::Place place{MirLocalId{static_cast<std::uint32_t>(i)}, {}};
+            if (const auto count =
+                    array_init_counts_.find(static_cast<std::uint32_t>(i));
+                count != array_init_counts_.end()) {
+              emit_array_prefix_drop(MirLocalId{static_cast<std::uint32_t>(i)},
+                                     local.type, count->second, lowered.span);
+              continue;
+            }
+            if (managed_value(local.type)) {
+              block(current_block_).stmts.push_back(mir::Stmt{
+                  lowered.span, mir::ReleaseStmt{mir::Operand{local.type, place}}});
+            } else if (dtor_value(local.type) &&
+                       !(local.is_param && lifecycle_hook)) {
+              emit_raw_drop(place, local.type, lowered.span);
+            }
+          }
+          emitting_unwind_cleanup_ = saved_cleanup;
           mir::Stmt uncaught{lowered.span, mir::UncaughtCheckStmt{}};
           block(current_block_).stmts.push_back(std::move(uncaught));
-        }
-        if (types_.is_void(lowered.return_type)) {
+          set_terminator(mir::UnreachableTerminator{});
+        } else if (types_.is_void(lowered.return_type)) {
           set_terminator(mir::ReturnTerminator{});
         } else {
           const MirLocalId fallback = new_temp(lowered.return_type);
