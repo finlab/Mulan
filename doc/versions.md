@@ -6690,6 +6690,28 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 953 — 2026-12-29
+
+Fix actual behavior for reopened #611 and #615 beyond the earlier contract notes.
+
+- **#611 BufferedWriter partial-Err writer**: `flush()` now poisons the buffer when the inner
+  `write` returns `Err`, throws, or reports an invalid count, discarding the unconfirmed suffix;
+  subsequent `write`/`flush` return the same `IoError` and the destructor does not resend. Added
+  the exact `PartialErrWriter` repro (writes 3 bytes then `Err`) to `std_io_edge_cases`, verifying
+  retry does not duplicate the prefix (output stays 3 bytes, retry returns the stored error).
+- **#615 cancelled stdin read data preservation**: `__std_read` publishes the in-flight read
+  job/state in a process-wide handoff cell before waiting. Cancellation leaves it there and the
+  next read on the same handle adopts and joins the job, copying its bytes into the caller buffer
+  instead of losing input to a detached private buffer. New CTest
+  `cli_stdin_cancel_preserves_input` (`tests/unit/fixtures/stdin_cancel.mu` +
+  `tests/unit/run_stdin_cancel.py`) cancels a blocked stdin reader and verifies the main task
+  receives the later `HELLO` line (len=5).
+- **Docs**: `io-api.md` BufferedWriter poisoning contract and implementation-status.
+- **Tests**: Windows full CTest 349/349 (unit 712/712, regression 1717/1717); Linux (WSL) full
+  CTest 350/350; single-thread `--check` for `std.io` passes.
+- **Performance/size**: stdlib-only behavior fixes; no codegen/runtime/ABI change. No L1
+  benchmark or linked-size comparison was run, so no faster/smaller claim is made.
+
 #### build 952 — 2026-12-29
 
 Fix issue round #609-#616: pending EH cleanup, append tell / NUL paths, small task stacks, Barrier cancellation.
