@@ -966,7 +966,7 @@ unsafe Stdin __stdin_instance = null;
 unsafe Stdout __stdout_instance = null;
 unsafe Stderr __stderr_instance = null;
 
-public Stdin stdin_stream() {
+public Stdin stdin() {
     // SAFETY: lazy process-wide handle; a benign first-use race in 0.1.
     unsafe {
         if __stdin_instance == null { __stdin_instance = new Stdin(); }
@@ -974,7 +974,7 @@ public Stdin stdin_stream() {
     }
 }
 
-public Stdout stdout_stream() {
+public Stdout stdout() {
     // SAFETY: lazy process-wide handle; a benign first-use race in 0.1.
     unsafe {
         if __stdout_instance == null { __stdout_instance = new Stdout(); }
@@ -982,7 +982,7 @@ public Stdout stdout_stream() {
     }
 }
 
-public Stderr stderr_stream() {
+public Stderr stderr() {
     // SAFETY: lazy process-wide handle; a benign first-use race in 0.1.
     unsafe {
         if __stderr_instance == null { __stderr_instance = new Stderr(); }

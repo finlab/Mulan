@@ -6784,9 +6784,10 @@ Task-local pending-mode exception state (`--eh=pending`).
   `read_all`, `write_all`, `write_string`, `flush`, `tell`), `LinesCursor<R>` +
   `extend IBufferedReader.lines()`, `BufferedReader<R>` / `BufferedWriter<W>`, memory
   streams `SliceReader` / `SliceWriter` / `GrowableWriter`, standard streams
-  `Stdin` / `Stdout` / `Stderr` with `stdin_stream()` / `stdout_stream()` /
-  `stderr_stream()` (the `stdin`/`stdout`/`stderr` names are taken by the prelude-visible
-  `cstd.stdio`), `is_terminal()`, and a unit-cleanup hook that flushes stdout at exit.
+  `Stdin` / `Stdout` / `Stderr` with `stdin()` / `stdout()` / `stderr()` (units that also
+  `use cstd.stdio` qualify with the unit name to avoid its same-named C wrappers),
+  `is_terminal()`, and a unit-cleanup hook that flushes stdout at exit. The shared handles
+  are not internally synchronized (no locking; plain non-atomic class RC).
 - **`libs/std/fs.mu` (new)**: `FileOpenOptions` (all-const fields + default member
   initializers; `buffer_size` 0 = unbuffered) and the one-stop `File` handle implementing all
   four protocols: default 8 KiB read/write buffers, large-block bypass, automatic read/write
