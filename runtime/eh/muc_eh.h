@@ -19,7 +19,7 @@ extern "C" {
 
 // Bumped when the descriptor/exception ABI changes; the compiler embeds the runtime source
 // together with this version so a stale cached runtime object is never linked.
-#define MUC_RUNTIME_VERSION 6u
+#define MUC_RUNTIME_VERSION 7u
 #define MUC_TYPE_DESCRIPTOR_MAGIC 0x4d554c414e544431ull  // "MULANTD1"
 #define MUC_EXCEPTION_CLASS 0x4d554c414e000001ull        // "MULAN\1"
 

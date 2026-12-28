@@ -106,6 +106,23 @@ typedef pthread_cond_t MucCond;
 typedef pthread_t MucThread;
 #endif
 
+// Pending-mode exception state block (runtime-abi.md). Layout is shared with codegen's
+// `muc.exc_state` struct and the accessor `muc_task_exc_state`: `{ptr, i64, ptr, i64, i8}`.
+typedef struct MucExcState {
+  void* value;
+  uint64_t tag;
+  void* message;
+  uint64_t message_len;
+  uint8_t pending;
+} MucExcState;
+
+_Static_assert(sizeof(MucExcState) == 40, "MucExcState layout is part of the codegen ABI");
+_Static_assert(offsetof(MucExcState, value) == 0, "MucExcState.value offset");
+_Static_assert(offsetof(MucExcState, tag) == 8, "MucExcState.tag offset");
+_Static_assert(offsetof(MucExcState, message) == 16, "MucExcState.message offset");
+_Static_assert(offsetof(MucExcState, message_len) == 24, "MucExcState.message_len offset");
+_Static_assert(offsetof(MucExcState, pending) == 32, "MucExcState.pending offset");
+
 struct MucTask {
   MucContext context;
   MucStack stack;
@@ -132,6 +149,7 @@ struct MucTask {
   int detached;             // handle detached: free the record at completion
   int thread_root;            // 1 for an OS-thread root task (never carrier-scheduled)
   MucCond* thread_wait_cond;  // non-null while a thread-root task blocks on a wait list
+  MucExcState exc;            // pending-mode exception state (task-local, follows migration)
 };
 
 typedef struct MucTaskQueue {
@@ -199,6 +217,9 @@ typedef struct MucRuntime {
 
 static MucRuntime g_runtime;
 static _Thread_local MucTask* volatile tls_current = NULL;
+// Pending exception state for contexts without a task record: before runtime init and on
+// foreign OS threads that never entered the runtime. Migrated to the main root task at init.
+static _Thread_local MucExcState tls_exc_fallback;
 
 static int stack_commit_range(void* low, size_t bytes);
 
@@ -672,6 +693,18 @@ int muc_task_current_lock_depth(void) { return current_lock_depth(); }
 // the main root task's slot when `muc_task_runtime_init` runs (the main context exists
 // before the runtime does, so its slot must not silently drop writes).
 static void* g_preinit_local;
+
+// Returns the pending-mode exception state block of the current execution context. The
+// block is task-local: generated code accesses it through this accessor so the state
+// follows a task across carrier migration instead of being pinned to an OS thread.
+void* muc_task_exc_state(void) {
+  if (g_runtime.initialized) {
+    MucTask* task = current_task_tls();
+    if (task != NULL) return &task->exc;
+    if (is_main_thread_tls()) return &g_runtime.root_task.exc;
+  }
+  return &tls_exc_fallback;
+}
 
 void* muc_task_local_get(void) {
   if (!g_runtime.initialized) return g_preinit_local;
@@ -2336,6 +2369,7 @@ static void blocking_worker_main(void* argument) {
         worker_root->exception_type = NULL;
         worker_root->exception_payload = NULL;
         worker_root->exception_drop = NULL;
+        memset(&worker_root->exc, 0, sizeof(worker_root->exc));
       }
     }
     job->entry(job->argument);
@@ -2769,6 +2803,8 @@ MucTaskStatus muc_task_runtime_init_config(const MucTaskConfig* config) {
     root->context.sp = NULL;
     root->local = g_preinit_local;
     g_preinit_local = NULL;
+    root->exc = tls_exc_fallback;
+    memset(&tls_exc_fallback, 0, sizeof(tls_exc_fallback));
   }
   {
     MucStack dispatch;

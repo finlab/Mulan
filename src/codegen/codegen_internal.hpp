@@ -309,11 +309,24 @@ class Generator {
   bool debug_allocator_ = false;
   // Eager leak-report registration called from the entry wrapper before unit cleanups.
   llvm::Function* leak_report_register_ = nullptr;
-  llvm::GlobalVariable* exc_value_ = nullptr;
-  llvm::GlobalVariable* exc_tag_ = nullptr;
-  llvm::GlobalVariable* exc_pending_ = nullptr;
-  llvm::GlobalVariable* exc_message_ = nullptr;
-  llvm::GlobalVariable* exc_message_len_ = nullptr;
+  // Pending-mode exception state (`muc.exc_state`: value, tag, message, message_len,
+  // pending). On task-runtime targets in pending mode the block is fetched from the
+  // current task via `task_exc_state_fn_`; otherwise it is a single TLS struct global.
+  llvm::StructType* exc_state_type_ = nullptr;
+  llvm::GlobalVariable* exc_state_global_ = nullptr;
+  llvm::Function* task_exc_state_fn_ = nullptr;
+  llvm::Value* exc_state_ptr(llvm::IRBuilder<>& builder);
+  llvm::Value* exc_field_address(llvm::IRBuilder<>& builder, unsigned index);
+  llvm::Value* load_exc_value(llvm::IRBuilder<>& builder);
+  void store_exc_value(llvm::IRBuilder<>& builder, llvm::Value* value);
+  llvm::Value* load_exc_tag(llvm::IRBuilder<>& builder);
+  void store_exc_tag(llvm::IRBuilder<>& builder, llvm::Value* value);
+  llvm::Value* load_exc_message(llvm::IRBuilder<>& builder);
+  void store_exc_message(llvm::IRBuilder<>& builder, llvm::Value* value);
+  llvm::Value* load_exc_message_len(llvm::IRBuilder<>& builder);
+  void store_exc_message_len(llvm::IRBuilder<>& builder, llvm::Value* value);
+  llvm::Value* load_exc_pending(llvm::IRBuilder<>& builder);
+  void store_exc_pending(llvm::IRBuilder<>& builder, llvm::Value* value);
   llvm::Function* retain_hook_ = nullptr;
   llvm::Function* retain_shared_hook_ = nullptr;
   llvm::Function* release_hook_ = nullptr;

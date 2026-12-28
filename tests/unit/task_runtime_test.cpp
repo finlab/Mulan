@@ -703,6 +703,113 @@ MU_TEST(task, local_slot_is_per_task_and_survives_yield) {
   muc_task_runtime_shutdown();
 }
 
+namespace {
+
+// Mirrors MucExcState in runtime/task/muc_task.c (layout shared with codegen).
+struct TestExcState {
+  void* value;
+  uint64_t tag;
+  void* message;
+  uint64_t message_len;
+  uint8_t pending;
+};
+
+struct ExcStateProbe {
+  std::atomic<uintptr_t> pointers[2]{{0}, {0}};
+  std::atomic<int> ready{0};
+  std::atomic<int> rounds{0};
+  std::atomic<int> failures{0};
+};
+
+struct ExcStateTaskArg {
+  ExcStateProbe* probe;
+  int slot;
+};
+
+void exc_state_task_entry(void* argument) {
+  auto* arg = static_cast<ExcStateTaskArg*>(argument);
+  ExcStateProbe* probe = arg->probe;
+  void* initial = muc_task_exc_state();
+  if (initial == nullptr) {
+    probe->failures.fetch_add(1);
+    return;
+  }
+  TestExcState* state = static_cast<TestExcState*>(initial);
+  // A fresh task starts with an all-zero exception state block.
+  if (state->value != nullptr || state->tag != 0u || state->message != nullptr ||
+      state->message_len != 0u || state->pending != 0u) {
+    probe->failures.fetch_add(1);
+  }
+  void* expected_value = static_cast<void*>(arg);
+  void* expected_message = static_cast<void*>(&arg->slot);
+  const uint64_t expected_tag = 0x5100u + static_cast<uint64_t>(arg->slot);
+  const uint64_t expected_len = 32u + static_cast<uint64_t>(arg->slot);
+  state->value = expected_value;
+  state->tag = expected_tag;
+  state->message = expected_message;
+  state->message_len = expected_len;
+  state->pending = 1;
+  probe->pointers[arg->slot].store(reinterpret_cast<uintptr_t>(state),
+                                   std::memory_order_release);
+  probe->ready.fetch_add(1, std::memory_order_release);
+  for (int i = 0; i < 200000; ++i) {
+    muc_task_yield();
+    void* current = muc_task_exc_state();
+    if (current != static_cast<void*>(state)) {
+      probe->failures.fetch_add(1);
+      continue;
+    }
+    TestExcState* s = static_cast<TestExcState*>(current);
+    if (s->value != expected_value || s->tag != expected_tag ||
+        s->message != expected_message || s->message_len != expected_len ||
+        s->pending != 1u) {
+      probe->failures.fetch_add(1);
+    }
+    probe->rounds.fetch_add(1);
+    if (probe->ready.load(std::memory_order_acquire) == 2 && i >= 64) break;
+  }
+}
+
+}  // namespace
+
+MU_TEST(task, exc_state_is_task_local_and_survives_yield) {
+  CHECK_EQ(init_multi(2), MUC_TASK_OK);
+  TestExcState* root = static_cast<TestExcState*>(muc_task_exc_state());
+  CHECK(root != nullptr);
+  CHECK_EQ(root->pending, 0u);
+  int root_marker = 0;
+  root->value = &root_marker;
+  root->tag = 77u;
+  root->message = &root_marker;
+  root->message_len = 3u;
+  root->pending = 1;
+
+  ExcStateProbe probe;
+  ExcStateTaskArg args[2] = {{&probe, 0}, {&probe, 1}};
+  MucTask* tasks[2] = {nullptr, nullptr};
+  CHECK_EQ(muc_task_spawn(exc_state_task_entry, &args[0], 0, &tasks[0]), MUC_TASK_OK);
+  CHECK_EQ(muc_task_spawn(exc_state_task_entry, &args[1], 0, &tasks[1]), MUC_TASK_OK);
+  CHECK_EQ(muc_task_join(tasks[0], nullptr), MUC_TASK_OK);
+  CHECK_EQ(muc_task_join(tasks[1], nullptr), MUC_TASK_OK);
+  CHECK_EQ(probe.failures.load(), 0);
+  CHECK(probe.rounds.load() > 0);
+  const uintptr_t p0 = probe.pointers[0].load();
+  const uintptr_t p1 = probe.pointers[1].load();
+  CHECK(p0 != 0u);
+  CHECK(p1 != 0u);
+  CHECK(p0 != p1);
+  CHECK(p0 != reinterpret_cast<uintptr_t>(root));
+  CHECK(p1 != reinterpret_cast<uintptr_t>(root));
+  // The tasks' writes never touched the main root task's own state block.
+  CHECK_EQ(root->value, static_cast<void*>(&root_marker));
+  CHECK_EQ(root->tag, 77u);
+  CHECK_EQ(root->message, static_cast<void*>(&root_marker));
+  CHECK_EQ(root->message_len, 3u);
+  CHECK_EQ(root->pending, 1u);
+  CHECK_EQ(muc_task_exc_state(), static_cast<void*>(root));
+  muc_task_runtime_shutdown();
+}
+
 MU_TEST(task, lock_depth_tracks_current_context) {
   CHECK_EQ(muc_task_current_lock_depth(), 0);
   CHECK_EQ(init_single(), MUC_TASK_OK);

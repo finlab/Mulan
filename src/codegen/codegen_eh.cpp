@@ -52,11 +52,11 @@ void Generator::create_unit_init_reporter() {
   llvm::BasicBlock* entry =
       llvm::BasicBlock::Create(context_, "entry", reporter);
   llvm::IRBuilder<> builder(entry);
-  llvm::Value* tag = builder.CreateLoad(i64, exc_tag_);
+  llvm::Value* tag = load_exc_tag(builder);
   llvm::Value* type_name = builder.CreateCall(tag_name_function(), {tag});
   builder.CreateCall(printf_, {string_literal("uncaught %s"), type_name});
-  llvm::Value* message = builder.CreateLoad(ptr, exc_message_);
-  llvm::Value* message_len = builder.CreateLoad(i64, exc_message_len_);
+  llvm::Value* message = load_exc_message(builder);
+  llvm::Value* message_len = load_exc_message_len(builder);
   llvm::Value* has_message = builder.CreateAnd(
       builder.CreateICmpNE(message, llvm::ConstantPointerNull::get(
                                         llvm::cast<llvm::PointerType>(ptr))),

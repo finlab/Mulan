@@ -15,7 +15,7 @@
 extern "C" {
 #endif
 
-#define MUC_TASK_RUNTIME_VERSION 9u
+#define MUC_TASK_RUNTIME_VERSION 10u
 #define MUC_TASK_DEFAULT_STACK_BYTES (256u * 1024u)
 #define MUC_TASK_MIN_STACK_BYTES (16u * 1024u)
 #define MUC_TASK_MAX_STACK_BYTES (1024u * 1024u * 1024u)
@@ -138,6 +138,11 @@ void muc_task_stack_check(void);
 // kept and migrate to the main root task's slot on init.
 void* muc_task_local_get(void);
 void muc_task_local_set(void* value);
+
+// Pending-mode exception state for the current execution context (task-local; follows the
+// task across carrier migration). Returns a pointer to the {ptr, i64, ptr, i64, i8} block
+// (runtime-abi.md); codegen accesses its fields through this accessor instead of module TLS.
+void* muc_task_exc_state(void);
 
 // Address-keyed blocking wait/wake (16 S16.3.R02.12, runtime-abi.md §8.3).
 // `address` must point to a 4-byte naturally aligned atomic word maintained by the

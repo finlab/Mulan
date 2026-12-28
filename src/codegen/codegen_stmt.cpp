@@ -451,20 +451,18 @@ namespace codegen_detail {
                 types_.unqualified(data.tag) == types_.out_of_memory_exception_type();
             llvm::Value* payload =
                 oom_raise ? oom_payload_object() : emit_exception_object(builder, data.tag);
-            builder.CreateStore(payload, exc_value_);
-            builder.CreateStore(
-                llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_),
-                                       static_cast<std::uint64_t>(data.tag.value())),
-                exc_tag_);
+            store_exc_value(builder, payload);
+            store_exc_tag(builder,
+                          llvm::ConstantInt::get(llvm::Type::getInt64Ty(context_),
+                                                 static_cast<std::uint64_t>(data.tag.value())));
             {
               auto [message, message_len] =
                   build_message(builder, data.message, data.message_args);
-              builder.CreateStore(message, exc_message_);
-              builder.CreateStore(message_len, exc_message_len_);
+              store_exc_message(builder, message);
+              store_exc_message_len(builder, message_len);
             }
-            builder.CreateStore(
-                llvm::ConstantInt::get(llvm::Type::getInt8Ty(context_), 1),
-                exc_pending_);
+            store_exc_pending(
+                builder, llvm::ConstantInt::get(llvm::Type::getInt8Ty(context_), 1));
           } else if constexpr (std::is_same_v<T, mir::MakeDynamicStmt>) {
             const TypeId dynamic_type =
                 current_function_->locals[data.destination.value()].type;
@@ -687,52 +685,40 @@ namespace codegen_detail {
             }
             if (data.has_destination) builder.CreateStore(result, slot(data.destination));
           } else if constexpr (std::is_same_v<T, mir::ExceptionPendingStmt>) {
-            llvm::Value* pending =
-                builder.CreateLoad(llvm::Type::getInt8Ty(context_), exc_pending_);
+            llvm::Value* pending = load_exc_pending(builder);
             builder.CreateStore(
                 builder.CreateICmpNE(pending, llvm::ConstantInt::get(
                                                   llvm::Type::getInt8Ty(context_), 0)),
                 slot(data.destination));
           } else if constexpr (std::is_same_v<T, mir::SetExceptionPendingStmt>) {
-            builder.CreateStore(
-                llvm::ConstantInt::get(llvm::Type::getInt8Ty(context_),
-                                       data.pending ? 1 : 0),
-                exc_pending_);
+            store_exc_pending(builder,
+                              llvm::ConstantInt::get(llvm::Type::getInt8Ty(context_),
+                                                     data.pending ? 1 : 0));
           } else if constexpr (std::is_same_v<T, mir::RestoreExceptionPendingStmt>) {
             llvm::Value* saved =
                 builder.CreateLoad(llvm::Type::getInt8Ty(context_), slot(data.source));
-            builder.CreateStore(saved, exc_pending_);
+            store_exc_pending(builder, saved);
           } else if constexpr (std::is_same_v<T, mir::ExceptionStateStmt>) {
-            builder.CreateStore(
-                builder.CreateLoad(llvm::PointerType::getUnqual(context_), exc_value_),
-                slot(data.value));
-            builder.CreateStore(
-                builder.CreateLoad(llvm::Type::getInt64Ty(context_), exc_tag_),
-                slot(data.tag));
-            builder.CreateStore(
-                builder.CreateLoad(llvm::PointerType::getUnqual(context_), exc_message_),
-                slot(data.message));
-            builder.CreateStore(
-                builder.CreateLoad(llvm::Type::getInt64Ty(context_), exc_message_len_),
-                slot(data.message_len));
+            builder.CreateStore(load_exc_value(builder), slot(data.value));
+            builder.CreateStore(load_exc_tag(builder), slot(data.tag));
+            builder.CreateStore(load_exc_message(builder), slot(data.message));
+            builder.CreateStore(load_exc_message_len(builder), slot(data.message_len));
           } else if constexpr (std::is_same_v<T, mir::RestoreExceptionStateStmt>) {
-            builder.CreateStore(
+            store_exc_value(
+                builder,
                 builder.CreateLoad(llvm::PointerType::getUnqual(context_),
-                                   slot(data.value)),
-                exc_value_);
-            builder.CreateStore(
-                builder.CreateLoad(llvm::Type::getInt64Ty(context_), slot(data.tag)),
-                exc_tag_);
-            builder.CreateStore(
+                                   slot(data.value)));
+            store_exc_tag(builder, builder.CreateLoad(llvm::Type::getInt64Ty(context_),
+                                                      slot(data.tag)));
+            store_exc_message(
+                builder,
                 builder.CreateLoad(llvm::PointerType::getUnqual(context_),
-                                   slot(data.message)),
-                exc_message_);
-            builder.CreateStore(
-                builder.CreateLoad(llvm::Type::getInt64Ty(context_), slot(data.message_len)),
-                exc_message_len_);
+                                   slot(data.message)));
+            store_exc_message_len(builder,
+                                  builder.CreateLoad(llvm::Type::getInt64Ty(context_),
+                                                     slot(data.message_len)));
           } else if constexpr (std::is_same_v<T, mir::UncaughtCheckStmt>) {
-            llvm::Value* pending =
-                builder.CreateLoad(llvm::Type::getInt8Ty(context_), exc_pending_);
+            llvm::Value* pending = load_exc_pending(builder);
             llvm::Value* raised = builder.CreateICmpNE(
                 pending, llvm::ConstantInt::get(llvm::Type::getInt8Ty(context_), 0));
             llvm::BasicBlock* report =
@@ -743,14 +729,12 @@ namespace codegen_detail {
             builder.CreateCondBr(raised, report, done);
             builder.SetInsertPoint(report);
             auto* ptr = llvm::PointerType::getUnqual(context_);
-            llvm::Value* tag = builder.CreateLoad(llvm::Type::getInt64Ty(context_), exc_tag_);
+            llvm::Value* tag = load_exc_tag(builder);
             llvm::Value* type_name =
                 builder.CreateCall(tag_name_function(), {tag});
             builder.CreateCall(printf_, {string_literal("uncaught %s"), type_name});
-            llvm::Value* message =
-                builder.CreateLoad(ptr, exc_message_);
-            llvm::Value* message_len =
-                builder.CreateLoad(llvm::Type::getInt64Ty(context_), exc_message_len_);
+            llvm::Value* message = load_exc_message(builder);
+            llvm::Value* message_len = load_exc_message_len(builder);
             llvm::Value* has_message = builder.CreateAnd(
                 builder.CreateICmpNE(message,
                                      llvm::ConstantPointerNull::get(
@@ -881,34 +865,32 @@ namespace codegen_detail {
                 builder.CreateCondBr(throwable, real, type_cast);
                 builder.SetInsertPoint(real);
                 emit_retain_dynamic(builder, payload, payload_itable);
-                builder.CreateStore(payload, exc_value_);
-                builder.CreateStore(tag, exc_tag_);
+                store_exc_value(builder, payload);
+                store_exc_tag(builder, tag);
                 {
                   llvm::Value* dynamic_message =
                       builder.CreateCall(tag_message_function(), {tag, payload});
-                  builder.CreateStore(builder.CreateExtractValue(dynamic_message, {0}),
-                                      exc_message_);
-                  builder.CreateStore(builder.CreateExtractValue(dynamic_message, {1}),
-                                      exc_message_len_);
+                  store_exc_message(builder,
+                                    builder.CreateExtractValue(dynamic_message, {0}));
+                  store_exc_message_len(builder,
+                                        builder.CreateExtractValue(dynamic_message, {1}));
                 }
                 builder.CreateBr(done);
                 builder.SetInsertPoint(type_cast);
-                builder.CreateStore(
-                    llvm::ConstantPointerNull::get(
-                        llvm::PointerType::getUnqual(context_)),
-                    exc_value_);
-                builder.CreateStore(
+                store_exc_value(builder,
+                                llvm::ConstantPointerNull::get(
+                                    llvm::PointerType::getUnqual(context_)));
+                store_exc_tag(
+                    builder,
                     llvm::ConstantInt::get(
-                        i64, static_cast<std::uint64_t>(
-                                 types_.type_cast_exception_type().value())),
-                    exc_tag_);
+                        i64, static_cast<std::uint64_t>(types_.type_cast_exception_type().value())));
                 {
                   const char* const not_throwable = "dynamic value is not throwable";
-                  builder.CreateStore(string_literal(not_throwable), exc_message_);
-                  builder.CreateStore(
+                  store_exc_message(builder, string_literal(not_throwable));
+                  store_exc_message_len(
+                      builder,
                       llvm::ConstantInt::get(
-                          i64, static_cast<std::uint64_t>(std::strlen(not_throwable))),
-                      exc_message_len_);
+                          i64, static_cast<std::uint64_t>(std::strlen(not_throwable))));
                 }
                 builder.CreateBr(done);
                 builder.SetInsertPoint(done);
@@ -918,13 +900,12 @@ namespace codegen_detail {
                 auto [message, message_len] =
                     exception_message_from_object(builder, concrete_type, value);
                 emit_retain_handle(builder, concrete_type, value);
-                builder.CreateStore(value, exc_value_);
-                builder.CreateStore(
-                    llvm::ConstantInt::get(i64,
-                                           static_cast<std::uint64_t>(data.tag.value())),
-                    exc_tag_);
-                builder.CreateStore(message, exc_message_);
-                builder.CreateStore(message_len, exc_message_len_);
+                store_exc_value(builder, value);
+                store_exc_tag(
+                    builder,
+                    llvm::ConstantInt::get(i64, static_cast<std::uint64_t>(data.tag.value())));
+                store_exc_message(builder, message);
+                store_exc_message_len(builder, message_len);
               }
             } else {
               // The runtime takes a fresh reference for the propagated exception; the catch
@@ -933,19 +914,17 @@ namespace codegen_detail {
                 llvm::Value* value = builder.CreateLoad(
                     llvm::PointerType::getUnqual(context_), slot(data.raw_value));
                 builder.CreateCall(retain_hook_, {value});
-                builder.CreateStore(value, exc_value_);
+                store_exc_value(builder, value);
                 llvm::Value* tag = builder.CreateLoad(
                     llvm::Type::getInt64Ty(context_), slot(data.tag_local));
-                builder.CreateStore(tag, exc_tag_);
+                store_exc_tag(builder, tag);
               } else {
-                llvm::Value* value = builder.CreateLoad(
-                    llvm::PointerType::getUnqual(context_), exc_value_);
+                llvm::Value* value = load_exc_value(builder);
                 builder.CreateCall(retain_hook_, {value});
               }
             }
-            builder.CreateStore(
-                llvm::ConstantInt::get(llvm::Type::getInt8Ty(context_), 1),
-                exc_pending_);
+            store_exc_pending(
+                builder, llvm::ConstantInt::get(llvm::Type::getInt8Ty(context_), 1));
           } else if constexpr (std::is_same_v<T, mir::CatchMatchStmt>) {
             if (data.from_unwind) {
               llvm::Type* ptr = llvm::PointerType::getUnqual(context_);
@@ -959,8 +938,7 @@ namespace codegen_detail {
                   slot(data.destination));
               return;
             }
-            llvm::Value* tag = builder.CreateLoad(llvm::Type::getInt64Ty(context_),
-                                                   exc_tag_);
+            llvm::Value* tag = load_exc_tag(builder);
             llvm::Value* match = nullptr;
             if (types_.is_interface(data.type)) {
               for (const mir::MirUnit::Conformance& conformance : unit_.conformances) {
@@ -997,13 +975,13 @@ namespace codegen_detail {
                     llvm::Type::getInt64Ty(context_),
                     builder.CreateStructGEP(eh_descriptor_type_, descriptor, 5));
                 // Publish the caught exception's tag/message for boundary reporting.
-                builder.CreateStore(tag, exc_tag_);
+                store_exc_tag(builder, tag);
                 llvm::Value* caught_message =
                     builder.CreateCall(tag_message_function(), {tag, payload});
-                builder.CreateStore(builder.CreateExtractValue(caught_message, {0}),
-                                    exc_message_);
-                builder.CreateStore(builder.CreateExtractValue(caught_message, {1}),
-                                    exc_message_len_);
+                store_exc_message(builder,
+                                  builder.CreateExtractValue(caught_message, {0}));
+                store_exc_message_len(builder,
+                                      builder.CreateExtractValue(caught_message, {1}));
                 llvm::Value* table =
                     builder.CreateCall(iface_table(data.type), {tag});
                 const TypeId dynamic_type =
@@ -1027,11 +1005,9 @@ namespace codegen_detail {
               }
               return;
             }
-            llvm::Value* value = builder.CreateLoad(
-                llvm::PointerType::getUnqual(context_), exc_value_);
+            llvm::Value* value = load_exc_value(builder);
             if (data.dynamic_binding) {
-              llvm::Value* tag = builder.CreateLoad(
-                  llvm::Type::getInt64Ty(context_), exc_tag_);
+              llvm::Value* tag = load_exc_tag(builder);
               llvm::Value* table =
                   builder.CreateCall(iface_table(data.type), {tag});
               const TypeId dynamic_type =
@@ -1050,8 +1026,7 @@ namespace codegen_detail {
               builder.CreateStore(value, slot(data.value_destination));
             }
             if (data.tag_destination.valid()) {
-              llvm::Value* tag = builder.CreateLoad(
-                  llvm::Type::getInt64Ty(context_), exc_tag_);
+              llvm::Value* tag = load_exc_tag(builder);
               builder.CreateStore(tag, slot(data.tag_destination));
             }
           } else if constexpr (std::is_same_v<T, mir::DelegateEqualsStmt>) {
@@ -1660,14 +1635,14 @@ namespace codegen_detail {
           } else if constexpr (std::is_same_v<T, mir::TaskPendingRethrowStmt>) {
             llvm::Type* i64 = llvm::Type::getInt64Ty(context_);
             llvm::Type* i8 = llvm::Type::getInt8Ty(context_);
-            builder.CreateStore(operand(builder, data.payload), exc_value_);
+            store_exc_value(builder, operand(builder, data.payload));
             // Task records store the static descriptor; pending catch matching needs the
             // numeric compiler tag carried in the descriptor's final field.
             llvm::Value* descriptor = operand(builder, data.type_descriptor);
             llvm::Value* tag = builder.CreateLoad(
                 i64, builder.CreateStructGEP(eh_descriptor_type_, descriptor, 5));
-            builder.CreateStore(tag, exc_tag_);
-            builder.CreateStore(llvm::ConstantInt::get(i8, 1), exc_pending_);
+            store_exc_tag(builder, tag);
+            store_exc_pending(builder, llvm::ConstantInt::get(i8, 1));
           } else if constexpr (std::is_same_v<T, mir::ThrowTransferredStmt>) {
             if (data.unwind.present) {
               if (invoke_unwind_ == nullptr) {

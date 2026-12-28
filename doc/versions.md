@@ -6690,6 +6690,37 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 943 — 2026-12-28
+
+Task-local pending-mode exception state (`--eh=pending`).
+
+- **Runtime (`runtime/task/muc_task.c`, `muc_task.h`)**: new `MucExcState` block
+  (`{value, tag, message, message_len, pending}` = `{ptr, i64, ptr, i64, i8}`, size 40,
+  layout pinned by static asserts) embedded in every `MucTask` and returned by the new
+  accessor `muc_task_exc_state()`; a thread-local fallback covers pre-init and task-less
+  threads and is migrated into the root task at runtime init; the blocking-worker root
+  reuse resets the block. `MUC_TASK_RUNTIME_VERSION` 9 -> 10, `MUC_RUNTIME_VERSION` 6 -> 7.
+- **Codegen (`src/codegen/codegen_exc_state.cpp` new, plus `codegen_runtime.cpp`,
+  `codegen_stmt.cpp`, `codegen_eh.cpp`, `codegen_internal.hpp`)**: pending-mode reads and
+  writes of the in-flight exception state go through `muc_task_exc_state()` plus
+  `muc.exc_state` field GEPs on task-runtime targets (x86_64 Windows/Linux) instead of
+  the five module `thread_local` globals (`muc_exc_value/tag/pending/message/message_len`).
+  The state is now task-local: a task preempted at a safepoint while an exception is in
+  flight (for example at a destructor entry during cleanup) and resumed on another carrier
+  keeps its own state instead of leaving `pending = 1` on the old carrier and losing it on
+  migration. Other targets (no task runtime) and unwind mode (boundary-reporting fields)
+  use a single TLS `muc_exc_state` struct global; semantics unchanged.
+- **Tests**: codegen unit tests check `@muc_task_exc_state` and the absence of
+  `muc_exc_pending`; `task_runtime_test.cpp` adds
+  `task.exc_state_is_task_local_and_survives_yield` (two fibers on two carriers yield
+  repeatedly and keep distinct state blocks; the root task's block is untouched). Unit
+  711/711; Windows CTest 348/348; pending smoke (`try/catch` + destructor) and
+  `--dump-llvm --eh=pending` checked.
+- Performance/size: the only unwind-mode output change is replacing five TLS globals with
+  one TLS struct (same accesses, no new calls); pending mode (transitional) trades a TLS
+  load/store for a `muc_task_exc_state()` call per state access. No L1 benchmark or
+  linked-size comparison was run, so no faster/smaller claim is made.
+
 #### build 942 — 2026-12-28
 
 `std.io` and `std.fs` `File` first implementation (`io-api.md` / `fs-api.md`).

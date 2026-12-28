@@ -451,7 +451,8 @@ MU_TEST(codegen, lowers_exceptions_without_setjmp) {
       "int main() { return f(-2); }\n");
   CHECK(emitted.result.ok);
   if (!emitted.result.ok) return;
-  CHECK(emitted.result.ir.find("muc_exc_pending") != std::string::npos);
+  CHECK(emitted.result.ir.find("@muc_task_exc_state") != std::string::npos);
+  CHECK(emitted.result.ir.find("muc_exc_pending") == std::string::npos);
   CHECK(emitted.result.ir.find("@setjmp") == std::string::npos);
 }
 
@@ -662,7 +663,8 @@ MU_TEST(codegen, lowers_pointer_deref_with_null_check) {
   CHECK(emitted.result.ok);
   if (!emitted.result.ok) return;
   CHECK(emitted.result.ir.find("check.ok") != std::string::npos);
-  CHECK(emitted.result.ir.find("muc_exc_pending") != std::string::npos);
+  CHECK(emitted.result.ir.find("@muc_task_exc_state") != std::string::npos);
+  CHECK(emitted.result.ir.find("muc_exc_pending") == std::string::npos);
   CHECK(emitted.result.ir.find("icmp eq ptr") != std::string::npos);
   CHECK(emitted.result.ir.find("load i32") != std::string::npos);
 }
@@ -681,7 +683,8 @@ MU_TEST(codegen, safety_checks_raise_instead_of_aborting) {
   CHECK(emitted.result.ok);
   if (!emitted.result.ok) return;
   CHECK(emitted.result.ir.find("call void @muc_rt_bounds_fail") == std::string::npos);
-  CHECK(emitted.result.ir.find("muc_exc_pending") != std::string::npos);
+  CHECK(emitted.result.ir.find("@muc_task_exc_state") != std::string::npos);
+  CHECK(emitted.result.ir.find("muc_exc_pending") == std::string::npos);
 }
 
 MU_TEST(codegen, lowers_array_access_and_bounds) {

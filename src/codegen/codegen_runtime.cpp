@@ -712,30 +712,25 @@ namespace codegen_detail {
           llvm::ConstantPointerNull::get(llvm::cast<llvm::PointerType>(ptr)));
     }
 
-    exc_value_ = new llvm::GlobalVariable(
-        *module_, ptr, false, llvm::GlobalValue::InternalLinkage,
-        llvm::ConstantPointerNull::get(llvm::cast<llvm::PointerType>(ptr)),
-        "muc_exc_value");
-    exc_tag_ = new llvm::GlobalVariable(*module_, i64, false,
-                                        llvm::GlobalValue::InternalLinkage,
-                                        llvm::ConstantInt::get(i64, 0), "muc_exc_tag");
-    exc_pending_ = new llvm::GlobalVariable(
-        *module_, llvm::Type::getInt8Ty(context_), false,
-        llvm::GlobalValue::InternalLinkage,
-        llvm::ConstantInt::get(llvm::Type::getInt8Ty(context_), 0), "muc_exc_pending");
-    exc_message_ = new llvm::GlobalVariable(
-        *module_, ptr, false, llvm::GlobalValue::InternalLinkage,
-        llvm::ConstantPointerNull::get(llvm::cast<llvm::PointerType>(ptr)),
-        "muc_exc_message");
-    exc_message_len_ = new llvm::GlobalVariable(
-        *module_, i64, false, llvm::GlobalValue::InternalLinkage,
-        llvm::ConstantInt::get(i64, 0), "muc_exc_message_len");
-    // Pending-mode exception state is per execution thread: concurrent carrier tasks
-    // throwing/catching on different OS threads must not clobber each other's pending
-    // flag, tag, payload or message.
-    for (llvm::GlobalVariable* state :
-         {exc_value_, exc_tag_, exc_pending_, exc_message_, exc_message_len_}) {
-      state->setThreadLocalMode(llvm::GlobalValue::GeneralDynamicTLSModel);
+    exc_state_type_ = llvm::StructType::create(
+        context_, {ptr, llvm::Type::getInt64Ty(context_), ptr,
+                   llvm::Type::getInt64Ty(context_), llvm::Type::getInt8Ty(context_)},
+        "muc.exc_state");
+    // Pending-mode exception state is task-local: every task can migrate between carrier
+    // OS threads at a cooperative safepoint (including one at a destructor entry), so the
+    // block must travel with the task rather than live in module TLS. On task-runtime
+    // targets an accessor call fetches the current task's block; elsewhere (and in unwind
+    // mode, whose boundary reporting still uses these fields) a single TLS struct holds it
+    // and the state stays per execution thread.
+    if (!unit_.unwind_exceptions && target_.supports_task_runtime()) {
+      task_exc_state_fn_ = llvm::Function::Create(
+          llvm::FunctionType::get(ptr, false), llvm::GlobalValue::ExternalLinkage,
+          "muc_task_exc_state", *module_);
+    } else {
+      exc_state_global_ = new llvm::GlobalVariable(
+          *module_, exc_state_type_, false, llvm::GlobalValue::InternalLinkage,
+          llvm::ConstantAggregateZero::get(exc_state_type_), "muc_exc_state");
+      exc_state_global_->setThreadLocalMode(llvm::GlobalValue::GeneralDynamicTLSModel);
     }
 
     copy_hook_ = llvm::Function::Create(
