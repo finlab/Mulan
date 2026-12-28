@@ -446,9 +446,10 @@ class HirBuilder {
   [[nodiscard]] HirExprId build_para_expression(const ast::Expr& expr, TypeId expected);
   [[nodiscard]] HirExprId build_unary_expression(const ast::Expr& expr, TypeId expected);
   [[nodiscard]] HirExprId build_if_expression(const ast::IfExpr& expr, TypeId expected);
-  [[nodiscard]] HirStmtId build_if_expression_block(const ast::BlockStmt& block,
-                                                    LocalId result, TypeId result_type,
-                                                    Span span);
+  [[nodiscard]] HirStmtId build_if_expression_block(
+      const ast::BlockStmt& block, LocalId result, TypeId result_type, Span span,
+      const std::vector<HirStmtId>* prelude = nullptr,
+      const std::vector<HirStmtId>* suffix = nullptr);
   [[nodiscard]] HirExprId build_value_block_expr(const ast::BlockStmt* block, TypeId expected,
                                                  Span span, DiagId missing_diag,
                                                  std::string_view missing_message);
@@ -1455,6 +1456,16 @@ class HirBuilder {
   // section: captures are by value, so there is no implicit borrow capture (S16.1.R06.2).
   // `action` completes "cannot <action> an enclosing local".
   void check_para_place_use(const hir::HirPlace& place, Span span, const char* action);
+  // Condition lowering for `v is Some(x)` / `o is C c` (S05.2): tests the tag or dynamic
+  // type, registers the bindings in the current scope, and yields the declarations that
+  // introduce them inside the then-branch plus the releases that end their lifetime.
+  struct IsPatternCondition {
+    HirExprId condition;
+    std::vector<HirStmtId> then_prefix;
+    std::vector<HirStmtId> then_release;
+  };
+  [[nodiscard]] bool build_is_pattern_condition(const ast::IsExpr& is_expr, Span span,
+                                                IsPatternCondition& out);
   // `if v is Some(x) { ... }` / `if o is C c { ... }` (S05.2): tests the tag or dynamic
   // type and binds the payload / narrowed view inside the then-branch only.
   HirStmtId build_is_pattern_if(const ast::IfStmt& statement);

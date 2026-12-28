@@ -568,8 +568,8 @@ HirStmtId HirBuilder::build_variant_guarded_match(
   return unit_.add_stmt(span, std::move(block));
 }
 
-HirStmtId HirBuilder::build_is_pattern_if(const ast::IfStmt& statement) {
-  const auto& is_expr = static_cast<const ast::IsExpr&>(*statement.condition);
+bool HirBuilder::build_is_pattern_condition(const ast::IsExpr& is_expr, Span span,
+                                            IsPatternCondition& out) {
   const HirExprId value = build_expr(*is_expr.value, TypeId{});
   const TypeId from = unit_.expr(value).type;
 
@@ -591,13 +591,13 @@ HirStmtId HirBuilder::build_is_pattern_if(const ast::IfStmt& statement) {
   if (alternative.has_value()) {
     const VariantAlt& alt = types_.info(from).alternatives[*alternative];
     if (is_expr.bindings.size() != alt.payload.size()) {
-      error(statement.condition->span, DiagId::SemaArgumentCount,
+      error(span, DiagId::SemaArgumentCount,
             "'is " + alt.name + "' binds " + std::to_string(alt.payload.size()) +
                 " payload value(s), got " + std::to_string(is_expr.bindings.size()));
     }
     const LocalId temp = add_local(
         interner_.intern("$tmp_is" + std::to_string(match_counter_++)), from, false, false,
-        statement.condition->span, false);
+        span, false);
     const bool moving_is =
         is_expr.value != nullptr && is_expr.value->kind == ast::NodeKind::Unary &&
         static_cast<const ast::UnaryExpr&>(*is_expr.value).op == ast::UnaryOp::Move;
@@ -620,42 +620,38 @@ HirStmtId HirBuilder::build_is_pattern_if(const ast::IfStmt& statement) {
         const bool moving = moved_is;
         if (const auto hook = hook_for(from, moving, false)) {
           pending_stmts_.push_back(unit_.add_stmt(
-              statement.condition->span,
-              hir::HirLocalDecl{temp, zero_expr(from, statement.condition->span)}));
+              span, hir::HirLocalDecl{temp, zero_expr(from, span)}));
           const HirExprId slot = unit_.add_expr(
-              types_.pointer_to(from), statement.condition->span,
+              types_.pointer_to(from), span,
               hir::HirAddressOf{hir::HirPlace{temp, {}}});
-          const HirExprId argument = ref_argument(value, *hook, statement.condition->span);
+          const HirExprId argument = ref_argument(value, *hook, span);
           const HirExprId call = unit_.add_expr(
-              types_.void_type(), statement.condition->span,
+              types_.void_type(), span,
               hir::HirCall{*hook, {slot, argument}});
           pending_stmts_.push_back(
-              unit_.add_stmt(statement.condition->span, hir::HirExprStmt{call}));
+              unit_.add_stmt(span, hir::HirExprStmt{call}));
           hook_init = true;
         } else {
-          error(statement.condition->span, DiagId::SemaUnsupported,
+          error(span, DiagId::SemaUnsupported,
                 moving ? "this variant has no derived move operation"
                        : "this variant has no derived copy operation");
         }
       }
     }
     if (!hook_init) {
-      pending_stmts_.push_back(unit_.add_stmt(statement.condition->span,
+      pending_stmts_.push_back(unit_.add_stmt(span,
                                               hir::HirLocalDecl{temp, value}));
     }
     const auto tag_place = hir::HirPlace{
         temp, {hir::HirProjection{hir::HirProjection::Kind::VariantTag, HirExprId{}, 0}}};
-    const HirExprId tag = unit_.add_expr(types_.int_type(), statement.condition->span,
+    const HirExprId tag = unit_.add_expr(types_.int_type(), span,
                                          hir::HirPlaceRead{tag_place});
     const HirExprId alt_value = unit_.add_expr(
-        types_.int_type(), statement.condition->span,
+        types_.int_type(), span,
         hir::HirIntLiteral{*alternative});
-    const HirExprId condition = unit_.add_expr(
-        types_.bool_type(), statement.condition->span,
+    out.condition = unit_.add_expr(
+        types_.bool_type(), span,
         hir::HirBinary{BinaryOp::Equal, tag, alt_value});
-    hir::HirBlock then_block;
-    const auto saved_scope = scope_;
-    std::vector<std::pair<LocalId, TypeId>> owned_bindings;
     for (std::size_t b = 0;
          b < is_expr.bindings.size() && b < alt.payload.size(); ++b) {
       if (!is_expr.bindings[b].valid()) continue;
@@ -668,7 +664,7 @@ HirStmtId HirBuilder::build_is_pattern_if(const ast::IfStmt& statement) {
       std::unordered_set<std::uint32_t> capability_seen;
       if (moving_is ? !type_movable(payload_type, capability_seen)
                     : !type_copyable(payload_type, capability_seen)) {
-        error(statement.condition->span, DiagId::SemaUnsupported,
+        error(span, DiagId::SemaUnsupported,
               moving_is
                   ? "cannot move a non-movable variant payload out of 'is'"
                   : "cannot bind a non-copyable variant payload by value; use match "
@@ -676,14 +672,15 @@ HirStmtId HirBuilder::build_is_pattern_if(const ast::IfStmt& statement) {
         continue;
       }
       const LocalId local = add_local(is_expr.bindings[b], binding_type, false, false,
-                                      statement.condition->span, false);
+                                      span, false);
       scope_[is_expr.bindings[b]] = local;
-      owned_bindings.emplace_back(local, binding_type);
+      out.then_release.push_back(unit_.add_stmt(
+          span, hir::HirRelease{hir::HirPlace{local, {}}}));
       const auto payload_place = hir::HirPlace{
           temp, {hir::HirProjection{hir::HirProjection::Kind::VariantPayload,
                                     HirExprId{}, *alternative,
                                     static_cast<std::uint32_t>(b)}}};
-      const HirExprId read = unit_.add_expr(payload_type, statement.condition->span,
+      const HirExprId read = unit_.add_expr(payload_type, span,
                                             hir::HirPlaceRead{payload_place});
       const TypeId payload_base = types_.unqualified(payload_type);
       const bool aggregate_payload =
@@ -692,43 +689,20 @@ HirStmtId HirBuilder::build_is_pattern_if(const ast::IfStmt& statement) {
           types_.kind(payload_base) == TypeKind::Array;
       if ((types_.is_struct(payload_base) || types_.is_variant(payload_base)) &&
           hook_for(payload_base, moving_is, false).has_value()) {
-        then_block.stmts.push_back(unit_.add_stmt(
-            statement.condition->span,
-            hir::HirLocalDecl{local, zero_expr(binding_type, statement.condition->span)}));
-        emit_fresh_init(then_block.stmts, hir::HirPlace{local, {}}, read, binding_type,
-                        moving_is, statement.condition->span);
+        out.then_prefix.push_back(unit_.add_stmt(
+            span,
+            hir::HirLocalDecl{local, zero_expr(binding_type, span)}));
+        emit_fresh_init(out.then_prefix, hir::HirPlace{local, {}}, read, binding_type,
+                        moving_is, span);
       } else {
         if (moving_is && aggregate_payload) {
           unit_.expr(read).data = hir::HirMove{payload_place};
         }
-        then_block.stmts.push_back(unit_.add_stmt(
-            statement.condition->span, hir::HirLocalDecl{local, read}));
+        out.then_prefix.push_back(unit_.add_stmt(
+            span, hir::HirLocalDecl{local, read}));
       }
     }
-    ++control_depth_;
-    if (statement.then_branch != nullptr) {
-      for (const ast::Stmt* child : statement.then_branch->stmts) {
-        const HirStmtId id = build_stmt(*child);
-        if (id.valid()) then_block.stmts.push_back(id);
-      }
-    }
-    --control_depth_;
-    // The bound payload owns a reference for the duration of the branch.
-    for (const auto& [local, type] : owned_bindings) {
-      (void)type;
-      then_block.stmts.push_back(unit_.add_stmt(
-          statement.condition->span, hir::HirRelease{hir::HirPlace{local, {}}}));
-    }
-    scope_ = saved_scope;
-    const HirStmtId then_id =
-        unit_.add_stmt(statement.condition->span, std::move(then_block));
-    HirStmtId else_id;
-    if (statement.else_branch != nullptr) {
-      ++control_depth_;
-      else_id = build_stmt(*statement.else_branch);
-      --control_depth_;
-    }
-    return unit_.add_stmt(statement.span, hir::HirIf{condition, then_id, else_id});
+    return true;
   }
 
   // Class/interface test-and-bind: `o is C c`.
@@ -745,39 +719,36 @@ HirStmtId HirBuilder::build_is_pattern_if(const ast::IfStmt& statement) {
     // The value feeds both the test and the binding: materialize it once.
     const LocalId temp = add_local(
         interner_.intern("$tmp_is" + std::to_string(match_counter_++)), from, false, false,
-        statement.condition->span, false);
-    pending_stmts_.push_back(unit_.add_stmt(statement.condition->span,
+        span, false);
+    pending_stmts_.push_back(unit_.add_stmt(span,
                                             hir::HirLocalDecl{temp, value}));
     const auto read_value = [&]() {
-      return unit_.add_expr(from, statement.condition->span,
+      return unit_.add_expr(from, span,
                             hir::HirPlaceRead{hir::HirPlace{temp, {}}});
     };
-    HirExprId condition{};
     if (class_to_class) {
       if (types_.unqualified(from) == target_base) {
         const HirExprId null_value = unit_.add_expr(
-            from, statement.condition->span, hir::HirNullLiteral{});
-        condition = unit_.add_expr(
-            types_.bool_type(), statement.condition->span,
+            from, span, hir::HirNullLiteral{});
+        out.condition = unit_.add_expr(
+            types_.bool_type(), span,
             hir::HirBinary{BinaryOp::NotEqual, read_value(), null_value});
       } else {
         const HirExprId null_value = unit_.add_expr(
-            from, statement.condition->span, hir::HirNullLiteral{});
+            from, span, hir::HirNullLiteral{});
         const HirExprId non_null = unit_.add_expr(
-            types_.bool_type(), statement.condition->span,
+            types_.bool_type(), span,
             hir::HirBinary{BinaryOp::NotEqual, read_value(), null_value});
         const HirExprId false_value = unit_.add_expr(
-            types_.bool_type(), statement.condition->span, hir::HirBoolLiteral{false});
-        condition = unit_.add_expr(
-            types_.bool_type(), statement.condition->span,
+            types_.bool_type(), span, hir::HirBoolLiteral{false});
+        out.condition = unit_.add_expr(
+            types_.bool_type(), span,
             hir::HirBinary{BinaryOp::LogicalAnd, non_null, false_value});
       }
     } else {
-      condition = unit_.add_expr(types_.bool_type(), statement.condition->span,
-                                 hir::HirDynamicIs{read_value(), target_interface});
+      out.condition = unit_.add_expr(types_.bool_type(), span,
+                                     hir::HirDynamicIs{read_value(), target_interface});
     }
-    hir::HirBlock then_block;
-    const auto saved_scope = scope_;
     LocalId bound_local{};
     const TypeId bound_type =
         (types_.is_const(from) || types_.is_const(target))
@@ -785,7 +756,7 @@ HirStmtId HirBuilder::build_is_pattern_if(const ast::IfStmt& statement) {
             : target_base;
     if (!is_expr.bindings.empty() && is_expr.bindings.front().valid()) {
       const LocalId local = add_local(is_expr.bindings.front(), bound_type, false, false,
-                                      statement.condition->span, false);
+                                      span, false);
       bound_local = local;
       scope_[is_expr.bindings.front()] = local;
       HirExprId bound{};
@@ -793,54 +764,71 @@ HirStmtId HirBuilder::build_is_pattern_if(const ast::IfStmt& statement) {
         if (class_to_class && types_.unqualified(from) == target_base) {
           bound = read_value();
           if (types_.is_const(bound_type) && !types_.is_const(from)) {
-            bound = unit_.add_expr(bound_type, statement.condition->span,
+            bound = unit_.add_expr(bound_type, span,
                                    hir::HirConvert{bound});
           }
         } else if (class_to_class) {
-          bound = zero_expr(target_base, statement.condition->span);
+          bound = zero_expr(target_base, span);
         } else {
-          bound = unit_.add_expr(target_base, statement.condition->span,
+          bound = unit_.add_expr(target_base, span,
                                  hir::HirDynamicCast{read_value(), target_base});
           if (types_.is_const(bound_type)) {
-            bound = unit_.add_expr(bound_type, statement.condition->span,
+            bound = unit_.add_expr(bound_type, span,
                                    hir::HirConvert{bound});
           }
         }
       } else {
         bound = read_value();  // an interface view is the same value
       }
-      then_block.stmts.push_back(unit_.add_stmt(
-          statement.condition->span, hir::HirLocalDecl{local, bound}));
+      out.then_prefix.push_back(unit_.add_stmt(
+          span, hir::HirLocalDecl{local, bound}));
     }
-    ++control_depth_;
-    if (statement.then_branch != nullptr) {
-      for (const ast::Stmt* child : statement.then_branch->stmts) {
-        const HirStmtId id = build_stmt(*child);
-        if (id.valid()) then_block.stmts.push_back(id);
-      }
-    }
-    --control_depth_;
     if (bound_local.valid()) {
       // The narrowed view owns a reference for the duration of the branch.
-      then_block.stmts.push_back(unit_.add_stmt(
-          statement.condition->span,
+      out.then_release.push_back(unit_.add_stmt(
+          span,
           hir::HirRelease{hir::HirPlace{bound_local, {}}}));
     }
-    scope_ = saved_scope;
-    const HirStmtId then_id =
-        unit_.add_stmt(statement.condition->span, std::move(then_block));
-    HirStmtId else_id;
-    if (statement.else_branch != nullptr) {
-      ++control_depth_;
-      else_id = build_stmt(*statement.else_branch);
-      --control_depth_;
-    }
-    return unit_.add_stmt(statement.span, hir::HirIf{condition, then_id, else_id});
+    return true;
   }
 
-  error(statement.condition->span, DiagId::SemaUnsupported,
+  error(span, DiagId::SemaUnsupported,
         "'is' bindings require a variant alternative or a class/interface target");
-  return {};
+  return false;
+}
+
+HirStmtId HirBuilder::build_is_pattern_if(const ast::IfStmt& statement) {
+  const auto& is_expr = static_cast<const ast::IsExpr&>(*statement.condition);
+  const auto saved_scope = scope_;
+  IsPatternCondition lowering;
+  if (!build_is_pattern_condition(is_expr, statement.condition->span, lowering)) {
+    scope_ = saved_scope;
+    return {};
+  }
+  hir::HirBlock then_block;
+  then_block.stmts = std::move(lowering.then_prefix);
+  ++control_depth_;
+  if (statement.then_branch != nullptr) {
+    for (const ast::Stmt* child : statement.then_branch->stmts) {
+      const HirStmtId id = build_stmt(*child);
+      if (id.valid()) then_block.stmts.push_back(id);
+    }
+  }
+  --control_depth_;
+  // The bound payload owns a reference for the duration of the branch.
+  for (HirStmtId release : lowering.then_release) {
+    then_block.stmts.push_back(release);
+  }
+  scope_ = saved_scope;
+  const HirStmtId then_id =
+      unit_.add_stmt(statement.condition->span, std::move(then_block));
+  HirStmtId else_id;
+  if (statement.else_branch != nullptr) {
+    ++control_depth_;
+    else_id = build_stmt(*statement.else_branch);
+    --control_depth_;
+  }
+  return unit_.add_stmt(statement.span, hir::HirIf{lowering.condition, then_id, else_id});
 }
 
 HirStmtId HirBuilder::build_match_arm_body(const ast::MatchArmAst& arm,

@@ -6690,6 +6690,35 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 949 — 2026-12-28
+
+Allow `is` pattern bindings in block-style `if` expression conditions.
+
+- **Syntax/semantics (`04 S04.1.R04`, `05 S05.2.R05`)**: an `if` expression condition may be
+  `v is Alt`, `v is Alt(x, ...)` or `o is C c` (same binding forms as `if` statements),
+  including each condition of an `else if` chain. A binding form must be the whole condition
+  (no `and`/`or`/`not`/parenthesized composition); bindings are visible only in the matching
+  then branch, are released when that branch ends, and participate in then-branch type
+  inference (including `auto` result inference). The `is` boolean test without bindings is
+  unchanged.
+- **Lowering**: extracted the shared `build_is_pattern_condition` helper from the statement
+  `if` lowering in `match_variant.cpp` (condition, then-branch binding declarations, branch
+  end releases; variant payload copy/move and class/interface narrowing shared).
+  `if_expr.cpp` disables the single-expression fast path for binding conditions and routes
+  through the result-temp + `HirIf` branch lowering, placing binding declarations at the
+  start of the then block and releases after its value assignment; bindings live in a
+  branch-local lexical scope. `infer_expr.cpp` overlays binding types while inferring the
+  then branch. The non-if-condition binding diagnostic now says `'if' condition`.
+- **Tests**: new regression `if_expr_is` (variant payload single/multiple, `move` scrutinee,
+  `auto` inference, `else if` chains, early-return divergence, class narrowing, binding
+  release); new negative cases `if_expr_is_scope`, `if_expr_is_nocopy`; existing `is_pattern`,
+  `is_iface`, `is_rvalue_release`, `variant_copy_hooks`, `variant_move_match`,
+  `issue270_nocopy_is_binding` and related cases retain their output. Windows full CTest
+  348/348 (unit 712/712, regression 1701/1701); Linux (WSL) full CTest 349/349.
+- **Performance/size**: front-end/HIR-only change; programs without condition bindings emit
+  unchanged IR, and binding conditions use the existing result-temp + `HirIf` shape. No L1
+  benchmark or linked-size comparison was run, so no faster/smaller claim is made.
+
 #### build 948 — 2026-12-28
 
 Block-style `if` expressions replace infix conditional expressions; unified value-block

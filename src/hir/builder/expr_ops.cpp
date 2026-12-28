@@ -291,7 +291,7 @@ HirExprId HirBuilder::build_is_expression(const ast::Expr& expr, TypeId expected
         const auto& is_expr = static_cast<const ast::IsExpr&>(expr);
         if (!is_expr.bindings.empty()) {
           error(expr.span, DiagId::SemaUnsupported,
-                "'is' bindings are only allowed in an if-statement condition");
+                "'is' bindings are only allowed in an 'if' condition");
           return make_error(expr.span);
         }
         const HirExprId value = build_expr(*is_expr.value, TypeId{});

@@ -19,13 +19,18 @@ namespace muc {
 using namespace hir_detail;
 
 HirStmtId HirBuilder::build_if_expression_block(const ast::BlockStmt& block, LocalId result,
-                                                TypeId result_type, Span span) {
+                                                TypeId result_type, Span span,
+                                                const std::vector<HirStmtId>* prelude,
+                                                const std::vector<HirStmtId>* suffix) {
   auto saved_scope = scope_;
   scope_marks_.push_back(static_cast<std::uint32_t>(current_->locals.size()));
   scope_declared_.push_back({});
   const std::size_t saved_borrows = active_local_borrows_.size();
   ++block_depth_;
   hir::HirBlock out;
+  if (prelude != nullptr) {
+    for (HirStmtId id : *prelude) out.stmts.push_back(id);
+  }
   const ast::Expr* tail_expr = block_value_expr(block);
   const bool diverges = ast_block_diverges(block, false);
   const std::size_t prefix_count =
@@ -80,6 +85,9 @@ HirStmtId HirBuilder::build_if_expression_block(const ast::BlockStmt& block, Loc
     error(span, DiagId::IfExprNoValue,
           "if expression branch needs a non-void value statement");
   }
+  if (suffix != nullptr) {
+    for (HirStmtId id : *suffix) out.stmts.push_back(id);
+  }
   active_local_borrows_.resize(saved_borrows);
   --block_depth_;
   scope_marks_.pop_back();
@@ -91,6 +99,11 @@ HirStmtId HirBuilder::build_if_expression_block(const ast::BlockStmt& block, Loc
 
 HirExprId HirBuilder::build_if_expression(const ast::IfExpr& expr, TypeId expected) {
   const bool prior_flow = flow_terminated_;
+  const ast::IsExpr* binding_is = nullptr;
+  if (expr.condition != nullptr && expr.condition->kind == ast::NodeKind::Is) {
+    const auto& is_candidate = static_cast<const ast::IsExpr&>(*expr.condition);
+    if (!is_candidate.bindings.empty()) binding_is = &is_candidate;
+  }
   const auto branch_expr = [](const ast::BlockStmt* block) -> const ast::Expr* {
     if (block == nullptr || block->stmts.size() != 1) return nullptr;
     const ast::Stmt* stmt = block->stmts.front();
@@ -112,7 +125,8 @@ HirExprId HirBuilder::build_if_expression(const ast::IfExpr& expr, TypeId expect
       branch_expr(expr.then_branch);
   const ast::Expr* else_simple =
       expr.else_if == nullptr ? branch_expr(expr.else_branch) : nullptr;
-  if (then_simple != nullptr && then_simple->kind != ast::NodeKind::IfExpr &&
+  if (binding_is == nullptr && then_simple != nullptr &&
+      then_simple->kind != ast::NodeKind::IfExpr &&
       branch_allowed(then_simple) && branch_allowed(else_simple) &&
       !ast_block_diverges(*expr.then_branch, false) &&
       !ast_block_diverges(*expr.else_branch, false)) {
@@ -258,11 +272,30 @@ HirExprId HirBuilder::build_if_expression(const ast::IfExpr& expr, TypeId expect
   }
   if (!types_.is_error(result_type)) result_type = types_.unqualified(result_type);
 
-  const HirExprId condition = build_expr(*expr.condition, types_.bool_type());
-  if (!types_.is_bool(unit_.expr(condition).type) &&
-      !types_.is_error(unit_.expr(condition).type)) {
-    error(expr.condition->span, DiagId::SemaTypeMismatch,
-          "'if' condition must be bool");
+  const auto scope_before_condition = scope_;
+  const bool bind_condition_scope = binding_is != nullptr;
+  if (bind_condition_scope) {
+    scope_marks_.push_back(static_cast<std::uint32_t>(current_->locals.size()));
+    scope_declared_.push_back({});
+  }
+  IsPatternCondition binding_condition;
+  HirExprId condition;
+  if (binding_is != nullptr) {
+    if (!build_is_pattern_condition(*binding_is, expr.condition->span,
+                                    binding_condition)) {
+      scope_marks_.pop_back();
+      scope_declared_.pop_back();
+      scope_ = scope_before_condition;
+      return make_error(expr.span);
+    }
+    condition = binding_condition.condition;
+  } else {
+    condition = build_expr(*expr.condition, types_.bool_type());
+    if (!types_.is_bool(unit_.expr(condition).type) &&
+        !types_.is_error(unit_.expr(condition).type)) {
+      error(expr.condition->span, DiagId::SemaTypeMismatch,
+            "'if' condition must be bool");
+    }
   }
   const LocalId result = add_local(
       interner_.intern("$if" + std::to_string(match_counter_++)), result_type, false,
@@ -281,8 +314,16 @@ HirExprId HirBuilder::build_if_expression(const ast::IfExpr& expr, TypeId expect
   initialized_locals_ = initial_init;
   const HirStmtId then_branch =
       expr.then_branch != nullptr
-          ? build_if_expression_block(*expr.then_branch, result, result_type, expr.span)
+          ? build_if_expression_block(
+                *expr.then_branch, result, result_type, expr.span,
+                binding_is != nullptr ? &binding_condition.then_prefix : nullptr,
+                binding_is != nullptr ? &binding_condition.then_release : nullptr)
           : HirStmtId{};
+  if (bind_condition_scope) {
+    scope_marks_.pop_back();
+    scope_declared_.pop_back();
+    scope_ = scope_before_condition;
+  }
   const bool then_diverged =
       flow_terminated_ || (expr.then_branch != nullptr &&
                            ast_block_diverges(*expr.then_branch, false));

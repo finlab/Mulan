@@ -412,21 +412,80 @@ std::optional<TypeId> HirBuilder::infer_expr_impl(const ast::Expr& expr, TypeId 
         }
         result = *joined;
       };
-      const auto infer_block_branch = [&](const ast::BlockStmt* block) {
+      // Binding forms (`v is Alt(x)` / `o is C c`) make the bound payload/narrowed view
+      // visible to the then branch only, including when that branch's type is inferred.
+      const auto add_condition_bindings = [&](const ast::Expr* condition) {
+        if (condition == nullptr || condition->kind != ast::NodeKind::Is) return;
+        const auto& is_cond = static_cast<const ast::IsExpr&>(*condition);
+        if (is_cond.bindings.empty() || is_cond.value == nullptr ||
+            is_cond.type == nullptr) {
+          return;
+        }
+        const auto from_type = infer_expr_impl(*is_cond.value, TypeId{}, state);
+        if (!from_type.has_value() || !types_.valid(*from_type) ||
+            types_.is_error(*from_type)) {
+          return;
+        }
+        const TypeId from = *from_type;
+        if (types_.is_variant(from)) {
+          if (is_cond.type->kind != ast::NodeKind::NamedType) return;
+          const auto& named = static_cast<const ast::NamedType&>(*is_cond.type);
+          const std::string_view name = interner_.view(named.name);
+          const TypeInfo& info = types_.info(from);
+          for (const VariantAlt& alt : info.alternatives) {
+            if (alt.name != name) continue;
+            for (std::size_t b = 0;
+                 b < is_cond.bindings.size() && b < alt.payload.size(); ++b) {
+              if (!is_cond.bindings[b].valid()) continue;
+              if (interner_.view(is_cond.bindings[b]) == "_") continue;
+              infer_local_types_[is_cond.bindings[b]] =
+                  types_.unqualified(alt.payload[b]);
+            }
+            return;
+          }
+          return;
+        }
+        const TypeId target = lower_type(*is_cond.type);
+        const TypeId target_base = types_.unqualified(target);
+        const TypeId target_interface =
+            types_.is_dynamic_interface(target_base)
+                ? types_.info(target_base).element
+                : target_base;
+        const bool class_to_class =
+            types_.is_class(types_.unqualified(from)) &&
+            types_.is_class(target_base);
+        if ((types_.is_interface_value(from) || class_to_class) &&
+            (types_.is_class(target_base) ||
+             types_.is_interface(target_interface))) {
+          if (!is_cond.bindings.empty() && is_cond.bindings.front().valid() &&
+              interner_.view(is_cond.bindings.front()) != "_") {
+            infer_local_types_[is_cond.bindings.front()] = target_base;
+          }
+        }
+      };
+      const auto infer_block_branch = [&](const ast::BlockStmt* block,
+                                          bool apply_bindings) {
         if (block == nullptr) return;
         if (ast_block_diverges(*block, false)) return;
         const ast::Expr* tail = block_value_expr(*block);
         if (tail == nullptr || ast_expr_diverges(*tail)) return;
+        if (!apply_bindings) {
+          add_type(infer_tail_in_block(block, *tail, expected));
+          return;
+        }
+        const auto saved_overlay = infer_local_types_;
+        add_condition_bindings(if_expr.condition);
         add_type(infer_tail_in_block(block, *tail, expected));
+        infer_local_types_ = saved_overlay;
       };
       if (if_expr.then_branch == nullptr) return done(std::nullopt);
-      infer_block_branch(if_expr.then_branch);
+      infer_block_branch(if_expr.then_branch, true);
       if (if_expr.else_if != nullptr) {
         if (!ast_expr_diverges(*if_expr.else_if)) {
           add_type(infer_expr_impl(*if_expr.else_if, expected, state));
         }
       } else if (if_expr.else_branch != nullptr) {
-        infer_block_branch(if_expr.else_branch);
+        infer_block_branch(if_expr.else_branch, false);
       } else {
         return done(std::nullopt);
       }
