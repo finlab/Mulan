@@ -60,18 +60,55 @@ std::vector<FuncId> HirBuilder::find_qualified_functions(std::uint32_t unit,
   return result;
 }
 
+std::vector<FuncId> HirBuilder::visible_functions(InternedString name) const {
+  std::vector<FuncId> result;
+  const auto found = function_symbols_.find(name);
+  if (found == function_symbols_.end()) return result;
+  std::vector<FuncId> local;
+  std::vector<FuncId> imported;
+  for (const FunctionSymbol& symbol : found->second) {
+    if (!can_see(symbol.unit, symbol.visibility)) continue;
+    if (!symbol.id.valid() || symbol.id.value() >= unit_.functions.size()) continue;
+    if (unit_.function(symbol.id).is_extern) continue;
+    if (symbol.unit == current_unit_) local.push_back(symbol.id);
+    else imported.push_back(symbol.id);
+  }
+  result = local;
+  for (FuncId remote : imported) {
+    bool shadowed = false;
+    for (FuncId here : local) {
+      if (same_mulan_signature(unit_.function(here), unit_.function(remote))) {
+        shadowed = true;
+        break;
+      }
+    }
+    if (!shadowed) result.push_back(remote);
+  }
+  return result;
+}
+
 std::vector<const HirBuilder::GenericFuncDecl*> HirBuilder::find_generic_functions(
     const std::string& name) const {
   std::vector<const GenericFuncDecl*> result;
   const auto found = generic_funcs_.find(name);
   if (found == generic_funcs_.end()) return result;
+  std::vector<const GenericFuncDecl*> local;
+  std::vector<const GenericFuncDecl*> imported;
   for (const GenericFuncDecl& symbol : found->second) {
-    if (symbol.unit == current_unit_) result.push_back(&symbol);
+    if (symbol.unit == current_unit_) local.push_back(&symbol);
+    else if (can_see(symbol.unit, symbol.visibility)) imported.push_back(&symbol);
   }
-  for (const GenericFuncDecl& symbol : found->second) {
-    if (symbol.unit != current_unit_ && can_see(symbol.unit, symbol.visibility)) {
-      result.push_back(&symbol);
+  result = local;
+  for (const GenericFuncDecl* remote : imported) {
+    bool shadowed = false;
+    for (const GenericFuncDecl* here : local) {
+      if (here->declaration != nullptr && remote->declaration != nullptr &&
+          same_generic_signature(*here->declaration, *remote->declaration)) {
+        shadowed = true;
+        break;
+      }
     }
+    if (!shadowed) result.push_back(remote);
   }
   return result;
 }
@@ -300,34 +337,25 @@ std::optional<FuncId> HirBuilder::find_function(InternedString name) {
   if (found == function_symbols_.end()) return std::nullopt;
   // A visible Mulan declaration (normal or generic) shadows same-named C externs from
   // other units in unqualified lookup; externs stay reachable via their unit qualifier.
-  bool has_visible_mulan = false;
+  const std::vector<FuncId> visible_mulan = visible_functions(name);
+  const bool has_visible_mulan =
+      !visible_mulan.empty() ||
+      !find_generic_functions(std::string(interner_.view(name))).empty();
+  std::optional<FuncId> result;
+  if (has_visible_mulan) {
+    // Imported same-signature declarations are already filtered out; two remaining
+    // entries are different signatures of one overload set (no unique function value).
+    if (visible_mulan.size() == 1) return visible_mulan.front();
+    return std::nullopt;
+  }
   for (const FunctionSymbol& symbol : found->second) {
     if (!can_see(symbol.unit, symbol.visibility)) continue;
     if (!symbol.id.valid() || symbol.id.value() >= unit_.functions.size()) continue;
-    if (!unit_.function(symbol.id).is_extern) {
-      has_visible_mulan = true;
-      break;
-    }
-  }
-  if (!has_visible_mulan &&
-      !find_generic_functions(std::string(interner_.view(name))).empty()) {
-    has_visible_mulan = true;
-  }
-  std::optional<FuncId> result;
-  for (const FunctionSymbol& symbol : found->second) {
-    if (!can_see(symbol.unit, symbol.visibility)) continue;
-    if (symbol.id.valid() && symbol.id.value() < unit_.functions.size() &&
-        unit_.function(symbol.id).is_extern && has_visible_mulan) {
-      continue;
-    }
+    const hir::HirFunction& right = unit_.function(symbol.id);
+    if (!right.is_extern) continue;
     if (result.has_value()) {
       const hir::HirFunction& left = unit_.function(*result);
-      const hir::HirFunction& right = unit_.function(symbol.id);
-      if (left.is_extern && right.is_extern && same_extern_signature(left, right)) {
-        continue;
-      }
-      // An overload set: call sites resolve it from the argument list; a bare function
-      // name has no unique value.
+      if (same_extern_signature(left, right)) continue;
       return std::nullopt;
     }
     result = symbol.id;

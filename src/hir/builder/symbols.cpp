@@ -854,12 +854,9 @@ HirBuilder::OverloadResolution HirBuilder::resolve_function_call(
   const auto found = function_symbols_.find(name);
   if (found == function_symbols_.end()) return result;
   std::vector<FuncId> candidates;
-  for (const FunctionSymbol& symbol : found->second) {
-    if (!can_see(symbol.unit, symbol.visibility)) continue;
-    if (!symbol.id.valid() || symbol.id.value() >= unit_.functions.size()) continue;
-    const hir::HirFunction& function = unit_.function(symbol.id);
-    if (function.is_extern || function.is_export) continue;
-    candidates.push_back(symbol.id);
+  for (FuncId id : visible_functions(name)) {
+    if (unit_.function(id).is_export) continue;
+    candidates.push_back(id);
   }
   if (candidates.size() < 2) return result;
   // A same-name generic function participates only when no non-generic candidate can bind

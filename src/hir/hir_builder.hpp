@@ -747,6 +747,10 @@ class HirBuilder {
                                                 std::uint64_t& total) const;
   [[nodiscard]] std::optional<LocalId> find_local(InternedString name) const;
   [[nodiscard]] std::optional<FuncId> find_function(InternedString name);
+  // Visible non-extern function declarations for an unqualified name. A current-unit
+  // declaration shadows imported declarations with the same signature; different
+  // signatures stay together as overload candidates (S15.5.R02.3, S06.3.R01.2).
+  [[nodiscard]] std::vector<FuncId> visible_functions(InternedString name) const;
   // Resolves an overloaded free-function call from the argument list. `handled` is false
   // for names without an overload set; when handled, an invalid id means an error was
   // already reported (no viable candidate or an ambiguous call).

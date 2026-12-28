@@ -445,17 +445,15 @@ std::optional<TypeId> HirBuilder::infer_call_impl(const ast::CallExpr& call, Typ
   }
   std::vector<FuncId> visible_mulan;
   std::vector<FuncId> visible_extern;
+  for (FuncId id : visible_functions(callee.name)) {
+    if (!unit_.function(id).is_export) visible_mulan.push_back(id);
+  }
   if (const auto found = function_symbols_.find(callee.name);
       found != function_symbols_.end()) {
     for (const FunctionSymbol& symbol : found->second) {
       if (!symbol.id.valid() || symbol.id.value() >= unit_.functions.size()) continue;
       if (!can_see(symbol.unit, symbol.visibility)) continue;
-      const hir::HirFunction& fn = unit_.function(symbol.id);
-      if (fn.is_extern) {
-        visible_extern.push_back(symbol.id);
-      } else if (!fn.is_export) {
-        visible_mulan.push_back(symbol.id);
-      }
+      if (unit_.function(symbol.id).is_extern) visible_extern.push_back(symbol.id);
     }
   }
   const std::vector<const GenericFuncDecl*> generic_candidates =
