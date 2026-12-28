@@ -58,6 +58,19 @@ struct Emitted {
   }
 };
 
+// Pending-mode exception state is task-local on task-runtime hosts (fetched through
+// muc_task_exc_state()) and a TLS struct global elsewhere; the old per-field TLS globals
+// must be gone on both paths.
+void check_pending_exc_state(const Emitted& emitted) {
+  CHECK(emitted.result.ir.find("muc.exc_state") != std::string::npos);
+  CHECK(emitted.result.ir.find("muc_exc_pending") == std::string::npos);
+  if (emitted.target.supports_task_runtime()) {
+    CHECK(emitted.result.ir.find("@muc_task_exc_state") != std::string::npos);
+  } else {
+    CHECK(emitted.result.ir.find("@muc_task_exc_state") == std::string::npos);
+  }
+}
+
 }  // namespace
 
 MU_TEST(codegen, emits_static_unit_data_global) {
@@ -451,8 +464,7 @@ MU_TEST(codegen, lowers_exceptions_without_setjmp) {
       "int main() { return f(-2); }\n");
   CHECK(emitted.result.ok);
   if (!emitted.result.ok) return;
-  CHECK(emitted.result.ir.find("@muc_task_exc_state") != std::string::npos);
-  CHECK(emitted.result.ir.find("muc_exc_pending") == std::string::npos);
+  check_pending_exc_state(emitted);
   CHECK(emitted.result.ir.find("@setjmp") == std::string::npos);
 }
 
@@ -663,8 +675,7 @@ MU_TEST(codegen, lowers_pointer_deref_with_null_check) {
   CHECK(emitted.result.ok);
   if (!emitted.result.ok) return;
   CHECK(emitted.result.ir.find("check.ok") != std::string::npos);
-  CHECK(emitted.result.ir.find("@muc_task_exc_state") != std::string::npos);
-  CHECK(emitted.result.ir.find("muc_exc_pending") == std::string::npos);
+  check_pending_exc_state(emitted);
   CHECK(emitted.result.ir.find("icmp eq ptr") != std::string::npos);
   CHECK(emitted.result.ir.find("load i32") != std::string::npos);
 }
@@ -683,8 +694,7 @@ MU_TEST(codegen, safety_checks_raise_instead_of_aborting) {
   CHECK(emitted.result.ok);
   if (!emitted.result.ok) return;
   CHECK(emitted.result.ir.find("call void @muc_rt_bounds_fail") == std::string::npos);
-  CHECK(emitted.result.ir.find("@muc_task_exc_state") != std::string::npos);
-  CHECK(emitted.result.ir.find("muc_exc_pending") == std::string::npos);
+  check_pending_exc_state(emitted);
 }
 
 MU_TEST(codegen, lowers_array_access_and_bounds) {
