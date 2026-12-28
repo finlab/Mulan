@@ -1,0 +1,3 @@
+struct arg live=0
+two params live=0
+str args ok

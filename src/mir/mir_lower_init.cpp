@@ -129,7 +129,7 @@ void MirLowering::lower_init_place(const hir::HirInitPlace& data, Span span) {
     std::vector<mir::Operand> args;
     args.reserve(construct->args.size() + 1);
     args.push_back(copy_of(this_pointer, pointer_type));
-    std::vector<std::pair<mir::Place, TypeId>> move_sources;
+    ArgumentTransfers transfers;
     std::vector<mir::Operand> retain_before_call;
     const hir::HirFunction& ctor_function = hir_.function(construct->ctor);
     for (std::size_t index = 0; index < construct->args.size(); ++index) {
@@ -142,10 +142,10 @@ void MirLowering::lower_init_place(const hir::HirInitPlace& data, Span span) {
         TypeId source_type = types_.error_type();
         mir::Place source = lower_place(move->place, &source_type, span);
         args.push_back(mir::Operand{hir_.expr(arg).type, source});
-        move_sources.emplace_back(std::move(source), source_type);
+        transfers.sources.emplace_back(std::move(source), source_type);
       } else {
         mir::Operand operand = lower_expr(arg);
-        if (prepare_owned_aggregate_argument(parameter, operand, move_sources)) {
+        if (prepare_owned_aggregate_argument(parameter, operand, transfers)) {
           retain_before_call.push_back(
               mir::Operand{operand.type, *std::get_if<mir::Place>(&operand.value)});
         }
@@ -155,11 +155,12 @@ void MirLowering::lower_init_place(const hir::HirInitPlace& data, Span span) {
     for (const mir::Operand& value : retain_before_call) {
       emit(mir::Stmt{span, mir::RetainStmt{value}});
     }
+    commit_argument_transfers(transfers);
     mir::CallStmt call;
     call.callee = construct->ctor;
     call.args = std::move(args);
     emit(mir::Stmt{span, std::move(call)});
-    for (auto& [source, source_type] : move_sources) {
+    for (auto& [source, source_type] : transfers.sources) {
       mir::AssignStmt clear;
       clear.place = std::move(source);
       clear.rvalue = mir::ZeroRvalue{source_type};

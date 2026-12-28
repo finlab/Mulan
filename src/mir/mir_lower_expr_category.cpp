@@ -22,51 +22,6 @@ namespace muc {
 
 using namespace mir_lower_detail;
 
-bool MirLowering::prepare_owned_aggregate_argument(
-    const hir::HirLocal* parameter, mir::Operand& operand,
-    std::vector<std::pair<mir::Place, TypeId>>& move_sources) {
-  if (parameter == nullptr || parameter->is_ref ||
-      (parameter->mode != hir::ParamMode::Value &&
-       parameter->mode != hir::ParamMode::Const)) {
-    return false;
-  }
-  const TypeId type = types_.unqualified(parameter->type);
-  const TypeKind kind = types_.kind(type);
-  if (!types_.is_struct(type) && !types_.is_union(type) && !types_.is_variant(type) &&
-      kind != TypeKind::Array) {
-    return false;
-  }
-  // Manual-lifecycle aggregates move through their hooks; the caller materializes a
-  // `$hook` temporary and transfers it separately. Arrays have no hooks of their own:
-  // an array of hook-bearing elements is transferred like a managed aggregate, and the
-  // callee drops the parameter through the array destructor walk.
-  if (kind == TypeKind::Array) {
-    if (!managed_value(type) && !contains_user_destructor(type)) return false;
-  } else if (types_.is_variant(type)) {
-    // A variant with a managed or destructible payload transfers/copies like a managed
-    // aggregate: the callee drops its by-value parameter.
-    if (!release_needed(type)) return false;
-  } else if (!managed_value(type) || contains_user_destructor(type)) {
-    return false;
-  }
-  auto* place = std::get_if<mir::Place>(&operand.value);
-  if (place == nullptr || !place->local.valid() ||
-      place->local.value() >= function_->locals.size()) {
-    return false;
-  }
-  mir::MirLocal& source = function_->locals[place->local.value()];
-  // A projected place (array element, field) is an lvalue: the call site retains it.
-  if (!place->projections.empty() || !source.is_temp) return true;
-  const std::uint32_t id = place->local.value();
-  statement_temps_.erase(
-      std::remove_if(statement_temps_.begin(), statement_temps_.end(),
-                     [id](MirLocalId candidate) { return candidate.value() == id; }),
-      statement_temps_.end());
-  source.is_transferred = true;
-  move_sources.emplace_back(*place, source.type);
-  return false;
-}
-
 bool MirLowering::emit_hook_construct(const mir::Place& destination,
                                       const mir::Operand& source, TypeId type,
                                       bool is_move, Span span, bool allow_temp) {
@@ -196,7 +151,7 @@ mir::Operand MirLowering::lower_expr_construct(const hir::HirExpr& expr,
   // scope cleanup does not release it a second time.
   const auto transfer_hook_temp = [&](mir::Operand& operand,
                                       std::size_t arg_index,
-                                      std::vector<std::pair<mir::Place, TypeId>>& move_sources) {
+                                      ArgumentTransfers& transfers) {
     if (arg_index + 1 >= ctor_function.params.size()) return;
     const hir::HirLocal& parameter =
         ctor_function.locals[ctor_function.params[arg_index + 1].value()];
@@ -218,19 +173,14 @@ mir::Operand MirLowering::lower_expr_construct(const hir::HirExpr& expr,
     const bool hook_temp =
         temp_name.rfind("$hook", 0) == 0 || temp_name.rfind("$mhook", 0) == 0;
     if (!function_->locals[id].is_temp && !hook_temp) return;
-    statement_temps_.erase(
-        std::remove_if(statement_temps_.begin(), statement_temps_.end(),
-                       [id](MirLocalId candidate) { return candidate.value() == id; }),
-        statement_temps_.end());
-    function_->locals[id].is_transferred = true;
-    move_sources.emplace_back(*place, function_->locals[id].type);
+    transfer_argument_temporary(transfers, *place, function_->locals[id].type);
   };
   if (types_.is_class(expr.type)) {
     // Evaluate the arguments first: an argument that throws must not leak the
     // object that has not been allocated yet.
     std::vector<mir::Operand> args;
     args.reserve(data.args.size() + 1);
-    std::vector<std::pair<mir::Place, TypeId>> move_sources;
+    ArgumentTransfers transfers;
     std::vector<mir::Operand> retain_before_call;
     for (std::size_t index = 0; index < data.args.size(); ++index) {
       HirExprId arg = data.args[index];
@@ -243,11 +193,11 @@ mir::Operand MirLowering::lower_expr_construct(const hir::HirExpr& expr,
         TypeId source_type = types_.error_type();
         mir::Place source = lower_place(move->place, &source_type, expr.span);
         args.push_back(mir::Operand{hir_.expr(arg).type, source});
-        move_sources.emplace_back(std::move(source), source_type);
+        transfers.sources.emplace_back(std::move(source), source_type);
       } else {
         mir::Operand operand = lower_expr(arg);
-        transfer_hook_temp(operand, index, move_sources);
-        if (prepare_owned_aggregate_argument(parameter, operand, move_sources)) {
+        transfer_hook_temp(operand, index, transfers);
+        if (prepare_owned_aggregate_argument(parameter, operand, transfers)) {
           retain_before_call.push_back(
               mir::Operand{operand.type, *std::get_if<mir::Place>(&operand.value)});
         }
@@ -273,6 +223,7 @@ mir::Operand MirLowering::lower_expr_construct(const hir::HirExpr& expr,
       // The constructor owns its by-value aggregates and releases them on every exit.
       emit(mir::Stmt{expr.span, mir::RetainStmt{value}});
     }
+    commit_argument_transfers(transfers);
 
     mir::CallStmt call;
     call.callee = data.ctor;
@@ -283,7 +234,7 @@ mir::Operand MirLowering::lower_expr_construct(const hir::HirExpr& expr,
     // destructor, but the allocating `new` still owns the memory (S07.3.R02).
     emit_exception_check(destination);
     constructing_temps_.pop_back();
-    for (auto& [source, source_type] : move_sources) {
+    for (auto& [source, source_type] : transfers.sources) {
       mir::AssignStmt clear;
       clear.place = std::move(source);
       clear.rvalue = mir::ZeroRvalue{source_type};
@@ -307,7 +258,7 @@ mir::Operand MirLowering::lower_expr_construct(const hir::HirExpr& expr,
   std::vector<mir::Operand> args;
   args.reserve(data.args.size() + 1);
   args.push_back(copy_of(this_pointer, pointer_type));
-  std::vector<std::pair<mir::Place, TypeId>> move_sources;
+  ArgumentTransfers transfers;
   std::vector<mir::Operand> retain_before_call;
   for (std::size_t index = 0; index < data.args.size(); ++index) {
     HirExprId arg = data.args[index];
@@ -320,11 +271,11 @@ mir::Operand MirLowering::lower_expr_construct(const hir::HirExpr& expr,
       TypeId source_type = types_.error_type();
       mir::Place source = lower_place(move->place, &source_type, expr.span);
       args.push_back(mir::Operand{hir_.expr(arg).type, source});
-      move_sources.emplace_back(std::move(source), source_type);
+      transfers.sources.emplace_back(std::move(source), source_type);
     } else {
       mir::Operand operand = lower_expr(arg);
-      transfer_hook_temp(operand, index, move_sources);
-      if (prepare_owned_aggregate_argument(parameter, operand, move_sources)) {
+      transfer_hook_temp(operand, index, transfers);
+      if (prepare_owned_aggregate_argument(parameter, operand, transfers)) {
         retain_before_call.push_back(
             mir::Operand{operand.type, *std::get_if<mir::Place>(&operand.value)});
       }
@@ -335,12 +286,20 @@ mir::Operand MirLowering::lower_expr_construct(const hir::HirExpr& expr,
     // The constructor owns its by-value aggregates and releases them on every exit.
     emit(mir::Stmt{expr.span, mir::RetainStmt{value}});
   }
+  commit_argument_transfers(transfers);
 
   mir::CallStmt call;
   call.callee = data.ctor;
   call.args = std::move(args);
   emit(mir::Stmt{expr.span, std::move(call)});
-  for (auto& [source, source_type] : move_sources) {
+  // The constructed value is a statement temporary once the constructor returned: a
+  // throw while evaluating later arguments (or a later statement cleanup) must destroy
+  // it, and a by-value handoff to a callee transfers it (commit_argument_transfers
+  // removes it from the temp list and marks it transferred).
+  if (release_needed(expr.type) || contains_user_destructor(expr.type)) {
+    statement_temps_.push_back(destination);
+  }
+  for (auto& [source, source_type] : transfers.sources) {
     mir::AssignStmt clear;
     clear.place = std::move(source);
     clear.rvalue = mir::ZeroRvalue{source_type};
@@ -650,7 +609,7 @@ mir::Operand MirLowering::lower_expr_call(const hir::HirExpr& expr,
                                               const hir::HirCall& data) {
   std::vector<mir::Operand> args;
   args.reserve(data.args.size());
-  std::vector<std::pair<mir::Place, TypeId>> move_sources;
+  ArgumentTransfers transfers;
   const hir::HirFunction& callee_function = hir_.function(data.callee);
   const auto transfer_by_value_temp = [&](mir::Operand& operand, std::size_t index) {
     if (index >= callee_function.params.size()) return;
@@ -675,13 +634,8 @@ mir::Operand MirLowering::lower_expr_call(const hir::HirExpr& expr,
     // The callee owns its by-value manual-lifecycle parameter and drops it at its
     // return; hand the temporary over (zeroed after the call) instead of releasing
     // the caller's copy as well.
-    const std::uint32_t id = place->local.value();
-    statement_temps_.erase(
-        std::remove_if(statement_temps_.begin(), statement_temps_.end(),
-                       [id](MirLocalId candidate) { return candidate.value() == id; }),
-        statement_temps_.end());
-    function_->locals[id].is_transferred = true;
-    move_sources.emplace_back(*place, function_->locals[id].type);
+    transfer_argument_temporary(transfers, *place,
+                                function_->locals[place->local.value()].type);
   };
   std::vector<mir::Operand> retain_before_call;
   for (std::size_t index = 0; index < data.args.size(); ++index) {
@@ -695,7 +649,7 @@ mir::Operand MirLowering::lower_expr_call(const hir::HirExpr& expr,
     // callee releases it on every exit. Manual-lifecycle structs keep their copy-hook
     // temporaries (transfer_by_value_temp).
     const auto take_ownership = [&](mir::Operand& operand) {
-      if (prepare_owned_aggregate_argument(parameter, operand, move_sources)) {
+      if (prepare_owned_aggregate_argument(parameter, operand, transfers)) {
         retain_before_call.push_back(
             mir::Operand{operand.type, *std::get_if<mir::Place>(&operand.value)});
       }
@@ -704,7 +658,7 @@ mir::Operand MirLowering::lower_expr_call(const hir::HirExpr& expr,
       TypeId source_type = types_.error_type();
       mir::Place source = lower_place(move->place, &source_type, expr.span);
       args.push_back(mir::Operand{hir_.expr(arg).type, source});
-      move_sources.emplace_back(std::move(source), source_type);
+      transfers.sources.emplace_back(std::move(source), source_type);
     } else if (const auto* read =
                    std::get_if<hir::HirPlaceRead>(&hir_.expr(arg).data);
                read != nullptr && read->place.projections.empty() &&
@@ -723,16 +677,10 @@ mir::Operand MirLowering::lower_expr_call(const hir::HirExpr& expr,
       if (move_temp) {
         // A move-only compiler temporary is consumed by the call; the callee owns the
         // by-value parameter and drops it, so the caller must not also destroy it.
-        const std::uint32_t id = read->place.local.value();
-        statement_temps_.erase(
-            std::remove_if(statement_temps_.begin(), statement_temps_.end(),
-                           [id](MirLocalId candidate) { return candidate.value() == id; }),
-            statement_temps_.end());
-        function_->locals[id].is_transferred = true;
         TypeId source_type = types_.error_type();
         mir::Place source = lower_place(read->place, &source_type, expr.span);
         args.push_back(mir::Operand{hir_.expr(arg).type, source});
-        move_sources.emplace_back(std::move(source), source_type);
+        transfer_argument_temporary(transfers, source, source_type);
       } else {
         mir::Operand operand = lower_expr(arg);
         take_ownership(operand);
@@ -747,7 +695,7 @@ mir::Operand MirLowering::lower_expr_call(const hir::HirExpr& expr,
     }
   }
   const auto clear_move_sources = [&]() {
-    for (auto& [source, source_type] : move_sources) {
+    for (auto& [source, source_type] : transfers.sources) {
       if (types_.kind(source_type) == TypeKind::Array &&
           contains_user_destructor(source_type) && source.projections.empty() &&
           source.local.valid()) {
@@ -775,6 +723,7 @@ mir::Operand MirLowering::lower_expr_call(const hir::HirExpr& expr,
     // the null check so a failed call never strands the extra reference.
     emit(mir::Stmt{expr.span, mir::RetainStmt{value}});
   }
+  commit_argument_transfers(transfers);
 
   mir::CallStmt call;
   call.callee = data.callee;

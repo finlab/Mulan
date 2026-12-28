@@ -434,8 +434,10 @@ void MirLowering::emit_catch_end(std::size_t depth, Span span) {
   if (!current_block_.valid()) return;
   for (const CatchScope& scope : catch_scopes_) {
     if (scope.depth != depth) continue;
-    block(current_block_).stmts.push_back(
-        mir::Stmt{span, mir::EndCatchStmt{scope.exception}});
+    if (scope.exception.valid()) {
+      block(current_block_).stmts.push_back(
+          mir::Stmt{span, mir::EndCatchStmt{scope.exception}});
+    }
     if (!scope.binding.valid()) continue;
     const TypeId binding_type = function_->locals[scope.binding.value()].type;
     if (!managed_value(binding_type)) continue;

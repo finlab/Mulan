@@ -207,6 +207,7 @@ add_library(muc_core STATIC
   src/mir/mir_lower_place.cpp
   src/mir/mir_lower_expr.cpp
   src/mir/mir_lower_expr_category.cpp
+  src/mir/mir_lower_call_args.cpp
   src/mir/mir_printer.cpp
   src/mir/mir_verify.cpp
   src/mir/mir_verify_core.cpp

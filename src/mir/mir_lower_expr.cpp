@@ -255,7 +255,7 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
           }
 
           std::vector<mir::Operand> args;
-          std::vector<std::pair<mir::Place, TypeId>> move_sources;
+          ArgumentTransfers transfers;
           std::vector<mir::Operand> retain_before_call;
           // The declared modes decide ownership: a `ref`/`const ref` aggregate argument is
           // borrowed, only a by-value one is handed to the callee. Any conformance's
@@ -282,12 +282,12 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
               TypeId source_type = types_.error_type();
               mir::Place source = lower_place(move->place, &source_type, expr.span);
               args.push_back(mir::Operand{hir_.expr(arg).type, source});
-              move_sources.emplace_back(std::move(source), source_type);
+              transfers.sources.emplace_back(std::move(source), source_type);
               continue;
             }
             mir::Operand operand = lower_expr(arg);
             const hir::HirLocal* parameter = interface_parameter(index);
-            if (prepare_owned_aggregate_argument(parameter, operand, move_sources)) {
+            if (prepare_owned_aggregate_argument(parameter, operand, transfers)) {
               retain_before_call.push_back(
                   mir::Operand{operand.type, *std::get_if<mir::Place>(&operand.value)});
             }
@@ -296,6 +296,7 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
           for (const mir::Operand& value : retain_before_call) {
             emit(mir::Stmt{expr.span, mir::RetainStmt{value}});
           }
+          commit_argument_transfers(transfers);
 
           mir::DynamicCallStmt call;
           call.receiver = receiver;
@@ -303,7 +304,7 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
           call.slot = data.slot;
           call.args = std::move(args);
           const auto clear_move_sources = [&]() {
-            for (auto& [source, source_type] : move_sources) {
+            for (auto& [source, source_type] : transfers.sources) {
               if (types_.kind(source_type) == TypeKind::Array &&
                   contains_user_destructor(source_type) && source.projections.empty() &&
                   source.local.valid()) {
@@ -576,14 +577,14 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
           }
 
           std::vector<mir::Operand> args;
-          std::vector<std::pair<mir::Place, TypeId>> move_sources;
+          ArgumentTransfers transfers;
           std::vector<mir::Operand> retain_before_call;
           for (HirExprId arg : data.args) {
             if (const auto* move = std::get_if<hir::HirMove>(&hir_.expr(arg).data)) {
               TypeId source_type = types_.error_type();
               mir::Place source = lower_place(move->place, &source_type, expr.span);
               args.push_back(mir::Operand{hir_.expr(arg).type, source});
-              move_sources.emplace_back(std::move(source), source_type);
+              transfers.sources.emplace_back(std::move(source), source_type);
               continue;
             }
             mir::Operand operand = lower_expr(arg);
@@ -592,7 +593,7 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
             hir::HirLocal parameter{};
             parameter.type = hir_.expr(arg).type;
             parameter.mode = hir::ParamMode::Value;
-            if (prepare_owned_aggregate_argument(&parameter, operand, move_sources)) {
+            if (prepare_owned_aggregate_argument(&parameter, operand, transfers)) {
               retain_before_call.push_back(
                   mir::Operand{operand.type, *std::get_if<mir::Place>(&operand.value)});
             }
@@ -613,14 +614,8 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
               const bool hook_temp =
                   temp_name.rfind("$hook", 0) == 0 || temp_name.rfind("$mhook", 0) == 0;
               if (function_->locals[id].is_temp || hook_temp) {
-                statement_temps_.erase(
-                    std::remove_if(statement_temps_.begin(), statement_temps_.end(),
-                                   [id](MirLocalId candidate) {
-                                     return candidate.value() == id;
-                                   }),
-                    statement_temps_.end());
-                function_->locals[id].is_transferred = true;
-                move_sources.emplace_back(*place, function_->locals[id].type);
+                transfer_argument_temporary(transfers, *place,
+                                            function_->locals[id].type);
               }
             }
             args.push_back(std::move(operand));
@@ -628,8 +623,9 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
           for (const mir::Operand& value : retain_before_call) {
             emit(mir::Stmt{expr.span, mir::RetainStmt{value}});
           }
+          commit_argument_transfers(transfers);
           const auto clear_move_sources = [&]() {
-            for (auto& [source, source_type] : move_sources) {
+            for (auto& [source, source_type] : transfers.sources) {
               if (types_.kind(source_type) == TypeKind::Array &&
                   contains_user_destructor(source_type) && source.projections.empty() &&
                   source.local.valid()) {

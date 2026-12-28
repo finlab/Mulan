@@ -72,6 +72,7 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
   function_unwind_ = BlockId{};
   inflight_exception_ = MirLocalId{};
   catch_scopes_.clear();
+  cleanup_chain_cache_.clear();
   exception_targets_.clear();
   ctor_cleanup_ = BlockId{};
   field_flags_.clear();

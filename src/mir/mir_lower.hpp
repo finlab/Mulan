@@ -8,6 +8,8 @@
 
 #pragma once
 
+#include <map>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -72,12 +74,25 @@ class MirLowering {
   // Whole values that transitively own managed handles (including variant payloads and
   // struct fields); struct-with-user-destructor is excluded because its destructor owns them.
   [[nodiscard]] bool managed_value(TypeId type) const;
+  // Ownership handoff for one call-like expression. `sources` are zeroed after the call.
+  // `temporaries` are compiler locals whose ownership moves to the callee: their statement
+  // cleanup registration is suspended only by `commit_argument_transfers`, so an exception
+  // raised while later arguments are evaluated still releases them.
+  struct ArgumentTransfers {
+    std::vector<std::pair<mir::Place, TypeId>> sources;
+    std::vector<MirLocalId> temporaries;
+  };
   // Prepares one argument for a by-value aggregate parameter the callee owns: a borrowed
-  // lvalue reports `true` (the call site retains it right before the call), a temporary is
-  // marked transferred and zeroed after the call via `move_sources`.
+  // lvalue reports `true` (the call site retains it right before the call), a temporary
+  // queues an ownership handoff in `transfers`.
   [[nodiscard]] bool prepare_owned_aggregate_argument(
       const hir::HirLocal* parameter, mir::Operand& operand,
-      std::vector<std::pair<mir::Place, TypeId>>& move_sources);
+      ArgumentTransfers& transfers);
+  // Queues a temporary argument for ownership transfer at the call.
+  void transfer_argument_temporary(ArgumentTransfers& transfers,
+                                   const mir::Place& place, TypeId type);
+  // Applies the queued temporary handoffs right before the call is emitted.
+  void commit_argument_transfers(ArgumentTransfers& transfers);
   // Copy/move-constructs a struct field from a borrowed place through the type's hook.
   // Returns false when the value is a temporary (storage transfer instead) or the type has
   // no hook. Used by aggregate literals so member hooks run in copy positions.
@@ -120,6 +135,35 @@ class MirLowering {
   // Releases (without truncating) expression temporaries created since `mark`; used on
   // exception edges so the normal statement-end release still runs on the success path.
   void emit_temp_releases_from(std::size_t mark, Span span);
+  // Shared exception-cleanup chains (#605). A landing pad or pending failure path jumps to
+  // a hash-consed (action, next) chain instead of inlining every live local's drop at each
+  // throw point, so identical drop suffixes are emitted once per function.
+  enum class CleanupActionKind : std::uint8_t {
+    StructDrop,
+    ReleaseClear,
+    BorrowRelease,
+    PrefixArrayDrop,
+    LockExit,
+    EndCatch,
+  };
+  struct CleanupAction {
+    CleanupActionKind kind = CleanupActionKind::ReleaseClear;
+    MirLocalId local;
+    TypeId type;
+    MirLocalId aux;  // array prefix counter or catch exception slot
+  };
+  // Appends what `emit_temp_releases_from(mark, ...)` would emit, in execution order.
+  void collect_temp_release_actions(std::vector<CleanupAction>& actions,
+                                    std::size_t mark) const;
+  // Appends what `emit_scope_drops(stop_depth, ..., include_top_level)` would emit.
+  void collect_scope_drop_actions(std::vector<CleanupAction>& actions,
+                                  std::size_t stop_depth, bool include_top_level) const;
+  // Returns the entry block of a shared chain that runs `actions` then jumps to `target`.
+  BlockId cleanup_chain(const std::vector<CleanupAction>& actions, BlockId target);
+  void emit_cleanup_action(const CleanupAction& action, Span span);
+  using CleanupChainKey =
+      std::tuple<std::uint8_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t>;
+  std::map<CleanupChainKey, BlockId> cleanup_chain_cache_;
   std::vector<bool> top_level_locals_;
   std::vector<MirLocalId> statement_temps_;
   // Class-construction temps whose constructor has not completed; their destructor must not
