@@ -408,51 +408,74 @@ public:
         __pointers(&state_ptr, &waiting_ptr, &value_ptr);
         // SAFETY: waiting_ptr points to the live writers_waiting word.
         unsafe { atomic_fetch_add<uint>(waiting_ptr, 1u, MemoryOrder.Relaxed); }
-        while true {
-            uint observed = 0u;
-            // SAFETY: state_ptr points to the live rwlock word.
-            unsafe { observed = atomic_load<uint>(state_ptr, MemoryOrder.Relaxed); }
-            if (observed & __RW_WRITER) == 0u {
-                uint expected = observed;
-                bool flagged = false;
-                // SAFETY: install the writer bit with a CAS on the live state word.
-                unsafe {
-                    flagged = atomic_compare_exchange<uint>(state_ptr, expected,
-                                                             observed | __RW_WRITER,
-                                                             MemoryOrder.Acquire,
-                                                             MemoryOrder.Relaxed);
-                }
-                if flagged {
-                    // Wait for all current readers to drain.
-                    while true {
-                        uint current = 0u;
-                        // SAFETY: state_ptr points to the live rwlock word.
-                        unsafe {
-                            current = atomic_load<uint>(state_ptr,
-                                                        MemoryOrder.Acquire);
+        // A cancelled wait throws out of the loop; unwind the shared-state changes made so
+        // far (an installed writer bit and this writer's waiting marker) before propagating.
+        bool installed_writer = false;
+        try {
+            while true {
+                uint observed = 0u;
+                // SAFETY: state_ptr points to the live rwlock word.
+                unsafe { observed = atomic_load<uint>(state_ptr, MemoryOrder.Relaxed); }
+                if (observed & __RW_WRITER) == 0u {
+                    uint expected = observed;
+                    bool flagged = false;
+                    // SAFETY: install the writer bit with a CAS on the live state word.
+                    unsafe {
+                        flagged = atomic_compare_exchange<uint>(state_ptr, expected,
+                                                                 observed | __RW_WRITER,
+                                                                 MemoryOrder.Acquire,
+                                                                 MemoryOrder.Relaxed);
+                    }
+                    if flagged {
+                        installed_writer = true;
+                        // Wait for all current readers to drain.
+                        while true {
+                            uint current = 0u;
+                            // SAFETY: state_ptr points to the live rwlock word.
+                            unsafe {
+                                current = atomic_load<uint>(state_ptr,
+                                                            MemoryOrder.Acquire);
+                            }
+                            if (current & __RW_READERS) == 0u { break; }
+                            __sync_wait(state_ptr, current);
                         }
-                        if (current & __RW_READERS) == 0u { break; }
-                        __sync_wait(state_ptr, current);
+                        // The writer bit now belongs to the returned guard, not to rollback.
+                        installed_writer = false;
+                        uint previous = 0u;
+                        // SAFETY: drop this writer's waiting marker.
+                        unsafe {
+                            previous = atomic_fetch_sub<uint>(waiting_ptr, 1u,
+                                                              MemoryOrder.Relaxed);
+                        }
+                        if previous == 1u { __sync_wake(waiting_ptr, -1); }
+                        // SAFETY: the guard owns the exclusive writer hold.
+                        unsafe {
+                            return RwLockWriteGuard<T>.__from_raw(state_ptr, value_ptr);
+                        }
                     }
-                    uint previous = 0u;
-                    // SAFETY: drop this writer's waiting marker.
-                    unsafe {
-                        previous = atomic_fetch_sub<uint>(waiting_ptr, 1u,
-                                                          MemoryOrder.Relaxed);
-                    }
-                    if previous == 1u { __sync_wake(waiting_ptr, -1); }
-                    // SAFETY: the guard owns the exclusive writer hold.
-                    unsafe {
-                        return RwLockWriteGuard<T>.__from_raw(state_ptr, value_ptr);
-                    }
+                    observed = expected;
                 }
-                observed = expected;
+                if observed != 0u {
+                    __sync_wait(state_ptr, observed);
+                } else {
+                    spin_hint();
+                }
             }
-            if observed != 0u {
-                __sync_wait(state_ptr, observed);
-            } else {
-                spin_hint();
+        } catch (Exception error) {
+            if installed_writer {
+                // SAFETY: clear only the writer bit this call installed; reader holds stay.
+                unsafe {
+                    atomic_fetch_and<uint>(state_ptr, __RW_READERS, MemoryOrder.Release);
+                }
+                __sync_wake(state_ptr, -1);
             }
+            uint remaining = 0u;
+            // SAFETY: roll back this writer's waiting marker.
+            unsafe {
+                remaining = atomic_fetch_sub<uint>(waiting_ptr, 1u, MemoryOrder.Relaxed);
+            }
+            if remaining == 1u { __sync_wake(waiting_ptr, -1); }
+            throw;
         }
         // SAFETY: unreachable.
         unsafe { throw InvalidOperationException(); }

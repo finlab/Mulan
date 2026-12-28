@@ -1,0 +1,4 @@
+@requires parallel-para
+cancel draining writer ok
+cancel blocked writer ok
+rwlock usable ok
