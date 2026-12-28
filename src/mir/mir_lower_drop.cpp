@@ -148,7 +148,6 @@ bool MirLowering::emit_struct_drop(MirLocalId local, Span span) {
 }
 
 void MirLowering::emit_raw_drop(const mir::Place& place, TypeId type, Span span) {
-  mir::BasicBlock& bb = block(current_block_);
   const TypeId base_type = types_.unqualified(type);
   if (types_.is_struct(base_type)) {
     const TypeInfo& info = types_.info(base_type);
@@ -158,7 +157,13 @@ void MirLowering::emit_raw_drop(const mir::Place& place, TypeId type, Span span)
       mir::CallStmt call;
       call.callee = dtor->second;
       call.args.push_back(std::move(self_operand));
-      bb.stmts.push_back(mir::Stmt{span, std::move(call)});
+      // Route through emit() rather than pushing the statement: the destructor is
+      // implicitly noexcept (no pending check and no unwind edge; it terminates inside
+      // itself if it throws), but the call keeps the common statement bookkeeping.
+      const bool saved_drop = emitting_drop_;
+      emitting_drop_ = true;
+      emit(mir::Stmt{span, std::move(call)});
+      emitting_drop_ = saved_drop;
     }
     for (std::size_t i = info.fields.size(); i-- > 0;) {
       const TypeId field_type = info.fields[i].type;

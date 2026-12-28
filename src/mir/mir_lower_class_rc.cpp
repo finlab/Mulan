@@ -245,12 +245,16 @@ void MirLowering::protect_destructors(mir::MirUnit& unit) {
     const MirLocalId saved = add_local(types_.bool_type());
     const MirLocalId saved_value = add_local(types_.pointer_to(types_.byte_type()));
     const MirLocalId saved_tag = add_local(types_.ulong_type());
+    const MirLocalId saved_message = add_local(types_.pointer_to(types_.byte_type()));
+    const MirLocalId saved_message_len = add_local(types_.ulong_type());
     mir::BasicBlock& entry = function.blocks[function.entry.value()];
     entry.stmts.insert(entry.stmts.begin(),
                        mir::Stmt{function.span, mir::SetExceptionPendingStmt{false}});
     entry.stmts.insert(entry.stmts.begin(),
                        mir::Stmt{function.span,
-                                 mir::ExceptionStateStmt{saved_value, saved_tag}});
+                                 mir::ExceptionStateStmt{saved_value, saved_tag,
+                                                         saved_message,
+                                                         saved_message_len}});
     entry.stmts.insert(
         entry.stmts.begin(),
         mir::Stmt{function.span, mir::ExceptionPendingStmt{saved}});
@@ -258,7 +262,9 @@ void MirLowering::protect_destructors(mir::MirUnit& unit) {
       if (!block.terminator) continue;
       if (!std::holds_alternative<mir::ReturnTerminator>(*block.terminator)) continue;
       block.stmts.push_back(
-          mir::Stmt{function.span, mir::RestoreExceptionStateStmt{saved_value, saved_tag}});
+          mir::Stmt{function.span, mir::RestoreExceptionStateStmt{
+                                      saved_value, saved_tag, saved_message,
+                                      saved_message_len}});
       block.stmts.push_back(
           mir::Stmt{function.span, mir::RestoreExceptionPendingStmt{saved}});
     }

@@ -514,15 +514,20 @@ struct SetExceptionPendingStmt {
 struct RestoreExceptionPendingStmt {
   MirLocalId source;  // bool
 };
-// Saves/restores the in-flight exception value and tag: a destructor that throws and catches
-// its own exception must not lose the exception it is unwinding (S07.2.R04.5).
+// Saves/restores the in-flight exception value, tag and diagnostic message: a destructor
+// that throws and catches its own exception must not lose the exception it is unwinding
+// (S07.2.R04.5).
 struct ExceptionStateStmt {
-  MirLocalId value;  // byte pointer (class handle)
-  MirLocalId tag;    // ulong
+  MirLocalId value;        // byte pointer (class handle)
+  MirLocalId tag;          // ulong
+  MirLocalId message;      // byte pointer (diagnostic text, may be null)
+  MirLocalId message_len;  // ulong
 };
 struct RestoreExceptionStateStmt {
   MirLocalId value;
   MirLocalId tag;
+  MirLocalId message;
+  MirLocalId message_len;
 };
 struct ThrowStmt {
   Operand value;  // invalid for `throw;`

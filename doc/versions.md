@@ -6690,6 +6690,27 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 941 — 2026-12-28
+
+Pending-mode hardening: exception state message save/restore, common call path for drop
+destructors, verifier rule.
+
+- **`mir::ExceptionStateStmt` / `RestoreExceptionStateStmt`** now also carry `message` and
+  `message_len`; `protect_destructors` (pending mode) saves and restores them together with
+  value/tag. Previously a destructor running during pending unwinding that threw and caught
+  its own exception left the inner message in the TLS state (a dangling pointer once the
+  inner exception was released), so the outer uncaught report printed garbage. Regression
+  `dtor_exception_state_message` (`uncaught Outer: outer`, `@exit abort`, both modes).
+- **`emit_raw_drop`** now emits the destructor call through `emit()` with `emitting_drop_`
+  set (the same gate as `emit_struct_drop`) instead of pushing the statement straight onto
+  the block. No behavior change: the destructor is implicitly noexcept, so pending mode
+  emits no check and unwind mode no edge; the call stays on the common call path.
+- **MIR verifier (pending mode)**: every `CallStmt` / `DynamicCallStmt` / `IndirectCallStmt`
+  must be immediately followed in the same block by an `ExceptionPendingStmt`; direct calls
+  to noexcept callees are exempt (destructor drops terminate inside themselves). Before the
+  rule the full regression corpus showed this holds for all calls except destructor calls.
+- **Tests**: unit 710/710; Windows CTest 348/348; Linux (WSL) CTest 349/349.
+
 #### build 940 — 2026-12-28
 
 MIR: drop dead landing-pad blocks after pruning and renumber the rest.

@@ -91,6 +91,8 @@ namespace mir_verify_detail {
           } else if constexpr (std::is_same_v<T, mir::ExceptionStateStmt>) {
             kill(data.value);
             kill(data.tag);
+            kill(data.message);
+            kill(data.message_len);
           }
         },
         statement.data);

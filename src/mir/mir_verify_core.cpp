@@ -182,6 +182,35 @@ namespace mir_verify_detail {
         if (!error_.empty()) return;
       }
     }
+    if (!unit_.unwind_exceptions) {
+      // Pending mode: a call must be followed by a pending-flag check in the same block.
+      // Direct calls to noexcept callees (the implicitly noexcept destructor drops) are
+      // exempt: such a callee terminates inside itself when it would leave pending set.
+      for (std::size_t b = 0; b < function.blocks.size(); ++b) {
+        const mir::BasicBlock& block = function.blocks[b];
+        for (std::size_t s = 0; s < block.stmts.size(); ++s) {
+          const mir::Stmt& statement = block.stmts[s];
+          const bool is_call = std::holds_alternative<mir::CallStmt>(statement.data) ||
+                               std::holds_alternative<mir::DynamicCallStmt>(statement.data) ||
+                               std::holds_alternative<mir::IndirectCallStmt>(statement.data);
+          if (!is_call) continue;
+          if (s + 1 < block.stmts.size() &&
+              std::holds_alternative<mir::ExceptionPendingStmt>(
+                  block.stmts[s + 1].data)) {
+            continue;
+          }
+          if (const auto* call = std::get_if<mir::CallStmt>(&statement.data);
+              call != nullptr && call->callee.valid() &&
+              call->callee.value() < unit_.functions.size() &&
+              unit_.functions[call->callee.value()].is_noexcept) {
+            continue;
+          }
+          fail("function " + std::to_string(index) + ": block " + std::to_string(b) +
+               ": call without a pending-flag check");
+          return;
+        }
+      }
+    }
     verify_initialization(function, index, is_param);
     if (!error_.empty()) return;
 
@@ -705,6 +734,12 @@ namespace mir_verify_detail {
               if (!data.value.valid() || data.value.value() >= function.locals.size() ||
                   !data.tag.valid() || data.tag.value() >= function.locals.size()) {
                 fail("exception state: slot out of range");
+                return;
+              }
+              if (!data.message.valid() || data.message.value() >= function.locals.size() ||
+                  !data.message_len.valid() ||
+                  data.message_len.value() >= function.locals.size()) {
+                fail("exception state: message slot out of range");
                 return;
               }
             } else if constexpr (std::is_same_v<T, mir::UncaughtCheckStmt>) {

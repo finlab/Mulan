@@ -347,10 +347,14 @@ class Printer {
             line(3, "exc_pending = " + place(function, mir::Place{data.source, {}}));
           } else if constexpr (std::is_same_v<T, mir::ExceptionStateStmt>) {
             line(3, place(function, mir::Place{data.value, {}}) + ", " +
-                        place(function, mir::Place{data.tag, {}}) + " = exc_state");
+                        place(function, mir::Place{data.tag, {}}) + ", " +
+                        place(function, mir::Place{data.message, {}}) + ", " +
+                        place(function, mir::Place{data.message_len, {}}) + " = exc_state");
           } else if constexpr (std::is_same_v<T, mir::RestoreExceptionStateStmt>) {
             line(3, "exc_state = " + place(function, mir::Place{data.value, {}}) +
-                        ", " + place(function, mir::Place{data.tag, {}}));
+                        ", " + place(function, mir::Place{data.tag, {}}) + ", " +
+                        place(function, mir::Place{data.message, {}}) + ", " +
+                        place(function, mir::Place{data.message_len, {}}));
           } else if constexpr (std::is_same_v<T, mir::UncaughtCheckStmt>) {
             line(3, "check_uncaught");
           } else if constexpr (std::is_same_v<T, mir::ThrowStmt>) {

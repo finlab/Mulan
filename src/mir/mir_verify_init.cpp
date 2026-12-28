@@ -393,6 +393,8 @@ namespace mir_verify_detail {
               } else if constexpr (std::is_same_v<T, mir::ExceptionStateStmt>) {
                 if (data.value.valid()) initialized[data.value.value()] = true;
                 if (data.tag.valid()) initialized[data.tag.value()] = true;
+                if (data.message.valid()) initialized[data.message.value()] = true;
+                if (data.message_len.valid()) initialized[data.message_len.value()] = true;
               } else if constexpr (std::is_same_v<T, mir::RestoreExceptionStateStmt>) {
                 // Reads the saved slots; no local effects.
               } else if constexpr (std::is_same_v<T, mir::ThrowStmt>) {
