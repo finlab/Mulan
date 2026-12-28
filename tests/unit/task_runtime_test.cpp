@@ -1648,6 +1648,54 @@ MU_TEST(task, thread_self_join_rejected_and_handle_stays_usable) {
 
 namespace {
 
+std::atomic<void*> g_join_cancel_handle{nullptr};
+
+struct JoinCancelProbe {
+  std::atomic<int> release{0};
+  int ran = 0;
+  int status = -1;
+};
+
+void join_cancel_thread_entry(void* argument) {
+  auto* probe = static_cast<JoinCancelProbe*>(argument);
+  while (probe->release.load(std::memory_order_acquire) == 0) {
+    std::this_thread::yield();
+  }
+  probe->ran = 1;
+}
+
+void join_cancel_task_entry(void* argument) {
+  auto* probe = static_cast<JoinCancelProbe*>(argument);
+  void* handle = g_join_cancel_handle.load(std::memory_order_acquire);
+  probe->status = (int)muc_rt_thread_join(handle, nullptr, nullptr, nullptr);
+}
+
+}  // namespace
+
+MU_TEST(task, cancelled_thread_join_returns_busy_and_keeps_handle) {
+  CHECK_EQ(init_single(), MUC_TASK_OK);
+  JoinCancelProbe probe;
+  void* handle = muc_rt_thread_spawn(join_cancel_thread_entry, &probe, nullptr);
+  CHECK(handle != nullptr);
+  g_join_cancel_handle.store(handle, std::memory_order_release);
+  MucTask* waiter = nullptr;
+  CHECK_EQ(muc_task_spawn(join_cancel_task_entry, &probe, 0, &waiter), MUC_TASK_OK);
+  muc_task_yield();  // waiter parks in muc_rt_wait32 on handle->finished
+  CHECK_EQ(muc_task_is_finished(waiter), 0);
+  CHECK_EQ(probe.status, -1);
+  muc_task_cancel(waiter);
+  CHECK_EQ(muc_task_join(waiter, nullptr), MUC_TASK_OK);
+  CHECK_EQ(probe.status, (int)MUC_TASK_ERR_BUSY);
+  CHECK_EQ(probe.ran, 0);
+  // The cancelled join must not consume the handle: release the thread and join again.
+  probe.release.store(1, std::memory_order_release);
+  CHECK_EQ(muc_rt_thread_join(handle, nullptr, nullptr, nullptr), MUC_TASK_OK);
+  CHECK_EQ(probe.ran, 1);
+  muc_task_runtime_shutdown();
+}
+
+namespace {
+
 struct FinishWordProbe {
   alignas(8) std::uint32_t gate = 0;
   const uint32_t* word = nullptr;

@@ -1,0 +1,4 @@
+@requires parallel-para
+cancel ok
+retry ok
+plain ok

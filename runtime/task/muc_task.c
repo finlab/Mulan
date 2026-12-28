@@ -2052,10 +2052,16 @@ static void apply_thread_name(MucOsThread* handle) {
   const int wide_len =
       MultiByteToWideChar(CP_UTF8, 0, handle->name, (int)handle->name_len, NULL, 0);
   if (wide_len <= 0) return;
-  wchar_t* wide = (wchar_t*)malloc((size_t)wide_len * sizeof(wchar_t));
+  // SetThreadDescription expects a NUL-terminated UTF-16 string, and MultiByteToWideChar
+  // does not append one when the source length is explicit.
+  wchar_t* wide = (wchar_t*)malloc(((size_t)wide_len + 1u) * sizeof(wchar_t));
   if (wide == NULL) return;
-  MultiByteToWideChar(CP_UTF8, 0, handle->name, (int)handle->name_len, wide, wide_len);
-  (void)set_name(GetCurrentThread(), wide);
+  const int written =
+      MultiByteToWideChar(CP_UTF8, 0, handle->name, (int)handle->name_len, wide, wide_len);
+  if (written > 0) {
+    wide[written] = L'\0';
+    (void)set_name(GetCurrentThread(), wide);
+  }
   free(wide);
 }
 #else
@@ -2271,6 +2277,10 @@ MucTaskStatus muc_rt_thread_join(void* handle_ptr, const void** out_type,
   while (__atomic_load_n(&handle->finished, __ATOMIC_ACQUIRE) == 0u) {
     if (muc_rt_wait32(&handle->finished, 0u, -1) != MUC_WAIT_OK) break;
   }
+  // A cancelled (or invalid) wait must not fall back to the OS join: that would block the
+  // carrier and consume a still-running handle. Leave ownership with the caller and report
+  // busy so it can retry later.
+  if (__atomic_load_n(&handle->finished, __ATOMIC_ACQUIRE) == 0u) return MUC_TASK_ERR_BUSY;
   thread_join(&handle->thread);
   MucTask* root = &handle->root_task;
   if (root->exception_present) {
