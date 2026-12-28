@@ -839,12 +839,37 @@ public:
             __sync_wake(generation_ptr, -1);
             return;
         }
-        while true {
-            uint current = 0u;
-            // SAFETY: generation_ptr points to the live generation word.
-            unsafe { current = atomic_load<uint>(generation_ptr, MemoryOrder.Acquire); }
-            if current != my_generation { return; }
-            __sync_wait(generation_ptr, my_generation);
+        try {
+            while true {
+                uint current = 0u;
+                // SAFETY: generation_ptr points to the live generation word.
+                unsafe { current = atomic_load<uint>(generation_ptr, MemoryOrder.Acquire); }
+                if current != my_generation { return; }
+                __sync_wait(generation_ptr, my_generation);
+            }
+        } catch (InvalidOperationException error) {
+            // Cancelled while waiting: withdraw this arrival unless the last participant
+            // already advanced the generation (in which case the barrier released us).
+            // Use non-blocking try_lock so a cancelled task cannot block on the mutex.
+            while true {
+                Option<MutexGuard<BarrierState>> locked = __state.try_lock();
+                match move locked {
+                    Some(guard): {
+                        uint current = 0u;
+                        // SAFETY: generation_ptr points to the live generation word.
+                        unsafe {
+                            current = atomic_load<uint>(generation_ptr, MemoryOrder.Acquire);
+                        }
+                        if current != my_generation { return; }
+                        ref BarrierState current_state = guard.value();
+                        if current_state.arrived > 0u {
+                            current_state.arrived -= 1u;
+                        }
+                        throw;
+                    }
+                    None: { spin_hint(); }
+                }
+            }
         }
     }
 }
