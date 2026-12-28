@@ -668,8 +668,10 @@ class HirBuilder {
   void check_const_object_write(const hir::HirPlace& place, Span span);
   void check_const_object_call(TypeId receiver_type, const hir::HirPlace& receiver,
                                bool callee_is_const, Span span);
-  [[nodiscard]] std::optional<hir::HirPlace> resolve_place(const ast::Expr& target);
-  [[nodiscard]] std::optional<hir::HirPlace> resolve_place_impl(const ast::Expr& target);
+  [[nodiscard]] std::optional<hir::HirPlace> resolve_place(const ast::Expr& target,
+                                                           bool suppress_unknown = false);
+  [[nodiscard]] std::optional<hir::HirPlace> resolve_place_impl(const ast::Expr& target,
+                                                                bool suppress_unknown = false);
   // Local `ref`/`const ref` bindings: the root place stays frozen for the binding's
   // lexical scope (root stability/alias exclusion; no NLL in 0.1).
   struct LocalBorrow {

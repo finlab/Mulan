@@ -614,9 +614,10 @@ std::optional<hir::HirPlace> HirBuilder::build_global_place(
   return place;
 }
 
-std::optional<hir::HirPlace> HirBuilder::resolve_place(const ast::Expr& target) {
+std::optional<hir::HirPlace> HirBuilder::resolve_place(const ast::Expr& target,
+                                                       bool suppress_unknown) {
   ++resolve_place_depth_;
-  std::optional<hir::HirPlace> place = resolve_place_impl(target);
+  std::optional<hir::HirPlace> place = resolve_place_impl(target, suppress_unknown);
   --resolve_place_depth_;
   if (resolve_place_depth_ == 0 && place.has_value()) {
     check_local_borrow_access(*place, target.span, false);
@@ -624,9 +625,11 @@ std::optional<hir::HirPlace> HirBuilder::resolve_place(const ast::Expr& target) 
   return place;
 }
 
-std::optional<hir::HirPlace> HirBuilder::resolve_place_impl(const ast::Expr& target) {
+std::optional<hir::HirPlace> HirBuilder::resolve_place_impl(const ast::Expr& target,
+                                                            bool suppress_unknown) {
   if (target.kind == ast::NodeKind::Paren) {
-    return resolve_place(*static_cast<const ast::ParenExpr&>(target).inner);
+    return resolve_place(*static_cast<const ast::ParenExpr&>(target).inner,
+                         suppress_unknown);
   }
   if (target.kind == ast::NodeKind::Identifier) {
     const auto& identifier = static_cast<const ast::IdentifierExpr&>(target);
@@ -714,7 +717,7 @@ std::optional<hir::HirPlace> HirBuilder::resolve_place_impl(const ast::Expr& tar
       error(target.span, DiagId::LambdaCaptureMissing,
             "variable '" + std::string(interner_.view(identifier.name)) +
                 "' is not captured; add it to the lambda capture list");
-    } else {
+    } else if (!suppress_unknown) {
       error(target.span, DiagId::SemaUnknownName,
             "unknown name '" + std::string(interner_.view(identifier.name)) + "'");
     }
@@ -760,7 +763,7 @@ std::optional<hir::HirPlace> HirBuilder::resolve_place_impl(const ast::Expr& tar
     }
     std::optional<hir::HirPlace> pointer;
     if (place_capable_expr(*unary.operand)) {
-      pointer = resolve_place(*unary.operand);
+      pointer = resolve_place(*unary.operand, suppress_unknown);
     }
     if (!pointer) {
       // An rvalue pointer (`*(&p)`, `*f()`): materialize it into a temporary place.
@@ -792,7 +795,9 @@ std::optional<hir::HirPlace> HirBuilder::resolve_place_impl(const ast::Expr& tar
   if (target.kind == ast::NodeKind::Index) {
     const auto& index = static_cast<const ast::IndexExpr&>(target);
     std::optional<hir::HirPlace> base;
-    if (place_capable_expr(*index.base)) base = resolve_place(*index.base);
+    if (place_capable_expr(*index.base)) {
+      base = resolve_place(*index.base, suppress_unknown);
+    }
     if (!base) {
       // `(new T[n])[i]` and similar rvalue bases: materialize the value into a statement
       // temporary so the subscript has a place to project from.

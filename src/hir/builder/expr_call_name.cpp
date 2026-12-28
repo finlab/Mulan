@@ -919,7 +919,9 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
         if (find_local(callee_name)) {
           error(expr.span, DiagId::SemaTypeMismatch,
                 "called value is not a function or delegate");
-        } else {
+        } else if (!(types_.valid(expected) && types_.is_error(expected))) {
+          // A target type already rejected as invalid must not turn a bare alternative such
+          // as `Err(...)` into a secondary unknown-name diagnostic.
           error(expr.span, DiagId::SemaUnknownName,
                 "unknown function '" + std::string(interner_.view(callee_name)) + "'");
         }

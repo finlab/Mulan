@@ -200,7 +200,10 @@ HirExprId HirBuilder::build_identifier_expression(const ast::Expr& expr, TypeId 
             constant.has_value()) {
           return finish(build_manifest_value(*constant, expr.span));
         }
-        std::optional<hir::HirPlace> place = resolve_place(expr);
+        // A target type already rejected as invalid must not turn a bare alternative such as
+        // `None` into a secondary unknown-name diagnostic.
+        std::optional<hir::HirPlace> place =
+            resolve_place(expr, types_.valid(expected) && types_.is_error(expected));
         if (!place) return make_error(expr.span);
         check_moved_place(*place, expr.span);
         return finish(add(place_type(*place), hir::HirPlaceRead{*place}));

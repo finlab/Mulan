@@ -16,7 +16,8 @@ Expected files support two marker lines (stripped before comparison):
 
 Negative cases live in ``tests/regression/errors`` and must fail ``muc --check``.
 Their expected files contain one ``@error <DIAG_ID>`` line per required diagnostic.
-``@error-exact <DIAG_ID> <N>`` additionally requires exactly ``N`` occurrences.
+``@error-exact <DIAG_ID> <N>`` additionally requires exactly ``N`` occurrences
+(a zero count asserts that the diagnostic is absent).
 
 Usage:
     python tests/regression/run.py [--filter SUBSTR] [--muc PATH] [--jobs N] [-v]
@@ -204,8 +205,10 @@ def parse_error_expected(path: Path) -> tuple[list[str], list[str], list[tuple[s
                 tokens.append(token)
         elif line.startswith("@error-exact "):
             parts = line[len("@error-exact ") :].split()
-            if len(parts) == 2 and parts[0] and parts[0] not in tokens:
-                tokens.append(parts[0])
+            if len(parts) == 2 and parts[0]:
+                # A zero count asserts absence and must not become a required diagnostic.
+                if int(parts[1]) != 0 and parts[0] not in tokens:
+                    tokens.append(parts[0])
                 exact.append((parts[0], int(parts[1])))
         elif line.startswith("@requires "):
             requires.extend(line[len("@requires ") :].split())
