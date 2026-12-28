@@ -598,59 +598,54 @@ HirExprId HirBuilder::build_para_expression(const ast::Expr& expr, TypeId expect
           parallel_exprs_.insert(result.value());
           return result;
         }
-        TypeId expected_element{};
-        if (types_.valid(expected) && !types_.is_error(expected)) {
-          const TypeId base = types_.unqualified(expected);
-          if (types_.kind(base) == TypeKind::Array) {
-            expected_element = types_.info(base).element;
-          }
-        }
-        const auto section_diverges = [&](const ast::ParaSectionAst& section) {
-          return (section.body != nullptr &&
-                  ast_block_diverges(*section.body, false)) ||
-                 (section.value != nullptr && ast_expr_diverges(*section.value));
-        };
-        TypeId element{};
-        bool element_known = false;
-        for (const ast::ParaSectionAst& section : para.sections) {
-          if (section_diverges(section) || section.value == nullptr) continue;
-          if (const auto type = infer_expr_type(*section.value);
-              type.has_value() && !types_.is_void(*type) && !types_.is_error(*type)) {
-            element = types_.unqualified(*type);
-            element_known = true;
-            break;
-          }
-        }
-        if (!element_known && expected_element.valid() &&
-            !types_.is_void(expected_element) && !types_.is_error(expected_element)) {
-          element = types_.unqualified(expected_element);
-          element_known = true;
-        }
-        if (!element_known) {
-          error(expr.span, DiagId::SemaParaSectionType,
-                "each 'para' expression section must produce a value");
+        ParaElementResolution resolution;
+        if (!resolve_para_expression_element(para, expected, expr.span, resolution)) {
           return make_error(expr.span);
         }
+        TypeId element = resolution.element;
+        bool element_known = element.valid();
         std::vector<HirExprId> values;
         values.reserve(para.sections.size());
         for (const ast::ParaSectionAst& section : para.sections) {
-          const bool diverges = section_diverges(section);
-          if (!diverges && section.value == nullptr) {
-            error(section.span, DiagId::SemaParaSectionType,
-                  "each 'para' expression section must end with a non-void expression "
-                  "statement");
+          const bool diverges = para_section_diverges(section);
+          if (diverges && !element_known) {
+            error(section.span, DiagId::SemaTypeMismatch,
+                  "cannot infer the element type of a diverging 'para' expression section");
             return make_error(expr.span);
           }
           std::unordered_set<std::uint32_t> captures;
           active_captures_ = &captures;
           capture_boundary_ = current_->locals.size();
           captured_this_ = false;
+          const TypeId section_expected = element_known ? element : TypeId{};
           const HirExprId value = build_value_block_parts(
-              section.body, section.value, element, expr.span, DiagId::SemaParaSectionType,
+              section.body, section.value, section_expected, expr.span,
+              DiagId::SemaParaSectionType,
               "each 'para' expression section must end with a non-void expression statement",
               nullptr);
           check_para_captures(expr.span);
           if (!value.valid()) return make_error(expr.span);
+          const TypeId value_type = types_.unqualified(unit_.expr(value).type);
+          if (!element_known) {
+            if (types_.is_void(value_type) || types_.is_error(value_type) ||
+                types_.is_null(value_type)) {
+              if (!types_.is_error(value_type)) {
+                error(section.span, DiagId::SemaParaSectionType,
+                      "each 'para' expression section must produce a value");
+              }
+              return make_error(expr.span);
+            }
+            element = value_type;
+            element_known = true;
+          } else if (!diverges && value_type != element) {
+            if (!types_.is_void(value_type)) {
+              error(section.span, DiagId::SemaParaSectionType,
+                    "'para' expression section value type '" + type_name(value_type) +
+                        "' does not match the common element type '" + type_name(element) +
+                        "'");
+            }
+            return make_error(expr.span);
+          }
           values.push_back(value);
         }
         const TypeId array_type = types_.array_of(element, para.sections.size());

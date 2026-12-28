@@ -65,12 +65,74 @@ std::optional<TypeId> HirBuilder::infer_common_type(TypeId a, TypeId b) const {
   };
   if (types_.is_null(ua)) return common_with_null(ub);
   if (types_.is_null(ub)) return common_with_null(ua);
-  const bool a_to_b = types_.implicitly_convertible(ua, ub);
-  const bool b_to_a = types_.implicitly_convertible(ub, ua);
-  if (b_to_a && !a_to_b) return ub;
-  if (a_to_b && !b_to_a) return ua;
+  const auto interface_element = [&](TypeId type) {
+    return types_.is_dynamic_interface(type) ? types_.info(type).element : type;
+  };
+  const auto convertible = [&](TypeId from, TypeId to) {
+    if (from == to || types_.implicitly_convertible(from, to)) return true;
+    if (!types_.is_dynamic_interface(to) && !types_.is_interface(to)) return false;
+    const TypeId target = interface_element(to);
+    if (types_.is_dynamic_interface(from) || types_.is_interface(from)) {
+      const TypeId source = interface_element(from);
+      if (source == target) return true;
+      std::vector<TypeId> supers;
+      collect_supers(source, supers);
+      return std::find(supers.begin(), supers.end(), target) != supers.end();
+    }
+    return types_.is_class(from) && types_.is_interface(target) &&
+           class_conforms(from, target);
+  };
+  const bool a_to_b = convertible(ua, ub);
+  const bool b_to_a = convertible(ub, ua);
+  if (a_to_b && !b_to_a) return ub;
+  if (b_to_a && !a_to_b) return ua;
   if (a_to_b && b_to_a) return ua;
   return std::nullopt;
+}
+
+std::optional<TypeId> HirBuilder::infer_para_section_value_type(
+    const ast::ParaSectionAst& section, TypeId expected) {
+  if (section.value == nullptr) return std::nullopt;
+  if (section.body == nullptr || section.body->stmts.empty()) {
+    return infer_expr_type(*section.value, expected);
+  }
+  const auto saved_overlay = infer_local_types_;
+  const auto declare = [&](InternedString name, TypeId type) {
+    if (!name.valid() || !types_.valid(type) || types_.is_error(type) ||
+        types_.is_void(type)) {
+      return;
+    }
+    infer_local_types_[name] = types_.unqualified(type);
+  };
+  for (const ast::Stmt* stmt : section.body->stmts) {
+    if (stmt == nullptr || stmt->kind != ast::NodeKind::DeclStmt) continue;
+    const auto& decl = static_cast<const ast::DeclStmt&>(*stmt);
+    TypeId decl_type{};
+    if (decl.is_auto) {
+      if (decl.init != nullptr) {
+        if (const auto type = infer_expr_type(*decl.init); type.has_value()) {
+          decl_type = *type;
+        }
+      }
+    } else if (decl.type != nullptr) {
+      decl_type = lower_type(*decl.type);
+    }
+    declare(decl.name, decl_type);
+    for (const auto& [extra_name, extra_init] : decl.extra_declarators) {
+      TypeId extra_type = decl_type;
+      if (decl.is_auto && extra_init != nullptr) {
+        if (const auto type = infer_expr_type(*extra_init); type.has_value()) {
+          extra_type = *type;
+        } else {
+          extra_type = TypeId{};
+        }
+      }
+      declare(extra_name, extra_type);
+    }
+  }
+  const auto result = infer_expr_type(*section.value, expected);
+  infer_local_types_ = saved_overlay;
+  return result;
 }
 
 TypeId HirBuilder::infer_callee_result_type(FuncId function) const {

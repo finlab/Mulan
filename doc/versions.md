@@ -6690,6 +6690,31 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 950 — 2026-12-29
+
+Compute `para` expression element types by S02.3.R10 common type instead of the first
+section's type.
+
+- **Common element type**: `para` expression sections now resolve their element type via
+  `resolve_para_expression_element` (`para.cpp`), shared by the parallel and sequential
+  lowering paths. With an expected array type the expected element type is the target for
+  all sections; otherwise non-diverging section value types are inferred with their block
+  prefix local declarations (`infer_para_section_value_type`) and joined with
+  `infer_common_type`. Diverging sections are ignored; all-diverging expressions require an
+  expected element type. Incompatible or missing common types (including values that fail
+  to match the resolved target) report `E_PARA_SECTION_TYPE`. When no section type can be
+  inferred ahead of lowering, the first non-diverging section is lowered without an
+  expected type to discover its type. `infer_common_type` now picks the conversion target
+  in the correct direction and handles class/interface compatibility (class to interface
+  and interface upcasts).
+- **Tests**: new regression `para_common_type` (mixed `int`/`double` -> `double`, expected
+  `double[2]` from `int` locals, block-local section inference, diverging section
+  exclusion, class/interface common type); new negative `para_section_no_common`
+  (inferred and expected-target no-common cases). Windows full CTest 348/348 (unit
+  712/712, regression 1706/1706); Linux (WSL) full CTest 349/349.
+- **Performance/size**: front-end/HIR-only change; no layout, runtime, or codegen impact.
+  No L1 benchmark or linked-size comparison was run, so no faster/smaller claim is made.
+
 #### build 949 — 2026-12-28
 
 Allow `is` pattern bindings in block-style `if` expression conditions.

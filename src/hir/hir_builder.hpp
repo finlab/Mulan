@@ -1420,6 +1420,18 @@ class HirBuilder {
   std::unordered_set<std::uint32_t> parallel_exprs_;
   std::unordered_set<std::uint32_t> parallel_stmts_;
   [[nodiscard]] bool parallel_para_enabled() const;
+  [[nodiscard]] bool para_section_diverges(const ast::ParaSectionAst& section) const;
+  struct ParaElementResolution {
+    TypeId element;
+  };
+  // Resolve the common element type of a `para` expression (S16.2.R01.5 / S02.3.R10):
+  // expected array element first, else the common type of all non-diverging section values.
+  // When no section type could be inferred ahead of lowering, `element` stays invalid and
+  // the caller probes the first non-diverging section by lowering it without an expected
+  // type.
+  [[nodiscard]] bool resolve_para_expression_element(const ast::ParaExpr& para,
+                                                     TypeId expected, Span span,
+                                                     ParaElementResolution& out);
   [[nodiscard]] std::optional<ParaLiftedSection> lift_para_section(
       const ast::BlockStmt* block, const ast::Expr* value, TypeId expected, Span span,
       const std::vector<ParaExtraCapture>& extras = {}, bool para_for_result = false,
@@ -1661,6 +1673,10 @@ class HirBuilder {
       TypeId interface_type, InternedString name, const ast::CallExpr& call,
       bool want_static, InferQueryState& state);
   [[nodiscard]] std::optional<TypeId> infer_common_type(TypeId a, TypeId b) const;
+  // Infer a `para` section value with its block-prefix local declarations layered over the
+  // enclosing inference overlay. Used to resolve the common element type before lifting.
+  [[nodiscard]] std::optional<TypeId> infer_para_section_value_type(
+      const ast::ParaSectionAst& section, TypeId expected);
   [[nodiscard]] TypeId infer_callee_result_type(FuncId function) const;
   // Return-type query for a non-generic overload set (no diagnostics; `any_viable` reports
   // whether at least one candidate bound the arguments).
