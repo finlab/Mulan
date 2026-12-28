@@ -6690,6 +6690,31 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 947 — 2026-12-28
+
+Second `std.io` / `std.fs` audit fixes: Stdout error latching, offload copy cap,
+memmove overlap semantics, `into_inner` ownership move.
+
+- **`Stdout` failure latch (`libs/std/io.mu`)**: a failed `write`/`flush` records the
+  `IoError`; subsequent `write`/`flush` return the same error and exit/best-effort flush
+  stops retrying the buffer, so retrying a failed write cannot duplicate output. `print`/
+  `println` inherit the behavior.
+- **Offload copy cap (`io.mu`, `fs.mu`)**: job-owned read/write copies are capped at
+  `__OFFLOAD_IO_CHUNK = 65536` bytes per call; large calls use the interfaces' short read/
+  write semantics instead of allocating/copying the full count.
+- **Overlap-safe memory streams (`io.mu`)**: `SliceReader.read` and `SliceWriter.write` use
+  `memmove`; overlapping aliased array windows now copy like memmove (regression expanded
+  in `std_io_edge_cases`).
+- **`BufferedReader.into_inner` (`io.mu`)**: moves the inner reader out instead of returning
+  an alias copy; the wrapper is invalid afterwards.
+- **Docs**: fixed `fs-api.md` `tell` contradiction and large-block copy notes; updated
+  `io-api.md` allocator wording, overlap semantics, offload copy cap/short I/O notes.
+- **Tests**: Windows CTest 348/348; Linux (WSL) CTest 349/349; `std_io_edge_cases`
+  includes overlapping SliceReader/SliceWriter cases; `--single-thread` smoke passed.
+- Performance/size: release `to_string(42)` control linked size 193,130 -> 192,866 bytes
+  (L1 local paired builds); offload copy cap bounds temporary memory for large calls; no
+  L1 runtime benchmark was run.
+
 #### build 946 — 2026-12-28
 
 `std.io` / `std.fs` audit fixes: cancellation safety, flush progress, seek overflow, Windows

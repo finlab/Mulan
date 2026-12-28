@@ -8,6 +8,8 @@ use std.cursors;
 use std.comptime;
 use cstd.errno;
 
+private extern void* memmove(void* destination, const void* source, usize count);
+
 // The blocking offload path needs the task runtime, which only exists on x86_64
 // Windows/Linux; other targets call the blocking primitives directly.
 #if not is_single_threaded and target_arch == TargetArch.X86_64 and target_os != TargetOS.MacOS {
@@ -287,7 +289,8 @@ public:
     public R into_inner() {
         this.pos = 0;
         this.limit = 0;
-        return this.inner;
+        // SAFETY: ownership of the inner reader moves out; the wrapper is invalid afterwards.
+        unsafe { return move this.inner; }
     }
 
     public Result<Option<isize>, IoError> read(byte[] buffer, isize offset, isize count) {
@@ -521,10 +524,11 @@ public:
         if this.pos >= this.len { return Ok(None); }
         isize n = this.len - this.pos;
         if n > count { n = count; }
-        isize i = 0;
-        while i < n {
-            buffer[offset + i] = this.data[this.begin + this.pos + i];
-            i += 1;
+        // SAFETY: source holds n readable bytes; destination holds count writable bytes.
+        unsafe {
+            memmove((buffer.ptr() + offset) as void*,
+                    (this.data.ptr() + this.begin + this.pos) as const void*,
+                    n as usize);
         }
         this.pos += n;
         return Ok(Some(n));
@@ -570,10 +574,11 @@ public:
         if this.pos >= this.data.length() { return Ok(0); }
         isize n = this.data.length() - this.pos;
         if n > count { n = count; }
-        isize i = 0;
-        while i < n {
-            this.data[this.pos + i] = buffer[offset + i];
-            i += 1;
+        // SAFETY: source holds n readable bytes; destination holds n writable bytes.
+        unsafe {
+            memmove((this.data.ptr() + this.pos) as void*,
+                    (buffer.ptr() + offset) as const void*,
+                    n as usize);
         }
         this.pos += n;
         return Ok(n);
@@ -830,6 +835,10 @@ public:
     #error "std.io: no standard-stream backend for this target"
 }
 
+// Offload jobs copy caller data into job-owned buffers; cap each job copy so a huge
+// single read/write does not double peak memory (short reads/writes are legal).
+internal const isize __OFFLOAD_IO_CHUNK = 65536;
+
 // Shared state for one offload read: the job owns the data buffer and releases its
 // reference when done; the waiting task keeps a reference while it copies the result.
 // Detaching on task cancellation is then memory-safe (the last release frees the state).
@@ -923,6 +932,7 @@ internal struct __OffloadReadState {
 
     private Result<isize, IoError> __std_read(ulong handle, byte* buffer, isize count) {
         if count <= 0 { return __std_read_sync(handle, buffer, count); }
+        if count > __OFFLOAD_IO_CHUNK { count = __OFFLOAD_IO_CHUNK; }
         __OffloadReadState* state = __offload_read_state_alloc(count);
         __offload_read_state_add_ref(state);
         Fiber<Result<isize, IoError>> job = null;
@@ -999,6 +1009,7 @@ internal struct __OffloadReadState {
 
     private Result<isize, IoError> __std_write(ulong handle, const byte* buffer, isize count) {
         if count <= 0 { return __std_write_sync(handle, buffer, count); }
+        if count > __OFFLOAD_IO_CHUNK { count = __OFFLOAD_IO_CHUNK; }
         byte* owned = null;
         // SAFETY: count > 0 raw allocation for the job-owned write copy.
         unsafe { owned = alloc_object_array<byte>(count); }
@@ -1135,6 +1146,20 @@ private:
     isize used;
     bool terminal;
     bool line_mode;
+    bool failed;
+    IoErrorKind error_kind;
+    int error_code;
+
+    private IoError __stored_error() const {
+        return IoError(kind = error_kind, raw_code = error_code);
+    }
+
+    private IoError __fail(IoErrorKind kind, int code) {
+        this.failed = true;
+        this.error_kind = kind;
+        this.error_code = code;
+        return IoError(kind = kind, raw_code = code);
+    }
 
 public:
     public Stdout() {
@@ -1144,6 +1169,9 @@ public:
         this.line_mode = this.terminal;
         this.buffer = new byte[DEFAULT_BUFFER_SIZE];
         this.used = 0;
+        this.failed = false;
+        this.error_kind = IoErrorKind.Other;
+        this.error_code = 0;
     }
 
     public bool is_terminal() const { return terminal; }
@@ -1153,6 +1181,7 @@ public:
            count > buffer.length() - offset {
             throw IndexException();
         }
+        if this.failed { return Err(this.__stored_error()); }
         if count == 0 { return Ok(0); }
         bool saw_newline = false;
         isize i = 0;
@@ -1190,6 +1219,7 @@ public:
     }
 
     public Result<Void, IoError> flush() {
+        if this.failed { return Err(this.__stored_error()); }
         isize done = 0;
         while done < this.used {
             Result<isize, IoError> step = Ok(0);
@@ -1201,17 +1231,17 @@ public:
                 Ok(n): {
                     if n <= 0 {
                         this.__drop_flushed(done);
-                        return Err(__io_error(IoErrorKind.WriteZero));
+                        return Err(this.__fail(IoErrorKind.WriteZero, 0));
                     }
                     if n > this.used - done {
                         this.__drop_flushed(done);
-                        return Err(__io_error(IoErrorKind.Other));
+                        return Err(this.__fail(IoErrorKind.Other, 0));
                     }
                     done += n;
                 }
                 Err(e): {
                     this.__drop_flushed(done);
-                    return Err(move e);
+                    return Err(this.__fail(e.kind, e.raw_code));
                 }
             }
         }
@@ -1220,6 +1250,10 @@ public:
     }
 
     public void __flush_best_effort() {
+        if this.failed {
+            this.used = 0;
+            return;
+        }
         isize done = 0;
         while done < this.used {
             Result<isize, IoError> step = Ok(0);

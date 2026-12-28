@@ -390,6 +390,7 @@ public struct FileOpenOptions {
 
     private Result<isize, IoError> __read_handle(ulong handle, byte* buffer, isize count) {
         if count <= 0 { return __os_read(handle, buffer, count); }
+        if count > __OFFLOAD_IO_CHUNK { count = __OFFLOAD_IO_CHUNK; }
         __OffloadReadState* state = __offload_read_state_alloc(count);
         __offload_read_state_add_ref(state);
         Fiber<Result<isize, IoError>> job = null;
@@ -467,6 +468,7 @@ public struct FileOpenOptions {
     private Result<isize, IoError> __write_handle(ulong handle, const byte* buffer,
                                                   isize count) {
         if count <= 0 { return __os_write(handle, buffer, count); }
+        if count > __OFFLOAD_IO_CHUNK { count = __OFFLOAD_IO_CHUNK; }
         byte* owned = null;
         // SAFETY: count > 0 raw allocation for the job-owned write copy.
         unsafe { owned = alloc_object_array<byte>(count); }

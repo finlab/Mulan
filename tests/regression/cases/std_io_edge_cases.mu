@@ -75,6 +75,35 @@ int main() {
         }
     }
 
+    // Overlapping SliceReader/SliceWriter copies behave like memmove.
+    {
+        byte[] d = [1, 2, 3, 4];
+        SliceReader sr = new SliceReader(d);
+        byte[] dst = d;
+        match sr.read(dst, 1, 3) {
+            Ok(Some(n)): {
+                if n != 3 or d[0] != 1 or d[1] != 1 or d[2] != 2 or d[3] != 3 {
+                    failures += 1;
+                }
+            }
+            _: { failures += 2; }
+        }
+        byte[] d2 = [1, 2, 3, 4];
+        SliceWriter sw = new SliceWriter(d2);
+        match sw.seek(1, SeekWhence.Start) {
+            Ok(_): { }
+            Err(_): { failures += 4; }
+        }
+        match sw.write(d2, 0, 3) {
+            Ok(n): {
+                if n != 3 or d2[0] != 1 or d2[1] != 1 or d2[2] != 2 or d2[3] != 3 {
+                    failures += 8;
+                }
+            }
+            Err(_): { failures += 16; }
+        }
+    }
+
     // BufferedReader.into_inner drops read-ahead bytes.
     {
         byte[] src = [10, 11, 12];
