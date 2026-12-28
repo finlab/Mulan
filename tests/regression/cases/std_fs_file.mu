@@ -135,6 +135,15 @@ int main() {
         match r {
             Ok(f): {
                 match f.write_string("tail") { Ok(_): { } Err(_): { failures += 5000; } }
+                match f.tell() {
+                    Ok(p): { if p != 20 { failures += 5001; } }
+                    Err(_): { failures += 5002; }
+                }
+                match f.flush() { Ok(_): { } Err(_): { failures += 5003; } }
+                match f.tell() {
+                    Ok(p): { if p != 20 { failures += 5004; } }
+                    Err(_): { failures += 5005; }
+                }
                 match f.close() { Ok(_): { } Err(_): { failures += 6000; } }
             }
             Err(_): { failures += 7000; }
@@ -225,6 +234,15 @@ int main() {
                 match f.close() { Ok(_): { } Err(_): { failures += 24000; } }
             }
             Err(_): { failures += 25000; }
+        }
+    }
+
+    // 10. embedded NUL in path must be rejected (no truncation to a prefix file)
+    {
+        Result<File, IoError> r = File.open("mulan_std_fs_file_test.tmp\u{0000}junk", { readable = true });
+        match r {
+            Ok(f): { failures += 26000; }
+            Err(e): { if e.kind != IoErrorKind.InvalidInput { failures += 27000; } }
         }
     }
 

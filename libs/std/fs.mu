@@ -30,6 +30,22 @@ public struct FileOpenOptions {
     public const isize buffer_size = 8192;
 }
 
+// OS path APIs take NUL-terminated strings; an embedded NUL would silently truncate the
+// path to a different file, so reject it before conversion/copying.
+private bool __path_has_nul(const String path) {
+    const isize len = path.length();
+    // SAFETY: path bytes are readable for len.
+    unsafe {
+        byte* raw = path.__bytes_data();
+        isize i = 0;
+        while i < len {
+            if raw[i] == 0 { return true; }
+            i += 1;
+        }
+    }
+    return false;
+}
+
 // ---------------------------------------------------------------------------
 // Platform raw file primitives. All return Result and never throw.
 // handle is an opaque pointer-sized value: Windows HANDLE or POSIX fd.
@@ -73,6 +89,9 @@ public struct FileOpenOptions {
     }
 
     private Result<ulong, IoError> __os_open(const String path, FileOpenOptions options) {
+        if __path_has_nul(path) {
+            return Err(IoError(kind = IoErrorKind.InvalidInput, raw_code = 0));
+        }
         const isize len = path.length();
         byte* raw = null;
         // SAFETY: the string stays alive during the conversion; bytes are readable for len.
@@ -257,6 +276,9 @@ public struct FileOpenOptions {
     }
 
     private Result<ulong, IoError> __os_open(const String path, FileOpenOptions options) {
+        if __path_has_nul(path) {
+            return Err(IoError(kind = IoErrorKind.InvalidInput, raw_code = 0));
+        }
         const isize len = path.length();
         byte[] cpath = new byte[len + 1];
         // SAFETY: copy path bytes and NUL-terminate; path stays alive during the copy.
@@ -968,6 +990,14 @@ public:
 
     public Result<isize, IoError> tell() {
         if this.closed { throw InvalidOperationException(); }
+        if this.append and this.wlen > 0 {
+            // Buffered append data lands at the file end, not at the current OS position.
+            match __seek_handle(this.handle, 0, SeekWhence.End) {
+                Ok(end): { return Ok(end + this.wlen); }
+                Err(e): { return Err(move e); }
+            }
+            return Err(__io_error(IoErrorKind.Other));
+        }
         match __seek_handle(this.handle, 0, SeekWhence.Current) {
             Ok(raw): {
                 isize unread = this.rlimit - this.rpos;
