@@ -21,7 +21,13 @@ class Item : Pick {
     int tag() const { return base; }
 }
 
-int via_value(dynamic Pick p) {
+int via_long(dynamic Pick p) {
+    return p.pick(2 as long);
+}
+
+int via_literal(dynamic Pick p) {
+    // An unsuffixed `int` literal is exact for `const ref int`, so the reference
+    // signature wins over the widening `long` overload.
     return p.pick(2);
 }
 
@@ -33,9 +39,10 @@ int via_const(dynamic Pick p) {
 int main() {
     Item item = new Item(10);
     dynamic Pick p = item;
-    if (via_value(p) != 12) { return 1; }
-    if (via_const(p) != 7) { return 2; }
-    if (p.pick(true) != 10) { return 3; }
-    if (p.tag() != 10) { return 4; }
+    if (via_long(p) != 12) { return 1; }
+    if (via_literal(p) != 8) { return 2; }
+    if (via_const(p) != 7) { return 3; }
+    if (p.pick(true) != 10) { return 4; }
+    if (p.tag() != 10) { return 5; }
     return 0;
 }

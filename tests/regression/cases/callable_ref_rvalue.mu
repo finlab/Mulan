@@ -4,5 +4,6 @@ type Reader = (const ref int) => int;
 
 int main() {
     Reader f = lambda (const ref int x) => x;
-    return f(3);
+    if f(3) != 3 { return 1; }
+    return 0;
 }

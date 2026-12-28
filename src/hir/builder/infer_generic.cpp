@@ -304,11 +304,12 @@ std::optional<TypeId> HirBuilder::infer_generic_decl_return(
     if (argument == nullptr) return true;
     const hir::ParamMode param = param_mode(ast_mode);
     if (param == hir::ParamMode::Value || param == hir::ParamMode::Const) return true;
+    // `const ref` binds lvalues, prvalues (materialized temporaries) and `move x` offers.
+    if (param == hir::ParamMode::ConstRef) return true;
     const bool move_expr = unwrap_move_expr(argument) != nullptr;
     const bool is_place = place_capable_expr(*argument);
     const bool is_const = is_place && guess_place_is_const(*argument);
     if (param == hir::ParamMode::Ref) return is_place && !is_const && !move_expr;
-    if (param == hir::ParamMode::ConstRef) return is_place && !move_expr;
     if (param == hir::ParamMode::Move) return move_expr || !is_place;
     return true;
   };

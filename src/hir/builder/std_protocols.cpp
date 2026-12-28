@@ -70,8 +70,8 @@ bool HirBuilder::build_builtin_protocol_call(const ast::CallExpr& call,
       return true;
     }
     // IEqual.equals takes `const ref Self`: bind the argument like a normal call so
-    // rvalues/move expressions are rejected and lvalues/implicit conversions behave the
-    // same as for any other IEqual implementation, then read the bound value.
+    // lvalues, prvalues, `move` offers and implicit conversions behave the same as for
+    // any other IEqual implementation, then read the bound value.
     const hir::HirLocal other_param{InternedString{}, types_.pointer_to(base), true,
                                     true, span, true, hir::ParamMode::ConstRef};
     HirExprId arg_ptr = build_argument(*call.args[0], other_param, span);

@@ -721,9 +721,7 @@ std::optional<FuncId> HirBuilder::choose_overload(
             function.locals[function.params[first_param + i].value()];
         const bool prvalue = arguments[i].category == CallArgumentCategory::Prvalue ||
                              arguments[i].category == CallArgumentCategory::MoveArg;
-        if ((parameter.mode == hir::ParamMode::Ref ||
-             parameter.mode == hir::ParamMode::ConstRef) &&
-            prvalue) {
+        if (parameter.mode == hir::ParamMode::Ref && prvalue) {
           ref_from_temporary = true;
           break;
         }

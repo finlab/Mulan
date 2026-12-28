@@ -146,8 +146,8 @@ std::vector<HirBuilder::CallArgumentInfo> HirBuilder::classify_call_arguments(
 
 std::optional<int> HirBuilder::argument_mode_rank(CallArgumentCategory category,
                                                   hir::ParamMode mode) {
-  // Feasibility follows S06.3.R01.3 (Mulan place rules); the returned code is only used by
-  // quality_dominates for C++ reference-binding tie-breaks.
+  // Feasibility follows S06.3.R01.3 (Mulan argument rules); the returned code is only used
+  // by quality_dominates for C++ reference-binding tie-breaks.
   switch (category) {
     case CallArgumentCategory::MutableLvalue:
       if (mode == hir::ParamMode::Ref) return 2;
@@ -161,6 +161,7 @@ std::optional<int> HirBuilder::argument_mode_rank(CallArgumentCategory category,
     case CallArgumentCategory::Prvalue:
     case CallArgumentCategory::MoveArg:
       if (mode == hir::ParamMode::Move) return 3;
+      if (mode == hir::ParamMode::ConstRef) return 1;
       if (mode == hir::ParamMode::Value || mode == hir::ParamMode::Const) return 0;
       return std::nullopt;
   }
@@ -283,11 +284,9 @@ std::optional<std::vector<std::pair<int, int>>> HirBuilder::rank_call_arguments(
       conversion_rank = (!natural.valid() || target != natural) ? 1 : 2;
     } else if (arguments[i].has_type && !exact) {
       if (parameters[i].mode == hir::ParamMode::ConstRef &&
-          arguments[i].category != CallArgumentCategory::Prvalue &&
-          arguments[i].category != CallArgumentCategory::MoveArg &&
           can_implicitly_convert(arguments[i].type, referent)) {
-        // A const ref parameter accepts an implicitly converted lvalue through a
-        // call-lifetime temporary.
+        // A const ref parameter accepts any value category through an implicitly
+        // converted temporary materialized at the call site.
         conversion_rank = 0;
       } else if (pointer_binding || types_.implicitly_convertible(arguments[i].type, referent)) {
         if (!types_.implicitly_convertible(arguments[i].type, referent) || pointer_binding) {

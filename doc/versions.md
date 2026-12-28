@@ -6690,6 +6690,34 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 951 — 2026-12-29
+
+Allow `const ref T` parameters to bind prvalues and non-consuming `move x` offers.
+
+- **Semantics (S06.1.R02, S06.3.R01, S06.4.R01, S04.6.R04, S07.2.R08, S07.4.R02, decision 180)**:
+  `const ref T` accepts mutable/const lvalues, prvalues (literals, call/constructor results,
+  block values) and `move x`; prvalues and implicit-conversion arguments materialize a hidden
+  `$tmp_ref_arg` place bound until the end of the full expression. `move x` bound to `const ref`
+  is an unconsumed move offer: no move happens, the source stays valid; the offer must still be
+  a valid move source (non-const, movable). `ref T` still requires a mutable lvalue; local
+  `ref`/`const ref` bindings (decision 115) keep rejecting temporaries.
+- **Overload resolution**: `const ref` is feasible for prvalues/`move x`; `move T` outranks
+  `const ref T`; by-value ties with any reference mode remain ambiguous; implicit conversion
+  candidates cover all value categories; generic `const ref T` infers `T` from prvalue/move
+  offers; callable/delegate/interface/static-operator/IEqual paths share the rule.
+- **Lifetime**: condition materializations in `if`/`while`/`for` are scoped to the condition
+  full-expression and rebuilt per loop iteration (the `if` condition is evaluated into a hidden
+  `$cond` block before branches run).
+- **Tests**: promoted `const_ref_temporary`, `callable_ref_rvalue`, `iequal_rvalue_arg`; added
+  `const_ref_prvalue`, `const_ref_lifetime`, `const_ref_stdlib` and negative
+  `const_ref_move_const`, `const_ref_move_nomove`, `ref_move_offer`,
+  `const_ref_return_temporary`, `overload_prvalue_vs_constref_ambiguous`; updated
+  `interface_overload` (`int` literal now selects `const ref int`). Windows clean build zero
+  warnings, full CTest 348/348 (unit 712/712, regression 1714/1714); Linux (WSL) full CTest
+  349/349; conformance check passes.
+- **Performance/size**: front-end/HIR-only change; no runtime, layout, ABI, or codegen change.
+  No L1 benchmark or linked-size comparison was run, so no faster/smaller claim is made.
+
 #### build 950 — 2026-12-29
 
 Compute `para` expression element types by S02.3.R10 common type instead of the first

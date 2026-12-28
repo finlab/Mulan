@@ -55,9 +55,14 @@ HirExprId HirBuilder::build_argument(const ast::Expr& argument,
   }
   // A `move` parameter is a reference to the caller's value: the call site writes
   // `move x` (or passes a temporary) and the callee may move out of that storage. The
-  // source stays alive and is destroyed by its owner (S06.1.R02.2).
+  // source stays alive and is destroyed by its owner (S06.1.R02.2). A `const ref`
+  // parameter accepts a `move x` offer without consuming it: the binding is read-only
+  // and the source stays readable and valid.
   const ast::Expr* move_argument =
-      parameter.mode == hir::ParamMode::Move ? unwrap_move_expr(&argument) : nullptr;
+      (parameter.mode == hir::ParamMode::Move ||
+       parameter.mode == hir::ParamMode::ConstRef)
+          ? unwrap_move_expr(&argument)
+          : nullptr;
   const ast::Expr* bound_ptr = &argument;
   if (move_argument != nullptr) {
     bound_ptr = static_cast<const ast::UnaryExpr*>(move_argument)->operand;
@@ -74,6 +79,10 @@ HirExprId HirBuilder::build_argument(const ast::Expr& argument,
     if (!handled) place.reset();
   }
   if (!place) {
+    if (move_argument != nullptr && parameter.mode == hir::ParamMode::ConstRef) {
+      error(span, DiagId::SemaUnsupported, "'move' needs a variable name");
+      return make_error(span);
+    }
     if (parameter.mode == hir::ParamMode::Move && move_argument == nullptr) {
       // A temporary argument is materialized once; the callee binds to that storage and
       // may move out of it, which the temporary's own destruction then observes.
@@ -83,6 +92,23 @@ HirExprId HirBuilder::build_argument(const ast::Expr& argument,
       const TypeId type = unit_.expr(value).type;
       const LocalId temp = add_local(interner_.intern("$tmp_move_arg"), type, false,
                                      false, span, false);
+      pending_stmts_.push_back(
+          unit_.add_stmt(span, hir::HirLocalDecl{temp, value}));
+      const hir::HirPlace temp_place{temp, {}};
+      return unit_.add_expr(parameter.type, span, hir::HirAddressOf{temp_place});
+    }
+    if (parameter.mode == hir::ParamMode::ConstRef) {
+      // A prvalue argument is materialized once into a hidden temporary place whose
+      // lifetime ends with the full expression (S06.1.R02).
+      const TypeId referent =
+          types_.is_pointer(parameter.type) ? types_.info(parameter.type).element
+                                            : parameter.type;
+      HirExprId value = build_expr(argument, referent);
+      if (!value.valid()) return make_error(span);
+      const TypeId value_type = unit_.expr(value).type;
+      if (types_.is_error(value_type)) return make_error(span);
+      const LocalId temp = add_local(interner_.intern("$tmp_ref_arg"), value_type,
+                                     false, false, span, false);
       pending_stmts_.push_back(
           unit_.add_stmt(span, hir::HirLocalDecl{temp, value}));
       const hir::HirPlace temp_place{temp, {}};
@@ -106,6 +132,25 @@ HirExprId HirBuilder::build_argument(const ast::Expr& argument,
   if (parameter.mode == hir::ParamMode::Ref ||
       parameter.mode == hir::ParamMode::Move) {
     check_const_object_write(*place, span);
+  }
+  if (parameter.mode == hir::ParamMode::ConstRef && move_argument != nullptr) {
+    // `move x` is a move request: reject an offer from a const or non-movable place even
+    // though this parameter does not consume it (S06.1.R02, S07.4.R02).
+    const TypeId offer_type = place_type(*place);
+    if (!types_.is_error(offer_type)) {
+      if (types_.is_const(offer_type) || place_is_const(*place)) {
+        error(span, DiagId::SemaConstAssignment, "cannot move a const value");
+      } else if (types_.kind(offer_type) == TypeKind::Struct ||
+                 types_.kind(offer_type) == TypeKind::Variant ||
+                 types_.kind(offer_type) == TypeKind::Union ||
+                 types_.kind(offer_type) == TypeKind::Array) {
+        std::unordered_set<std::uint32_t> seen;
+        if (!type_movable(offer_type, seen)) {
+          error(span, DiagId::SemaUnsupported,
+                "cannot move a value of a nomove type");
+        }
+      }
+    }
   }
   // A ref/const-ref/move argument hands the callee the address of the place. A mutable
   // shared-class field, or the constructor's `this`, thereby escapes the lock discipline
@@ -192,7 +237,7 @@ HirExprId HirBuilder::build_argument(const ast::Expr& argument,
     if (parameter.mode == hir::ParamMode::ConstRef &&
         can_implicitly_convert(types_.unqualified(actual_type),
                                types_.unqualified(referent))) {
-      // An implicit conversion of an lvalue produces a callee-lifetime temporary; the
+      // An implicit conversion of an lvalue produces a full-expression temporary; the
       // const ref binds to that temporary instead of the mismatched source place.
       HirExprId value = unit_.add_expr(actual_type, span, hir::HirPlaceRead{*place});
       if (convert_to(value, referent, true)) {
@@ -523,14 +568,28 @@ HirExprId HirBuilder::build_generic_ref_argument(
     std::optional<InternedString> type_parameter, Span span) {
   TypeId referent = types_.error_type();
   const ast::Expr* value_expr = &argument;
-  if (parameter.mode == ast::ParamMode::Move) {
+  if (parameter.mode == ast::ParamMode::Move ||
+      parameter.mode == ast::ParamMode::ConstRef) {
     if (const ast::Expr* move = unwrap_move_expr(&argument)) {
       value_expr = static_cast<const ast::UnaryExpr*>(move)->operand;
     }
   }
   if (type_parameter.has_value()) {
-    if (const auto bound = type_bindings_.find(*type_parameter);
-        bound != type_bindings_.end()) {
+    const auto bound = type_bindings_.find(*type_parameter);
+    const bool concrete_bound =
+        bound != type_bindings_.end() && types_.valid(bound->second) &&
+        !types_.contains_infer(bound->second);
+    if (concrete_bound) {
+      referent = bound->second;
+    } else if (const auto inferred = infer_expr_type(*value_expr);
+               inferred.has_value() && types_.valid(*inferred) &&
+               !types_.is_error(*inferred) && !types_.is_void(*inferred) &&
+               !types_.is_null(*inferred)) {
+      // A prvalue (or move offer) carries its own type; bind the type parameter from it
+      // so the argument can be materialized as a temporary of the concrete referent.
+      referent = types_.unqualified(*inferred);
+      type_bindings_[*type_parameter] = referent;
+    } else if (bound != type_bindings_.end()) {
       referent = bound->second;
     } else if (place_capable_expr(*value_expr)) {
       if (std::optional<hir::HirPlace> place = resolve_place(*value_expr)) {
