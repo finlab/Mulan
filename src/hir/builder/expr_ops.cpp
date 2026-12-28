@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Zhang Guolong
 
-// owns:      unary, conditional, cast, is, question, sizeof, and offsetof lowering
+// owns:      unary, cast, is, question, sizeof, and offsetof lowering
 // not:       literal/name/call expression lowering
 // pass:      sema → hir
 // concept:   operator expressions
@@ -282,51 +282,6 @@ HirExprId HirBuilder::build_unary_expression(const ast::Expr& expr, TypeId expec
   return make_error(expr.span);
 }
 
-HirExprId HirBuilder::build_conditional_expression(const ast::Expr& expr, TypeId expected) {
-  const auto finish = [&](HirExprId id) { return coerce(id, expected, expr.span); };
-  const auto add = [&](TypeId type, hir::HirExprData data) {
-    return unit_.add_expr(type, expr.span, std::move(data));
-  };
-  if (expr.kind == ast::NodeKind::Conditional) {
-        const auto& conditional = static_cast<const ast::ConditionalExpr&>(expr);
-        const HirExprId condition = build_expr(*conditional.condition, types_.bool_type());
-        if (!types_.is_bool(unit_.expr(condition).type) && !types_.is_error(unit_.expr(condition).type)) {
-          error(expr.span, DiagId::SemaTypeMismatch, "'?:' condition must be bool");
-        }
-        // Branch-local move state: each arm may consume a value independently; after the
-        // conditional the union (possibly moved) applies (strict merge).
-        const auto initial_moved = moved_places_;
-        // Both branches see the target type: constructs that need it to resolve (bare
-        // variant alternatives such as `None`, an empty array literal `[]`) otherwise fail
-        // inside a conditional. The join below still derives the result from both branches.
-        const TypeId branch_expected =
-            types_.valid(expected) ? resolve_target_expected(expected) : TypeId{};
-        HirExprId then_expr = build_expr(*conditional.then_expr, branch_expected);
-        auto then_moved = std::move(moved_places_);
-        moved_places_ = initial_moved;
-        HirExprId else_expr = build_expr(*conditional.else_expr, branch_expected);
-        auto else_moved = std::move(moved_places_);
-        moved_places_ = std::move(then_moved);
-        moved_places_.insert(else_moved.begin(), else_moved.end());
-        TypeId then_type = unit_.expr(then_expr).type;
-        TypeId else_type = unit_.expr(else_expr).type;
-        TypeId type = types_.error_type();
-        if (then_type == else_type) {
-          type = then_type;
-        } else if (convert_to(else_expr, then_type)) {
-          type = then_type;
-        } else if (convert_to(then_expr, else_type)) {
-          type = else_type;
-        } else {
-          error(expr.span, DiagId::NoCommonType,
-                "'?:' branches have no common type: '" + type_name(then_type) + "' and '" +
-                    type_name(else_type) + "'");
-        }
-        return finish(add(type, hir::HirConditional{condition, then_expr, else_expr}));
-  }
-  return make_error(expr.span);
-}
-
 HirExprId HirBuilder::build_is_expression(const ast::Expr& expr, TypeId expected) {
   const auto finish = [&](HirExprId id) { return coerce(id, expected, expr.span); };
   const auto add = [&](TypeId type, hir::HirExprData data) {
@@ -336,7 +291,7 @@ HirExprId HirBuilder::build_is_expression(const ast::Expr& expr, TypeId expected
         const auto& is_expr = static_cast<const ast::IsExpr&>(expr);
         if (!is_expr.bindings.empty()) {
           error(expr.span, DiagId::SemaUnsupported,
-                "'is' bindings are only allowed in an if condition");
+                "'is' bindings are only allowed in an if-statement condition");
           return make_error(expr.span);
         }
         const HirExprId value = build_expr(*is_expr.value, TypeId{});

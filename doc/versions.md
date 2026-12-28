@@ -6690,6 +6690,43 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 948 — 2026-12-28
+
+Block-style `if` expressions replace infix conditional expressions; unified value-block
+divergence rule.
+
+- **Syntax (`04 S04.1.R04`)**: `a if c else b` is removed. `if cond { ... } else { ... }`
+  (with `else if` chains and multi-statement branches) is the only conditional expression
+  form; it is accepted only as a local declaration initializer (not `ref`/`const ref`), a
+  simple `=` RHS, a `return` operand, or the final value statement of an expression-position
+  block (`if`/`match`/`para`/`unsafe` value blocks). Other positions report
+  `E_IF_EXPR_CONTEXT`; `else` is mandatory; the condition must be `bool` and does not accept
+  `is` bindings. `if`-expression results are prvalues; only the selected branch is evaluated.
+- **Unified divergence (`05 S05.1.R05`)**: a conservative definitely-diverging predicate
+  (`return`/`throw`/`break`/`continue`, diverging blocks, two-branch `if`, all-diverging
+  `match`/`try`, infinite `while true`/`for (;;)` without reachable `break`, diverging `if`
+  expressions, any diverging `para` section, diverging `unsafe` blocks/locks; `?`, calls and
+  possibly-zero-trip loops are not divergence) applies uniformly to `if` branches, `match`
+  expression arms, `para`/`para for` expression sections/bodies and `unsafe` value blocks.
+  Diverging value blocks need no trailing value statement and do not emit missing-value
+  diagnostics; common-type joining ignores diverging branches/arms/sections; all-diverging
+  expressions are bottom and require a known expected type. Move/initialization merge only
+  over reachable branches. Parser/HIR/`infer_expr`/match/para/unsafe builders updated;
+  `pending_stmts_` of unselected branches stay branch-local (fixes previous materialization
+  hoisting bug; regression `if_expr_pending`).
+- **AST/parser**: `ConditionalExpr` replaced by `IfExpr` (`NodeKind::IfExpr`); new
+  `parse_if_expression` and `if_expression_ends_block` lookahead; `parse_value_expression`
+  accepts `if`; `parse_match_arm_body` accepts single-statement `if` expression arms; new
+  diagnostics `E_IF_EXPR_CONTEXT`, `E_IF_EXPR_NO_VALUE`; `src/hir/builder/if_expr.cpp` and
+  `divergence.cpp` added.
+- **Migration**: all `libs/` and `tests/` uses of the old infix conditional were rewritten;
+  non-whitelisted expression positions were hoisted to locals or `if` statements.
+- **Tests**: new regressions `if_expression`, `if_expr_pending`, `value_block_divergence`;
+  new negative cases `if_expr_context`, `if_expr_no_value`, `if_expr_missing_else`,
+  `if_expr_both_diverge_auto`, `if_expr_old_syntax`; `ternary*`, `ternary_copy`,
+  `conditional_expected_type`, `copy_positions` retain their prior output. Windows full
+  CTest 348/348 (unit 712/712, regression 1698/1698); Linux (WSL) full CTest 349/349.
+
 #### build 947 — 2026-12-28
 
 Second `std.io` / `std.fs` audit fixes: Stdout error latching, offload copy cap,

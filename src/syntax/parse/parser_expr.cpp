@@ -64,21 +64,10 @@ constexpr const char* kChainedComparisonError =
 
 }  // namespace
 
-ast::Expr* Parser::parse_expression() { return parse_conditional(); }
-
-// Python-style conditional: `value if condition else otherwise`; right associative.
-ast::Expr* Parser::parse_conditional() {
+ast::Expr* Parser::parse_expression() {
   NestingGuard guard(*this);
   if (!guard.ok()) return nullptr;
-  const Span start = peek().span;
-  ast::Expr* value = parse_or();
-  if (!match(TokenKind::KwIf)) return value;
-
-  ast::Expr* condition = parse_or();
-  if (!expect(TokenKind::KwElse, "'else' in a conditional expression")) return nullptr;
-  ast::Expr* otherwise = parse_conditional();
-  if (value == nullptr || condition == nullptr || otherwise == nullptr) return nullptr;
-  return program_.make<ast::ConditionalExpr>(finish(start), condition, value, otherwise);
+  return parse_or();
 }
 
 ast::Expr* Parser::parse_or() {
@@ -436,6 +425,13 @@ ast::Expr* Parser::parse_primary() {
                                                token.block_string, token.invalid_escape);
     case TokenKind::KwPara:
       return parse_para_expression();
+    case TokenKind::KwIf: {
+      error(token, DiagId::IfExprContext,
+            "an if expression is only allowed as a local declaration initializer, "
+            "a simple '=' assignment RHS, a return operand, or a final value statement");
+      advance();
+      return nullptr;
+    }
     case TokenKind::KwUnsafe: {
       error(token, DiagId::UnsafeValueContext,
             "an unsafe value block is only allowed as a local declaration initializer, "

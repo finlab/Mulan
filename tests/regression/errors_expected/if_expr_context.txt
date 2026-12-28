@@ -1,0 +1,1 @@
+@error E_IF_EXPR_CONTEXT

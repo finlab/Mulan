@@ -100,6 +100,8 @@ void HirBuilder::check_default_member_initializer_order(
     }
     return expr;
   };
+  std::function<void(const ast::BlockStmt*)> walk_block;
+  std::function<void(const ast::Stmt*)> walk_stmt;
   std::function<void(const ast::Expr*)> walk = [&](const ast::Expr* expr) {
     if (expr == nullptr) return;
     switch (expr->kind) {
@@ -125,11 +127,15 @@ void HirBuilder::check_default_member_initializer_order(
         walk(binary.rhs);
         return;
       }
-      case ast::NodeKind::Conditional: {
-        const auto& cond = static_cast<const ast::ConditionalExpr&>(*expr);
-        walk(cond.condition);
-        walk(cond.then_expr);
-        walk(cond.else_expr);
+      case ast::NodeKind::IfExpr: {
+        const auto& if_expr = static_cast<const ast::IfExpr&>(*expr);
+        walk(if_expr.condition);
+        walk_block(if_expr.then_branch);
+        if (if_expr.else_if != nullptr) {
+          walk(static_cast<const ast::Expr*>(if_expr.else_if));
+        } else {
+          walk_block(if_expr.else_branch);
+        }
         return;
       }
       case ast::NodeKind::Call: {
@@ -183,6 +189,89 @@ void HirBuilder::check_default_member_initializer_order(
       default:
         return;
     }
+  };
+  walk_stmt = [&](const ast::Stmt* stmt) {
+    if (stmt == nullptr) return;
+    switch (stmt->kind) {
+      case ast::NodeKind::Block:
+        walk_block(static_cast<const ast::BlockStmt*>(stmt));
+        return;
+      case ast::NodeKind::ExprStmt:
+        walk(static_cast<const ast::ExprStmt*>(stmt)->expr);
+        return;
+      case ast::NodeKind::DeclStmt: {
+        const auto& decl = static_cast<const ast::DeclStmt&>(*stmt);
+        walk(decl.init);
+        for (const auto& [name, extra] : decl.extra_declarators) {
+          (void)name;
+          walk(extra);
+        }
+        return;
+      }
+      case ast::NodeKind::AssignStmt: {
+        const auto& assign = static_cast<const ast::AssignStmt&>(*stmt);
+        walk(assign.target);
+        walk(assign.value);
+        return;
+      }
+      case ast::NodeKind::Return:
+        walk(static_cast<const ast::ReturnStmt&>(*stmt).value);
+        return;
+      case ast::NodeKind::ThrowStmt:
+        walk(static_cast<const ast::ThrowStmt&>(*stmt).value);
+        return;
+      case ast::NodeKind::IfStmt: {
+        const auto& if_stmt = static_cast<const ast::IfStmt&>(*stmt);
+        walk(if_stmt.condition);
+        walk_block(if_stmt.then_branch);
+        walk_stmt(if_stmt.else_branch);
+        return;
+      }
+      case ast::NodeKind::WhileStmt: {
+        const auto& while_stmt = static_cast<const ast::WhileStmt&>(*stmt);
+        walk(while_stmt.condition);
+        walk_block(while_stmt.body);
+        return;
+      }
+      case ast::NodeKind::ForStmt: {
+        const auto& for_stmt = static_cast<const ast::ForStmt&>(*stmt);
+        walk_stmt(for_stmt.init);
+        walk(for_stmt.condition);
+        walk_stmt(for_stmt.step);
+        walk_block(for_stmt.body);
+        return;
+      }
+      case ast::NodeKind::MatchStmt: {
+        const auto& match_stmt = static_cast<const ast::MatchStmt&>(*stmt);
+        walk(match_stmt.scrutinee);
+        for (const ast::MatchArmAst& arm : match_stmt.arms) {
+          walk(arm.guard);
+          walk_stmt(arm.body != nullptr ? static_cast<const ast::Stmt*>(arm.body)
+                                        : arm.single);
+        }
+        return;
+      }
+      case ast::NodeKind::UnsafeStmt:
+        walk_block(static_cast<const ast::UnsafeStmt&>(*stmt).body);
+        return;
+      case ast::NodeKind::LockStmt:
+        walk_block(static_cast<const ast::LockStmt&>(*stmt).body);
+        return;
+      case ast::NodeKind::TryStmt: {
+        const auto& try_stmt = static_cast<const ast::TryStmt&>(*stmt);
+        walk_block(try_stmt.body);
+        for (const ast::CatchClause& clause : try_stmt.catches) {
+          walk_block(clause.body);
+        }
+        return;
+      }
+      default:
+        return;
+    }
+  };
+  walk_block = [&](const ast::BlockStmt* block) {
+    if (block == nullptr) return;
+    for (const ast::Stmt* stmt : block->stmts) walk_stmt(stmt);
   };
   walk(&value_expr);
 }

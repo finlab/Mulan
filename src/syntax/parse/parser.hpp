@@ -145,6 +145,7 @@ class Parser {
   ast::Stmt* parse_expr_statement(bool consume_semicolon = true);
   ast::Stmt* make_increment(ast::Expr* target, Span span, bool increment);
   ast::Stmt* parse_if_statement();
+  ast::Expr* parse_if_expression();
   ast::Stmt* parse_while_statement();
   ast::Stmt* parse_for_statement();
   ast::Stmt* parse_for_in_statement(bool is_para = false,
@@ -171,6 +172,7 @@ class Parser {
   [[nodiscard]] bool at_decl_statement() const;
   [[nodiscard]] bool para_postfix_expression_ahead() const;
   [[nodiscard]] bool keyword_construct_ends_block() const;
+  [[nodiscard]] bool if_expression_ends_block() const;
   [[nodiscard]] bool generic_decl_ahead(std::size_t less_pos) const;
   std::vector<ast::Param> parse_params(bool* variadic = nullptr);
   ast::ConstraintExpr* parse_constraint();
@@ -187,7 +189,6 @@ class Parser {
 
   // expressions
   ast::Expr* parse_expression();
-  ast::Expr* parse_conditional();
   ast::Expr* parse_or();
   ast::Expr* parse_and();
   ast::Expr* parse_not();
@@ -217,7 +218,7 @@ class Parser {
   // statement before `}` may omit its semicolon (05 S05.1.R04).
   bool allow_trailing_semicolon_elision_ = false;
   // True while parsing the body of an expression-position value block; a final statement
-  // that starts with `match`/`para` is parsed as its expression form.
+  // that starts with `match`/`para`/`if` is parsed as its expression form.
   bool value_block_context_ = false;
   // Nesting depth of `unsafe` blocks; a value-form unsafe block is only legal at depth 0.
   std::size_t unsafe_block_depth_ = 0;

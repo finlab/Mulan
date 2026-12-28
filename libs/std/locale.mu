@@ -140,7 +140,7 @@ public:
         const isize total = tag.length();
         if total == 0 { return Err(LocaleParseError(byte_offset = 0)); }
         const isize first_dash = __find_dash(tag, 0);
-        const isize lang_end = total if first_dash < 0 else first_dash;
+        const isize lang_end = if first_dash < 0 { total } else { first_dash };
         if lang_end < 2 or lang_end > 3 or not __all_alpha(tag, 0, lang_end) {
             return Err(LocaleParseError(byte_offset = 0));
         }
@@ -159,7 +159,7 @@ public:
                 return Err(LocaleParseError(byte_offset = first_dash));
             }
             const isize second_dash = __find_dash(tag, seg_start);
-            const isize seg_end = total if second_dash < 0 else second_dash;
+            const isize seg_end = if second_dash < 0 { total } else { second_dash };
             const isize seg_len = seg_end - seg_start;
             bool has_script = false;
             if seg_len == 4 and __all_alpha(tag, seg_start, seg_len) {

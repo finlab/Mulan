@@ -19,9 +19,10 @@ int main() {
     if mixed != 3.0 { return 2; }
 
     // Conditional branches take their common type.
-    double c = 1.5 if i < 2 else 2;
+    double c = if i < 2 { 1.5 } else { 2 };
     if c != 1.5 { return 3; }
-    double cg = max(0.0, 1.5 if i < 2 else 2);
+    double cond_value = if i < 2 { 1.5 } else { 2 };
+    double cg = max(0.0, cond_value);
     if cg != 1.5 { return 4; }
 
     // Match-expression arms take their common type.

@@ -16,8 +16,8 @@ int main() {
     unsafe {
         Option<int> a = Some(3);
         Option<int> b = None;
-        int a_some = 1 if a.is_some() else 0;
-        int b_some = 1 if b.is_some() else 0;
+        int a_some = if a.is_some() { 1 } else { 0 };
+        int b_some = if b.is_some() { 1 } else { 0 };
         printf(c"%d %d %d %d\n", a_some, b_some, a.unwrap_or(-1), b.unwrap_or(-1));
 
         // map and a match-based and_then both keep `None` as `None`.
@@ -32,7 +32,8 @@ int main() {
             Some(v): half(v);
             None: None;
         };
-        printf(c"%d\n", 1 if odd_chained.is_none() else 0);
+        int odd_none = if odd_chained.is_none() { 1 } else { 0 };
+        printf(c"%d\n", odd_none);
 
         // A String payload is owned by the option and released with it.
         {

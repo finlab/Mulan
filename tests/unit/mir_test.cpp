@@ -119,7 +119,7 @@ MU_TEST(mir, lowers_local_declaration) {
 }
 
 MU_TEST(mir, lowers_conditional_to_a_cfg) {
-  LoweredMir lowered("int f(bool c) { return 1 if c else 2; }\n");
+  LoweredMir lowered("int f(bool c) { return if c { 1 } else { 2 }; }\n");
   CHECK(!lowered.diag.has_errors());
   const muc::mir::MirFunction& function = lowered.function();
   CHECK_EQ(function.blocks.size(), 4u);  // entry, then, else, join
@@ -422,7 +422,7 @@ MU_TEST(mir, lowers_dynamic_is_and_as) {
       "interface I { int get() const; }\n"
       "const class A : I, Exception { private int v; A(int x) { v = x; } int get() const { return v; } }\n"
       "int main() { A a = new A(5); dynamic I d = a; A e = d as A; "
-      "return 1 if d is A else 0; }\n");
+      "return if d is A { 1 } else { 0 }; }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
   const std::string dump = lowered.dump();
@@ -562,7 +562,7 @@ MU_TEST(mir, verifier_rejects_use_before_initialization) {
 }
 
 MU_TEST(mir, verifier_rejects_invalid_branch_targets) {
-  LoweredMir lowered("int f(bool c) { return 1 if c else 2; }\n");
+  LoweredMir lowered("int f(bool c) { return if c { 1 } else { 2 }; }\n");
   CHECK(!lowered.verify().has_value());
 
   auto& entry = lowered.unit.functions[0].blocks[0];

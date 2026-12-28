@@ -66,7 +66,7 @@ int main() {
         printf(c"pass %d %d\n", copies, r);
 
         bool cond = true;
-        Buf d = a if cond else b;
+        Buf d = if cond { a } else { b };
         printf(c"ternary %d %d\n", copies, d.p[0]);
 
         if c.p == a.p { puts(c"returned value aliases"); return 1; }

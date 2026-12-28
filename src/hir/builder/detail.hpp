@@ -30,6 +30,21 @@ bool param_is_const(ast::ParamMode mode);
 // Returns the `move` expression at the root of `expr` (through parentheses), or null.
 const ast::Expr* unwrap_move_expr(const ast::Expr* expr);
 
+// Final top-level expression statement of a block, or null when the last statement is
+// not an expression statement.
+inline const ast::Expr* block_value_expr(const ast::BlockStmt& block) {
+  if (block.stmts.empty()) return nullptr;
+  const ast::Stmt* last = block.stmts.back();
+  if (last == nullptr || last->kind != ast::NodeKind::ExprStmt) return nullptr;
+  return static_cast<const ast::ExprStmt*>(last)->expr;
+}
+
+// The body statement of a match arm: the block arm or the single-statement arm.
+inline const ast::Stmt* match_arm_body_stmt(const ast::MatchArmAst& arm) {
+  if (arm.body != nullptr) return arm.body;
+  return arm.single;
+}
+
 // Returns the value expression of a match arm (single ExprStmt arm or the final ExprStmt
 // of a block arm), or null when the arm does not end in an expression statement.
 inline const ast::Expr* match_arm_value_expr(const ast::MatchArmAst& arm) {
@@ -37,11 +52,7 @@ inline const ast::Expr* match_arm_value_expr(const ast::MatchArmAst& arm) {
     if (arm.single->kind != ast::NodeKind::ExprStmt) return nullptr;
     return static_cast<const ast::ExprStmt*>(arm.single)->expr;
   }
-  if (arm.body != nullptr && !arm.body->stmts.empty()) {
-    const ast::Stmt* last = arm.body->stmts.back();
-    if (last->kind != ast::NodeKind::ExprStmt) return nullptr;
-    return static_cast<const ast::ExprStmt*>(last)->expr;
-  }
+  if (arm.body != nullptr) return block_value_expr(*arm.body);
   return nullptr;
 }
 

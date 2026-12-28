@@ -7,7 +7,7 @@ int v_of(S s) {
 }
 
 int pick(S a, int c) {
-    return v_of(move a) if c > 0 else a.v;
+    return if c > 0 { v_of(move a) } else { a.v };
 }
 
 int main() {

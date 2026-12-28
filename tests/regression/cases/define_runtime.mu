@@ -13,7 +13,8 @@ int main() {
     unsafe {
         printf(c"%ld\n", N);
         printf(c"%s\n", S.cstr());
-        printf(c"%d\n", 1 if has_foo else 0);
+        int foo_defined = if has_foo { 1 } else { 0 };
+        printf(c"%d\n", foo_defined);
         printf(c"%ld\n", get_define_int("MISSING"));
     }
     return 0;

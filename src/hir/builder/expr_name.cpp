@@ -594,36 +594,64 @@ HirExprId HirBuilder::build_para_expression(const ast::Expr& expr, TypeId expect
         if (parallel_para_enabled()) {
           const HirExprId result =
               build_parallel_para_expression(para, expected, expr.span);
-          if (result.valid()) parallel_exprs_.insert(result.value());
+          if (!result.valid()) return make_error(expr.span);
+          parallel_exprs_.insert(result.value());
           return result;
         }
-        std::unordered_set<std::uint32_t> first_captures;
-        active_captures_ = &first_captures;
-        capture_boundary_ = current_->locals.size();
-        captured_this_ = false;
-        const HirExprId first = build_value_block_parts(
-            para.sections[0].body, para.sections[0].value, TypeId{}, expr.span,
-            DiagId::SemaParaSectionType,
-            "each 'para' expression section must end with a non-void expression statement");
-        check_para_captures(expr.span);
-        const TypeId element = types_.unqualified(unit_.expr(first).type);
-        if (types_.is_void(element) || types_.is_error(element)) {
+        TypeId expected_element{};
+        if (types_.valid(expected) && !types_.is_error(expected)) {
+          const TypeId base = types_.unqualified(expected);
+          if (types_.kind(base) == TypeKind::Array) {
+            expected_element = types_.info(base).element;
+          }
+        }
+        const auto section_diverges = [&](const ast::ParaSectionAst& section) {
+          return (section.body != nullptr &&
+                  ast_block_diverges(*section.body, false)) ||
+                 (section.value != nullptr && ast_expr_diverges(*section.value));
+        };
+        TypeId element{};
+        bool element_known = false;
+        for (const ast::ParaSectionAst& section : para.sections) {
+          if (section_diverges(section) || section.value == nullptr) continue;
+          if (const auto type = infer_expr_type(*section.value);
+              type.has_value() && !types_.is_void(*type) && !types_.is_error(*type)) {
+            element = types_.unqualified(*type);
+            element_known = true;
+            break;
+          }
+        }
+        if (!element_known && expected_element.valid() &&
+            !types_.is_void(expected_element) && !types_.is_error(expected_element)) {
+          element = types_.unqualified(expected_element);
+          element_known = true;
+        }
+        if (!element_known) {
           error(expr.span, DiagId::SemaParaSectionType,
                 "each 'para' expression section must produce a value");
           return make_error(expr.span);
         }
         std::vector<HirExprId> values;
-        values.push_back(first);
-        for (std::size_t i = 1; i < para.sections.size(); ++i) {
+        values.reserve(para.sections.size());
+        for (const ast::ParaSectionAst& section : para.sections) {
+          const bool diverges = section_diverges(section);
+          if (!diverges && section.value == nullptr) {
+            error(section.span, DiagId::SemaParaSectionType,
+                  "each 'para' expression section must end with a non-void expression "
+                  "statement");
+            return make_error(expr.span);
+          }
           std::unordered_set<std::uint32_t> captures;
           active_captures_ = &captures;
           capture_boundary_ = current_->locals.size();
           captured_this_ = false;
-          values.push_back(build_value_block_parts(
-              para.sections[i].body, para.sections[i].value, element, expr.span,
-              DiagId::SemaParaSectionType,
-              "each 'para' expression section must end with a non-void expression statement"));
+          const HirExprId value = build_value_block_parts(
+              section.body, section.value, element, expr.span, DiagId::SemaParaSectionType,
+              "each 'para' expression section must end with a non-void expression statement",
+              nullptr);
           check_para_captures(expr.span);
+          if (!value.valid()) return make_error(expr.span);
+          values.push_back(value);
         }
         const TypeId array_type = types_.array_of(element, para.sections.size());
         const HirExprId result =

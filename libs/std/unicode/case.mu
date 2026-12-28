@@ -271,7 +271,8 @@ public extend String {
                     if codepoint == 0x03A3 {
                         const bool is_final = prev_cased and
                             not __followed_by_cased(this, after, cased_base, ignorable_base);
-                        total += __utf8_width(0x03C2 if is_final else 0x03C3);
+                        const int final_sigma = if is_final { 0x03C2 } else { 0x03C3 };
+                        total += __utf8_width(final_sigma);
                     } else {
                         total += __mapping_width(__lookup_full(full_base, codepoint));
                     }
@@ -297,8 +298,8 @@ public extend String {
                     if codepoint == 0x03A3 {
                         const bool is_final = prev_cased and
                             not __followed_by_cased(this, after, cased_base, ignorable_base);
-                        at += utf8.encode_into(buffer, at,
-                                               0x03C2 if is_final else 0x03C3);
+                        const int final_sigma = if is_final { 0x03C2 } else { 0x03C3 };
+                        at += utf8.encode_into(buffer, at, final_sigma);
                     } else {
                         at += __encode_mapping(buffer, at,
                                                __lookup_full(full_base, codepoint));

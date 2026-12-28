@@ -7,7 +7,7 @@ class Box<T> {
 }
 
 T max<T>(T a, T b) {
-    return a if a > b else b;
+    return if a > b { a } else { b };
 }
 
 int main() {

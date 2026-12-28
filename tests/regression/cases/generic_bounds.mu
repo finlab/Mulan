@@ -25,7 +25,7 @@ struct Money : IAdd, IOrder {
 
 T sum2<T>(T a, T b) where T: IAdd { return a + b; }
 
-T max2<T>(T a, T b) where T: IOrder { return b if a < b else a; }
+T max2<T>(T a, T b) where T: IOrder { return if a < b { b } else { a }; }
 
 int main() {
     // SAFETY: the test driver only writes to stdout through C stdio.

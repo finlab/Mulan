@@ -174,6 +174,8 @@ add_library(muc_core STATIC
   src/hir/builder/match.cpp
   src/hir/builder/match_variant.cpp
   src/hir/builder/value_block.cpp
+  src/hir/builder/if_expr.cpp
+  src/hir/builder/divergence.cpp
   src/hir/builder/expr_type.cpp
   src/hir/builder/infer_expr.cpp
   src/hir/builder/infer_generic.cpp

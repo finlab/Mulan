@@ -46,7 +46,15 @@ ast::Stmt* Parser::parse_statement() {
       return program_.make<ast::EmptyStmt>(token.span);
     }
     case TokenKind::KwReturn: return parse_return_statement();
-    case TokenKind::KwIf: return parse_if_statement();
+    case TokenKind::KwIf:
+      if (value_block_context_ && if_expression_ends_block()) {
+        const Span start = peek().span;
+        ast::Expr* expr = parse_if_expression();
+        if (expr == nullptr) return nullptr;
+        if (!expect_statement_semicolon()) return nullptr;
+        return program_.make<ast::ExprStmt>(finish(start), expr);
+      }
+      return parse_if_statement();
     case TokenKind::KwWhile: return parse_while_statement();
     case TokenKind::KwFor:
       return peek(1).kind == TokenKind::LParen ? parse_for_statement()
@@ -147,6 +155,104 @@ bool Parser::para_postfix_expression_ahead() const {
   }
 }
 
+bool Parser::if_expression_ends_block() const {
+  const auto kind_at = [&](std::size_t index) -> TokenKind {
+    return index < tokens_.tokens.size() ? tokens_.tokens[index].kind
+                                         : TokenKind::EndOfFile;
+  };
+  // Returns the index of the `else` token that closes the `if` whose header begins at `start`,
+  // or npos. A condition may itself contain top-level `match`/`para` brace groups; the then
+  // block is the first top-level brace group immediately followed by `else`.
+  const auto find_else = [&](std::size_t start) -> std::size_t {
+    const std::size_t npos = tokens_.tokens.size();
+    if (kind_at(start) != TokenKind::KwIf) return npos;
+    int paren = 0;
+    int bracket = 0;
+    std::size_t i = start + 1;
+    while (i < tokens_.tokens.size()) {
+      const TokenKind kind = kind_at(i);
+      if (kind == TokenKind::EndOfFile || kind == TokenKind::Semicolon) return npos;
+      if (kind == TokenKind::LParen) {
+        ++paren;
+        ++i;
+        continue;
+      }
+      if (kind == TokenKind::RParen) {
+        if (paren == 0) return npos;
+        --paren;
+        ++i;
+        continue;
+      }
+      if (kind == TokenKind::LBracket) {
+        ++bracket;
+        ++i;
+        continue;
+      }
+      if (kind == TokenKind::RBracket) {
+        if (bracket == 0) return npos;
+        --bracket;
+        ++i;
+        continue;
+      }
+      if (kind == TokenKind::LBrace && paren == 0 && bracket == 0) {
+        int depth = 0;
+        std::size_t end = i;
+        for (; end < tokens_.tokens.size(); ++end) {
+          const TokenKind group_kind = kind_at(end);
+          if (group_kind == TokenKind::EndOfFile) return npos;
+          if (group_kind == TokenKind::LBrace) {
+            ++depth;
+          } else if (group_kind == TokenKind::RBrace) {
+            --depth;
+            if (depth == 0) {
+              ++end;
+              break;
+            }
+          }
+        }
+        if (depth != 0) return npos;
+        if (end < tokens_.tokens.size() && kind_at(end) == TokenKind::KwElse) return end;
+        i = end;
+        continue;
+      }
+      ++i;
+    }
+    return npos;
+  };
+  const auto find_block_end = [&](std::size_t open) -> std::size_t {
+    if (kind_at(open) != TokenKind::LBrace) return tokens_.tokens.size();
+    int depth = 0;
+    for (std::size_t i = open; i < tokens_.tokens.size(); ++i) {
+      const TokenKind kind = kind_at(i);
+      if (kind == TokenKind::EndOfFile) return tokens_.tokens.size();
+      if (kind == TokenKind::LBrace) {
+        ++depth;
+      } else if (kind == TokenKind::RBrace) {
+        --depth;
+        if (depth == 0) return i + 1;
+      }
+    }
+    return tokens_.tokens.size();
+  };
+  // Walk the whole `if ... else if ... else { ... }` chain; an `if` expression must have
+  // a final `else { ... }` branch and end at the enclosing block's `}` (or `; }`).
+  std::size_t i = pos_;
+  while (true) {
+    const std::size_t else_index = find_else(i);
+    if (else_index >= tokens_.tokens.size()) return false;
+    const TokenKind after_else = kind_at(else_index + 1);
+    if (after_else == TokenKind::KwIf) {
+      i = else_index + 1;
+      continue;
+    }
+    if (after_else != TokenKind::LBrace) return false;
+    const std::size_t end = find_block_end(else_index + 1);
+    if (end >= tokens_.tokens.size()) return false;
+    if (kind_at(end) == TokenKind::RBrace) return true;
+    return kind_at(end) == TokenKind::Semicolon && kind_at(end + 1) == TokenKind::RBrace;
+  }
+}
+
 bool Parser::keyword_construct_ends_block() const {
   std::size_t open = tokens_.tokens.size();
   for (std::size_t i = pos_; i < tokens_.tokens.size(); ++i) {
@@ -185,6 +291,7 @@ bool Parser::keyword_construct_ends_block() const {
 }
 
 ast::Expr* Parser::parse_value_expression() {
+  if (at(TokenKind::KwIf)) return parse_if_expression();
   if (!at(TokenKind::KwUnsafe)) return parse_expression();
   if (unsafe_block_depth_ > 0) {
     error(peek(), DiagId::UnsafeValueContext,
@@ -743,6 +850,40 @@ ast::Stmt* Parser::parse_for_statement() {
   ast::BlockStmt* body = parse_block();
   if (body == nullptr) return nullptr;
   return program_.make<ast::ForStmt>(finish(start), init, condition, step, body);
+}
+
+ast::Expr* Parser::parse_if_expression() {
+  NestingGuard guard(*this);
+  if (!guard.ok()) return nullptr;
+  const Span start = peek().span;
+  if (!expect(TokenKind::KwIf, "'if'")) return nullptr;
+  ast::Expr* condition = parse_expression();
+  if (condition == nullptr) return nullptr;
+  if (!at(TokenKind::LBrace)) {
+    error_expected("'{' after the 'if' expression condition");
+    return nullptr;
+  }
+  ast::BlockStmt* then_branch = parse_block(/*value_block=*/true);
+  if (then_branch == nullptr) return nullptr;
+  if (!match(TokenKind::KwElse)) {
+    error(peek(), DiagId::ParseExpectedToken,
+          "expected 'else' after the 'if' expression branch");
+    return nullptr;
+  }
+  if (at(TokenKind::KwIf)) {
+    ast::Expr* nested = parse_if_expression();
+    if (nested == nullptr) return nullptr;
+    ast::IfExpr* else_if = static_cast<ast::IfExpr*>(nested);
+    return program_.make<ast::IfExpr>(finish(start), condition, then_branch, else_if, nullptr);
+  }
+  if (!at(TokenKind::LBrace)) {
+    error_expected("'{' after 'else'");
+    return nullptr;
+  }
+  ast::BlockStmt* else_branch = parse_block(/*value_block=*/true);
+  if (else_branch == nullptr) return nullptr;
+  return program_.make<ast::IfExpr>(finish(start), condition, then_branch, nullptr,
+                                    else_branch);
 }
 
 ast::Stmt* Parser::parse_if_statement() {

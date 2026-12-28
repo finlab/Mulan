@@ -84,6 +84,11 @@ constexpr DiagInfo kDiagnostics[] = {
      "para for expression body needs a non-void value"},
     {DiagId::MatchArmNoValue, Severity::Error, "E_MATCH_ARM_NO_VALUE",
      "match expression arm needs a non-void value statement"},
+    {DiagId::IfExprContext, Severity::Error, "E_IF_EXPR_CONTEXT",
+     "an if expression is only allowed as a local declaration initializer, a simple '=' "
+     "assignment RHS, a return operand, or a final value statement"},
+    {DiagId::IfExprNoValue, Severity::Error, "E_IF_EXPR_NO_VALUE",
+     "if expression branch needs a non-void value statement"},
     {DiagId::UnsafeValueContext, Severity::Error, "E_UNSAFE_VALUE_CONTEXT",
      "unsafe value block is only allowed in a local initializer, simple assignment, or return"},
     {DiagId::UnsafeValueMissing, Severity::Error, "E_UNSAFE_VALUE_MISSING",

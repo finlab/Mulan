@@ -11,7 +11,7 @@ struct Holder {
 
 String payload() { return "0123456789abcdefghijklmnopqrstuvwxyz".repeat(4); }
 
-int some_of(Option<String> o) { return 1 if o.is_some() else 0; }
+int some_of(Option<String> o) { return if o.is_some() { 1 } else { 0 }; }
 
 int main() {
     Holder h = Holder(v = Some(payload()));
@@ -19,9 +19,10 @@ int main() {
     Option<String> a = Some(payload());
     int lvalue = some_of(a);
     Option<String>[1] arr = [Some(payload())];
-    int arr_some = 1 if arr[0].is_some() else 0;
-    int kept = 1 if a.is_some() else 0;
+    int arr_some = if arr[0].is_some() { 1 } else { 0 };
+    int kept = if a.is_some() { 1 } else { 0 };
+    int h_some = if h.v.is_some() { 1 } else { 0 };
     // SAFETY: the test driver only writes to stdout through C stdio.
-    unsafe { printf(c"%d %d %d %d %d\n", 1 if h.v.is_some() else 0, prvalue, lvalue, arr_some, kept); }
+    unsafe { printf(c"%d %d %d %d %d\n", h_some, prvalue, lvalue, arr_some, kept); }
     return 0;
 }

@@ -98,6 +98,54 @@ std::optional<TypeId> HirBuilder::infer_expr_impl(const ast::Expr& expr, TypeId 
     state.memo.emplace(key, result);
     return result;
   };
+  // Infer an expression in a block arm/branch whose prefix may declare locals; those
+  // locals are visible to the tail expression but not to the enclosing function.
+  const auto infer_tail_in_block = [&](const ast::BlockStmt* block, const ast::Expr& tail,
+                                       TypeId tail_expected) -> std::optional<TypeId> {
+    if (block == nullptr || block->stmts.size() <= 1) {
+      return infer_expr_impl(tail, tail_expected, state);
+    }
+    const auto saved_overlay = infer_local_types_;
+    const auto declare = [&](InternedString name, TypeId type) {
+      if (!name.valid() || !types_.valid(type) || types_.is_error(type) ||
+          types_.is_void(type)) {
+        return;
+      }
+      infer_local_types_[name] = types_.unqualified(type);
+    };
+    for (std::size_t i = 0; i + 1 < block->stmts.size(); ++i) {
+      const ast::Stmt* stmt = block->stmts[i];
+      if (stmt == nullptr || stmt->kind != ast::NodeKind::DeclStmt) continue;
+      const auto& decl = static_cast<const ast::DeclStmt&>(*stmt);
+      TypeId decl_type{};
+      if (decl.is_auto) {
+        if (decl.init != nullptr) {
+          if (const auto type = infer_expr_impl(*decl.init, TypeId{}, state);
+              type.has_value()) {
+            decl_type = *type;
+          }
+        }
+      } else if (decl.type != nullptr) {
+        decl_type = lower_type(*decl.type);
+      }
+      declare(decl.name, decl_type);
+      for (const auto& [extra_name, extra_init] : decl.extra_declarators) {
+        TypeId extra_type = decl_type;
+        if (decl.is_auto && extra_init != nullptr) {
+          if (const auto type = infer_expr_impl(*extra_init, TypeId{}, state);
+              type.has_value()) {
+            extra_type = *type;
+          } else {
+            extra_type = TypeId{};
+          }
+        }
+        declare(extra_name, extra_type);
+      }
+    }
+    const auto result = infer_expr_impl(tail, tail_expected, state);
+    infer_local_types_ = saved_overlay;
+    return result;
+  };
 
   switch (expr.kind) {
     case ast::NodeKind::IntLiteral: {
@@ -138,6 +186,12 @@ std::optional<TypeId> HirBuilder::infer_expr_impl(const ast::Expr& expr, TypeId 
       return done(current_method_owner_);
     case ast::NodeKind::Identifier: {
       const auto& identifier = static_cast<const ast::IdentifierExpr&>(expr);
+      if (!infer_local_types_.empty()) {
+        if (const auto overlay = infer_local_types_.find(identifier.name);
+            overlay != infer_local_types_.end()) {
+          return done(overlay->second);
+        }
+      }
       if (const auto local = find_local(identifier.name); local.has_value()) {
         const hir::HirLocal& info = current_->locals[local->value()];
         if (local != current_this_ && info.is_ref && types_.is_pointer(info.type)) {
@@ -337,24 +391,64 @@ std::optional<TypeId> HirBuilder::infer_expr_impl(const ast::Expr& expr, TypeId 
       }
       return done(std::nullopt);
     }
-    case ast::NodeKind::Conditional: {
-      const auto& conditional = static_cast<const ast::ConditionalExpr&>(expr);
-      if (conditional.then_expr == nullptr || conditional.else_expr == nullptr) {
+    case ast::NodeKind::IfExpr: {
+      const auto& if_expr = static_cast<const ast::IfExpr&>(expr);
+      std::optional<TypeId> result;
+      bool invalid = false;
+      const auto add_type = [&](std::optional<TypeId> branch_type) {
+        if (invalid || !branch_type.has_value()) return;
+        if (types_.is_void(*branch_type) || types_.is_error(*branch_type)) {
+          invalid = true;
+          return;
+        }
+        if (!result.has_value()) {
+          result = *branch_type;
+          return;
+        }
+        const auto joined = infer_common_type(*result, *branch_type);
+        if (!joined.has_value()) {
+          invalid = true;
+          return;
+        }
+        result = *joined;
+      };
+      const auto infer_block_branch = [&](const ast::BlockStmt* block) {
+        if (block == nullptr) return;
+        if (ast_block_diverges(*block, false)) return;
+        const ast::Expr* tail = block_value_expr(*block);
+        if (tail == nullptr || ast_expr_diverges(*tail)) return;
+        add_type(infer_tail_in_block(block, *tail, expected));
+      };
+      if (if_expr.then_branch == nullptr) return done(std::nullopt);
+      infer_block_branch(if_expr.then_branch);
+      if (if_expr.else_if != nullptr) {
+        if (!ast_expr_diverges(*if_expr.else_if)) {
+          add_type(infer_expr_impl(*if_expr.else_if, expected, state));
+        }
+      } else if (if_expr.else_branch != nullptr) {
+        infer_block_branch(if_expr.else_branch);
+      } else {
         return done(std::nullopt);
       }
-      const auto then_type = infer_expr_impl(*conditional.then_expr, expected, state);
-      const auto else_type = infer_expr_impl(*conditional.else_expr, expected, state);
-      if (!then_type.has_value() || !else_type.has_value()) return done(std::nullopt);
-      return done(infer_common_type(*then_type, *else_type));
+      if (invalid) return done(std::nullopt);
+      return done(result);
     }
     case ast::NodeKind::MatchExpr: {
       const auto& match_expr = static_cast<const ast::MatchExpr&>(expr);
       std::optional<TypeId> result;
       for (const ast::MatchArmAst& arm : match_expr.arms) {
+        const ast::Stmt* body = match_arm_body_stmt(arm);
+        if (body != nullptr && ast_stmt_diverges(*body, false)) continue;
         const ast::Expr* arm_value = match_arm_value_expr(arm);
-        if (arm_value == nullptr) return done(std::nullopt);
-        const auto arm_type = infer_expr_impl(*arm_value, expected, state);
-        if (!arm_type.has_value()) return done(std::nullopt);
+        if (arm_value == nullptr || ast_expr_diverges(*arm_value)) return done(std::nullopt);
+        const auto arm_type =
+            arm.body != nullptr
+                ? infer_tail_in_block(arm.body, *arm_value, expected)
+                : infer_expr_impl(*arm_value, expected, state);
+        if (!arm_type.has_value() || types_.is_void(*arm_type) ||
+            types_.is_error(*arm_type)) {
+          return done(std::nullopt);
+        }
         if (!result.has_value()) {
           result = *arm_type;
         } else {

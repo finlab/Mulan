@@ -32,7 +32,17 @@ bool HirBuilder::parallel_para_enabled() const {
 std::optional<HirBuilder::ParaLiftedSection> HirBuilder::lift_para_section(
     const ast::BlockStmt* block, const ast::Expr* value, TypeId expected, Span span,
     const std::vector<ParaExtraCapture>& extras, bool para_for_result,
-    bool task_boundary) {
+    bool task_boundary, bool force_expression) {
+  const bool expression_form = value != nullptr || para_for_result || force_expression;
+  const bool section_diverges =
+      (block != nullptr && ast_block_diverges(*block, false)) ||
+      (value != nullptr && ast_expr_diverges(*value));
+  if (expression_form && section_diverges &&
+      (!expected.valid() || types_.is_error(expected) || types_.is_void(expected))) {
+    error(span, DiagId::SemaTypeMismatch,
+          "cannot infer the type of a diverging value block");
+    return std::nullopt;
+  }
   // Snapshot the outer function context before creating the lifted function (adding a
   // function may reallocate the function table).
   const FuncId saved_func = current_func_id_;
@@ -209,6 +219,7 @@ std::optional<HirBuilder::ParaLiftedSection> HirBuilder::lift_para_section(
     scope_ = std::move(saved_block_scope);
   } else if (block != nullptr) {
     section_stmt = build_block(*block);
+    if (expression_form) result_type = types_.unqualified(expected);
   } else if (value != nullptr) {
     section_value = build_expr(*value, expected);
     if (section_value.valid()) result_type = unit_.expr(section_value).type;
@@ -221,6 +232,9 @@ std::optional<HirBuilder::ParaLiftedSection> HirBuilder::lift_para_section(
     if (result_type != raw && !types_.is_error(result_type)) {
       section_value = coerce(section_value, result_type, span);
     }
+  } else if (expression_form && section_diverges && block != nullptr &&
+             value != nullptr) {
+    result_type = types_.unqualified(expected);
   }
   const auto pending_from_section = std::move(pending_stmts_);
   pending_stmts_.clear();
@@ -250,7 +264,8 @@ std::optional<HirBuilder::ParaLiftedSection> HirBuilder::lift_para_section(
     result.capture_sources.push_back(found->second);
   }
 
-  if (value != nullptr && (types_.is_void(result_type) || types_.is_error(result_type))) {
+  if (expression_form && !section_diverges &&
+      (types_.is_void(result_type) || types_.is_error(result_type))) {
     if (!types_.is_error(result_type)) {
       error(span,
             para_for_result ? DiagId::SemaParaForResult : DiagId::SemaParaSectionType,
@@ -267,7 +282,7 @@ std::optional<HirBuilder::ParaLiftedSection> HirBuilder::lift_para_section(
     fields.push_back({std::string(interner_.view(info.name)), info.type, false});
   }
   LocalId result_local{};
-  if (value != nullptr) {
+  if (expression_form) {
     result_local = add_local(interner_.intern("$result"), types_.pointer_to(result_type),
                              false, false, span, false);
     fields.push_back({"$result", types_.pointer_to(result_type), false});
@@ -349,7 +364,7 @@ std::optional<HirBuilder::ParaLiftedSection> HirBuilder::lift_para_section(
     prologue.push_back(init_capture_local(
         local, type, env_place_for(static_cast<std::uint32_t>(i + 2)), is_ref));
   }
-  if (value != nullptr) {
+  if (expression_form) {
     const HirExprId result_pointer = env_field_read(
         static_cast<std::uint32_t>(captured_locals.size() + 2),
         types_.pointer_to(result_type));
@@ -364,7 +379,12 @@ std::optional<HirBuilder::ParaLiftedSection> HirBuilder::lift_para_section(
     section_body.stmts.push_back(section_stmt);
   }
   for (HirStmtId pending : pending_from_section) section_body.stmts.push_back(pending);
-  if (value != nullptr) {
+  if (value != nullptr && section_diverges && section_value.valid() &&
+      !types_.is_error(unit_.expr(section_value).type)) {
+    section_body.stmts.push_back(unit_.add_stmt(
+        value->span, hir::HirExprStmt{section_value}));
+  }
+  if (value != nullptr && !section_diverges) {
     hir::HirPlace result_place{
         result_local,
         {hir::HirProjection{hir::HirProjection::Kind::Deref, HirExprId{}, 0, 0, true}}};
@@ -596,21 +616,52 @@ HirExprId HirBuilder::build_parallel_para_expression(const ast::ParaExpr& para,
   };
   std::vector<Item> items;
   items.reserve(para.sections.size());
+  TypeId expected_element{};
+  if (types_.valid(expected) && !types_.is_error(expected)) {
+    const TypeId base = types_.unqualified(expected);
+    if (types_.kind(base) == TypeKind::Array) expected_element = types_.info(base).element;
+  }
+  const auto section_diverges = [&](const ast::ParaSectionAst& section) {
+    return (section.body != nullptr && ast_block_diverges(*section.body, false)) ||
+           (section.value != nullptr && ast_expr_diverges(*section.value));
+  };
   TypeId element{};
+  bool element_known = false;
+  for (const ast::ParaSectionAst& section : para.sections) {
+    if (section_diverges(section) || section.value == nullptr) continue;
+    if (const auto type = infer_expr_type(*section.value);
+        type.has_value() && !types_.is_void(*type) && !types_.is_error(*type)) {
+      element = types_.unqualified(*type);
+      element_known = true;
+      break;
+    }
+  }
+  if (!element_known && expected_element.valid() && !types_.is_void(expected_element) &&
+      !types_.is_error(expected_element)) {
+    element = types_.unqualified(expected_element);
+    element_known = true;
+  }
   for (std::size_t i = 0; i < para.sections.size(); ++i) {
     const ast::ParaSectionAst& section = para.sections[i];
     const ast::BlockStmt* section_body = section.body;
     const ast::Expr* section_expr = section.value;
-    if (section_expr == nullptr) {
+    const bool diverges = section_diverges(section);
+    if (!diverges && section_expr == nullptr) {
       error(section.span, DiagId::SemaParaSectionType,
             "each 'para' expression section must end with a non-void expression statement");
       return {};
     }
-    const TypeId section_expected = i == 0 ? TypeId{} : element;
+    if (diverges && !element_known) {
+      error(section.span, DiagId::SemaTypeMismatch,
+            "cannot infer the element type of a diverging 'para' expression section");
+      return {};
+    }
+    const TypeId section_expected = element_known ? element : TypeId{};
     const auto lifted =
-        lift_para_section(section_body, section_expr, section_expected, span);
+        lift_para_section(section_body, section_expr, section_expected, span, {}, false,
+                          true, diverges);
     if (!lifted.has_value()) return {};
-    if (i == 0) {
+    if (!element_known) {
       element = lifted->result_type;
       if (types_.is_void(element) || types_.is_error(element)) {
         if (!types_.is_error(element)) {
@@ -619,6 +670,7 @@ HirExprId HirBuilder::build_parallel_para_expression(const ast::ParaExpr& para,
         }
         return {};
       }
+      element_known = true;
     }
     // Allocate the parent-visible result slot, then extend the capture list with a pointer
     // to it so the lifted section can store its value into the parent's storage.
@@ -737,7 +789,10 @@ HirExprId HirBuilder::build_parallel_para_for_expression(const ast::ForInStmt& l
           "'para for' does not support ref bindings; use a value or 'move' binding");
     return make_error(span);
   }
-  if (loop.para_value == nullptr) {
+  const bool body_diverges =
+      (loop.body != nullptr && ast_block_diverges(*loop.body, false)) ||
+      (loop.para_value != nullptr && ast_expr_diverges(*loop.para_value));
+  if (loop.para_value == nullptr && !body_diverges) {
     error(span, DiagId::SemaParaForResult,
           "'para for' expression body must produce a value");
     return make_error(span);
@@ -754,6 +809,13 @@ HirExprId HirBuilder::build_parallel_para_for_expression(const ast::ForInStmt& l
   if (types_.valid(expected) && !types_.is_error(expected)) {
     const TypeId base = types_.unqualified(expected);
     if (types_.is_dynamic_array(base)) expected_element = types_.info(base).element;
+  }
+  if (body_diverges &&
+      (!expected_element.valid() || types_.is_void(expected_element) ||
+       types_.is_error(expected_element))) {
+    error(span, DiagId::SemaTypeMismatch,
+          "cannot infer the element type of a diverging 'para for' expression");
+    return make_error(span);
   }
   const bool parallel = parallel_para_enabled();
   LocalId list;
@@ -810,14 +872,25 @@ void HirBuilder::build_para_for_body(const ast::ForInStmt& for_in, LocalId value
                                         index_info.is_const, index_info.is_ref});
     }
     if (context.value_form) {
-      if (for_in.para_value == nullptr) {
+      const bool body_diverges =
+          (for_in.body != nullptr && ast_block_diverges(*for_in.body, false)) ||
+          (for_in.para_value != nullptr && ast_expr_diverges(*for_in.para_value));
+      if (for_in.para_value == nullptr && !body_diverges) {
         error(span, DiagId::SemaParaForResult,
               "'para for' expression body must produce a value");
         return;
       }
+      if (body_diverges &&
+          (!context.expected_element.valid() ||
+           types_.is_void(context.expected_element) ||
+           types_.is_error(context.expected_element))) {
+        error(span, DiagId::SemaTypeMismatch,
+              "cannot infer the element type of a diverging 'para for' expression");
+        return;
+      }
       context.lifted = lift_para_section(for_in.body, for_in.para_value,
                                          context.expected_element, span, extras, true,
-                                         context.parallel);
+                                         context.parallel, body_diverges);
       if (!context.lifted.has_value()) return;
       const TypeId element = context.lifted->result_type;
       if (types_.is_void(element) || types_.is_error(element)) {

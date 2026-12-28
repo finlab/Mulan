@@ -2,7 +2,7 @@ unit generic_func;
 
 use cstd.stdio;
 
-T max<T>(T a, T b) { return a if a > b else b; }
+T max<T>(T a, T b) { return if a > b { a } else { b }; }
 
 T twice<T>(T x) {
     T r = x + x;

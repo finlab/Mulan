@@ -71,7 +71,9 @@ int main() {
         Pred is_even = lambda (int x) => x % 2 == 0;
         if (is_even(8)) { puts(c"even"); }
 
-        auto pick = lambda (int a, int b) => a if a > b else b;
+        auto pick = lambda (int a, int b) => {
+            return if a > b { a } else { b };
+        };
         print_int(pick(3, 9));
         putchar(10);
 

@@ -42,14 +42,18 @@ int main() {
     String s = String();
     String e = "";
     IntPtr q = IntPtr();
+    int dz_zero = if dz == 0.0 { 1 } else { 0 };
+    int s_empty = if s.length() == 0 { 1 } else { 0 };
+    int e_empty = if e == "" { 1 } else { 0 };
+    int q_null = if q == null { 1 } else { 0 };
     // SAFETY: writes to stdout through C stdio.
     unsafe {
         printf(c"%d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d\n",
-               z, 1 if dz == 0.0 else 0, c, d0.a, d1.a, d1.b, p0.x, p1.x, p1.y,
+               z, dz_zero, c, d0.a, d1.a, d1.b, p0.x, p1.x, p1.y,
                p2.x, p2.y, u1.tag, u2.tag, arr[1], arr[4], by[3] as int, rng[3] as int,
                desc[2], m[1][1] + m[0][2]);
         printf(c"%d %d %d %d %d %d\n", rng[0] as int, dyn[1], empty.length() as int,
-               1 if s.length() == 0 else 0, 1 if e == "" else 0, 1 if q == null else 0);
+               s_empty, e_empty, q_null);
     }
     return 0;
 }

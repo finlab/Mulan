@@ -48,7 +48,7 @@ enum class NodeKind : std::uint8_t {
   Paren,
   Unary,
   Binary,
-  Conditional,
+  IfExpr,
   Call,
   Field,
   Index,
@@ -314,15 +314,21 @@ struct BinaryExpr final : Expr {
   Expr* rhs = nullptr;
 };
 
-struct ConditionalExpr final : Expr {
-  ConditionalExpr(Span span, Expr* condition, Expr* then_expr, Expr* else_expr)
-      : Expr(NodeKind::Conditional, span),
+// `if cond { ... } else { ... }` value form; `else if` chains through `else_if`.
+// Only accepted in the whitelisted positions of 04 S04.1.R04.
+struct BlockStmt;
+struct IfExpr final : Expr {
+  IfExpr(Span span, Expr* condition, BlockStmt* then_branch, IfExpr* else_if,
+         BlockStmt* else_branch)
+      : Expr(NodeKind::IfExpr, span),
         condition(condition),
-        then_expr(then_expr),
-        else_expr(else_expr) {}
+        then_branch(then_branch),
+        else_if(else_if),
+        else_branch(else_branch) {}
   Expr* condition = nullptr;
-  Expr* then_expr = nullptr;
-  Expr* else_expr = nullptr;
+  BlockStmt* then_branch = nullptr;
+  IfExpr* else_if = nullptr;       // `else if ...`
+  BlockStmt* else_branch = nullptr;  // final `else { ... }`
 };
 
 struct CallExpr final : Expr {

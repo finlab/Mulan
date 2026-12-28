@@ -182,6 +182,14 @@ bool Parser::parse_match_arm_body(ast::MatchArmAst& arm, bool expression_context
     arm.body = parse_block(expression_context);
     return arm.body != nullptr;
   }
+  if (expression_context && at(TokenKind::KwIf)) {
+    const Span start = peek().span;
+    ast::Expr* expr = parse_if_expression();
+    if (expr == nullptr) return false;
+    (void)match(TokenKind::Semicolon);
+    arm.single = program_.make<ast::ExprStmt>(finish(start), expr);
+    return true;
+  }
   const bool saved_elision = allow_trailing_semicolon_elision_;
   allow_trailing_semicolon_elision_ = false;
   arm.single = parse_statement();

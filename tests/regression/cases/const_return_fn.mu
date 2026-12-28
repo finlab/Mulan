@@ -13,7 +13,7 @@ const int answer() {
 }
 
 const char* pick(bool left) {
-    return c"L" if left else c"R";
+    return if left { c"L" } else { c"R" };
 }
 
 int main() {

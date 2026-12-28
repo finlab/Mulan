@@ -105,7 +105,7 @@ MU_TEST(codegen, target_info_data_layout_matches_llvm) {
 }
 
 MU_TEST(codegen, lowers_locals_and_control_flow) {
-  Emitted emitted("int f(bool c) { int x = 1; return x if c else 2; }\n");
+  Emitted emitted("int f(bool c) { int x = 1; return if c { x } else { 2 }; }\n");
   CHECK(emitted.result.ok);
   if (!emitted.result.ok) return;
   CHECK(emitted.result.ir.find("alloca i32") != std::string::npos);
@@ -402,7 +402,7 @@ MU_TEST(codegen, lowers_string_literals) {
 
 MU_TEST(codegen, emits_generic_function_instances) {
   Emitted emitted(
-      "T max<T>(T a, T b) { return a if a > b else b; }\n"
+      "T max<T>(T a, T b) { return if a > b { a } else { b }; }\n"
       "int main() { int x = max(3, 7); long y = max(10L, 4L); "
       "return x - 7 + (y as int) - 10; }\n");
   CHECK(emitted.result.ok);
@@ -439,7 +439,7 @@ MU_TEST(codegen, lowers_dynamic_is_and_as) {
       "interface I { int get() const; }\n"
       "const class A : I, Exception { private int v; A(int x) { v = x; } int get() const { return v; } }\n"
       "int main() { A a = new A(5); dynamic I d = a; A e = d as A; "
-      "return 1 if d is A else 0; }\n");
+      "return if d is A { 1 } else { 0 }; }\n");
   CHECK(emitted.result.ok);
   if (!emitted.result.ok) return;
   CHECK(emitted.result.ir.find("icmp eq i64") != std::string::npos);
@@ -652,7 +652,7 @@ MU_TEST(codegen, aligns_union_c_abi_coercion_slots) {
 MU_TEST(codegen, lowers_enums) {
   Emitted emitted(
       "enum Color { Red, Green = 3 }\n"
-      "int f() { Color c = Color.Green; return 0 if c == Color.Green else 1; }\n");
+      "int f() { Color c = Color.Green; return if c == Color.Green { 0 } else { 1 }; }\n");
   CHECK(emitted.result.ok);
   if (!emitted.result.ok) return;
   CHECK(emitted.result.ir.find("icmp eq i32") != std::string::npos);

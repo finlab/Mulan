@@ -24,23 +24,25 @@ using namespace hir_detail;
 HirExprId HirBuilder::build_value_block_expr(const ast::BlockStmt* block, TypeId expected,
                                              Span span, DiagId missing_diag,
                                              std::string_view missing_message) {
-  if (block == nullptr || block->stmts.empty()) {
+  if (block == nullptr) {
     error(span, missing_diag, std::string(missing_message));
     return make_error(span);
   }
-  const ast::Stmt* last = block->stmts.back();
-  if (last == nullptr || last->kind != ast::NodeKind::ExprStmt) {
-    error(last != nullptr ? last->span : span, missing_diag, std::string(missing_message));
-    return make_error(span);
-  }
-  const ast::Expr* tail_expr = static_cast<const ast::ExprStmt*>(last)->expr;
-  if (tail_expr == nullptr) {
-    error(last->span, missing_diag, std::string(missing_message));
+  const ast::Expr* tail_expr = block_value_expr(*block);
+  const bool diverges = ast_block_diverges(*block, false);
+  if (tail_expr == nullptr && !diverges) {
+    const ast::Stmt* last = block->stmts.empty() ? nullptr : block->stmts.back();
+    error(last != nullptr ? last->span : span, missing_diag,
+          std::string(missing_message));
     return make_error(span);
   }
   ast::BlockStmt prefix(block->span);
   prefix.span = block->span;
-  prefix.stmts.assign(block->stmts.begin(), block->stmts.end() - 1);
+  if (tail_expr != nullptr) {
+    prefix.stmts.assign(block->stmts.begin(), block->stmts.end() - 1);
+  } else {
+    prefix.stmts = block->stmts;
+  }
   return build_value_block_parts(&prefix, tail_expr, expected, span, missing_diag,
                                  missing_message);
 }
@@ -48,10 +50,23 @@ HirExprId HirBuilder::build_value_block_expr(const ast::BlockStmt* block, TypeId
 HirExprId HirBuilder::build_value_block_parts(const ast::BlockStmt* block,
                                               const ast::Expr* tail_expr, TypeId expected,
                                               Span span, DiagId missing_diag,
-                                              std::string_view missing_message) {
-  if (tail_expr == nullptr) {
+                                              std::string_view missing_message,
+                                              bool* diverged_out) {
+  const bool prefix_diverges =
+      block != nullptr && ast_block_diverges(*block, false);
+  const bool tail_diverges = tail_expr != nullptr && ast_expr_diverges(*tail_expr);
+  const bool diverges = prefix_diverges || tail_diverges;
+  if (diverged_out != nullptr) *diverged_out = diverges;
+  if (tail_expr == nullptr && !diverges) {
     error(span, missing_diag, std::string(missing_message));
     return make_error(span);
+  }
+  const bool missing_type =
+      diverges && (!expected.valid() || types_.is_error(expected) ||
+                   types_.is_void(expected));
+  if (missing_type) {
+    error(span, DiagId::SemaTypeMismatch,
+          "cannot infer the type of a diverging value block");
   }
   // Build the preceding statements and the final expression in the block's lexical scope
   // without leaking pending materializations to the enclosing scope.
@@ -69,41 +84,54 @@ HirExprId HirBuilder::build_value_block_parts(const ast::BlockStmt* block,
     }
   }
   pending_stmts_.clear();
-  struct VoidTailGuard {
-    bool& flag;
-    explicit VoidTailGuard(bool& f) : flag(f) { flag = true; }
-    ~VoidTailGuard() { flag = false; }
-  } void_tail_guard{allow_void_value_tail_};
-  HirExprId value = build_expr(*tail_expr, expected);
-  std::vector<HirStmtId> tail_pending = std::move(pending_stmts_);
-  pending_stmts_.clear();
+  HirExprId value;
+  std::vector<HirStmtId> tail_pending;
+  if (tail_expr != nullptr) {
+    struct VoidTailGuard {
+      bool& flag;
+      explicit VoidTailGuard(bool& f) : flag(f) { flag = true; }
+      ~VoidTailGuard() { flag = false; }
+    } void_tail_guard{allow_void_value_tail_};
+    const TypeId tail_expected =
+        missing_type ? TypeId{} : expected;
+    value = build_expr(*tail_expr, tail_expected);
+    tail_pending = std::move(pending_stmts_);
+    pending_stmts_.clear();
+  }
   active_local_borrows_.resize(saved_borrows);
   scope_marks_.pop_back();
   scope_declared_.pop_back();
   scope_ = std::move(saved_scope);
   pending_stmts_ = std::move(saved_pending);
 
-  if (!value.valid()) return make_error(span);
-  TypeId result_type = unit_.expr(value).type;
-  if (types_.is_error(result_type)) return make_error(span);
-  if (types_.is_void(result_type)) {
-    error(tail_expr->span, missing_diag, std::string(missing_message));
-    return make_error(span);
-  }
-  const TypeId unqualified = types_.unqualified(result_type);
-  if (unqualified != result_type) {
-    value = coerce(value, unqualified, span);
-    if (!value.valid() || types_.is_error(unit_.expr(value).type)) {
+  if (missing_type) return make_error(span);
+  TypeId result_type = expected;
+  if (!diverges) {
+    if (!value.valid()) return make_error(span);
+    result_type = unit_.expr(value).type;
+    if (types_.is_error(result_type)) return make_error(span);
+    if (types_.is_void(result_type)) {
+      error(tail_expr != nullptr ? tail_expr->span : span, missing_diag,
+            std::string(missing_message));
       return make_error(span);
     }
-    result_type = unit_.expr(value).type;
-  }
-  if (expected.valid() && result_type != expected) {
-    value = coerce(value, expected, span);
-    if (!value.valid() || types_.is_error(unit_.expr(value).type)) {
-      return make_error(span);
+    const TypeId unqualified = types_.unqualified(result_type);
+    if (unqualified != result_type) {
+      value = coerce(value, unqualified, span);
+      if (!value.valid() || types_.is_error(unit_.expr(value).type)) {
+        return make_error(span);
+      }
+      result_type = unit_.expr(value).type;
     }
-    result_type = unit_.expr(value).type;
+    if (expected.valid() && result_type != expected) {
+      value = coerce(value, expected, span);
+      if (!value.valid() || types_.is_error(unit_.expr(value).type)) {
+        return make_error(span);
+      }
+      result_type = unit_.expr(value).type;
+    }
+  } else if (!types_.is_error(result_type)) {
+    result_type = types_.unqualified(result_type);
   }
 
   const LocalId result = add_local(
@@ -112,8 +140,15 @@ HirExprId HirBuilder::build_value_block_parts(const ast::BlockStmt* block,
   pending_stmts_.push_back(unit_.add_stmt(
       span, hir::HirLocalDecl{result, zero_expr(result_type, span)}));
   for (HirStmtId pending : tail_pending) inner.stmts.push_back(pending);
-  if (!emit_value_into_local(result, result_type, value, tail_expr->span, inner.stmts)) {
-    return make_error(span);
+  if (!diverges) {
+    if (!emit_value_into_local(result, result_type, value, tail_expr->span, inner.stmts)) {
+      return make_error(span);
+    }
+  } else if (value.valid() && !types_.is_error(unit_.expr(value).type)) {
+    // Keep a type-checked tail expression referenced even though the block diverges.
+    inner.stmts.push_back(
+        unit_.add_stmt(tail_expr != nullptr ? tail_expr->span : span,
+                       hir::HirExprStmt{value}));
   }
   pending_stmts_.push_back(unit_.add_stmt(span, std::move(inner)));
   const HirExprId result_read = unit_.add_expr(

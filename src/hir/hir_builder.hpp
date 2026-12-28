@@ -382,15 +382,9 @@ class HirBuilder {
                                                LocalId result_local, TypeId result_type);
   [[nodiscard]] HirExprId build_match_expression(const ast::MatchExpr& expr,
                                                  TypeId expected = TypeId{});
-  // Builds a value-form block (05 S05.1.R04): preceding statements run in the block scope,
-  // the final non-void expression statement yields the block value.
-  [[nodiscard]] HirExprId build_value_block_expr(const ast::BlockStmt* block, TypeId expected,
-                                                 Span span, DiagId missing_diag,
-                                                 std::string_view missing_message);
-  [[nodiscard]] HirExprId build_value_block_parts(const ast::BlockStmt* block,
-                                                  const ast::Expr* tail_expr, TypeId expected,
-                                                  Span span, DiagId missing_diag,
-                                                  std::string_view missing_message);
+  // Builds a value-form block (05 S05.1.R04/R05): preceding statements run in the block
+  // scope, the final non-void expression statement yields the block value; a definitely
+  // diverging block yields no value (invalid return).
   // Moves/copies/constructs `value` into an already-declared destination local (used by
   // value-form blocks to preserve copy/move hook semantics).
   bool emit_value_into_local(LocalId destination, TypeId type, HirExprId value, Span span,
@@ -423,6 +417,14 @@ class HirBuilder {
   [[nodiscard]] bool always_returns(HirStmtId statement) const;
   // Whether `statement` contains a `break` bound to the enclosing loop (not a nested loop).
   [[nodiscard]] bool loop_has_break(HirStmtId statement) const;
+  // Conservative syntactic "definitely diverging" predicate (05 S05.1.R05): a `return`,
+  // `throw`, `break`, or `continue` leaves the current expression/function. `break`/
+  // `continue` inside a loop nested in the analyzed block are absorbed by that loop.
+  [[nodiscard]] bool ast_block_diverges(const ast::BlockStmt& block,
+                                        bool break_absorbed = false) const;
+  [[nodiscard]] bool ast_stmt_diverges(const ast::Stmt& statement,
+                                       bool break_absorbed = false) const;
+  [[nodiscard]] bool ast_expr_diverges(const ast::Expr& expr) const;
   [[nodiscard]] HirExprId build_expr(const ast::Expr& expr, TypeId expected,
                                     bool want_ref_pointer = false,
                                     bool allow_implicit = true);
@@ -443,7 +445,18 @@ class HirBuilder {
   [[nodiscard]] HirExprId build_index_expression(const ast::Expr& expr, TypeId expected);
   [[nodiscard]] HirExprId build_para_expression(const ast::Expr& expr, TypeId expected);
   [[nodiscard]] HirExprId build_unary_expression(const ast::Expr& expr, TypeId expected);
-  [[nodiscard]] HirExprId build_conditional_expression(const ast::Expr& expr, TypeId expected);
+  [[nodiscard]] HirExprId build_if_expression(const ast::IfExpr& expr, TypeId expected);
+  [[nodiscard]] HirStmtId build_if_expression_block(const ast::BlockStmt& block,
+                                                    LocalId result, TypeId result_type,
+                                                    Span span);
+  [[nodiscard]] HirExprId build_value_block_expr(const ast::BlockStmt* block, TypeId expected,
+                                                 Span span, DiagId missing_diag,
+                                                 std::string_view missing_message);
+  [[nodiscard]] HirExprId build_value_block_parts(const ast::BlockStmt* block,
+                                                  const ast::Expr* tail_expr, TypeId expected,
+                                                  Span span, DiagId missing_diag,
+                                                  std::string_view missing_message,
+                                                  bool* diverged_out = nullptr);
   [[nodiscard]] HirExprId build_is_expression(const ast::Expr& expr, TypeId expected);
   [[nodiscard]] HirExprId build_cast_expression(const ast::Expr& expr, TypeId expected);
   [[nodiscard]] HirExprId build_question_expression(const ast::Expr& expr, TypeId expected);
@@ -1409,7 +1422,7 @@ class HirBuilder {
   [[nodiscard]] std::optional<ParaLiftedSection> lift_para_section(
       const ast::BlockStmt* block, const ast::Expr* value, TypeId expected, Span span,
       const std::vector<ParaExtraCapture>& extras = {}, bool para_for_result = false,
-      bool task_boundary = true);
+      bool task_boundary = true, bool force_expression = false);
   void build_para_for_body(const ast::ForInStmt& for_in, LocalId value_local,
                            LocalId index_local, Span span, hir::HirBlock& body_block);
   [[nodiscard]] HirStmtId build_parallel_para_statement(const ast::ParaStmt& para, Span span);
@@ -2130,6 +2143,9 @@ class HirBuilder {
   InferenceOrigin inference_evidence_origin_ = InferenceOrigin::Expected;
   bool inference_resolve_tentative_ = false;
   std::unique_ptr<InferenceContext> inference_;
+  // Temporary type overlay for locals declared in value-block prefixes while inferring the
+  // block's tail expression (saved/restored around each branch; never reaches HIR).
+  std::unordered_map<InternedString, TypeId> infer_local_types_;
   std::size_t infer_expr_mark_ = 0;
   std::size_t infer_stmt_mark_ = 0;
   std::size_t infer_func_mark_ = 0;

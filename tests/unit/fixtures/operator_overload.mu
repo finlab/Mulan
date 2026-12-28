@@ -53,7 +53,7 @@ struct Buf {
     int b;
 
     int operator[](isize i) const {
-        return a if i == 0 else b;
+        return if i == 0 { a } else { b };
     }
 }
 

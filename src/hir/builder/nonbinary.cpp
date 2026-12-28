@@ -55,7 +55,8 @@ HirExprId HirBuilder::build_nonbinary_expression(const ast::Expr& expr, TypeId e
           static_cast<const ast::UnsafeValueExpr&>(expr), expected, expr.span));
     case ast::NodeKind::Paren: return build_unary_expression(expr, expected);
     case ast::NodeKind::Unary: return build_unary_expression(expr, expected);
-    case ast::NodeKind::Conditional: return build_conditional_expression(expr, expected);
+    case ast::NodeKind::IfExpr:
+      return build_if_expression(static_cast<const ast::IfExpr&>(expr), expected);
     case ast::NodeKind::Is: return build_is_expression(expr, expected);
     case ast::NodeKind::Cast: return build_cast_expression(expr, expected);
     case ast::NodeKind::Question: return build_question_expression(expr, expected);

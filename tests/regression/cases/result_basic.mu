@@ -16,8 +16,9 @@ int main() {
     unsafe {
         Result<int, int> good = divide(10, 2);
         Result<int, int> bad = divide(10, 0);
-        printf(c"%d %d %d %d\n", 1 if good.is_ok() else 0,
-               1 if bad.is_err() else 0, good.unwrap_or(0), bad.unwrap_or(0));
+        int good_ok = if good.is_ok() { 1 } else { 0 };
+        int bad_err = if bad.is_err() { 1 } else { 0 };
+        printf(c"%d %d %d %d\n", good_ok, bad_err, good.unwrap_or(0), bad.unwrap_or(0));
 
         // The error value is data, not just a flag.
         int why = match bad {

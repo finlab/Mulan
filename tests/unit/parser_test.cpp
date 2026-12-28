@@ -101,17 +101,23 @@ MU_TEST(parser, parses_params_and_binary_precedence) {
   CHECK(multiply->op == muc::ast::BinaryOp::Multiply);
 }
 
-MU_TEST(parser, parses_conditional_and_unary) {
-  Parsed parsed("int main() { return -1 if not flag else +2; }\n");
+MU_TEST(parser, parses_if_expression_and_unary) {
+  Parsed parsed("int main() { return if not flag { -1 } else { +2 }; }\n");
   CHECK(!parsed.diag.has_errors());
   const auto* return_stmt = static_cast<const muc::ast::ReturnStmt*>(
       statement_at(parsed.program.functions[0]->body, 0));
-  CHECK(return_stmt->value->kind == muc::ast::NodeKind::Conditional);
+  CHECK(return_stmt->value->kind == muc::ast::NodeKind::IfExpr);
 
-  const auto* conditional = static_cast<const muc::ast::ConditionalExpr*>(return_stmt->value);
-  CHECK(conditional->condition->kind == muc::ast::NodeKind::Unary);
-  CHECK(conditional->then_expr->kind == muc::ast::NodeKind::Unary);
-  CHECK(conditional->else_expr->kind == muc::ast::NodeKind::Unary);
+  const auto* if_expr = static_cast<const muc::ast::IfExpr*>(return_stmt->value);
+  CHECK(if_expr->condition->kind == muc::ast::NodeKind::Unary);
+  CHECK(if_expr->then_branch != nullptr);
+  CHECK(if_expr->else_branch != nullptr);
+  const auto* then_value = static_cast<const muc::ast::ExprStmt*>(
+      statement_at(if_expr->then_branch, 0));
+  const auto* else_value = static_cast<const muc::ast::ExprStmt*>(
+      statement_at(if_expr->else_branch, 0));
+  CHECK(then_value->expr->kind == muc::ast::NodeKind::Unary);
+  CHECK(else_value->expr->kind == muc::ast::NodeKind::Unary);
 }
 
 MU_TEST(parser, parses_postfix_chains) {
@@ -477,7 +483,7 @@ MU_TEST(parser, parses_interface_default_methods) {
 
 MU_TEST(parser, parses_generic_functions) {
   Parsed parsed(
-      "T max<T>(T a, T b) { return a if a > b else b; }\n"
+      "T max<T>(T a, T b) { return if a > b { a } else { b }; }\n"
       "int main() { return 0; }\n");
   CHECK(!parsed.diag.has_errors());
   CHECK_EQ(parsed.program.functions[0]->type_params.size(), 1u);
@@ -650,18 +656,31 @@ MU_TEST(parser, parses_try_and_throw) {
   (void)saw_throw;
 }
 
-MU_TEST(parser, parses_python_style_conditionals) {
-  Parsed parsed("int f(bool c) { int a = 1 if c else 0; return a; }\n");
+MU_TEST(parser, parses_block_if_expressions) {
+  Parsed parsed("int f(bool c) { int a = if c { 1 } else { 0 }; return a; }\n");
   CHECK(!parsed.diag.has_errors());
 
-  Parsed nested("int f(bool a, bool b) { return 1 if a else 2 if b else 3; }\n");
+  Parsed nested(
+      "int f(bool a, bool b) { return if a { 1 } else if b { 2 } else { 3 }; }\n");
   CHECK(!nested.diag.has_errors());
+  const auto* return_stmt = static_cast<const muc::ast::ReturnStmt*>(
+      statement_at(nested.program.functions[0]->body, 0));
+  CHECK(return_stmt->value->kind == muc::ast::NodeKind::IfExpr);
+  CHECK(static_cast<const muc::ast::IfExpr*>(return_stmt->value)->else_if != nullptr);
 
-  Parsed parenthesized("int f(bool a, bool b) { return (1 if a else 2) if b else 3; }\n");
-  CHECK(!parenthesized.diag.has_errors());
+  Parsed multi("int f(bool c) { int x = 0; return if c { x = 2; x + 1; } else { 0; }; }\n");
+  CHECK(!multi.diag.has_errors());
+
+  Parsed parenthesized("int f(bool a) { return (if a { 1 } else { 2 }); }\n");
+  CHECK(parenthesized.reports(muc::DiagId::IfExprContext));
+
+  Parsed argument("int g(int x) { return x; } int f(bool a) { return g(if a { 1 } else { 2 }); }\n");
+  CHECK(argument.reports(muc::DiagId::IfExprContext));
 
   Parsed old("int f(bool c) { return c ? 1 : 2; }\n");
   CHECK(old.diag.has_errors());
+  Parsed python_style("int f(bool c) { return 1 if c else 2; }\n");
+  CHECK(python_style.diag.has_errors());
 }
 
 MU_TEST(parser, parses_variant_declarations) {
@@ -977,10 +996,10 @@ MU_TEST(parser, rejects_excessive_not_operator_nesting) {
   CHECK(parsed.reports(muc::DiagId::ParseNestingTooDeep));
 }
 
-MU_TEST(parser, rejects_excessive_conditional_expression_nesting) {
-  std::string text = "int f() { return ";
-  for (int i = 0; i < 300; ++i) text += "1 if true else ";
-  text += "1; }\n";
+MU_TEST(parser, rejects_excessive_if_expression_nesting) {
+  std::string text = "int f() { return if true { 1 } ";
+  for (int i = 0; i < 300; ++i) text += "else if true { 1 } ";
+  text += "else { 1 }; }\n";
   Parsed parsed(std::move(text));
   CHECK(parsed.reports(muc::DiagId::ParseNestingTooDeep));
 }

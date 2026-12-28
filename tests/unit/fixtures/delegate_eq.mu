@@ -5,7 +5,7 @@ int triple(int x) {
 int main() {
     delegate (int) => int d = triple;
     delegate (int) => int n = null;
-    int ok = 1 if d != null else 0;
-    int empty = 1 if n == null else 0;
+    int ok = if d != null { 1 } else { 0 };
+    int empty = if n == null { 1 } else { 0 };
     return ok + empty - 2;
 }

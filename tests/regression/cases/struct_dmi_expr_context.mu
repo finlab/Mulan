@@ -23,7 +23,9 @@ int config_sum(Config c) {
 }
 
 int options_code(Options o) {
-    int bits = (1 if o.readable else 0) * 100000 + (1 if o.writable else 0) * 20000;
+    int readable = if o.readable { 1 } else { 0 };
+    int writable = if o.writable { 1 } else { 0 };
+    int bits = readable * 100000 + writable * 20000;
     return bits + (o.buffer_size as int);
 }
 

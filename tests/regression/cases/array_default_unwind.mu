@@ -29,7 +29,7 @@ int same_scope(int fail) {
     int left = 0;
     // SAFETY: test counter only.
     unsafe { left = alive; alive = 0; fail_at = -1; }
-    return left if caught == 1 else -1;
+    return if caught == 1 { left } else { -1 };
 }
 
 int across_function(int fail) {
@@ -40,7 +40,7 @@ int across_function(int fail) {
     int left = 0;
     // SAFETY: test counter only.
     unsafe { left = alive; alive = 0; fail_at = -1; }
-    return left if caught == 1 else -1;
+    return if caught == 1 { left } else { -1 };
 }
 
 int main() {

@@ -9,7 +9,8 @@ int main() {
     unsafe {
         Vector<int> v = [1, 2, 3];
         bool returned = v.try_reserve(-1);
-        printf(c"try_reserve=%d cap=%lld\n", 1 if returned else 0, v.capacity() as long);
+        int returned_flag = if returned { 1 } else { 0 };
+        printf(c"try_reserve=%d cap=%lld\n", returned_flag, v.capacity() as long);
 
         String s = "abc";
         bool repeat_threw = false;

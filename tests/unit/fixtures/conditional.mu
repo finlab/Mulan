@@ -1,8 +1,9 @@
 int pick(bool c) {
-    int a = 1 if c else 0;
+    int a = if c { 1 } else { 0 };
     return a;
 }
 
 int main() {
-    return pick(true) - 1 + pick(false) + (2 if 3 > 4 else 0);
+    int zero = if 3 > 4 { 2 } else { 0 };
+    return pick(true) - 1 + pick(false) + zero;
 }

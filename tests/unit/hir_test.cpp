@@ -426,8 +426,9 @@ MU_TEST(hir, rejects_bad_struct_declarations) {
 MU_TEST(hir, lowers_enum_constants_and_casts) {
   Lowered lowered(
       "enum Color { Red, Green = 3, Blue }\n"
-      "int f() { Color c = Color.Green; Color e = 3 as Color; return "
-      "((c as int) if c == e else 0) + (Color.Blue as int) - 7; }\n");
+      "int f() { Color c = Color.Green; Color e = 3 as Color; "
+      "int t = if c == e { c as int } else { 0 }; "
+      "return t + (Color.Blue as int) - 7; }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
   const std::string dump = lowered.dump();
@@ -810,13 +811,13 @@ MU_TEST(hir, rejects_const_union_members) {
 MU_TEST(hir, union_member_reads_follow_validity_rules) {
   CHECK(Lowered(
             "union B { bool b; int i; }\n"
-            "int f() { B x = {true}; return 1 if x.b else 0; }\n")
+            "int f() { B x = {true}; return if x.b { 1 } else { 0 }; }\n")
             .reports(muc::DiagId::UnionReadUnsafe));
 
   Lowered ok(
       "union B { bool b; int i; }\n"
       "int f() { B x = {true}; // SAFETY: b was written as a bool\n"
-      " unsafe { return 1 if x.b else 0; } }\n");
+      " unsafe { return if x.b { 1 } else { 0 }; } }\n");
   CHECK(!ok.diag.has_errors());
   CHECK(!ok.verify().has_value());
 
@@ -839,7 +840,7 @@ MU_TEST(hir, union_member_reads_follow_validity_rules) {
   // iteration, move, compound assignment, and method/function-value receivers.
   CHECK(Lowered(
             "union B { bool[4] bs; int i; }\n"
-            "int f() { B x = {}; return 1 if x.bs[0] else 0; }\n")
+            "int f() { B x = {}; return if x.bs[0] { 1 } else { 0 }; }\n")
             .reports(muc::DiagId::UnionReadUnsafe));
   CHECK(Lowered(
             "union B { bool[4] bs; int i; }\n"
@@ -922,7 +923,8 @@ MU_TEST(hir, lowers_union_construction_expressions) {
   Lowered ok(
       "union U { int i; float f; }\n"
       "int f() { U a = U(7); U b = U(f = 1.5); U c = U();"
-      " return a.i + (1 if b.f == 1.5 else 0) + c.i - 8; }\n");
+      " int ok = if b.f == 1.5 { 1 } else { 0 }; "
+      "return a.i + ok + c.i - 8; }\n");
   CHECK(!ok.diag.has_errors());
   CHECK(!ok.verify().has_value());
 
@@ -1279,7 +1281,7 @@ MU_TEST(hir, inherits_interface_methods_and_conformance) {
 
 MU_TEST(hir, instantiates_user_generic_functions) {
   Lowered lowered(
-      "T max<T>(T a, T b) { return a if a > b else b; }\n"
+      "T max<T>(T a, T b) { return if a > b { a } else { b }; }\n"
       "int main() { int x = max(3, 7); long y = max(10L, 4L); "
       "return x - 7 + (y as int) - 10; }\n");
   CHECK(!lowered.diag.has_errors());
@@ -1792,8 +1794,8 @@ MU_TEST(hir, compares_two_delegates) {
       "int triple(int x) { return x * 3; }\n"
       "int main() { delegate (int) => int a = triple; "
       "delegate (int) => int b = triple; delegate (int) => int n = null; "
-      "int same = 1 if a == b else 0; "
-      "int different = 1 if a != n else 0; return same + different - 2; }\n");
+      "int same = if a == b { 1 } else { 0 }; "
+      "int different = if a != n { 1 } else { 0 }; return same + different - 2; }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
 }
@@ -1803,8 +1805,8 @@ MU_TEST(hir, compares_delegates_with_null) {
       "int triple(int x) { return x * 3; }\n"
       "int main() { delegate (int) => int d = triple; "
       "delegate (int) => int n = null; "
-      "int ok = 1 if d != null else 0; "
-      "int empty = 1 if n == null else 0; return ok + empty - 2; }\n");
+      "int ok = if d != null { 1 } else { 0 }; "
+      "int empty = if n == null { 1 } else { 0 }; return ok + empty - 2; }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
 }
@@ -1834,8 +1836,8 @@ MU_TEST(hir, folds_constant_global_initializers) {
       "export int base = 3; export int computed = 2 * (3 + 4) - 1; "
       "export bool flag = 2 < 3; export double ratio = 1.0 / 4.0;\n"
       "int main() { // SAFETY: single-threaded access\n"
-      " unsafe { int ok = 1 if flag else 0; "
-      "int ratio_ok = 1 if ratio > 0.2 else 0; "
+      " unsafe { int ok = if flag { 1 } else { 0 }; "
+      "int ratio_ok = if ratio > 0.2 { 1 } else { 0 }; "
       "return computed - 13 + ok + ratio_ok - 2; } }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
@@ -2221,7 +2223,7 @@ MU_TEST(hir, tracks_moved_from_values) {
   Lowered conditional_arms(
       "struct S { int v; }\n"
       "int v_of(S s) { return s.v; }\n"
-      "int pick(S a, int c) { return v_of(move a) if c > 0 else a.v; }\n"
+      "int pick(S a, int c) { return if c > 0 { v_of(move a) } else { a.v }; }\n"
       "int main() { S s = S(1); return pick(s, 1) - 1; }\n");
   CHECK(!conditional_arms.diag.has_errors());
 
@@ -3116,7 +3118,7 @@ MU_TEST(hir, lowers_weak_capture_and_rejects_non_class) {
 MU_TEST(hir, lowers_user_index_operator) {
   Lowered lowered(
       "struct Buf { int a; int b; "
-      "int operator[](isize i) const { return a if i == 0 else b; } }\n"
+      "int operator[](isize i) const { return if i == 0 { a } else { b }; } }\n"
       "int main() { Buf b = Buf(7, 9); return b[0] + b[1] - 16; }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
@@ -3178,14 +3180,14 @@ MU_TEST(hir, instantiates_generic_classes_and_explicit_arguments) {
   Lowered lowered(
       "class Box<T> { T v; Box(T x) { v = x; } T get() const { return v; } "
       "void set(T x) { v = x; } }\n"
-      "T max<T>(T a, T b) { return a if a > b else b; }\n"
+      "T max<T>(T a, T b) { return if a > b { a } else { b }; }\n"
       "int main() { Box<int> b = Box<int>(5); b.set(7); "
       "Box<long> l = Box<long>(9L); int m = max<int>(3, 4); "
       "return b.get() + (l.get() as int) + m - 20; }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
 
-  CHECK(Lowered("T max<T>(T a, T b) { return a if a > b else b; }\n"
+  CHECK(Lowered("T max<T>(T a, T b) { return if a > b { a } else { b }; }\n"
                 "int main() { return max<int, long>(3, 4L); }\n")
             .reports(muc::DiagId::SemaArgumentCount));
 }
@@ -3323,8 +3325,8 @@ MU_TEST(hir, lowers_string_methods) {
   Lowered lowered(
       "int size_of(String s) { return s.length() as int; }\n"
       "int main() { String a = \"hello\"; String b = \"\"; "
-      "int empty = 1 if b.is_empty() else 0; "
-      "int not_empty = 1 if not a.is_empty() else 0; "
+      "int empty = if b.is_empty() { 1 } else { 0 }; "
+      "int not_empty = if not a.is_empty() { 1 } else { 0 }; "
       "return size_of(a) - 5 + empty + not_empty - 2; }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
@@ -3334,8 +3336,8 @@ MU_TEST(hir, lowers_export_variable_initializers) {
   Lowered lowered(
       "export int counter = 7; export double ratio = 1.5; export bool flag = true;\n"
       "int main() { // SAFETY: single-threaded access\n"
-      " unsafe { int checked = 1 if flag else 0; "
-      "int ratio_ok = 1 if ratio > 1.4 else 0; "
+      " unsafe { int checked = if flag { 1 } else { 0 }; "
+      "int ratio_ok = if ratio > 1.4 { 1 } else { 0 }; "
       "return counter - 7 + checked + ratio_ok - 2; } }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
@@ -3415,7 +3417,7 @@ MU_TEST(hir, lowers_dynamic_is_and_as) {
       "interface I { int get() const; }\n"
       "const class A : I, Exception { private int v; A(int x) { v = x; } int get() const { return v; } }\n"
       "const class B : I, Exception { private int v; B(int x) { v = x; } int get() const { return v; } }\n"
-      "int main() { A a = new A(5); dynamic I d = a; int r = 1 if d is A else 0; "
+      "int main() { A a = new A(5); dynamic I d = a; int r = if d is A { 1 } else { 0 }; "
       "A e = d as A; try { B bad = d as B; } catch (TypeCastException err) { r = r + 10; } "
       "return r + e.get() - 16; }\n");
   CHECK(!lowered.diag.has_errors());

@@ -118,7 +118,7 @@ expect_status_and_output("${status}" "${output}" "${errors}" 0 "test_solo.mu:tes
 # rewritten as a private unit.
 file(MAKE_DIRECTORY "${WORK}/string_suite")
 file(WRITE "${WORK}/string_suite/test_str.mu"
-     "public unit;\nint test_str() {\n    String s = \"private unit\";\n    return 0 if s.length() > 0 else 1;\n}\n")
+     "public unit;\nint test_str() {\n    String s = \"private unit\";\n    return if s.length() > 0 { 0 } else { 1 };\n}\n")
 execute_process(
   COMMAND "${MUC}" test string_suite --cc "${CC}"
   WORKING_DIRECTORY "${WORK}" RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE errors)

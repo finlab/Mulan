@@ -29,7 +29,8 @@ int main() {
         CB b = new CB();
         int n = b.next();
         bool f = a.next();
-        printf(c"%d %d\n", n, 1 if f else 0);
-        return 0 if n == 7 and not f else 1;
+        int f_value = if f { 1 } else { 0 };
+        printf(c"%d %d\n", n, f_value);
+        return if n == 7 and not f { 0 } else { 1 };
     }
 }

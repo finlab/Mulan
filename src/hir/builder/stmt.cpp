@@ -61,7 +61,9 @@ HirStmtId HirBuilder::build_stmt(const ast::Stmt& statement) {
   if (current_func_id_.valid()) current_ = &unit_.function(current_func_id_);
   auto saved = std::move(pending_stmts_);
   pending_stmts_.clear();
+  const bool prior_terminated = flow_terminated_;
   const HirStmtId id = build_stmt_impl(statement);
+  if (prior_terminated || ast_stmt_diverges(statement, false)) flow_terminated_ = true;
   auto local = std::move(pending_stmts_);
   pending_stmts_ = std::move(saved);
   if (local.empty()) return id;

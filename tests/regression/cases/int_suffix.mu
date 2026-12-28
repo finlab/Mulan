@@ -17,5 +17,5 @@ int main() {
     }
     bool ok = a == 18446744073709551615ul and b == 4294967295u and c > 0 and
               d == 255ul and e == 7ul;
-    return (0 if ok else 1);
+    return if ok { 0 } else { 1 };
 }

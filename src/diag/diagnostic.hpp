@@ -66,6 +66,8 @@ enum class DiagId : std::uint16_t {
   SemaParaSectionType,
   SemaParaForResult,
   MatchArmNoValue,
+  IfExprContext,
+  IfExprNoValue,
   UnsafeValueContext,
   UnsafeValueMissing,
   SemaUnsafeRequired,

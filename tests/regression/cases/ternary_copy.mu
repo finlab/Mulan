@@ -49,17 +49,17 @@ int main() {
         Box b2 = Box("right");
         bool c = true;
 
-        Box a = b1 if c else b2;
+        Box a = if c { b1 } else { b2 };
         printf(c"%s live=%d copies=%d\n", a.tag.cstr(), live, copies);
 
         c = false;
-        a = b1 if c else b2;
+        a = if c { b1 } else { b2 };
         printf(c"%s live=%d copies=%d\n", a.tag.cstr(), live, copies);
 
         c = true;
         int i = 0;
         while i < 1000 {
-            a = b1 if c else b2;
+            a = if c { b1 } else { b2 };
             i = i + 1;
         }
         printf(c"%s live=%d copies=%d\n", a.tag.cstr(), live, copies);
@@ -68,7 +68,7 @@ int main() {
         t1.name = "one";
         Tag t2 = {};
         t2.name = "two";
-        Tag picked = t1 if c else t2;
+        Tag picked = if c { t1 } else { t2 };
         printf(c"%s %s %s\n", picked.name.cstr(), t1.name.cstr(), t2.name.cstr());
     }
     return 0;

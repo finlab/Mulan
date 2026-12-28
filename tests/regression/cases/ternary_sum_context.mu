@@ -2,8 +2,8 @@ unit ternary_sum_context;
 
 use cstd.stdio;
 
-// A target-typed expression propagates its expected type to the arms: the bare alternative of a
-// sum resolves there (`Option<int> v = Some(7) if c else None`).
+// A target-typed expression propagates its expected type to the branches: the bare alternative
+// of a sum resolves there (`Option<int> v = if c { Some(7) } else { None };`).
 variant Option {
     Some int;
     None;
@@ -13,8 +13,8 @@ int main() {
     // SAFETY: the test driver only writes to stdout through C stdio.
     unsafe {
         bool yes = true;
-        Option a = Option.Some(7) if yes else Option.None;
-        Option b = Option.None if yes else Option.Some(9);
+        Option a = if yes { Option.Some(7) } else { Option.None };
+        Option b = if yes { Option.None } else { Option.Some(9) };
         int sum = 0;
         match a {
             Option.Some(v): { sum += v; }

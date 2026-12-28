@@ -574,7 +574,7 @@ public:
 
     // Byte-wise unsigned lexicographic order.
     public static bool operator<(String a, String b) {
-        const isize shortest = a.length() if a.length() < b.length() else b.length();
+        const isize shortest = if a.length() < b.length() { a.length() } else { b.length() };
         for i in 0..shortest {
             const byte left = a.byte_unchecked(i);
             const byte right = b.byte_unchecked(i);
