@@ -188,6 +188,9 @@ class MirLowering {
   // resume pad that has nothing to release. The unwinder then skips the frame through
   // CFI alone, instead of installing a landing pad that just resumes.
   void prune_trivial_unwind_edges();
+  // Unwind mode: removes landing-pad blocks that no live unwind edge targets any more and
+  // renumbers the remaining blocks (every BlockId field is remapped).
+  void compact_dead_landing_pads();
   [[nodiscard]] BlockId ensure_unwind();
   void lower_try(const hir::HirTry& try_stmt, Span span);
   // Lowers `HirInitPlace`: stores/constructs the initializer directly into the

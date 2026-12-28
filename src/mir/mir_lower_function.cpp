@@ -402,7 +402,10 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
       block(current_block_).terminator = std::move(terminator);
     }
     fill_ctor_cleanup(function);
-    if (unwind_exceptions_) prune_trivial_unwind_edges();
+    if (unwind_exceptions_) {
+      prune_trivial_unwind_edges();
+      compact_dead_landing_pads();
+    }
   }
 
   function_ = nullptr;
@@ -470,6 +473,126 @@ void MirLowering::prune_trivial_unwind_edges() {
           statement.data);
     }
   }
+}
+
+void MirLowering::compact_dead_landing_pads() {
+  const std::size_t count = function_->blocks.size();
+  const auto for_each_block_ref = [](mir::StmtData& data, auto&& apply) {
+    std::visit(
+        [&](auto& d) {
+          using T = std::decay_t<decltype(d)>;
+          if constexpr (std::is_same_v<T, mir::NewArrayStmt>) {
+            apply(d.arithmetic_fail);
+            apply(d.oom_fail);
+          } else if constexpr (std::is_same_v<T, mir::CallStmt> ||
+                               std::is_same_v<T, mir::DynamicCallStmt> ||
+                               std::is_same_v<T, mir::IndirectCallStmt> ||
+                               std::is_same_v<T, mir::ThrowStmt> ||
+                               std::is_same_v<T, mir::ThrowTransferredStmt> ||
+                               std::is_same_v<T, mir::RaiseExceptionStmt>) {
+            apply(d.unwind.target);
+          } else if constexpr (std::is_same_v<T, mir::CheckBoundsStmt> ||
+                               std::is_same_v<T, mir::CheckNullStmt> ||
+                               std::is_same_v<T, mir::CheckFloatToIntStmt> ||
+                               std::is_same_v<T, mir::CheckEnumValueStmt> ||
+                               std::is_same_v<T, mir::WeakUpgradeStmt> ||
+                               std::is_same_v<T, mir::BorrowCheckStmt> ||
+                               std::is_same_v<T, mir::TagCheckStmt> ||
+                               std::is_same_v<T, mir::DynamicCastStmt>) {
+            apply(d.fail);
+          } else if constexpr (std::is_same_v<T, mir::CheckArithmeticStmt>) {
+            apply(d.fail);
+            apply(d.overflow_fail);
+          } else if constexpr (std::is_same_v<T, mir::LockEnterStmt> ||
+                               std::is_same_v<T, mir::AllocateStmt> ||
+                               std::is_same_v<T, mir::TaskListCreateStmt> ||
+                               std::is_same_v<T, mir::TaskListSpawnStmt>) {
+            apply(d.oom_fail);
+          }
+        },
+        data);
+  };
+  const auto for_each_terminator_ref = [](mir::Terminator& terminator, auto&& apply) {
+    std::visit(
+        [&](auto& d) {
+          using T = std::decay_t<decltype(d)>;
+          if constexpr (std::is_same_v<T, mir::GotoTerminator>) {
+            apply(d.target);
+          } else if constexpr (std::is_same_v<T, mir::BranchTerminator>) {
+            apply(d.then_block);
+            apply(d.else_block);
+          }
+        },
+        terminator);
+  };
+
+  // Delete landing pads that no live edge targets any more, plus the orbit of a pruned pad:
+  // an unreferenced block whose only statement is ResumeStmt/TerminateStmt (the function's
+  // resume pad left behind when every edge that reached it was pruned). Dead pads still
+  // reference their target through their goto terminator, so recompute the referenced set
+  // after each round until nothing changes.
+  std::vector<bool> dead(count, false);
+  bool any_dead = false;
+  for (;;) {
+    std::vector<bool> referenced(count, false);
+    const auto mark = [&](BlockId id) {
+      if (id.valid() && id.value() < count) referenced[id.value()] = true;
+    };
+    if (function_->entry.valid() && function_->entry.value() < count) {
+      referenced[function_->entry.value()] = true;
+    }
+    for (std::size_t i = 0; i < count; ++i) {
+      if (dead[i]) continue;
+      mir::BasicBlock& block = function_->blocks[i];
+      for (mir::Stmt& statement : block.stmts) {
+        for_each_block_ref(statement.data, mark);
+      }
+      if (block.terminator.has_value()) for_each_terminator_ref(*block.terminator, mark);
+    }
+    bool changed = false;
+    for (std::size_t i = 0; i < count; ++i) {
+      if (dead[i] || referenced[i]) continue;
+      const mir::BasicBlock& block = function_->blocks[i];
+      bool drop = false;
+      if (!block.stmts.empty() &&
+          std::holds_alternative<mir::LandingPadStmt>(block.stmts.front().data)) {
+        drop = true;
+      } else if (block.stmts.size() == 1 &&
+                 (std::holds_alternative<mir::ResumeStmt>(block.stmts.front().data) ||
+                  std::holds_alternative<mir::TerminateStmt>(block.stmts.front().data))) {
+        drop = true;
+      }
+      if (!drop) continue;
+      dead[i] = true;
+      any_dead = true;
+      changed = true;
+    }
+    if (!changed) break;
+  }
+  if (!any_dead) return;
+
+  std::vector<BlockId> remap(count);
+  std::uint32_t next = 0;
+  for (std::size_t i = 0; i < count; ++i) {
+    if (!dead[i]) remap[i] = BlockId{next++};
+  }
+  const auto remap_id = [&](BlockId& id) {
+    if (id.valid() && id.value() < count) id = remap[id.value()];
+  };
+  std::vector<mir::BasicBlock> compacted;
+  compacted.reserve(next);
+  for (std::size_t i = 0; i < count; ++i) {
+    if (dead[i]) continue;
+    mir::BasicBlock block = std::move(function_->blocks[i]);
+    for (mir::Stmt& statement : block.stmts) {
+      for_each_block_ref(statement.data, remap_id);
+    }
+    if (block.terminator.has_value()) for_each_terminator_ref(*block.terminator, remap_id);
+    block.id = remap[i];
+    compacted.push_back(std::move(block));
+  }
+  function_->blocks = std::move(compacted);
+  function_->entry = remap[function_->entry.value()];
 }
 
 void MirLowering::mark_ref_return_values(mir::MirUnit& unit) {

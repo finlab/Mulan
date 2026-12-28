@@ -6690,6 +6690,22 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 940 — 2026-12-28
+
+MIR: drop dead landing-pad blocks after pruning and renumber the rest.
+
+- **`mir_lower_function.cpp` (`compact_dead_landing_pads`, declared in `mir_lower.hpp`)**:
+  runs after `prune_trivial_unwind_edges()` in unwind mode. Deletes blocks that no live
+  reference targets and that are either a landing pad (first statement is `LandingPadStmt`)
+  or an orphaned resume pad (single `ResumeStmt` / `TerminateStmt`). Every `BlockId` field
+  is remapped (statement fail / oom / unwind targets, terminator targets, `MirFunction::entry`)
+  and surviving blocks are renumbered so `block.id == index` still holds. A dead pad reaches
+  its resume target through its goto terminator, so the referenced set is recomputed per
+  round until stable (drops the pad and then the resume block behind it).
+- **Effect**: MIR no longer carries dead pads (depthbench `chain` is 5 blocks), the O0 LLVM
+  IR loses their `unreachable` blocks, and codegen's `live_pad` bookkeeping is vacuous.
+- **Tests**: unit 710/710; Windows CTest 348/348; Linux (WSL) CTest 349/349.
+
 #### build 939 — 2026-12-28
 
 Unwind runtime: faster LSDA decoding (`runtime/eh/muc_eh.c`).
