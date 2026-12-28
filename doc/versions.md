@@ -6690,6 +6690,36 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 952 — 2026-12-29
+
+Fix issue round #609-#616: pending EH cleanup, append tell / NUL paths, small task stacks, Barrier cancellation.
+
+- **Pending EH (#609, #610)**: pending-mode `throw` / `throw;` now retains and stores the exception
+  before scope cleanup, and cleanup suppresses destructor uncaught checks; pending call/raise failure
+  paths leave top-level locals and owned parameters to the function-unwind return path (with explicit
+  cleanup before `UncaughtCheckStmt` for `main`/`noexcept` boundaries), preventing double destructor
+  runs and catch-binding UAF. Tests `eh_pending_throw_catch`, `eh_pending_dtor_once`.
+- **std.fs (#612, #613)**: `File.tell()` accounts for buffered append data (file end + `wlen`);
+  `File.open` rejects embedded-NUL paths with `InvalidInput` on both Windows and POSIX. Extended
+  `std_fs_file`.
+- **Task stacks (#614)**: `muc_task_stack_check` scales its margin to
+  `min(32 KiB, usable_bytes / 4)` (at least one page), so documented 16 KiB / 24 KiB requests run
+  instead of aborting at entry. Extended `std_fiber_stack_bytes` and the
+  `spawn_honours_requested_stack_bytes` unit test.
+- **Barrier cancellation (#616)**: `Barrier.wait()` withdraws its arrival on cancellation unless the
+  generation already advanced, using non-blocking mutex acquisition. New regression
+  `cancel_barrier_wait`.
+- **Previously fixed in builds 946/947 (#611, #615)**: buffered flush progress retention, `Stdout`
+  error latching, and blocking-I/O job-owned buffers with `Canceled` mapping; `IWriter.write` contract
+  clarified (`Err` accepts no bytes; accepted prefixes must be reported as `Ok(n)`).
+- **Docs**: io-api / fs-api / sync-api / runtime-abi / implementation-status.
+- **Test runner**: each regression case now runs in its own `workdir/cases/<name>` directory so
+  concurrent `regression` / `regression_pending` suites cannot collide on fixed temp filenames.
+- **Tests**: Windows clean build zero warnings, full CTest 348/348 (unit 712/712, regression
+  1717/1717); Linux (WSL) full CTest 349/349.
+- **Performance/size**: front-end/runtime/std bug fixes; no codegen or ABI layout change. No L1
+  benchmark or linked-size comparison was run, so no faster/smaller claim is made.
+
 #### build 951 — 2026-12-29
 
 Allow `const ref T` parameters to bind prvalues and non-consuming `move x` offers.
