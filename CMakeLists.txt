@@ -424,6 +424,14 @@ if(MUC_BUILD_TESTS)
       COMMAND Python3::Interpreter
               "${CMAKE_CURRENT_SOURCE_DIR}/tests/regression/run.py"
               --muc "$<TARGET_FILE:muc>" --eh pending --jobs "${MUC_REGRESSION_JOBS}")
+    if(NOT APPLE)
+      add_test(NAME cli_stdin_cancel_preserves_input
+        COMMAND Python3::Interpreter
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/run_stdin_cancel.py"
+                "$<TARGET_FILE:muc>" "${CMAKE_CURRENT_SOURCE_DIR}/libs"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/fixtures/stdin_cancel.mu"
+                "${CMAKE_CURRENT_BINARY_DIR}/stdin_cancel_preserves_input")
+    endif()
   endif()
   add_test(NAME cli_version COMMAND muc --version)
   add_test(NAME cli_list_targets COMMAND muc --list-targets)

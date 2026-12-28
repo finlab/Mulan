@@ -382,12 +382,32 @@ private:
     W inner;
     byte[] buffer;
     isize used;
+    bool failed;
+    IoErrorKind error_kind;
+    int error_code;
+
+    private IoError __stored_error() const {
+        return IoError(kind = error_kind, raw_code = error_code);
+    }
+
+    // The inner write failed after it may have accepted an unknown prefix; keep no
+    // buffered bytes so retry/destructor cannot send any of them a second time.
+    private IoError __poison(IoErrorKind kind, int code) {
+        this.failed = true;
+        this.error_kind = kind;
+        this.error_code = code;
+        this.used = 0;
+        return IoError(kind = kind, raw_code = code);
+    }
 
 public:
     public BufferedWriter(W writer) {
         this.inner = move writer;
         this.buffer = new byte[DEFAULT_BUFFER_SIZE];
         this.used = 0;
+        this.failed = false;
+        this.error_kind = IoErrorKind.UnexpectedEof;
+        this.error_code = 0;
     }
 
     public BufferedWriter(W writer, isize buffer_size) {
@@ -395,6 +415,9 @@ public:
         this.inner = move writer;
         this.buffer = new byte[buffer_size];
         this.used = 0;
+        this.failed = false;
+        this.error_kind = IoErrorKind.UnexpectedEof;
+        this.error_code = 0;
     }
 
     public static BufferedWriter<W> with_capacity(W writer, isize buffer_size) {
@@ -407,6 +430,7 @@ public:
            count > buffer.length() - offset {
             throw IndexException();
         }
+        if this.failed { return Err(this.__stored_error()); }
         if count == 0 { return Ok(0); }
         if this.used == 0 and count >= this.buffer.length() {
             // Large write with an empty buffer: pass straight through.
@@ -437,18 +461,8 @@ public:
         return Ok(count);
     }
 
-    private void __drop_flushed(isize done) {
-        if done <= 0 { return; }
-        const isize remaining = this.used - done;
-        isize i = 0;
-        while i < remaining {
-            this.buffer[i] = this.buffer[done + i];
-            i += 1;
-        }
-        this.used = remaining;
-    }
-
     public Result<Void, IoError> flush() {
+        if this.failed { return Err(this.__stored_error()); }
         if this.used == 0 { return Ok(Void()); }
         isize done = 0;
         while done < this.used {
@@ -456,24 +470,24 @@ public:
             try {
                 step = this.inner.write(this.buffer, done, this.used - done);
             } catch (Exception error) {
-                this.__drop_flushed(done);
+                this.__poison(IoErrorKind.Other, 0);
                 throw;
             }
             match step {
                 Ok(n): {
                     if n < 0 or n > this.used - done {
-                        this.__drop_flushed(done);
+                        this.__poison(IoErrorKind.Other, 0);
                         throw InvalidOperationException();
                     }
                     if n == 0 {
-                        this.__drop_flushed(done);
-                        return Err(__io_error(IoErrorKind.WriteZero));
+                        this.__poison(IoErrorKind.WriteZero, 0);
+                        return Err(this.__stored_error());
                     }
                     done += n;
                 }
                 Err(e): {
-                    this.__drop_flushed(done);
-                    return Err(move e);
+                    this.__poison(e.kind, e.raw_code);
+                    return Err(this.__stored_error());
                 }
             }
         }
@@ -483,7 +497,9 @@ public:
 
     public ~BufferedWriter() {
         // Best effort: destructor cannot report errors (callers must call flush()).
-        if this.used > 0 {
+        if this.failed {
+            this.used = 0;
+        } else if this.used > 0 {
             this.inner.write_all(this.buffer, 0, this.used);
             this.used = 0;
         }
@@ -931,9 +947,78 @@ internal struct __OffloadReadState {
         }
     }
 
+    // A cancelled standard-input read leaves its still-running job here (standard input
+    // is a process-wide handle, and Stdin always reads a full internal buffer). The next
+    // read adopts the job instead of starting a second OS read that would race and lose
+    // the bytes the old job was waiting for.
+    unsafe Fiber<Result<isize, IoError>> __std_read_pending_job = null;
+    unsafe __OffloadReadState* __std_read_pending_state = null;
+    unsafe ulong __std_read_pending_handle = 0ul;
+
     private Result<isize, IoError> __std_read(ulong handle, byte* buffer, isize count) {
         if count <= 0 { return __std_read_sync(handle, buffer, count); }
         if count > __OFFLOAD_IO_CHUNK { count = __OFFLOAD_IO_CHUNK; }
+
+        bool adopt = false;
+        Fiber<Result<isize, IoError>> pending_job = null;
+        __OffloadReadState* pending_state = null;
+        // SAFETY: the pending slots are the process-wide handoff cell for standard input.
+        unsafe {
+            if __std_read_pending_job != null and __std_read_pending_handle == handle {
+                pending_job = __std_read_pending_job;
+                pending_state = __std_read_pending_state;
+                __std_read_pending_job = null;
+                __std_read_pending_state = null;
+                __std_read_pending_handle = 0ul;
+                adopt = true;
+            }
+        }
+        if adopt {
+            Result<Result<isize, IoError>, JoinError> joined =
+                Ok(Err(__io_error(IoErrorKind.Other)));
+            try {
+                joined = pending_job.join();
+            } catch (InvalidOperationException error) {
+                // SAFETY: hand the job/state back to the next reader (still one caller ref).
+                unsafe {
+                    __std_read_pending_job = pending_job;
+                    __std_read_pending_state = pending_state;
+                    __std_read_pending_handle = handle;
+                }
+                return Err(__io_error(IoErrorKind.Canceled));
+            } catch (Exception error) {
+                __offload_read_state_release(pending_state);
+                throw;
+            }
+            match move joined {
+                Ok(result): {
+                    match result {
+                        Ok(n): {
+                            if n < 0 or n > count {
+                                __offload_read_state_release(pending_state);
+                                return Err(__io_error(IoErrorKind.Other));
+                            }
+                            isize i = 0;
+                            // SAFETY: state->data holds n readable bytes; buffer holds count writable bytes.
+                            unsafe {
+                                while i < n { buffer[i] = pending_state->data[i]; i += 1; }
+                            }
+                            __offload_read_state_release(pending_state);
+                            return Ok(n);
+                        }
+                        Err(e): {
+                            __offload_read_state_release(pending_state);
+                            return Err(move e);
+                        }
+                    }
+                }
+                Err(_): {
+                    __offload_read_state_release(pending_state);
+                    return Err(__io_error(IoErrorKind.Other));
+                }
+            }
+        }
+
         __OffloadReadState* state = __offload_read_state_alloc(count);
         __offload_read_state_add_ref(state);
         Fiber<Result<isize, IoError>> job = null;
@@ -943,16 +1028,35 @@ internal struct __OffloadReadState {
             __offload_read_state_release(state);
             throw;
         }
+        // Publish before waiting: if this read is cancelled, the next read adopts the job
+        // and receives the bytes instead of losing them in a detached private buffer.
+        // SAFETY: the pending cell takes a shared reference to the job/state while joining.
+        unsafe {
+            __std_read_pending_job = job;
+            __std_read_pending_state = state;
+            __std_read_pending_handle = handle;
+        }
         Result<Result<isize, IoError>, JoinError> joined =
             Ok(Err(__io_error(IoErrorKind.Other)));
         try {
             joined = job.join();
         } catch (InvalidOperationException error) {
-            __offload_read_state_release(state);
             return Err(__io_error(IoErrorKind.Canceled));
         } catch (Exception error) {
+            // SAFETY: no reader owns the pending job any more; release our references.
+            unsafe {
+                __std_read_pending_job = null;
+                __std_read_pending_state = null;
+                __std_read_pending_handle = 0ul;
+            }
             __offload_read_state_release(state);
             throw;
+        }
+        // SAFETY: the join completed (or failed via JoinError); clear the pending cell.
+        unsafe {
+            __std_read_pending_job = null;
+            __std_read_pending_state = null;
+            __std_read_pending_handle = 0ul;
         }
         match move joined {
             Ok(result): {

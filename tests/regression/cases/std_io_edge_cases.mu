@@ -28,11 +28,52 @@ public:
     }
 }
 
+// Writes a prefix and then returns Err in the same call (issue #611 repro): the failed
+// call's accepted prefix is unknown to the caller, so the buffer must not be retried.
+class PartialErrWriter : IWriter {
+private:
+    isize fail_at;
+    isize wrote;
+    bool failed;
+public:
+    byte[] out;
+    isize out_len;
+    public PartialErrWriter(isize fail_at_arg) {
+        this.fail_at = fail_at_arg;
+        this.wrote = 0;
+        this.failed = false;
+        this.out = new byte[32];
+        this.out_len = 0;
+    }
+    public Result<isize, IoError> write(const byte[] buffer, isize offset, isize count) {
+        if not this.failed and this.wrote + count > this.fail_at {
+            isize n = this.fail_at - this.wrote;
+            isize i = 0;
+            while i < n {
+                this.out[this.out_len + i] = buffer[offset + i];
+                i += 1;
+            }
+            this.out_len += n;
+            this.wrote += n;
+            this.failed = true;
+            return Err(IoError(kind = IoErrorKind.Other, raw_code = 7));
+        }
+        isize i = 0;
+        while i < count {
+            this.out[this.out_len + i] = buffer[offset + i];
+            i += 1;
+        }
+        this.out_len += count;
+        this.wrote += count;
+        return Ok(count);
+    }
+}
+
 int main() {
     int failures = 0;
 
-    // BufferedWriter partial flush failure: delivered 4 bytes stay delivered; retry sends
-    // only the remaining 4.
+    // BufferedWriter partial flush failure: delivered 4 bytes stay delivered; the failed
+    // call poisons the buffer so retry does not resend any prefix.
     Flaky flaky = new Flaky();
     BufferedWriter<Flaky> bw = new BufferedWriter<Flaky>(flaky, 16);
     byte[] data = [1, 2, 3, 4, 5, 6, 7, 8];
@@ -46,10 +87,36 @@ int main() {
     }
     if flaky.accepted != 4 { failures += 100; }
     match bw.flush() {
-        Ok(_): { }
-        Err(_): { failures += 1000; }
+        Ok(_): { failures += 1000; }
+        Err(_): { }
     }
-    if flaky.accepted != 8 { failures += 10000; }
+    if flaky.accepted != 4 { failures += 10000; }
+
+    // Issue #611: a writer that writes 3 bytes and then returns Err must not have that
+    // prefix written again when the caller retries flush.
+    {
+        PartialErrWriter partial = new PartialErrWriter(3);
+        BufferedWriter<PartialErrWriter> pbw =
+            new BufferedWriter<PartialErrWriter>(partial, 16);
+        byte[] ten = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+        match pbw.write_all(ten, 0, 10) {
+            Ok(_): { }
+            Err(_): { failures += 1; }
+        }
+        match pbw.flush() {
+            Ok(_): { failures += 2; }
+            Err(_): { }
+        }
+        if partial.out_len != 3 { failures += 4; }
+        match pbw.flush() {
+            Ok(_): { failures += 8; }
+            Err(_): { }
+        }
+        if partial.out_len != 3 { failures += 16; }
+        if partial.out[0] != 1 or partial.out[1] != 2 or partial.out[2] != 3 {
+            failures += 32;
+        }
+    }
 
     // Seek arithmetic overflow returns InvalidInput instead of throwing ArithmeticException.
     {
