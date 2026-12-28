@@ -248,6 +248,9 @@ class TypeTable {
                     std::uint32_t explicit_align) const;
   TypeId variant_type(std::string key, std::string display_name,
                       const std::vector<VariantAlt>& alternatives) const;
+  // Re-runs layout completion for variants left incomplete while a payload aggregate was
+  // still pending; call after aggregate bodies are complete.
+  void refresh_incomplete_variants() const;
   TypeId class_type(std::string name, const std::vector<StructFieldSpec>& fields) const;
   TypeId class_type(std::string key, std::string display_name,
                     const std::vector<StructFieldSpec>& fields) const;

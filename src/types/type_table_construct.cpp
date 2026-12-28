@@ -769,6 +769,7 @@ void TypeTable::complete_variant(TypeId id,
   std::uint64_t max_payload_size = 0;
   std::uint32_t max_payload_align = 1;
   bool valid_layout = true;
+  bool payload_pending = false;
   for (const VariantAlt& alt : alternatives) {
     VariantAlt lowered = alt;
     std::uint64_t offset = 0;
@@ -777,6 +778,7 @@ void TypeTable::complete_variant(TypeId id,
     for (TypeId payload : alt.payload) {
       const TypeInfo& type = this->info(payload);
       if (!type.layout_valid || !storage_layout_ready(type)) {
+        payload_pending = true;
         valid_layout = false;
         break;
       }
@@ -814,6 +816,17 @@ void TypeTable::complete_variant(TypeId id,
     info.payload_offset = static_cast<std::uint32_t>(payload_offset);
     info.bits = size * 8;
     info.align = align;
+  } else if (payload_pending) {
+    // A payload aggregate is declared but not laid out yet (for example a Result/Option
+    // instantiated from an interface method signature before aggregate bodies complete).
+    // Keep the alternatives so uses that only need the alternative list work, and let
+    // refresh_incomplete_variants complete the layout once the payloads are ready.
+    info.alternatives = alternatives;
+    for (VariantAlt& alt : info.alternatives) {
+      alt.payload_offsets.assign(alt.payload.size(), 0);
+    }
+    info.payload_offset = 0;
+    info.bits = 0;
   } else {
     info.alternatives.clear();
     info.payload_offset = 0;
@@ -822,10 +835,27 @@ void TypeTable::complete_variant(TypeId id,
   info.is_complete = valid_layout;
 }
 
+void TypeTable::refresh_incomplete_variants() const {
+  for (std::size_t i = 0; i < types_.size(); ++i) {
+    TypeInfo& info = types_[i];
+    if (info.kind != TypeKind::Variant || info.is_complete || info.contains_infer) continue;
+    if (info.alternatives.empty()) continue;
+    const std::vector<VariantAlt> alternatives = info.alternatives;
+    complete_variant(TypeId{static_cast<std::uint32_t>(i)}, alternatives);
+  }
+}
+
 TypeId TypeTable::variant_type(std::string key, std::string display_name,
                                 const std::vector<VariantAlt>& alternatives) const {
   if (const auto found = named_types_.find(key); found != named_types_.end()) {
-    return found->second;
+    const TypeId existing = found->second;
+    // A variant first requested before its payload aggregates were laid out is cached
+    // incomplete with no alternatives; complete it again once the payloads are ready.
+    if (!types_[existing.value()].is_complete &&
+        !types_[existing.value()].contains_infer) {
+      complete_variant(existing, alternatives);
+    }
+    return existing;
   }
   const TypeId id = declare_variant(key, display_name);
   complete_variant(id, alternatives);

@@ -6690,6 +6690,35 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 942 — 2026-12-28
+
+`std.io` and `std.fs` `File` first implementation (`io-api.md` / `fs-api.md`).
+
+- **`libs/std/io.mu` (new)**: `IoError` / `IoErrorKind` (+ `describe`/`to_string`),
+  `IReader` / `IWriter` / `ISeek` / `IBufferedReader` with default methods (`read_exact`,
+  `read_all`, `write_all`, `write_string`, `flush`, `tell`), `LinesCursor<R>` +
+  `extend IBufferedReader.lines()`, `BufferedReader<R>` / `BufferedWriter<W>`, memory
+  streams `SliceReader` / `SliceWriter` / `GrowableWriter`, standard streams
+  `Stdin` / `Stdout` / `Stderr` with `stdin_stream()` / `stdout_stream()` /
+  `stderr_stream()` (the `stdin`/`stdout`/`stderr` names are taken by the prelude-visible
+  `cstd.stdio`), `is_terminal()`, and a unit-cleanup hook that flushes stdout at exit.
+- **`libs/std/fs.mu` (new)**: `FileOpenOptions` (all-const fields + default member
+  initializers; `buffer_size` 0 = unbuffered) and the one-stop `File` handle implementing all
+  four protocols: default 8 KiB read/write buffers, large-block bypass, automatic read/write
+  direction switching, logical `tell`/`seek`, `flush`/`close`, best-effort destructor.
+  Windows (`CreateFileW` / `ReadFile` / `WriteFile` / `SetFilePointerEx`) and POSIX
+  (`open` / `read` / `write` / `lseek`) backends. On x86_64 Windows/Linux (non
+  single-thread builds) blocking calls run on the runtime blocking offload pool; other
+  targets call directly.
+- **Compiler**: `TypeTable::variant_type` re-completes an existing variant that was cached
+  while a payload aggregate was not laid out yet, and `refresh_incomplete_variants()` runs
+  after `declare_struct_bodies()` (an interface method returning
+  `Result<Option<String>, Struct>` used to cache that Result instance with no alternatives,
+  so later `Ok`/`Err` construction failed). `std.io` / `std.fs` added to the lazy std units
+  in `src/main.cpp`.
+- **Tests**: new regressions `std_io_core`, `std_fs_file`, `std_io_stdout`,
+  `iface_result_struct_payload`; full CTest 348/348.
+
 #### build 941 — 2026-12-28
 
 Pending-mode hardening: exception state message save/restore, common call path for drop

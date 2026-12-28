@@ -190,6 +190,7 @@ hir::HirUnit HirBuilder::build() {
   check_type_parameter_shadowing();
   predeclare_manifest_consts();
   declare_struct_bodies();
+  types_.refresh_incomplete_variants();
 
   declare_extensions();
   declare_extern_vars();
