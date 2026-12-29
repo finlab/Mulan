@@ -205,7 +205,9 @@ private bool __path_has_nul(const String path) {
     }
 }
 #elif target_os == TargetOS.Linux or target_os == TargetOS.MacOS {
-    private extern int open(const char* path, int flags, uint mode);
+    // POSIX open is variadic (mode is only consumed with O_CREAT); Darwin arm64 passes
+    // variadic arguments on the stack, so the declaration must keep the `...`.
+    private extern int open(const char* path, int flags, ...);
     private extern isize read(int fd, void* buffer, usize count);
     private extern isize write(int fd, const void* buffer, usize count);
     private extern long lseek(int fd, long offset, int whence);
