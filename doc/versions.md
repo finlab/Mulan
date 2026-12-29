@@ -6690,6 +6690,26 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 963 — 2026-12-30
+
+Add the `std.parse` unit and freeze its API contract.
+
+- New `libs/std/parse.mu`: `ParseError` variant (`Syntax(isize)` / `Range(isize)`, with
+  `describe()` / `to_string()`), `parse_int(String) -> Result<long, ParseError>` (strict
+  decimal signed 64-bit, optional sign, leading zeros allowed, `INT64_MIN`/`INT64_MAX`
+  inclusive), `parse_float(String) -> Result<double, ParseError>` (strict decimal grammar,
+  rejects `inf`/`nan`/hex/underscores/whitespace, overflow -> `Range`, underflow to 0 -> `Ok`),
+  and `parse_bool(String) -> Result<bool, ParseError>` (lowercase `true`/`false` only).
+- Integer/bool parsing and float grammar scan are pure Mulan (no `errno`); the 0.1 float
+  conversion core wraps `strtod` after the grammar scan and checks finiteness (marked
+  `// PERF:`, to be replaced with Eisel-Lemire). The existing `std.fmt` float formatting
+  core (already `snprintf` + `strtod` shortest round-trip) is documented with `// PERF:`
+  and covered by a new regression case; Ryu replacement and `std.fmt.format` remain open.
+- Tests: regression `std_parse` (valid/invalid inputs, boundaries, error variants and
+  text) and `std_fmt_float` (shortest round-trip/f-string agreement); both build and run.
+- Spec: new `lib_spec/parse-api.md`; `unit-map.md`, `scope.md`, `errors.md`,
+  `README.md`, `implementation-status.md` updated.
+
 #### build 962 — 2026-12-29
 
 Task runtime macOS aarch64 backend.

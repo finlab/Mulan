@@ -677,6 +677,8 @@ public:
                                           left_align, true);
     }
 
+    // PERF: 0.1 float formatting core delegates shortest/fixed conversion to snprintf and
+    // verifies round-trip with strtod; replace with Ryu once bench/contract work justifies it.
     private static String __format_float_impl(double value, char format, int precision,
                                               isize width, bool zero_pad,
                                               bool left_align, bool single) {
