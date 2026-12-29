@@ -30,7 +30,12 @@ namespace mir_verify_detail {
     // The kill list holds every universe key rooted at this local, plus the bounds keys
     // that index through it.
     if (check_keys_ != nullptr && root < check_keys_->kill_lists.size()) {
-      for (const std::uint32_t id : check_keys_->kill_lists[root]) state.available.reset(id);
+      const auto mask = check_keys_->kill_masks.find(root);
+      if (mask != check_keys_->kill_masks.end()) {
+        state.available.and_not(mask->second);
+      } else {
+        for (const std::uint32_t id : check_keys_->kill_lists[root]) state.available.reset(id);
+      }
     }
     state.dynamic_lengths.erase(root);
     for (auto it = state.dynamic_lengths.begin(); it != state.dynamic_lengths.end();) {
@@ -564,6 +569,16 @@ namespace mir_verify_detail {
           key.index != key.root) {
         table.kill_lists[key.index].push_back(id);
       }
+    }
+    // A kill list larger than a few words pays for a mask: the kill becomes one word-wise
+    // and-not instead of one reset per key (an array root can own thousands of bounds keys
+    // and every element store kills all of them).
+    for (std::size_t local = 0; local < table.kill_lists.size(); ++local) {
+      const auto& list = table.kill_lists[local];
+      if (list.size() < 64) continue;
+      CheckKeyBits mask(table.keys.size());
+      for (const std::uint32_t id : list) mask.set(id);
+      table.kill_masks.emplace(static_cast<std::uint32_t>(local), std::move(mask));
     }
     const CheckKeyTable* saved_keys = check_keys_;
     check_keys_ = &table;

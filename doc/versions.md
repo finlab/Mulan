@@ -6690,6 +6690,27 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 955 — 2026-12-29
+
+Follow-up to build 954: the remaining quadratic costs on the same large generated files.
+
+- **MIR lowering scope drops**: `block_scopes_` kept every top-level local (a literal-heavy
+  function lifts thousands of them) and every throw point / check failure scanned the whole
+  scope, although top-level locals are never dropped by a scope drop (`include_top_level` is
+  false everywhere). Top-level locals are now filtered out of the pushed block scope:
+  38863 unwind edges on the 15358-line file went from 13.7 s to 0.02 s.
+- **Verifier initialization analysis**: `in_sets`/`out_sets` stored a locals-sized bitset per
+  block (blocks x locals bits). States are now interned by content, so the many blocks that
+  share one initialized set (fail blocks, landing pads) store it once.
+- **Verifier check-order kills**: a local whose check-key kill list is large (an array root
+  owns every bounds key of its accesses) gets a precomputed kill mask, so a write clears its
+  keys with one word-wise and-not instead of one reset per key (2.27 s -> 0.11 s).
+- **Tests**: new regression `mir_array_literal_scale` (2000-element array literal + loop;
+  build 944 needs 28 s, now instant). Full CTest 349/349 (unit 712/712, regression 1719/1719).
+- **Performance/size**: verifier and lowering only, no codegen output change. L1
+  `muc --check` on the 15358-line generated file: 15.1 s / 2313 MB -> 4.3 s / 252 MB; the
+  392-call generated file: 278 MB -> 100 MB, 1.4 s -> 1.1 s.
+
 #### build 954 — 2026-12-29
 
 Make the MIR verifier's check-order availability analysis linear in blocks and checks.

@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -152,6 +153,12 @@ class Verifier {
       for (std::size_t i = 0; i < words_.size(); ++i) words_[i] &= other.words_[i];
       trim();
     }
+    // Clears every bit present in `other`.
+    void and_not(const CheckKeyBits& other) {
+      const std::size_t count = std::min(words_.size(), other.words_.size());
+      for (std::size_t i = 0; i < count; ++i) words_[i] &= ~other.words_[i];
+      trim();
+    }
     [[nodiscard]] bool empty() const { return words_.empty(); }
     [[nodiscard]] std::size_t word_count() const { return words_.size(); }
     bool operator==(const CheckKeyBits& other) const { return words_ == other.words_; }
@@ -168,6 +175,10 @@ class Verifier {
     std::vector<CheckKey> keys;
     std::map<CheckKey, std::uint32_t> ids;
     std::vector<std::vector<std::uint32_t>> kill_lists;
+    // For locals whose kill list is large (an array root can own every bounds key of its
+    // accesses), the same ids as a mask: a kill is then one word-wise and-not instead of
+    // one reset per key.
+    std::map<std::uint32_t, CheckKeyBits> kill_masks;
   };
   struct CheckState {
     CheckKeyBits available;

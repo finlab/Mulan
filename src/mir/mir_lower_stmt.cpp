@@ -121,6 +121,18 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
                              top_level_locals_[scoped.value()];
             if (!top) function_->locals[scoped.value()].block_scoped = true;
           }
+          // Top-level locals are dropped by the function unwind/return paths, never by a
+          // scope drop (collect_scope_drop_actions already skips them when
+          // include_top_level is false). Keep them out of the scope list: a block scope
+          // with thousands of top-level declarations must not be scanned at every check
+          // failure / throw point.
+          declared.erase(std::remove_if(declared.begin(), declared.end(),
+                                        [&](LocalId local) {
+                                          return local.valid() &&
+                                                 local.value() < top_level_locals_.size() &&
+                                                 top_level_locals_[local.value()];
+                                        }),
+                         declared.end());
           block_scopes_.push_back(std::move(declared));
           for (HirStmtId child : data.stmts) {
             lower_stmt(hir_.stmt(child));
@@ -217,6 +229,13 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
             if (!scoped.valid() || scoped.value() >= function_->locals.size()) continue;
             function_->locals[scoped.value()].block_scoped = true;
           }
+          declared.erase(std::remove_if(declared.begin(), declared.end(),
+                                        [&](LocalId local) {
+                                          return local.valid() &&
+                                                 local.value() < top_level_locals_.size() &&
+                                                 top_level_locals_[local.value()];
+                                        }),
+                         declared.end());
           // A user declaration in a group (for example `T x = y;` lowered through a hook)
           // is not initialized until the group's final statement completes; an exception
           // before that must not release its zero shell.

@@ -19,6 +19,7 @@
 #include <string>
 #include <tuple>
 #include <type_traits>
+#include <unordered_map>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -143,8 +144,30 @@ namespace mir_verify_detail {
     for (std::size_t i = 0; i < locals; ++i) {
       if (is_param[i]) entry_bits[i >> 6] |= std::uint64_t{1} << (i & 63);
     }
-    std::vector<Words> in_sets(blocks, Words(words, 0));
-    std::vector<Words> out_sets(blocks, universal);
+    // States are interned: fail blocks, landing pads and other straight-line neighbours
+    // share the same initialized set, and a dense bitset per block is blocks x locals bits
+    // (quadratic) for a function with thousands of checks and thousands of locals.
+    std::vector<Words> pool;
+    std::unordered_map<std::uint64_t, std::vector<std::uint32_t>> pool_index;
+    const auto intern = [&](const Words& bits) -> std::uint32_t {
+      std::uint64_t hash = 1469598103934665603ull;
+      for (const std::uint64_t word : bits) {
+        hash ^= word;
+        hash *= 1099511628211ull;
+      }
+      auto& bucket = pool_index[hash];
+      for (const std::uint32_t id : bucket) {
+        if (pool[id] == bits) return id;
+      }
+      const auto id = static_cast<std::uint32_t>(pool.size());
+      pool.push_back(bits);
+      bucket.push_back(id);
+      return id;
+    };
+    const std::uint32_t in_zero = intern(Words(words, 0));
+    const std::uint32_t out_top = intern(universal);
+    std::vector<std::uint32_t> in_ids(blocks, in_zero);
+    std::vector<std::uint32_t> out_ids(blocks, out_top);
     std::vector<std::vector<std::size_t>> successors(blocks);
     for (std::size_t b = 0; b < blocks; ++b) {
       for (BlockId pred : predecessors[b]) {
@@ -178,12 +201,13 @@ namespace mir_verify_detail {
         // and an all-false seed would poison must-analysis joins downstream of them.
         in = universal;
         for (BlockId pred : predecessors[b]) {
-          const Words& pred_out = out_sets[pred.value()];
+          const Words& pred_out = pool[out_ids[pred.value()]];
           for (std::size_t w = 0; w < words; ++w) in[w] &= pred_out[w];
         }
       }
-      const bool in_changed = in != in_sets[b];
-      in_sets[b] = in;
+      const std::uint32_t in_id = intern(in);
+      const bool in_changed = in_id != in_ids[b];
+      in_ids[b] = in_id;
       if (!in_changed && processed[b]) continue;
       processed[b] = true;
 
@@ -281,8 +305,9 @@ namespace mir_verify_detail {
               }},
               statement.data);
       }
-      if (out != out_sets[b]) {
-        out_sets[b] = std::move(out);
+      const std::uint32_t out_id = intern(out);
+      if (out_id != out_ids[b]) {
+        out_ids[b] = out_id;
         for (std::size_t succ : successors[b]) {
           if (!queued[succ]) {
             queued[succ] = true;
@@ -293,7 +318,7 @@ namespace mir_verify_detail {
     }
 
     for (std::size_t b = 0; b < blocks; ++b) {
-      InitBits initialized(locals, in_sets[b]);
+      InitBits initialized(locals, pool[in_ids[b]]);
       const mir::BasicBlock& block = function.blocks[b];
       for (const mir::Stmt& statement : block.stmts) {
         std::visit(
