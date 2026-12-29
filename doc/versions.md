@@ -6690,6 +6690,25 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 959 — 2026-12-29
+
+Add the aarch64 Linux task-runtime backend: context-switch assembly, driver/CMake selection
+and `supports_task_runtime()`.
+
+- New `runtime/task/muc_context_aarch64.S`: AAPCS64 context switch (x19–x28, x29/x30, d8–d15,
+  FPCR/FPSR; 176-byte frame) and root context init; `muc_ctx_prepare` builds the matching
+  initial frame (task entry in the x30 slot).
+- `CMakeLists.txt`: embeds the aarch64 assembly as `kTaskContextAarch64Source`; the unit
+  tests build with the matching assembly on aarch64 hosts (non-Apple only, as before).
+- Driver: `ensure_task_runtime` picks the context source/object and cache key by target arch.
+- `TargetInfo::supports_task_runtime()` now also covers aarch64 Linux; aarch64 Windows and
+  macOS remain unsupported (macOS has no kqueue/futex backend yet).
+  `tests/regression/run.py` treats aarch64 Linux as `parallel-para`.
+- Verified with a WSL cross toolchain under qemu-aarch64: the 60 task-runtime unit tests pass
+  (one qemu-timing flake: `multiple_carriers_run_in_parallel` saw `saw_other=0` in 1 of 3
+  runs), and `task_runtime_bench` 2000 tasks / 16 KiB / 4 carriers completes (spawn 14.2 ms,
+  join 12.5 ms). Windows unit 720/720, full CTest 349/349 unchanged.
+
 #### build 958 — 2026-12-29
 
 Emit block-level DWARF lexical scopes so block-local variables are only visible inside their

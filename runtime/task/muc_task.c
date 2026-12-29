@@ -5,7 +5,7 @@
 #endif
 
 // owns:      task runtime Phase 1: M:N cooperative carriers, stacks, trampoline
-// not:       platform context switch assembly (muc_context_x86_64.S)
+// not:       platform context switch assembly (muc_context_x86_64.S / muc_context_aarch64.S)
 // pass:      runtime
 // concept:   task runtime
 
@@ -1606,6 +1606,12 @@ void muc_ctx_prepare(MucContext* context, void* stack_top, void* stack_base,
   *(uint32_t*)(frame + 160) = 0x1F80u;
   *(uint16_t*)(frame + 164) = 0x037Fu;
   memcpy(frame + 240, &entry, sizeof(entry));
+  context->sp = frame;
+#elif defined(__aarch64__)
+  // Frame layout must match muc_context_aarch64.S: x30 (the task entry) is at offset 88.
+  uint8_t* frame = (uint8_t*)stack_top - 176;
+  memset(frame, 0, 176);
+  memcpy(frame + 88, &entry, sizeof(entry));
   context->sp = frame;
 #else
   uint8_t* frame = (uint8_t*)stack_top - 80;

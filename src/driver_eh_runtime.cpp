@@ -298,11 +298,13 @@ bool ensure_task_runtime(const TargetInfo& target, const std::string& cc,
     return false;
   }
   const bool windows = target.os == Os::Windows;
+  const bool aarch64 = target.arch == Arch::AArch64;
   const std::string key = std::string(runtime_src::kTaskHeader) +
                           runtime_src::kTaskSyncHeader +
                           runtime_src::kTaskContextHeader +
                           runtime_src::kTaskSource +
                           runtime_src::kTaskContextSource +
+                          runtime_src::kTaskContextAarch64Source +
                           runtime_src::kTaskDescriptorNameSource + target.triple + cc +
                           (debug_assertions ? "|debug" : "|release");
   std::ostringstream name;
@@ -323,7 +325,10 @@ bool ensure_task_runtime(const TargetInfo& target, const std::string& cc,
   if (!lock.acquire(directory, error)) return false;
 
   const std::filesystem::path source = directory / "muc_task.c";
-  const std::filesystem::path context = directory / "muc_context_x86_64.S";
+  const std::filesystem::path context =
+      directory / (aarch64 ? "muc_context_aarch64.S" : "muc_context_x86_64.S");
+  const char* context_source = aarch64 ? runtime_src::kTaskContextAarch64Source
+                                       : runtime_src::kTaskContextSource;
   const std::filesystem::path descriptor = directory / "descriptor_name.c";
   if (!write_if_changed(directory / "muc_task.h", runtime_src::kTaskHeader, error) ||
       !write_if_changed(directory / "muc_task_sync.h",
@@ -331,7 +336,7 @@ bool ensure_task_runtime(const TargetInfo& target, const std::string& cc,
       !write_if_changed(directory / "muc_context.h", runtime_src::kTaskContextHeader,
                         error) ||
       !write_if_changed(source, runtime_src::kTaskSource, error) ||
-      !write_if_changed(context, runtime_src::kTaskContextSource, error) ||
+      !write_if_changed(context, context_source, error) ||
       !write_if_changed(descriptor, runtime_src::kTaskDescriptorNameSource, error)) {
     return false;
   }
@@ -372,7 +377,8 @@ bool ensure_task_runtime(const TargetInfo& target, const std::string& cc,
     return true;
   };
   const std::filesystem::path source_object = directory / "muc_task.o";
-  const std::filesystem::path context_object = directory / "muc_context_x86_64.o";
+  const std::filesystem::path context_object =
+      directory / (aarch64 ? "muc_context_aarch64.o" : "muc_context_x86_64.o");
   const std::filesystem::path descriptor_object = directory / "descriptor_name.o";
   if (!compile(source, source_object) || !compile(context, context_object) ||
       !compile(descriptor, descriptor_object)) {

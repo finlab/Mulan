@@ -298,6 +298,7 @@ file(READ "${MUC_TASK_DIR}/muc_task_sync.h" MUC_TASK_SYNC_HEADER_TEXT)
 file(READ "${MUC_TASK_DIR}/muc_context.h" MUC_TASK_CONTEXT_HEADER_TEXT)
 file(READ "${MUC_TASK_DIR}/muc_task.c" MUC_TASK_SOURCE_TEXT)
 file(READ "${MUC_TASK_DIR}/muc_context_x86_64.S" MUC_TASK_CONTEXT_SOURCE_TEXT)
+file(READ "${MUC_TASK_DIR}/muc_context_aarch64.S" MUC_TASK_CONTEXT_AARCH64_SOURCE_TEXT)
 file(READ "${MUC_TASK_DIR}/descriptor_name.c" MUC_TASK_DESCRIPTOR_NAME_TEXT)
 file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/generated")
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/generated/runtime_sources.hpp"
@@ -314,6 +315,7 @@ inline constexpr const char* kTaskSyncHeader = R\"MUC_TSYNC_HDR(${MUC_TASK_SYNC_
 inline constexpr const char* kTaskContextHeader = R\"MUC_TASK_CTX_HDR(${MUC_TASK_CONTEXT_HEADER_TEXT})MUC_TASK_CTX_HDR\";
 inline constexpr const char* kTaskSource = R\"MUC_TASK_SRC(${MUC_TASK_SOURCE_TEXT})MUC_TASK_SRC\";
 inline constexpr const char* kTaskContextSource = R\"MUC_TASK_CTX_SRC(${MUC_TASK_CONTEXT_SOURCE_TEXT})MUC_TASK_CTX_SRC\";
+inline constexpr const char* kTaskContextAarch64Source = R\"MUC_CTX_A64(${MUC_TASK_CONTEXT_AARCH64_SOURCE_TEXT})MUC_CTX_A64\";
 inline constexpr const char* kTaskDescriptorNameSource = R\"MUC_DESC_SRC(${MUC_TASK_DESCRIPTOR_NAME_TEXT})MUC_DESC_SRC\";
 }
 ")
@@ -322,7 +324,8 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${MUC_SYNC_DIR}/muc_gate.h" "${MUC_SYNC_DIR}/muc_gate.c"
   "${MUC_TASK_DIR}/muc_task.h" "${MUC_TASK_DIR}/muc_task_sync.h"
   "${MUC_TASK_DIR}/muc_context.h" "${MUC_TASK_DIR}/muc_task.c"
-  "${MUC_TASK_DIR}/muc_context_x86_64.S" "${MUC_TASK_DIR}/descriptor_name.c")
+  "${MUC_TASK_DIR}/muc_context_x86_64.S" "${MUC_TASK_DIR}/muc_context_aarch64.S"
+  "${MUC_TASK_DIR}/descriptor_name.c")
 
 add_executable(muc
   src/main.cpp
@@ -367,13 +370,19 @@ if(MUC_BUILD_TESTS)
     runtime/eh/muc_eh.c
     runtime/task/descriptor_name.c
   )
-  # Phase 0 task runtime currently ships the x86_64 Windows/System V context switch. Other
-  # architectures/macOS join in Phase 3; keep their test targets buildable meanwhile.
-  if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$" AND NOT APPLE)
+  # The task runtime ships x86_64 (Windows/System V) and aarch64 (Linux) context switches.
+  # macOS (no kqueue/futex backend yet) and other architectures keep their test targets
+  # buildable without the task-runtime tests.
+  if(NOT APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64|aarch64|arm64)$")
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
+      set(MUC_UNIT_TASK_CONTEXT_ASM runtime/task/muc_context_aarch64.S)
+    else()
+      set(MUC_UNIT_TASK_CONTEXT_ASM runtime/task/muc_context_x86_64.S)
+    endif()
     target_sources(muc_unit_tests PRIVATE
       tests/unit/task_runtime_test.cpp
       runtime/task/muc_task.c
-      runtime/task/muc_context_x86_64.S
+      ${MUC_UNIT_TASK_CONTEXT_ASM}
       runtime/sync/muc_gate.c)
     set_source_files_properties(runtime/sync/muc_gate.c PROPERTIES
       COMPILE_DEFINITIONS MUC_TASK_RUNTIME=1)

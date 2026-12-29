@@ -805,6 +805,15 @@ MU_TEST(codegen, task_safepoints_only_on_task_runtime_targets) {
     Emitted emitted("int f(int x) { return x + 1; }\n", arm.value());
     CHECK(emitted.result.ok);
     if (emitted.result.ok) {
+      CHECK(emitted.result.ir.find("@muc_task_stack_check") != std::string::npos);
+    }
+  }
+  const auto apple = muc::parse_target("aarch64-apple-darwin");
+  CHECK(apple.has_value());
+  if (apple.has_value()) {
+    Emitted emitted("int f(int x) { return x + 1; }\n", apple.value());
+    CHECK(emitted.result.ok);
+    if (emitted.result.ok) {
       CHECK(emitted.result.ir.find("@muc_task_stack_check") == std::string::npos);
       CHECK(emitted.result.ir.find("poll.slow") == std::string::npos);
     }

@@ -12,7 +12,7 @@
 extern "C" {
 #endif
 
-// Fields [0..24] are read by the context-switch assembly (see muc_context_x86_64.S).
+// Fields [0..24] are read by the context-switch assembly (see muc_context_<arch>.S).
 // Keep `sp`, `stack_base`, `stack_limit`, `deallocation` first and pointer-sized.
 typedef struct MucContext {
   void* sp;
