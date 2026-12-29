@@ -1,0 +1,545 @@
+(* Mulan 0.1 grammar — draft (lexical + syntactic) *)
+
+(* This file covers lexical and syntactic productions for 0.1.
+   It is a draft: semantic restrictions live in chapters 01–19.
+   `#if`/`#elif`/`#else` are applied before parsing; the productions below
+   describe the selected, spliced source. SAFETY/comment text is trivia and
+   is enforced by the safety lint (SS.1.R07), not by the grammar. *)
+
+(* ---------------------------------------------------------------- source *)
+
+source            = { trivia | token } ;
+trivia            = whitespace | line_comment | block_comment ;
+whitespace        = " " | "\t" | newline ;
+newline           = "\n" ;                 (* CRLF/CR are normalized to LF before lexing *)
+
+line_comment      = "//", { any_char_except_newline } ;
+block_comment     = "/*", { comment_char | block_comment }, "*/" ;      (* nested *)
+comment_char      = any_char - ( "*" | "/" )
+                  | "*", any_char - "/"
+                  | "/", any_char - "*" ;
+
+(* token is refined by later chapters; keywords/punctuators are intentionally
+   not fixed here. *)
+token             = identifier | integer | float | char_literal
+                  | string_literal | punctuator ;
+
+(* ---------------------------------------------------------------- identifiers *)
+
+identifier        = id_start, { id_cont } ;
+id_start          = "A".."Z" | "a".."z" | "_" ;
+id_cont           = id_start | "0".."9" ;
+
+(* Keyword classification is defined in 01-lexical.md §3. *)
+
+(* ---------------------------------------------------------------- numbers *)
+
+integer           = ( decimal_integer | hex_integer | binary_integer ),
+                    [ integer_suffix ] ;
+
+decimal_integer   = "0" | nonzero_digit, { [ "_" ], decimal_digit } ;
+                    (* leading-zero rule: a decimal literal may not begin "0" + digit *)
+hex_integer       = ( "0x" | "0X" ), hex_digit, { [ "_" ], hex_digit } ;
+binary_integer    = ( "0b" | "0B" ), binary_digit, { [ "_" ], binary_digit } ;
+
+integer_suffix    = "u" | "U" | "l" | "L"
+                  | "ul" | "uL" | "Ul" | "UL"
+                  | "lu" | "lU" | "Lu" | "LU" ;
+
+float             = ( float_decimal | float_exponent ), [ float_suffix ] ;
+float_decimal     = decimal_digit, { [ "_" ], decimal_digit },
+                    ".", decimal_digit, { [ "_" ], decimal_digit },
+                    [ exponent ] ;
+float_exponent    = decimal_digit, { [ "_" ], decimal_digit }, exponent ;
+exponent          = ( "e" | "E" ), [ "+" | "-" ], decimal_digit,
+                    { [ "_" ], decimal_digit } ;
+float_suffix      = "f" | "F" ;
+
+decimal_digit     = "0".."9" ;
+nonzero_digit     = "1".."9" ;
+hex_digit         = "0".."9" | "a".."f" | "A".."F" ;
+binary_digit      = "0" | "1" ;
+
+(* ---------------------------------------------------------------- characters *)
+
+char_literal      = "'", char_content, "'" ;
+char_content      = escaped_char | raw_char ;
+raw_char          = any_char - ( "'" | "\\" | newline ) ;
+
+(* ---------------------------------------------------------------- strings *)
+
+string_literal    = string_value | c_string | b_string | raw_string | f_string ;
+
+string_value      = short_string | block_string ;
+short_string      = '"', { string_char }, '"' ;
+block_string      = '"""', { block_char }, '"""' ;
+
+c_string          = c_short_string | c_block_string ;
+c_short_string    = 'c"', { string_char }, '"' ;
+c_block_string    = 'c"""', { block_char }, '"""' ;
+
+b_string          = b_short_string | b_block_string ;
+b_short_string    = 'b"', { string_char }, '"' ;
+b_block_string    = 'b"""', { block_char }, '"""' ;
+
+raw_string        = raw_short_string | raw_block_string ;
+raw_short_string  = 'r"', { raw_char_except_quote }, '"' ;
+raw_block_string  = 'r"""', { raw_block_char }, '"""' ;
+
+f_string          = f_short_string | f_block_string ;
+f_short_string    = 'f"', { f_char }, '"' ;
+f_block_string    = 'f"""', { f_block_char }, '"""' ;
+
+string_char       = escaped_char
+                  | any_char - ( '"' | "\\" | newline ) ;
+block_char        = escaped_char
+                  | any_char - ( "\\" ) ;              (* " and "" allowed; """ terminates *)
+
+raw_char_except_quote = any_char - ( '"' | newline ) ;
+raw_block_char    = any_char - ( "\\" ) ;               (* """ terminates; no escapes *)
+
+f_char            = interpolation
+                  | "{{" | "}}"
+                  | escaped_char
+                  | any_char - ( '"' | "\\" | "{" | "}" | newline ) ;
+f_block_char      = interpolation
+                  | "{{" | "}}"
+                  | escaped_char
+                  | any_char - ( "\\" | "{" | "}" ) ;
+
+interpolation     = "{", f_expression, [ ":", format_spec ], "}" ;
+f_expression      = expression ;
+                    (* restricted by S01.9.R02: no new/construction/match/lambda/?;
+                       calls, field access, indexing and normal operators allowed.
+                       Uses the `expression` production below. *)
+format_spec       = { any_char - ( "{" | "}" ) } ;       (* grammar refined by std.fmt *)
+
+(* ---------------------------------------------------------------- escapes *)
+
+escaped_char      = "\\\\"
+                  | '\\"'
+                  | "\\'"
+                  | "\\n"
+                  | "\\r"
+                  | "\\t"
+                  | "\\0"
+                  | "\\x", hex_digit, hex_digit
+                  | "\\u{", hex_digit, [ hex_digit, [ hex_digit,
+                       [ hex_digit, [ hex_digit, [ hex_digit ] ] ] ] ], "}" ;
+
+(* ---------------------------------------------------------------- note *)
+
+(* The exact set of punctuators, operators and statement/expression grammar
+   is defined by later chapters. This file deliberately does not fix those yet. *)
+
+(* ================================================================ *)
+(* Syntactic grammar (selected/spliced source)                       *)
+(* ================================================================ *)
+
+program           = { top_item } ;
+top_item          = directive_line | unit_decl | use_decl | top_decl ;
+top_decl          = visibility? ( const_decl | unsafe_var_decl | type_alias_decl
+                                | aggregate_decl | function_decl | extern_decl
+                                | export_decl | extend_decl | builtin_decl ) ;
+
+(* ---------------------------------------------------------------- modules *)
+
+unit_decl         = visibility?, "unit", [ identifier ], ";" ;
+use_decl          = "use", use_item, { ",", use_item }, [ "," ], ";" ;
+use_item          = use_path, [ "as", identifier ] | use_group ;
+use_path          = { "." }, qualified_name ;      (* leading dots = relative parent levels *)
+use_group         = { "." }, qualified_name, ".", "{", identifier, { ",", identifier }, [ "," ], "}" ;
+qualified_name    = identifier, { ".", identifier } ;
+
+visibility        = "public" | "private" | "internal" ;
+
+(* ---------------------------------------------------------------- top state *)
+
+const_decl        = "const", ( "auto", identifier, "=", expression
+                            | type, identifier, "=", expression ), ";" ;
+unsafe_var_decl   = "unsafe", type, identifier, [ "=", expression ], ";" ;
+type_alias_decl   = "type", identifier, [ generic_params ], [ where_clause ], "=", type, ";" ;
+
+(* ---------------------------------------------------------------- aggregates *)
+
+(* nocopy/nomove are contextual keywords before a struct declaration (01 S01.3, 03 S03.2.R01).
+   Layout modifiers apply only to struct/union (02 S02.6.R01); `const` applies only
+   to struct/class (11 S11.4.R03); `const shared class` is rejected semantically. *)
+aggregate_decl    = capability_modifier*, layout_modifier?, "const"?, struct_decl
+                  | "const"?, class_decl
+                  | interface_decl
+                  | enum_decl
+                  | "unsafe"?, layout_modifier?, union_decl
+                  | variant_decl ;
+capability_modifier = "nocopy" | "nomove" ;
+
+layout_modifier   = "packed" | "align", "(", expression, ")" ;
+
+struct_decl       = "struct", identifier, [ generic_params ], [ interface_clause ], [ where_clause ], type_body ;
+class_decl        = "shared"?, "class", identifier, [ generic_params ], [ interface_clause ], [ where_clause ], type_body ;
+interface_decl    = ("sealed" | "open")?, "interface", identifier, [ generic_params ],
+                    [ ":", interface_list ], [ where_clause ], "{", { interface_member }, "}" ;
+interface_clause  = ":", interface_list ;
+interface_list    = interface_type, { ",", interface_type } ;
+
+enum_decl         = "enum", identifier, [ ":", type ], "{", enum_variant, { ",", enum_variant }, "}" ;
+enum_variant      = identifier, [ "=", const_expression ] ;
+
+union_decl        = "union", identifier, [ generic_params ], [ where_clause ], "{", { union_member }, "}" ;
+union_member      = field_decl | anonymous_union_decl ;
+
+variant_decl      = "variant", identifier, [ generic_params ], [ where_clause ], "{",
+                    variant_alt, { variant_alt }, "}" ;
+variant_alt       = identifier, [ type_list ], ";" ;
+
+type_body         = "{", { member }, "}" ;
+member            = visibility_section
+                  | member_visibility? ( field_decl | method_decl | static_method_decl
+                                       | ctor_decl | dtor_decl | operator_decl
+                                       | static_operator_decl | promote_decl
+                                       | anonymous_union_decl ) ;
+visibility_section = member_visibility, ":" ;
+member_visibility = "public" | "private" ;     (* no member-level internal/protected *)
+anonymous_union_decl = layout_modifier?, "unsafe"?, "union", "{", { union_member }, "}", ";" ;
+
+field_decl        = ( "weak" )?, type, declarator, { ",", declarator }, ";" ;
+
+(* `promote`: 03 S03.2.R03. `promote` and `all` are contextual; `*` marks a pointer target. *)
+promote_decl      = "unsafe"?, "promote", [ "all" ], [ "*" ], identifier,
+                    [ "{", [ promote_item, { ",", promote_item } ], "}" ], ";" ;
+promote_item      = ( "+" | "-" ), identifier
+                  | "=", promote_path
+                  | promote_path
+                  | identifier ;
+promote_path      = "this", ".", identifier
+                  | identifier, ".", identifier ;
+declarator        = identifier, [ "=", expression ] ;
+
+(* ---------------------------------------------------------------- generics *)
+
+generic_params    = "<", generic_param, { ",", generic_param }, ">" ;
+(* Type parameters are bare names (`<T>`); `<N: isize>` is a const value parameter
+   (10 S10.3.R10). Inline type constraints `<T: constraint>` are rejected; use where_clause. *)
+generic_param     = identifier, [ ":", "isize" ] ;
+where_clause      = "where", where_item, { ",", where_item } ;
+where_item        = identifier, ":", constraint ;
+constraint        = constraint_or ;
+constraint_or     = constraint_and, { "|", constraint_and } ;
+constraint_and    = constraint_atom, { "&", constraint_atom } ;
+(* Concrete types use the qualified type form (`Point`) or primitive_type (`int`);
+   constraints have no negation operator (10 S10.3.R02.6). *)
+constraint_atom   = "(", constraint ")"
+                  | interface_type
+                  | primitive_type
+                  | predicate_expr ;
+predicate_expr    = identifier, "(", [ expression_list ], ")" ;
+
+generic_args      = "<", type_or_const_arg, { ",", type_or_const_arg }, ">" ;
+type_or_const_arg = type | const_expression ;
+
+(* ---------------------------------------------------------------- functions *)
+
+function_decl     = "unsafe"?, return_type, identifier,
+                    [ generic_params ], "(", [ param_list ], ")", [ "noexcept" ],
+                    [ where_clause ], ( block | ";" ) ;
+(* Method modifier order follows 06 S06.2.R01: const? noexcept? move?.
+   `virtual`/`override`/`final override` are interface-only semantically. *)
+method_decl       = method_modifier?, "unsafe"?, return_type, identifier,
+                    [ generic_params ], "(", [ param_list ], ")", [ "const" ],
+                    [ "noexcept" ], [ "move" ], [ where_clause ], ( block | ";" ) ;
+static_method_decl = "static", "unsafe"?, return_type, identifier,
+                    [ generic_params ], "(", [ param_list ], ")", [ "noexcept" ],
+                    [ where_clause ], ( block | ";" ) ;
+method_modifier   = "virtual" | "override" | ( "final", "override" ) ;
+return_type       = ( "ref" | "const", "ref" )?, type ;
+
+param_list        = param, { ",", param } ;
+param             = param_mode, type, identifier, [ "=", expression ] ;
+param_mode        = "ref" | ( "const", "ref" ) | "move" | "const" | empty ;
+
+ctor_decl         = "implicit"?, identifier, "(", [ param_list ], ")", [ "noexcept" ],
+                    [ ":", init_list ], block ;
+init_list         = init_item, { ",", init_item } ;
+init_item         = identifier, "(", [ arg_list ], ")" ;
+dtor_decl         = "~", identifier, "(", ")", [ "noexcept" ], block ;
+operator_decl     = return_type, "operator", operator_symbol,
+                    "(", [ param_list ], ")", [ "const" ], [ "noexcept" ],
+                    ( block | ";" ) ;
+static_operator_decl = "static", return_type, "operator", operator_symbol,
+                    "(", [ param_list ], ")", [ "noexcept" ], ( block | ";" ) ;
+(* `operator` is a contextual keyword; only this member position forms a declaration. *)
+operator_symbol   = "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^" | "<<" | ">>"
+                  | "==" | "!=" | "<" | "<=" | ">" | ">="
+                  | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^="
+                  | "<<=" | ">>="
+                  | "[" "]" | "=" ;
+
+(* Interface members are always public; fields and visibility sections are rejected
+   (09 S09.3.R02.8). Static operators are binary-only and declaration-only semantically. *)
+interface_member  = method_decl_no_body | method_decl | operator_decl
+                  | static_interface_member ;
+static_interface_member = "static", "unsafe"?, return_type, identifier, [ generic_params ],
+                    "(", [ param_list ], ")", [ "noexcept" ], [ where_clause ], ( block | ";" )
+                  | "static", return_type, "operator", operator_symbol,
+                    "(", [ param_list ], ")", [ "noexcept" ], ";" ;
+method_decl_no_body = method_modifier?, "unsafe"?, return_type, identifier, [ generic_params ],
+                      "(", [ param_list ], ")", [ "const" ], [ "noexcept" ],
+                      [ where_clause ], ";" ;
+
+(* ---------------------------------------------------------------- extern/export *)
+
+extern_decl       = "extern", type, identifier,
+                    ( "(", [ extern_param_list ], ")", ";" | ";" ) ;
+export_decl       = "export", ( function_decl
+                              | type, identifier, [ "=", expression ], ";" ) ;
+builtin_decl      = "builtin", ( builtin_function | builtin_constant | type_decl_like ), ";" ;
+builtin_function  = "unsafe"?, return_type, identifier, [ generic_params ],
+                    "(", [ param_list ], ")" ;
+builtin_constant  = type, identifier, [ "=", expression ] ;
+type_decl_like    = identifier, [ generic_params ], "=", type ;
+
+extend_decl       = "extend", type,
+                    ( "with", interface_list, ";"
+                    | "{", { extend_method }, "}" ) ;
+extend_method     = "unsafe"?, return_type, identifier, [ generic_params ],
+                    "(", [ param_list ], ")", [ "const" ], [ "noexcept" ],
+                    [ "move" ], [ where_clause ], block ;
+
+extern_param_list = extern_param, { ",", extern_param }, [ ",", "..." ]
+                  | "..." ;
+extern_param      = type, [ identifier ] ;
+(* semantic: C varargs may end in "..."; no ref/generic/delegate *)
+
+(* ---------------------------------------------------------------- types *)
+
+type              = type_prefix*, type_core, { type_suffix } ;
+type_prefix       = "const" ;
+type_core         = primitive_type
+                  | "dynamic", qualified_name, [ generic_args ]
+                  | delegate_type
+                  | function_type
+                  | "Self"
+                  | qualified_name, [ generic_args ] ;
+type_suffix       = "*"
+                  | "[", [ expression ], "]" ;
+                  (* array suffixes nest outermost-first: `T[2][4]` is two `T[4]`;
+                     an empty `[]` (RC array) is only allowed as the first suffix *)
+primitive_type    = "void" | "bool" | "byte" | "char" | "short" | "ushort"
+                  | "int" | "uint" | "long" | "ulong" | "float" | "double"
+                  | "usize" | "isize" ;
+
+(* Function types and delegates carry noexcept/unsafe as part of the type
+   (06 S06.4.R01, S06.5.R01); `unsafe` precedes `delegate`.
+   Parameter modes `ref` / `const ref` are part of the callable type; `move` is not allowed. *)
+delegate_type     = "unsafe"?, "delegate", "(", [ callable_param_list ], ")", "=>", type, [ "noexcept" ] ;
+function_type     = "unsafe"?, "(", [ callable_param_list ], ")", "=>", type, [ "noexcept" ] ;
+callable_param_list = callable_param, { ",", callable_param } ;
+callable_param    = [ "ref" | ( "const", "ref" ) ], type ;
+type_list         = type, { ",", type } ;
+
+interface_type    = qualified_name, [ generic_args ] ;
+
+(* ---------------------------------------------------------------- statements *)
+
+(* A block's last simple statement directly before '}' may omit its trailing ';'
+   (05 S05.1.R04). The semicolon never changes value semantics. An if_expr may be
+   the final value statement only in an expression-position value block (05 S05.1.R04). *)
+block             = "{", { statement }, [ simple_tail ], "}" ;
+simple_tail       = decl_stmt_no_semi | expr_stmt_no_semi
+                  | return_stmt_no_semi | throw_stmt_no_semi
+                  | break_stmt_no_semi | continue_stmt_no_semi
+                  | if_expr ;
+statement         = directive_line
+                  | block
+                  | decl_stmt
+                  | expr_stmt
+                  | if_stmt | while_stmt | for_stmt | for_in_stmt
+                  | match_stmt | break_stmt | continue_stmt
+                  | return_stmt | throw_stmt | try_stmt
+                  | unsafe_stmt | para_stmt | lock_stmt ;
+
+(* value_expr appears only in local declaration initializer, simple '=' assignment RHS,
+   and return operand (04 S04.1.R04.2, 05 S05.6.R02.6). `if_expr` is additionally
+   allowed as the final value statement of an expression-position block; `unsafe_value`
+   is not allowed there (05 S05.6.R02.6). *)
+value_expr        = expression | unsafe_value | if_expr ;
+unsafe_value      = "unsafe", block ;
+if_expr           = "if", expression, block, "else", ( if_expr | block ) ;
+
+decl_stmt         = local_decl, ";" ;
+(* ref/const ref local bindings take an expression initializer (not an unsafe value
+   block) and may list multiple same-type declarators (05 S05.1.R02.1, 06 S06.7.R03). *)
+local_decl        = decl_list
+                  | "const"?, "auto", identifier, "=", value_expr
+                  | ref_decl ;
+ref_decl          = ( "ref" | ( "const", "ref" ) ), type, ref_declarator,
+                    { ",", ref_declarator } ;
+ref_declarator    = identifier, "=", expression ;
+decl_list         = "const"?, type, declarator, { ",", declarator } ;
+
+expr_stmt         = expression, ";"
+                  | assignment, ";"
+                  | incdec, ";" ;
+assignment        = lvalue, "=", value_expr
+                  | lvalue, compound_assign_op, expression ;
+compound_assign_op = "+=" | "-=" | "*=" | "/=" | "%="
+                  | "<<=" | ">>=" | "&=" | "|=" | "^=" ;
+incdec            = ( "++" | "--" ), lvalue
+                  | lvalue, ( "++" | "--" ) ;
+
+if_stmt           = "if", expression, block, [ "else", ( if_stmt | block ) ] ;
+while_stmt        = "while", expression, block ;
+for_stmt          = "for", "(", [ for_init ], ";", [ expression ], ";",
+                    [ for_step ], ")", block ;
+for_init          = decl_stmt_no_semi | expr_stmt_no_semi ;
+decl_stmt_no_semi = local_decl ;
+expr_stmt_no_semi = assignment | incdec | expression ;
+for_step          = assignment | incdec | expression ;
+
+for_in_header     = [ identifier, "," ], ( "ref" | ( "const", "ref" ) | "move" )?,
+                    identifier, "in", expression, [ "step", expression ] ;
+para_for_header   = [ identifier, "," ], "move"?,
+                    identifier, "in", expression, [ "step", expression ] ;
+for_in_stmt       = "for", for_in_header, block ;
+
+(* Match statement/expression share the same arm syntax: arm body is a block
+   or a single statement. In expression position the arm must yield a value
+   statement or be definitely diverging (05 S05.1.R05, S05.3.R01.10); '{' right
+   after ':' is always a block arm. `#if` at match arm-list boundaries must wrap
+   one or more complete arms (18 S18.4.R01/R02.8); directives are spliced before parsing. *)
+match_stmt        = "match", expression, "{", match_arm, { match_arm }, "}" ;
+match_arm         = ( "else" | pattern ), [ "if", expression ], ":", statement ;
+
+break_stmt        = "break", ";" ;
+continue_stmt     = "continue", ";" ;
+return_stmt       = "return", [ value_expr ], ";" ;
+throw_stmt        = "throw", [ expression ], ";" ;
+return_stmt_no_semi = "return", [ value_expr ] ;
+throw_stmt_no_semi  = "throw", [ expression ] ;
+break_stmt_no_semi  = "break" ;
+continue_stmt_no_semi = "continue" ;
+
+try_stmt          = "try", block, { catch_clause } ;
+catch_clause      = "catch", "(", type, identifier, ")", block ;
+
+unsafe_stmt       = "unsafe", block ;   (* statement form; value form is unsafe_value *)
+
+lock_stmt         = "lock", block ;   (* contextual keyword; only shared class instance methods *)
+
+para_stmt         = "para", "{", block, { block }, "}"
+                  | "para", "for", para_for_header, block ;
+
+(* ---------------------------------------------------------------- patterns *)
+
+pattern           = "_"
+                  | "null"
+                  | literal
+                  | "ref", identifier
+                  | "const", "ref", identifier
+                  | "move", identifier
+                  | identifier
+                  | variant_pattern
+                  | type, ( identifier | "_" )        (* type pattern: Type name / Type _ *)
+                  | type, "(", [ pattern_list ], ")"  (* variant/type payload pattern *)
+                  | expression, "..", expression
+                  | expression, "..=", expression
+                  | pattern, "|", pattern ;           (* or-pattern *)
+variant_pattern   = qualified_name, [ "(", [ pattern_list ], ")" ] ;
+pattern_list      = pattern, { ",", pattern } ;
+
+(* ---------------------------------------------------------------- expressions *)
+
+(* Block-style `if` expressions are not part of the general expression grammar;
+   they are accepted only in the whitelisted positions listed at value_expr and
+   in a value-block tail (04 S04.1.R04). *)
+expression        = logical_or ;
+logical_or        = logical_and, { "or", logical_and } ;
+logical_and       = logical_not, { "and", logical_not } ;
+logical_not       = "not", logical_not | equality ;
+equality          = relational, [ ( "==" | "!=" ), relational ] ;
+(* Comparison is non-chainable; `is` sits at the relational level (04 S04.3.R01). *)
+relational        = bit_or, [ ( "<" | "<=" | ">" | ">=" ), bit_or
+                           | "is", is_target ] ;
+(* Binding forms (`is C c` / `is Alt(x)`) are allowed only as an entire if-condition,
+   in an if statement or a block if expression (05 S05.2.R05). *)
+is_target         = type, [ identifier ]           (* `is C c` / `is I` *)
+                  | variant_pattern ;              (* `is Alt(x)` *)
+bit_or            = bit_xor, { "|", bit_xor } ;
+bit_xor           = bit_and, { "^", bit_and } ;
+bit_and           = shift, { "&", shift } ;
+shift             = additive, { ( "<<" | ">>" ), additive } ;
+additive          = multiplicative, { ( "+" | "-" ), multiplicative } ;
+multiplicative    = unary, { ( "*" | "/" | "%" ), unary } ;
+unary             = ( "-" | "+" | "~" | "&" | "*" | "move" ), unary
+                  | postfix ;
+postfix           = primary, { postfix_op } ;
+postfix_op        = "(", [ arg_list ], ")"
+                  | "[", expression_list, "]"   (* built-in arrays: exactly one index *)
+                  | ".", identifier, [ generic_args ]  (* explicit method type args *)
+                  | "->", identifier
+                  | "as", type
+                  | "?" ;
+
+primary           = literal
+                  | "null"
+                  | "this"
+                  | "Self"
+                  | qualified_name, [ generic_args ]
+                  | primitive_type, "(", ")"
+                  | "(", expression, ")"
+                  | "new", new_suffix
+                  | "sizeof", "(", ( type | expression ), ")"
+                  | "alignof", "(", ( type | expression ), ")"
+                  | "offsetof", "(", type, ",", identifier, ")"
+                  | match_expression
+                  | para_expression
+                  | lambda_expression
+                  | array_literal
+                  | brace_init ;
+
+new_suffix        = type, [ "(", [ arg_list ], ")" ]
+                  | type, "[", expression, "]", { "[", expression, "]" } ;
+                  (* new T[n] -> T[]; new T[n0][n1]... -> T[][n1]...; n1... are constants *)
+match_expression  = "match", expression, "{", match_arm, { match_arm }, "}" ;
+para_expression   = "para", "{", block, { block }, "}"
+                  | "para", "for", para_for_header, block ;
+lambda_expression = "lambda", [ capture_list ], "(", [ param_list ], ")",
+                    [ "noexcept" ], "=>", ( expression | block ) ;
+capture_list      = "[", [ capture, { ",", capture } ], "]" ;
+capture           = identifier | "ref", identifier | "weak", identifier
+                  | "this" | "ref", "this" ;
+array_literal     = "[", [ array_element, { ",", array_element } ], "]" ;
+array_element     = expression
+                  | expression, "..", expression
+                  | expression, "..=", expression ;
+brace_init        = "{", [ brace_item, { ",", brace_item } ], "}" ;
+brace_item        = identifier, "=", expression
+                  | expression ;
+arg_list          = argument, { ",", argument } ;
+argument          = expression
+                  | identifier, "=", expression ;  (* named args: construction calls only *)
+expression_list   = expression, { ",", expression } ;
+
+literal           = integer | float | char_literal | string_literal
+                  | "true" | "false" ;
+const_expression  = expression ;
+
+lvalue            = qualified_name | "this"
+                  | "(", lvalue, ")"
+                  | lvalue, ".", identifier
+                  | lvalue, "->", identifier
+                  | lvalue, "[", expression_list, "]"
+                  | "*", expression ;
+
+(* ---------------------------------------------------------------- directives *)
+
+directive_line    = "#if", expression, directive_arm
+                  | "#elif", expression, directive_arm
+                  | "#else", directive_arm
+                  | "#error", string_literal, [ ";" ]
+                  | "#warning", string_literal, [ ";" ]
+                  | "#hint", string_literal, [ ";" ]
+                  | "#assert", expression, [ ":", string_literal ], ";" ;
+directive_arm     = "{", { token | directive_line }, "}" ;
+(* directive lines must start at the first non-blank character of a line; the selected
+   arms are spliced before parsing (18 S18.3/S18.4). *)

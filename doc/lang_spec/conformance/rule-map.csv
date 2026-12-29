@@ -1,0 +1,438 @@
+rule_id,chapter,title,status,tests,notes
+S00.2.R01,00-scope.md,language identity,partial,exemplar/*,scope decisions covered by acceptance programs; per-rule audit pending
+S00.2.R02,00-scope.md,target users,partial,exemplar/*,scope decisions covered by acceptance programs; per-rule audit pending
+S00.2.R03,00-scope.md,example program,partial,exemplar/*,scope decisions covered by acceptance programs; per-rule audit pending
+S00.2.R04,00-scope.md,"design principles: completeness, efficiency, simplicity, coordination",partial,exemplar/*,scope decisions covered by acceptance programs; per-rule audit pending
+S00.2.R05,00-scope.md,safety commitment (draft),partial,exemplar/*,scope decisions covered by acceptance programs; per-rule audit pending
+S00.2.R06,00-scope.md,external information and build facts,partial,exemplar/*,scope decisions covered by acceptance programs; per-rule audit pending
+S00.2.R07,00-scope.md,allocator family,partial,exemplar/*,scope decisions covered by acceptance programs; per-rule audit pending
+S00.3.R01,00-scope.md,explicitly out of scope,partial,exemplar/*,scope decisions covered by acceptance programs; per-rule audit pending
+S00.3.R02,00-scope.md,not yet promised,partial,exemplar/*,scope decisions covered by acceptance programs; per-rule audit pending
+S00.4.R01,00-scope.md,failure classification,partial,exemplar/*,scope decisions covered by acceptance programs; per-rule audit pending
+S00.4.R02,00-scope.md,C ABI boundary,partial,exemplar/*,scope decisions covered by acceptance programs; per-rule audit pending
+S00.4.R03,00-scope.md,task/thread boundary,partial,exemplar/*,scope decisions covered by acceptance programs; per-rule audit pending
+S00.4.R04,00-scope.md,catchable runtime errors,partial,exemplar/*,scope decisions covered by acceptance programs; per-rule audit pending
+S00.5.R01,00-scope.md,"struct / class share type rules, two storage modes",partial,exemplar/*,scope decisions covered by acceptance programs; per-rule audit pending
+S00.5.R02,00-scope.md,single class inheritance,partial,exemplar/*,scope decisions covered by acceptance programs; per-rule audit pending
+S00.5.R03,00-scope.md,storage mode belongs to the type,partial,exemplar/*,scope decisions covered by acceptance programs; per-rule audit pending
+S00.5.R04,00-scope.md,"error root is an interface, concrete exceptions may single-inherit",partial,exemplar/*,scope decisions covered by acceptance programs; per-rule audit pending
+S00.5.R05,00-scope.md,dynamic interface values use `dynamic I`,partial,exemplar/*,scope decisions covered by acceptance programs; per-rule audit pending
+S00.5.R06,00-scope.md,0.1 includes `Box<T>` / `Rc<T>` / `Arc<T>` / `Weak<T>` / `WeakArc<T>`,partial,exemplar/*,scope decisions covered by acceptance programs; per-rule audit pending
+S01.2.R01,01-lexical.md,encoding and file extension,partial,"lex_*,literal_*,comment_*",existing test family; per-rule audit pending
+S01.2.R02,01-lexical.md,line endings,partial,"lex_*,literal_*,comment_*",existing test family; per-rule audit pending
+S01.2.R03,01-lexical.md,identifiers,partial,"lex_*,literal_*,comment_*",existing test family; per-rule audit pending
+S01.2.R04,01-lexical.md,comments,partial,"lex_*,literal_*,comment_*",existing test family; per-rule audit pending
+S01.2.R05,01-lexical.md,whitespace,partial,"lex_*,literal_*,comment_*",existing test family; per-rule audit pending
+S01.3.R01,01-lexical.md,core hard keywords (provisional working set),partial,"lex_*,literal_*,comment_*",existing test family; implicit/lambda added as hard keywords (2026-12-15 decision 111/113); per-rule audit pending
+S01.3.R02,01-lexical.md,builtin identifiers (provisional),partial,"lex_*,literal_*,comment_*",existing test family; per-rule audit pending
+S01.3.R03,01-lexical.md,explicitly not keywords in 0.1,partial,"lex_*,literal_*,comment_*",existing test family; per-rule audit pending
+S01.3.R04,01-lexical.md,pending keywords,partial,"lex_*,literal_*,comment_*",existing test family; per-rule audit pending
+S01.3.R05,01-lexical.md,string prefixes,partial,"lex_*,literal_*,comment_*",existing test family; per-rule audit pending
+S01.4.R01,01-lexical.md,form,partial,"lex_*,literal_*,comment_*",existing test family; per-rule audit pending
+S01.4.R02,01-lexical.md,C-style suffixes,partial,"lex_*,literal_*,comment_*",existing test family; per-rule audit pending
+S01.4.R03,01-lexical.md,type of unsuffixed literals,partial,"lex_*,literal_*,comment_*",existing test family; per-rule audit pending
+S01.4.R04,01-lexical.md,examples,partial,"lex_*,literal_*,comment_*",existing test family; per-rule audit pending
+S01.5.R01,01-lexical.md,form,partial,"lex_*,literal_*,comment_*",existing test family; per-rule audit pending
+S01.5.R02,01-lexical.md,types and suffixes,partial,"lex_*,literal_*,comment_*",existing test family; per-rule audit pending
+S01.5.R03,01-lexical.md,examples,partial,"lex_*,literal_*,comment_*",existing test family; per-rule audit pending
+S01.6.R01,01-lexical.md,form,partial,"lex_*,literal_*,comment_*",existing test family; per-rule audit pending
+S01.6.R02,01-lexical.md,type of character literals,partial,"lex_*,literal_*,comment_*",existing test family; per-rule audit pending
+S01.6.R03,01-lexical.md,examples,partial,"lex_*,literal_*,comment_*",existing test family; per-rule audit pending
+S01.7.R01,01-lexical.md,type of string literals,partial,"lex_*,literal_*,comment_*",existing test family; per-rule audit pending
+S01.7.R02,01-lexical.md,string literal forms,partial,"lex_*,literal_*,comment_*",existing test family; per-rule audit pending
+S01.7.R03,01-lexical.md,ordinary single-line strings,partial,"lex_*,literal_*,comment_*",existing test family; per-rule audit pending
+S01.7.R04,01-lexical.md,"block strings `""""""...""""""`",partial,"lex_*,literal_*,comment_*",existing test family; per-rule audit pending
+S01.7.R05,01-lexical.md,raw strings,partial,"lex_*,literal_*,comment_*",existing test family; per-rule audit pending
+S01.7.R06,01-lexical.md,"C strings `c""...""` / `c""""""...""""""`",partial,"lex_*,literal_*,comment_*",existing test family; per-rule audit pending
+S01.7.R07,01-lexical.md,NUL and UTF-8 in String,partial,"lex_*,literal_*,comment_*",existing test family; per-rule audit pending
+S01.7.R08,01-lexical.md,adjacent string literals,partial,"lex_*,literal_*,comment_*",existing test family; per-rule audit pending
+S01.7.R09,01-lexical.md,"byte strings `b""...""` / `b""""""...""""""`",partial,"lex_*,literal_*,comment_*",existing test family; per-rule audit pending
+S01.8.R01,01-lexical.md,general escapes,partial,"lex_*,literal_*,comment_*",existing test family; per-rule audit pending
+S01.8.R02,01-lexical.md,byte escape `\xNN`,partial,"lex_*,literal_*,comment_*",existing test family; per-rule audit pending
+S01.8.R03,01-lexical.md,Unicode escape `\u{...}`,partial,"lex_*,literal_*,comment_*",existing test family; per-rule audit pending
+S01.8.R04,01-lexical.md,other rules,partial,"lex_*,literal_*,comment_*",existing test family; per-rule audit pending
+S01.9.R01,01-lexical.md,form and type,partial,"lex_*,literal_*,comment_*",existing test family; per-rule audit pending
+S01.9.R02,01-lexical.md,interpolation syntax,partial,"lex_*,literal_*,comment_*",0.1 interpolation formats String/integers/bool/enum; user-defined types await std.fmt
+S01.9.R03,01-lexical.md,compile-time checks and runtime semantics,partial,"lex_*,literal_*,comment_*",0.1 interpolation formats String/integers/bool/enum; user-defined types await std.fmt
+S01.9.R04,01-lexical.md,examples,partial,"lex_*,literal_*,comment_*",existing test family; per-rule audit pending
+S01.10.R01,01-lexical.md,,partial,"lex_*,literal_*,comment_*",existing test family; per-rule audit pending
+S02.2.R01,02-types.md,type list,partial,"type_*,cast_*,array_*",existing test family; per-rule audit pending
+S02.2.R02,02-types.md,representation,partial,"type_*,cast_*,array_*",existing test family; per-rule audit pending
+S02.2.R03,02-types.md,length interface,partial,"type_*,cast_*,array_*",existing test family; per-rule audit pending
+S02.2.R04,02-types.md,indexed access,partial,"type_*,cast_*,array_*",existing test family; per-rule audit pending; dynamic IIndex ref return is unsafe (2026-11-26; 2026-12-20 cursor/index protocol update)
+S02.2.R05,02-types.md,operator[] overloading,partial,"type_*,cast_*,array_*",existing test family; per-rule audit pending
+S02.2.R06,02-types.md,static arrays,partial,"type_*,cast_*,array_*",existing test family; per-rule audit pending
+S02.2.R07,02-types.md,`const` arrays,partial,"type_*,cast_*,array_*",existing test family; per-rule audit pending
+S02.2.R08,02-types.md,null/length,partial,"type_*,cast_*,array_*","existing test family; dynamic array default null, [] empty non-null; per-rule audit pending"
+S02.2.R09,02-types.md,array literals `[...]`,planned,array_literal_*,self-typed static array T[N]; mixed common type; range fill; static default fill (not repeat-last); contextual dynamic/Elements; no static<->dynamic conversion (2026-12-15 decision 110)
+S02.2.R10,02-types.md,`Elements<T>` builtin read-only list view,planned,elements_view_*,"builtin readonly borrowed {ptr,len}; conversions from T[N]/T[]/literal; for-in/length/read-only index; non-escaping; not C ABI (2026-12-15 decision 112)"
+S02.3.R01,02-types.md,integer types,partial,"type_*,cast_*,array_*",existing test family; per-rule audit pending
+S02.3.R02,02-types.md,pointer-width integers,partial,"type_*,cast_*,array_*",existing test family; per-rule audit pending
+S02.3.R03,02-types.md,bool,partial,"type_*,cast_*,array_*",existing test family; per-rule audit pending
+S02.3.R04,02-types.md,char and byte,partial,"type_*,cast_*,array_*",existing test family; per-rule audit pending
+S02.3.R05,02-types.md,floating-point types,partial,"type_*,cast_*,array_*",existing test family; per-rule audit pending
+S02.3.R06,02-types.md,void,partial,"type_*,cast_*,array_*",existing test family; per-rule audit pending
+S02.3.R07,02-types.md,implicit conversions and numeric as,partial,"type_*,cast_*,array_*",existing test family; per-rule audit pending
+S02.3.R08,02-types.md,null,partial,"type_*,cast_*,array_*",existing test family; per-rule audit pending
+S02.3.R09,02-types.md,sizeof / alignof / offsetof,partial,"type_*,cast_*,array_*,empty_struct,empty_struct_array",ZST sizeof=0/align=1 and sizeof(T[N])=0 (decision 107); per-rule audit pending
+S02.3.R10,02-types.md,common type,partial,"ternary_*,ternary_copy,ternary_sum_context",legacy ternary common-type family; full matrix audit pending, match arms, and para sections; no user conversion/boxing (2026-11-26)
+S02.4.R01,02-types.md,types and values,partial,"type_*,cast_*,array_*",existing test family; per-rule audit pending
+S02.4.R02,02-types.md,raw pointer capability (unsafe),partial,"type_*,cast_*,array_*",existing test family; per-rule audit pending
+S02.4.R03,02-types.md,unsafe pointer operations,partial,"type_*,cast_*,array_*",existing test family; per-rule audit pending
+S02.4.R04,02-types.md,pointer arithmetic,partial,"type_*,cast_*,array_*,empty_struct,empty_struct_ptrdiff",ZST offset is no-op and p-q is E_SEMA_ZST_POINTER_DIFF (decision 107); per-rule audit pending
+S02.4.R05,02-types.md,alignment and provenance,partial,"type_*,cast_*,array_*",existing test family; per-rule audit pending
+S02.4.R06,02-types.md,arrays and pointers,partial,"type_*,cast_*,array_*",existing test family; per-rule audit pending
+S02.4.R07,02-types.md,taking address (unsafe),partial,"type_*,cast_*,array_*",existing test family; per-rule audit pending
+S02.4.R08,02-types.md,safe API rules,partial,"type_*,cast_*,array_*",existing test family; per-rule audit pending
+S02.4.R09,02-types.md,examples,partial,"type_*,cast_*,array_*",existing test family; per-rule audit pending
+S02.5.R01,02-types.md,const belongs to the type,partial,"type_*,cast_*,array_*",existing test family; per-rule audit pending
+S02.5.R02,02-types.md,const objects and const views,partial,"type_*,cast_*,array_*",existing test family; per-rule audit pending
+S02.5.R03,02-types.md,prohibitions,partial,"type_*,cast_*,array_*",existing test family; per-rule audit pending
+S02.5.R04,02-types.md,const and layout/ABI,partial,"type_*,cast_*,array_*",existing test family; per-rule audit pending
+S02.5.R05,02-types.md,const fields/methods,partial,"type_*,cast_*,array_*",existing test family; per-rule audit pending
+S02.5.R06,02-types.md,manifest constants (user-declared compile-time constants),partial,"type_*,cast_*,array_*",existing test family; per-rule audit pending
+S02.5.R07,02-types.md,constant expressions,partial,"type_*,cast_*,array_*",existing test family; per-rule audit pending
+S02.5.R08,02-types.md,kinds of compile-time constants and runtime use,partial,"type_*,cast_*,array_*",existing test family; per-rule audit pending
+S02.5.R09,02-types.md,string literal constant,partial,"type_*,cast_*,array_*",existing test family; per-rule audit pending
+S02.6.R01,02-types.md,layout modifiers: declaration position and targets,partial,"layout,layout2,generic_layout,generic_align_value,packed_*,anon_union_layout",layout includes deferred align(N) evaluation (value params/sizeof); anonymous unions may carry packed/align(N)
+S02.6.R02,02-types.md,layout modifiers: layout rules,partial,"layout_packed,layout_align,layout_packed_align,layout_nested_array",packed/align layout; layout.mu baseline
+S02.6.R03,02-types.md,layout modifiers: packed_safe and fields,partial,packed_*;union_hook_*;packed_hook_*;union_over_align*,packed_safe sees hooks after declare_functions; non-packed unions allow over-aligned POD members
+S02.6.R04,02-types.md,layout modifiers: sizeof/alignof/offsetof,partial,"layout_packed,layout_align,layout_offsets,empty_struct,empty_struct_array,empty_struct_align",layout values reflect actual layout; ZST size/align 0/1, stride 0, align(N) ZST rejected (decision 107)
+S02.6.R05,02-types.md,layout modifiers: generics/C ABI/interaction,partial,"layout*,generic_layout,abi_*",legacy layout/ABI family; generic layout audit pending
+S02.6.R06,02-types.md,layout modifiers: diagnostics,partial,"layout*,packed_*",legacy layout diagnostics; audit pending
+S03.2.R01,03-aggregate.md,declaration and members,partial,"class_*,struct_*,promote_*;empty_struct;empty_struct_class",empty ZST structs are allowed (decision 107): size 0/align 1, all-ZST aggregate is ZST, fields may share addresses, align(N) ZST rejected; empty class remains a handle
+S03.2.R02,03-aggregate.md,fields,partial,"class_*,struct_*,promote_*",existing test family; per-rule audit pending
+S03.2.R03,03-aggregate.md,field member promotion (promote),partial,promote_*,"restored 2026-12-13 (decision 104); declarative only, no layout/sizeof/alignof/offsetof/ABI/identity change and no new symbol/vtable/itable; base = field type's own public instance methods (all adds public fields); absolute whitelist vs incremental +/-/claim; global providers/claims with strict disjointness against own members, interface methods, anonymous-union flattened members and extensions declared on the wrapper; pointer fields require `unsafe promote *p` (star marks the pointee; promoting the pointer itself is an error; null -> NullReferenceException, dangling/wrong-type/misaligned -> UB-11); wrapper bodies do not expose promoted names (use the field path); not transitive, not in conformance/itable/generics bounds/extension candidates; diagnostics: target/type/modifier/duplicate/empty-table/mode, pointer-needs-unsafe, unsafe-non-pointer, no-effect, conflicts, generic-instance conflicts"
+S03.3.R01,03-aggregate.md,enum declaration,partial,enum_*,legacy enum family; payload-free/current rules audit pending
+S03.3.R02,03-aggregate.md,enum layout and constants,partial,enum_*,legacy enum layout/constant family; audit pending
+S03.3.R03,03-aggregate.md,enum and match,partial,enum_*,legacy enum match family; audit pending
+S03.3.R04,03-aggregate.md,enum defaults,planned,enum_default_first,E() is first declared enumerator; no {} for enum (2026-12-15 decision 110)
+S03.4.R01,03-aggregate.md,union declaration,partial,union_basic;union_empty;union_over_align;empty_struct_union,C representation type; at least one member; ZST members allowed, all-ZST union is size 0; over-aligned POD members adopt alignment
+S03.4.R02,03-aggregate.md,union fields and initialization,partial,union_basic;union_init;union_zero_value;union_ctor_expr;union_ctor_multi;union_ctor_mixed;union_ctor_unknown;union_init_multi*;union_member_dmi;union_private_section;union_const_member;union_inherit;union_hook_*;packed_hook_*;union_method_forms;union_ctor;union_arrow;union_read_paths;union_read_index;union_read_for;union_read_move;union_read_compound;union_read_method;union_fnptr_safe;empty_struct_union,positional/named brace init; value-type construction `U()`/`U(expr)`/`U(name = expr)`; strict POD (no hook members); ZST POD member allowed and contributes 0 size; members public, non-const; no default member initializers; no interface clause; targeted diagnostics for banned member forms; validity reads enforced on index/for/move/compound/method/function-value paths; `->` works on union pointers
+S03.4.R03,03-aggregate.md,union restrictions,partial,union_pod_value;union_nocopy;union_hook_by_value;union_over_align,POD value semantics; no nocopy/nomove or extend; over-aligned member rule
+S03.4.R04,03-aggregate.md,generic unions,partial,generic_union;generic_union_xunit;if_sizeof_generic_instance,type/value params; packed_safe after substitution; align(N) per instance
+S03.4.R05,03-aggregate.md,anonymous unions,partial,anonymous_union;anon_union_*;anon_union_method_conflict*;anon_union_layout;anon_union_layout_packed;if_sizeof_anonymous_union,promoted members; C layout; packed/align(N) on the hidden union type (generic per instance); nested/generic; promoted/method name conflicts rejected; class and file-scope rejected; directive sizeof probe; named flattened member init supported, one per hidden union and no mixing with nested positional (2026-12-15 decision 110)
+S03.5.R01,03-aggregate.md,declaration,partial,"variant_*,match_*",existing test family; per-rule audit pending
+S03.5.R02,03-aggregate.md,layout,partial,"variant_*,match_*",existing test family; per-rule audit pending
+S03.5.R03,03-aggregate.md,value semantics,partial,"variant_*,match_*",existing test family; per-rule audit pending
+S03.5.R04,03-aggregate.md,construction,partial,"variant_*,match_*,generic_inference_lambda,inference_deferred_args","existing test family; V() default first alternative only, V{} / {} removed (2026-12-15 decision 110); partial expected variant holes and bare Some payload inference (2026-12-21); per-rule audit pending"
+S03.5.R05,03-aggregate.md,patterns,partial,"variant_*,match_*",existing test family; per-rule audit pending; guard shares binding lifetime; scoped payload ref with runtime tag check; escape/return unsafe; const methods allowed (2026-11-26)
+S03.5.R06,03-aggregate.md,exhaustiveness / bindings,partial,"variant_*,match_*",existing test family; per-rule audit pending; guard failure does not move bindings; scoped payload ref tag check; escape unsafe (2026-11-26)
+S04.1.R01,04-expressions.md,primary,partial,"arith_*,bitwise_*,cmp_*,cast_*",existing test family; array literal/brace init/lambda keyword/T() value-type defaults (2026-12-15 decision 110/113); per-rule audit pending
+S04.1.R02,04-expressions.md,construction expressions and call disambiguation,partial,"arith_*,bitwise_*,cmp_*,cast_*",existing test family; T(name=...) must cover all; T() default table; class no C(); per-rule audit pending
+S04.1.R03,04-expressions.md,array literals and aggregate initialization,planned,"array_literal_*,aggregate_named_*",[] typed static array + {} struct/union only; named order arbitrary eval declaration order; nested named; anon union flattened; omit priority; user ctor rejects {} (2026-12-15 decision 110)
+S04.1.R04,04-expressions.md,block-style `if` expressions,partial,"if_expression,if_expr_pending,if_expr_is,if_expr_context,if_expr_no_value,if_expr_missing_else,if_expr_both_diverge_auto,if_expr_old_syntax,if_expr_is_scope,if_expr_is_nocopy,if_expr_is_ref_escape,if_expr_ref_escape,if_expr_is_payload_escape,ternary*,conditional_*",replaces infix conditional (2026-12-28 decision 179); whitelist local decl init/simple '=' RHS/return/value-block tail; else required; condition supports is bindings scoped to the then branch (build 949); branch values/divergence per S05.1.R05; escape origins propagate through conditional/results/is bindings; built 948-949
+S04.2.R01,04-expressions.md,postfix,partial,"arith_*,bitwise_*,cmp_*,cast_*",existing test family; per-rule audit pending
+S04.2.R02,04-expressions.md,prefix,partial,"arith_*,bitwise_*,cmp_*,cast_*",existing test family; per-rule audit pending
+S04.2.R03,04-expressions.md,user operator calls,partial,"operator_overload,static_operator,member_op",restored 2026-11-30; member/static operator tests; per-rule boundaries pending
+S04.3.R01,04-expressions.md,precedence table,partial,"arith_*,bitwise_*,cmp_*,cast_*",existing test family; per-rule audit pending
+S04.4.R01,04-expressions.md,order,partial,"arith_*,bitwise_*,cmp_*,cast_*",existing test family; per-rule audit pending
+S04.4.R02,04-expressions.md,value categories,partial,"arith_*,bitwise_*,cmp_*,cast_*",existing test family; per-rule audit pending
+S04.5.R01,04-expressions.md,arithmetic,partial,"arith_*,bitwise_*,cmp_*,cast_*",existing test family; per-rule audit pending
+S04.5.R02,04-expressions.md,comparison/logical,partial,"arith_*,bitwise_*,cmp_*,cast_*",existing test family; per-rule audit pending
+S04.5.R03,04-expressions.md,`?` early return,partial,"arith_*,bitwise_*,cmp_*,cast_*",existing test family; per-rule audit pending
+S04.6.R01,04-expressions.md,`as` / `is`,partial,"as_fail_typecast,class_downcast,class_is",as/is class handles
+S04.6.R02,04-expressions.md,`sizeof` / `alignof` / `offsetof`,partial,"arith_*,bitwise_*,cmp_*,cast_*",existing test family; per-rule audit pending
+S04.6.R03,04-expressions.md,`length`,partial,"arith_*,bitwise_*,cmp_*,cast_*",existing test family; per-rule audit pending
+S04.6.R04,04-expressions.md,`implicit` conversion constructors,partial,"implicit_ctor_*,implicit_class*,const_ref_prvalue",opt-in hard keyword; struct/class single-param; at most one user conversion; exact > builtin > implicit; allowed/excluded contexts (2026-12-15 decision 111; class conversion 2026-12-20 decision 150); const ref params bind prvalue/implicit temporaries to full-expression end (2026-12-29 decision 180)
+S04.7.R01,04-expressions.md,calls,partial,"arith_*,bitwise_*,cmp_*,cast_*",existing test family; per-rule audit pending
+S04.7.R02,04-expressions.md,construction/new,partial,"arith_*,bitwise_*,cmp_*,cast_*",existing test family; per-rule audit pending
+S05.1.R01,05-control-flow.md,blocks and scopes,partial,"if_*,while_*,for_*,match_*",existing test family; per-rule audit pending; standalone block statement explicit; optional trailing ';' on last simple statement before '}' (2026-12-17 decision 131)
+S05.1.R02,05-control-flow.md,declaration statements,partial,"if_*,while_*,for_*,match_*",existing test family; per-rule audit pending; unsafe value block allowed in local initializers except ref bindings (2026-12-17 decision 131)
+S05.1.R03,05-control-flow.md,expression statements,partial,"if_*,while_*,for_*,match_*",prefix/postfix incdec; existing test family; per-rule audit pending; last value statement in expression-position block exempt from no-effect diagnostic (2026-12-17 decision 131)
+S05.1.R04,05-control-flow.md,"block values, value statements, and trailing semicolons",partial,"value_blocks*,value_blocks_tail,match_mixed_forms,match_stmt_no_brace,if_expression,value_block_divergence",last top-level non-void expression statement is the block value in expression positions; statement-position blocks void; ';' optional on final simple statement before '}'; no general block expressions; definitely-diverging blocks exempt via S05.1.R05 (2026-12-17 decision 131; 2026-12-28 decision 179; implemented build 948)
+S05.1.R05,05-control-flow.md,definitely diverging,partial,"value_block_divergence,if_expression,if_expr_pending*,match_*","unified value-block divergence rule (2026-12-28 decision 179): return/throw/break/continue, compound blocks/if/match/try/infinite-loop/if-expr/para/unsafe divergence; diverging arms/sections/branches need no value statement and are ignored by common type; `?`/calls/zero-trip loops are not divergence; built 948"
+S05.2.R01,05-control-flow.md,if / else,partial,"if_*,while_*,for_*,match_*",existing test family; per-rule audit pending
+S05.2.R02,05-control-flow.md,while,partial,"if_*,while_*,for_*,match_*",existing test family; per-rule audit pending
+S05.2.R03,05-control-flow.md,C-style for,partial,"if_*,while_*,for_*,match_*",existing test family; per-rule audit pending
+S05.2.R04,05-control-flow.md,for-in,partial,"if_*,while_*,for_*,match_*",existing test family; per-rule audit pending; built-ins throw BorrowConflictException; custom for ref uses borrow guard; non-const/ref functions check; const/borrow-only methods safe (2026-11-26)
+S05.2.R05,05-control-flow.md,`is` pattern (condition test and binding),partial,"is_pattern,is_iface,is_rvalue_release,if_expr_is,if_expr_is_scope,if_expr_is_nocopy,is_bind_compose,issue270_nocopy_is_binding",condition test and binding covered for if statements and block if expressions (bindings whole-condition, then-branch scoped; build 949); per-rule audit pending
+S05.3.R01,05-control-flow.md,match statement/expression,partial,"match,match_const,match_or,match_guard,variant_match,value_block_divergence",expression/type/null/sealed/guards covered by compiler tests; per-rule audit pending; unified block/single-statement arm syntax; expression arms require value statement or definite divergence (S05.1.R05); ':' followed by '{' is always block arm (2026-12-17 decision 131; 2026-12-28 decision 179)
+S05.4.R01,05-control-flow.md,return,partial,"if_*,while_*,for_*,match_*",existing test family; per-rule audit pending; return operand accepts unsafe value block (2026-12-17 decision 131)
+S05.4.R02,05-control-flow.md,break / continue,partial,"if_*,while_*,for_*,match_*",existing test family; per-rule audit pending
+S05.5.R01,05-control-flow.md,throw / try / catch,partial,"if_*,while_*,for_*,match_*",existing test family; per-rule audit pending
+S05.5.R02,05-control-flow.md,`?` early return,partial,"if_*,while_*,for_*,match_*",existing test family; per-rule audit pending
+S05.6.R01,05-control-flow.md,para / para for,partial,"if_*,while_*,for_*,match_*",existing test family; per-rule audit pending
+S05.6.R02,05-control-flow.md,unsafe,partial,"if_*,while_*,for_*,match_*",existing test family; per-rule audit pending; value form whitelist local init/simple '=' RHS/return; last value statement; SAFETY unchanged; no give (2026-12-17 decision 131)
+S05.7.R01,05-control-flow.md,drop and exit,partial,"if_*,while_*,for_*,match_*",existing test family; per-rule audit pending
+S06.1.R01,06-functions.md,function declaration/definition,partial,"func_*,overload_*,delegate_*,lambda_*",existing test family; per-rule audit pending
+S06.1.R02,06-functions.md,parameters,partial,"func_*,overload_*,delegate_*,lambda_*,const_ref_*,ref_move_offer,callable_ref_rvalue",existing test family; per-rule audit pending; default ref non-consuming, move T consumes with a call-site move; moved-from effect applies on exception paths (2026-12-09); const ref accepts lvalue/prvalue/move x, temp lifetime to full expression, move x offer not consumed (2026-12-29 decision 180)
+S06.1.R03,06-functions.md,return,partial,"func_*,overload_*,delegate_*,lambda_*",existing test family; per-rule audit pending
+S06.2.R01,06-functions.md,methods,partial,"class_stress3,class_ctor_dispatch,abstract_new,override_final",virtual/override/abstract/super
+S06.2.R04,06-functions.md,static methods,partial,"static_method,static_method_this,static_method_const,static_method_field,static_method_duplicate,static_method_extension,static_method_ctor,static_method_operator,static_method_type_param",struct/class static methods; Type.method; no this/const; no static data members/companion object; extend rejects static; static operators in S06.2.R05; method-level type params supported; interface static members in S09.3.R02.10
+S06.2.R05,06-functions.md,static binary operators,partial,"static_operator,static_operator_no_self,static_operator_class_eq,static_operator_unary,static_operator_compound,static_operator_ambiguous,static_operator_interface,member_binary_rejected,interface_binary_rejected",static-only binary; two params at least one Self; both operand types; comparison/compound derivation
+S09.3.R02.10,09-interfaces.md,interface static members,partial,"static_interface_members,static_interface_missing,static_interface_dynamic,static_interface_no_self,static_interface_default_body,static_interface_inherit,static_interface_inherit_op,static_interface_redeclare,static_interface_operator_overloads,static_interface_operator_overloads_inherit,static_interface_operator_overloads_missing",bodyless requirements + default bodies (decision 86/133); not in itable; Self substitution; per-signature conformance; inheritance preserves overloads; child interface static default is explicit resolution; extend does not synthesize; resolution unified in S09.4.R13
+S06.2.R02,06-functions.md,construction/destruction/lifecycle,partial,"func_*,overload_*,delegate_*,lambda_*",existing test family; per-rule audit pending
+S06.2.R03,06-functions.md,operator overloading,partial,"func_*,overload_*,delegate_*,lambda_*","static binary operators; explicit user operators; derivation: != from ==, > from <, <=/>= from < and ==, op= from op; explicit override wins; == not derived from < (decision 134); per-rule audit pending"
+S06.3.R01,06-functions.md,overloading,partial,"func_*,overload_*,delegate_*,lambda_*,const_ref_prvalue,overload_prvalue_vs_constref_ambiguous","existing test family; implicit conversion fallback exact > builtin > implicit, one user conversion, ambiguity (2026-12-15 decision 111); prvalue/move x modes: move > const ref, by-value ties (2026-12-29 decision 180); per-rule audit pending"
+S06.4.R01,06-functions.md,function types,partial,"func_*,overload_*,delegate_*,lambda_*,callable_ref_rvalue",existing test family; const ref callable params accept prvalue/move x (2026-12-29 decision 180); per-rule audit pending
+S06.4.R02,06-functions.md,function values,partial,"func_*,overload_*,delegate_*,lambda_*",existing test family; per-rule audit pending
+S06.4.R03,06-functions.md,lambda / delegate / capture,partial,"func_*,overload_*,delegate_*,lambda_*,generic_inference_lambda; spawn_move_capture; guard_lambda_capture; task_spawn_move_capture_twice","all lambdas require hard keyword lambda; delegate remains type keyword (2026-12-15 decision 113); bidirectional expected delegate/return checking with inference holes (2026-12-21); build 903: by-value capture copies copyable values and moves non-copyable movable values (source moved-from; const/ref/alias rejected), spawn lambda move capture, guard capture rejected E_SYNC_GUARD_ESCAPE; per-rule audit pending"
+S06.5.R01,06-functions.md,noexcept,partial,"func_*,overload_*,delegate_*,lambda_*",existing test family; per-rule audit pending
+S06.6.R01,06-functions.md,main,partial,"func_*,overload_*,delegate_*,lambda_*",existing test family; per-rule audit pending
+S06.6.R02,06-functions.md,extern/export,partial,"func_*,overload_*,delegate_*,lambda_*",existing test family; per-rule audit pending
+S06.6.R03,06-functions.md,generic functions,partial,"func_*,overload_*,delegate_*,lambda_*",existing test family; per-rule audit pending
+S06.7.R01,06-functions.md,borrow returns,partial,"func_*,overload_*,delegate_*,lambda_*",existing test family; per-rule audit pending; interface ref returns: static safe, dynamic dispatch unsafe; static ref return root guard + borrow-only classification (2026-11-26)
+S06.7.R02,06-functions.md,borrow lifetime and root checking,partial,"ref_*,for_ref*,iface_ref*,class_iface_borrow_index,generic_ref_ret; guard_root_valid; guard_root_reassign; guard_root_move; guard_return_local; guard_field_store; guard_rebind_root",legacy borrow/ref family; build 903 guard root stability/escape: root cannot move/reassign/mutably borrow while guard alive; guards with function-local root cannot return or be stored in fields/arrays/variants/captures; ref/this-rooted guards may return; guard move transfers root
+S06.7.R03,06-functions.md,local ref/const ref bindings,partial,"local_ref,local_ref_temporary,local_ref_const,local_ref_conflict,local_ref_capture,local_ref_move",new 2026-12-15; lexical root freeze/no NLL; hidden guard for class/dynamic-array roots; implementation build 818
+S06.7.R04,06-functions.md,fiber suspend points and borrow lifetimes,partial,"para_*,task_*,shared_lock_*",task/fiber park and carrier migration preserve stack addresses; debug no-yield shared-class lock check build 827; per-rule audit pending
+S07.2.R01,07-struct-value.md,methods,partial,"class_*,struct_*,promote_*",existing test family; per-rule audit pending
+S07.2.R02,07-struct-value.md,visibility,partial,"member_protected_same_unit,member_protected_cross_unit,member_internal_migration,top_internal_default,top_private_unit",member visibility merge; top-level default internal; per-rule audit pending
+S07.2.R03,07-struct-value.md,construction,partial,"class_*,struct_*,promote_*",existing test family; per-rule audit pending
+S07.2.R04,07-struct-value.md,drop,partial,"class_*,struct_*,promote_*",existing test family; per-rule audit pending
+S07.2.R05,07-struct-value.md,"copy, move, and manual lifecycle",partial,"class_*,struct_*,promote_*",existing test family; per-rule audit pending; hooks may be noexcept; safe take/replace require nothrow predicates (2026-11-26)
+S07.2.R06,07-struct-value.md,explicit clone,partial,"class_*,struct_*,promote_*",existing test family; per-rule audit pending
+S07.2.R07,07-struct-value.md,interaction with interfaces/generics,partial,"class_*,struct_*,promote_*",existing test family; per-rule audit pending
+S07.2.R08,07-struct-value.md,`implicit` conversion constructors,partial,"implicit_ctor_*,implicit_class*,const_ref_prvalue",hard keyword implicit; struct/class single-param S s / const ref S s; class conversion acts as new C(arg); multiple allowed unambiguous; suppresses default ctor; contexts/ranking (2026-12-15 decision 111; class 2026-12-20 decision 150); const ref params accept prvalue/move x (2026-12-29 decision 180)
+S07.3.R01,07-struct-value.md,local declarations must be initialized,partial,"ctor_*,dtor_*,rc_*,weak_*,box_*,empty_struct,empty_struct_local",local only T x = expr / auto x = expr; bare T a; all rejected incl zero-arg ctor S s; no direct-init decl T a(...); auto rules (2026-12-15 decision 110)
+S07.3.R02,07-struct-value.md,constructors and field initialization,partial,"ctor_field_release,base_ctor_throw",base ctor; default member init > field default; user ctor suppresses implicit default; all fields defaultable (2026-12-15 decision 110)
+S07.3.R03,07-struct-value.md,zero initialization,partial,"ctor_*,dtor_*,rc_*,weak_*,box_*",default value table: scalar/enum/pointer/delegate/struct/union/variant/static array/String; dynamic array/class/interface null; T() named types only (2026-12-15 decision 110)
+S07.3.R04,07-struct-value.md,aggregate and array initialization,partial,"ctor_*,dtor_*,rc_*,weak_*,box_*",struct {} / {...}; arrays []; dynamic [] vs null; static fill default; class null/new/copy/move (2026-12-15 decision 110)
+S07.4.R01,07-struct-value.md,copyability / manual lifecycle,partial,"ctor_*,dtor_*,rc_*,weak_*,box_*",copy-only valid; existing test family; per-rule audit pending
+S07.4.R02,07-struct-value.md,move,partial,"ctor_*,dtor_*,rc_*,weak_*,box_*,move_*",strict partial-path merge, dynamic-index moves require unsafe, ref reinit, move-ref call-site marking, throwing-op guard with catch-exhaustive exemption (2026-12-02); copy never lowers to move (2026-12-09); move x offer bound to const ref does not move source (2026-12-29 decision 180); alias sets pending
+S07.4.R03,07-struct-value.md,assignment,partial,"ctor_*,dtor_*,rc_*,weak_*,box_*",existing test family; per-rule audit pending
+S07.4.R04,07-struct-value.md,drop,partial,"class_cleanup,base_ctor_throw",base dtor
+S07.4.R05,07-struct-value.md,partial construction/failure,partial,"class_cleanup,base_ctor_throw",partial construction
+S08.2.R01,08-class.md,identity and equality,partial,"class_*,struct_*,promote_*",existing test family; per-rule audit pending
+S08.2.R02,08-class.md,nullability,partial,"class_*,struct_*,promote_*",existing test family; class init = null/new C/new C(...)/existing copy/move; no C()/C{}; no bare C c; new C == new C() (2026-12-15 decision 110); per-rule audit pending
+S08.2.R05,08-class.md,no class inheritance,partial,"class_inherit,generic_inherit,base_ctor_order,base_ctor_throw,inherit_base_visibility,class_synth_ctor,class_synth_dtor",legacy inheritance family now used as migration diagnostics; per-rule audit pending
+S08.3.R01,08-class.md,class object layout and RC,partial,"ir/inherit_layout,ir/vtable_override",class layout; shared class gate slot/atomic RC design added 2026-12-13
+S08.3.R02,08-class.md,weak,partial,"ctor_*,dtor_*,rc_*,weak_*,box_*",existing test family; per-rule audit pending
+S08.3.R03,08-class.md,threads,partial,"ctor_*,dtor_*,rc_*,weak_*,box_*",existing test family; per-rule audit pending; shared class ARC/capabilities added 2026-12-13
+S08.3.R04,08-class.md,`shared class` declaration and object layout,partial,"shared_class_basic,shared_lock_basic,shared_dynamic,shared_capabilities",atomic RC/16-byte header/lazy gate implemented (2026-12-13); shared throws and weak captures rejected; binary unit metadata still lacks capability bits
+S08.3.R05,08-class.md,`shareable` / `const_shareable` capabilities,partial,"shared_capabilities,shared_para_not_shareable,shared_public_field_not_sendable,shared_ref_arg_escape,shared_ctor_ref_this",capability solver/public-field checks/para capture/ref-argument escapes implemented (2026-12-13); task entry rules and generic constraints pending; promote rejected in shared classes
+S08.3.R06,08-class.md,`lock` statement and gate,partial,shared_lock_basic,contextual lock/lazy recursive gate/cleanup implemented (2026-12-13); task-aware owner and debug no-yield check deferred until the task runtime lands; gate runtime linked only when referenced
+S08.3.R07,08-class.md,`const class`,partial,"const_class_*,const_struct_*",declaration-level readonly; construction-only writes; same-type readonly (decision 109)
+S09.3.R01,09-interfaces.md,interface declarations,partial,"sealed_interface_same_library,sealed_interface_open_impl",sealed interface; audit pending
+S09.3.R02,09-interfaces.md,members,partial,"iface_*,diamond_*",existing test family; per-rule audit pending
+S09.3.R03,09-interfaces.md,conformance declarations,partial,"iface_*,diamond_*",existing test family; per-rule audit pending
+S09.3.R04,09-interfaces.md,interface inheritance,partial,"iface_*,diamond_*",existing test family; per-rule audit pending
+S09.3.R05,09-interfaces.md,dynamic interface types,partial,"iface_*,diamond_*",existing test family; per-rule audit pending; shared class dynamic I RC atomic; no shared I (2026-12-13)
+S09.3.R06,09-interfaces.md,visibility,partial,"iface_*,diamond_*",existing test family; per-rule audit pending
+S09.3.R07,09-interfaces.md,extension declarations,partial,"iface_*,diamond_*",existing test family; per-rule audit pending
+S09.4.R01,09-interfaces.md,nominal conformance,partial,"iface_*,diamond_*",existing test family; per-rule audit pending
+S09.4.R02,09-interfaces.md,exact method signature matching,partial,"iface_*,diamond_*",existing test family; per-rule audit pending
+S09.4.R03,09-interfaces.md,default methods,partial,"iface_*,diamond_*",existing test family; per-rule audit pending
+S09.4.R04,09-interfaces.md,const matching,partial,"iface_*,diamond_*",existing test family; per-rule audit pending
+S09.4.R05,09-interfaces.md,visibility of implementing members,partial,"check/iface_*,check/lib_vis_*",legacy interface visibility family; audit pending
+S09.4.R06,09-interfaces.md,generics,partial,"iface_*,diamond_*",existing test family; per-rule audit pending
+S09.4.R07,09-interfaces.md,`Self`,partial,"iface_*,diamond_*",existing test family; per-rule audit pending
+S09.4.R08,09-interfaces.md,dispatchable members (object safety),partial,"iface_*,diamond_*",existing test family; per-rule audit pending; dynamic ref returns require unsafe (2026-11-26)
+S09.4.R09,09-interfaces.md,conversion to dynamic interface values,partial,"iface_*,diamond_*",existing test family; per-rule audit pending
+S09.4.R10,09-interfaces.md,generic bounds,partial,"iface_*,diamond_*",existing test family; per-rule audit pending
+S09.4.R11,09-interfaces.md,class single inheritance and interface,partial,"class_iface_inherit,class_iface_default,iface_evidence_inherit,sealed_iface_evidence",class inheritance + interface/evidence
+S09.4.R12,09-interfaces.md,"no structural satisfaction, no implicit boxing",partial,"iface_*,diamond_*",existing test family; per-rule audit pending
+S09.5.R01,09-interfaces.md,representation,partial,"iface_*,diamond_*",existing test family; per-rule audit pending
+S09.5.R02,09-interfaces.md,construction of dynamic values,partial,"iface_*,diamond_*",existing test family; per-rule audit pending
+S09.5.R03,09-interfaces.md,dispatch,partial,"iface_*,diamond_*",existing test family; per-rule audit pending; dynamic ref return call is unsafe (2026-11-26)
+S09.5.R04,09-interfaces.md,identity and equality,partial,"iface_*,diamond_*",existing test family; per-rule audit pending
+S09.5.R05,09-interfaces.md,copy and release,partial,"iface_*,diamond_*",existing test family; per-rule audit pending
+S09.5.R06,09-interfaces.md,`is` / `as`,partial,"class_downcast,class_is,as_null,as_fail_typecast",is/as class + interface
+S09.5.R07,09-interfaces.md,null,partial,"iface_*,diamond_*",existing test family; per-rule audit pending
+S09.5.R08,09-interfaces.md,threads and atomicity,partial,"iface_*,diamond_*",existing test family; per-rule audit pending
+S09.5.R09,09-interfaces.md,mixin methods,partial,"iface_*,diamond_*",existing test family; per-rule audit pending
+S10.3.R01,10-generics.md,generic declarations,partial,"generic_*,contract_*",existing test family; per-rule audit pending
+S10.3.R02,10-generics.md,bound syntax,partial,"generic_*,contract_*",existing test family; per-rule audit pending
+S10.3.R03,10-generics.md,use syntax,partial,"generic_*,contract_*",existing test family; per-rule audit pending
+S10.3.R04,10-generics.md,type parameter scope,partial,"generic_*,contract_*",existing test family; per-rule audit pending
+S10.3.R05,10-generics.md,method-level generics,partial,"generic_*,contract_*",existing test family; per-rule audit pending
+S10.3.R06,10-generics.md,generic type aliases,partial,"generic_*,contract_*",existing test family; per-rule audit pending
+S10.3.R07,10-generics.md,REMOVED (default type arguments),partial,"generic_*,contract_*",existing test family; per-rule audit pending
+S10.3.R10,10-generics.md,const generics,partial,"generic_*,contract_*,value_params",value parameters on functions and methods (2026-12-02)
+S10.3.R11,10-generics.md,"bound overloading (generic types, generic functions, and methods)",partial,"where_overloads,generic_type_overload_duplicate,where_no_matching_overload,where_unknown_param,inline_type_constraint",generic type/function/method where overloads and ordered groups (2026-12-21 decision 152); per-rule audit pending
+S10.4.R01,10-generics.md,inference sources and priority,partial,"generic_*,contract_*,generic_inference_lambda,inference_deferred_args",existing test family; partial expected types with holes and evidence priority override (2026-12-21); per-rule audit pending
+S10.4.R02,10-generics.md,inference positions,partial,generic_*;contract_*;generic_struct_aggregate;generic_ctor_missing;generic_ctor_unknown;generic_ctor_mixed,existing test family; generic struct positional/named/zero construction; per-rule audit pending
+S10.4.R03,10-generics.md,inference matching patterns,partial,"generic_*,contract_*,value_params,generic_inference_lambda",T[N] length inference exercised (2026-12-02); partial expected-type hole unification (2026-12-21)
+S10.4.R04,10-generics.md,deferred arguments and failure,partial,"generic_*,contract_*,generic_inference_lambda,inference_deferred_args,generic_lambda_unbound,generic_inference_arg_conflict,generic_inference_target_conflict",deferred target-dependent arguments and inference-variable substitution (2026-12-21); existing test family; per-rule audit pending
+S10.4.R05,10-generics.md,partial explicit arguments and disambiguation,partial,"generic_*,contract_*,explicit_method_type_args,value_params",explicit method and value arguments implemented (2026-12-02)
+S10.4.R06,10-generics.md,bound checking timing,partial,"generic_*,contract_*",existing test family; per-rule audit pending
+S10.5.R01,10-generics.md,monomorphization,partial,"generic_*,contract_*",existing test family; per-rule audit pending
+S10.5.R02,10-generics.md,"laziness, caching, and canonical names",partial,"generic_*,contract_*",existing test family; per-rule audit pending
+S10.5.R03,10-generics.md,recursive instantiation and depth limits,partial,"generic_*,contract_*",existing test family; per-rule audit pending
+S10.5.R04,10-generics.md,generic interface values,partial,"generic_*,contract_*",existing test family; per-rule audit pending
+S10.5.R06,10-generics.md,modifiers and layout,partial,"generic_*,contract_*",existing test family; per-rule audit pending
+S10.5.R07,10-generics.md,field promotion (promote) and instantiation,partial,promote_*,restored 2026-12-13 (decision 104); per-instantiation resolution; type-parameter field uses the instantiated type's own members; empty set allowed for scalar instantiations; -name no-op on missing instantiations; diagnostics name the instantiation
+S10.6.R01,10-generics.md,nominal conformance,partial,"generic_*,contract_*",existing test family; per-rule audit pending
+S10.6.R02,10-generics.md,type sets and member sets,partial,"generic_*,contract_*",existing test family; per-rule audit pending
+S10.6.R03,10-generics.md,compile-time predicates,partial,"generic_*,contract_*","existing test family; per-rule audit pending; nothrow_moveable/nothrow_default/nothrow_assignable (2026-11-26); has_default/default-value table updated, user ctor suppression, Elements<T> excluded (2026-12-15 decision 110/112)"
+S10.6.R04,10-generics.md,default methods and conformance,partial,"generic_*,contract_*",existing test family; per-rule audit pending
+S10.6.R05,10-generics.md,exact matching,partial,"generic_*,contract_*",existing test family; per-rule audit pending
+S10.6.R06,10-generics.md,witness checking at definition site,partial,"generic_*,contract_*",existing test family; per-rule audit pending
+S10.6.R07,10-generics.md,built-in type conformance,partial,"generic_*,contract_*",existing test family; per-rule audit pending
+S10.6.R08,10-generics.md,bound failure diagnostics,partial,"generic_*,contract_*",existing test family; per-rule audit pending
+S10.7.R01,10-generics.md,substitution,partial,"generic_*,contract_*",existing test family; per-rule audit pending
+S10.7.R02,10-generics.md,per-member object safety,partial,"generic_*,contract_*",existing test family; per-rule audit pending
+S10.7.R03,10-generics.md,nesting of `Self`,partial,"generic_*,contract_*",existing test family; per-rule audit pending
+S10.8.R01,10-generics.md,instantiation,partial,"generic_*,contract_*",existing test family; per-rule audit pending
+S10.8.R02,10-generics.md,dynamic values,partial,"generic_*,contract_*",existing test family; per-rule audit pending
+S10.8.R03,10-generics.md,`is` / `as`,partial,"generic_*,contract_*",existing test family; per-rule audit pending
+S10.8.R04,10-generics.md,variance,partial,"generic_*,contract_*",existing test family; per-rule audit pending
+S10.11.R01,10-generics.md,generic ABI and export,partial,"generic_*,contract_*",existing test family; per-rule audit pending
+S11.1.R01,11-const.md,const belongs to the type,partial,const_*,existing test family; per-rule audit pending
+S11.1.R02,11-const.md,const objects/views,partial,const_*,existing test family; per-rule audit pending
+S11.2.R01,11-const.md,const fields in 0.1,partial,const_*,existing test family; default member initializer priority explicit > DMI > T(); DMI types participate in aggregate init (2026-12-15 decision 110); per-rule audit pending
+S11.2.R02,11-const.md,copy/move/assignment of const fields,partial,const_*,existing test family; per-rule audit pending
+S11.3.R01,11-const.md,const methods,partial,const_*,existing test family; per-rule audit pending; const methods coexist with borrows/iteration (2026-11-26)
+S11.3.R02,11-const.md,const and interfaces,partial,const_*,existing test family; per-rule audit pending
+S11.3.R03,11-const.md,const and `ref`/`move`,partial,const_*,existing test family; per-rule audit pending
+S11.4.R01,11-const.md,function signatures/overloading,partial,const_*,existing test family; per-rule audit pending
+S11.4.R02,11-const.md,const and generics,partial,const_*,existing test family; per-rule audit pending
+S11.4.R03,11-const.md,const class/struct,partial,"const_class_*,const_struct_*",public instance members const; construction-only writes; same-type readonly; is_const predicate
+S11.5.R01,11-const.md,anonymous function types/function values,partial,const_*,existing test family; per-rule audit pending
+S11.5.R02,11-const.md,C ABI / packed / storage,partial,const_*,existing test family; per-rule audit pending; const_shareable/const view of shared class added 2026-12-13
+S11.6.R01,11-const.md,`as` removing const,partial,const_*,existing test family; per-rule audit pending; writing read-only storage is UB-10 (unsafe only)
+S11.7.R01,11-const.md,construction/drop/exceptions,partial,const_*,existing test family; per-rule audit pending
+S12.3.R01,12-extension.md,conformance declaration form,partial,"extend_*,stdlib_option_methods",existing test family; per-rule audit pending
+S12.3.R02,12-extension.md,extension method declaration form,partial,"extend_methods,extend_generic_methods,stdlib_option_methods",own type parameters supported (2026-12-02)
+S12.3.R03,12-extension.md,target type,partial,"extend_methods,iface_extend_*",generic struct/class targets; interface extension targets (2026-12-21 decision 151)
+S12.3.R04,12-extension.md,visibility,partial,"extend_*,extend_evidence_visibility,extend_evidence_private_cross_library,extend_evidence_internal_cross_library,extend_evidence_not_transitive",evidence visible only from same unit or direct use with effective visibility; per-member extension visibility unchanged
+S12.3.R05,12-extension.md,declaration library restrictions (orphan rule and sealed),partial,"extend_orphan_cross_library,extend_orphan_and_sealed,extend_sealed_cross_library,extend_sealed_generic_interface,extend_orphan_generic_interface,extend_sealed_builtin_type",orphan rule D/I owning library (generic template library; builtin std) and sealed family same-library implemented 2026-12-17
+S12.4.R01,12-extension.md,semantics of retroactive conformance,partial,"extend_*,mixin_*",existing test family; per-rule audit pending
+S12.4.R02,12-extension.md,scope and evidence,partial,"extend_*,mixin_*",existing test family; per-rule audit pending
+S12.4.R03,12-extension.md,duplicates and conflicts,partial,"extend_*,extend_evidence_duplicate_cross,extend_evidence_duplicate_own",duplicate evidence rejected at declaration; cross-unit evidence rejected when visibility domains overlap
+S12.4.R04,12-extension.md,extension methods are not members,partial,extend_methods,static resolution implemented
+S12.4.R05,12-extension.md,Calls and receivers,partial,"extend_methods,extend_generic_methods,extend_same_name_*,stdlib_option_methods",same-named extensions from different units resolve by use visibility; ambiguity is an error (2026-12-02)
+S12.4.R06,12-extension.md,Generic targets and instantiation,partial,"extend_generic_targets,extend_generic_target_use,extend_generic_target_bad,extend_generic_target_arity,extend_generic_target_value_param,generic_type_names,where_overloads",builtin and user generic struct/class targets monomorphized; qualified targets allowed (2026-12-02); overloaded generic target extend covers all overloads (2026-12-22 decision 156); dedicated regression pending
+S12.4.R07,12-extension.md,ABI / runtime,partial,extend_*,extension methods lower to ordinary functions
+S12.4.R08,12-extension.md,Interface extension methods,partial,"iface_extend_cursor,iface_extend_basic,iface_extend_xunit",static-only non-contract; Self/target parameter binding; lazy per-receiver materialization; move receiver on value Self (2026-12-21 decision 151)
+S13.2.R00,13-memory.md,Reference-counting header (RC header) contract,partial,"ctor_*,dtor_*,rc_*,weak_*,shared_class_basic,shared_capabilities,std_rc_core,rc_arc_overflow_abort,rc_rc_overflow_abort,rc_weak_arc_overflow_abort,rc_weak_overflow_abort,rc_upgrade_overflow_abort",common RC header modes; shared-class atomic borrow word/RC and gate; std.rc library units (build 896); build 905 std.rc 32-bit strong/weak overflow aborts via compiler-emitted muc_rt_rc_overflow and WeakArc upgrade uses Relaxed load + Acquire/Relaxed CAS.
+S13.2.R01,13-memory.md,Box<T>,partial,"ctor_*,dtor_*,rc_*,weak_*,box_*; box_core; box_capabilities; box_copy_rejected; box_rc_capture_not_sendable; box_guard_escape","build 904: Box implemented in std.core.utils prelude (single pointer, move-only, value/with/borrow/get/into_inner, allocation via std.mem object storage, recursive Box/Option<Box>, sendable/shareable iff T, copy rejected, Box<Rc> capture rejected, Box<Guard> escape rejected); per-rule tail audit pending."
+S13.2.R02,13-memory.md,Rc<T>,partial,"ctor_*,dtor_*,rc_*,weak_*,box_*; std_rc_core; rc_rc_overflow_abort; rc_weak_overflow_abort",non-atomic strong/weak counters; overflow aborts with diagnostic (build 905); per-rule audit pending
+S13.2.R03,13-memory.md,Arc<T>,partial,"ctor_*,dtor_*,rc_*,weak_*,box_*; std_rc_core; rc_arc_overflow_abort; rc_upgrade_overflow_abort",atomic counters; overflow aborts; WeakArc upgrade load Relaxed + CAS Acquire/Relaxed (build 905); per-rule audit pending
+S13.2.R04,13-memory.md,Weak<T> / WeakArc<T>,partial,"ctor_*,dtor_*,rc_*,weak_*,box_*; std_rc_core; rc_weak_arc_overflow_abort; rc_upgrade_overflow_abort",sentinel weak counts + upgrade; overflow and upgrade ordering covered (build 905); per-rule audit pending
+S13.3.R01,13-memory.md,Mulan allocator family (std.mem),partial,"ctor_*,dtor_*,rc_*,weak_*,box_*",existing test family; per-rule audit pending
+S13.3.R02,13-memory.md,Alignment,partial,"ctor_*,dtor_*,rc_*,weak_*,box_*",existing test family; per-rule audit pending
+S13.3.R03,13-memory.md,REMOVED (uninit new),partial,"ctor_*,dtor_*,rc_*,weak_*,box_*",existing test family; per-rule audit pending
+S13.3.R04,13-memory.md,Memory intrinsics (std.mem),partial,"ctor_*,dtor_*,rc_*,weak_*,box_*,empty_struct_mem",existing test family; per-rule audit pending; safe take/take_or_default/replace require nothrow predicates (2026-11-26); zero-size construct/destroy needs non-null aligned pointer but no allocation (decision 107)
+S13.3.R05,13-memory.md,Object storage allocation (std.mem),partial,"ctor_*,dtor_*,rc_*,weak_*,box_*,empty_struct_mem",existing test family; per-rule audit pending; zero-size alloc returns a canonical non-null aligned pointer and free is a no-op (decision 107)
+S13.4.R01,13-memory.md,Dynamic arrays,partial,"ctor_*,dtor_*,rc_*,weak_*,box_*",existing test family; per-rule audit pending; element ref root = array handle/container guard; reallocatable containers need borrow guard or unsafe (2026-11-26)
+S13.4.R02,13-memory.md,String,partial,"ctor_*,dtor_*,rc_*,weak_*,box_*",existing test family; per-rule audit pending; const ref root = String owner, no mutable element ref; no StringView in 0.1 (2026-11-26)
+S13.4.R03,13-memory.md,Materialization of compile-time string constants to String,partial,"ctor_*,dtor_*,rc_*,weak_*,box_*",existing test family; per-rule audit pending
+S14.1.R01,14-errors.md,Three failure categories,partial,"bounds_*,div_*,catch_*,throw_*",existing test family; per-rule audit pending
+S14.1.R02,14-errors.md,Exception root,partial,"throwable_not_const,throwable_shared,exception_single_root,legacy_exception_names_removed,error_root_removed",single Exception root; const class throwable; immutable via const class (decisions 109/164; legacy Error/root names rejected)
+S14.1.R03,14-errors.md,catch semantics,partial,"catch_subclass,catch_order,catch_no_exhaustive,catch_shared_i",catch subclass/no exhaustiveness/shared I
+S14.1.R04,14-errors.md,throw/rethrow,partial,"throw_rethrow_identity,throw_null_terminate",throw/rethrow identity
+S14.2.R01,14-errors.md,try/catch,partial,"exception_*,catch_*,finally_*",legacy exception family; catch-all removed in current spec; audit pending
+S14.2.R02,14-errors.md,noexcept,partial,"bounds_*,div_*,catch_*,throw_*",existing test family; per-rule audit pending
+S14.3.R01,14-errors.md,Safety checks throw Exception,partial,"bounds_*,div_*,catch_*,throw_*,builtin_errors,arithmetic_checks,float_to_int_checks",all builtin exception classes provided; *Exception naming; arithmetic and float-cast traps emitted (2026-12-02; names updated 2026-12-25 decision 164)
+S14.3.R02,14-errors.md,Allocation failure,partial,"bounds_*,div_*,catch_*,throw_*",existing test family; per-rule audit pending
+S14.4.R01,14-errors.md,Destruction and unwinding,partial,"bounds_*,div_*,catch_*,throw_*",existing test family; per-rule audit pending
+S14.4.R02,14-errors.md,Exception-safety levels,partial,"bounds_*,div_*,catch_*,throw_*",existing test family; per-rule audit pending
+S14.5.R01,14-errors.md,Reserved termination paths,partial,"bounds_*,div_*,catch_*,throw_*",existing test family; per-rule audit pending
+S14.6.R01,14-errors.md,task boundary,partial,"bounds_*,div_*,catch_*,throw_*",existing test family; per-rule audit pending; cross-task exception one-shot reference transfer (decision 108)
+S14.6.R02,14-errors.md,unit initialization/cleanup,partial,"bounds_*,div_*,catch_*,throw_*",existing test family; per-rule audit pending
+S14.7.R01,14-errors.md,C ABI boundary,partial,"bounds_*,div_*,catch_*,throw_*",existing test family; per-rule audit pending
+S15.3.R01,15-modules.md,"Units, libraries, and file mapping",partial,"unit_*,use_*,check/unit_*",legacy module/unit family; unit-init removed in current spec; audit pending
+S15.3.R02,15-modules.md,`use` imports,partial,"use_*,check/lib_vis_*","legacy use/surface family; audit pending; grouped use std.{a, b} expansion (2026-12-20 decision 149)"
+S15.3.R03,15-modules.md,Qualified names,partial,"qualified_names,qualified_const_global,qualified_same_name,generic_type_names,units/no_use",qualified names (including generic instances) require a direct `use` (2026-12-02); no-use probes are must-fail
+S15.3.R04,15-modules.md,unit-level const and manifest constants,partial,"qualified_const_global,qualified_same_name,use_private_const,ambiguous_shared",constants are unit-scoped; visibility and ambiguity covered
+S15.3.R05,15-modules.md,`std.comptime` and user defines,partial,"unit_*,init_*,use_*",existing test family; per-rule audit pending
+S15.3.R06,15-modules.md,allocator units,partial,"unit_*,init_*,use_*",existing test family; per-rule audit pending
+S15.3.R07,15-modules.md,"Library boundaries, `internal`, and `sealed`",partial,"check/lib_vis_*,sealed*",legacy library boundary/sealed family; audit pending
+S15.3.R08,15-modules.md,unit evaluation determinism and caching,partial,"unit_*,check/lib_vis_*",unit evaluation determinism/cache-key rule; per-rule audit pending
+S15.4.R01,15-modules.md,public / library / unit surface,partial,"check/lib_vis_*,signature_*",legacy public surface family; audit pending
+S15.4.R02,15-modules.md,No `public use`,partial,"unit_*,init_*,use_*",existing test family; per-rule audit pending
+S15.4.R03,15-modules.md,Effective visibility,partial,"check/lib_vis_*,signature_*",legacy effective visibility family; audit pending
+S15.5.R01,15-modules.md,Name sources and priority,partial,"use_*,global_unit_precedence",legacy resolution family; audit pending
+S15.5.R02,15-modules.md,Conflicts and ambiguities,partial,"unit_*,init_*,use_*",existing test family; per-rule audit pending
+S15.5.R03,15-modules.md,Scope of implicit names,partial,"unit_*,init_*,use_*",existing test family; per-rule audit pending
+S15.5.R04,15-modules.md,Type-qualified static methods,partial,"static_method,static_method_generic",Type.method; type name wins; generic Type<Args>.method
+S15.6.R01,15-modules.md,Inherent conformance,partial,"unit_*,init_*,use_*",existing test family; per-rule audit pending
+S15.6.R02,15-modules.md,Retroactive conformance (extend D with I),partial,"extend_*,check/iface_*",legacy extend/evidence family; audit pending
+S15.6.R03,15-modules.md,public API and evidence,partial,"extend_*,check/iface_*",legacy public API/evidence family; audit pending
+S15.6.R04,15-modules.md,promote and evidence,partial,promote_*,restored 2026-12-13 (decision 104); promote produces no conformance evidence and does not change evidence visibility; metadata visibility differs from evidence visibility
+S15.7.R01,15-modules.md,Runtime-initialized unit objects (complex const and initialized unsafe variables),partial,"unit_*,init_*,use_*",existing test family; per-rule audit pending; runtime init extended to initialized unsafe unit variables (decision 130)
+S15.7.R02,15-modules.md,Explicit unsafe unit variables,partial,"unit_*,init_*,use_*",existing test family; per-rule audit pending; runtime initializer allowed with explicit initializer (decision 130)
+S15.7.R03,15-modules.md,Explicit App / Context,partial,"unit_*,init_*,use_*",existing test family; per-rule audit pending
+S16.1.R01,16-concurrency.md,Parallel safe code must be compiler-checked,partial,para_*;task_spawn_*;thread_spawn_*;shared_*;para_capture_class_not_sendable;thread_spawn_slice_not_sendable;unsafe_global_safe_access;extern_call_safe_rejected;thread_unsafe_global_safe_access;guard_lambda_capture;guard_root_reassign;guard_root_move;guard_return_local;guard_field_store;guard_rebind_root;spawn_move_capture;task_spawn_move_capture_twice;parallel_map_body_capture_not_sendable;fiber_spawn_capture_array;fiber_blocking_capture_array,"S8 audit 2026-12-24: safe entries reject non-sendable/ref/guard captures; build 903: guard root binding/escape enforced, move-only captures transfer ownership; unsafe/FFI boundary negatives cover unsafe globals, extern calls, and thread callable access; per-rule tail review continues. build 930/932: std.fiber.spawn/blocking and std.fiber.parallel_map join the call-site sendable capture check (E_THREAD_CAPTURE_NOT_SENDABLE)."
+S16.1.R02,16-concurrency.md,Non-atomic values must not cross task/thread,partial,rc_capture_not_sendable;para_capture_class_not_sendable;thread_spawn_slice_not_sendable;shared_para_not_shareable;shared_public_field_not_sendable;sync_mutex_payload_not_sendable;channel_payload_not_sendable;concurrent_*_not_sendable;thread_spawn_*;fiber_spawn_capture_array;fiber_blocking_capture_array;parallel_map_body_capture_not_sendable,S8 audit: non-atomic class/slice/Rc/guard payloads rejected; shared class handles gated by shareable/const_shareable; String/Arc per library rules; single-thread build note remains in R04. build 930/932: std.fiber.spawn/blocking/parallel_map closures enforce the sendable capture rule.
+S16.1.R03,16-concurrency.md,Atomic values still require capability checks,partial,rc_arc_payload_not_shareable; rc_capture_not_sendable; sync_guard_capture_not_sendable; std_rc_core; std_thread_core,S8 audit: Arc payloads and non-sendable captures rejected; channel/queue ownership and shared class checks covered by std_* tests; thread-local atomic elimination not observable.
+S16.1.R04,16-concurrency.md,Single-threaded build (`is_single_threaded`),partial,"single_thread_rc; codegen: array_reference_counts_are_atomic_unless_single_thread, shared_class_borrow_word_is_atomic_unless_single_thread; directive_test: is_single_threaded; cli_single_thread_task_group_rejected",build 902: --single-thread rejects para/para for/std.thread and TaskGroup.spawn (CLI test); single-thread atomic bypass covered; remaining library-level concurrent APIs may compile as sequential.
+S16.1.R05,16-concurrency.md,"Atomic primitives, `std.atomic`, and `std.sync`",partial,std_atomic_core;atomic_predicates;atomic_* negatives;std_sync_core;std_sync_parallel;sync_mutex_payload_not_sendable;sync_guard_capture_not_sendable;guard_root_valid;guard_root_reassign;guard_root_move;guard_return_local;guard_field_store;guard_rebind_root;guard_lambda_capture;std_b4_tools,S8 audit 2026-12-24: Atomic<T> single generic + predicates; constant MemoryOrder validation; primitives; SpinLock/Mutex/RwLock/Condvar/Once/Barrier/Semaphore over runtime wait/wake; build 903 guard root/escape enforcement. builds 910-933: std.sync primitives run on wait-primitive v2 (muc_rt_wait32/wake32 timeout/cancel/wait_many); Condvar::wait_timeout (build 922); SpinLock and lock{} count into lock_depth for safepoint preemption (build 912).
+S16.1.R06,16-concurrency.md,Cross-task/thread entry points and capabilities,partial,para_*;std_task_core;std_thread_core;para_capture_class_not_sendable;thread_spawn_slice_not_sendable;thread_*_capture_*;concurrency_unsafe_boundary;std_concurrency_context;spawn_move_capture;task_spawn_move_capture_twice;guard_lambda_capture;fiber_spawn_capture_array;fiber_blocking_capture_array;parallel_map_body_capture_not_sendable;std_fiber_handle;std_fiber_blocking;std_thread_handle;fiber_group_spawn_after_join,S8 audit: three entry points reject non-sendable/ref captures; unsafe/FFI boundary negatives/positive pair; task boundary exception transfer covered by std_task_core/std_thread_core; build 903: move-only capture for lambda/para/TaskGroup/std.thread/delegate variables transfers ownership once; guard capture rejected. build 918-933: std.fiber.spawn/blocking/FiberGroup.spawn/std.thread.spawn share the same sendable capture rule; spawn<T>/blocking<T> return Fiber<T>; thread-root/park behavior covered by std_fiber_handle and std_thread_handle.
+S16.2.R01,16-concurrency.md,`para` fixed sections,partial,para_parallel;para_common_type;para_section_no_common;para_move_capture;para_section_loop;para_this_shared;para_captured_method_read;para_exception_multi;para_* negatives;para_section_no_value;para_trailing_semi,build 902: fixed-section para lowered through TaskListCreate/Spawn/Join so all sections join before the first boundary exception is rethrown and other records are released (para_exception_multi); existing capture/no-yield/value-form tests remain. build 826: expression-form para; build 933: trailing `;` optional covered (para_trailing_semi); build 950: para expression section element type follows S02.3.R10 common type (int + double promoted to double; no-common-type and mismatched section values report E_PARA_SECTION_TYPE; expected array element acts as target; diverging sections excluded).
+S16.2.R02,16-concurrency.md,`para for`,partial,para_for_parallel;para_for_expr;para_for_move_capture;para_for_value_handles;para_for_value_owned;para_for_cursor_expr;para_for_* negatives;para_for_expr_void;para_for_expr_no_value;para_for_expr_ref;para_for_const_ref;para_for_ref_stmt;para_trailing_semi,partial: value/move binding and expression form covered; ref bindings rejected; custom cursor unsupported diagnostic covered. build 826: expression form; build 933: trailing `;` optional covered (para_trailing_semi); ref/const ref bindings rejected (E_SEMA_UNSUPPORTED); empty sources and cursor sources covered.
+S16.3.R01,16-concurrency.md,Basic model,partial,std_atomic_core; std_sync_parallel; std_channel_core; std_task_core; std_thread_core; concurrency_unsafe_boundary,S8 audit: C++/LLVM model via backend; static/safe checks and atomic/sync tests; no TSAN/data-race detector (S16.3.R04.4). builds 910-925 (stage A): runtime wait/timer/reactor/preemption machinery landed (runtime-abi 8.3).
+S16.3.R02,16-concurrency.md,HB edges,partial,std_sync_parallel;std_channel_core;std_task_core;std_thread_core;std_concurrent_core;shared_thread_lock;concurrency_unsafe_boundary;std_sync_barrier_parallel;std_b4_tools;std_fiber_handle;std_task_local,"build 902: Barrier serialized generation/arrival via Mutex+atomic wait word; 4-task/100-generation/3-phase stress covers release ordering; unlock->lock/condvar/channel/task-thread join/concurrent shard/gate HB protocols remain covered. build 919-923: Fiber finish-word waits, select/timeout waits on channel wake sequence words, and the per-context task-local slot follow the same HB rules."
+S16.3.R03,16-concurrency.md,"RC, gate, and String",partial,std_rc_core;std_thread_core;shared_class_basic;shared_dynamic;shared_capabilities;shared_generic_class;shared_thread_lock;std_concurrency_context;std_fiber_handle;std_fiber_detach_lifetime,"S8 audit: Arc/Rc/Weak/WeakArc, shared class atomic RC/lazy gate, String cross-task; gate owner uses context id; gate lock works in std.thread after build 901 fix. build 926: Fiber<T>/Thread<T> result cells are shared class cells (atomic RC); detach/drop lifetime covered by std_fiber_detach_lifetime."
+S16.3.R04,16-concurrency.md,"FFI, build modes, and diagnostics",partial,extern_call_safe_rejected;unsafe_global_safe_access;thread_unsafe_global_safe_access;concurrency_unsafe_boundary;single_thread_rc;std_concurrency_context;std_b4_tools,"S8 audit 2026-12-24: extern/unsafe boundary requires unsafe; author-synchronized unsafe state across tasks/threads positive test; single-thread build partial; unsafe/FFI data races author responsibility (no TSAN). build 912-925: safepoint preemption (entry + loop backedge, lock_depth protected, MUC_PREEMPT=off deterministic mode); single-thread build partial; no TSAN."
+S16.4.R01,16-concurrency.md,Message ownership and HB,partial,std_channel_core;std_channel_types;channel_payload_not_sendable;std_b4_tools,S8 audit: send/ownership/HB/close/drain/full-empty errors and move/copy payloads covered. build 922 (stage B4): select/select_timeout and Channel::receive_timeout delivered; cancel-aware waits (MUC_WAIT_CANCELED -> InvalidOperationException); unbounded channels still out of scope.
+S16.5.R01,16-concurrency.md,Cross-thread access to unit-level variables,partial,unsafe_global_safe_access; thread_unsafe_global_safe_access; concurrency_unsafe_boundary; std_atomic_core; std_task_core,S8 audit: safe access to unsafe unit variables rejected; explicit unsafe + atomics across TaskGroup/std.thread; unsafe global in thread callable requires unsafe.
+S16.5.R02,16-concurrency.md,task-local and TLS,partial,"std_task_local; std_task_core; std_thread_core; unit: local_slot_is_per_task_and_survives_yield, thread_spawn_join_hosts_root_task, local_slot_writes_before_init_migrate_to_main_root, blocking_jobs_start_with_cleared_task_local","build 923 (stage B6): std.fiber.task_local/set_task_local/TaskLocalScope provide one opaque byte* per execution context (spawn fiber, blocking job, thread root, main root); child starts null and does not inherit; value follows the task across carriers; borrow-only, no destructor; keyed/typed task-local registry stays 0.2+; no OS TLS exposed, C TLS remains carrier-local."
+S16.6.R01,16-concurrency.md,Structured task groups,partial,std_task_core;task_spawn_capture_not_sendable;task_spawn_ref_capture;taskgroup_escape;joinhandle_escape;std_fiber_handle;std_fiber_blocking;std_fiber_detach_lifetime;std_b4_tools;cancel_join_all_tools;fiber_group_spawn_after_join,"S8 audit: structured spawn/join/cancel, exception aggregation, nested groups, non-escape, unjoined terminate covered; detach exists on the Fiber<T>/Thread<T> handles (stage B), FiberGroup itself has none. build 917-932: FiberGroup spawn failure -> FiberLimitException, spawn after join -> InvalidOperationException; Fiber<T>/Thread<T> class handles (join once, cancel, detach, is_finished; last alias release = cancel + detach); blocking<T>; join_all/race/timeout/parallel_map; detach exists on handle types, FiberGroup itself still has none."
+S17.1.R01,17-ffi-abi.md,`extern` imports,partial,"abi/*,extern_*,export_*",existing test family; per-rule audit pending
+S17.1.R02,17-ffi-abi.md,`export` exports,partial,"abi/*,extern_*,export_*",existing test family; per-rule audit pending
+S17.1.R03,17-ffi-abi.md,C-compatible types,partial,"abi/*,extern_*,export_*,empty_struct_ffi_*,empty_struct_export",existing test family; per-rule audit pending; zero-size types are recursively rejected by value (decision 107), pointers remain allowed
+S17.2.R01,17-ffi-abi.md,struct/union/enum,partial,"abi/*,extern_*,export_*,empty_struct_ffi_*,empty_struct_export",aggregate coercion covers variadic arguments (2026-12-02); zero-size fields are recursively rejected in C ABI aggregates (decision 107)
+S17.2.R02,17-ffi-abi.md,Scalar mapping,partial,"abi/*,extern_*,export_*",existing test family; per-rule audit pending
+S17.2.R03,17-ffi-abi.md,Mulan class layout (not C ABI),partial,check/class_layout,class layout semantic acceptance; C ABI/itable assertions still pending; shared class gate slot/atomic RC added 2026-12-13
+S17.3.R01,17-ffi-abi.md,Function pointers and callbacks,partial,"abi/*,export_fn_pointer",C ABI function pointers coerce indirect calls (2026-12-02)
+S17.4.R01,17-ffi-abi.md,Mulan internal exception ABI,partial,"abi/*,extern_*,export_*",existing test family; per-rule audit pending
+S17.4.R02,17-ffi-abi.md,C/C++ boundary,partial,"abi/*,extern_*,export_*",existing test family; per-rule audit pending
+S17.5.R01,17-ffi-abi.md,Ownership,partial,"abi/*,extern_*,export_*",existing test family; per-rule audit pending
+S17.6.R01,17-ffi-abi.md,Foreign threads,partial,"abi/*,extern_*,export_*",existing test family; per-rule audit pending
+S17.7.R01,17-ffi-abi.md,Version and visibility,partial,"abi/*,extern_*,export_*",existing test family; per-rule audit pending
+S17.8.R01,17-ffi-abi.md,FFI safety,partial,"abi/*,extern_*,export_*",existing test family; per-rule audit pending; longjmp/foreign EH through frames is UB-18 (2026-11-26)
+S18.3.R01,18-comptime.md,Directive markers,partial,"comptime_*,define_*,ifcfg_*",existing test family; per-rule audit pending
+S18.3.R02,18-comptime.md,`#if` forms,partial,"comptime_*,define_*,ifcfg_*",existing test family; per-rule audit pending
+S18.3.R03,18-comptime.md,`#error`,partial,"comptime_*,define_*,ifcfg_*",existing test family; per-rule audit pending
+S18.3.R04,18-comptime.md,`#warning` / `#hint`,partial,"warning_directive,directives",selected-only warning/hint rendered by the driver; suppression/promotion options not exposed
+S18.3.R05,18-comptime.md,`#assert`,partial,directives,selected-arm compile-time bool and message covered by directive unit; per-rule audit pending
+S18.3.R06,18-comptime.md,`unit` declarations,partial,unit_not_conditional,unit cannot be conditionalized
+S18.3.R07,18-comptime.md,arm contents,partial,directive_arm_content,complete elements only
+S18.4.R01,18-comptime.md,General placement rules,partial,"comptime_*,define_*,ifcfg_*",existing test family; per-rule audit pending
+S18.4.R02,18-comptime.md,Forbidden positions,partial,"comptime_*,define_*,ifcfg_*",existing test family; per-rule audit pending
+S18.4.R03,18-comptime.md,Selection and splicing,partial,"comptime_*,define_*,ifcfg_*",existing test family; per-rule audit pending
+S18.4.R04,18-comptime.md,Dead arms,partial,"comptime_*,define_*,ifcfg_*",existing test family; per-rule audit pending
+S18.4.R05,18-comptime.md,Effects of conditionalization semantics,partial,"comptime_*,define_*,ifcfg_*",existing test family; per-rule audit pending
+S18.4.R06,18-comptime.md,`use` / declarations / evidence,partial,"comptime_*,define_*,ifcfg_*",existing test family; per-rule audit pending
+S18.5.R01,18-comptime.md,Conditional types,partial,"comptime_*,define_*,ifcfg_*",existing test family; per-rule audit pending
+S18.5.R02,18-comptime.md,Allowed conditional expressions,partial,"comptime_*,define_*,ifcfg_*",existing test family; per-rule audit pending
+S18.5.R03,18-comptime.md,Textual-order visibility,partial,"comptime_*,define_*,ifcfg_*",existing test family; per-rule audit pending
+S18.5.R04,18-comptime.md,Direct `sizeof` / `alignof` / `offsetof`,partial,"comptime_*,define_*,ifcfg_*",existing test family; per-rule audit pending
+S18.5.R05,18-comptime.md,Prohibited items,partial,"comptime_*,define_*,ifcfg_*",existing test family; per-rule audit pending
+S18.5.R06,18-comptime.md,Forward references and cycles,partial,"comptime_*,define_*,ifcfg_*",existing test family; per-rule audit pending
+S18.5.R07,18-comptime.md,target / build constants,partial,"comptime_*,define_*,ifcfg_*",existing test family; per-rule audit pending
+S18.5.R08,18-comptime.md,User define table,partial,"comptime_*,define_*,ifcfg_*",existing test family; per-rule audit pending
+S18.5.R09,18-comptime.md,String literal constants and comparison,partial,"comptime_*,define_*,ifcfg_*",existing test family; per-rule audit pending
+S18.5.R10,18-comptime.md,`builtin` declaration family (0.1 contract),partial,"comptime_*,define_*,ifcfg_*",existing test family; per-rule audit pending
+S18.5.R11,18-comptime.md,target CLI and `--dump-config`,partial,"comptime_*,define_*,ifcfg_*",existing test family; per-rule audit pending
+S18.6.R01,18-comptime.md,Ordering,partial,"comptime_*,define_*,ifcfg_*",existing test family; per-rule audit pending
+S18.6.R02,18-comptime.md,Layout/instantiation,partial,"comptime_*,define_*,ifcfg_*",existing test family; per-rule audit pending
+S18.6.R03,18-comptime.md,Diagnostic directives,partial,"comptime_*,define_*,ifcfg_*",existing test family; per-rule audit pending
+S18.6.R04,18-comptime.md,Runtime traces,partial,"comptime_*,define_*,ifcfg_*",existing test family; per-rule audit pending
+S18.6.R05,18-comptime.md,and evidence,partial,"comptime_*,define_*,ifcfg_*",existing test family; per-rule audit pending
+S19.1.R01,19-conformance.md,Authoritative list,informative,,conformance mapping rules; no runtime test
+S19.1.R02,19-conformance.md,Scale and status queries,informative,,conformance mapping rules; no runtime test
+S19.2.R01,19-conformance.md,Coverage requirements,informative,,conformance mapping rules; no runtime test
+S19.3.R01,19-conformance.md,Format,informative,,conformance mapping rules; no runtime test
+S19.3.R02,19-conformance.md,First diagnostics for new features,informative,,conformance mapping rules; no runtime test
+S19.3.R03,19-conformance.md,Basic pipeline and generic diagnostics,informative,,conformance mapping rules; no runtime test
+SS.1.R01,safety.md,Safety contract: safe has no UB,partial,safety_contract_*,core safety promise
+SS.1.R02,safety.md,Safety contract: failure classification,partial,safety_contract_*,compile/Exception/unsafe split
+SS.1.R03,safety.md,Safety contract: checks always enabled,partial,safety_checks_*,checks cannot be disabled
+SS.1.R04,safety.md,Safety contract: unsafe capability,partial,safety_contract_*,explicit unsafe; value form whitelist (2026-12-17 decision 131)
+SS.2.R01,safety.md,Memory safety: initialization,partial,safety_init_*,no uninitialized safe local
+SS.2.R02,safety.md,Memory safety: ownership and RC,partial,safety_rc_*,strong handle keeps alive
+SS.2.R03,safety.md,Memory safety: borrowing/root/aliasing,partial,safety_borrow_*,roots and guards
+SS.2.R04,safety.md,Memory safety: containers and iteration,partial,safety_container_*,guard/version/tag
+SS.2.R05,safety.md,Memory safety: null/bounds/arithmetic,partial,safety_checks_*,Exception not UB
+SS.3.R01,safety.md,Concurrency safety: no data races,partial,safety_concurrency_*,compiler checked
+SS.3.R02,safety.md,Concurrency safety: explicit shared state,partial,safety_concurrency_*,locks/channels
+SS.4.R01,safety.md,Errors and contracts: Result/Exception,partial,safety_errors_*,expected vs unexpected
+SS.4.R02,safety.md,Errors and contracts: assertions/contracts,partial,safety_assert_*,asserts are errors
+SS.5.R01,safety.md,FFI is an unsafe boundary,partial,safety_ffi_*,C boundary
+SS.6.R01,safety.md,Safety mechanisms are verifiable,partial,safety_conformance_*,tests/rule-map
+SS.1.R05,safety.md,Safety contract: no casual abort,partial,safety_abort_*,Result/Exception before terminate/abort
+SS.1.R06,safety.md,Safety contract: safe semantics must be total,partial,safety_total_*,no UB in safe; deterministic outcomes
+S07.4.R06,07-struct-value.md,Safety boundary of manual hooks,partial,struct_manual_hook_*,no unsafe => no UB; safe abstraction with unsafe must be audited
+S07.4.R07,07-struct-value.md,Member hooks for hookless aggregates,partial,derived_*;union_hook_*;packed_hook_*,union members are strictly POD; no reference-only exception (2026-12-11)
+S16.1.R07,16-concurrency.md,Library utilities for crossing threads with ordinary objects,partial,std_rc_core;std_sync_parallel;std_channel_core;std_channel_types;std_concurrent_core;std_concurrent_types;shared_thread_lock;concurrency_unsafe_boundary;std_sync_barrier_parallel;guard_root_valid;guard_root_reassign;guard_root_move;guard_return_local;guard_field_store;guard_rebind_root;guard_lambda_capture;spawn_move_capture;std_fiber_handle;std_b4_tools,"S8/build 902 audit: Arc<Mutex>/Atomic/Channel/std.concurrent + shared class gate across tasks/threads; guard non-sendable; class handles of Channel/Concurrent* now atomic shared-class RC; Arc<Mutex<HashMap>> rejected. build 903: guard locals (incl. Option/Result wrappers) tracked to root through borrowed views/ref-param & this helpers/wait/move; root move/reassign/mutable borrow, local-root return, different-root rebind, field/array/variant/lambda/para capture rejected with E_SYNC_GUARD_ESCAPE; move-only spawn/lambda capture supported. build 910-933: Mutex/RwLock/Condvar/Semaphore/Barrier/Once/Channel over wait v2 (timeout/cancel-aware waits; cancel -> InvalidOperationException); Fiber<T>/Thread<T> handles non-sendable."
+S16.6.R02,16-concurrency.md,std.thread entry points,partial,std_thread_core;thread_spawn_capture_not_sendable;thread_spawn_ref_capture;thread_spawn_variable_capture_not_sendable;thread_spawn_slice_not_sendable;joinhandle_escape;std_thread_handle;std_thread_stack_size;std_thread_id_immediate,"S8 audit: OS thread spawn/join/exception capture/ThreadId; gate lock and context ids in threads (shared_thread_lock, std_concurrency_context). build 920: Thread<T> class handle + ThreadOptions{name, stack_size} + detach/is_finished/id/name; last alias release without join = detach (OS threads cannot be cancelled); thread id published before spawn returns (build 929); Windows stack_size reserve fixed (build 930)."
+S16.6.R03,16-concurrency.md,"Execution contexts, root task, and blocking contexts",partial,"std_concurrency_context;std_task_core;std_thread_core;std_sync_parallel;shared_thread_lock;concurrency_unsafe_boundary;std_sync_barrier_parallel;unit: root_task_parks_and_resumes_on_wait, thread_spawn_join_hosts_root_task, thread_roots_block_on_task_mutex_and_condvar;std_fiber_handle;std_thread_handle;std_task_local","build 901/902: main root id after lazy init, per-thread root ids, thread-root task mutex/condvar and gate lock{}, wait32 park/wake; unattached thread gate calls abort with diagnostic (owner 0 not unlocked sentinel); attach_thread remains 0.2 API. builds 910-933 (stage A): wait v2 timeout/cancel/wait_many, timer queue, demand-commit + size-class stack pool, safepoint preemption, targeted carrier wake, blocking offload pool, IOCP/epoll reactor, wait_lock -> timer_lock -> sched lock split, OS-thread wait via WaitOnAddress (resolved from kernelbase since build 933)."
+SS.1.R07,safety.md,unsafe minimization and SAFETY comments,partial,safety_unsafe_comment_*,minimal unsafe; SAFETY comment required; value form same rules (2026-12-17 decision 131)
+SS.1.R08,safety.md,safe/debug four quadrants,partial,safety_build_modes_*,safe semantics invariant; debug checks not proof
+S16.1.R08,16-concurrency.md,sendable/shareable derivation,partial,shared_capabilities;shared_generic_class;shared_public_field_not_sendable;shared_para_not_shareable;rc_arc_payload_not_shareable;std_concurrent_types;std_task_core;std_thread_core;box_capabilities;box_rc_capture_not_sendable;std_fiber_handle;std_fiber_blocking;std_thread_handle;std_task_local,S8 audit: structural + library-declared predicates; shared class capability rules; std.concurrent/Channel/CancellationToken declarations covered; build 904 adds Box<T> override sendable/shareable iff T (std.core.utils) and negative Box<Rc> capture; user overrides prohibited. build 919-923: Fiber<T>/Thread<T>/FiberGroup declared non-sendable; CancellationToken sendable/shareable; TaskLocalScope nocopy movable.
+S09.4.R13,09-interfaces.md,interface member conflicts and explicit calls,partial,"iface_ambiguous_call,iface_virtual_override,iface_nonvirtual_same_name",unified layered lookup for instance and static members; no implicit selection; I.foo(receiver); T.f()/I.f() static defaults (decision 133)
+S06.1.R04,06-functions.md,Default parameters (restricted),partial,default_param_*,trailing by-value const defaults; not in function type; no ctor/iface/extern
+S18.5.R12,18-comptime.md,std.debug.assert* builtin contract,partial,"assert_builtin_*,debug_assert_builtin_*",source location; release erase; default message
