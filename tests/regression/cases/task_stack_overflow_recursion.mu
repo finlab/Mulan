@@ -11,7 +11,16 @@ int recurse(int n) {
 
 int main() {
     FiberGroup group = new FiberGroup();
-    group.spawn(lambda () => { recurse(0); });
-    group.join();
+    group.spawn(lambda () => {
+        try {
+            recurse(0);
+            // SAFETY: diagnostic stdout only.
+            unsafe { puts(c"not caught"); fflush(null); }
+        } catch (StackOverflowException e) {
+            // SAFETY: diagnostic stdout only.
+            unsafe { puts(c"stack overflow caught"); fflush(null); }
+        }
+    });
+    if group.join().is_err() { return 1; }
     return 0;
 }

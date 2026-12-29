@@ -225,23 +225,16 @@ const mir::UnwindEdge* statement_unwind_edge(const mir::Stmt& statement) {
       }
     }
 
-    // Task runtime safepoints (stack-limit check at entry and the cooperative preemption
-    // poll on loop backedges) exist only where the task runtime backend exists: other
-    // targets have no fiber stacks and do not link the task runtime object.
+    // Task runtime safepoints (preemption poll on loop backedges; the per-function stack
+    // check is a MIR StackCheckStmt in the entry block) exist only where the task runtime
+    // backend exists: other targets have no fiber stacks and do not link the task runtime
+    // object.
     std::vector<bool> loop_target(function.blocks.size(), false);
     llvm::AllocaInst* poll_counter = nullptr;
     if (target_.supports_task_runtime()) {
-      // Software stack-limit check at each generated function entry keeps fiber recursion
-      // above the guard page, where the OS can still deliver the Mulan diagnostic message.
-      // The same entry safepoint also runs the cooperative preemption poll.
-      llvm::FunctionCallee stack_check = module_->getOrInsertFunction(
-          "muc_task_stack_check",
-          llvm::FunctionType::get(llvm::Type::getVoidTy(context_), false));
-      builder.CreateCall(stack_check);
-
       // Loop-backedge safepoint fast path: every loop-header block bumps a volatile local
-      // counter and calls the runtime safepoint (stack check + preemption poll) once per 64
-      // backedges. Function entries already call muc_task_stack_check directly.
+      // counter and calls the runtime preemption poll once per 64 backedges. Entry stack
+      // checks are lowered from the MIR StackCheckStmt (raises StackOverflowException).
       // Only edges from blocks reachable via normal control flow are candidates: landingpad
       // / cleanup blocks (reachable only through unwind edges) also jump to shared cleanup
       // blocks with lower indices and must not be mistaken for loop backedges.
@@ -342,10 +335,10 @@ const mir::UnwindEdge* statement_unwind_edge(const mir::Stmt& statement) {
             llvm::BasicBlock::Create(context_, "poll.cont", current_llvm_function_);
         builder.CreateCondBr(poll_hit, poll_slow, poll_cont);
         builder.SetInsertPoint(poll_slow);
-        llvm::FunctionCallee safepoint = module_->getOrInsertFunction(
-            "muc_task_stack_check",
+        llvm::FunctionCallee poll = module_->getOrInsertFunction(
+            "muc_task_preempt_poll",
             llvm::FunctionType::get(llvm::Type::getVoidTy(context_), false));
-        builder.CreateCall(safepoint);
+        builder.CreateCall(poll);
         builder.CreateBr(poll_cont);
         builder.SetInsertPoint(poll_cont);
       }

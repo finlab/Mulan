@@ -3539,41 +3539,8 @@ size_t muc_task_suspended_backtrace(const MucTask* task, uintptr_t* frames,
 // cooperative preemption poll. Preemption is a safepoint poll, not a signal: a task is
 // asked to yield when its time slice (g_runtime.preempt_quantum_ns) is exhausted and it
 // holds no lock section (lock_depth == 0).
-void muc_task_stack_check(void) {
-  if (!g_runtime.initialized) return;
-  MucTask* current = current_task_tls();
-  if (current == NULL) return;
-#if defined(_WIN32)
-  // Root OS stacks grow on demand; their TEB limit cached at initialization is not a
-  // fixed lower bound. Guard-page/STACK_OVERFLOW faults cover those roots instead.
-  const int os_stack_root = (current == &g_runtime.root_task || current->thread_root) ? 1 : 0;
-#else
-  const int os_stack_root = 0;
-#endif
-  if (!os_stack_root) {
-    const uintptr_t sp = current_stack_pointer_estimate();
-    const uintptr_t limit = (uintptr_t)current->stack.stack_low;
-    uintptr_t commit_low = (uintptr_t)current->stack.commit_low;
-    if (commit_low == 0) commit_low = limit;  // OS-provided stacks commit eagerly
-    const size_t margin = stack_check_margin(&current->stack);
-    // Demand-commit: grow the committed range downward while the SP approaches it.
-    while (sp < commit_low + margin && commit_low > limit) {
-      const uintptr_t next = (commit_low - limit) > MUC_STACK_GROW_CHUNK_BYTES
-                                 ? commit_low - MUC_STACK_GROW_CHUNK_BYTES
-                                 : limit;
-      if (!stack_commit_range((void*)next, commit_low - next)) break;
-      current->stack.commit_low = (void*)next;
-      commit_low = next;
-    }
-    if (sp < commit_low + margin) {
-      fprintf(stderr, "muc: task stack overflow (task %llu)\n",
-              (unsigned long long)current->id);
-      fflush(stderr);
-      abort();
-    }
-  }
-
-  // ---- cooperative preemption poll ----
+// ---- cooperative preemption poll ----
+static void preemption_poll(MucTask* current) {
   if (g_runtime.preempt_quantum_ns == 0) return;
   if (current->lock_depth > 0) return;  // preemption-disabled (lock{} / SpinLock)
   MucCarrier* carrier = current_carrier_tls();
@@ -3594,6 +3561,48 @@ void muc_task_stack_check(void) {
   mutex_unlock(&g_runtime.lock);
   // Returns to the carrier scheduler loop, which enqueues this task at the tail.
   muc_ctx_switch(&current->context, &carrier->root_context);
+}
+
+int muc_task_stack_check(void) {
+  if (!g_runtime.initialized) return 0;
+  MucTask* current = current_task_tls();
+  if (current == NULL) return 0;
+#if defined(_WIN32)
+  // Root OS stacks grow on demand; their TEB limit cached at initialization is not a
+  // fixed lower bound. Guard-page/STACK_OVERFLOW faults cover those roots instead.
+  const int os_stack_root = (current == &g_runtime.root_task || current->thread_root) ? 1 : 0;
+#else
+  const int os_stack_root = 0;
+#endif
+  int overflow = 0;
+  if (!os_stack_root) {
+    const uintptr_t sp = current_stack_pointer_estimate();
+    const uintptr_t limit = (uintptr_t)current->stack.stack_low;
+    uintptr_t commit_low = (uintptr_t)current->stack.commit_low;
+    if (commit_low == 0) commit_low = limit;  // OS-provided stacks commit eagerly
+    const size_t margin = stack_check_margin(&current->stack);
+    // Demand-commit: grow the committed range downward while the SP approaches it.
+    while (sp < commit_low + margin && commit_low > limit) {
+      const uintptr_t next = (commit_low - limit) > MUC_STACK_GROW_CHUNK_BYTES
+                                 ? commit_low - MUC_STACK_GROW_CHUNK_BYTES
+                                 : limit;
+      if (!stack_commit_range((void*)next, commit_low - next)) break;
+      current->stack.commit_low = (void*)next;
+      commit_low = next;
+    }
+    // Exhausted: the generated code turns this into a catchable StackOverflowException.
+    if (sp < commit_low + margin) overflow = 1;
+  }
+  if (overflow) return 1;
+  preemption_poll(current);
+  return 0;
+}
+
+void muc_task_preempt_poll(void) {
+  if (!g_runtime.initialized) return;
+  MucTask* current = current_task_tls();
+  if (current == NULL) return;
+  preemption_poll(current);
 }
 
 // Blocks the current task on `waiters`; caller holds g_runtime.lock and returns with it

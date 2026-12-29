@@ -265,6 +265,31 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
       zero.rvalue = mir::ZeroRvalue{local.type};
       emit(mir::Stmt{lowered.span, std::move(zero)});
     }
+    // Software stack-limit check at function entry: when the runtime reports an exhausted
+    // task stack, the fail block raises a catchable StackOverflowException.
+    {
+      const TypeId overflow_type = types_.stack_overflow_exception_type();
+      BlockId fail;
+      if (unwind_exceptions_) {
+        // Nothing is scope-live at function entry, so the raise needs no landing pad or
+        // unwind edge: it propagates straight to the caller (a landing pad here would add
+        // an exception temporary to every frame).
+        fail = new_block();
+        const BlockId saved = current_block_;
+        current_block_ = fail;
+        mir::RaiseExceptionStmt raised{};
+        raised.tag = overflow_type;
+        raised.message = "task stack overflow";
+        emit(mir::Stmt{lowered.span, std::move(raised)});
+        set_terminator(mir::UnreachableTerminator{});
+        current_block_ = saved;
+      } else {
+        fail = emit_raise(overflow_type, lowered.span, "task stack overflow");
+      }
+      mir::StackCheckStmt check;
+      check.fail = fail;
+      emit(mir::Stmt{lowered.span, std::move(check)});
+    }
     lower_stmt(hir_.stmt(function.body));
 
     // A straight-line function may fall off its end; HIR rejects that for non-void functions,
@@ -542,6 +567,7 @@ void MirLowering::compact_dead_landing_pads() {
             apply(d.unwind.target);
           } else if constexpr (std::is_same_v<T, mir::CheckBoundsStmt> ||
                                std::is_same_v<T, mir::CheckNullStmt> ||
+                               std::is_same_v<T, mir::StackCheckStmt> ||
                                std::is_same_v<T, mir::CheckFloatToIntStmt> ||
                                std::is_same_v<T, mir::CheckEnumValueStmt> ||
                                std::is_same_v<T, mir::WeakUpgradeStmt> ||

@@ -604,7 +604,7 @@ bool Parser::at_decl_statement() const {
       type_name == "TypeCastException" ||
       type_name == "BorrowConflictException" || type_name == "InvalidOperationException" ||
       type_name == "ArithmeticException" || type_name == "OutOfMemoryException" ||
-      type_name == "ThreadStartException") {
+      type_name == "ThreadStartException" || type_name == "StackOverflowException") {
     return true;
   }
   // Generic type names (local or imported) start a declaration: `G<int> value = ...`.

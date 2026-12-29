@@ -135,10 +135,16 @@ size_t muc_task_current_stack_remaining(void);
 size_t muc_task_suspended_backtrace(const MucTask* task, uintptr_t* frames,
                                     size_t max_frames);
 
-// Function-entry software stack check (compiler hook target in later phases). If the
-// current stack pointer is within the reserved margin of the lower stack limit, reports a
-// stack-overflow diagnostic and terminates the process.
-void muc_task_stack_check(void);
+// Function-entry software stack check + cooperative preemption poll (compiler hook target,
+// called from the MIR StackCheckStmt at every generated function entry). Returns 1 when
+// the current task's stack is exhausted with no room left to grow: the generated code then
+// branches to its fail block, which raises StackOverflowException. Returns 0 otherwise
+// (including on OS-root stacks, whose overflow is caught by the guard-page fault handler).
+int muc_task_stack_check(void);
+
+// Cooperative preemption poll only (loop-backedge slow path; the entry check already ran
+// and the frame does not grow inside a loop).
+void muc_task_preempt_poll(void);
 
 // Per-execution-context storage slot (task-local context; exposed via std.fiber
 // `task_local`/`set_task_local`, 16 S16.5.R02). A spawned task starts with null and does

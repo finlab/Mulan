@@ -1,2 +1,2 @@
 @requires parallel-para
-@exit abort
+stack overflow caught

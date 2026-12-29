@@ -128,6 +128,7 @@ std::optional<TypeId> HirBuilder::builtin_exception_class(std::string_view name)
   if (name == "ArithmeticException") return types_.arithmetic_exception_type();
   if (name == "OutOfMemoryException") return types_.out_of_memory_exception_type();
   if (name == "ThreadStartException") return types_.thread_start_exception_type();
+  if (name == "StackOverflowException") return types_.stack_overflow_exception_type();
   return std::nullopt;
 }
 
@@ -301,7 +302,8 @@ void HirBuilder::declare_aliases() {
       "Elements", "Option", "Result", "Weak", "String", "Exception", "Self",
       "IndexException", "KeyException", "NullReferenceException", "TypeCastException",
       "BorrowConflictException", "InvalidOperationException",
-      "ArithmeticException", "OutOfMemoryException", "ThreadStartException"};
+      "ArithmeticException", "OutOfMemoryException", "ThreadStartException",
+      "StackOverflowException"};
   for (std::size_t unit = 0; unit < programs_.size(); ++unit) {
     current_unit_ = static_cast<std::uint32_t>(unit);
     for (const ast::TypeAliasDecl* declaration : programs_[unit]->type_aliases) {

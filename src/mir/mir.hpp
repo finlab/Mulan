@@ -292,6 +292,13 @@ struct CheckNullStmt {
   CheckPolicy policy = CheckPolicy::AlwaysCheck;
 };
 
+// Software stack-limit check at Mulan function entry. The runtime's
+// muc_task_stack_check reports whether the current task's stack is exhausted; when it
+// returns non-zero control transfers to `fail`, which raises StackOverflowException.
+struct StackCheckStmt {
+  BlockId fail;  // raised as StackOverflowException when the stack is exhausted
+};
+
 // Traps signed overflow, division by zero, and invalid shift counts (S04.5.R01).
 // `op` is Add/Sub/Mul/Divide/Remainder/ShiftLeft/ShiftRight; unsigned Add/Sub/Mul are
 // never checked. Unary negation is expressed as Sub with a zero lhs.
@@ -641,6 +648,7 @@ struct AtomicStmt {
 };
 
 using StmtData = std::variant<AssignStmt, ClearStmt, CallStmt, CheckBoundsStmt, CheckNullStmt,
+                              StackCheckStmt,
                               CheckArithmeticStmt,
                               CheckFloatToIntStmt,
                               CheckEnumValueStmt,

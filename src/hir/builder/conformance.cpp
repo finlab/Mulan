@@ -1097,7 +1097,8 @@ void HirBuilder::check_conformance() {
         types_.null_reference_exception_type(), types_.type_cast_exception_type(),
         types_.weak_exception_type(), types_.borrow_conflict_exception_type(),
         types_.invalid_operation_exception_type(), types_.arithmetic_exception_type(),
-        types_.out_of_memory_exception_type(), types_.thread_start_exception_type()}) {
+        types_.out_of_memory_exception_type(), types_.thread_start_exception_type(),
+        types_.stack_overflow_exception_type()}) {
     class_interfaces_[builtin.value()] = {types_.exception_interface_type()};
   }
 

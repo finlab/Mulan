@@ -142,6 +142,7 @@ class TypeTable {
   [[nodiscard]] TypeId arithmetic_exception_type() const { return arithmetic_exception_; }
   [[nodiscard]] TypeId out_of_memory_exception_type() const { return out_of_memory_exception_; }
   [[nodiscard]] TypeId thread_start_exception_type() const { return thread_start_exception_; }
+  [[nodiscard]] TypeId stack_overflow_exception_type() const { return stack_overflow_exception_; }
   [[nodiscard]] TypeId self_type() const { return self_type_; }
   [[nodiscard]] TypeId exception_interface_type() const { return exception_interface_; }
   [[nodiscard]] TypeId void_type() const { return TypeId{static_cast<std::uint32_t>(TypeKind::Void)}; }
@@ -419,6 +420,7 @@ class TypeTable {
   TypeId arithmetic_exception_{};
   TypeId out_of_memory_exception_{};
   TypeId thread_start_exception_{};
+  TypeId stack_overflow_exception_{};
   TypeId self_type_{};
   TypeId exception_interface_{};
 };

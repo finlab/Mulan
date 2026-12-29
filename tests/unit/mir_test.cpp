@@ -83,10 +83,12 @@ MU_TEST(mir, lowers_minimal_main) {
 
   const muc::mir::MirFunction& main_fn = lowered.function();
   CHECK(main_fn.entry.valid());
-  CHECK_EQ(main_fn.blocks.size(), 1u);
+  // Entry stack check: fail block + function-unwind block + the entry block.
+  CHECK_EQ(main_fn.blocks.size(), 3u);
   const muc::mir::BasicBlock& entry = main_fn.blocks[0];
-  // A constant return needs no temporaries: the constant is the operand.
-  CHECK_EQ(entry.stmts.size(), 0u);
+  // A constant return needs no temporaries: the only statement is the stack check.
+  CHECK_EQ(entry.stmts.size(), 1u);
+  CHECK(std::holds_alternative<muc::mir::StackCheckStmt>(entry.stmts[0].data));
   CHECK(entry.terminator.has_value());
 
   const auto* ret = std::get_if<muc::mir::ReturnTerminator>(&*entry.terminator);
@@ -109,12 +111,14 @@ MU_TEST(mir, lowers_local_declaration) {
   LoweredMir lowered("int f() { int x = 1; return x; }\n");
   CHECK(!lowered.diag.has_errors());
   const muc::mir::MirFunction& function = lowered.function();
-  CHECK_EQ(function.locals.size(), 1u);
+  // One named local plus the pending-unwind fallback temporary.
+  CHECK_EQ(function.locals.size(), 2u);
   CHECK_EQ(function.locals[0].name.valid(), true);
 
   const muc::mir::BasicBlock& entry = function.blocks[0];
-  CHECK_EQ(entry.stmts.size(), 1u);  // the local declaration
-  CHECK(std::holds_alternative<muc::mir::AssignStmt>(entry.stmts[0].data));
+  CHECK_EQ(entry.stmts.size(), 2u);  // stack check, then the local declaration
+  CHECK(std::holds_alternative<muc::mir::StackCheckStmt>(entry.stmts[0].data));
+  CHECK(std::holds_alternative<muc::mir::AssignStmt>(entry.stmts[1].data));
   CHECK(!lowered.verify().has_value());
 }
 
@@ -122,7 +126,7 @@ MU_TEST(mir, lowers_conditional_to_a_cfg) {
   LoweredMir lowered("int f(bool c) { return if c { 1 } else { 2 }; }\n");
   CHECK(!lowered.diag.has_errors());
   const muc::mir::MirFunction& function = lowered.function();
-  CHECK_EQ(function.blocks.size(), 4u);  // entry, then, else, join
+  CHECK_EQ(function.blocks.size(), 6u);  // entry, then, else, join + stack-check fail/unwind
 
   const auto* branch =
       std::get_if<muc::mir::BranchTerminator>(&*function.blocks[function.entry.value()].terminator);
@@ -135,7 +139,7 @@ MU_TEST(mir, lowers_short_circuit_logic) {
   LoweredMir lowered("bool f(bool a, bool b) { return a and b; }\n");
   CHECK(!lowered.diag.has_errors());
   const muc::mir::MirFunction& function = lowered.function();
-  CHECK_EQ(function.blocks.size(), 4u);  // entry, short, rhs, join
+  CHECK_EQ(function.blocks.size(), 6u);  // entry, short, rhs, join + stack-check fail/unwind
   CHECK(!lowered.verify().has_value());
 }
 
@@ -146,7 +150,13 @@ MU_TEST(mir, lowers_calls_with_a_destination) {
 
   const muc::mir::MirFunction& f = lowered.function(1);
   const muc::mir::BasicBlock& entry = f.blocks[0];
-  const auto* call = std::get_if<muc::mir::CallStmt>(&entry.stmts[0].data);
+  const muc::mir::CallStmt* call = nullptr;
+  for (const auto& statement : entry.stmts) {
+    if (const auto* candidate = std::get_if<muc::mir::CallStmt>(&statement.data)) {
+      call = candidate;
+      break;
+    }
+  }
   CHECK(call != nullptr);
   if (call != nullptr) {
     CHECK(call->has_destination);
@@ -160,7 +170,13 @@ MU_TEST(mir, lowers_widening_as_a_cast) {
   LoweredMir lowered("long f(int x) { return x; }\n");
   CHECK(!lowered.diag.has_errors());
   const muc::mir::BasicBlock& entry = lowered.function().blocks[0];
-  const auto* assign = std::get_if<muc::mir::AssignStmt>(&entry.stmts[0].data);
+  const muc::mir::AssignStmt* assign = nullptr;
+  for (const auto& statement : entry.stmts) {
+    if (const auto* candidate = std::get_if<muc::mir::AssignStmt>(&statement.data)) {
+      assign = candidate;
+      break;
+    }
+  }
   CHECK(assign != nullptr);
   if (assign != nullptr) {
     const auto* cast = std::get_if<muc::mir::CastRvalue>(&assign->rvalue);
@@ -177,8 +193,13 @@ MU_TEST(mir, lowers_widening_as_a_cast) {
 MU_TEST(mir, explicit_casts_are_marked) {
   LoweredMir lowered("int f(long x) { return x as int; }\n");
   CHECK(!lowered.diag.has_errors());
-  const auto* assign = std::get_if<muc::mir::AssignStmt>(
-      &lowered.function().blocks[0].stmts[0].data);
+  const muc::mir::AssignStmt* assign = nullptr;
+  for (const auto& statement : lowered.function().blocks[0].stmts) {
+    if (const auto* candidate = std::get_if<muc::mir::AssignStmt>(&statement.data)) {
+      assign = candidate;
+      break;
+    }
+  }
   CHECK(assign != nullptr);
   if (assign != nullptr) {
     const auto* cast = std::get_if<muc::mir::CastRvalue>(&assign->rvalue);
@@ -192,7 +213,13 @@ MU_TEST(mir, void_call_has_no_destination) {
   LoweredMir lowered("void g() { }\nvoid f() { g(); }\n");
   CHECK(!lowered.diag.has_errors());
   const muc::mir::MirFunction& f = lowered.function(1);
-  const auto* call = std::get_if<muc::mir::CallStmt>(&f.blocks[0].stmts[0].data);
+  const muc::mir::CallStmt* call = nullptr;
+  for (const auto& statement : f.blocks[0].stmts) {
+    if (const auto* candidate = std::get_if<muc::mir::CallStmt>(&statement.data)) {
+      call = candidate;
+      break;
+    }
+  }
   CHECK(call != nullptr);
   if (call != nullptr) CHECK(!call->has_destination);
   CHECK(!lowered.verify().has_value());
@@ -371,6 +398,27 @@ MU_TEST(mir, lowers_dynamic_interface_dispatch) {
   CHECK(dump.find("dcall") != std::string::npos);
 }
 
+MU_TEST(mir, lowers_entry_stack_check_with_stack_overflow_raise) {
+  LoweredMir lowered("int f() { return 1; }\n");
+  CHECK(!lowered.diag.has_errors());
+  const muc::mir::MirFunction& function = lowered.function();
+  const muc::mir::BasicBlock& entry = function.blocks[0];
+  CHECK(!entry.stmts.empty());
+  if (entry.stmts.empty()) return;
+  const auto* check = std::get_if<muc::mir::StackCheckStmt>(&entry.stmts[0].data);
+  CHECK(check != nullptr);
+  if (check == nullptr) return;
+  CHECK(check->fail.valid());
+  const muc::mir::BasicBlock& fail = function.blocks[check->fail.value()];
+  CHECK(!fail.stmts.empty());
+  if (fail.stmts.empty()) return;
+  const auto* raised = std::get_if<muc::mir::RaiseExceptionStmt>(&fail.stmts[0].data);
+  CHECK(raised != nullptr);
+  if (raised != nullptr) {
+    CHECK(raised->tag == lowered.types.stack_overflow_exception_type());
+  }
+}
+
 MU_TEST(mir, lowers_safety_checks_to_raises) {
   LoweredMir lowered(
       "int main() { int[2] a = [1, 2]; try { return a[5]; } "
@@ -387,7 +435,8 @@ MU_TEST(mir, lowers_safety_checks_to_raises) {
       }
     }
   }
-  CHECK_EQ(raises, 1u);
+  // One raise for the bounds check, one for the entry stack-overflow check.
+  CHECK_EQ(raises, 2u);
   CHECK(lowered.dump().find("raise") != std::string::npos);
 }
 
@@ -546,9 +595,15 @@ MU_TEST(mir, verifier_rejects_a_partially_initialized_local) {
   LoweredMir lowered("int f(bool c) { int x = 0; if (c) { x = 1; } return x; }\n");
   CHECK(!lowered.verify().has_value());
 
-  // Drop the initialization; only the `if` branch assigns x now.
+  // Drop the initialization; only the `if` branch assigns x now. The entry block starts
+  // with the stack check, so remove the AssignStmt specifically.
   auto& entry = lowered.unit.functions[0].blocks[0];
-  entry.stmts.erase(entry.stmts.begin());
+  for (auto it = entry.stmts.begin(); it != entry.stmts.end(); ++it) {
+    if (std::holds_alternative<muc::mir::AssignStmt>(it->data)) {
+      entry.stmts.erase(it);
+      break;
+    }
+  }
   CHECK(lowered.verify().has_value());
 }
 

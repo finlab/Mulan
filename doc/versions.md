@@ -6690,6 +6690,28 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 961 — 2026-12-29
+
+Task stack overflow now raises a catchable `StackOverflowException` instead of aborting
+(software check path).
+
+- New builtin exception `StackOverflowException` (`const class : Exception`), registered like
+  the other builtin exceptions (TypeTable / HIR conformance / `peek_type` / reserved names).
+- MIR: new `StackCheckStmt { fail }` emitted at function entry by lowering; its fail block
+  raises `StackOverflowException` (unwind mode: a plain raise without a landing pad, so
+  function frames keep their old size; pending mode: `emit_raise` propagates through the
+  pending unwind path). Codegen lowers it to `muc_task_stack_check()` -> branch on failure
+  when the target supports the task runtime.
+- Runtime: `muc_task_stack_check()` now returns 1 on an exhausted task stack (after the
+  demand-commit growth attempt) instead of printing and aborting; the preemption poll moved
+  to `muc_task_preempt_poll()` (used by the loop-backedge slow path). `MUC_TASK_RUNTIME_VERSION`
+  11. The hardware guard-page / stack-probe fault handlers still abort with
+  `muc: task stack overflow (task N)` (single frame larger than the stack, C recursion).
+- Tests: unit `mir.lowers_entry_stack_check_with_stack_overflow_raise`; updated MIR unit
+  expectations for the new entry statement; regression `task_stack_overflow_recursion` now
+  catches `StackOverflowException` and prints `stack overflow caught` (both unwind and
+  pending); Windows unit 722/722, full CTest 349/349.
+
 #### build 960 — 2026-12-29
 
 Suspended-task stack traces for the deadlock watchdog and a runtime backtrace API.

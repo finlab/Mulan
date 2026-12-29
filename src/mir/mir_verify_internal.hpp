@@ -330,6 +330,7 @@ class Verifier {
             if (data.overflow_fail.valid()) fn(data.overflow_fail);
           } else if constexpr (std::is_same_v<T, mir::CheckBoundsStmt> ||
                         std::is_same_v<T, mir::CheckNullStmt> ||
+                        std::is_same_v<T, mir::StackCheckStmt> ||
                         std::is_same_v<T, mir::CheckFloatToIntStmt> ||
                         std::is_same_v<T, mir::CheckEnumValueStmt> ||
                         std::is_same_v<T, mir::TagCheckStmt> ||

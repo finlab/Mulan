@@ -261,6 +261,8 @@ class Printer {
           } else if constexpr (std::is_same_v<T, mir::CheckNullStmt>) {
             line(3, "check_null " + operand(function, data.pointer) + " else bb" +
                         std::to_string(data.fail.value()));
+          } else if constexpr (std::is_same_v<T, mir::StackCheckStmt>) {
+            line(3, "stack_check else bb" + std::to_string(data.fail.value()));
           } else if constexpr (std::is_same_v<T, mir::CheckArithmeticStmt>) {
             line(3, "check_arith " + std::string(binary_op_name(data.op)) + " " +
                         operand(function, data.lhs) + ", " +

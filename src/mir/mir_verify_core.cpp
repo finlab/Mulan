@@ -465,6 +465,10 @@ namespace mir_verify_detail {
                                "null check");
               check_policy(data.policy, statement.unsafe, "null check");
 
+            } else if constexpr (std::is_same_v<T, mir::StackCheckStmt>) {
+              check_fail_block(function, data.fail, types_.stack_overflow_exception_type(),
+                               "stack check");
+
             } else if constexpr (std::is_same_v<T, mir::CheckArithmeticStmt>) {
               if (!check_operand(function, data.lhs, "arithmetic check") ||
                   !check_operand(function, data.rhs, "arithmetic check")) {

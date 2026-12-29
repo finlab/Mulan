@@ -80,11 +80,13 @@ TypeTable::TypeTable(const TargetInfo& target)
   arithmetic_exception_ = class_type("ArithmeticException", {});
   out_of_memory_exception_ = class_type("OutOfMemoryException", {});
   thread_start_exception_ = class_type("ThreadStartException", {});
+  stack_overflow_exception_ = class_type("StackOverflowException", {});
   // Built-in concrete exceptions are const throwables (decisions 109/164).
   for (TypeId exception :
        {index_exception_, key_exception_, null_reference_exception_, type_cast_exception_,
         borrow_conflict_exception_, weak_exception_, invalid_operation_exception_,
-        arithmetic_exception_, out_of_memory_exception_, thread_start_exception_}) {
+        arithmetic_exception_, out_of_memory_exception_, thread_start_exception_,
+        stack_overflow_exception_}) {
     mark_const_decl(exception);
   }
 }

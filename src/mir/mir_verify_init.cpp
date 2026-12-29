@@ -611,6 +611,8 @@ namespace mir_verify_detail {
                                           data.type_descriptor, initialized);
                 check_operand_initialized(function, function_index, b, data.payload,
                                           initialized);
+              } else if constexpr (std::is_same_v<T, mir::StackCheckStmt>) {
+                // No operands or destinations.
               } else {
                 for (const mir::Operand& arg : data.args) {
                   check_operand_initialized(function, function_index, b, arg, initialized);

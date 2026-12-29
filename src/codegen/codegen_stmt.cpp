@@ -131,6 +131,16 @@ namespace codegen_detail {
             llvm::Value* failed = builder.CreateICmpEQ(
                 pointer, llvm::ConstantPointerNull::get(llvm::PointerType::getUnqual(context_)));
             branch_on_failure(builder, failed, data.fail);
+          } else if constexpr (std::is_same_v<T, mir::StackCheckStmt>) {
+            if (target_.supports_task_runtime()) {
+              llvm::FunctionCallee check = module_->getOrInsertFunction(
+                  "muc_task_stack_check",
+                  llvm::FunctionType::get(llvm::Type::getInt32Ty(context_), false));
+              llvm::Value* status = builder.CreateCall(check);
+              llvm::Value* overflow = builder.CreateICmpNE(
+                  status, llvm::ConstantInt::get(llvm::Type::getInt32Ty(context_), 0));
+              branch_on_failure(builder, overflow, data.fail);
+            }
           } else if constexpr (std::is_same_v<T, mir::CheckArithmeticStmt>) {
             llvm::Value* lhs = operand(builder, data.lhs);
             llvm::Value* rhs = operand(builder, data.rhs);
