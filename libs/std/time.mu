@@ -12,7 +12,7 @@ use std.comptime;
 // non-task contexts fall back to an OS sleep inside the runtime. Only declared on targets
 // that have the task runtime backend (x86_64 Windows/Linux); elsewhere `sleep` calls
 // `platform_sleep` and the declaration must not pull the task runtime into the link.
-#if not is_single_threaded and target_arch == TargetArch.X86_64 and target_os != TargetOS.MacOS {
+#if not is_single_threaded and ((target_arch == TargetArch.X86_64 and target_os != TargetOS.MacOS) or (target_arch == TargetArch.AArch64 and target_os != TargetOS.Windows)) {
 extern void muc_task_sleep_ns(long nanoseconds);
 }
 
@@ -320,7 +320,7 @@ public:
 public void sleep(Duration duration) {
     const long nanoseconds = duration.as_nanoseconds();
     if nanoseconds <= 0 { return; }
-#if is_single_threaded or target_arch != TargetArch.X86_64 or target_os == TargetOS.MacOS {
+#if is_single_threaded or ((target_arch == TargetArch.X86_64 and target_os == TargetOS.MacOS) or (target_arch == TargetArch.AArch64 and target_os == TargetOS.Windows)) {
     // No task runtime on this build/target (single-threaded, non-x86_64, or macOS):
     // block the OS thread.
     platform_sleep(nanoseconds);

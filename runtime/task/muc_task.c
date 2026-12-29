@@ -33,6 +33,7 @@
 #include <windows.h>
 #else
 #include <errno.h>
+#include <limits.h>
 #include <pthread.h>
 #include <signal.h>
 #include <sys/mman.h>
@@ -707,6 +708,10 @@ static void install_task_signal_handler(void) {
   action.sa_flags = SA_SIGINFO | SA_ONSTACK;
   sigemptyset(&action.sa_mask);
   (void)sigaction(SIGSEGV, &action, NULL);
+#if defined(__APPLE__)
+  // Darwin arm64 reports protection faults on guard/uncommitted pages as SIGBUS.
+  (void)sigaction(SIGBUS, &action, NULL);
+#endif
 }
 #endif
 
@@ -833,7 +838,11 @@ static size_t stack_check_margin(const MucStack* stack) {
   // quarter of the usable stack so the documented minimum stack still runs normally.
   const size_t cap = stack->usable_bytes / 4u;
   if (cap < margin) margin = cap;
-  if (margin < stack->page_size) margin = stack->page_size;
+  // Raise the margin to a page only when that leaves at least half of the stack usable;
+  // on 16 KiB-page targets the minimum 16 KiB stack is exactly one page.
+  if (margin < stack->page_size && stack->page_size <= stack->usable_bytes / 2u) {
+    margin = stack->page_size;
+  }
   if (margin == 0) margin = MUC_TASK_STACK_CHECK_MARGIN_BYTES;
   return margin;
 }
@@ -2399,9 +2408,21 @@ static int os_thread_create(MucThread* thread, MucOsThread* handle) {
   pthread_attr_t attr;
   if (pthread_attr_init(&attr) != 0) return 0;
   int ok = 1;
-  if (handle->stack_size > 0 &&
-      pthread_attr_setstacksize(&attr, handle->stack_size) != 0) {
-    ok = 0;
+  if (handle->stack_size > 0) {
+    size_t requested = handle->stack_size;
+    const size_t page = platform_page_size();
+#if defined(PTHREAD_STACK_MIN)
+    // glibc aarch64 requires at least 128 KiB; smaller requests would fail EINVAL.
+    if (requested < (size_t)PTHREAD_STACK_MIN) requested = (size_t)PTHREAD_STACK_MIN;
+#endif
+    if (page != 0) {
+      if (requested > SIZE_MAX - page) {
+        ok = 0;
+      } else {
+        requested = (requested + page - 1u) / page * page;
+      }
+    }
+    if (ok && pthread_attr_setstacksize(&attr, requested) != 0) ok = 0;
   }
   if (ok) ok = pthread_create(thread, &attr, os_thread_entry, handle) == 0;
   pthread_attr_destroy(&attr);

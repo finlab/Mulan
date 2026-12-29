@@ -10,7 +10,7 @@ use cstd.errno;
 
 // The blocking offload path needs the task runtime, which only exists on x86_64
 // Windows/Linux; other targets call the blocking primitives directly.
-#if not is_single_threaded and target_arch == TargetArch.X86_64 and target_os != TargetOS.MacOS {
+#if not is_single_threaded and ((target_arch == TargetArch.X86_64 and target_os != TargetOS.MacOS) or (target_arch == TargetArch.AArch64 and target_os != TargetOS.Windows)) {
     use std.fiber;
 }
 
@@ -370,7 +370,7 @@ private bool __path_has_nul(const String path) {
 // operations. Bulk I/O uses job-owned buffers so task cancellation can detach the job
 // safely (io cancel contract).
 
-#if not is_single_threaded and target_arch == TargetArch.X86_64 and target_os != TargetOS.MacOS {
+#if not is_single_threaded and ((target_arch == TargetArch.X86_64 and target_os != TargetOS.MacOS) or (target_arch == TargetArch.AArch64 and target_os != TargetOS.Windows)) {
     private Result<ulong, IoError> __open_handle(const String path, FileOpenOptions options) {
         return __os_open(path, options);
     }

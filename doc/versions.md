@@ -6711,6 +6711,21 @@ Task runtime macOS aarch64 backend.
   and stub headers, and `clang -target aarch64-apple-darwin -c muc_context_aarch64.S`
   produces a Mach-O arm64 object exporting `_muc_ctx_switch`/`_muc_ctx_root_init`. Runtime
   behavior on macOS is expected to be validated by the `macos-arm64` CI job.
+- CI follow-up fixes (first `macos-arm64`/`linux-arm64` runs with task runtime enabled; unit
+  tests passed on macOS arm64 including task runtime tests):
+  - `muc_task.c`: Apple arm64 protection faults arrive as SIGBUS — install the same altstack
+    stack-fault handler for SIGBUS as for SIGSEGV (demand-commit / overflow diagnostics).
+  - `muc_task.c`: `stack_check_margin` only raises the margin to a page when a page is at
+    most half the usable stack, so the 16 KiB minimum stack class works on 16 KiB-page macOS
+    instead of treating the whole stack as margin.
+  - `muc_task.c`: POSIX `os_thread_create` rounds a non-zero requested stack size up to
+    `PTHREAD_STACK_MIN` (glibc aarch64 128 KiB) and a page-size multiple, so
+    `ThreadOptions.stack_size` (64 KiB in `std_thread_handle`) spawns on aarch64 Linux.
+  - `libs/std/{io,fs,time}.mu`: the task-runtime guards now cover the full
+    `supports_task_runtime()` set (x86_64 Windows/Linux, aarch64 Linux/macOS), enabling the
+    print serialization lock, blocking offload and task-aware sleep on aarch64 Linux/macOS
+    (the platform this logic targets already changed in the same build's CMake/feature
+    gates).
 
 #### build 961 — 2026-12-29
 

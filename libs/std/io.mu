@@ -12,7 +12,7 @@ private extern void* memmove(void* destination, const void* source, usize count)
 
 // The blocking offload path needs the task runtime, which only exists on x86_64
 // Windows/Linux; other targets call the blocking primitives directly.
-#if not is_single_threaded and target_arch == TargetArch.X86_64 and target_os != TargetOS.MacOS {
+#if not is_single_threaded and ((target_arch == TargetArch.X86_64 and target_os != TargetOS.MacOS) or (target_arch == TargetArch.AArch64 and target_os != TargetOS.Windows)) {
     use std.fiber;
     use std.atomic;
 }
@@ -866,7 +866,7 @@ internal struct __OffloadReadState {
     uint refs;
 }
 
-#if not is_single_threaded and target_arch == TargetArch.X86_64 and target_os != TargetOS.MacOS {
+#if not is_single_threaded and ((target_arch == TargetArch.X86_64 and target_os != TargetOS.MacOS) or (target_arch == TargetArch.AArch64 and target_os != TargetOS.Windows)) {
     internal __OffloadReadState* __offload_read_state_alloc(isize capacity) {
         __OffloadReadState* state = null;
         // SAFETY: raw allocation for one POD read state.
@@ -1441,7 +1441,7 @@ public Stderr stderr() {
 // print/println serialization for std.fmt: the calls share stdout()'s buffered Stdout
 // object (and its exit flush) and are serialized as whole calls on concurrency-capable
 // builds. Direct std.io.stdout() calls do not take this lock.
-#if not is_single_threaded and target_arch == TargetArch.X86_64 and target_os != TargetOS.MacOS {
+#if not is_single_threaded and ((target_arch == TargetArch.X86_64 and target_os != TargetOS.MacOS) or (target_arch == TargetArch.AArch64 and target_os != TargetOS.Windows)) {
     extern int muc_rt_wait32(void* address, uint expected, long timeout_ns);
     extern void muc_rt_wake32(void* address, int count);
 
