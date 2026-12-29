@@ -6690,6 +6690,22 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 958 — 2026-12-29
+
+Emit block-level DWARF lexical scopes so block-local variables are only visible inside their
+block and lexical blocks get PC ranges.
+
+- MIR: `MirFunction::scopes` carries the lexical scope tree (`MirScope{parent, span}`); scope 0
+  is the function body. Lowering opens a scope for every `HirBlock` other than the function
+  body (a `lock{}` body gets one through its block).
+- Debug info: `debug_scope_for_span` attributes each statement and local to the innermost
+  scope whose span contains it; `create_lexical_scopes` builds one `DILexicalBlock` per scope;
+  `DILocation`, `DILocalVariable`, and `dbg.declare` use the block scope instead of the
+  subprogram. Top-level locals stay on the subprogram.
+- New unit test `codegen.emits_debug_lexical_blocks`; `llvm-dwarfdump` shows the nested
+  `DW_TAG_lexical_block` entries with ranges and their variables. Full CTest 349/349
+  (unit 720/720).
+
 #### build 957 — 2026-12-29
 
 Describe dynamic-array debug types: `T[]` now maps to a pointer to a `muc_array<T>` header

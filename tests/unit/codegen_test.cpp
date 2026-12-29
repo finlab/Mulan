@@ -214,6 +214,44 @@ MU_TEST(codegen, emits_debug_dynamic_array_header) {
   CHECK(ir.find("!DISubrange(count: -1") != std::string::npos);
 }
 
+MU_TEST(codegen, emits_debug_lexical_blocks) {
+  Emitted emitted(
+      "int main() {\n"
+      "  int outer = 1;\n"
+      "  {\n"
+      "    int inner = 2;\n"
+      "    outer = outer + inner;\n"
+      "  }\n"
+      "  return outer - 3;\n"
+      "}\n",
+      muc::host_target(), {}, muc::OptLevel::O0, /*debug_info=*/true);
+  CHECK(!emitted.diag.has_errors());
+  CHECK(emitted.result.ok);
+  if (!emitted.result.ok) return;
+  const std::string& ir = emitted.result.ir;
+  const auto scope_id_of = [&](const std::string& name) -> std::string {
+    const std::size_t at = ir.find("name: \"" + name + "\"");
+    if (at == std::string::npos) return {};
+    const std::size_t scope_at = ir.find("scope: !", at);
+    if (scope_at == std::string::npos) return {};
+    std::size_t end = scope_at + 8;
+    while (end < ir.size() && ir[end] >= '0' && ir[end] <= '9') ++end;
+    return ir.substr(scope_at + 8, end - (scope_at + 8));
+  };
+  const std::string outer_scope = scope_id_of("outer");
+  const std::string inner_scope = scope_id_of("inner");
+  CHECK(!outer_scope.empty());
+  CHECK(!inner_scope.empty());
+  // A top-level local stays on the subprogram; a block local belongs to a nested lexical block.
+  CHECK(outer_scope != inner_scope);
+  CHECK(ir.find("!" + outer_scope + " = distinct !DISubprogram(") != std::string::npos);
+  CHECK(ir.find("!" + inner_scope + " = distinct !DILexicalBlock(scope: !" + outer_scope +
+                ", ") != std::string::npos);
+  // Statements inside the block are located in its scope so the block gets a PC range.
+  CHECK(ir.find("!DILocation(") != std::string::npos);
+  CHECK(ir.find("scope: !" + inner_scope + ")") != std::string::npos);
+}
+
 MU_TEST(codegen, emits_anonymous_union_debug_as_unnamed) {
   Emitted emitted(
       "struct S { union { int i; float f; }; int tag; }\n"

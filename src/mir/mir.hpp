@@ -53,6 +53,14 @@ struct MirLocal {
   Span span;
 };
 
+// Lexical scope tree for debug info. Scope 0 is the function body; every other entry is a
+// source block, nested in `parent` and carrying the span of its braces. Statements and
+// variables are attributed to the innermost scope whose span contains them.
+struct MirScope {
+  std::uint32_t parent = 0;
+  Span span;
+};
+
 // Index is the only projection today; field/deref join with aggregates and pointers.
 struct Projection {
   enum class Kind : std::uint8_t {
@@ -762,6 +770,9 @@ struct MirFunction {
   bool is_c_abi = false;
   std::vector<MirLocalId> params;
   std::vector<MirLocal> locals;
+  // Index 0 is the function body (the enclosing scope of top-level locals); blocks that
+  // introduce a lexical scope append nested entries.
+  std::vector<MirScope> scopes;
   std::vector<BasicBlock> blocks;
   BlockId entry;
   Span span;

@@ -64,6 +64,8 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
   unsafe_depth_ = 0;
   safety_note_depth_ = 0;
   function_unsafe_ = function.is_unsafe;
+  lowered.scopes.push_back(mir::MirScope{});
+  current_scope_ = 0;
   block_scopes_.clear();
   statement_temps_.clear();
   // Local ids are per function; a previous function's initialized set must not leak.

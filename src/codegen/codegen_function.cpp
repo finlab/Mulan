@@ -302,11 +302,16 @@ const mir::UnwindEdge* statement_unwind_edge(const mir::Stmt& statement) {
     const auto subprogram = di_subprograms_.find(function.id.value());
     current_di_subprogram_ =
         subprogram == di_subprograms_.end() ? nullptr : subprogram->second;
+    current_di_scopes_.clear();
     if (debug_info_builder_ != nullptr && subprogram != di_subprograms_.end()) {
       const LineColumn position = sources_.line_column(function.span);
+      llvm::DIFile* file = debug_file(function.span);
+      current_di_scopes_ =
+          debug_info_builder_->create_lexical_scopes(function, subprogram->second, file);
       debug_info_builder_->emit_variables(
-          function, interner_, slots, subprogram->second, debug_file(function.span),
-          blocks.at(function.entry.value()), position.line, position.column);
+          function, interner_, slots, subprogram->second, file,
+          blocks.at(function.entry.value()), position.line, position.column,
+          current_di_scopes_);
     }
     for (std::size_t b = 0; b < function.blocks.size(); ++b) {
       builder.SetInsertPoint(blocks.at(b));
@@ -367,6 +372,7 @@ const mir::UnwindEdge* statement_unwind_edge(const mir::Stmt& statement) {
     current_slots_ = nullptr;
     current_blocks_ = nullptr;
     current_di_subprogram_ = nullptr;
+    current_di_scopes_.clear();
   }
 
 

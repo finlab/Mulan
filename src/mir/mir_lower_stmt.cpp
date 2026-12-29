@@ -134,9 +134,14 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
                                         }),
                          declared.end());
           block_scopes_.push_back(std::move(declared));
+          // The function's own body block is the function scope (0), not a nested scope.
+          const bool body_scope = current_scope_ == 0 && block_scopes_.size() == 1 &&
+                                  statement.span == function_->span;
+          if (!body_scope) enter_lexical_scope(statement.span);
           for (HirStmtId child : data.stmts) {
             lower_stmt(hir_.stmt(child));
           }
+          if (!body_scope) leave_lexical_scope();
           emit_scope_drops(block_scopes_.size() - 1, statement.span);
           forget_catch_end(block_scopes_.size(), /*exception=*/MirLocalId{});
           block_scopes_.pop_back();

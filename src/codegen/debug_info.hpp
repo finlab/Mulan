@@ -43,6 +43,10 @@ namespace mir {
 struct MirFunction;
 }  // namespace mir
 
+// The innermost lexical scope of `function` whose span contains `span`; 0 is the function
+// body (the subprogram scope) and is also the fallback.
+[[nodiscard]] std::uint32_t debug_scope_for_span(const mir::MirFunction& function, Span span);
+
 // Builds DWARF metadata for a function's signature, parameters, and locals. The type cache is
 // keyed by TypeId; scalars, pointers, structs, unions, arrays, enums, and class objects get real
 // DIEs, with name-only fallbacks for handle/composite kinds that are still opaque.
@@ -62,10 +66,14 @@ class DebugInfoBuilder {
 
   [[nodiscard]] llvm::DIType* di_type(TypeId id);
   [[nodiscard]] llvm::DISubroutineType* signature(const mir::MirFunction& function);
+  // Creates one DILexicalBlock per MirScope (index 0 is the subprogram itself).
+  [[nodiscard]] std::vector<llvm::DIScope*> create_lexical_scopes(
+      const mir::MirFunction& function, llvm::DISubprogram* subprogram, llvm::DIFile* file);
   void emit_variables(const mir::MirFunction& function, const StringInterner& interner,
                       const std::vector<llvm::AllocaInst*>& slots,
                       llvm::DISubprogram* subprogram, llvm::DIFile* file,
-                      llvm::BasicBlock* entry, unsigned line, unsigned column);
+                      llvm::BasicBlock* entry, unsigned line, unsigned column,
+                      const std::vector<llvm::DIScope*>& scopes);
 
  private:
   [[nodiscard]] llvm::DIType* di_aggregate(TypeId id, llvm::StringRef name,

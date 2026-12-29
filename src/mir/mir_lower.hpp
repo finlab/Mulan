@@ -189,6 +189,8 @@ class MirLowering {
   std::unordered_map<std::uint32_t, MirLocalId> array_init_counts_;
   LocalId ctor_this_;
   std::vector<std::vector<LocalId>> block_scopes_;
+  // Debug-info lexical scope stack: index into MirFunction::scopes (0 = function body).
+  std::uint32_t current_scope_ = 0;
   std::vector<std::size_t> loop_scope_depths_;
   std::vector<std::size_t> try_scope_depths_;
   bool emitting_drop_ = false;
@@ -221,6 +223,10 @@ class MirLowering {
   [[nodiscard]] mir::BasicBlock& block(BlockId id);
   [[nodiscard]] mir::Operand copy_of(MirLocalId local, TypeId type) const;
   void emit(mir::Stmt statement);
+  // Opens a nested lexical scope for debug info (span = the block's braces) and makes it
+  // current; leave_lexical_scope() returns to its parent.
+  std::uint32_t enter_lexical_scope(Span span);
+  void leave_lexical_scope();
   void set_terminator(mir::Terminator terminator);
   void emit_exception_check(MirLocalId free_on_failure = {});
   // Unwind mode: whether a call statement can raise and therefore needs an unwind edge.

@@ -9,6 +9,7 @@
 #include "codegen/debug_info.hpp"
 
 #include <algorithm>
+#include <limits>
 #include <string_view>
 
 #include <llvm/BinaryFormat/Dwarf.h>
@@ -36,6 +37,24 @@ namespace {
 }
 
 }  // namespace
+
+std::uint32_t debug_scope_for_span(const mir::MirFunction& function, Span span) {
+  if (!span.valid()) return 0;
+  std::uint32_t best = 0;
+  std::uint32_t best_length = std::numeric_limits<std::uint32_t>::max();
+  for (std::size_t i = 1; i < function.scopes.size(); ++i) {
+    const Span& scope = function.scopes[i].span;
+    if (!scope.valid() || scope.file != span.file) continue;
+    if (scope.begin <= span.begin && span.end <= scope.end) {
+      const std::uint32_t length = scope.end - scope.begin;
+      if (length < best_length) {
+        best_length = length;
+        best = static_cast<std::uint32_t>(i);
+      }
+    }
+  }
+  return best;
+}
 
 llvm::DIType* DebugInfoBuilder::di_type(TypeId id) {
   if (!types_.valid(id)) return nullptr;
@@ -414,12 +433,37 @@ llvm::DIType* DebugInfoBuilder::di_variant(TypeId id, llvm::StringRef name,
   return result;
 }
 
+std::vector<llvm::DIScope*> DebugInfoBuilder::create_lexical_scopes(
+    const mir::MirFunction& function, llvm::DISubprogram* subprogram, llvm::DIFile* file) {
+  std::vector<llvm::DIScope*> scopes;
+  if (subprogram == nullptr || file == nullptr || function.scopes.empty()) return scopes;
+  scopes.reserve(function.scopes.size());
+  scopes.push_back(subprogram);
+  for (std::size_t i = 1; i < function.scopes.size(); ++i) {
+    const mir::MirScope& scope = function.scopes[i];
+    llvm::DIScope* parent = subprogram;
+    if (scope.parent < scopes.size() && scopes[scope.parent] != nullptr) {
+      parent = scopes[scope.parent];
+    }
+    unsigned line = 0;
+    unsigned column = 0;
+    if (scope.span.valid()) {
+      const LineColumn position = sources_.line_column(scope.span);
+      line = position.line;
+      column = position.column;
+    }
+    scopes.push_back(builder_.createLexicalBlock(parent, file, line, column));
+  }
+  return scopes;
+}
+
 void DebugInfoBuilder::emit_variables(const mir::MirFunction& function,
                                       const StringInterner& interner,
                                       const std::vector<llvm::AllocaInst*>& slots,
                                       llvm::DISubprogram* subprogram, llvm::DIFile* file,
                                       llvm::BasicBlock* entry, unsigned line,
-                                      unsigned column) {
+                                      unsigned column,
+                                      const std::vector<llvm::DIScope*>& scopes) {
   if (subprogram == nullptr || file == nullptr || entry == nullptr) return;
   if (slots.size() != function.locals.size()) return;
   llvm::DIExpression* expression = builder_.createExpression();
@@ -429,6 +473,12 @@ void DebugInfoBuilder::emit_variables(const mir::MirFunction& function,
   const auto position_of = [&](const mir::MirLocal& local) {
     return local.span.valid() ? sources_.line_column(local.span)
                               : LineColumn{line, column};
+  };
+  // A local belongs to the innermost lexical block containing its declaration.
+  const auto scope_of = [&](const mir::MirLocal& local) -> llvm::DIScope* {
+    const std::uint32_t id = debug_scope_for_span(function, local.span);
+    if (id < scopes.size() && scopes[id] != nullptr) return scopes[id];
+    return subprogram;
   };
 
   for (std::size_t index = 0; index < function.params.size(); ++index) {
@@ -458,10 +508,11 @@ void DebugInfoBuilder::emit_variables(const mir::MirFunction& function,
     const std::string_view raw_name = interner.view(local.name);
     const llvm::StringRef name(raw_name.data(), raw_name.size());
     const LineColumn position = position_of(local);
+    llvm::DIScope* local_scope = scope_of(local);
     llvm::DILocalVariable* variable = builder_.createAutoVariable(
-        subprogram, name, file, position.line, type, /*AlwaysPreserve=*/false);
+        local_scope, name, file, position.line, type, /*AlwaysPreserve=*/false);
     llvm::DILocation* location =
-        llvm::DILocation::get(context_, position.line, position.column, subprogram);
+        llvm::DILocation::get(context_, position.line, position.column, local_scope);
     builder_.insertDeclare(slots.at(index), variable, expression, location, entry);
   }
 }

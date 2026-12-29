@@ -148,8 +148,15 @@ namespace codegen_detail {
   void Generator::set_debug_location(llvm::IRBuilder<>& builder, Span span) {
     if (current_di_subprogram_ == nullptr || !span.valid()) return;
     const LineColumn position = sources_.line_column(span);
+    llvm::DIScope* scope = current_di_subprogram_;
+    if (current_function_ != nullptr && !current_di_scopes_.empty()) {
+      const std::uint32_t id = debug_scope_for_span(*current_function_, span);
+      if (id < current_di_scopes_.size() && current_di_scopes_[id] != nullptr) {
+        scope = current_di_scopes_[id];
+      }
+    }
     builder.SetCurrentDebugLocation(llvm::DILocation::get(
-        context_, position.line, position.column, current_di_subprogram_));
+        context_, position.line, position.column, scope));
   }
 
 

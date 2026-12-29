@@ -275,6 +275,9 @@ class Generator {
   std::unordered_map<std::uint32_t, llvm::DIFile*> di_files_;
   std::unordered_map<std::uint32_t, llvm::DISubprogram*> di_subprograms_;
   llvm::DISubprogram* current_di_subprogram_ = nullptr;
+  // DILexicalBlock per MirFunction::scopes entry for the current function; [0] is the
+  // subprogram itself.
+  std::vector<llvm::DIScope*> current_di_scopes_;
   const mir::MirUnit& unit_;
   const TypeTable& types_;
   const TargetInfo& target_;

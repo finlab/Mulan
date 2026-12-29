@@ -120,6 +120,17 @@ mir::Operand MirLowering::copy_of(MirLocalId local, TypeId type) const {
   return mir::Operand{type, mir::Place{local, {}}};
 }
 
+std::uint32_t MirLowering::enter_lexical_scope(Span span) {
+  const std::uint32_t id = static_cast<std::uint32_t>(function_->scopes.size());
+  function_->scopes.push_back(mir::MirScope{current_scope_, span});
+  current_scope_ = id;
+  return id;
+}
+
+void MirLowering::leave_lexical_scope() {
+  current_scope_ = function_->scopes[current_scope_].parent;
+}
+
 void MirLowering::emit(mir::Stmt statement) {
   statement.unsafe = unsafe_depth_ > 0 || function_unsafe_;
   if (statement.unsafe) {
