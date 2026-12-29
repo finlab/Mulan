@@ -1736,11 +1736,15 @@ typedef struct MucWatchdogHit {
 
 // Caller holds nothing. Takes the scheduler lock only to sample the carrier bookkeeping,
 // then prints outside the lock.
-static void monitor_watchdog_check(uint64_t now) {
+static void monitor_watchdog_check(void) {
   enum { MUC_WATCHDOG_MAX_HITS = 8 };
   MucWatchdogHit hits[MUC_WATCHDOG_MAX_HITS];
   size_t hit_count = 0;
   mutex_lock(&g_runtime.lock);
+  // Read the clock under the lock: a carrier can dispatch a new task (and refresh its
+  // dispatch_ns) after the monitor's own clock read but before the lock is taken, so a
+  // stale `now` would be earlier than dispatch_ns and the subtraction would wrap.
+  const uint64_t now = monotonic_now_ns();
   for (size_t i = 0; i < g_runtime.carrier_count && hit_count < MUC_WATCHDOG_MAX_HITS; ++i) {
     MucCarrier* carrier = &g_runtime.carriers[i];
     MucTask* task = carrier->current_task;
@@ -1841,7 +1845,7 @@ static void monitor_thread_main(void) {
     timer_advance(now);
     if (next_watchdog_ns != 0 && now >= next_watchdog_ns) {
       next_watchdog_ns = now + g_monitor.watchdog_period_ns;
-      monitor_watchdog_check(now);
+      monitor_watchdog_check();
     }
     if (next_deadlock_ns != 0 && now >= next_deadlock_ns) {
       next_deadlock_ns = now + g_monitor.deadlock_period_ns;
