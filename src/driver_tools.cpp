@@ -8,6 +8,8 @@
 
 #include "driver_internal.hpp"
 
+#include "config/compiler_limits.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
@@ -40,7 +42,7 @@ std::optional<muc::ExceptionMode> g_exception_mode_override;
 // Explicit optimization-level override; applied after the profile so argument order is irrelevant.
 std::optional<muc::OptLevel> g_opt_override;
 // Parser/HIR recursion cap; the CLI option may lower or raise it (bounded by kMaxNestingLimit).
-std::uint32_t g_max_nesting = 256;
+std::uint32_t g_max_nesting = kDefaultMaxNesting;
 
 std::string shell_quote(std::string_view text) {
 #ifdef _WIN32

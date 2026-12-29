@@ -12,6 +12,7 @@
 #include <string>
 #include <string_view>
 
+#include "config/compiler_limits.hpp"
 #include "source/source_manager.hpp"
 #include "test_framework.hpp"
 
@@ -87,4 +88,25 @@ MU_TEST(source, load_file_reports_missing_file) {
   auto loaded = sources.load_file("definitely_missing_muc_source.mu");
   CHECK(!loaded.has_value());
   CHECK(loaded.error().kind == muc::LoadErrorKind::NotFound);
+}
+
+MU_TEST(source, load_file_rejects_files_over_the_size_limit) {
+  const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+  const auto path = std::filesystem::temp_directory_path() /
+                    ("muc_source_oversized_" + std::to_string(stamp) + ".mu");
+  {
+    std::ofstream out(path, std::ios::binary);
+    out << "x";
+  }
+  std::error_code ec;
+  std::filesystem::resize_file(path, muc::kMaxSourceBytes + 1, ec);
+  CHECK(!ec);
+
+  muc::SourceManager sources;
+  auto loaded = sources.load_file(path);
+  CHECK(!loaded.has_value());
+  CHECK(loaded.error().kind == muc::LoadErrorKind::TooLarge);
+  CHECK_EQ(sources.file_count(), 0u);
+
+  std::filesystem::remove(path, ec);
 }

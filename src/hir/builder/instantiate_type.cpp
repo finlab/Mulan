@@ -8,6 +8,7 @@
 
 #include "hir/hir_builder.hpp"
 #include "hir/builder/detail.hpp"
+#include "config/compiler_limits.hpp"
 #include "config/generic_limits.hpp"
 
 #include <algorithm>
@@ -77,6 +78,10 @@ TypeId HirBuilder::instantiate_generic_class(
     error(span, DiagId::SemaUnsupported,
           "generic instantiation does not terminate (more than " +
               std::to_string(kGenericInstantiationLimit) + " nested instances)");
+    return types_.error_type();
+  }
+  if (!reserve_generic_instantiation(span)) {
+    generic_in_progress_.erase(instance_key);
     return types_.error_type();
   }
   std::string display = std::string(interner_.view(declaration->name)) + "<";
@@ -238,6 +243,17 @@ TypeId HirBuilder::instantiate_generic_class(
                       field.is_private, false, field.is_const});
   }
   current_unit_ = saved_field_unit;
+  std::uint32_t field_depth = 0;
+  for (const StructFieldSpec& field : fields) {
+    field_depth = std::max(field_depth, types_.value_depth(field.type));
+  }
+  if (field_depth + 1 > kMaxTypeValueDepth) {
+    error(declaration->span, DiagId::LimitExceeded,
+          "type nesting exceeds the " + std::to_string(kMaxTypeValueDepth) +
+              "-level limit");
+    fields.clear();
+    promoted.clear();
+  }
   ResolvedLayout layout;
   layout.packed = declaration->layout.packed;
   if (const auto resolved = resolve_layout(declaration->layout, declaration->span);
@@ -674,6 +690,10 @@ TypeId HirBuilder::instantiate_generic_variant(
               std::to_string(kGenericInstantiationLimit) + " nested instances)");
     return types_.error_type();
   }
+  if (!reserve_generic_instantiation(span)) {
+    generic_in_progress_.erase(instance_key);
+    return types_.error_type();
+  }
   std::string display = std::string(interner_.view(declaration->name)) + "<";
   for (std::size_t i = 0; i < arguments.size(); ++i) {
     if (i != 0) display += ", ";
@@ -747,6 +767,18 @@ TypeId HirBuilder::instantiate_generic_variant(
     error(declaration->span, DiagId::SemaTypeMismatch,
           "a variant needs at least two alternatives");
   }
+  std::uint32_t payload_depth = 0;
+  for (const VariantAlt& alt : alternatives) {
+    for (TypeId payload : alt.payload) {
+      payload_depth = std::max(payload_depth, types_.value_depth(payload));
+    }
+  }
+  if (payload_depth + 1 > kMaxTypeValueDepth) {
+    error(declaration->span, DiagId::LimitExceeded,
+          "type nesting exceeds the " + std::to_string(kMaxTypeValueDepth) +
+              "-level limit");
+    for (VariantAlt& alt : alternatives) alt.payload.clear();
+  }
   types_.complete_variant(instance, alternatives);
   declare_builtin_extension_methods(interner_.view(declaration->name), arguments,
                                     instance);
@@ -803,6 +835,10 @@ TypeId HirBuilder::instantiate_generic_union(
     error(span, DiagId::SemaUnsupported,
           "generic instantiation does not terminate (more than " +
               std::to_string(kGenericInstantiationLimit) + " nested instances)");
+    return types_.error_type();
+  }
+  if (!reserve_generic_instantiation(span)) {
+    generic_in_progress_.erase(instance_key);
     return types_.error_type();
   }
   std::string display = std::string(interner_.view(declaration->name)) + "<";
@@ -916,6 +952,17 @@ TypeId HirBuilder::instantiate_generic_union(
       field_type = types_.error_type();
     }
     fields.push_back({field_name, field_type, false, false, field.is_const});
+  }
+  std::uint32_t field_depth = 0;
+  for (const StructFieldSpec& field : fields) {
+    field_depth = std::max(field_depth, types_.value_depth(field.type));
+  }
+  if (field_depth + 1 > kMaxTypeValueDepth) {
+    error(declaration->span, DiagId::LimitExceeded,
+          "type nesting exceeds the " + std::to_string(kMaxTypeValueDepth) +
+              "-level limit");
+    fields.clear();
+    promoted.clear();
   }
   ResolvedLayout layout;
   layout.packed = declaration->layout.packed;

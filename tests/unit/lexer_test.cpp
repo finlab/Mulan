@@ -246,3 +246,17 @@ MU_TEST(lexer, fstring_expression_can_contain_a_triple_quoted_literal) {
   CHECK(!lexed.diag.has_errors());
   CHECK_EQ(lexed.tokens.tokens[0].kind, muc::TokenKind::StringLiteral);
 }
+
+MU_TEST(lexer, rejects_files_over_the_token_limit) {
+  muc::SourceManager sources;
+  muc::DiagnosticSink diag;
+  const muc::FileId file = sources.add_file("test.mu", "a b c d e f\n");
+  muc::TokenStream tokens = muc::Lexer(sources, file, diag, 4).tokenize();
+  bool reported = false;
+  for (const muc::Diagnostic& diagnostic : diag.diagnostics()) {
+    if (diagnostic.id == muc::DiagId::LexTooManyTokens) reported = true;
+  }
+  CHECK(reported);
+  CHECK_EQ(tokens.tokens.size(), 5u);  // four tokens plus EOF
+  CHECK_EQ(tokens.tokens.back().kind, muc::TokenKind::EndOfFile);
+}

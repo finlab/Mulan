@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "config/build_config.hpp"
+#include "config/compiler_limits.hpp"
 #include "config/target_info.hpp"
 #include "diag/diagnostic_sink.hpp"
 #include "source/directive.hpp"
@@ -76,7 +77,7 @@ struct LoadedUnits {
     const TargetInfo& target, const BuildConfig& build,
     const std::map<std::string, std::string>& defines, DiagnosticSink& diag,
     const std::vector<std::filesystem::path>& roots = {},
-    std::uint32_t max_nesting = 256,
+    std::uint32_t max_nesting = kDefaultMaxNesting,
     const DirectiveTypeResolverWithImports& type_resolver = {});
 
 }  // namespace muc

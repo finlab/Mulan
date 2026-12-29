@@ -15,6 +15,7 @@
 
 #include "base/string_interner.hpp"
 #include "config/build_config.hpp"
+#include "config/compiler_limits.hpp"
 #include "config/target_info.hpp"
 #include "diag/diagnostic_sink.hpp"
 #include "load/unit_loader.hpp"
@@ -240,6 +241,24 @@ MU_TEST(loader, rejects_excessively_deep_unit_dependency_chains) {
                                       muc::host_target(), {}, {}, diag, {}, 16);
   CHECK(!loaded.ok);
   CHECK(diag.has_errors());
+}
+
+MU_TEST(loader, rejects_programs_over_the_unit_limit) {
+  TempDir dir;
+  std::string entry;
+  for (std::size_t i = 0; i < muc::kMaxUnits; ++i) {
+    const std::string name = "u" + std::to_string(i);
+    dir.write(name + ".mu", "");
+    entry += "use " + name + ";\n";
+  }
+  dir.write("main.mu", entry);
+  Loaded loaded(dir.path / "main.mu");
+  CHECK(!loaded.units.ok);
+  bool reported = false;
+  for (const muc::Diagnostic& diagnostic : loaded.diag.diagnostics()) {
+    if (diagnostic.id == muc::DiagId::UnitLimit) reported = true;
+  }
+  CHECK(reported);
 }
 
 MU_TEST(loader, exported_signed_negative_constants_keep_signed_range) {

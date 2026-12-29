@@ -119,6 +119,11 @@ struct TypeInfo {
   std::vector<CallableParamMode> param_modes{};  // FunctionPointer/Delegate only; parallel to fields
   TypeId underlying = TypeId{};          // Enum only: underlying integer scalar type
   bool contains_infer = false;           // contains builder-local inference variables
+  // Value-nesting depth of the type as stored in this table: aggregates and static array
+  // layers count 1 each; pointers, classes, dynamic arrays, and other handles count 0.
+  // Walkers that recurse over struct fields / array elements / variant payloads are bounded
+  // by this depth (see config/compiler_limits.hpp).
+  std::uint32_t value_depth = 0;
   Span decl_span;                        // Enum: declaration site (debug info file attribution)
 };
 
@@ -208,6 +213,12 @@ class TypeTable {
   // including zero-sized elements (total size 0). This is the predicate for "can this type be
   // laid out?", not "has the aggregate body been completed?".
   [[nodiscard]] bool has_layout(TypeId id) const;
+  // Nesting depth of value-shaped aggregates/arrays under `id` (const views follow the
+  // underlying type). Bounded for aggregates so recursive type walkers stay shallow.
+  [[nodiscard]] std::uint32_t value_depth(TypeId id) const {
+    if (!valid(id)) return 0;
+    return info(id).value_depth;
+  }
   [[nodiscard]] bool layout_valid(TypeId id) const {
     return valid(id) && info(id).layout_valid;
   }

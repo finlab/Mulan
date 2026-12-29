@@ -81,6 +81,10 @@ TypeId HirBuilder::instantiate_interface(
               std::to_string(kGenericInstantiationLimit) + " nested instances)");
     return types_.error_type();
   }
+  if (!reserve_generic_instantiation(span)) {
+    interface_instances_in_progress_.erase(instance_key);
+    return types_.error_type();
+  }
   std::string display = std::string(interner_.view(declaration->name)) + "<";
   {
     std::size_t type_index = 0;

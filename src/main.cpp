@@ -36,6 +36,7 @@
 
 #include "base/string_interner.hpp"
 #include "codegen/llvm_codegen.hpp"
+#include "config/compiler_limits.hpp"
 #include "config/target_info.hpp"
 #include "config/version.hpp"
 #include "diag/diagnostic.hpp"
@@ -160,7 +161,9 @@ bool load_source(const char* path, muc::SourceManager& sources, muc::DiagnosticS
   }
   const muc::DiagId id = loaded.error().kind == muc::LoadErrorKind::NotFound
                              ? muc::DiagId::SourceNotFound
-                             : muc::DiagId::SourceIo;
+                             : (loaded.error().kind == muc::LoadErrorKind::TooLarge
+                                    ? muc::DiagId::SourceTooLarge
+                                    : muc::DiagId::SourceIo);
   diag.report(muc::make_diagnostic(id, loaded.error().message));
   std::cerr << diag.render_text(sources);
   return false;
@@ -187,7 +190,7 @@ int dump_tokens(const char* path) {
   return kExitOk;
 }
 
-constexpr std::uint32_t kMaxNestingLimit = 512;
+constexpr std::uint32_t kMaxNestingLimit = muc::kMaxMaxNesting;
 
 muc::BuildConfig selected_build_config() {
   muc::BuildConfig build = g_build_config;

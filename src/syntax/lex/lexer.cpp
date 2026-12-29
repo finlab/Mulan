@@ -15,6 +15,8 @@
 #include <optional>
 #include <string>
 
+#include "config/compiler_limits.hpp"
+
 namespace muc {
 namespace {
 
@@ -82,11 +84,13 @@ StringPrefix prefix_from(char ch) noexcept {
 
 }  // namespace
 
-Lexer::Lexer(const SourceManager& sources, FileId file, DiagnosticSink& diag)
-    : Lexer(sources, sources.full_span(file), diag) {}
+Lexer::Lexer(const SourceManager& sources, FileId file, DiagnosticSink& diag,
+             std::size_t max_tokens)
+    : Lexer(sources, sources.full_span(file), diag, max_tokens) {}
 
-Lexer::Lexer(const SourceManager& sources, Span range, DiagnosticSink& diag)
-    : sources_(sources), range_(range), diag_(diag) {}
+Lexer::Lexer(const SourceManager& sources, Span range, DiagnosticSink& diag,
+             std::size_t max_tokens)
+    : sources_(sources), range_(range), diag_(diag), max_tokens_(max_tokens) {}
 
 char Lexer::peek(std::size_t ahead) const noexcept {
   return pos_ + ahead < text_.size() ? text_[pos_ + ahead] : '\0';
@@ -195,6 +199,12 @@ TokenStream Lexer::tokenize() {
   while (true) {
     skip_trivia();
     if (at_end()) break;
+    if (stream_.tokens.size() >= max_tokens_) {
+      report(DiagId::LexTooManyTokens, pos_, pos_ + 1,
+             "token limit exceeded: more than " + std::to_string(max_tokens_) +
+                 " tokens in one file; split it into units");
+      break;
+    }
     lex_token();
   }
 

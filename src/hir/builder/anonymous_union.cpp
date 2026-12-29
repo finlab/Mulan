@@ -8,6 +8,7 @@
 
 #include "hir/hir_builder.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -17,6 +18,7 @@
 #include <vector>
 
 #include "base/string_interner.hpp"
+#include "config/compiler_limits.hpp"
 #include "hir/builder/detail.hpp"
 
 namespace muc {
@@ -82,6 +84,17 @@ TypeId HirBuilder::build_anonymous_union_type(const ast::FieldDecl& declaration,
   if (const auto resolved = resolve_layout(declaration.layout, declaration.span);
       resolved.has_value()) {
     layout = *resolved;
+  }
+  std::uint32_t field_depth = 0;
+  for (const StructFieldSpec& field : fields) {
+    field_depth = std::max(field_depth, types_.value_depth(field.type));
+  }
+  if (field_depth + 1 > kMaxTypeValueDepth) {
+    error(declaration.span, DiagId::LimitExceeded,
+          "type nesting exceeds the " + std::to_string(kMaxTypeValueDepth) +
+              "-level limit");
+    fields.clear();
+    promoted.clear();
   }
   validate_layout(fields, layout, declaration.span);
   if (!declaration.is_unsafe_union) {

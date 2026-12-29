@@ -1,0 +1,1 @@
+@error E_PARSE_NESTING_TOO_DEEP

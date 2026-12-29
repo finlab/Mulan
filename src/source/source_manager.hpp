@@ -26,7 +26,7 @@ struct LineColumn {
   std::uint32_t column = 0;  // 1-based, in UTF-8 bytes within the line
 };
 
-enum class LoadErrorKind { NotFound, NotAFile, Io };
+enum class LoadErrorKind { NotFound, NotAFile, Io, TooLarge };
 
 struct LoadError {
   LoadErrorKind kind = LoadErrorKind::Io;
@@ -64,6 +64,7 @@ class SourceManager {
 
  private:
   std::vector<File> files_;
+  std::size_t total_source_bytes_ = 0;
 };
 
 }  // namespace muc

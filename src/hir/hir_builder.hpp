@@ -39,6 +39,7 @@
 #include <vector>
 
 #include "config/build_config.hpp"
+#include "config/compiler_limits.hpp"
 #include "config/target_info.hpp"
 #include "diag/diagnostic_sink.hpp"
 #include "hir/hir.hpp"
@@ -56,14 +57,16 @@ struct InferQueryState;
 class HirBuilder {
  public:
   HirBuilder(const ast::Program& program, const SourceManager& sources, StringInterner& interner,
-             TypeTable& types, DiagnosticSink& diag, std::uint32_t max_nesting = 256);
+             TypeTable& types, DiagnosticSink& diag,
+             std::uint32_t max_nesting = kDefaultMaxNesting);
   // Multi-unit form. `uses[i]` lists the unit indices that unit i directly uses.
   // `lazy_bodies_units` selects library units (the implicit core prelude) whose bodies are
   // built only when a built body references them; empty builds every body eagerly.
   HirBuilder(std::vector<const ast::Program*> programs,
              std::vector<std::vector<std::size_t>> uses, const SourceManager& sources,
              StringInterner& interner, TypeTable& types, DiagnosticSink& diag,
-             bool single_threaded = false, std::uint32_t max_nesting = 256,
+             bool single_threaded = false,
+             std::uint32_t max_nesting = kDefaultMaxNesting,
              std::vector<std::uint32_t> lazy_bodies_units = {},
              std::optional<std::uint32_t> entry_unit = std::nullopt,
              std::vector<std::vector<std::pair<std::string, std::size_t>>> use_aliases = {});
@@ -104,7 +107,7 @@ class HirBuilder {
     Kind kind = Kind::Ast;
   };
   // HIR expression lowering recurses with large frames; the limit is configurable.
-  std::uint32_t max_nesting_ = 256;
+  std::uint32_t max_nesting_ = kDefaultMaxNesting;
   std::size_t expr_depth_ = 0;
   bool expr_depth_reported_ = false;
   struct ExprDepthGuard {
@@ -673,7 +676,7 @@ class HirBuilder {
   // field/index/class-deref path without changing `place_type` (11 S11.1.R01.3).
   [[nodiscard]] bool place_is_const(const hir::HirPlace& place);
   // AST-only constness probe for overload ranking; never builds HIR or reports diagnostics.
-  [[nodiscard]] bool guess_place_is_const(const ast::Expr& expr);
+  [[nodiscard]] bool guess_place_is_const(const ast::Expr& expr, std::size_t depth = 0);
   // Declaration-level readonly class/struct (`const class` / `const struct`, decision 109).
   [[nodiscard]] bool is_const_object_type(TypeId type) const;
   [[nodiscard]] bool is_this_object_place(const hir::HirPlace& place) const;
@@ -1529,6 +1532,12 @@ class HirBuilder {
   std::vector<LocalBorrow> active_local_borrows_;
   std::unordered_map<std::uint32_t, LocalId> local_ref_roots_;
   int resolve_place_depth_ = 0;
+  bool place_depth_reported_ = false;
+  std::size_t generic_instantiation_count_ = 0;
+  bool generic_limit_reported_ = false;
+  // Bounds total generic instantiations (recursive generic definitions can branch
+  // exponentially within the depth limit); reports once and returns false at the cap.
+  bool reserve_generic_instantiation(Span span);
   std::unordered_map<std::uint32_t, std::uint32_t> local_control_depth_;
   std::uint32_t control_depth_ = 0;
   int move_barrier_depth_ = 0;

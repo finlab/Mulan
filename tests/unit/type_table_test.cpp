@@ -42,6 +42,18 @@ MU_TEST(types, builtin_widths_follow_language_rules_not_c_long) {
   CHECK_EQ(types.table.name(types.table.int_type()), std::string_view("int"));
 }
 
+MU_TEST(types, value_depth_counts_value_layers_but_not_handles) {
+  Types types("x86_64-pc-windows-msvc");
+  const muc::TypeId int4 = types.table.array_of(types.table.int_type(), 4);
+  CHECK_EQ(types.table.value_depth(types.table.int_type()), 0u);
+  CHECK_EQ(types.table.value_depth(types.table.pointer_to(types.table.int_type())), 0u);
+  CHECK_EQ(types.table.value_depth(int4), 1u);
+  const muc::TypeId holds_array =
+      types.table.struct_type("HoldsArray", {{"a", int4}});
+  CHECK_EQ(types.table.value_depth(holds_array), 2u);
+  CHECK_EQ(types.table.value_depth(types.table.pointer_to(holds_array)), 0u);
+}
+
 MU_TEST(types, pointer_and_array_types_are_interned) {
   Types types("x86_64-pc-windows-msvc");
   const muc::TypeId int_ptr = types.table.pointer_to(types.table.int_type());

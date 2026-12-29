@@ -288,6 +288,21 @@ ast::Expr* Parser::parse_postfix() {
   std::vector<ast::TypeExpr*> pending_type_args;
   std::vector<ast::Expr*> pending_value_args;
   bool reparsed_type_access = false;
+  // Postfix chains build a left-deep tree in a loop with no parser recursion; the link
+  // count bounds the depth every later AST traversal sees (the same limit as binary
+  // chains, reported with the same diagnostic).
+  std::size_t postfix_links = 0;
+  const auto note_postfix_link = [&]() -> bool {
+    if (++postfix_links >= max_nesting_) {
+      Diagnostic diagnostic = make_diagnostic(
+          DiagId::SemaUnsupported,
+          "expression nesting exceeds the " + std::to_string(max_nesting_) + "-level limit");
+      diagnostic.primary = finish(start);
+      diag_.report(std::move(diagnostic));
+      return false;
+    }
+    return true;
+  };
   while (!at_end()) {
     if ((expr->kind == ast::NodeKind::Identifier ||
          expr->kind == ast::NodeKind::Field) &&
@@ -330,6 +345,7 @@ ast::Expr* Parser::parse_postfix() {
       continue;
     }
     if (match(TokenKind::LParen)) {
+      if (!note_postfix_link()) return nullptr;
       std::vector<ast::Expr*> args;
       std::vector<InternedString> arg_names;
       if (!at(TokenKind::RParen)) {
@@ -356,6 +372,7 @@ ast::Expr* Parser::parse_postfix() {
       continue;
     }
     if (match(TokenKind::LBracket)) {
+      if (!note_postfix_link()) return nullptr;
       ast::Expr* index = parse_expression();
       if (index == nullptr) return nullptr;
       std::vector<ast::Expr*> extra_indices;
@@ -371,6 +388,7 @@ ast::Expr* Parser::parse_postfix() {
       continue;
     }
     if (at(TokenKind::Dot) || at(TokenKind::Arrow)) {
+      if (!note_postfix_link()) return nullptr;
       const bool arrow = at(TokenKind::Arrow);
       const Span op_span = peek().span;
       advance();
@@ -388,12 +406,14 @@ ast::Expr* Parser::parse_postfix() {
       continue;
     }
     if (match(TokenKind::KwAs)) {
+      if (!note_postfix_link()) return nullptr;
       ast::TypeExpr* type = parse_type();
       if (type == nullptr) return nullptr;
       expr = program_.make<ast::CastExpr>(finish(start), expr, type);
       continue;
     }
     if (match(TokenKind::Question)) {
+      if (!note_postfix_link()) return nullptr;
       expr = program_.make<ast::QuestionExpr>(finish(start), expr);
       continue;
     }

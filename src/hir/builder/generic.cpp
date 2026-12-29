@@ -855,6 +855,13 @@ std::optional<FuncId> HirBuilder::resolve_generic_method(
     args = std::move(call_args);
     return cached->second;
   }
+  if (!reserve_generic_instantiation(span)) {
+    current_unit_ = saved_declaration_unit;
+    type_bindings_ = saved_bindings;
+    value_bindings_ = saved_values;
+    inference_evidence_origin_ = saved_evidence_origin;
+    return std::nullopt;
+  }
 
   hir::HirFunction lowered;
   lowered.name = interner_.intern(instance_key);

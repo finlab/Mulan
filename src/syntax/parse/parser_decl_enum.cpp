@@ -207,6 +207,8 @@ ast::UnionDecl* Parser::parse_union_decl(ast::Visibility visibility,
 }
 
 bool Parser::parse_union_member_list(std::vector<ast::FieldDecl>& fields, bool is_private) {
+  NestingGuard guard(*this);
+  if (!guard.ok()) return false;
   while (!at(TokenKind::RBrace) && !at_end()) {
     ast::LayoutSpec member_layout;
     bool anonymous_union_unsafe = false;

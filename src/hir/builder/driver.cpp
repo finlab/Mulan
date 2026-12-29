@@ -26,6 +26,7 @@
 #include "base/integer_ops.hpp"
 #include "base/parse.hpp"
 #include "base/string_interner.hpp"
+#include "config/compiler_limits.hpp"
 #include "hir/hir_references.hpp"
 #include "load/unit_loader.hpp"
 #include "source/unit_name.hpp"
@@ -626,5 +627,19 @@ void HirBuilder::set_comptime_environment(const TargetInfo& target, const BuildC
   comptime_build_ = &build;
   comptime_defines_ = &defines;
   debug_assertions_ = build.debug_assertions;
+}
+
+bool HirBuilder::reserve_generic_instantiation(Span span) {
+  if (generic_instantiation_count_ >= kMaxGenericInstantiations) {
+    if (!generic_limit_reported_) {
+      error(span, DiagId::LimitExceeded,
+            "generic instantiation limit exceeded (" +
+                std::to_string(kMaxGenericInstantiations) + " instances)");
+      generic_limit_reported_ = true;
+    }
+    return false;
+  }
+  ++generic_instantiation_count_;
+  return true;
 }
 }  // namespace muc

@@ -8,9 +8,11 @@
 
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 
+#include "config/compiler_limits.hpp"
 #include "diag/diagnostic_sink.hpp"
 #include "source/source_manager.hpp"
 #include "syntax/lex/token.hpp"
@@ -19,9 +21,11 @@ namespace muc {
 
 class Lexer {
  public:
-  Lexer(const SourceManager& sources, FileId file, DiagnosticSink& diag);
+  Lexer(const SourceManager& sources, FileId file, DiagnosticSink& diag,
+        std::size_t max_tokens = kMaxTokensPerFile);
   // Tokenize an interpolation in place so diagnostics and AST spellings use the source file.
-  Lexer(const SourceManager& sources, Span range, DiagnosticSink& diag);
+  Lexer(const SourceManager& sources, Span range, DiagnosticSink& diag,
+        std::size_t max_tokens = kMaxTokensPerFile);
 
   // Returns the token stream ending in one EndOfFile token. Lexical errors are reported to the
   // sink; tokenization continues so the parser can report more than one problem per run.
@@ -60,6 +64,7 @@ class Lexer {
   // StringLiteral token so HIR lowering does not repeat the same escape diagnostic.
   bool literal_error_ = false;
   TokenStream stream_;
+  std::size_t max_tokens_ = kMaxTokensPerFile;
 };
 
 }  // namespace muc

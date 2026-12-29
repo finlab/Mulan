@@ -17,6 +17,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include "config/compiler_limits.hpp"
 #include "diag/diagnostic_sink.hpp"
 #include "source/source_manager.hpp"
 #include "syntax/ast/ast.hpp"
@@ -29,7 +30,7 @@ class StringInterner;
 class Parser {
  public:
   Parser(const TokenStream& tokens, const SourceManager& sources, StringInterner& interner,
-         DiagnosticSink& diag, std::uint32_t max_nesting = 256,
+         DiagnosticSink& diag, std::uint32_t max_nesting = kDefaultMaxNesting,
          const std::vector<std::string>& imported_types = {});
 
   // Always returns a Program; failures are reported to the sink and the offending construct is
@@ -39,7 +40,7 @@ class Parser {
  private:
   // Recursive-descent nesting guard; the limit is configurable (default 256, matching the
   // semantic recursion limit). Exceeding it is a clean diagnostic, never a stack crash.
-  std::uint32_t max_nesting_ = 256;
+  std::uint32_t max_nesting_ = kDefaultMaxNesting;
   std::size_t nesting_depth_ = 0;
   bool nesting_reported_ = false;
   [[nodiscard]] bool enter_nesting();

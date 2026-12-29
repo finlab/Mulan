@@ -26,6 +26,7 @@
 #include "base/integer_ops.hpp"
 #include "base/parse.hpp"
 #include "base/string_interner.hpp"
+#include "config/compiler_limits.hpp"
 #include "hir/hir_references.hpp"
 #include "load/unit_loader.hpp"
 
@@ -676,6 +677,17 @@ void HirBuilder::complete_union_body(const PendingUnion& entry) {
     }
     fields.push_back({field_name, type, field.is_private, false, field.is_const});
   }
+  std::uint32_t field_depth = 0;
+  for (const StructFieldSpec& field : fields) {
+    field_depth = std::max(field_depth, types_.value_depth(field.type));
+  }
+  if (field_depth + 1 > kMaxTypeValueDepth) {
+    error(declaration->span, DiagId::LimitExceeded,
+          "type nesting exceeds the " + std::to_string(kMaxTypeValueDepth) +
+              "-level limit");
+    fields.clear();
+    promoted.clear();
+  }
   ResolvedLayout layout;
   layout.packed = declaration->layout.packed;
   if (const auto resolved = resolve_layout(declaration->layout, declaration->span);
@@ -817,6 +829,18 @@ void HirBuilder::complete_variant_body(const PendingVariant& entry) {
     error(declaration->span, DiagId::SemaTypeMismatch,
           "a variant needs at least two alternatives");
   }
+  std::uint32_t payload_depth = 0;
+  for (const VariantAlt& alt : alternatives) {
+    for (TypeId payload : alt.payload) {
+      payload_depth = std::max(payload_depth, types_.value_depth(payload));
+    }
+  }
+  if (payload_depth + 1 > kMaxTypeValueDepth) {
+    error(declaration->span, DiagId::LimitExceeded,
+          "type nesting exceeds the " + std::to_string(kMaxTypeValueDepth) +
+              "-level limit");
+    for (VariantAlt& alt : alternatives) alt.payload.clear();
+  }
   types_.complete_variant(entry.type, alternatives);
   if (!types_.layout_valid(entry.type)) {
     error(declaration->span, DiagId::SemaTypeMismatch,
@@ -955,6 +979,75 @@ void HirBuilder::declare_interfaces() {
 }
 
 void HirBuilder::validate_interface_hierarchy() {
+  // Bound interface inheritance depth before any transitive walk: longest paths are
+  // computed by Kahn's algorithm, so nodes on or below a cycle stay at pending > 0.
+  {
+    std::unordered_map<std::uint32_t, std::size_t> pending;
+    std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> children;
+    for (const auto& [node, supers] : interface_supers_) pending[node] = 0;
+    for (const auto& [node, supers] : interface_supers_) {
+      for (TypeId super : supers) {
+        if (pending.find(super.value()) == pending.end()) continue;
+        children[super.value()].push_back(node);
+        ++pending[node];
+      }
+    }
+    std::vector<std::uint32_t> ready;
+    for (const auto& [node, count] : pending) {
+      if (count == 0) ready.push_back(node);
+    }
+    std::unordered_map<std::uint32_t, std::uint32_t> depth;
+    for (std::size_t i = 0; i < ready.size(); ++i) {
+      const std::uint32_t node = ready[i];
+      std::uint32_t d = 0;
+      const auto found = interface_supers_.find(node);
+      if (found != interface_supers_.end()) {
+        for (TypeId super : found->second) {
+          const auto super_depth = depth.find(super.value());
+          if (super_depth != depth.end()) {
+            d = std::max(d, super_depth->second + 1);
+          }
+        }
+      }
+      if (d > kMaxInterfaceDepth) d = kMaxInterfaceDepth;
+      depth[node] = d;
+      for (std::uint32_t child : children[node]) {
+        if (--pending[child] == 0) ready.push_back(child);
+      }
+    }
+    bool reported = false;
+    const auto report_limit = [&](std::uint32_t node) {
+      if (reported) return;
+      Span span{};
+      if (const auto found = interface_decl_by_type_.find(node);
+          found != interface_decl_by_type_.end() && found->second.first != nullptr) {
+        span = found->second.first->span;
+      }
+      error(span, DiagId::LimitExceeded,
+            "interface inheritance exceeds the " + std::to_string(kMaxInterfaceDepth) +
+                "-level limit");
+      reported = true;
+    };
+    for (const auto& [node, d] : depth) {
+      if (d >= kMaxInterfaceDepth) report_limit(node);
+    }
+    for (auto& [node, supers] : interface_supers_) {
+      const auto found = depth.find(node);
+      if (found != depth.end() && found->second >= kMaxInterfaceDepth) supers.clear();
+    }
+    std::size_t remaining = 0;
+    for (const auto& [node, supers] : interface_supers_) {
+      if (!depth.contains(node)) ++remaining;
+    }
+    if (remaining > kMaxInterfaceDepth) {
+      for (const auto& [node, supers] : interface_supers_) {
+        if (!depth.contains(node)) report_limit(node);
+      }
+      for (auto& [node, supers] : interface_supers_) {
+        if (!depth.contains(node)) supers.clear();
+      }
+    }
+  }
   const bool saved_allow_self = allow_self_in_types_;
   allow_self_in_types_ = true;
   for (const auto& [interface_type, declaration] : all_interfaces_) {
@@ -1117,10 +1210,21 @@ void HirBuilder::validate_interface_hierarchy() {
 void HirBuilder::collect_supers(TypeId interface_type, std::vector<TypeId>& out) const {
   const auto found = interface_supers_.find(interface_type.value());
   if (found == interface_supers_.end()) return;
-  for (TypeId super : found->second) {
+  // Iterative preorder traversal (the graph can be deep; no C++ stack recursion).
+  std::vector<TypeId> stack;
+  for (auto it = found->second.rbegin(); it != found->second.rend(); ++it) {
+    stack.push_back(*it);
+  }
+  while (!stack.empty()) {
+    const TypeId super = stack.back();
+    stack.pop_back();
     if (std::find(out.begin(), out.end(), super) != out.end()) continue;
     out.push_back(super);
-    collect_supers(super, out);
+    const auto next = interface_supers_.find(super.value());
+    if (next == interface_supers_.end()) continue;
+    for (auto it = next->second.rbegin(); it != next->second.rend(); ++it) {
+      stack.push_back(*it);
+    }
   }
 }
 
@@ -1321,6 +1425,17 @@ void HirBuilder::complete_struct_body(const PendingAggregate& entry) {
       }
     }
     fields.push_back({field_name, type, field.is_private, false, field.is_const});
+  }
+  std::uint32_t field_depth = 0;
+  for (const StructFieldSpec& field : fields) {
+    field_depth = std::max(field_depth, types_.value_depth(field.type));
+  }
+  if (field_depth + 1 > kMaxTypeValueDepth) {
+    error(declaration->span, DiagId::LimitExceeded,
+          "type nesting exceeds the " + std::to_string(kMaxTypeValueDepth) +
+              "-level limit");
+    fields.clear();
+    promoted.clear();
   }
   ResolvedLayout layout;
   layout.packed = declaration->layout.packed;

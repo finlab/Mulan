@@ -22,6 +22,7 @@
 #include <utility>
 
 #include "base/string_interner.hpp"
+#include "config/compiler_limits.hpp"
 #include "source/directive.hpp"
 #include "syntax/lex/lexer.hpp"
 #include "syntax/parse/parser.hpp"
@@ -677,12 +678,19 @@ class Loader {
                          std::to_string(max_nesting_) + "-level limit");
       return std::nullopt;
     }
+    if (units_.size() >= kMaxUnits) {
+      report(DiagId::UnitLimit, Span{},
+             "program uses more than " + std::to_string(kMaxUnits) + " units");
+      return std::nullopt;
+    }
 
     auto loaded = sources_.load_file(path);
     if (!loaded) {
       Diagnostic diagnostic = make_diagnostic(
-          loaded.error().kind == LoadErrorKind::NotFound ? DiagId::SourceNotFound
-                                                         : DiagId::SourceIo,
+          loaded.error().kind == LoadErrorKind::NotFound
+              ? DiagId::SourceNotFound
+              : (loaded.error().kind == LoadErrorKind::TooLarge ? DiagId::SourceTooLarge
+                                                                : DiagId::SourceIo),
           loaded.error().message);
       diag_.report(std::move(diagnostic));
       return std::nullopt;
@@ -1028,6 +1036,11 @@ class Loader {
     }
     if (!deps_ok) return std::nullopt;
 
+    if (units_.size() >= kMaxUnits) {
+      report(DiagId::UnitLimit, sources_.full_span(file),
+             "program uses more than " + std::to_string(kMaxUnits) + " units");
+      return std::nullopt;
+    }
     UnitSource unit;
     unit.path = path;
     unit.used_units = std::move(used_units);
@@ -1048,7 +1061,7 @@ class Loader {
   DiagnosticSink& diag_;
   std::filesystem::path entry_dir_;
   std::vector<std::filesystem::path> roots_;
-  std::uint32_t max_nesting_ = 256;
+  std::uint32_t max_nesting_ = kDefaultMaxNesting;
   const DirectiveTypeResolverWithImports& type_resolver_;
   std::vector<UnitSource> units_;
   std::unordered_map<std::string, std::size_t> done_;

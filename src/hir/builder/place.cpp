@@ -76,10 +76,12 @@ TypeId HirBuilder::place_type(const hir::HirPlace& place) {
   return type;
 }
 
-bool HirBuilder::guess_place_is_const(const ast::Expr& expr) {
+bool HirBuilder::guess_place_is_const(const ast::Expr& expr, std::size_t depth) {
+  if (depth >= max_nesting_) return false;
   switch (expr.kind) {
     case ast::NodeKind::Paren:
-      return guess_place_is_const(*static_cast<const ast::ParenExpr&>(expr).inner);
+      return guess_place_is_const(*static_cast<const ast::ParenExpr&>(expr).inner,
+                                  depth + 1);
     case ast::NodeKind::This:
       return current_method_is_const_;
     case ast::NodeKind::Identifier: {
@@ -103,7 +105,7 @@ bool HirBuilder::guess_place_is_const(const ast::Expr& expr) {
     }
     case ast::NodeKind::Field: {
       const auto& field = static_cast<const ast::FieldExpr&>(expr);
-      if (guess_place_is_const(*field.base)) return true;
+      if (guess_place_is_const(*field.base, depth + 1)) return true;
       const auto base_type = infer_expr_type(*field.base);
       if (!base_type.has_value()) return false;
       const TypeId base = types_.unqualified(*base_type);
@@ -126,7 +128,7 @@ bool HirBuilder::guess_place_is_const(const ast::Expr& expr) {
     }
     case ast::NodeKind::Index: {
       const auto& index_expr = static_cast<const ast::IndexExpr&>(expr);
-      if (guess_place_is_const(*index_expr.base)) return true;
+      if (guess_place_is_const(*index_expr.base, depth + 1)) return true;
       const auto base_type = infer_expr_type(*index_expr.base);
       if (!base_type.has_value()) return false;
       TypeId type = types_.unqualified(*base_type);
@@ -145,7 +147,7 @@ bool HirBuilder::guess_place_is_const(const ast::Expr& expr) {
     case ast::NodeKind::Unary: {
       const auto& unary = static_cast<const ast::UnaryExpr&>(expr);
       if (unary.op != ast::UnaryOp::Deref) return false;
-      if (guess_place_is_const(*unary.operand)) return true;
+      if (guess_place_is_const(*unary.operand, depth + 1)) return true;
       const auto operand_type = infer_expr_type(*unary.operand);
       if (!operand_type.has_value()) return false;
       if (types_.is_pointer(*operand_type) ||
@@ -616,6 +618,15 @@ std::optional<hir::HirPlace> HirBuilder::build_global_place(
 
 std::optional<hir::HirPlace> HirBuilder::resolve_place(const ast::Expr& target,
                                                        bool suppress_unknown) {
+  if (resolve_place_depth_ >= static_cast<int>(max_nesting_)) {
+    if (!place_depth_reported_) {
+      error(target.span, DiagId::SemaUnsupported,
+            "expression nesting exceeds the " + std::to_string(max_nesting_) +
+                "-level limit");
+      place_depth_reported_ = true;
+    }
+    return std::nullopt;
+  }
   ++resolve_place_depth_;
   std::optional<hir::HirPlace> place = resolve_place_impl(target, suppress_unknown);
   --resolve_place_depth_;

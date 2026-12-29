@@ -327,6 +327,13 @@ constexpr DiagInfo kDiagnostics[] = {
      "Result '?' cannot be used in a function returning Option"},
     {DiagId::QuestionOutsideResultFn, Severity::Error, "E_QUESTION_OUTSIDE_RESULT_FN",
      "'?' cannot be used outside a Result/Option function"},
+    {DiagId::SourceTooLarge, Severity::Error, "E_SOURCE_TOO_LARGE",
+     "source input exceeds the compiler size limit"},
+    {DiagId::LexTooManyTokens, Severity::Error, "E_LEX_TOO_MANY_TOKENS",
+     "token limit exceeded"},
+    {DiagId::UnitLimit, Severity::Error, "E_UNIT_LIMIT", "unit limit exceeded"},
+    {DiagId::LimitExceeded, Severity::Error, "E_LIMIT_EXCEEDED",
+     "compiler limit exceeded"},
 };
 
 static_assert(sizeof(kDiagnostics) / sizeof(kDiagnostics[0]) ==

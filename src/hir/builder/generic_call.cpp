@@ -553,6 +553,11 @@ std::optional<FuncId> HirBuilder::resolve_generic_call(
     value_bindings_ = saved_values;
     return cached->second;
   }
+  if (!reserve_generic_instantiation(span)) {
+    type_bindings_ = saved_bindings;
+    value_bindings_ = saved_values;
+    return std::nullopt;
+  }
 
   hir::HirFunction lowered;
   lowered.name = interner_.intern(instance_key);

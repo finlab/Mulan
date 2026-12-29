@@ -89,6 +89,7 @@ TypeId TypeTable::array_of(TypeId element, std::uint64_t length) const {
   info.layout_valid = layout.layout_valid && !overflowed;
   info.bits = overflowed ? 0 : layout.bits * length;
   info.align = layout.align;
+  info.value_depth = layout.value_depth + 1;
   // A class handle has a known width even while its object fields are being declared.
   info.contains_infer = contains_infer(element);
   info.is_complete =
@@ -155,6 +156,7 @@ TypeId TypeTable::elements_type(TypeId element) const {
     info.bits = bits;
     info.align = align;
     info.is_complete = true;
+    info.value_depth = 1;
   } else {
     info.fields.clear();
     info.bits = 0;
@@ -195,6 +197,10 @@ TypeId TypeTable::struct_type(std::string key, std::string display_name,
   info.explicit_align = explicit_align != 0;
   info.is_nocopy = is_nocopy;
   info.is_nomove = is_nomove;
+  std::uint32_t field_depth = 0;
+  for (const StructFieldSpec& spec : fields) {
+    field_depth = std::max(field_depth, this->info(spec.type).value_depth);
+  }
   std::uint64_t bits = 0;
   std::uint32_t align = 1;
   info.layout_valid =
@@ -203,6 +209,7 @@ TypeId TypeTable::struct_type(std::string key, std::string display_name,
     info.bits = bits;
     info.align = align;
     info.is_complete = true;
+    info.value_depth = field_depth + 1;
   } else {
     info.fields.clear();
     info.bits = 0;
@@ -258,12 +265,17 @@ void TypeTable::complete_union(TypeId id, const std::vector<StructFieldSpec>& fi
   for (const StructFieldSpec& spec : fields) {
     has_infer = has_infer || contains_infer(spec.type);
   }
+  std::uint32_t field_depth = 0;
+  for (const StructFieldSpec& spec : fields) {
+    field_depth = std::max(field_depth, this->info(spec.type).value_depth);
+  }
   if (has_infer) {
     info.contains_infer = true;
     info.layout_valid = false;
     info.is_complete = false;
     info.bits = 0;
     info.align = 1;
+    info.value_depth = field_depth + 1;
     for (const StructFieldSpec& spec : fields) {
       info.fields.push_back({spec.name, spec.type, 0, spec.is_private, spec.is_weak,
                              spec.is_const});
@@ -278,10 +290,12 @@ void TypeTable::complete_union(TypeId id, const std::vector<StructFieldSpec>& fi
   if (info.layout_valid) {
     info.bits = bits;
     info.align = align;
+    info.value_depth = field_depth + 1;
   } else {
     info.fields.clear();
     info.bits = 0;
     info.align = 1;
+    info.value_depth = 0;
   }
   info.is_complete = info.layout_valid;
 }
@@ -297,6 +311,10 @@ TypeId TypeTable::union_type(std::string key, std::string display_name,
   info.name = display_name;
   info.packed = packed;
   info.explicit_align = explicit_align != 0;
+  std::uint32_t field_depth = 0;
+  for (const StructFieldSpec& spec : fields) {
+    field_depth = std::max(field_depth, this->info(spec.type).value_depth);
+  }
   std::uint64_t bits = 0;
   std::uint32_t align = 1;
   info.layout_valid =
@@ -304,6 +322,7 @@ TypeId TypeTable::union_type(std::string key, std::string display_name,
   if (info.layout_valid) {
     info.bits = bits;
     info.align = align;
+    info.value_depth = field_depth + 1;
   } else {
     info.fields.clear();
     info.bits = 0;
@@ -616,8 +635,10 @@ void TypeTable::complete_struct(TypeId id, const std::vector<StructFieldSpec>& f
   info.is_nomove = is_nomove;
   info.fields.clear();
   bool has_infer = false;
+  std::uint32_t field_depth = 0;
   for (const StructFieldSpec& spec : fields) {
     has_infer = has_infer || contains_infer(spec.type);
+    field_depth = std::max(field_depth, this->info(spec.type).value_depth);
   }
   if (has_infer) {
     info.contains_infer = true;
@@ -625,6 +646,7 @@ void TypeTable::complete_struct(TypeId id, const std::vector<StructFieldSpec>& f
     info.is_complete = false;
     info.bits = 0;
     info.align = 1;
+    info.value_depth = field_depth + 1;
     for (const StructFieldSpec& spec : fields) {
       info.fields.push_back({spec.name, spec.type, 0, spec.is_private, spec.is_weak,
                              spec.is_const});
@@ -639,10 +661,12 @@ void TypeTable::complete_struct(TypeId id, const std::vector<StructFieldSpec>& f
   if (info.layout_valid) {
     info.bits = bits;
     info.align = align;
+    info.value_depth = field_depth + 1;
   } else {
     info.fields.clear();
     info.bits = 0;
     info.align = 1;
+    info.value_depth = 0;
   }
   info.is_complete = info.layout_valid;
 }
@@ -747,9 +771,11 @@ void TypeTable::complete_variant(TypeId id,
   info.kind = TypeKind::Variant;
   info.alternatives.clear();
   bool has_infer = false;
+  std::uint32_t payload_depth = 0;
   for (const VariantAlt& alt : alternatives) {
     for (TypeId payload : alt.payload) {
       if (contains_infer(payload)) has_infer = true;
+      payload_depth = std::max(payload_depth, this->info(payload).value_depth);
     }
   }
   if (has_infer) {
@@ -763,6 +789,7 @@ void TypeTable::complete_variant(TypeId id,
     info.bits = 0;
     info.align = 1;
     info.payload_offset = 0;
+    info.value_depth = payload_depth + 1;
     return;
   }
   info.contains_infer = false;
@@ -816,6 +843,7 @@ void TypeTable::complete_variant(TypeId id,
     info.payload_offset = static_cast<std::uint32_t>(payload_offset);
     info.bits = size * 8;
     info.align = align;
+    info.value_depth = payload_depth + 1;
   } else if (payload_pending) {
     // A payload aggregate is declared but not laid out yet (for example a Result/Option
     // instantiated from an interface method signature before aggregate bodies complete).
@@ -827,7 +855,9 @@ void TypeTable::complete_variant(TypeId id,
     }
     info.payload_offset = 0;
     info.bits = 0;
+    info.value_depth = payload_depth + 1;
   } else {
+    info.value_depth = 0;
     info.alternatives.clear();
     info.payload_offset = 0;
     info.bits = 0;

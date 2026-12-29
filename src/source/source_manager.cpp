@@ -14,6 +14,8 @@
 #include <iterator>
 #include <system_error>
 
+#include "config/compiler_limits.hpp"
+
 namespace muc {
 namespace {
 
@@ -53,6 +55,7 @@ FileId SourceManager::add_file(std::string path, std::string contents, bool synt
   file.contents = normalize_newlines(std::move(contents));
   file.line_starts = build_line_starts(file.contents);
   file.synthetic = synthetic;
+  total_source_bytes_ += file.contents.size();
   files_.push_back(std::move(file));
   return FileId{id};
 }
@@ -68,6 +71,23 @@ Result<FileId, LoadError> SourceManager::load_file(const std::filesystem::path& 
     return Result<FileId, LoadError>::err(
         {LoadErrorKind::NotAFile, "not a regular file: " + path.string()});
   }
+  const auto make_too_large = [&](std::uint64_t size, std::uint64_t limit) {
+    return Result<FileId, LoadError>::err(
+        {LoadErrorKind::TooLarge,
+         "source file '" + path.string() + "' is " + std::to_string(size) +
+             " bytes; the limit is " + std::to_string(limit) + " bytes (" +
+             std::to_string(limit / (1024 * 1024)) + " MiB)"});
+  };
+  // Check the size before reading so an oversized file never enters memory.
+  std::error_code size_ec;
+  const auto size = std::filesystem::file_size(path, size_ec);
+  if (!size_ec && size > kMaxSourceBytes) return make_too_large(size, kMaxSourceBytes);
+  if (total_source_bytes_ >= kMaxTotalSourceBytes) {
+    return Result<FileId, LoadError>::err(
+        {LoadErrorKind::TooLarge,
+         "total source size exceeds the " +
+             std::to_string(kMaxTotalSourceBytes / (1024 * 1024)) + " MiB limit"});
+  }
 
   std::ifstream input(path, std::ios::binary);
   if (!input) {
@@ -79,6 +99,15 @@ Result<FileId, LoadError> SourceManager::load_file(const std::filesystem::path& 
   if (input.bad()) {
     return Result<FileId, LoadError>::err(
         {LoadErrorKind::Io, "cannot read source file: " + path.string()});
+  }
+  if (contents.size() > kMaxSourceBytes) {
+    return make_too_large(contents.size(), kMaxSourceBytes);
+  }
+  if (contents.size() > kMaxTotalSourceBytes - total_source_bytes_) {
+    return Result<FileId, LoadError>::err(
+        {LoadErrorKind::TooLarge,
+         "total source size exceeds the " +
+             std::to_string(kMaxTotalSourceBytes / (1024 * 1024)) + " MiB limit"});
   }
   return Result<FileId, LoadError>::ok(add_file(path.string(), std::move(contents)));
 }

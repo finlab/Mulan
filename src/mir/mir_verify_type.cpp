@@ -428,27 +428,26 @@ namespace mir_verify_detail {
   bool Verifier::require_place_checks(const mir::MirFunction& function, const mir::Place& place,
                             bool unsafe, const Verifier::CheckState& state) {
     mir::Place prefix{place.local, {}};
+    std::optional<TypeId> prefix_type = local_type(function, place.local);
+    std::string path;
     for (const mir::Projection& projection : place.projections) {
       if (projection.kind == mir::Projection::Kind::Index ||
           projection.kind == mir::Projection::Kind::DynamicIndex) {
         if (!unsafe && options_.bounds_checks) {
           bool statically_safe = false;
           if (projection.kind == mir::Projection::Kind::Index) {
-            const std::optional<TypeId> array_type =
-                lenient_place_type(function, prefix);
             const std::optional<std::uint64_t> constant =
                 constant_of(state, projection.index.value());
-            if (array_type.has_value() && types_.kind(*array_type) == TypeKind::Array &&
+            if (prefix_type.has_value() && types_.kind(*prefix_type) == TypeKind::Array &&
                 constant.has_value()) {
               const std::int64_t value = static_cast<std::int64_t>(*constant);
               statically_safe = value >= 0 &&
                                 static_cast<std::uint64_t>(value) <
-                                    types_.info(*array_type).length;
+                                    types_.info(*prefix_type).length;
             }
           }
           if (!statically_safe) {
-            const CheckKey key{CheckKey::Kind::Bounds, prefix.local.value(),
-                               place_path(prefix),
+            const CheckKey key{CheckKey::Kind::Bounds, prefix.local.value(), path,
                                projection.index.valid() ? projection.index.value() : 0};
             if (!check_key_available(state, key)) {
               return fail("indexed access without a preceding bounds check");
@@ -457,9 +456,8 @@ namespace mir_verify_detail {
         }
       } else if (projection.kind == mir::Projection::Kind::Deref ||
                  projection.kind == mir::Projection::Kind::PtrIndex) {
-        const std::optional<TypeId> type = lenient_place_type(function, prefix);
         const bool class_deref = projection.kind == mir::Projection::Kind::Deref &&
-                                 type.has_value() && types_.is_class(*type);
+                                 prefix_type.has_value() && types_.is_class(*prefix_type);
         if (class_deref) {
           if (!unsafe && options_.null_checks) {
             const bool receiver_only =
@@ -467,8 +465,7 @@ namespace mir_verify_detail {
                 prefix.local.value() < function.locals.size() &&
                 function.locals[prefix.local.value()].is_receiver;
             if (!receiver_only) {
-              const CheckKey key{CheckKey::Kind::Null, prefix.local.value(),
-                                 place_path(prefix), ~0u};
+              const CheckKey key{CheckKey::Kind::Null, prefix.local.value(), path, ~0u};
               if (!check_key_available(state, key)) {
                 return fail("class dereference without a preceding null check");
               }
@@ -491,6 +488,63 @@ namespace mir_verify_detail {
         }
       }
       prefix.projections.push_back(projection);
+      append_projection_key(path, projection);
+      // Advance the prefix type one projection at a time: recomputing the whole prefix
+      // type and path for every projection made long access chains cubic.
+      if (!prefix_type.has_value()) continue;
+      TypeId type = *prefix_type;
+      if (!types_.valid(type)) {
+        prefix_type = std::nullopt;
+        continue;
+      }
+      switch (projection.kind) {
+        case mir::Projection::Kind::Index:
+          prefix_type = types_.kind(type) == TypeKind::Array
+                            ? std::optional<TypeId>(types_.info(type).element)
+                            : std::nullopt;
+          break;
+        case mir::Projection::Kind::DynamicIndex:
+          prefix_type = types_.kind(type) == TypeKind::DynamicArray
+                            ? std::optional<TypeId>(types_.info(type).element)
+                            : std::nullopt;
+          break;
+        case mir::Projection::Kind::Deref:
+        case mir::Projection::Kind::PtrIndex:
+          if (types_.is_class(type)) break;
+          prefix_type = types_.is_pointer(type)
+                            ? std::optional<TypeId>(types_.info(type).element)
+                            : std::nullopt;
+          break;
+        case mir::Projection::Kind::Field: {
+          const TypeKind kind = types_.kind(type);
+          if ((kind != TypeKind::Struct && kind != TypeKind::Union &&
+               kind != TypeKind::Class) ||
+              projection.field >= types_.info(type).fields.size()) {
+            prefix_type = std::nullopt;
+            break;
+          }
+          prefix_type = types_.info(type).fields[projection.field].type;
+          break;
+        }
+        case mir::Projection::Kind::VariantTag:
+          prefix_type = types_.int_type();
+          break;
+        case mir::Projection::Kind::VariantPayload: {
+          if (types_.kind(type) != TypeKind::Variant) {
+            prefix_type = std::nullopt;
+            break;
+          }
+          const TypeInfo& info = types_.info(type);
+          if (projection.field >= info.alternatives.size() ||
+              projection.payload_index >=
+                  info.alternatives[projection.field].payload.size()) {
+            prefix_type = std::nullopt;
+            break;
+          }
+          prefix_type = info.alternatives[projection.field].payload[projection.payload_index];
+          break;
+        }
+      }
     }
     return true;
   }

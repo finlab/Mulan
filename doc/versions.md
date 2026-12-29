@@ -6690,6 +6690,34 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 956 — 2026-12-29
+
+Add hard input and recursion boundaries across the compiler so oversized or deeply nested
+source is rejected with diagnostics instead of exhausting memory or the C++ stack.
+
+- New `config/compiler_limits.hpp`: per-file source limit 16 MiB, total loaded source 64 MiB,
+  2,000,000 tokens per file, 1024 units, default parser/HIR nesting 256 (hard ceiling 512),
+  static type value depth 256, interface inheritance depth 256, generic instantiation count
+  4096 (in addition to the existing 256 nested-generic limit and 256 alias depth).
+- Source/lexer/loader: oversized files are rejected from `file_size` before reading;
+  `load_file` tracks total source bytes; the lexer reports `E_LEX_TOO_MANY_TOKENS`; the unit
+  loader reports `E_UNIT_LIMIT` once the unit count is exceeded.
+- Parser: postfix chains (`->`, `.`, `[]`, `()`, `as`, `?`) and `|` constraint chains count
+  against the nesting limit; nested anonymous unions now enter the nesting guard.
+- HIR builder: `resolve_place` and `guess_place_is_const` are depth-limited; aggregate
+  completion rejects value nesting deeper than 256 (including generic instances) by clearing
+  fields so later recursive trait walkers stay shallow; interface inheritance depth is
+  checked by a Kahn pass before transitive validation, whose closure walk is now iterative;
+  a total generic instantiation budget stops exponentially branching recursive generics.
+- MIR verifier: `require_place_checks` walks place prefixes incrementally instead of
+  recomputing prefix type/path per projection (long access chains were cubic).
+- New diagnostics: `E_SOURCE_TOO_LARGE`, `E_LEX_TOO_MANY_TOKENS`, `E_UNIT_LIMIT`,
+  `E_LIMIT_EXCEEDED`. New regression error cases: `expr_chain_too_long`,
+  `type_depth_limit`, `iface_depth_limit`, `generic_instantiation_limit`,
+  `constraint_or_chain_too_long`; new unit tests for source size, token limit, parser
+  postfix/constraint chains, unit limit, and type value depth. Full CTest 349/349 (unit
+  718/718, regression 1724/1724).
+
 #### build 955 — 2026-12-29
 
 Follow-up to build 954: the remaining quadratic costs on the same large generated files.

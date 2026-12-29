@@ -149,6 +149,7 @@ const TypeInfo& TypeTable::info(TypeId id) const {
         type.bits = element.bits * type.length;
         type.align = element.align;
         type.is_complete = true;
+        type.value_depth = element.value_depth + 1;
       }
     }
   }

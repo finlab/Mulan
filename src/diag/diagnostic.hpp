@@ -187,6 +187,10 @@ enum class DiagId : std::uint16_t {
   QuestionOptionInResult,
   QuestionResultInOption,
   QuestionOutsideResultFn,
+  SourceTooLarge,
+  LexTooManyTokens,
+  UnitLimit,
+  LimitExceeded,
   Count,
 };
 

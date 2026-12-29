@@ -918,6 +918,19 @@ MU_TEST(parser, honors_a_custom_nesting_limit) {
   CHECK(parsed.reports(muc::DiagId::ParseNestingTooDeep));
 }
 
+MU_TEST(parser, rejects_excessive_postfix_chains) {
+  Parsed parsed("int f(int x) { return x.a.b.c.d.e; }\n", 4);
+  CHECK(parsed.reports(muc::DiagId::SemaUnsupported));
+}
+
+MU_TEST(parser, rejects_excessive_constraint_or_chains) {
+  std::string text = "int f<T>() where T: A";
+  for (int i = 0; i < 40; ++i) text += " | A";
+  text += " { return 0; }\n";
+  Parsed parsed(text, 8);
+  CHECK(parsed.reports(muc::DiagId::ParseNestingTooDeep));
+}
+
 MU_TEST(parser, fstring_unicode_escape_is_literal_text) {
   Parsed parsed(R"(String f(int n) { return f"\u{1F600}{{{n}}}"; })");
   CHECK(!parsed.diag.has_errors());

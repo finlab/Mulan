@@ -31,7 +31,15 @@ bool Parser::at_primitive_type() const { return is_primitive_kind(peek().kind); 
 
 ast::ConstraintExpr* Parser::parse_constraint() {
   ast::ConstraintExpr* left = parse_constraint_term();
-  while (left != nullptr && match(TokenKind::Pipe)) {
+  std::size_t links = 0;
+  while (left != nullptr && at(TokenKind::Pipe)) {
+    if (++links >= max_nesting_) {
+      error(peek(), DiagId::ParseNestingTooDeep,
+            "constraint nesting exceeds the " + std::to_string(max_nesting_) +
+                "-level limit");
+      return nullptr;
+    }
+    advance();
     ast::ConstraintExpr* right = parse_constraint_term();
     if (right == nullptr) return nullptr;
     left = program_.make<ast::ConstraintExpr>(
