@@ -6690,6 +6690,18 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 957 — 2026-12-29
+
+Describe dynamic-array debug types: `T[]` now maps to a pointer to a `muc_array<T>` header
+structure instead of a pointer to an opaque type.
+
+- `codegen/debug_info.cpp`: new `di_array_header()` emits the runtime block header fixed by
+  S02.2.R02 / runtime-abi §14: `rc: u64 @0`, `len: u64 @8`, `data: T[unspecified]` at the
+  element-aligned offset after the 16-byte header. The flexible array member uses an
+  unspecified count (-1), so debuggers can show the length and index the elements.
+- New unit test `codegen.emits_debug_dynamic_array_header`; inspected with `llvm-dwarfdump`.
+  Full CTest 349/349 (unit 719/719).
+
 #### build 956 — 2026-12-29
 
 Add hard input and recursion boundaries across the compiler so oversized or deeply nested

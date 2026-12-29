@@ -75,6 +75,7 @@ class DebugInfoBuilder {
   [[nodiscard]] llvm::DIType* di_handle_struct(TypeId id, llvm::StringRef name,
                                                const TypeInfo& info,
                                                std::initializer_list<llvm::StringRef> members);
+  [[nodiscard]] llvm::DIType* di_array_header(llvm::StringRef name, const TypeInfo& info);
   [[nodiscard]] llvm::DIType* di_variant(TypeId id, llvm::StringRef name,
                                          const TypeInfo& info);
   [[nodiscard]] llvm::DIType* forward_decl(TypeId id, llvm::StringRef name, bool is_union);

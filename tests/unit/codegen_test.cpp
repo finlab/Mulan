@@ -193,6 +193,27 @@ MU_TEST(codegen, emits_debug_composite_types) {
   CHECK(ir.find("!DIDerivedType(tag: DW_TAG_const_type") != std::string::npos);
 }
 
+MU_TEST(codegen, emits_debug_dynamic_array_header) {
+  Emitted emitted(
+      "int main() {\n"
+      "  int[] values = [1, 2, 3];\n"
+      "  return values[0] - 1;\n"
+      "}\n",
+      muc::host_target(), {}, muc::OptLevel::O0, /*debug_info=*/true);
+  CHECK(!emitted.diag.has_errors());
+  CHECK(emitted.result.ok);
+  if (!emitted.result.ok) return;
+  const std::string& ir = emitted.result.ir;
+  // T[] points at the RC block header {rc, len, data...}; the header is described as a
+  // structure with a flexible array member rather than an opaque pointer.
+  CHECK(ir.find("!DICompositeType(tag: DW_TAG_structure_type, name: \"muc_array<int>\"") !=
+        std::string::npos);
+  CHECK(ir.find("!DIDerivedType(tag: DW_TAG_member, name: \"rc\"") != std::string::npos);
+  CHECK(ir.find("!DIDerivedType(tag: DW_TAG_member, name: \"len\"") != std::string::npos);
+  CHECK(ir.find("!DIDerivedType(tag: DW_TAG_member, name: \"data\"") != std::string::npos);
+  CHECK(ir.find("!DISubrange(count: -1") != std::string::npos);
+}
+
 MU_TEST(codegen, emits_anonymous_union_debug_as_unnamed) {
   Emitted emitted(
       "struct S { union { int i; float f; }; int tag; }\n"

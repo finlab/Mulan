@@ -8,6 +8,7 @@
 
 #include "codegen/debug_info.hpp"
 
+#include <algorithm>
 #include <string_view>
 
 #include <llvm/BinaryFormat/Dwarf.h>
@@ -114,9 +115,8 @@ llvm::DIType* DebugInfoBuilder::di_type(TypeId id) {
       break;
     }
     case TypeKind::DynamicArray: {
-      // The runtime descriptor of a dynamic array is not a language-level layout yet.
-      llvm::DIType* opaque = builder_.createUnspecifiedType(name);
-      result = builder_.createPointerType(opaque, info.bits,
+      // T[] is a handle to an RC block { rc@0, len@8, data@aligned offset } (S02.2.R02).
+      result = builder_.createPointerType(di_array_header(name, info), info.bits,
                                           static_cast<std::uint32_t>(info.align * 8));
       break;
     }
@@ -292,6 +292,44 @@ llvm::DIType* DebugInfoBuilder::di_handle_struct(
       builder_.getOrCreateArray(elements), 0, nullptr, name);
   cache_[id.value()] = result;
   return result;
+}
+
+llvm::DIType* DebugInfoBuilder::di_array_header(llvm::StringRef name, const TypeInfo& info) {
+  if (file_ == nullptr || scope_ == nullptr) return builder_.createUnspecifiedType(name);
+  // Runtime block layout (S02.2.R02, runtime-abi §14): a 16-byte header {rc, len} followed
+  // by the element data at the element-aligned data offset.
+  const bool has_element = types_.valid(info.element);
+  const std::uint64_t element_align =
+      has_element && types_.info(info.element).align != 0 ? types_.info(info.element).align
+                                                          : 1;
+  const std::uint64_t data_offset =
+      ((16 + element_align - 1) / element_align) * element_align;
+  const std::uint64_t block_align = std::max<std::uint64_t>(16, element_align);
+  llvm::DIType* word = builder_.createBasicType("u64", 64, llvm::dwarf::DW_ATE_unsigned);
+  std::vector<llvm::Metadata*> members;
+  members.push_back(builder_.createMemberType(
+      scope_, "rc", file_, 0, 64, 64, 0, llvm::DINode::FlagZero, word));
+  members.push_back(builder_.createMemberType(
+      scope_, "len", file_, 0, 64, 64, 64, llvm::DINode::FlagZero, word));
+  if (llvm::DIType* element = di_type(info.element); element != nullptr) {
+    // Flexible array member: count -1 is DWARF's unspecified count, as for a C FAM.
+    std::vector<llvm::Metadata*> subscripts;
+    subscripts.push_back(builder_.getOrCreateSubrange(0, -1));
+    llvm::DIType* data = builder_.createArrayType(
+        0, static_cast<std::uint32_t>(element_align * 8), element,
+        builder_.getOrCreateArray(subscripts));
+    members.push_back(builder_.createMemberType(
+        scope_, "data", file_, 0, 0, static_cast<std::uint32_t>(element_align * 8),
+        data_offset * 8, llvm::DINode::FlagZero, data));
+  }
+  const std::string_view element_name =
+      has_element ? types_.name(info.element) : std::string_view{};
+  strings_.push_back("muc_array<" + std::string(element_name) + ">");
+  const llvm::StringRef header_name(strings_.back());
+  return builder_.createStructType(
+      scope_, header_name, file_, 0, data_offset * 8,
+      static_cast<std::uint32_t>(block_align * 8), llvm::DINode::FlagZero, nullptr,
+      builder_.getOrCreateArray(members), 0, nullptr, header_name);
 }
 
 llvm::DISubroutineType* DebugInfoBuilder::signature(const mir::MirFunction& function) {
