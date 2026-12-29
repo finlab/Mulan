@@ -34,10 +34,7 @@ def main() -> int:
         stderr=subprocess.PIPE,
     )
     time.sleep(0.6)
-    assert proc.stdin is not None
-    proc.stdin.write(b"HELLO\n")
-    proc.stdin.close()
-    out, err = proc.communicate(timeout=20)
+    out, err = proc.communicate(input=b"HELLO\n", timeout=20)
     text = out.decode("utf-8", errors="replace")
     sys.stderr.write(err.decode("utf-8", errors="replace"))
     if proc.returncode != 0 or "main got len=5" not in text:
