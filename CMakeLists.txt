@@ -429,11 +429,14 @@ if(MUC_BUILD_TESTS)
               "${CMAKE_CURRENT_SOURCE_DIR}/tests/regression/run.py"
               --muc "$<TARGET_FILE:muc>" --jobs "${MUC_REGRESSION_JOBS}")
     # The default is table-driven unwinding; keep the transitional pending lowering covered
-    # until it is removed.
-    add_test(NAME regression_pending
-      COMMAND Python3::Interpreter
-              "${CMAKE_CURRENT_SOURCE_DIR}/tests/regression/run.py"
-              --muc "$<TARGET_FILE:muc>" --eh pending --jobs "${MUC_REGRESSION_JOBS}")
+    # until it is removed. macOS hosted runners are scarce and slow; pending lowering is
+    # platform-independent and stays covered by the Linux/Windows jobs.
+    if(NOT APPLE)
+      add_test(NAME regression_pending
+        COMMAND Python3::Interpreter
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/regression/run.py"
+                --muc "$<TARGET_FILE:muc>" --eh pending --jobs "${MUC_REGRESSION_JOBS}")
+    endif()
     if(NOT APPLE)
       add_test(NAME cli_stdin_cancel_preserves_input
         COMMAND Python3::Interpreter
