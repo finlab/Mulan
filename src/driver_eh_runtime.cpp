@@ -353,7 +353,10 @@ bool ensure_task_runtime(const TargetInfo& target, const std::string& cc,
     const std::filesystem::path temporary = object.string() + ".tmp";
     const std::string pthread = windows ? "" : " -pthread";
     const std::string debug_flag = debug_assertions ? " -DMUC_TASK_DEBUG=1" : "";
-    const std::string command = shell_quote(cc) + " -c -O2" + debug_flag + " -I " +
+    // -fno-omit-frame-pointer keeps the suspended-task backtrace walk working through
+    // runtime C frames (the deadlock watchdog reads saved frames of blocked tasks).
+    const std::string command = shell_quote(cc) + " -c -O2 -fno-omit-frame-pointer" +
+                                debug_flag + " -I " +
                                 shell_quote(directory.string()) + pthread + " " +
                                 shell_quote(input.string()) + " -o " +
                                 shell_quote(temporary.string());

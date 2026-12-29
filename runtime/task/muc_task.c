@@ -135,6 +135,8 @@ struct MucTask {
   MucTask* ready_next;
   MucTask* ready_prev;
   MucTask* wait_next;  // intrusive link in a wait queue (join/sync)
+  MucTask* live_next;  // intrusive list of live carrier tasks (deadlock diagnostics)
+  MucTask* live_prev;
   MucTask* waiters;    // tasks blocked in join on this task
   int exception_present;
   const void* exception_type;
@@ -200,6 +202,7 @@ typedef struct MucRuntime {
   uint64_t root_task_id;
   size_t default_stack_bytes;
   size_t live_tasks;
+  MucTask* live_task_list;  // live carrier tasks (blocked-task stack traces)
   size_t running_tasks;
   uint64_t preempt_quantum_ns;  // cooperative safepoint preemption time slice (0 = off)
   uint64_t activity_epoch;      // bumped on every dispatch/wake/enqueue (deadlock watchdog)
@@ -222,6 +225,27 @@ static _Thread_local MucTask* volatile tls_current = NULL;
 static _Thread_local MucExcState tls_exc_fallback;
 
 static int stack_commit_range(void* low, size_t bytes);
+
+// Intrusive list of live carrier tasks, maintained under the scheduler lock, used by the
+// deadlock watchdog to print the saved stack of each blocked task. Thread-root tasks
+// (std.thread / blocking workers) are not linked; the deadlock snapshot has none live.
+static void live_task_link_locked(MucTask* task) {
+  task->live_prev = NULL;
+  task->live_next = g_runtime.live_task_list;
+  if (g_runtime.live_task_list != NULL) g_runtime.live_task_list->live_prev = task;
+  g_runtime.live_task_list = task;
+}
+
+static void live_task_unlink_locked(MucTask* task) {
+  if (task->live_prev != NULL) {
+    task->live_prev->live_next = task->live_next;
+  } else if (g_runtime.live_task_list == task) {
+    g_runtime.live_task_list = task->live_next;
+  }
+  if (task->live_next != NULL) task->live_next->live_prev = task->live_prev;
+  task->live_prev = NULL;
+  task->live_next = NULL;
+}
 
 #if defined(_WIN32)
 static LONG CALLBACK task_stack_guard_handler(PEXCEPTION_POINTERS info) {
@@ -1564,6 +1588,7 @@ static MucTask* carrier_after_task_locked(MucTask* task) {
     wake_waiters_locked(&task->waiters);
     if (task->detached) {
       if (g_runtime.live_tasks > 0) --g_runtime.live_tasks;
+      live_task_unlink_locked(task);
       return task;
     }
   }
@@ -1776,6 +1801,50 @@ static void monitor_watchdog_check(void) {
   }
 }
 
+// Prints the saved stack (raw return addresses, innermost first) of every blocked carrier
+// task plus the main root task when it is blocked. Called from the deadlock watchdog just
+// before abort; the deadlock snapshot is stable, so reading saved contexts cannot race a
+// resume. Frame-pointer walk; the driver compiles the runtime with
+// -fno-omit-frame-pointer and codegen emits frame-pointer=all.
+#define MUC_DEADLOCK_TRACE_FRAMES 16u
+#define MUC_DEADLOCK_TRACE_TASKS 16u
+
+static void print_blocked_task_stack(uint64_t id, const MucTask* task) {
+  uintptr_t frames[MUC_DEADLOCK_TRACE_FRAMES];
+  const size_t count = muc_task_suspended_backtrace(task, frames, MUC_DEADLOCK_TRACE_FRAMES);
+  if (count == 0) {
+    fprintf(stderr, "muc: watchdog:   task %llu blocked (no saved stack)\n",
+            (unsigned long long)id);
+    return;
+  }
+  fprintf(stderr, "muc: watchdog:   task %llu blocked (%zu frames):",
+          (unsigned long long)id, count);
+  for (size_t i = 0; i < count; ++i) fprintf(stderr, " %p", (void*)frames[i]);
+  fprintf(stderr, "\n");
+}
+
+static void dump_blocked_task_stacks(void) {
+  mutex_lock(&g_runtime.lock);
+  size_t shown = 0;
+  int more = 0;
+  for (MucTask* task = g_runtime.live_task_list; task != NULL; task = task->live_next) {
+    if (task->state != MUC_TASK_BLOCKED) continue;
+    if (shown >= MUC_DEADLOCK_TRACE_TASKS) {
+      more = 1;
+      break;
+    }
+    print_blocked_task_stack(task->id, task);
+    ++shown;
+  }
+  if (g_runtime.root_task.state == MUC_TASK_BLOCKED) {
+    print_blocked_task_stack(g_runtime.root_task.id, &g_runtime.root_task);
+    ++shown;
+  }
+  if (more) fprintf(stderr, "muc: watchdog:   (more blocked tasks omitted)\n");
+  if (shown == 0) fprintf(stderr, "muc: watchdog:   no blocked task to trace\n");
+  mutex_unlock(&g_runtime.lock);
+}
+
 // Deadlock watchdog: a "candidate" snapshot is one where nothing can make progress:
 //   - scheduler: no ready task, no running carrier task, the main root task not READY,
 //     no live user std.thread root, and at least one blocked task (live tasks or a blocked
@@ -1834,6 +1903,7 @@ static void monitor_deadlock_check(uint64_t now) {
           "muc: watchdog: deadlock detected: all tasks are blocked and no timer, I/O "
           "waiter or blocking job can wake them (live tasks: %llu)\n",
           (unsigned long long)live);
+  dump_blocked_task_stacks();
   fflush(stderr);
   abort();
 }
@@ -2997,6 +3067,7 @@ static MucTaskStatus spawn_task(MucTaskEntry entry, void* argument,
   mutex_lock(&g_runtime.lock);
   task->id = g_runtime.next_task_id++;
   ++g_runtime.live_tasks;
+  live_task_link_locked(task);
   enqueue_task_locked(task);
   mutex_unlock(&g_runtime.lock);
   *out_task = task;
@@ -3226,6 +3297,7 @@ MucTaskStatus muc_task_join(MucTask* task, MucTaskException* out_exception) {
     task->exception_drop = NULL;
   }
   if (g_runtime.live_tasks > 0) --g_runtime.live_tasks;
+  live_task_unlink_locked(task);
   mutex_unlock(&g_runtime.lock);
   // Release a discarded boundary exception outside the scheduler lock: the dynamic
   // drop hook may call into Mulan code.
@@ -3347,6 +3419,119 @@ size_t muc_task_current_stack_remaining(void) {
   }
 #endif
   return sp > limit ? (size_t)(sp - limit) : 0;
+}
+
+#if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
+// Windows x64: walk the saved context with the system unwinder (RtlVirtualUnwind) using
+// the PE unwind info. Frame-pointer chains are not available here: GCC on MinGW keeps RBP
+// as an SEH frame base (rbp = rsp + constant) instead of a classic [rbp]=prev/[rbp+8]=ret
+// chain.
+static size_t suspended_task_backtrace_windows(const MucTask* task, uintptr_t* frames,
+                                               size_t max_frames) {
+  const uintptr_t base = (uintptr_t)task->context.sp;
+  if (base == 0) return 0;
+  const uintptr_t low = (uintptr_t)task->stack.stack_low;
+  const uintptr_t high = (uintptr_t)task->stack.stack_high;
+  CONTEXT context;
+  memset(&context, 0, sizeof(context));
+  context.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER | CONTEXT_FLOATING_POINT;
+  // Saved frame (muc_context_x86_64.S, _WIN32): xmm6-xmm15 at sp+0..159, r15..rbp at
+  // sp+176..232, return address at sp+240.
+  context.Rip = *(DWORD64*)(base + 240);
+  context.Rsp = (DWORD64)(base + 248);
+  context.Rbp = *(DWORD64*)(base + 232);
+  context.Rbx = *(DWORD64*)(base + 224);
+  context.Rdi = *(DWORD64*)(base + 216);
+  context.Rsi = *(DWORD64*)(base + 208);
+  context.R12 = *(DWORD64*)(base + 200);
+  context.R13 = *(DWORD64*)(base + 192);
+  context.R14 = *(DWORD64*)(base + 184);
+  context.R15 = *(DWORD64*)(base + 176);
+  memcpy(&context.Xmm6, (const void*)base, sizeof(M128A) * 10u);
+  context.MxCsr = *(const DWORD*)(base + 160);
+
+  size_t count = 0;
+  while (count < max_frames && context.Rip != 0) {
+    frames[count++] = (uintptr_t)context.Rip;
+    DWORD64 image_base = 0;
+    PRUNTIME_FUNCTION function = RtlLookupFunctionEntry(context.Rip, &image_base, NULL);
+    if (function == NULL) {
+      // Leaf function: the return address is at the top of the stack.
+      if (context.Rsp < low || high < 8 || context.Rsp > high - 8) break;
+      const DWORD64 next = *(const DWORD64*)context.Rsp;
+      context.Rsp += 8;
+      context.Rip = next;
+      continue;
+    }
+    PVOID handler_data = NULL;
+    DWORD64 establisher_frame = 0;
+    KNONVOLATILE_CONTEXT_POINTERS nonvolatile;
+    memset(&nonvolatile, 0, sizeof(nonvolatile));
+    RtlVirtualUnwind(UNW_FLAG_NHANDLER, image_base, context.Rip, function, &context,
+                     &handler_data, &establisher_frame, &nonvolatile);
+    if (context.Rsp < low || context.Rsp > high) break;
+  }
+  return count;
+}
+#else
+// System V x86_64 and aarch64 (Linux): walk the frame-pointer chain from the saved switch
+// frame (runtime compiled with -fno-omit-frame-pointer, generated code frame-pointer=all).
+// Returns (pc, fp) reconstructed from muc_ctx_switch's saved frame.
+static int suspended_frame_start(const MucTask* task, uintptr_t* out_pc, uintptr_t* out_fp) {
+  const uintptr_t sp = (uintptr_t)task->context.sp;
+  if (sp == 0) return 0;
+#if defined(__x86_64__)
+  // x86_64 System V switch: pushes rbp,rbx,r12-r15 (48 bytes), then sub rsp,16.
+  // The return address is at sp+64 and the saved rbp at sp+56.
+  *out_pc = *(const uintptr_t*)(sp + 64);
+  *out_fp = *(const uintptr_t*)(sp + 56);
+#elif defined(__aarch64__)
+  // aarch64 switch: 176-byte frame holding x19-x30, d8-d15, fpcr/fpsr; saved x29 at
+  // sp+80 and the return address (x30) at sp+88.
+  *out_pc = *(const uintptr_t*)(sp + 88);
+  *out_fp = *(const uintptr_t*)(sp + 80);
+#else
+  return 0;
+#endif
+  return *out_pc != 0;
+}
+
+static size_t suspended_task_backtrace_frame_pointers(const MucTask* task,
+                                                      uintptr_t* frames,
+                                                      size_t max_frames) {
+  uintptr_t pc = 0;
+  uintptr_t fp = 0;
+  if (!suspended_frame_start(task, &pc, &fp)) return 0;
+  const uintptr_t low = (uintptr_t)task->stack.stack_low;
+  const uintptr_t high = (uintptr_t)task->stack.stack_high;
+  size_t count = 0;
+  while (count < max_frames) {
+    frames[count++] = pc;
+    if (fp == 0 || high < 2u * sizeof(uintptr_t)) break;
+    // Frame pointers live in the task's own stack and must ascend as the chain unwinds.
+    if (fp < low || fp > high - 2u * sizeof(uintptr_t)) break;
+    if ((fp & (sizeof(uintptr_t) - 1u)) != 0) break;
+    const uintptr_t next_pc = *(const uintptr_t*)(fp + sizeof(uintptr_t));
+    const uintptr_t next_fp = *(const uintptr_t*)(fp);
+    if (next_pc == 0) break;
+    if (next_fp != 0 && next_fp <= fp) break;
+    pc = next_pc;
+    fp = next_fp;
+  }
+  return count;
+}
+#endif
+
+size_t muc_task_suspended_backtrace(const MucTask* task, uintptr_t* frames,
+                                    size_t max_frames) {
+  if (task == NULL || frames == NULL || max_frames == 0) return 0;
+  if (!g_runtime.initialized) return 0;
+  if (task->state != MUC_TASK_BLOCKED) return 0;
+#if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
+  return suspended_task_backtrace_windows(task, frames, max_frames);
+#else
+  return suspended_task_backtrace_frame_pointers(task, frames, max_frames);
+#endif
 }
 
 // Function-entry safepoint (called by generated code at every function entry and by the
@@ -3940,6 +4125,7 @@ void muc_task_detach(MucTask* task) {
     task->detached = 1;
     if (task_finished_locked(task)) {
       if (g_runtime.live_tasks > 0) --g_runtime.live_tasks;
+      live_task_unlink_locked(task);
       dispose_now = 1;
     }
   }

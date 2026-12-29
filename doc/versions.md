@@ -6690,6 +6690,26 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 960 — 2026-12-29
+
+Suspended-task stack traces for the deadlock watchdog and a runtime backtrace API.
+
+- `runtime/task/muc_task.{h,c}`: new `muc_task_suspended_backtrace(task, frames, max)` captures
+  up to `max` return addresses from a blocked task's saved context (walking frame pointer /
+  PE unwind info); `MUC_TASK_RUNTIME_VERSION` 10 -> 11.
+  - Windows x64: rebuilds a CONTEXT from the saved switch frame and unwinds with
+    `RtlVirtualUnwind` (MinGW GCC keeps RBP as an SEH frame base, not a classic FP chain).
+  - Linux x86_64 / aarch64: walks the frame-pointer chain; the driver compiles the task runtime
+    with `-fno-omit-frame-pointer` (generated code already uses `frame-pointer=all`).
+- Deadlock watchdog: before aborting it now prints the saved stack (up to 16 frames, raw
+  addresses) of every blocked carrier task (up to 16 tasks) and the blocked main root task, as
+  `muc: watchdog:   task <id> blocked (N frames): ...`. The runtime keeps an intrusive list of
+  live carrier tasks (`live_task_list`) for the dump.
+- Tests: unit `task.suspended_task_backtrace_has_frames`; the 61 task-runtime unit tests pass
+  on Windows x64, Linux x86_64 (WSL) and aarch64 Linux (qemu). Windows unit 721/721, full
+  CTest 349/349. Manual deadlock probe shows per-task frames (e.g. task 2: block_current_locked
+  -> muc_task_semaphore_acquire -> muc_task_trampoline).
+
 #### build 959 — 2026-12-29
 
 Add the aarch64 Linux task-runtime backend: context-switch assembly, driver/CMake selection

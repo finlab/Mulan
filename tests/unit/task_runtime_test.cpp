@@ -2311,3 +2311,35 @@ MU_TEST(task, spawn_honours_requested_stack_bytes) {
   CHECK(rejected == nullptr);
   muc_task_runtime_shutdown();
 }
+
+namespace {
+
+struct BacktraceProbe {
+  std::atomic<int> entered{0};
+  MucTaskSemaphore gate;
+};
+
+void backtrace_blocked_entry(void* argument) {
+  auto* probe = static_cast<BacktraceProbe*>(argument);
+  probe->entered.store(1);
+  muc_task_semaphore_acquire(&probe->gate);
+}
+
+}  // namespace
+
+MU_TEST(task, suspended_task_backtrace_has_frames) {
+  CHECK_EQ(init_single(), MUC_TASK_OK);
+  BacktraceProbe probe;
+  muc_task_semaphore_init(&probe.gate, 0);
+  MucTask* task = nullptr;
+  CHECK_EQ(muc_task_spawn(backtrace_blocked_entry, &probe, 0, &task), MUC_TASK_OK);
+  for (int i = 0; i < 100 && probe.entered.load() == 0; ++i) muc_task_yield();
+  // The task is parked on the semaphore now: its saved stack must walk at least one frame.
+  std::uintptr_t frames[16] = {};
+  const size_t count = muc_task_suspended_backtrace(task, frames, 16);
+  CHECK(count > 0u);
+  if (count > 0u) CHECK(frames[0] != 0u);
+  muc_task_semaphore_release(&probe.gate);
+  CHECK_EQ(muc_task_join(task, nullptr), MUC_TASK_OK);
+  muc_task_runtime_shutdown();
+}

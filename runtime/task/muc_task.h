@@ -15,7 +15,7 @@
 extern "C" {
 #endif
 
-#define MUC_TASK_RUNTIME_VERSION 10u
+#define MUC_TASK_RUNTIME_VERSION 11u
 #define MUC_TASK_DEFAULT_STACK_BYTES (256u * 1024u)
 #define MUC_TASK_MIN_STACK_BYTES (16u * 1024u)
 #define MUC_TASK_MAX_STACK_BYTES (1024u * 1024u * 1024u)
@@ -125,6 +125,15 @@ int muc_task_current_stack_bounds(void** out_low, void** out_high);
 // Bytes between the current stack pointer estimate and the task's lower stack limit.
 // Returns 0 outside a managed task or when the estimate is below the limit.
 size_t muc_task_current_stack_remaining(void);
+
+// Captures up to `max_frames` return addresses from the saved stack of a suspended
+// (blocked) task, innermost first. Returns the number of frames written; 0 when the task
+// is null, not blocked, or has no saved context. Walks frame-pointer chains, so the
+// runtime and generated code must keep frame pointers (muc builds do). The task must not
+// resume while this runs (deadlock watchdog / tests). Addresses are raw: resolve them with
+// addr2line/objdump on the executable or a debugger.
+size_t muc_task_suspended_backtrace(const MucTask* task, uintptr_t* frames,
+                                    size_t max_frames);
 
 // Function-entry software stack check (compiler hook target in later phases). If the
 // current stack pointer is within the reserved margin of the lower stack limit, reports a
