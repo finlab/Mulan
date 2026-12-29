@@ -6690,6 +6690,21 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 964 — 2026-12-30
+
+Add `Option.expect`, `Result.expect` and `Result.expect_error` with a library exception.
+
+- `libs/std/core/utils.mu`: new `public const class ExpectationException : Exception`
+  exposing `const String message`; `Option<T>.expect(String message) move`,
+  `Result<T, E>.expect(String message) move`, and `Result<T, E>.expect_error(String message) move`
+  return the payload on the expected branch and throw `ExpectationException(message)` otherwise.
+  Messages are passed by value (eagerly evaluated); uncaught reports reuse the existing
+  `message` field convention (`uncaught ExpectationException: <message>`).
+- Tests: regression `option_result_expect` (success paths, failure branches, message contents,
+  root-interface catch, f-string message, move-only `Box` payload) and
+  `option_result_expect_uncaught` (top-level reporter text).
+- Spec: `option-result-api.md`, `errors.md`, `implementation-status.md` updated.
+
 #### build 963 — 2026-12-30
 
 Add the `std.parse` unit and freeze its API contract.

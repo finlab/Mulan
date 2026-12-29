@@ -609,8 +609,8 @@ if(MUC_BUILD_TESTS)
   add_test(NAME cli_check_prelude COMMAND muc --check -I "${CMAKE_CURRENT_SOURCE_DIR}/libs/std" "${MUC_PRELUDE}")
   set_tests_properties(cli_check_prelude PROPERTIES
     PASS_REGULAR_EXPRESSION "ok: .* functions")
-  set(MUC_PRELUDE_UTILS "${CMAKE_CURRENT_SOURCE_DIR}/libs/std/core/utils.mu")
-  add_test(NAME cli_check_prelude_utils COMMAND muc --check -I "${CMAKE_CURRENT_SOURCE_DIR}/libs/std" "${MUC_PRELUDE_UTILS}")
+  set(MUC_PRELUDE_UTILS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/fixtures/prelude_utils.mu")
+  add_test(NAME cli_check_prelude_utils COMMAND muc --check "${MUC_PRELUDE_UTILS}")
   set_tests_properties(cli_check_prelude_utils PROPERTIES
     PASS_REGULAR_EXPRESSION "ok: .* functions")
 

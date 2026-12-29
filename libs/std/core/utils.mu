@@ -13,6 +13,15 @@ use std.mem;
 
 public struct Void {}
 
+public const class ExpectationException : Exception {
+public:
+    const String message;
+
+    ExpectationException(String message)
+        : message(message) {
+    }
+}
+
 public extend Result<T, E> {
     bool is_ok() const {
         match this {
@@ -52,12 +61,28 @@ public extend Result<T, E> {
         throw InvalidOperationException();
     }
 
+    T expect(String message) move {
+        match move this {
+            Ok(item): { return item; }
+            Err(_): { throw new ExpectationException(message); }
+        }
+        throw new ExpectationException(message);
+    }
+
     E unwrap_error() move {
         match move this {
             Ok(_): { throw InvalidOperationException(); }
             Err(error): { return error; }
         }
         throw InvalidOperationException();
+    }
+
+    E expect_error(String message) move {
+        match move this {
+            Ok(_): { throw new ExpectationException(message); }
+            Err(error): { return error; }
+        }
+        throw new ExpectationException(message);
     }
 
     // Alias of `unwrap_error` matching the `unwrap` / `unwrap_or` naming family.
@@ -193,6 +218,14 @@ public extend Option<T> {
             None: { throw InvalidOperationException(); }
         }
         throw InvalidOperationException();
+    }
+
+    T expect(String message) move {
+        match move this {
+            Some(item): { return item; }
+            None: { throw new ExpectationException(message); }
+        }
+        throw new ExpectationException(message);
     }
 
     Option<U> map<U>(delegate (T) => U f) move {
