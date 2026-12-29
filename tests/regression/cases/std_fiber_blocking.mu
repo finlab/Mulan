@@ -108,14 +108,18 @@ int main() {
             if r.is_err() { puts(c"blocking timeout slow failed"); return 1; }
             Option<int> o = (move r).unwrap();
             if o.is_some() { puts(c"blocking timeout did not expire"); return 1; }
-            f.detach();
+            // Wake the parked job and wait for the job record to finish before detaching;
+            // waiting only on the body's own counter races the worker's result cleanup and
+            // the debug allocator's exit leak check.
             blocking_word = 1u;
             muc_rt_wake32((&blocking_word) as void*, -1);
             ulong spins = 0ul;
-            while done.value().load(MemoryOrder.Acquire) == 0 and spins < 100000000ul {
+            while not f.is_finished() and spins < 100000000ul {
                 spins += 1ul;
             }
+            if not f.is_finished() { puts(c"blocking timeout job lost"); return 1; }
             if done.value().load(MemoryOrder.Acquire) != 1 { puts(c"blocking timeout job lost"); return 1; }
+            f.detach();
             puts(c"blocking timeout expired ok");
         }
     }
