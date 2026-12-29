@@ -98,7 +98,7 @@ def compiler_features(muc: Path) -> set[str]:
     arch = facts.get("arch")
     os_name = facts.get("os")
     if (arch == "x86_64" and os_name in ("windows", "linux")) or (
-        arch == "aarch64" and os_name == "linux"
+        arch == "aarch64" and os_name in ("linux", "macos")
     ):
         features.add("parallel-para")
     if facts.get("os"):

@@ -370,10 +370,11 @@ if(MUC_BUILD_TESTS)
     runtime/eh/muc_eh.c
     runtime/task/descriptor_name.c
   )
-  # The task runtime ships x86_64 (Windows/System V) and aarch64 (Linux) context switches.
-  # macOS (no kqueue/futex backend yet) and other architectures keep their test targets
-  # buildable without the task-runtime tests.
-  if(NOT APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64|aarch64|arm64)$")
+  # The task runtime ships x86_64 (Windows/System V) and aarch64 (Linux/macOS) context
+  # switches. x86_64 macOS and other architectures keep their test targets buildable
+  # without the task-runtime tests.
+  if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$"
+     OR (NOT APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$"))
     if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
       set(MUC_UNIT_TASK_CONTEXT_ASM runtime/task/muc_context_aarch64.S)
     else()

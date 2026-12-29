@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Zhang Guolong
-#if !defined(_WIN32) && !defined(_GNU_SOURCE)
+#if !defined(_WIN32) && !defined(__APPLE__) && !defined(_GNU_SOURCE)
 #define _GNU_SOURCE
+#endif
+#if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)
+#define _DARWIN_C_SOURCE
 #endif
 
 // owns:      task runtime Phase 1: M:N cooperative carriers, stacks, trampoline
@@ -30,16 +33,21 @@
 #include <windows.h>
 #else
 #include <errno.h>
-#include <linux/futex.h>
 #include <pthread.h>
 #include <signal.h>
-#include <sys/epoll.h>
-#include <sys/eventfd.h>
 #include <sys/mman.h>
-#include <sys/prctl.h>
-#include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
+#if defined(__linux__)
+#include <linux/futex.h>
+#include <sys/epoll.h>
+#include <sys/eventfd.h>
+#include <sys/prctl.h>
+#include <sys/syscall.h>
+#elif defined(__APPLE__)
+#include <fcntl.h>
+#include <sys/event.h>
+#endif
 #if !defined(MAP_ANONYMOUS) && defined(MAP_ANON)
 #define MAP_ANONYMOUS MAP_ANON
 #endif
@@ -571,6 +579,40 @@ static void wait_word_block(uint32_t* word, uint32_t snapshot, uint64_t deadline
 }
 static void wait_word_wake(uint32_t* word) {
   if (g_wake_by_address_all != NULL) g_wake_by_address_all(word);
+}
+#elif defined(__APPLE__)
+// macOS has no futex syscall. Emulate the word wait with one process-wide mutex and
+// condition variable: the atomically updated word decides whether a waiter sleeps, and a
+// wake broadcasts to every waiter (each re-checks its own word).
+static pthread_mutex_t g_word_wait_mutex = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_word_wait_cond = PTHREAD_COND_INITIALIZER;
+
+static void wait_word_block(uint32_t* word, uint32_t snapshot, uint64_t deadline_ns) {
+  pthread_mutex_lock(&g_word_wait_mutex);
+  while (__atomic_load_n(word, __ATOMIC_ACQUIRE) == snapshot) {
+    if (deadline_ns == 0) {
+      pthread_cond_wait(&g_word_wait_cond, &g_word_wait_mutex);
+      continue;
+    }
+    const uint64_t now_mono = monotonic_now_ns();
+    if (now_mono >= deadline_ns) break;
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    const uint64_t real_ns =
+        (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+    const uint64_t target_ns = real_ns + (deadline_ns - now_mono);
+    ts.tv_sec = (time_t)(target_ns / 1000000000ull);
+    ts.tv_nsec = (long)(target_ns % 1000000000ull);
+    (void)pthread_cond_timedwait(&g_word_wait_cond, &g_word_wait_mutex, &ts);
+  }
+  pthread_mutex_unlock(&g_word_wait_mutex);
+}
+
+static void wait_word_wake(uint32_t* word) {
+  (void)word;
+  pthread_mutex_lock(&g_word_wait_mutex);
+  pthread_cond_broadcast(&g_word_wait_cond);
+  pthread_mutex_unlock(&g_word_wait_mutex);
 }
 #else
 static void wait_word_block(uint32_t* word, uint32_t snapshot, uint64_t deadline_ns) {
@@ -1193,8 +1235,14 @@ typedef struct MucReactor {
   HANDLE iocp;
   MucThread thread;
 #else
+#if defined(__APPLE__)
+  int kq;
+  int wake_fd;   // read end of the wake-up pipe
+  int wake_wfd;  // write end of the wake-up pipe
+#else
   int epfd;
   int wake_fd;
+#endif
   pthread_t thread;
   MucPendingKey* pending_head;
   MucPendingKey* pending_tail;
@@ -1280,6 +1328,35 @@ static int reactor_drain_pending(void) {
   return stop;
 }
 
+#if defined(__APPLE__)
+static void* reactor_thread_entry(void* argument) {
+  (void)argument;
+  struct kevent events[16];
+  for (;;) {
+    const int ready = kevent(g_reactor.kq, NULL, 0, events, 16, NULL);
+    if (ready < 0) {
+      if (errno == EINTR) continue;
+      break;
+    }
+    int stop = 0;
+    for (int i = 0; i < ready; ++i) {
+      if (events[i].filter == EVFILT_READ &&
+          (int)events[i].ident == g_reactor.wake_fd) {
+        char drain[64];
+        while (read(g_reactor.wake_fd, drain, sizeof(drain)) > 0) {
+        }
+        stop = reactor_drain_pending();
+      } else if (events[i].filter == EVFILT_READ) {
+        // EV_ONESHOT removed the watch on delivery; udata carries the completion key.
+        const uint64_t key = (uint64_t)(uintptr_t)events[i].udata;
+        if (key != 0) reactor_deliver_key(key, 0u, 0u, NULL);
+      }
+    }
+    if (stop) break;
+  }
+  return NULL;
+}
+#else
 static void* reactor_thread_entry(void* argument) {
   (void)argument;
   struct epoll_event events[16];
@@ -1309,6 +1386,7 @@ static void* reactor_thread_entry(void* argument) {
   return NULL;
 }
 #endif
+#endif
 
 // Caller holds g_runtime.wait_lock.
 static int reactor_ensure_started_locked(void) {
@@ -1320,6 +1398,35 @@ static int reactor_ensure_started_locked(void) {
   if (g_reactor.thread == NULL) {
     CloseHandle(g_reactor.iocp);
     g_reactor.iocp = NULL;
+    return 0;
+  }
+#elif defined(__APPLE__)
+  g_reactor.kq = kqueue();
+  if (g_reactor.kq < 0) return 0;
+  int fds[2];
+  if (pipe(fds) != 0) {
+    close(g_reactor.kq);
+    g_reactor.kq = -1;
+    return 0;
+  }
+  g_reactor.wake_fd = fds[0];
+  g_reactor.wake_wfd = fds[1];
+  for (int i = 0; i < 2; ++i) {
+    const int flags = fcntl(fds[i], F_GETFL, 0);
+    if (flags >= 0) (void)fcntl(fds[i], F_SETFL, flags | O_NONBLOCK);
+    (void)fcntl(fds[i], F_SETFD, FD_CLOEXEC);
+  }
+  struct kevent wake_event;
+  EV_SET(&wake_event, (uintptr_t)g_reactor.wake_fd, EVFILT_READ, EV_ADD | EV_ENABLE, 0, 0,
+         NULL);
+  if (kevent(g_reactor.kq, &wake_event, 1, NULL, 0, NULL) != 0 ||
+      pthread_create(&g_reactor.thread, NULL, reactor_thread_entry, NULL) != 0) {
+    close(g_reactor.wake_wfd);
+    close(g_reactor.wake_fd);
+    close(g_reactor.kq);
+    g_reactor.wake_wfd = -1;
+    g_reactor.wake_fd = -1;
+    g_reactor.kq = -1;
     return 0;
   }
 #else
@@ -1446,7 +1553,11 @@ void muc_rt_io_complete(uint64_t key) {
     }
     g_reactor.pending_tail = pending;
     const uint64_t one = 1;
+#if defined(__APPLE__)
+    (void)!write(g_reactor.wake_wfd, &one, sizeof(one));
+#else
     (void)!write(g_reactor.wake_fd, &one, sizeof(one));
+#endif
   }
 #endif
   mutex_unlock(&g_runtime.wait_lock);
@@ -1458,18 +1569,31 @@ MucTaskStatus muc_rt_io_watch_fd(int fd, uint64_t key) {
   (void)key;
   return MUC_TASK_ERR_INVALID_ARGUMENT;
 #else
-  if (fd < 0 || key == 0 || key > 0xffffffffull) return MUC_TASK_ERR_INVALID_ARGUMENT;
+  if (fd < 0 || key == 0) return MUC_TASK_ERR_INVALID_ARGUMENT;
   if (!g_runtime.initialized) {
     if (muc_task_runtime_init() != MUC_TASK_OK) return MUC_TASK_ERR_INVALID_ARGUMENT;
   }
   mutex_lock(&g_runtime.wait_lock);
   int ok = reactor_ensure_started_locked();
   if (ok) {
-    struct epoll_event event;
-    memset(&event, 0, sizeof(event));
-    event.events = EPOLLIN | EPOLLONESHOT;
-    event.data.u64 = (key << 32) | (uint32_t)fd;
-    if (epoll_ctl(g_reactor.epfd, EPOLL_CTL_ADD, fd, &event) != 0) ok = 0;
+#if defined(__APPLE__)
+    // EV_ONESHOT deletes the watch after the reactor retrieves the event, matching the
+    // epoll EPOLLONESHOT + EPOLL_CTL_DEL path.
+    struct kevent event;
+    EV_SET(&event, (uintptr_t)fd, EVFILT_READ, EV_ADD | EV_ENABLE | EV_ONESHOT, 0, 0,
+           (void*)(uintptr_t)key);
+    if (kevent(g_reactor.kq, &event, 1, NULL, 0, NULL) != 0) ok = 0;
+#else
+    if (key > 0xffffffffull) {
+      ok = 0;
+    } else {
+      struct epoll_event event;
+      memset(&event, 0, sizeof(event));
+      event.events = EPOLLIN | EPOLLONESHOT;
+      event.data.u64 = (key << 32) | (uint32_t)fd;
+      if (epoll_ctl(g_reactor.epfd, EPOLL_CTL_ADD, fd, &event) != 0) ok = 0;
+    }
+#endif
   }
   mutex_unlock(&g_runtime.wait_lock);
   return ok ? MUC_TASK_OK : MUC_TASK_ERR_INVALID_ARGUMENT;
@@ -1528,7 +1652,11 @@ static void reactor_shutdown(void) {
   (void)PostQueuedCompletionStatus(g_reactor.iocp, 0, 0, NULL);
 #else
   const uint64_t one = 1;
+#if defined(__APPLE__)
+  (void)!write(g_reactor.wake_wfd, &one, sizeof(one));
+#else
   (void)!write(g_reactor.wake_fd, &one, sizeof(one));
+#endif
 #endif
   mutex_unlock(&g_runtime.wait_lock);
 #if defined(_WIN32)
@@ -1543,8 +1671,14 @@ static void reactor_shutdown(void) {
   CloseHandle(g_reactor.thread);
   CloseHandle(g_reactor.iocp);
 #else
+#if defined(__APPLE__)
+  close(g_reactor.kq);
+  close(g_reactor.wake_fd);
+  close(g_reactor.wake_wfd);
+#else
   close(g_reactor.epfd);
   close(g_reactor.wake_fd);
+#endif
   MucPendingKey* pending = g_reactor.pending_head;
   while (pending != NULL) {
     MucPendingKey* next = pending->next;
@@ -2111,6 +2245,13 @@ static void main_stack_bounds(void** out_base, void** out_limit, void** out_deal
   *out_base = base;
   *out_limit = limit;
   *out_deallocation = deallocation;
+#elif defined(__APPLE__)
+  void* base = pthread_get_stackaddr_np(pthread_self());
+  const size_t size = pthread_get_stacksize_np(pthread_self());
+  if (base != NULL && size != 0) {
+    *out_limit = (void*)((char*)base - size);
+    *out_base = base;
+  }
 #elif defined(__linux__)
   pthread_attr_t attr;
   if (pthread_getattr_np(pthread_self(), &attr) == 0) {
@@ -2162,7 +2303,11 @@ static void apply_thread_name(MucOsThread* handle) {
   const size_t n = handle->name_len < 15 ? handle->name_len : 15;
   memcpy(truncated, handle->name, n);
   truncated[n] = '\0';
+#if defined(__APPLE__)
+  (void)pthread_setname_np(truncated);
+#else
   (void)prctl(PR_SET_NAME, truncated, 0, 0, 0);
+#endif
 }
 #endif
 

@@ -6690,6 +6690,28 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 962 — 2026-12-29
+
+Task runtime macOS aarch64 backend.
+
+- `runtime/task/muc_task.c`: Linux-only headers and paths gated behind `__linux__`; new
+  `__APPLE__` branches for the I/O reactor (`kqueue` + non-blocking pipe wake-up,
+  `EVFILT_READ|EV_ADD|EV_ENABLE|EV_ONESHOT` watch fds with the key in `udata`), the wait-word
+  block/wake (process-wide mutex + condvar broadcast, since macOS has no futex), root stack
+  bounds (`pthread_get_stackaddr_np`/`pthread_get_stacksize_np`) and thread names
+  (`pthread_setname_np`). Context switch, altstack SIGSEGV overflow handler, stack allocation
+  and suspended-task backtrace reuse the existing aarch64/Linux implementations.
+- `src/config/target_info.hpp`: `supports_task_runtime()` now covers aarch64 macOS
+  (x86_64 macOS and Windows ARM64 remain unsupported).
+- Tests/build: CMake enables the task-runtime unit sources on aarch64/arm64 macOS;
+  `tests/regression/run.py` adds `parallel-para` for aarch64 macOS; `target_info` and
+  `codegen` unit tests updated for the aarch64-apple-darwin target.
+- Verification is limited locally (no macOS host): Windows unit 722/722 and full CTest
+  349/349; the Apple branches were syntax-checked on WSL with clang `-D__APPLE__ -U__linux__`
+  and stub headers, and `clang -target aarch64-apple-darwin -c muc_context_aarch64.S`
+  produces a Mach-O arm64 object exporting `_muc_ctx_switch`/`_muc_ctx_root_init`. Runtime
+  behavior on macOS is expected to be validated by the `macos-arm64` CI job.
+
 #### build 961 — 2026-12-29
 
 Task stack overflow now raises a catchable `StackOverflowException` instead of aborting

@@ -113,7 +113,7 @@ MU_TEST(target, task_runtime_support_requires_implemented_backend) {
   CHECK(muc::parse_target("aarch64-unknown-linux-musl").value().supports_task_runtime());
   CHECK(!muc::parse_target("aarch64-pc-windows-msvc").value().supports_task_runtime());
   CHECK(!muc::parse_target("x86_64-apple-darwin").value().supports_task_runtime());
-  CHECK(!muc::parse_target("aarch64-apple-darwin").value().supports_task_runtime());
+  CHECK(muc::parse_target("aarch64-apple-darwin").value().supports_task_runtime());
   CHECK(!muc::parse_target("x86_64-unknown-none").value().supports_task_runtime());
   CHECK(!muc::parse_target("aarch64-unknown-none").value().supports_task_runtime());
 }

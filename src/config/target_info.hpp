@@ -79,11 +79,11 @@ struct TargetInfo {
   [[nodiscard]] bool is_64bit() const noexcept { return pointer_bits == 64; }
   [[nodiscard]] bool supports_exceptions() const noexcept { return eh_abi != EhAbi::None; }
   // The M:N task runtime backend (carriers, context switch, stack checks) exists for
-  // x86_64 Windows/Linux and aarch64 Linux. Codegen safepoints and the driver's runtime
-  // link step both gate on this fact.
+  // x86_64 Windows/Linux and aarch64 Linux/macOS. Codegen safepoints and the driver's
+  // runtime link step both gate on this fact.
   [[nodiscard]] bool supports_task_runtime() const noexcept {
     if (arch == Arch::X86_64) return os == Os::Windows || os == Os::Linux;
-    return arch == Arch::AArch64 && os == Os::Linux;
+    return arch == Arch::AArch64 && (os == Os::Linux || os == Os::MacOS);
   }
 
   // `<arch>-<vendor>-<os>[-<abi>]`, e.g. "x86_64-pc-windows-msvc", "aarch64-apple-darwin".
