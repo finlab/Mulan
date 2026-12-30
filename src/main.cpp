@@ -612,8 +612,27 @@ int build_file(const char* path, const std::string& output, const std::string& c
     }
   }
 
-  std::string link_command =
-      shell_quote(cc) + " " + shell_quote(object_path.string()) + " -o " + shell_quote(output);
+  // MinGW's linker receives command-line paths through the ANSI code page, so a UTF-8
+  // output path with non-ASCII characters cannot be opened by ld. Link to an ASCII
+  // temporary beside the object and rename the finished artifact with the filesystem API.
+  std::filesystem::path staged_output;
+  std::string link_output = output;
+#ifdef _WIN32
+  bool output_has_non_ascii = false;
+  for (const unsigned char byte : output) {
+    if (byte >= 0x80) {
+      output_has_non_ascii = true;
+      break;
+    }
+  }
+  if (front_end.target.os == muc::Os::Windows && output_has_non_ascii) {
+    staged_output = object_path;
+    staged_output.replace_extension(".link.exe");
+    link_output = staged_output.string();
+  }
+#endif
+  std::string link_command = shell_quote(cc) + " " + shell_quote(object_path.string()) +
+                             " -o " + shell_quote(link_output);
   for (const std::filesystem::path& runtime_object : runtime_objects) {
     link_command += " " + shell_quote(runtime_object.string());
   }
@@ -645,6 +664,17 @@ int build_file(const char* path, const std::string& output, const std::string& c
         "dsymutil " + shell_quote(output) + " -o " + shell_quote(dsym);
     if (run_command(dsym_command) != 0) {
       std::cerr << "muc: dsymutil failed: " << dsym_command << '\n';
+      return kExitFailure;
+    }
+  }
+  if (!staged_output.empty()) {
+    std::error_code rename_ec;
+    std::filesystem::rename(staged_output, std::filesystem::path(output), rename_ec);
+    if (rename_ec) {
+      std::cerr << "muc: cannot write output file '" << output << "': "
+                << rename_ec.message() << '\n';
+      std::error_code cleanup_ec;
+      std::filesystem::remove(staged_output, cleanup_ec);
       return kExitFailure;
     }
   }
