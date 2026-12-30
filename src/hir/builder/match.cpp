@@ -784,39 +784,11 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
   // bindings never copies a payload. It can read the scrutinee place directly instead of
   // materializing an owned copy (which would require a derived copy operation even for a
   // move-only payload).
-  std::function<bool(const ast::Expr&)> pattern_binds_by_value =
-      [&](const ast::Expr& pattern) -> bool {
-    if (pattern.kind != ast::NodeKind::Call) return false;
-    const auto& call = static_cast<const ast::CallExpr&>(pattern);
-    for (const ast::Expr* argument : call.args) {
-      if (argument == nullptr) continue;
-      if (argument->kind == ast::NodeKind::BindingRefExpr) continue;
-      if (argument->kind == ast::NodeKind::Identifier) {
-        const auto& identifier = static_cast<const ast::IdentifierExpr&>(*argument);
-        if (interner_.view(identifier.name) != "_") return true;
-        continue;
-      }
-      if (argument->kind == ast::NodeKind::Call &&
-          pattern_binds_by_value(*argument)) {
-        return true;
-      }
-    }
-    return false;
-  };
-  bool needs_payload_copy = false;
-  if (variant_match) {
-    for (const ast::MatchArmAst& arm : arm_list) {
-      if (arm.pattern != nullptr && pattern_binds_by_value(*arm.pattern)) {
-        needs_payload_copy = true;
-        break;
-      }
-    }
-  }
   const bool moved_scrutinee =
       moving_match || move_exprs_.contains(scrutinee.value()) ||
       std::holds_alternative<hir::HirMove>(unit_.expr(scrutinee).data);
   std::optional<hir::HirPlace> alias_scrutinee;
-  if (variant_match && !moved_scrutinee && !needs_payload_copy) {
+  if (variant_match && !moved_scrutinee) {
     if (const auto* read = std::get_if<hir::HirPlaceRead>(&unit_.expr(scrutinee).data)) {
       // Index projections carry resolved expression nodes; reusing the place for every
       // arm would reference the same expression node more than once, so only alias

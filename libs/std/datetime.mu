@@ -750,6 +750,10 @@ private bool pattern_is_ascii_letter(int c) {
     return (c >= 65 and c <= 90) or (c >= 97 and c <= 122);
 }
 
+private bool pattern_is_digit(int c) {
+    return c >= 48 and c <= 57;
+}
+
 private int pattern_field_bit(int c) {
     if c == 121 { return FIELD_YEAR; }    // y
     if c == 77 { return FIELD_MONTH; }    // M
@@ -777,6 +781,29 @@ private bool pattern_count_valid(int c, int count, int max_frac) {
 private bool pattern_var_single(int c, int count) {
     if count != 1 { return false; }
     return c == 77 or c == 100 or c == 68 or c == 72 or c == 109 or c == 115;
+}
+
+private bool pattern_next_is_numeric_field(String pattern, isize i) {
+    const isize n = pattern.length();
+    if i >= n { return false; }
+    const int c = pattern[i] as int;
+    if not pattern_is_ascii_letter(c) { return false; }
+    const int bit = pattern_field_bit(c);
+    return bit != 0 and bit != FIELD_OFFSET;
+}
+
+// True when the literal at pattern[i] starts with an ASCII digit, including a
+// quoted literal whose first content character is a digit.
+private bool pattern_literal_starts_digit(String pattern, isize i) {
+    const isize n = pattern.length();
+    if i >= n { return false; }
+    const int c = pattern[i] as int;
+    if pattern_is_digit(c) { return true; }
+    if c == 39 {
+        if i + 1 < n and (pattern[i + 1] as int) == 39 { return false; }
+        if i + 1 < n and pattern_is_digit(pattern[i + 1] as int) { return true; }
+    }
+    return false;
 }
 
 // Index just past the literal at pattern[i]. A quoted literal ends at its closing
@@ -814,6 +841,9 @@ private void pattern_validate_parse(String pattern, int target) {
     while i < n {
         const int c = pattern[i] as int;
         if c == 39 {
+            if prev_var and pattern_literal_starts_digit(pattern, i) {
+                throw new DateTimeException();
+            }
             i = pattern_quoted_end(pattern, i);
             prev_numeric = false;
             prev_var = false;
@@ -837,6 +867,9 @@ private void pattern_validate_parse(String pattern, int target) {
             prev_var = cur_var;
             i = j;
             continue;
+        }
+        if prev_var and pattern_is_digit(c) {
+            throw new DateTimeException();
         }
         prev_numeric = false;
         prev_var = false;
@@ -876,8 +909,10 @@ private void pattern_append_token(ref StringBuilder sb, int c, int count, Patter
     }
     if c == 68 {
         if count == 1 { sb.append(pad_unsigned(f.day_of_year as long, 1)); }
-        else if count == 2 { sb.append(pad_unsigned(f.day_of_year as long, 2)); }
-        else { sb.append(pad_unsigned(f.day_of_year as long, 3)); }
+        else if count == 2 {
+            if f.day_of_year > 99 { throw new DateTimeException(); }
+            sb.append(pad_unsigned(f.day_of_year as long, 2));
+        } else { sb.append(pad_unsigned(f.day_of_year as long, 3)); }
         return;
     }
     if c == 72 {
@@ -951,6 +986,13 @@ private String pattern_format(String pattern, int allowed, PatternFields f) {
             const int bit = pattern_field_bit(c);
             if bit == 0 or ((bit & allowed) == 0) { throw new DateTimeException(); }
             if not pattern_count_valid(c, count, max_frac) { throw new DateTimeException(); }
+            if c == 121 {
+                const bool fixed_width = pattern_next_is_numeric_field(pattern, j)
+                    or pattern_literal_starts_digit(pattern, j);
+                if fixed_width and (f.year < -9999 or f.year > 9999) {
+                    throw new DateTimeException();
+                }
+            }
             pattern_append_token(sb, c, count, f);
             i = j;
             continue;
@@ -1027,7 +1069,7 @@ private long read_pattern_variable(ref Scan s, int max_digits) {
     return value;
 }
 
-private long read_pattern_year(ref Scan s, bool adjacent_numeric) {
+private long read_pattern_year(ref Scan s, bool fixed_width) {
     const isize start = s.pos;
     int sign = 1;
     const int first = s.peek();
@@ -1038,7 +1080,7 @@ private long read_pattern_year(ref Scan s, bool adjacent_numeric) {
     }
     long digits = 0;
     int count = 0;
-    if adjacent_numeric {
+    if fixed_width {
         while count < 4 {
             const int d = s.consume_digit();
             if d < 0 {
@@ -1084,8 +1126,8 @@ private long read_pattern_year(ref Scan s, bool adjacent_numeric) {
     return digits * (sign as long);
 }
 
-private long read_pattern_numeric(ref Scan s, int c, int count, bool year_adjacent) {
-    if c == 121 { return read_pattern_year(s, year_adjacent); }
+private long read_pattern_numeric(ref Scan s, int c, int count, bool year_fixed) {
+    if c == 121 { return read_pattern_year(s, year_fixed); }
     if c == 83 { return s.read_fixed(count); }
     if count == 1 {
         if c == 68 { return read_pattern_variable(s, 3); }
@@ -1137,14 +1179,12 @@ private PatternParseOut pattern_parse_fields(String text, String pattern, int ta
                 pi = pj;
                 continue;
             }
-            bool year_adjacent = false;
-            if pc == 121 and pj < n {
-                const int next_bit = pattern_field_bit(pattern[pj] as int);
-                if next_bit != 0 and next_bit != FIELD_OFFSET {
-                    year_adjacent = true;
-                }
+            bool year_fixed = false;
+            if pc == 121 {
+                year_fixed = pattern_next_is_numeric_field(pattern, pj)
+                    or pattern_literal_starts_digit(pattern, pj);
             }
-            const long v = read_pattern_numeric(s, pc, count, year_adjacent);
+            const long v = read_pattern_numeric(s, pc, count, year_fixed);
             if s.failed { return pattern_parse_failed(s); }
             if pc == 121 {
                 year = v;

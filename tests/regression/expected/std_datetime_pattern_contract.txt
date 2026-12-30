@@ -1,0 +1,5 @@
+dd contract ok
+quoted digit ok
+expanded adjacent ok
+variable width literal ok
+std datetime pattern contract ok

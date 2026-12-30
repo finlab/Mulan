@@ -437,7 +437,7 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
       }
     }
   } else {
-    const HirExprId body = build_expr(*lambda.body, return_hint);
+    HirExprId body = build_expr(*lambda.body, return_hint);
     const EscapeOrigins returned = expr_origins(body);
     if (returned.frame) {
       error(lambda.span, DiagId::BorrowEscape,
@@ -457,11 +457,33 @@ HirExprId HirBuilder::build_lambda_expression(const ast::LambdaExpr& lambda,
       }
     }
     check_guard_return_root(return_type, lambda.body, lambda.span);
-    const HirStmtId ret = unit_.add_stmt(lambda.span, hir::HirReturn{body});
+    const bool void_return = types_.is_void(return_type);
+    if (!void_return) {
+      const TypeId expected_base = types_.unqualified(return_type);
+      if ((types_.is_struct(expected_base) || types_.is_variant(expected_base) ||
+           types_.kind(expected_base) == TypeKind::Array) &&
+          is_place_value(body) && !move_exprs_.contains(body.value())) {
+        std::unordered_set<std::uint32_t> copy_seen;
+        if (!type_copyable(return_type, copy_seen)) {
+          error(lambda.span, DiagId::SemaUnsupported,
+                "cannot copy a value of a move-only type by return");
+        } else {
+          check_large_array_copy(return_type, lambda.span);
+        }
+      }
+      body = materialize_copy(body, lambda.span);
+      body = as_moved_value(body);
+    }
     std::vector<HirStmtId> body_stmts = std::move(pending_stmts_);
     pending_stmts_ = std::move(saved_pending);
     body_stmts.insert(body_stmts.begin(), prologue.begin(), prologue.end());
-    body_stmts.push_back(ret);
+    if (void_return) {
+      body_stmts.push_back(unit_.add_stmt(lambda.span, hir::HirExprStmt{body}));
+      body_stmts.push_back(unit_.add_stmt(lambda.span, hir::HirReturn{}));
+    } else {
+      body_stmts.push_back(
+          unit_.add_stmt(lambda.span, hir::HirReturn{body}));
+    }
     hir::HirBlock block;
     block.stmts = std::move(body_stmts);
     block_id = unit_.add_stmt(lambda.span, std::move(block));

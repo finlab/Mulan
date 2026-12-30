@@ -1,0 +1,12 @@
+1-in live=1 dtors=1
+1-out live=0 dtors=2
+2-in live=1 dtors=1
+2-out live=0 dtors=2
+3-in live=1 dtors=0
+3-out live=0 dtors=1
+4-in live=1 dtors=1
+4-out live=0 dtors=2
+5-in live=1 dtors=1
+5-out live=0 dtors=2
+6-in live=1 dtors=1
+6-out live=0 dtors=2

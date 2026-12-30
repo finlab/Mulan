@@ -1,0 +1,4 @@
+arr0=4 arr1=5
+M c=6 d=6 mv=4
+R arr0=4 arr1=5 in=2
+R out=0

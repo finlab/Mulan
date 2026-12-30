@@ -204,8 +204,14 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
                 continue;
               }
               const InternedString name = lowered.locals[decl->local.value()].name;
-              if (name.valid() && interner_.view(name).rfind("$tmp", 0) == 0) {
-                continue;  // group-scoped materialization temporary
+              if (name.valid()) {
+                const std::string_view text = interner_.view(name);
+                if (text.rfind("$tmp", 0) == 0 || text.rfind("$if", 0) == 0 ||
+                    text.rfind("$value_block", 0) == 0 ||
+                    text.rfind("$match", 0) == 0 ||
+                    text.rfind("$para_result", 0) == 0) {
+                  continue;  // group-scoped materialization temporary
+                }
               }
               top_level[decl->local.value()] = true;
             }

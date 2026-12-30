@@ -338,6 +338,9 @@ target_include_directories(muc PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_compile_definitions(muc PRIVATE
   MUC_SOURCE_LIBS="${CMAKE_CURRENT_SOURCE_DIR}/libs")
 target_link_libraries(muc PRIVATE muc_core ${MUC_LLVM_LIBS})
+if(WIN32)
+  target_link_libraries(muc PRIVATE shell32)
+endif()
 muc_copy_runtime_dlls(muc)
 # Nested input recurses; 32 MB keeps the default 256-level limit stack-safe.
 if(MINGW)

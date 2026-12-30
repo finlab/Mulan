@@ -27,6 +27,7 @@
 
 #ifdef _WIN32
 #include <process.h>
+#include <windows.h>
 #else
 #include <sys/wait.h>
 #include <unistd.h>
@@ -327,6 +328,9 @@ struct FrontEnd {
     hir_unit = builder.build();
     if (report_user_errors()) return false;
     if (const auto error = muc::verify_hir(hir_unit, types)) {
+      if (std::getenv("MUC_DUMP_ON_FAIL") != nullptr) {
+        std::cerr << muc::print_hir(hir_unit, types, interner);
+      }
       return report_internal("HIR verifier", *error);
     }
 
@@ -514,6 +518,16 @@ int build_file(const char* path, const std::string& output, const std::string& c
     std::cerr << "muc: output file '" << output << "' is the same as source file '"
               << source->string() << "'\n";
     return kExitFailure;
+  }
+  {
+    std::error_code ec;
+    const std::filesystem::path output_path(output);
+    if (std::filesystem::exists(output_path, ec) &&
+        std::filesystem::is_directory(output_path, ec)) {
+      std::cerr << "muc: cannot write output file '" << output
+                << "': is a directory\n";
+      return kExitFailure;
+    }
   }
   {
     std::error_code ec;
@@ -1084,6 +1098,33 @@ int run(int argc, char** argv) {
 
 int main(int argc, char** argv) {
   try {
+#ifdef _WIN32
+    // The narrow argv is encoded in the active ANSI code page. Convert the wide command
+    // line to UTF-8 so non-ASCII source paths and --define values survive intact.
+    int wide_argc = 0;
+    LPWSTR* wide_argv = CommandLineToArgvW(GetCommandLineW(), &wide_argc);
+    if (wide_argv != nullptr) {
+      std::vector<std::string> converted;
+      converted.reserve(static_cast<std::size_t>(wide_argc));
+      for (int i = 0; i < wide_argc; ++i) {
+        const int bytes = WideCharToMultiByte(CP_UTF8, 0, wide_argv[i], -1, nullptr, 0,
+                                              nullptr, nullptr);
+        if (bytes <= 1) {
+          converted.emplace_back();
+          continue;
+        }
+        std::vector<char> buffer(static_cast<std::size_t>(bytes));
+        WideCharToMultiByte(CP_UTF8, 0, wide_argv[i], -1, buffer.data(), bytes, nullptr,
+                            nullptr);
+        converted.emplace_back(buffer.data(), static_cast<std::size_t>(bytes - 1));
+      }
+      LocalFree(wide_argv);
+      std::vector<char*> pointers;
+      pointers.reserve(converted.size());
+      for (std::string& argument : converted) pointers.push_back(argument.data());
+      return run(wide_argc, pointers.data());
+    }
+#endif
     return run(argc, argv);
   } catch (const std::exception& error) {
     std::cerr << "muc: internal error: " << error.what() << '\n';

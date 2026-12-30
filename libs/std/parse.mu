@@ -4,6 +4,8 @@
 public unit;
 
 use cstd.stdlib;
+use cstd.locale;
+use cstd.defs;
 
 // std.parse — strict, locale-independent text-to-value parsing. See
 // spec/lib_spec/parse-api.md.
@@ -105,7 +107,9 @@ public Result<double, ParseError> parse_float(String text) {
         saw_digit = true;
         at += 1;
     }
+    isize dot_at = -1;
     if at < total and text[at] == DOT {
+        dot_at = at;
         at += 1;
         while at < total and is_ascii_digit(text[at]) {
             saw_digit = true;
@@ -122,16 +126,40 @@ public Result<double, ParseError> parse_float(String text) {
         if at == exponent_digits { return Err(ParseError.Syntax(exponent_marker)); }
     }
     if at != total { return Err(ParseError.Syntax(at)); }
-    byte[] buffer = new byte[total + 1];
-    for i in 0..total { buffer[i] = text[i]; }
-    buffer[total] = 0;
     double value = 0.0;
     // PERF: the 0.1 float parse core is a strtod wrapper (implementation-policy.md §6).
-    // SAFETY: buffer is NUL-terminated and the scan above admitted only an optional sign, decimal digits, one '.', and a decimal exponent.
+    // strtod follows the process LC_NUMERIC decimal separator, so rewrite '.' to the
+    // current separator before calling it; the public contract is locale-independent.
+    // SAFETY: the scan above admitted only an optional sign, decimal digits, one '.', and a decimal exponent; the buffer is NUL-terminated.
     unsafe {
+        lconv* conv = localeconv();
+        char* separator = null;
+        isize separator_length = 1;
+        if conv != null and conv->decimal_point != null and conv->decimal_point[0] != 0 {
+            separator = conv->decimal_point;
+            isize n = 0;
+            while n < 8 and separator[n] != 0 { n += 1; }
+            if n > 0 { separator_length = n; }
+        }
+        isize buffer_length = total;
+        if dot_at >= 0 and separator != null { buffer_length = total - 1 + separator_length; }
+        byte[] buffer = new byte[buffer_length + 1];
+        isize w = 0;
+        for i in 0..total {
+            if i == dot_at and separator != null {
+                for k in 0..separator_length {
+                    buffer[w] = separator[k] as byte;
+                    w += 1;
+                }
+            } else {
+                buffer[w] = text[i];
+                w += 1;
+            }
+        }
+        buffer[buffer_length] = 0;
         char* end = null;
         value = strtod((&buffer[0]) as char*, &end);
-        if end == null or end != ((&buffer[0]) as char*) + total {
+        if end == null or end != ((&buffer[0]) as char*) + buffer_length {
             return Err(ParseError.Syntax(0));
         }
     }

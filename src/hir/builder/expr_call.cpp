@@ -340,7 +340,7 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
                     }
                     const TypeId field_type = info.fields[i].type;
                     if (i < call.args.size()) {
-                      values.push_back(build_expr(*call.args[i], field_type));
+                      values.push_back(as_moved_value(build_expr(*call.args[i], field_type)));
                     } else {
                       values.push_back(default_field_value(field_type, expr.span));
                     }
@@ -389,15 +389,23 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
             }
             std::vector<HirExprId> args;
             for (std::size_t i = 0; i < call.args.size(); ++i) {
-              const TypeId expected_arg =
-                  i < param_types.size() ? param_types[i] : types_.error_type();
-              const hir::ParamMode mode =
-                  i < param_modes.size() ? param_modes[i] : hir::ParamMode::Value;
-              const hir::HirLocal parameter{InternedString{}, expected_arg, true, false,
-                                            expr.span, false, mode};
-              const HirExprId arg = materialize_copy(
-                  build_argument(*call.args[i], parameter, expr.span), expr.span);
-              if (function.is_variadic && i >= param_types.size()) {
+              const bool variadic_tail = function.is_variadic && i >= param_types.size();
+              HirExprId arg;
+              if (variadic_tail) {
+                // Variadic trailing arguments have no expected type; passing the error
+                // type would suppress the argument's own unknown-name/type diagnostics.
+                arg = materialize_copy(build_expr(*call.args[i], TypeId{}), expr.span);
+              } else {
+                const TypeId expected_arg =
+                    i < param_types.size() ? param_types[i] : types_.error_type();
+                const hir::ParamMode mode =
+                    i < param_modes.size() ? param_modes[i] : hir::ParamMode::Value;
+                const hir::HirLocal parameter{InternedString{}, expected_arg, true, false,
+                                              expr.span, false, mode};
+                arg = materialize_copy(build_argument(*call.args[i], parameter, expr.span),
+                                       expr.span);
+              }
+              if (variadic_tail) {
                 const TypeId arg_type = unit_.expr(arg).type;
                 if (!types_.is_error(arg_type) && !c_abi_compatible(arg_type)) {
                   if (type_contains_safe_function_pointer(arg_type)) {
@@ -649,14 +657,35 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
               }
               std::vector<HirExprId> args;
               for (std::size_t i = 0; i < call.args.size(); ++i) {
-                const TypeId expected_arg =
-                    i < param_types.size() ? param_types[i] : types_.error_type();
-                const hir::ParamMode mode =
-                    i < param_modes.size() ? param_modes[i] : hir::ParamMode::Value;
-                const hir::HirLocal parameter{InternedString{}, expected_arg, true,
-                                              false, expr.span, false, mode};
-                args.push_back(materialize_copy(
-                    build_argument(*call.args[i], parameter, expr.span), expr.span));
+                const bool variadic_tail =
+                    function.is_variadic && i >= param_types.size();
+                HirExprId arg;
+                if (variadic_tail) {
+                  arg = materialize_copy(build_expr(*call.args[i], TypeId{}), expr.span);
+                } else {
+                  const TypeId expected_arg =
+                      i < param_types.size() ? param_types[i] : types_.error_type();
+                  const hir::ParamMode mode =
+                      i < param_modes.size() ? param_modes[i] : hir::ParamMode::Value;
+                  const hir::HirLocal parameter{InternedString{}, expected_arg, true, false,
+                                                expr.span, false, mode};
+                  arg = materialize_copy(build_argument(*call.args[i], parameter, expr.span),
+                                         expr.span);
+                }
+                if (variadic_tail) {
+                  const TypeId arg_type = unit_.expr(arg).type;
+                  if (!types_.is_error(arg_type) && !c_abi_compatible(arg_type)) {
+                    if (type_contains_safe_function_pointer(arg_type)) {
+                      error(call.args[i]->span, DiagId::CAbiType,
+                            "variadic argument type is not C-compatible: C function pointer "
+                            "types must be declared 'unsafe (...)' (S17.3.R01.8)");
+                    } else {
+                      error(call.args[i]->span, DiagId::SemaTypeMismatch,
+                            "variadic argument type is not C-compatible");
+                    }
+                  }
+                }
+                args.push_back(arg);
               }
               fill_default_arguments(*instance, args, expr.span);
               note_call_arguments(*instance, 0, args, expr.span);
@@ -938,16 +967,31 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
             std::vector<HirExprId> args;
             args.reserve(call.args.size());
             for (std::size_t i = 0; i < call.args.size(); ++i) {
-              const TypeId expected_arg =
-                  i < param_types.size() ? param_types[i] : types_.error_type();
-              const hir::ParamMode mode =
-                  i < param_modes.size() ? param_modes[i] : hir::ParamMode::Value;
-              const hir::HirLocal parameter{InternedString{}, expected_arg, true, false,
-                                            expr.span, false, mode};
-              args.push_back(materialize_copy(
-                  build_argument(*call.args[i], parameter, expr.span), expr.span));
+              const bool variadic_tail =
+                  function.is_variadic && i >= param_types.size();
+              HirExprId arg;
+              if (variadic_tail) {
+                arg = materialize_copy(build_expr(*call.args[i], TypeId{}), expr.span);
+              } else {
+                const TypeId expected_arg =
+                    i < param_types.size() ? param_types[i] : types_.error_type();
+                const hir::ParamMode mode =
+                    i < param_modes.size() ? param_modes[i] : hir::ParamMode::Value;
+                const hir::HirLocal parameter{InternedString{}, expected_arg, true, false,
+                                              expr.span, false, mode};
+                arg = materialize_copy(build_argument(*call.args[i], parameter, expr.span),
+                                       expr.span);
+              }
+              if (variadic_tail) {
+                const TypeId arg_type = unit_.expr(arg).type;
+                if (!types_.is_error(arg_type) && !c_abi_compatible(arg_type)) {
+                  error(call.args[i]->span, DiagId::SemaTypeMismatch,
+                        "variadic argument type is not C-compatible");
+                }
+              }
+              args.push_back(arg);
             }
-            fill_default_arguments(*static_id, args, expr.span);
+            if (!function.is_variadic) fill_default_arguments(*static_id, args, expr.span);
             note_call_arguments(*static_id, 0, args, expr.span);
             HirExprId call_expr = add(result_type, hir::HirCall{*static_id, std::move(args)});
             if (result_returns_ref && !want_ref_pointer) {
@@ -1575,16 +1619,31 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
                                         hir::HirAddressOf{*receiver}));
         }
         for (std::size_t i = 0; i < call.args.size(); ++i) {
-          const TypeId expected_arg =
-              i + 1 < param_types.size() ? param_types[i + 1] : types_.error_type();
-          const hir::ParamMode mode =
-              i + 1 < param_modes.size() ? param_modes[i + 1] : hir::ParamMode::Value;
-          const hir::HirLocal parameter{InternedString{}, expected_arg, true, false,
-                                        expr.span, false, mode};
-          args.push_back(materialize_copy(build_argument(*call.args[i], parameter, expr.span),
-                                          expr.span));
+          const bool variadic_tail =
+              function.is_variadic && i + 1 >= param_types.size();
+          HirExprId arg;
+          if (variadic_tail) {
+            arg = materialize_copy(build_expr(*call.args[i], TypeId{}), expr.span);
+          } else {
+            const TypeId expected_arg =
+                i + 1 < param_types.size() ? param_types[i + 1] : types_.error_type();
+            const hir::ParamMode mode =
+                i + 1 < param_modes.size() ? param_modes[i + 1] : hir::ParamMode::Value;
+            const hir::HirLocal parameter{InternedString{}, expected_arg, true, false,
+                                          expr.span, false, mode};
+            arg = materialize_copy(build_argument(*call.args[i], parameter, expr.span),
+                                   expr.span);
+          }
+          if (variadic_tail) {
+            const TypeId arg_type = unit_.expr(arg).type;
+            if (!types_.is_error(arg_type) && !c_abi_compatible(arg_type)) {
+              error(call.args[i]->span, DiagId::SemaTypeMismatch,
+                    "variadic argument type is not C-compatible");
+            }
+          }
+          args.push_back(arg);
         }
-        fill_default_arguments(callee, args, expr.span);
+        if (!function.is_variadic) fill_default_arguments(callee, args, expr.span);
         note_call_arguments(callee, 0, args, expr.span);
         HirExprId call_expr = add(function.return_type, hir::HirCall{callee, std::move(args)});
         if (const_receiver_move && types_.valid(function.return_type) &&

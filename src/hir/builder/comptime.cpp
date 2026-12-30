@@ -624,7 +624,16 @@ std::optional<HirBuilder::ManifestConstant> HirBuilder::eval_manifest(
     const auto& size = static_cast<const ast::SizeofTypeExpr&>(expr);
     if (size.type == nullptr) return std::nullopt;
     const TypeId type = lower_type(*size.type);
-    if (types_.is_error(type) || types_.is_void(type)) return std::nullopt;
+    if (types_.is_error(type)) return std::nullopt;
+    if (types_.is_void(type)) {
+      if (!manifest_error_reported_) {
+        manifest_error_reported_ = true;
+        error(expr.span, DiagId::SemaVoidValue,
+              std::string("'") + (size.is_alignof ? "alignof" : "sizeof") +
+                  "(void)' is not allowed");
+      }
+      return std::nullopt;
+    }
     ManifestConstant constant;
     constant.kind = ManifestConstant::Kind::Integer;
     constant.integer = size.is_alignof
@@ -637,7 +646,23 @@ std::optional<HirBuilder::ManifestConstant> HirBuilder::eval_manifest(
     const auto& size = static_cast<const ast::SizeofExpr&>(expr);
     if (size.operand == nullptr) return std::nullopt;
     const auto type = sizeof_operand_type(*size.operand);
-    if (!type.has_value() || types_.is_error(*type) || types_.is_void(*type)) {
+    if (!type.has_value()) {
+      if (!manifest_error_reported_) {
+        manifest_error_reported_ = true;
+        error(expr.span, DiagId::SemaUnknownType,
+              "cannot determine the type of the '" +
+                  std::string(size.is_alignof ? "alignof" : "sizeof") + "' operand");
+      }
+      return std::nullopt;
+    }
+    if (types_.is_error(*type)) return std::nullopt;
+    if (types_.is_void(*type)) {
+      if (!manifest_error_reported_) {
+        manifest_error_reported_ = true;
+        error(expr.span, DiagId::SemaVoidValue,
+              std::string("'") + (size.is_alignof ? "alignof" : "sizeof") +
+                  "(void)' is not allowed");
+      }
       return std::nullopt;
     }
     ManifestConstant constant;
@@ -655,6 +680,14 @@ std::optional<HirBuilder::ManifestConstant> HirBuilder::eval_manifest(
     if (offset.type == nullptr) return std::nullopt;
     const TypeId type = lower_type(*offset.type);
     if (types_.is_error(type)) return std::nullopt;
+    if (!types_.is_struct(type) && !types_.is_union(type)) {
+      if (!manifest_error_reported_) {
+        manifest_error_reported_ = true;
+        error(expr.span, DiagId::SemaTypeMismatch,
+              "'offsetof' requires a struct or union type");
+      }
+      return std::nullopt;
+    }
     for (const StructField& field : types_.info(type).fields) {
       if (field.name != interner_.view(offset.field)) continue;
       ManifestConstant constant;
@@ -672,6 +705,12 @@ std::optional<HirBuilder::ManifestConstant> HirBuilder::eval_manifest(
         constant.bits = static_cast<int>(types_.info(types_.isize_type()).bits);
         return constant;
       }
+    }
+    if (!manifest_error_reported_) {
+      manifest_error_reported_ = true;
+      error(expr.span, DiagId::SemaUnknownName,
+            "struct '" + std::string(types_.name(type)) + "' has no field '" +
+                std::string(interner_.view(offset.field)) + "'");
     }
     return std::nullopt;
   }

@@ -684,7 +684,11 @@ public:
             // SAFETY: seq_ptr points to this condvar's live sequence word.
             unsafe {
                 const int status = muc_rt_wait32(seq_ptr as void*, observed, left);
-                if status != 0 and status != 1 { throw InvalidOperationException(); }
+                // MUC_WAIT_TIMEOUT: this waiter timed out without being woken. Another
+                // waiter's notify_one changes the shared sequence, so a timeout must not
+                // be reinterpreted as a signal for this waiter.
+                if status == 1 { break; }
+                if status != 0 { throw InvalidOperationException(); }
             }
         }
         __mutex_acquire(state_ptr);

@@ -5,6 +5,8 @@ public unit;
 
 use cstd.stdio;
 use cstd.stdlib;
+use cstd.locale;
+use cstd.defs;
 use std.hash;
 use std.core.fmt;
 
@@ -677,6 +679,27 @@ public:
                                           left_align, true);
     }
 
+    // snprintf emits the process LC_NUMERIC decimal separator; the format contract always
+    // uses '.'. Rewrite the single separator byte in place (multi-byte separators are left
+    // untouched; the common locales use a single character).
+    private static void __normalize_decimal_separator(byte[] buffer, isize length) {
+        // SAFETY: buffer has at least length bytes; localeconv returns static strings.
+        unsafe {
+            lconv* conv = localeconv();
+            if conv == null or conv->decimal_point == null { return; }
+            const char* separator = conv->decimal_point;
+            if separator[0] == 0 or (separator[0] as int) == 46 { return; }
+            if separator[1] != 0 { return; }
+            const byte sep_byte = separator[0] as byte;
+            for i in 0..length {
+                if buffer[i] == sep_byte {
+                    buffer[i] = 46 as byte;
+                    return;
+                }
+            }
+        }
+    }
+
     // PERF: 0.1 float formatting core delegates shortest/fixed conversion to snprintf and
     // verifies round-trip with strtod; replace with Ryu once bench/contract work justifies it.
     private static String __format_float_impl(double value, char format, int precision,
@@ -748,6 +771,7 @@ public:
                     bool matches = parsed == value;
                     if single { matches = (parsed as float) == (value as float); }
                     if matches or digits_wanted == max_precision {
+                        String.__normalize_decimal_separator(buffer, actual);
                         return String.__from_owned(buffer, actual);
                     }
                     digits_wanted += 1;
@@ -788,6 +812,7 @@ public:
             isize actual = written;
             if actual < 0 { actual = 0; }
             if actual >= size { actual = size - 1; }
+            String.__normalize_decimal_separator(buffer, actual);
             return String.__from_owned(buffer, actual);
         }
         return "";

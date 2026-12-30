@@ -646,7 +646,7 @@ HirExprId HirBuilder::build_para_expression(const ast::Expr& expr, TypeId expect
             }
             return make_error(expr.span);
           }
-          values.push_back(value);
+          values.push_back(as_moved_value(value));
         }
         const TypeId array_type = types_.array_of(element, para.sections.size());
         const HirExprId result =

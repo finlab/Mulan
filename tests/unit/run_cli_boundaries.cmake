@@ -106,4 +106,48 @@ if("${output}${errors}" MATCHES "E_SEMA_UNSUPPORTED")
   message(FATAL_ERROR "invalid escape was reported twice:\n${output}\n${errors}")
 endif()
 
+# -o pointing at an existing directory is rejected instead of letting the linker create a
+# sibling "<dir>.exe".
+file(MAKE_DIRECTORY "${WORK}/odir")
+execute_process(
+  COMMAND "${MUC}" build out.mu -o odir --cc "${CC}"
+  WORKING_DIRECTORY "${WORK}" RESULT_VARIABLE status OUTPUT_VARIABLE output
+  ERROR_VARIABLE errors)
+if(status EQUAL 0)
+  message(FATAL_ERROR "-o directory was accepted:\n${output}\n${errors}")
+endif()
+if(NOT "${output}${errors}" MATCHES "is a directory")
+  message(FATAL_ERROR "-o directory did not report a clear error:\n${output}\n${errors}")
+endif()
+if(EXISTS "${WORK}/odir.exe")
+  message(FATAL_ERROR "-o directory created a sibling odir.exe")
+endif()
+
+# A non-ASCII source path reaches the front end normally (diagnostics, not an internal
+# codecvt failure).
+file(WRITE "${WORK}/测试文件.mu" "unit abc;\nint main() { return 0; }\n")
+execute_process(
+  COMMAND "${MUC}" --check "测试文件.mu"
+  WORKING_DIRECTORY "${WORK}" RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+if(status EQUAL 0)
+  message(FATAL_ERROR "non-ASCII source path was accepted")
+endif()
+if("${output}${errors}" MATCHES "internal error")
+  message(FATAL_ERROR "non-ASCII source path reported an internal error:\n${output}\n${errors}")
+endif()
+if(NOT "${output}${errors}" MATCHES "E_UNIT_NAME_INVALID")
+  message(FATAL_ERROR "non-ASCII source path was not diagnosed normally:\n${output}\n${errors}")
+endif()
+
+# --define preserves non-ASCII UTF-8 values.
+execute_process(
+  COMMAND "${MUC}" --dump-config --define "X=中文"
+  WORKING_DIRECTORY "${WORK}" RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+if(NOT status EQUAL 0)
+  message(FATAL_ERROR "--define with UTF-8 value failed:\n${output}\n${errors}")
+endif()
+if(NOT "${output}" MATCHES "define.X = \"中文\"")
+  message(FATAL_ERROR "--define with UTF-8 value was mangled:\n${output}")
+endif()
+
 file(REMOVE_RECURSE "${WORK}")

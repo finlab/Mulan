@@ -908,6 +908,11 @@ std::optional<hir::HirPlace> HirBuilder::value_reference_place(
     }
     return false;
   };
+  if (const auto* move = std::get_if<hir::HirMove>(&unit_.expr(base).data)) {
+    hir::HirPlace place = move->place;
+    if (!has_index(place)) return place;
+    return compound_write_place(&place, span);
+  }
   if (auto* read = std::get_if<hir::HirPlaceRead>(&unit_.expr(base).data)) {
     if (!has_index(read->place)) return read->place;
     // Split index expressions between the source read and the address place: HIR is a tree,
@@ -990,6 +995,26 @@ HirExprId HirBuilder::build_variant_payload(const ast::Expr& argument, TypeId pa
   if (auto* read = std::get_if<hir::HirPlaceRead>(&unit_.expr(value).data)) {
     const hir::HirPlace place = read->place;
     unit_.expr(value).data = hir::HirMove{place};
+  }
+  if (types_.is_struct(base) || types_.is_variant(base)) {
+    // Register the derived move hook now so MIR can find it when storing the payload.
+    (void)hook_for(base, true, /*assignment=*/false);
+  }
+  return value;
+}
+
+HirExprId HirBuilder::as_moved_value(HirExprId value) {
+  if (!value.valid()) return value;
+  if (!move_exprs_.contains(value.value())) return value;
+  hir::HirExpr& expression = unit_.expr(value);
+  const TypeId base = types_.unqualified(expression.type);
+  if (!types_.is_struct(base) && !types_.is_variant(base) && !types_.is_union(base) &&
+      types_.kind(base) != TypeKind::Array) {
+    return value;
+  }
+  if (auto* read = std::get_if<hir::HirPlaceRead>(&expression.data)) {
+    const hir::HirPlace moved_place = read->place;
+    expression.data = hir::HirMove{moved_place};
   }
   return value;
 }

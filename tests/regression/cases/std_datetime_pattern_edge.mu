@@ -227,9 +227,13 @@ bool check_format_token_matrix() {
             const bool hms_ok = (code == 72 or code == 109 or code == 115) and count <= 2;
             const bool frac_ok = code == 83 and count <= 6;
             const bool off_ok = code == 88 and count == 3;
-            if (not date_fthrows(d, pat)) != (y_ok or md_ok or doy_ok) { return false; }
+            const bool date_dd_bad = code == 68 and count == 2;
+            if (not date_fthrows(d, pat)) != ((y_ok or md_ok or doy_ok) and not date_dd_bad) {
+                return false;
+            }
             if (not time_fthrows(t, pat)) != (hms_ok or frac_ok) { return false; }
-            if (not dt_fthrows(dt, pat)) != (y_ok or md_ok or doy_ok or hms_ok or frac_ok) {
+            if (not dt_fthrows(dt, pat))
+                != ((y_ok or md_ok or doy_ok or hms_ok or frac_ok) and not date_dd_bad) {
                 return false;
             }
             if (not ts_fthrows(ts, pat)) != (y_ok or md_ok or doy_ok or hms_ok or frac_ok or off_ok) {

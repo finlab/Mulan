@@ -766,9 +766,20 @@ HirExprId HirBuilder::build_parallel_para_expression(const ast::ParaExpr& para,
   pending_stmts_.push_back(unit_.add_stmt(span, hir::HirTaskListJoin{list}));
   std::vector<HirExprId> values;
   values.reserve(items.size());
+  const TypeId element_base = types_.unqualified(element);
+  const bool aggregate_value =
+      types_.is_struct(element_base) || types_.is_variant(element_base) ||
+      types_.is_union(element_base) || types_.kind(element_base) == TypeKind::Array;
   for (const Item& item : items) {
-    values.push_back(unit_.add_expr(
-        element, span, hir::HirPlaceRead{hir::HirPlace{item.result_slot, {}}}));
+    // Aggregate value results move out of the owned result slots into the returned array;
+    // handles are copied through the ordinary retain path.
+    if (aggregate_value) {
+      values.push_back(unit_.add_expr(
+          element, span, hir::HirMove{hir::HirPlace{item.result_slot, {}}}));
+    } else {
+      values.push_back(unit_.add_expr(
+          element, span, hir::HirPlaceRead{hir::HirPlace{item.result_slot, {}}}));
+    }
   }
   const TypeId array_type = types_.array_of(element, items.size());
   return coerce(unit_.add_expr(array_type, span, hir::HirArrayLiteral{std::move(values)}),

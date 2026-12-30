@@ -46,7 +46,9 @@ HirExprId HirBuilder::build_union_construction(TypeId type, const ast::CallExpr&
     }
     return unit_.add_expr(
         type, span,
-        hir::HirUnionLiteral{0, build_expr(*call.args[0], info.fields[0].type)});
+        hir::HirUnionLiteral{0,
+                             as_moved_value(build_expr(*call.args[0],
+                                                       info.fields[0].type))});
   }
   const std::string_view name = interner_.view(call.arg_names[0]);
   for (std::size_t i = 0; i < info.fields.size(); ++i) {
@@ -59,7 +61,8 @@ HirExprId HirBuilder::build_union_construction(TypeId type, const ast::CallExpr&
     return unit_.add_expr(
         type, span,
         hir::HirUnionLiteral{static_cast<std::uint32_t>(i),
-                             build_expr(*call.args[0], info.fields[i].type)});
+                             as_moved_value(build_expr(*call.args[0],
+                                                       info.fields[i].type))});
   }
   const auto promoted = find_promoted_field(base, name);
   if (!promoted.has_value() || promoted->path.empty()) {
@@ -96,7 +99,7 @@ HirExprId HirBuilder::build_union_construction(TypeId type, const ast::CallExpr&
               std::string(name) + "'");
     return make_error(span);
   }
-  HirExprId value = build_expr(*call.args[0], promoted->type);
+  HirExprId value = as_moved_value(build_expr(*call.args[0], promoted->type));
   for (std::size_t k = promoted->path.size(); k-- > 0;) {
     const TypeId union_type = types_along[k];
     if (types_.kind(types_.unqualified(union_type)) != TypeKind::Union) {
@@ -212,7 +215,7 @@ HirExprId HirBuilder::build_struct_aggregate_construction(TypeId struct_type,
     // Named aggregate arguments are evaluated in declaration order.
     for (std::size_t f = 0; f < info.fields.size(); ++f) {
       if (!pending[f].promoted) {
-        values[f] = build_expr(*pending[f].expr, info.fields[f].type);
+        values[f] = as_moved_value(build_expr(*pending[f].expr, info.fields[f].type));
         continue;
       }
       const PromotedField& promoted = *pending[f].promoted_field;
@@ -240,7 +243,7 @@ HirExprId HirBuilder::build_struct_aggregate_construction(TypeId struct_type,
                   std::string(promoted.name) + "'");
         return make_error(span);
       }
-      HirExprId value = build_expr(*pending[f].expr, promoted.type);
+      HirExprId value = as_moved_value(build_expr(*pending[f].expr, promoted.type));
       for (std::size_t k = promoted.path.size(); k-- > 1;) {
         const TypeId union_type = types_along[k];
         if (types_.kind(types_.unqualified(union_type)) != TypeKind::Union) {
@@ -273,7 +276,7 @@ HirExprId HirBuilder::build_struct_aggregate_construction(TypeId struct_type,
     }
     const TypeId field_type = info.fields[i].type;
     if (i < call.args.size()) {
-      values[i] = build_expr(*call.args[i], field_type);
+      values[i] = as_moved_value(build_expr(*call.args[i], field_type));
       continue;
     }
     const ast::FieldDecl* field_decl = nullptr;

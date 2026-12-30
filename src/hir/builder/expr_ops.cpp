@@ -457,6 +457,14 @@ HirExprId HirBuilder::build_cast_expression(const ast::Expr& expr, TypeId expect
           }
           return finish(value);
         }
+        if (from_base == target_base &&
+            (types_.is_struct(target_base) || types_.is_variant(target_base) ||
+             types_.is_union(target_base) || types_.kind(target_base) == TypeKind::Array)) {
+          // A same-type value cast is an identity view: the consumer still copies/moves the
+          // place through its lifecycle hook instead of bit-copying the storage.
+          if (from != target) value = add(target, hir::HirConvert{value});
+          return finish(value);
+        }
         if (!types_.explicitly_convertible(from, target)) {
           error(expr.span, DiagId::SemaTypeMismatch,
                 "cannot cast '" + type_name(from) + "' to '" + type_name(target) + "'");

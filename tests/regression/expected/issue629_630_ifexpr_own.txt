@@ -1,0 +1,13 @@
+[1] c=3 d=2 cp=1 mv=1 live=1
+[11] c=3 d=2 cp=1 mv=1 live=1
+[12] c=3 d=3 cp=1 mv=1 live=0
+[2] c=4 d=3 cp=1 mv=1 live=1
+[21] c=4 d=4 cp=1 mv=1 live=0
+[3] c=2 d=0 cp=1 mv=0 live=2
+[31] c=4 d=2 cp=2 mv=1 live=2
+[32] c=4 d=4 cp=2 mv=1 live=0
+[4] c=3 d=0 cp=0 mv=1 live=3
+[41] c=3 d=3 cp=0 mv=1 live=0
+[5] c=3 d=2 cp=1 mv=1 live=1
+[51] c=3 d=3 cp=1 mv=1 live=0
+[6] c=0 d=0 cp=0 mv=0 live=0

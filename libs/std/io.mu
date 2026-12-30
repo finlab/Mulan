@@ -400,6 +400,25 @@ private:
         return IoError(kind = kind, raw_code = code);
     }
 
+    private Result<isize, IoError> __pass_write(const byte[] buffer, isize offset,
+                                                isize count) {
+        Result<isize, IoError> step = Ok(0);
+        try {
+            step = this.inner.write(buffer, offset, count);
+        } catch (Exception error) {
+            this.__poison(IoErrorKind.Other, 0);
+            throw;
+        }
+        match step {
+            Ok(n): { return Ok(n); }
+            Err(e): {
+                this.__poison(e.kind, e.raw_code);
+                return Err(this.__stored_error());
+            }
+        }
+        return Err(this.__stored_error());
+    }
+
 public:
     public BufferedWriter(W writer) {
         this.inner = move writer;
@@ -434,7 +453,7 @@ public:
         if count == 0 { return Ok(0); }
         if this.used == 0 and count >= this.buffer.length() {
             // Large write with an empty buffer: pass straight through.
-            return this.inner.write(buffer, offset, count);
+            return this.__pass_write(buffer, offset, count);
         }
         if this.used + count <= this.buffer.length() {
             isize i = 0;
@@ -450,7 +469,7 @@ public:
             Ok(_): { }
         }
         if count >= this.buffer.length() {
-            return this.inner.write(buffer, offset, count);
+            return this.__pass_write(buffer, offset, count);
         }
         isize i = 0;
         while i < count {
@@ -463,35 +482,52 @@ public:
 
     public Result<Void, IoError> flush() {
         if this.failed { return Err(this.__stored_error()); }
-        if this.used == 0 { return Ok(Void()); }
-        isize done = 0;
-        while done < this.used {
-            Result<isize, IoError> step = Ok(0);
-            try {
-                step = this.inner.write(this.buffer, done, this.used - done);
-            } catch (Exception error) {
-                this.__poison(IoErrorKind.Other, 0);
-                throw;
-            }
-            match step {
-                Ok(n): {
-                    if n < 0 or n > this.used - done {
-                        this.__poison(IoErrorKind.Other, 0);
-                        throw InvalidOperationException();
+        if this.used > 0 {
+            isize done = 0;
+            while done < this.used {
+                Result<isize, IoError> step = Ok(0);
+                try {
+                    step = this.inner.write(this.buffer, done, this.used - done);
+                } catch (Exception error) {
+                    this.__poison(IoErrorKind.Other, 0);
+                    throw;
+                }
+                match step {
+                    Ok(n): {
+                        if n < 0 or n > this.used - done {
+                            this.__poison(IoErrorKind.Other, 0);
+                            throw InvalidOperationException();
+                        }
+                        if n == 0 {
+                            this.__poison(IoErrorKind.WriteZero, 0);
+                            return Err(this.__stored_error());
+                        }
+                        done += n;
                     }
-                    if n == 0 {
-                        this.__poison(IoErrorKind.WriteZero, 0);
+                    Err(e): {
+                        this.__poison(e.kind, e.raw_code);
                         return Err(this.__stored_error());
                     }
-                    done += n;
-                }
-                Err(e): {
-                    this.__poison(e.kind, e.raw_code);
-                    return Err(this.__stored_error());
                 }
             }
+            this.used = 0;
         }
-        this.used = 0;
+        // Push anything the inner writer still buffers (for example a buffered File) down
+        // to its sink too; a poison failure is sticky like a buffered write failure.
+        Result<Void, IoError> inner_flush = Ok(Void());
+        try {
+            inner_flush = this.inner.flush();
+        } catch (Exception error) {
+            this.__poison(IoErrorKind.Other, 0);
+            throw;
+        }
+        match inner_flush {
+            Ok(_): { return Ok(Void()); }
+            Err(e): {
+                this.__poison(e.kind, e.raw_code);
+                return Err(this.__stored_error());
+            }
+        }
         return Ok(Void());
     }
 

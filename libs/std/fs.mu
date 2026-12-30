@@ -954,38 +954,68 @@ public:
             }
         }
         isize logical = 0;
+        isize saved_os_position = 0;
         match __seek_handle(this.handle, 0, SeekWhence.Current) {
             Ok(raw): {
+                saved_os_position = raw;
                 isize unread = this.rlimit - this.rpos;
                 logical = raw - unread;
             }
             Err(e): { return Err(move e); }
         }
         isize base = 0;
+        bool moved_to_end = false;
         match whence {
             SeekWhence.Start: { base = 0; }
             SeekWhence.Current: { base = logical; }
             SeekWhence.End: {
                 match __seek_handle(this.handle, 0, SeekWhence.End) {
-                    Ok(end): { base = end; }
+                    Ok(end): {
+                        base = end;
+                        moved_to_end = true;
+                    }
                     Err(e): { return Err(move e); }
                 }
             }
         }
         match __checked_seek_position(base, offset) {
             Some(target): {
-                if target < 0 { return Err(__io_error(IoErrorKind.InvalidInput)); }
+                if target < 0 {
+                    if moved_to_end {
+                        match __seek_handle(this.handle, saved_os_position, SeekWhence.Start) {
+                            Ok(_): { }
+                            Err(_): { }
+                        }
+                    }
+                    return Err(__io_error(IoErrorKind.InvalidInput));
+                }
                 match __seek_handle(this.handle, target, SeekWhence.Start) {
                     Ok(pos): {
                         this.rpos = 0;
                         this.rlimit = 0;
                         return Ok(pos);
                     }
-                    Err(e): { return Err(move e); }
+                    Err(e): {
+                        if moved_to_end {
+                            match __seek_handle(this.handle, saved_os_position, SeekWhence.Start) {
+                                Ok(_): { }
+                                Err(_): { }
+                            }
+                        }
+                        return Err(move e);
+                    }
                 }
                 return Err(__io_error(IoErrorKind.Other));
             }
-            None: { return Err(__io_error(IoErrorKind.InvalidInput)); }
+            None: {
+                if moved_to_end {
+                    match __seek_handle(this.handle, saved_os_position, SeekWhence.Start) {
+                        Ok(_): { }
+                        Err(_): { }
+                    }
+                }
+                return Err(__io_error(IoErrorKind.InvalidInput));
+            }
         }
         return Err(__io_error(IoErrorKind.Other));
     }

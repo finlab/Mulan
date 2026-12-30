@@ -21,7 +21,13 @@ namespace muc {
 
 namespace {
 
-
+// Compiler-owned expression-result temporaries are declared in a statement group and
+// dropped when that group finishes rather than at the enclosing block exit.
+bool is_group_scoped_temp(std::string_view text) {
+  return text.rfind("$tmp", 0) == 0 || text.rfind("$if", 0) == 0 ||
+         text.rfind("$value_block", 0) == 0 || text.rfind("$match", 0) == 0 ||
+         text.rfind("$para_result", 0) == 0;
+}
 
 }  // namespace
 
@@ -87,9 +93,11 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
             if (const auto* decl = std::get_if<hir::HirLocalDecl>(&child_data)) {
               if (inside_group && decl->local.valid() &&
                   decl->local.value() < function_->locals.size()) {
-                // `$tmp*` locals are scoped and dropped by the group itself.
+                // Compiler materialization locals are scoped and dropped by the group itself.
                 const InternedString name = function_->locals[decl->local.value()].name;
-                if (name.valid() && interner_.view(name).rfind("$tmp", 0) == 0) return;
+                if (name.valid()) {
+                  if (is_group_scoped_temp(interner_.view(name))) return;
+                }
               }
               declare_local(decl->local);
               return;
@@ -107,7 +115,8 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
                     assign->place.local.value() < function_->locals.size()) {
                   const InternedString name =
                       function_->locals[assign->place.local.value()].name;
-                  if (name.valid() && interner_.view(name).rfind("$tmp", 0) == 0) {
+                  if (name.valid() &&
+                      interner_.view(name).rfind("$tmp", 0) == 0) {
                     declare_local(assign->place.local);
                   }
                 }
@@ -212,21 +221,27 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
           // Leading members materialize temporaries for the final statement; scope them to
           // the group so they are released at the end of the full statement.
           std::vector<LocalId> declared;
-          const auto materialization_temp = [&](LocalId id) {
-            if (!id.valid() || id.value() >= function_->locals.size()) return false;
-            const InternedString name = function_->locals[id.value()].name;
-            if (!name.valid()) return false;
-            return interner_.view(name).rfind("$tmp", 0) == 0;
-          };
           for (std::size_t i = 0; i + 1 < data.stmts.size(); ++i) {
             const hir::HirStmt& member = hir_.stmt(data.stmts[i]);
             if (const auto* decl = std::get_if<hir::HirLocalDecl>(&member.data)) {
-              if (materialization_temp(decl->local)) declared.push_back(decl->local);
+              if (!decl->local.valid() ||
+                  decl->local.value() >= function_->locals.size()) {
+                continue;
+              }
+              const InternedString name = function_->locals[decl->local.value()].name;
+              if (name.valid() && is_group_scoped_temp(interner_.view(name))) {
+                declared.push_back(decl->local);
+              }
             } else if (const auto* assign = std::get_if<hir::HirAssign>(&member.data)) {
-              // Materialized temporaries are introduced by a pending whole-local assign.
-              if (assign->place.projections.empty() &&
-                  materialization_temp(assign->place.local)) {
-                declared.push_back(assign->place.local);
+              // Materialized `$tmp*` temporaries are introduced by a pending whole-local
+              // assign.
+              if (assign->place.projections.empty() && assign->place.local.valid() &&
+                  assign->place.local.value() < function_->locals.size()) {
+                const InternedString name =
+                    function_->locals[assign->place.local.value()].name;
+                if (name.valid() && interner_.view(name).rfind("$tmp", 0) == 0) {
+                  declared.push_back(assign->place.local);
+                }
               }
             }
           }

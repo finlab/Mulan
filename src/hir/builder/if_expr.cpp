@@ -214,7 +214,8 @@ HirExprId HirBuilder::build_if_expression(const ast::IfExpr& expr, TypeId expect
       }
       const HirExprId value = unit_.add_expr(
           result_type, expr.span,
-          hir::HirConditional{condition, then_branch.value, else_branch.value});
+          hir::HirConditional{condition, as_moved_value(then_branch.value),
+                              as_moved_value(else_branch.value)});
       return coerce(value, expected, expr.span);
     }
     const LocalId result = add_local(

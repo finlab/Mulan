@@ -328,7 +328,7 @@ HirExprId HirBuilder::build_bracketed_array_literal(const ast::ArrayLiteralExpr&
         ok = false;
         continue;
       }
-      out.push_back(build_expr(*element, element_type));
+      out.push_back(as_moved_value(build_expr(*element, element_type)));
     }
     if (!ok) return false;
     if (has_limit && out.size() > target_length) {
@@ -645,7 +645,7 @@ HirExprId HirBuilder::build_struct_brace_literal(TypeId type,
     if (pending[i].expr != nullptr) {
       if (!pending[i].promoted) {
         // Build explicit initializers in declaration order, not source order.
-        values[i] = build_expr(*pending[i].expr, info.fields[i].type);
+        values[i] = as_moved_value(build_expr(*pending[i].expr, info.fields[i].type));
         continue;
       }
       const PromotedField& promoted = *pending[i].promoted_field;
@@ -675,7 +675,7 @@ HirExprId HirBuilder::build_struct_brace_literal(TypeId type,
         ok = false;
         continue;
       }
-      HirExprId value = build_expr(*pending[i].expr, promoted.type);
+      HirExprId value = as_moved_value(build_expr(*pending[i].expr, promoted.type));
       for (std::size_t k = promoted.path.size(); k-- > 1;) {
         const TypeId union_type = types_along[k];
         if (types_.kind(types_.unqualified(union_type)) != TypeKind::Union) {
@@ -758,7 +758,8 @@ HirExprId HirBuilder::build_union_brace_literal(TypeId type,
       return unit_.add_expr(
           type, span,
           hir::HirUnionLiteral{*member,
-                               build_expr(*named.value, info.fields[*member].type)});
+                               as_moved_value(build_expr(*named.value,
+                                                         info.fields[*member].type))});
     }
     const auto promoted = find_promoted_field(base, name);
     if (!promoted.has_value() || promoted->path.empty()) {
@@ -795,7 +796,7 @@ HirExprId HirBuilder::build_union_brace_literal(TypeId type,
                 std::string(name) + "'");
       return make_error(span);
     }
-    HirExprId value = build_expr(*named.value, promoted->type);
+    HirExprId value = as_moved_value(build_expr(*named.value, promoted->type));
     for (std::size_t k = promoted->path.size(); k-- > 0;) {
       const TypeId union_type = types_along[k];
       if (types_.kind(types_.unqualified(union_type)) != TypeKind::Union) {
@@ -816,7 +817,8 @@ HirExprId HirBuilder::build_union_brace_literal(TypeId type,
   }
   return unit_.add_expr(
       type, span,
-      hir::HirUnionLiteral{0, build_expr(*element, info.fields[0].type)});
+      hir::HirUnionLiteral{0,
+                           as_moved_value(build_expr(*element, info.fields[0].type))});
 }
 
 }  // namespace muc

@@ -50,7 +50,8 @@ int main() {
         Result<Arc<int>, JoinError> result = handle.join();
         if result.is_err() { return 6; }
         Arc<int> got = (move result).unwrap();
-        if got.value() != 17 or got.strong_count() != 1 { return 7; }
+        // Outer `value` and the returned `got` each own one strong reference.
+        if got.value() != 17 or got.strong_count() != 2 { return 7; }
     }
 
     // Uncaught thread exception is captured in JoinError and released with it.

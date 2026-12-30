@@ -610,6 +610,9 @@ class HirBuilder {
                                std::size_t offset);
   void fill_default_arguments(FuncId function, std::vector<HirExprId>& args, Span span);
   [[nodiscard]] HirExprId materialize_copy(HirExprId value, Span span);
+  // Rewrites a `move`-marked aggregate place read into HirMove so consumers run the move
+  // hook or storage transfer instead of copying the borrowed place.
+  [[nodiscard]] HirExprId as_moved_value(HirExprId value);
   // Builds a variant-constructor payload argument; a `move` of a struct/variant/union
   // place becomes HirMove so MIR runs the move hook instead of a bitwise payload store.
   HirExprId build_variant_payload(const ast::Expr& argument, TypeId payload);

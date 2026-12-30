@@ -89,8 +89,20 @@ HirStmtId HirBuilder::build_variant_guarded_match(
   const LocalId temp = add_local(
       interner_.intern("$match_guard" + std::to_string(match_counter_++)), type,
       false, false, span);
-  const HirStmtId init =
-      unit_.add_stmt(span, hir::HirLocalDecl{temp, scrutinee});
+  std::vector<HirStmtId> match_init;
+  if (member_hooks_needed(type, false, false) ||
+      member_hooks_needed(type, true, false)) {
+    // The owned scrutinee copy runs the variant's copy/move hook instead of a bit-wise
+    // declaration copy that would share hook-bearing payloads with the source.
+    const bool moving = moving_match || move_exprs_.contains(scrutinee.value()) ||
+                        std::holds_alternative<hir::HirMove>(unit_.expr(scrutinee).data);
+    match_init.push_back(unit_.add_stmt(
+        span, hir::HirLocalDecl{temp, zero_expr(type, span)}));
+    emit_fresh_init(match_init, hir::HirPlace{temp, {}}, scrutinee, type, moving, span);
+  } else {
+    match_init.push_back(
+        unit_.add_stmt(span, hir::HirLocalDecl{temp, scrutinee}));
+  }
   const LocalId done_local = add_local(
       interner_.intern("$match_done" + std::to_string(match_counter_++)),
       types_.bool_type(), false, false, span);
@@ -119,7 +131,7 @@ HirStmtId HirBuilder::build_variant_guarded_match(
         hir::HirProjection::Kind::VariantPayload, HirExprId{}, alternative, position});
     return parent;
   };
-  std::vector<HirStmtId> stmts{init};
+  std::vector<HirStmtId> stmts = std::move(match_init);
   bool wildcard_unguarded = false;
   {
     const HirExprId false_value = unit_.add_expr(
@@ -574,12 +586,23 @@ bool HirBuilder::build_is_pattern_condition(const ast::IsExpr& is_expr, Span spa
   const TypeId from = unit_.expr(value).type;
   const auto value_origins = expr_origins(value);
 
-  // Variant alternative form: `v is Some(x)`.
+  // Variant alternative form: `v is Some(x)`, optionally type-qualified `V.Some(x)`.
   std::optional<std::uint32_t> alternative;
   if (types_.is_variant(from) && is_expr.type != nullptr &&
       is_expr.type->kind == ast::NodeKind::NamedType) {
     const auto& named = static_cast<const ast::NamedType&>(*is_expr.type);
-    const std::string_view name = interner_.view(named.name);
+    std::string_view name = interner_.view(named.name);
+    if (const auto dot = name.rfind('.'); dot != std::string_view::npos) {
+      const std::string_view prefix = name.substr(0, dot);
+      const std::string_view type_name = types_.name(types_.unqualified(from));
+      bool prefix_matches = prefix == type_name;
+      if (!prefix_matches && type_name.size() > prefix.size()) {
+        prefix_matches =
+            type_name.compare(type_name.size() - prefix.size(), prefix.size(), prefix) == 0 &&
+            type_name[type_name.size() - prefix.size() - 1] == '.';
+      }
+      if (prefix_matches) name = name.substr(dot + 1);
+    }
     const TypeInfo& info = types_.info(from);
     for (std::size_t i = 0; i < info.alternatives.size(); ++i) {
       if (info.alternatives[i].name == name) {
@@ -596,58 +619,88 @@ bool HirBuilder::build_is_pattern_condition(const ast::IsExpr& is_expr, Span spa
             "'is " + alt.name + "' binds " + std::to_string(alt.payload.size()) +
                 " payload value(s), got " + std::to_string(is_expr.bindings.size()));
     }
-    const LocalId temp = add_local(
-        interner_.intern("$tmp_is" + std::to_string(match_counter_++)), from, false, false,
-        span, false);
     const bool moving_is =
         is_expr.value != nullptr && is_expr.value->kind == ast::NodeKind::Unary &&
         static_cast<const ast::UnaryExpr&>(*is_expr.value).op == ast::UnaryOp::Move;
     const bool moved_is =
         moving_is || move_exprs_.contains(value.value()) ||
         std::holds_alternative<hir::HirMove>(unit_.expr(value).data);
-    bool hook_init = false;
-    bool needs_hooks = member_hooks_needed(from, false, false) ||
-                       member_hooks_needed(from, true, false);
-    if (needs_hooks) {
-      // The temp is an owned value: a moved scrutinee moves through the derived move
-      // operation, a borrowed place copies through the copy operation, and a temporary
-      // transfers into the declaration below.
-      if (is_place_value(value) ||
-          std::holds_alternative<hir::HirMove>(unit_.expr(value).data)) {
-        if (const auto* move_expr = std::get_if<hir::HirMove>(&unit_.expr(value).data)) {
-          const hir::HirPlace move_place = move_expr->place;
-          unit_.expr(value).data = hir::HirPlaceRead{move_place};
-        }
-        const bool moving = moved_is;
-        if (const auto hook = hook_for(from, moving, false)) {
-          pending_stmts_.push_back(unit_.add_stmt(
-              span, hir::HirLocalDecl{temp, zero_expr(from, span)}));
-          const HirExprId slot = unit_.add_expr(
-              types_.pointer_to(from), span,
-              hir::HirAddressOf{hir::HirPlace{temp, {}}});
-          const HirExprId argument = ref_argument(value, *hook, span);
-          const HirExprId call = unit_.add_expr(
-              types_.void_type(), span,
-              hir::HirCall{*hook, {slot, argument}});
-          pending_stmts_.push_back(
-              unit_.add_stmt(span, hir::HirExprStmt{call}));
-          hook_init = true;
-        } else {
-          error(span, DiagId::SemaUnsupported,
-                moving ? "this variant has no derived move operation"
-                       : "this variant has no derived copy operation");
-        }
+    // A borrowed lvalue scrutinee is read directly: the whole variant is not copied into a
+    // temp when only the payload binding needs a single copy.
+    std::optional<hir::HirPlace> alias_place;
+    if (!moved_is) {
+      if (const auto* read = std::get_if<hir::HirPlaceRead>(&unit_.expr(value).data)) {
+        const bool has_index = std::any_of(
+            read->place.projections.begin(), read->place.projections.end(),
+            [](const hir::HirProjection& projection) {
+              return (projection.kind == hir::HirProjection::Kind::Index ||
+                      projection.kind == hir::HirProjection::Kind::PtrIndex) &&
+                     projection.index.valid();
+            });
+        if (!has_index) alias_place = read->place;
       }
     }
-    if (!hook_init) {
-      pending_stmts_.push_back(unit_.add_stmt(span,
-                                              hir::HirLocalDecl{temp, value}));
+    LocalId temp{};
+    if (!alias_place.has_value()) {
+      temp = add_local(
+          interner_.intern("$tmp_is" + std::to_string(match_counter_++)), from, false,
+          false, span, false);
+      bool hook_init = false;
+      bool needs_hooks = member_hooks_needed(from, false, false) ||
+                         member_hooks_needed(from, true, false);
+      if (needs_hooks) {
+        // The temp is an owned value: a moved scrutinee moves through the derived move
+        // operation, a borrowed place copies through the copy operation, and a temporary
+        // transfers into the declaration below.
+        if (is_place_value(value) ||
+            std::holds_alternative<hir::HirMove>(unit_.expr(value).data)) {
+          if (const auto* move_expr = std::get_if<hir::HirMove>(&unit_.expr(value).data)) {
+            const hir::HirPlace move_place = move_expr->place;
+            unit_.expr(value).data = hir::HirPlaceRead{move_place};
+          }
+          const bool moving = moved_is;
+          if (const auto hook = hook_for(from, moving, false)) {
+            pending_stmts_.push_back(unit_.add_stmt(
+                span, hir::HirLocalDecl{temp, zero_expr(from, span)}));
+            const HirExprId slot = unit_.add_expr(
+                types_.pointer_to(from), span,
+                hir::HirAddressOf{hir::HirPlace{temp, {}}});
+            const HirExprId argument = ref_argument(value, *hook, span);
+            const HirExprId call = unit_.add_expr(
+                types_.void_type(), span,
+                hir::HirCall{*hook, {slot, argument}});
+            pending_stmts_.push_back(
+                unit_.add_stmt(span, hir::HirExprStmt{call}));
+            hook_init = true;
+          } else {
+            error(span, DiagId::SemaUnsupported,
+                  moving ? "this variant has no derived move operation"
+                         : "this variant has no derived copy operation");
+          }
+        }
+      }
+      if (!hook_init) {
+        pending_stmts_.push_back(unit_.add_stmt(span,
+                                                hir::HirLocalDecl{temp, value}));
+      }
+      merge_origins(temp, value_origins);
     }
-    merge_origins(temp, value_origins);
-    const auto tag_place = hir::HirPlace{
-        temp, {hir::HirProjection{hir::HirProjection::Kind::VariantTag, HirExprId{}, 0}}};
-    const HirExprId tag = unit_.add_expr(types_.int_type(), span,
-                                         hir::HirPlaceRead{tag_place});
+    const auto scrutinee_place = [&]() {
+      return alias_place.has_value() ? *alias_place : hir::HirPlace{temp, {}};
+    };
+    hir::HirPlace tag_place = scrutinee_place();
+    tag_place.projections.push_back(
+        hir::HirProjection{hir::HirProjection::Kind::VariantTag, HirExprId{}, 0});
+    HirExprId tag;
+    if (alias_place.has_value()) {
+      // Reuse the scrutinee expression node (otherwise unused on the alias path) for the
+      // tag read so no expression node becomes orphaned.
+      tag = value;
+      unit_.expr(tag).type = types_.int_type();
+      unit_.expr(tag).data = hir::HirPlaceRead{tag_place};
+    } else {
+      tag = unit_.add_expr(types_.int_type(), span, hir::HirPlaceRead{tag_place});
+    }
     const HirExprId alt_value = unit_.add_expr(
         types_.int_type(), span,
         hir::HirIntLiteral{*alternative});
@@ -679,10 +732,10 @@ bool HirBuilder::build_is_pattern_condition(const ast::IsExpr& is_expr, Span spa
       out.binding_locals.push_back(local);
       out.then_release.push_back(unit_.add_stmt(
           span, hir::HirRelease{hir::HirPlace{local, {}}}));
-      const auto payload_place = hir::HirPlace{
-          temp, {hir::HirProjection{hir::HirProjection::Kind::VariantPayload,
-                                    HirExprId{}, *alternative,
-                                    static_cast<std::uint32_t>(b)}}};
+      hir::HirPlace payload_place = scrutinee_place();
+      payload_place.projections.push_back(
+          hir::HirProjection{hir::HirProjection::Kind::VariantPayload, HirExprId{},
+                             *alternative, static_cast<std::uint32_t>(b)});
       const HirExprId read = unit_.add_expr(payload_type, span,
                                             hir::HirPlaceRead{payload_place});
       merge_origins(local, expr_origins(read));

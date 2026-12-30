@@ -1,0 +1,4 @@
+bug1_seek_err
+bug1_tell=5
+bug1_next_byte=53
+bug3_err

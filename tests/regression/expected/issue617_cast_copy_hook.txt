@@ -1,0 +1,9 @@
+[0] live=0 dropped=0 dd=0 next=1
+[1] live=1 dropped=0 dd=0 next=2
+[2] live=2 dropped=0 dd=0 next=3
+x=1 y=2
+[3] live=0 dropped=2 dd=0 next=3
+[4] live=0 dropped=3 dd=0 next=4
+[5] live=-1 dropped=4 dd=1 next=4
+[6] live=-2 dropped=6 dd=2 next=5
+[7] live=-2 dropped=6 dd=2 next=5

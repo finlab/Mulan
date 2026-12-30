@@ -931,6 +931,29 @@ mir::Operand MirLowering::lower_expr_conditional(const hir::HirExpr& expr,
   const BlockId else_block = new_block();
   const BlockId join_block = new_block();
 
+  // The destination owns a lifecycle value on every branch: zero it up front so a branch's
+  // managed assignment never releases an uninitialized shell, and register it as a
+  // statement temporary so it is destroyed at the end of the full expression.
+  const TypeId cond_base = types_.unqualified(expr.type);
+  const bool aggregate_destructor =
+      (types_.is_struct(cond_base) || types_.is_variant(cond_base) ||
+       types_.kind(cond_base) == TypeKind::Array) &&
+      contains_user_destructor(expr.type);
+  const bool conditional_managed = managed_value(expr.type);
+  if (conditional_managed || aggregate_destructor ||
+      types_.is_variant(cond_base) ||
+      (types_.is_struct(cond_base) && contains_user_destructor(cond_base)) ||
+      types_.kind(cond_base) == TypeKind::Array) {
+    mir::AssignStmt zero;
+    zero.place = mir::Place{destination, {}};
+    zero.rvalue = mir::ZeroRvalue{expr.type};
+    emit(mir::Stmt{expr.span, std::move(zero)});
+  }
+  if (conditional_managed || (aggregate_destructor && !conditional_managed)) {
+    function_->locals[destination.value()].block_scoped = true;
+    statement_temps_.push_back(destination);
+  }
+
   mir::BranchTerminator branch;
   branch.condition = std::move(condition);
   branch.then_block = then_block;
@@ -938,13 +961,39 @@ mir::Operand MirLowering::lower_expr_conditional(const hir::HirExpr& expr,
   set_terminator(std::move(branch));
 
   // A struct with a user copy constructor cannot be bit-copied: an lvalue branch is
-  // materialized through the copy hook; a fresh temporary transfers its bits.
+  // materialized through the copy hook; a fresh temporary transfers its bits. A
+  // `move` branch runs the move hook (or transfers the storage and clears the source).
   const auto copy_hook = hir_.copy_constructors.find(expr.type.value());
   const bool hook_copy =
       (types_.is_struct(expr.type) || types_.is_variant(expr.type)) &&
       copy_hook != hir_.copy_constructors.end();
-  const auto store_branch = [&](mir::Operand value, Span span) {
+  const auto store_branch = [&](HirExprId branch_id, Span span) {
+    mir::Operand value = lower_expr(branch_id);
+    const bool moving =
+        std::holds_alternative<hir::HirMove>(hir_.expr(branch_id).data);
     const auto* source = std::get_if<mir::Place>(&value.value);
+    if (moving && source != nullptr) {
+      const mir::Place source_place = *source;
+      const TypeId value_base = types_.unqualified(expr.type);
+      if ((types_.is_struct(value_base) || types_.is_variant(value_base)) &&
+          emit_hook_construct(mir::Place{destination, {}}, value, expr.type,
+                              /*is_move=*/true, span, /*allow_temp=*/true)) {
+        return;
+      }
+      mir::AssignStmt moved;
+      moved.place = mir::Place{destination, {}};
+      moved.rvalue = std::move(value);
+      moved.moves = true;
+      emit(mir::Stmt{span, std::move(moved)});
+      mir::AssignStmt zero;
+      zero.place = source_place;
+      zero.rvalue =
+          mir::ZeroRvalue{function_->locals[source_place.local.value()].type};
+      zero.moves = types_.is_variant(expr.type) ||
+                   types_.kind(expr.type) == TypeKind::Array;
+      emit(mir::Stmt{span, std::move(zero)});
+      return;
+    }
     const bool source_temp =
         source != nullptr && source->projections.empty() &&
         function_->locals[source->local.value()].is_temp;
@@ -1002,11 +1051,20 @@ mir::Operand MirLowering::lower_expr_conditional(const hir::HirExpr& expr,
   };
 
   current_block_ = then_block;
-  store_branch(lower_expr(data.then_expr), expr.span);
+  {
+    const std::size_t branch_temp_mark = statement_temps_.size();
+    store_branch(data.then_expr, expr.span);
+    // Temporaries created while lowering a branch only exist on that branch.
+    emit_statement_temp_releases(branch_temp_mark, expr.span);
+  }
   set_terminator(mir::GotoTerminator{join_block});
 
   current_block_ = else_block;
-  store_branch(lower_expr(data.else_expr), expr.span);
+  {
+    const std::size_t branch_temp_mark = statement_temps_.size();
+    store_branch(data.else_expr, expr.span);
+    emit_statement_temp_releases(branch_temp_mark, expr.span);
+  }
   set_terminator(mir::GotoTerminator{join_block});
 
   current_block_ = join_block;

@@ -6690,6 +6690,38 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 965 — 2026-12-30
+
+Fix the build 964 review issue batch across value lifecycle lowering, diagnostics, CLI,
+and the standard library.
+
+- Compiler lifecycle lowering: same-type `as` casts stay place values and run the copy hook;
+  aggregate/static-array/const-field literals and variant payloads honor `move` (and ensure
+  the derived move hook is synthesized); `if` expression branches move operands, initialize
+  and scope result temporaries (fixing class/delegate/Option leaks and managed
+  Option/Result verifier ICEs); block-form/match/para result temporaries drop at statement
+  end; borrowed `match`/`if is` bindings copy payloads once; guarded match scrutinee copies
+  run the copy/move hook; lambda expression bodies move/copy return values for hook types
+  and support void expression bodies; parallel `para` aggregate results move out of result
+  slots.
+- Diagnostics: variadic extern trailing arguments no longer pass the error type as their
+  expected type (unknown names/types report normally instead of reaching MIR); compile-time
+  `offsetof`/`sizeof` validation matches runtime diagnostics and rejects classes; qualified
+  `if v is V.Type(binding)` patterns resolve the variant alternative.
+- CLI: Windows command-line arguments are converted from UTF-16 to UTF-8 (non-ASCII source
+  paths and `--define` values work); `-o` pointing at an existing directory is rejected.
+- Standard library: `std.parse.parse_float` and float formatting normalize the process
+  decimal separator so results stay locale-independent; `File.seek` restores the OS
+  position on failed End-relative seeks; `BufferedWriter` poisons on pass-through write
+  errors and drives `inner.flush()`; `Condvar.wait_timeout` treats a timeout as false
+  rather than a signal from another waiter; date pattern formatting/parsing align quoted
+  digit literals, extended years next to numeric tokens, `DD` width, and variable-width
+  token ambiguity.
+- Tests: added regression cases for the lifecycle/CLI/locale/datetime/fs/io/sync fixes and
+  diagnostic cases for the rejected constant/variadic forms; updated `std_thread_core`
+  Arc strong-count expectation for the now-correct lambda capture copy. Full CTest
+  349/349.
+
 #### build 964 — 2026-12-30
 
 Add `Option.expect`, `Result.expect` and `Result.expect_error` with a library exception.
