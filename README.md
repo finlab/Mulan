@@ -15,8 +15,7 @@ specifications are still being finalized, and neither source nor binary compatib
 promised yet.
 
 The compiler works end to end for a growing subset of the language. The regression corpus
-contains 667 programs. The [implementation audit](doc/spec-implementation-audit.md) records
-the build and test results for Linux x86-64.
+contains 667 programs.
 
 Implemented today:
 
