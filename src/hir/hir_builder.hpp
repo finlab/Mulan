@@ -605,9 +605,10 @@ class HirBuilder {
                                                             bool for_write = true);
   [[nodiscard]] std::optional<FuncId> direct_callee(const ast::CallExpr& call);
   [[nodiscard]] bool validate_default_arguments(
-      const std::vector<ast::Param>& params, bool allowed, Span span);
+      const std::vector<ast::Param>& params, bool allowed, Span span,
+      bool defer_const_expression = false);
   void store_default_arguments(FuncId function, const std::vector<ast::Param>& params,
-                               std::size_t offset);
+                               std::size_t offset, bool prebuild = false);
   void fill_default_arguments(FuncId function, std::vector<HirExprId>& args, Span span);
   [[nodiscard]] HirExprId materialize_copy(HirExprId value, Span span);
   // Rewrites a `move`-marked aggregate place read into HirMove so consumers run the move
@@ -1089,6 +1090,7 @@ class HirBuilder {
   [[nodiscard]] bool closure_visible(std::uint32_t consumer, std::uint32_t provider,
                                      std::string_view name) const;
   void collect_signature_closure();
+  void check_public_evidence_visibility();
   std::unordered_map<std::uint32_t, std::unordered_set<std::string>> signature_exports_;
   // `align(N)` is evaluated in the current manifest scope: literal/constant expressions and,
   // inside a generic instantiation, the instance's value parameters (02 S02.6.R01.7).
@@ -2195,8 +2197,11 @@ class HirBuilder {
   struct DefaultArgument {
     std::uint32_t unit = 0;
     const ast::Expr* expr = nullptr;
+    ManifestConstant constant;
+    bool has_constant = false;
   };
   std::unordered_map<std::uint32_t, std::vector<DefaultArgument>> parameter_defaults_;
+  std::unordered_set<std::uint64_t> reported_default_argument_errors_;
   bool allow_self_in_types_ = false;
   std::unordered_map<InternedString, std::vector<ExternVarSymbol>> extern_vars_;
   [[nodiscard]] std::optional<ExternVarRef> find_extern_var(InternedString name, Span span,

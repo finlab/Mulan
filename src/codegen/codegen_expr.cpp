@@ -241,16 +241,19 @@ namespace codegen_detail {
     if ((op == BinaryOp::Add || op == BinaryOp::Subtract) && types_.is_pointer(lhs_type) &&
         types_.is_integer(rhs_type)) {
       const TypeId element = types_.info(lhs_type).element;
-      llvm::Value* index = rhs;
+      llvm::Type* i64 = llvm::Type::getInt64Ty(context_);
+      llvm::Value* index = builder.CreateIntCast(rhs, i64, is_signed(rhs_type));
       if (op == BinaryOp::Subtract) {
-        llvm::Value* zero = llvm::ConstantInt::get(rhs->getType(), 0);
-        index = builder.CreateSub(zero, rhs);
+        llvm::Value* zero = llvm::ConstantInt::get(i64, 0);
+        index = builder.CreateSub(zero, index);
       }
       return builder.CreateInBoundsGEP(type(element), lhs, index);
     }
     if (op == BinaryOp::Add && types_.is_integer(lhs_type) && types_.is_pointer(rhs_type)) {
       const TypeId element = types_.info(rhs_type).element;
-      return builder.CreateInBoundsGEP(type(element), rhs, lhs);
+      llvm::Type* i64 = llvm::Type::getInt64Ty(context_);
+      llvm::Value* index = builder.CreateIntCast(lhs, i64, is_signed(lhs_type));
+      return builder.CreateInBoundsGEP(type(element), rhs, index);
     }
     if (types_.is_interface_value(lhs_type) &&
         (op == BinaryOp::Equal || op == BinaryOp::NotEqual)) {

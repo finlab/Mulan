@@ -249,10 +249,12 @@ public struct FilterRefCursor<T, C> : IConstRefCursor<T> {
                 return true;
             }
         }
+        this.cur_ptr = null;
         return false;
     }
 
     public const ref T current() {
+        if cur_ptr == null { throw IndexException(); }
         // SAFETY: next() stored a pointer to the current inner element.
         unsafe { return cur_ptr[0]; }
     }
@@ -286,9 +288,10 @@ public struct TakeRefCursor<T, C> : IConstRefCursor<T> {
     }
 
     public bool next() {
-        if this.remaining <= 0 { return false; }
+        if this.remaining <= 0 { this.cur_ptr = null; return false; }
         if not this.inner.next() {
             this.remaining = 0;
+            this.cur_ptr = null;
             return false;
         }
         this.remaining -= 1;
@@ -298,6 +301,7 @@ public struct TakeRefCursor<T, C> : IConstRefCursor<T> {
     }
 
     public const ref T current() {
+        if cur_ptr == null { throw IndexException(); }
         // SAFETY: next() stored a pointer to the current inner element.
         unsafe { return cur_ptr[0]; }
     }
@@ -319,17 +323,19 @@ public struct SkipRefCursor<T, C> : IConstRefCursor<T> {
         while this.to_skip > 0 {
             if not this.inner.next() {
                 this.to_skip = 0;
+                this.cur_ptr = null;
                 return false;
             }
             this.to_skip -= 1;
         }
-        if not this.inner.next() { return false; }
+        if not this.inner.next() { this.cur_ptr = null; return false; }
         // SAFETY: only read through cur_ptr; inner storage is alive while this cursor lives.
         unsafe { this.cur_ptr = (&this.inner.current()) as T*; }
         return true;
     }
 
     public const ref T current() {
+        if cur_ptr == null { throw IndexException(); }
         // SAFETY: next() stored a pointer to the current inner element.
         unsafe { return cur_ptr[0]; }
     }
@@ -349,21 +355,24 @@ public struct TakeWhileRefCursor<T, C> : IConstRefCursor<T> {
     }
 
     public bool next() {
-        if this.done { return false; }
+        if this.done { this.cur_ptr = null; return false; }
         if not this.inner.next() {
             this.done = true;
+            this.cur_ptr = null;
             return false;
         }
         if this.predicate(this.inner.current()) {
             // SAFETY: only read through cur_ptr; inner storage is alive while this cursor lives.
-        unsafe { this.cur_ptr = (&this.inner.current()) as T*; }
+            unsafe { this.cur_ptr = (&this.inner.current()) as T*; }
             return true;
         }
         this.done = true;
+        this.cur_ptr = null;
         return false;
     }
 
     public const ref T current() {
+        if cur_ptr == null { throw IndexException(); }
         // SAFETY: next() stored a pointer to the current inner element.
         unsafe { return cur_ptr[0]; }
     }
@@ -386,6 +395,7 @@ public struct SkipWhileRefCursor<T, C> : IConstRefCursor<T> {
         while this.skipping {
             if not this.inner.next() {
                 this.skipping = false;
+                this.cur_ptr = null;
                 return false;
             }
             if not this.predicate(this.inner.current()) {
@@ -395,13 +405,14 @@ public struct SkipWhileRefCursor<T, C> : IConstRefCursor<T> {
                 return true;
             }
         }
-        if not this.inner.next() { return false; }
+        if not this.inner.next() { this.cur_ptr = null; return false; }
         // SAFETY: only read through cur_ptr; inner storage is alive while this cursor lives.
         unsafe { this.cur_ptr = (&this.inner.current()) as T*; }
         return true;
     }
 
     public const ref T current() {
+        if cur_ptr == null { throw IndexException(); }
         // SAFETY: next() stored a pointer to the current inner element.
         unsafe { return cur_ptr[0]; }
     }
@@ -419,7 +430,7 @@ public struct InspectRefCursor<T, C> : IConstRefCursor<T> {
     }
 
     public bool next() {
-        if not this.inner.next() { return false; }
+        if not this.inner.next() { this.cur_ptr = null; return false; }
         // SAFETY: only read through cur_ptr; inner storage is alive while this cursor lives.
         unsafe { this.cur_ptr = (&this.inner.current()) as T*; }
         this.f(this.inner.current());
@@ -427,6 +438,7 @@ public struct InspectRefCursor<T, C> : IConstRefCursor<T> {
     }
 
     public const ref T current() {
+        if cur_ptr == null { throw IndexException(); }
         // SAFETY: next() stored a pointer to the current inner element.
         unsafe { return cur_ptr[0]; }
     }

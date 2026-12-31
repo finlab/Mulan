@@ -209,7 +209,7 @@ MU_TEST(lexer, binary_literal_rejects_nonbinary_digits_in_the_same_token) {
 MU_TEST(lexer, c_string_rejects_an_unescaped_nul_byte) {
   Lexed lexed(std::string("c\"a\0b\"", 6));
   CHECK(lexed.reports(muc::DiagId::LexInvalidLiteral));
-  CHECK(!Lexed(std::string("b\"a\0b\"", 6)).diag.has_errors());
+  CHECK(Lexed(std::string("b\"a\0b\"", 6)).diag.has_errors());
 }
 
 MU_TEST(lexer, block_comments_preserve_directive_line_start) {

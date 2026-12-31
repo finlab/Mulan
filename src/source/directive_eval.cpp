@@ -20,6 +20,7 @@
 
 #include "base/integer_ops.hpp"
 #include "base/parse.hpp"
+#include "base/string_literal.hpp"
 #include "config/builtin_layout.hpp"
 #include "source/directive.hpp"
 #include "source/source_manager.hpp"
@@ -41,16 +42,8 @@ std::uint64_t as_unsigned_bits(std::int64_t value, int bits) {
   return int_ops::as_unsigned_bits(value, bits);
 }
 
-// C-style integer promotion: byte/char/short/ushort operands become int before use.
-DirectiveValue promoted(DirectiveValue value) {
-  if (value.kind != DirectiveValue::Kind::Int) return value;
-  const int_ops::Promoted promoted_value =
-      int_ops::promote(value.integer, value.bits, value.is_unsigned);
-  value.integer = promoted_value.value;
-  value.bits = promoted_value.bits;
-  value.is_unsigned = promoted_value.is_unsigned;
-  return value;
-}
+// S04.5.R01.1: Mulan has no C-style small-integer promotion; operands keep their width.
+DirectiveValue promoted(DirectiveValue value) { return value; }
 
 enum class TypeKindish { Other, Int, Bool };
 
@@ -1082,10 +1075,14 @@ class Evaluator {
           fail(token.span, "'" + std::string(first_name) + "' expects a string literal");
           return DirectiveValue{};
         }
-        std::string_view argument = sources_.text(advance().span);
-        if (argument.size() >= 2 && argument.front() == '"' && argument.back() == '"') {
-          argument = argument.substr(1, argument.size() - 2);
+        const Token argument_token = advance();
+        const std::optional<std::string> decoded =
+            decode_string_literal(sources_.text(argument_token.span));
+        if (!decoded.has_value()) {
+          fail(argument_token.span, "invalid string literal for the define name");
+          return DirectiveValue{};
         }
+        const std::string_view argument = *decoded;
         if (!match(TokenKind::RParen)) {
           fail(token.span, "expected ')' after the define name");
           return DirectiveValue{};
@@ -1120,13 +1117,15 @@ class Evaluator {
       return DirectiveValue{};
     }
     if (token.kind == TokenKind::StringLiteral) {
-      std::string_view text = sources_.text(token.span);
-      if (text.size() >= 2 && text.front() == '"' && text.back() == '"') {
-        text = text.substr(1, text.size() - 2);
+      const std::optional<std::string> decoded =
+          decode_string_literal(sources_.text(token.span));
+      if (!decoded.has_value()) {
+        fail(token.span, "invalid string literal in directive condition");
+        return DirectiveValue{};
       }
       DirectiveValue value;
       value.kind = DirectiveValue::Kind::String;
-      value.text = std::string(text);
+      value.text = *decoded;
       return value;
     }
     if (token.kind == TokenKind::LParen) {

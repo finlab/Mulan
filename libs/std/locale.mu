@@ -147,7 +147,7 @@ public:
         const String language = __canonical_subtag(tag, 0, lang_end, 0);
         if language == "und" {
             if first_dash >= 0 {
-                return Err(LocaleParseError(byte_offset = lang_end + 1));
+                return Err(LocaleParseError(byte_offset = first_dash));
             }
             return Ok(Locale.invariant());
         }

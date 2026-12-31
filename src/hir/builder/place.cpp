@@ -359,7 +359,24 @@ HirExprId HirBuilder::build_index(const ast::Expr& index, Span span) {
 }
 
 std::optional<hir::HirPlace> HirBuilder::materialize_place(const ast::Expr& target) {
-  if (place_capable_expr(target)) {
+  bool enum_member_value = false;
+  if (target.kind == ast::NodeKind::Field) {
+    const auto& field = static_cast<const ast::FieldExpr&>(target);
+    if (!field.arrow && field.base != nullptr &&
+        field.base->kind == ast::NodeKind::Identifier) {
+      const auto& base_name = static_cast<const ast::IdentifierExpr&>(*field.base).name;
+      if (const auto type = peek_type(interner_.view(base_name));
+          type.has_value() && types_.is_enum(*type)) {
+        for (const EnumVariant& variant : types_.info(*type).variants) {
+          if (variant.name == interner_.view(field.field)) {
+            enum_member_value = true;
+            break;
+          }
+        }
+      }
+    }
+  }
+  if (!enum_member_value && place_capable_expr(target)) {
     const std::size_t errors_before = diag_.error_count();
     if (auto place = resolve_place(target); place.has_value()) return place;
     if (diag_.error_count() > errors_before) return std::nullopt;
@@ -641,6 +658,15 @@ std::optional<hir::HirPlace> HirBuilder::resolve_place_impl(const ast::Expr& tar
   if (target.kind == ast::NodeKind::Paren) {
     return resolve_place(*static_cast<const ast::ParenExpr&>(target).inner,
                          suppress_unknown);
+  }
+  if (target.kind == ast::NodeKind::Field || target.kind == ast::NodeKind::Index) {
+    // A unit-qualified value (`u1.cs`, `(u1.cs)`, `lib.u1.gs[i]`) is a place rooted at its
+    // unit-level object; resolve it before the generic member path treats `u1` as a name.
+    if (split_qualified_name(target, target.span, false).has_value()) {
+      if (auto global = build_global_place(target, target.span); global.has_value()) {
+        return global;
+      }
+    }
   }
   if (target.kind == ast::NodeKind::Identifier) {
     const auto& identifier = static_cast<const ast::IdentifierExpr&>(target);

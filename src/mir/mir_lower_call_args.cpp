@@ -72,4 +72,29 @@ void MirLowering::commit_argument_transfers(ArgumentTransfers& transfers) {
   transfers.temporaries.clear();
 }
 
+void MirLowering::mark_moved_from_transferred(const mir::Place& source,
+                                              TypeId source_type) {
+  if (!source.projections.empty() || !source.local.valid() ||
+      source.local.value() >= function_->locals.size()) {
+    return;
+  }
+  const TypeId base = types_.unqualified(source_type);
+  const bool variant_shell = types_.is_variant(base);
+  const bool destructible_array =
+      types_.kind(base) == TypeKind::Array && contains_user_destructor(base);
+  if (!variant_shell && !destructible_array) return;
+  function_->locals[source.local.value()].is_transferred = true;
+}
+
+void MirLowering::clear_moved_sources(ArgumentTransfers& transfers, Span span) {
+  for (auto& [source, source_type] : transfers.sources) {
+    mark_moved_from_transferred(source, source_type);
+    mir::AssignStmt clear;
+    clear.place = std::move(source);
+    clear.rvalue = mir::ZeroRvalue{source_type};
+    emit(mir::Stmt{span, std::move(clear)});
+  }
+  transfers.sources.clear();
+}
+
 }  // namespace muc

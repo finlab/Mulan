@@ -488,6 +488,29 @@ private struct Scan {
         return true;
     }
 
+    // Match one complete UTF-8 character from `pattern` at `start`, reporting the
+    // character's starting byte offset on mismatch (never a continuation byte position).
+    public bool expect_utf8(String pattern, isize start) {
+        isize end = start + 1;
+        const isize n = pattern.length();
+        while end < n and (((pattern[end] as int) & 0xC0) == 0x80) { end += 1; }
+        const isize length = end - start;
+        if pos + length > text.length() {
+            fail_syntax(pos);
+            return false;
+        }
+        isize k = 0;
+        while k < length {
+            if (text[pos + k] != pattern[start + k]) {
+                fail_syntax(pos);
+                return false;
+            }
+            k += 1;
+        }
+        pos += length;
+        return true;
+    }
+
     public long read_fixed(int count) {
         long value = 0;
         int i = 0;
@@ -1046,6 +1069,13 @@ private isize pattern_match_quoted(ref Scan s, String pattern, isize i) {
             }
             return j + 1;
         }
+        if c >= 0x80 {
+            if not s.expect_utf8(pattern, j) { return j; }
+            const isize n2 = pattern.length();
+            j += 1;
+            while j < n2 and (((pattern[j] as int) & 0xC0) == 0x80) { j += 1; }
+            continue;
+        }
         s.expect(c);
         j += 1;
     }
@@ -1213,6 +1243,12 @@ private PatternParseOut pattern_parse_fields(String text, String pattern, int ta
                 fraction_count = count;
             }
             pi = pj;
+            continue;
+        }
+        if pc >= 0x80 {
+            if not s.expect_utf8(pattern, pi) { return pattern_parse_failed(s); }
+            pi += 1;
+            while pi < n and (((pattern[pi] as int) & 0xC0) == 0x80) { pi += 1; }
             continue;
         }
         if not s.expect(pc) { return pattern_parse_failed(s); }

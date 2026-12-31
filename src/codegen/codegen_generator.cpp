@@ -120,6 +120,29 @@ namespace codegen_detail {
     debug_info_builder_ = std::make_unique<DebugInfoBuilder>(
         types_, *di_builder_, context_, di_compile_unit_, file, sources_,
         [this](Span span) { return debug_file(span); });
+    for (const mir::MirDefinedGlobal& global : unit_.defined_globals) {
+      const std::string key(interner_.view(global.name));
+      const auto found = extern_globals_.find(key);
+      if (found == extern_globals_.end()) continue;
+      llvm::DIType* type = debug_info_builder_->di_type(global.type);
+      if (type == nullptr) continue;
+      std::string display = key;
+      if (display.starts_with("__mug_u")) {
+        std::size_t pos = 7;
+        while (pos < display.size() && display[pos] >= '0' && display[pos] <= '9') {
+          ++pos;
+        }
+        if (pos < display.size() && display[pos] == '_') {
+          display = display.substr(pos + 1);
+        }
+      }
+      llvm::DIGlobalVariableExpression* expression =
+          di_builder_->createGlobalVariableExpression(
+              di_compile_unit_, llvm::StringRef(display.data(), display.size()),
+              llvm::StringRef(key.data(), key.size()), file, 0, type,
+              /*IsLocalToUnit=*/false, /*isDefined=*/true);
+      found->second->addDebugInfo(expression);
+    }
   }
 
 
@@ -401,7 +424,14 @@ namespace codegen_detail {
     llvm::CGSCCAnalysisManager cgscc_analyses;
     llvm::ModuleAnalysisManager module_analyses;
     llvm::PassInstrumentationCallbacks pic;
-    pic.registerShouldRunOptionalPassCallback([](llvm::StringRef, llvm::Any ir) {
+    pic.registerShouldRunOptionalPassCallback([](llvm::StringRef pass_name, llvm::Any ir) {
+      if (pass_name == "tailcallelim" ||
+          pass_name.contains_insensitive("tailcallelim")) {
+        if (const auto* function = llvm::any_cast<const llvm::Function*>(&ir)) {
+          return (*function)->isDeclaration();
+        }
+        return false;
+      }
       if (const auto* function = llvm::any_cast<const llvm::Function*>(&ir)) {
         return !(*function)->hasOptNone();
       }

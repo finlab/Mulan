@@ -56,7 +56,8 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
     // `$this`, `$self`, `$ref`, ...) are managed and aligned by lowering.
     const std::string_view local_name = interner_.view(local.name);
     lowered.locals.back().is_trusted =
-        !local_name.empty() && local_name.front() == '$';
+        (!local_name.empty() && local_name.front() == '$') ||
+        local.capture_env_alias;
   }
   for (LocalId param : function.params) lowered.params.push_back(MirLocalId{param.value()});
 
@@ -70,6 +71,7 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
   statement_temps_.clear();
   // Local ids are per function; a previous function's initialized set must not leak.
   initialized_locals_.clear();
+  return_initialized_snapshots_.clear();
   current_block_ = BlockId{};
   function_unwind_ = BlockId{};
   inflight_exception_ = MirLocalId{};
@@ -209,7 +211,17 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
                 if (text.rfind("$tmp", 0) == 0 || text.rfind("$if", 0) == 0 ||
                     text.rfind("$value_block", 0) == 0 ||
                     text.rfind("$match", 0) == 0 ||
-                    text.rfind("$para_result", 0) == 0) {
+                    text.rfind("$para_result", 0) == 0 ||
+                    text.rfind("$refarg", 0) == 0 ||
+                    text.rfind("$move_receiver", 0) == 0 ||
+                    text.rfind("$move_arg", 0) == 0 ||
+                    text.rfind("$move_ret", 0) == 0 ||
+                    text.rfind("$dynlit", 0) == 0 ||
+                    text.rfind("$elemlit", 0) == 0 ||
+                    text.rfind("$elemtemp", 0) == 0 ||
+                    text.rfind("$implicit_elements", 0) == 0 ||
+                    text.rfind("$eq_arg", 0) == 0 || text.rfind("$op", 0) == 0 ||
+                    text.rfind("$ref", 0) == 0) {
                   continue;  // group-scoped materialization temporary
                 }
               }
@@ -271,6 +283,20 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
       zero.rvalue = mir::ZeroRvalue{local.type};
       emit(mir::Stmt{lowered.span, std::move(zero)});
     }
+    // Runtime construction flags for top-level locals whose cleanup would otherwise run
+    // on a zero shell when the shared unwind pad is entered before their declaration.
+    top_level_init_flags_.clear();
+    for (std::size_t i = 0; i < top_level.size(); ++i) {
+      if (!top_level[i]) continue;
+      const mir::MirLocal& local = lowered.locals[i];
+      if (local.is_param || !dtor_value(local.type)) continue;
+      const MirLocalId flag = new_temp(types_.bool_type());
+      top_level_init_flags_[static_cast<std::uint32_t>(i)] = flag;
+      mir::AssignStmt zero_flag;
+      zero_flag.place = mir::Place{flag, {}};
+      zero_flag.rvalue = mir::Operand{types_.bool_type(), mir::BoolConstant{false}};
+      emit(mir::Stmt{lowered.span, std::move(zero_flag)});
+    }
     // Software stack-limit check at function entry: when the runtime reports an exhausted
     // task stack, the fail block raises a catchable StackOverflowException.
     {
@@ -319,6 +345,38 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
         is_lifecycle_hook(hir_.move_constructors) ||
         is_lifecycle_hook(hir_.copy_assignments) ||
         is_lifecycle_hook(hir_.move_assignments);
+    const auto drop_local_once = [&](std::size_t i, const mir::MirLocal& local) {
+      mir::Place place{MirLocalId{static_cast<std::uint32_t>(i)}, {}};
+      if (const auto count = array_init_counts_.find(static_cast<std::uint32_t>(i));
+          count != array_init_counts_.end()) {
+        emit_array_prefix_drop(MirLocalId{static_cast<std::uint32_t>(i)}, local.type,
+                               count->second, lowered.span);
+        return;
+      }
+      if (managed_value(local.type)) {
+        block(current_block_).stmts.push_back(mir::Stmt{
+            lowered.span, mir::ReleaseStmt{mir::Operand{local.type, place}}});
+      } else if (dtor_value(local.type) && !(local.is_param && lifecycle_hook)) {
+        emit_raw_drop(place, local.type, lowered.span);
+      }
+    };
+    const auto guarded_drop_local = [&](std::size_t i, const mir::MirLocal& local) {
+      const auto flag = top_level_init_flags_.find(static_cast<std::uint32_t>(i));
+      if (flag == top_level_init_flags_.end() ||
+          array_init_counts_.contains(static_cast<std::uint32_t>(i))) {
+        drop_local_once(i, local);
+        return;
+      }
+      const BlockId drop_block = new_block();
+      const BlockId skip_block = new_block();
+      set_terminator(mir::BranchTerminator{
+          mir::Operand{types_.bool_type(), mir::Place{flag->second, {}}}, drop_block,
+          skip_block});
+      current_block_ = drop_block;
+      drop_local_once(i, local);
+      if (current_block_.valid()) set_terminator(mir::GotoTerminator{skip_block});
+      current_block_ = skip_block;
+    };
     if (function_unwind_.valid()) {
       current_block_ = function_unwind_;
       if (unwind_exceptions_) {
@@ -349,19 +407,10 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
           } else if (i >= top_level_locals_.size() || !top_level_locals_[i]) {
             continue;
           }
-          mir::Place place{MirLocalId{static_cast<std::uint32_t>(i)}, {}};
-          if (const auto count = array_init_counts_.find(static_cast<std::uint32_t>(i));
-              count != array_init_counts_.end()) {
-            emit_array_prefix_drop(MirLocalId{static_cast<std::uint32_t>(i)},
-                                   local.type, count->second, lowered.span);
-            continue;
-          }
-          if (managed_value(local.type)) {
-            block(current_block_).stmts.push_back(mir::Stmt{
-                lowered.span, mir::ReleaseStmt{mir::Operand{local.type, place}}});
-          } else if (dtor_value(local.type) &&
-                     !(local.is_param && lifecycle_hook)) {
-            emit_raw_drop(place, local.type, lowered.span);
+          if (local.is_param) {
+            drop_local_once(i, local);
+          } else {
+            guarded_drop_local(i, local);
           }
         }
         // A noexcept function and a C ABI boundary must not let an exception escape:
@@ -409,20 +458,10 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
             } else if (i >= top_level_locals_.size() || !top_level_locals_[i]) {
               continue;
             }
-            mir::Place place{MirLocalId{static_cast<std::uint32_t>(i)}, {}};
-            if (const auto count =
-                    array_init_counts_.find(static_cast<std::uint32_t>(i));
-                count != array_init_counts_.end()) {
-              emit_array_prefix_drop(MirLocalId{static_cast<std::uint32_t>(i)},
-                                     local.type, count->second, lowered.span);
-              continue;
-            }
-            if (managed_value(local.type)) {
-              block(current_block_).stmts.push_back(mir::Stmt{
-                  lowered.span, mir::ReleaseStmt{mir::Operand{local.type, place}}});
-            } else if (dtor_value(local.type) &&
-                       !(local.is_param && lifecycle_hook)) {
-              emit_raw_drop(place, local.type, lowered.span);
+            if (local.is_param) {
+              drop_local_once(i, local);
+            } else {
+              guarded_drop_local(i, local);
             }
           }
           emitting_unwind_cleanup_ = saved_cleanup;
@@ -457,6 +496,13 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
       auto terminator = std::move(block(return_block).terminator);
       block(return_block).terminator.reset();
       current_block_ = return_block;
+      std::unordered_set<std::uint32_t> snapshot;
+      bool has_snapshot = false;
+      if (const auto found = return_initialized_snapshots_.find(return_block.value());
+          found != return_initialized_snapshots_.end()) {
+        snapshot = found->second;
+        has_snapshot = true;
+      }
       for (std::size_t i = local_count; i-- > 0;) {
         const mir::MirLocal& local = lowered.locals[i];
         if (local.is_transferred) continue;
@@ -466,6 +512,10 @@ mir::MirFunction MirLowering::lower_function(const hir::HirFunction& function, s
         if (local.is_param && lifecycle_hook) continue;
         if (!local.is_param &&
             (i >= top_level_locals_.size() || !top_level[i])) {
+          continue;
+        }
+        if (has_snapshot && !local.is_param &&
+            !snapshot.contains(static_cast<std::uint32_t>(i))) {
           continue;
         }
         // Same walk as a scope drop: the user destructor runs first, then the owned

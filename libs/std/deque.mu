@@ -497,12 +497,18 @@ public:
 
     public void retain(delegate (const ref T) => bool predicate) {
         __check_mutation();
-        if len == 0 { return; }
         // Hold a read guard while the predicate runs so structural edits attempted from
         // the callback are rejected instead of invalidating the in-progress migration.
         __acquire_read();
         try {
-            __retain_impl(predicate);
+            if len == 0 {
+                if data_ptr != null { __free_block(data_ptr, cap); }
+                data_ptr = null;
+                cap = 0;
+                head = 0;
+            } else {
+                __retain_impl(predicate);
+            }
         } catch (Exception e) {
             __release_read();
             throw;
@@ -704,6 +710,7 @@ public:
     }
 
     public void operator=(move DequeBorrowGuard<T> other) {
+        if (&other == this) { return; }
         if state != null {
             if write { state.__release_mut(); }
             else { state.__release_read(); }
@@ -747,7 +754,7 @@ public:
     }
 
     public bool next() {
-        if state == null or yielded >= count { return false; }
+        if state == null or yielded >= count { cur_ptr = null; return false; }
         yielded += 1;
         // SAFETY: yielded <= count <= length and the read guard blocks layout changes.
         unsafe { cur_ptr = state.__raw_slot(yielded - 1); }
@@ -783,7 +790,7 @@ public:
     }
 
     public bool next() {
-        if state == null or yielded >= count { return false; }
+        if state == null or yielded >= count { cur_ptr = null; return false; }
         yielded += 1;
         // SAFETY: yielded <= count <= length and the exclusive guard blocks layout changes.
         unsafe { cur_ptr = state.__raw_slot(yielded - 1); }

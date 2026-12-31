@@ -22,6 +22,7 @@ namespace {
 // The grammar requires CRLF and lone CR to be normalized to LF before lexing; doing it here
 // keeps one definition of "what a source file is" for lexer, diagnostics, and spans.
 std::string normalize_newlines(std::string text) {
+  if (text.starts_with("\xEF\xBB\xBF")) text.erase(0, 3);
   if (text.find('\r') == std::string::npos) return text;
   std::string normalized;
   normalized.reserve(text.size());

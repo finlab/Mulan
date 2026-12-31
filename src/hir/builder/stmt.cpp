@@ -147,7 +147,8 @@ HirStmtId HirBuilder::build_local_declaration(TypeId type, bool is_const,
     }
   }
   if (is_ref) {
-    const TypeId pointer_type = types_.pointer_to(type);
+    const TypeId pointer_type =
+        types_.pointer_to(is_const ? types_.const_type(type) : type);
     if (types_.is_void(type)) {
       error(span, DiagId::SemaVoidValue, "a ref binding cannot refer to 'void'");
       type = types_.error_type();
@@ -397,8 +398,9 @@ HirStmtId HirBuilder::build_local_declaration(TypeId type, bool is_const,
       from_lvalue && unit_.expr(init).type == type) {
     if (const auto hook = hook_for(type, move_exprs_.contains(init.value()), false)) {
       const hir::HirPlace destination{local, {}};
-      const HirExprId slot = unit_.add_expr(types_.pointer_to(type), span,
-                                            hir::HirAddressOf{destination});
+      const HirExprId slot = unit_.add_expr(
+          types_.pointer_to(types_.unqualified(type)), span,
+          hir::HirAddressOf{destination});
       const HirExprId argument = ref_argument(init, *hook, span);
       const HirExprId call = unit_.add_expr(types_.void_type(), span,
                                             hir::HirCall{*hook, {slot, argument}});

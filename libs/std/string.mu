@@ -462,8 +462,8 @@ public extend String {
         // SAFETY: the receiver is a live value for the duration of this call.
         unsafe { self = *this; }
         if n < 0 { throw IndexException(); }
-        if n == 0 { return ""; }
         const isize total = self.codepoint_count();
+        if n == 0 { return ""; }
         if n >= total { return self; }
         const isize skip = total - n;
         const isize len = self.length();

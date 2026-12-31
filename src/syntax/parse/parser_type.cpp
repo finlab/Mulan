@@ -360,12 +360,32 @@ ast::TypeExpr* Parser::parse_type_core() {
       std::vector<bool> value_param_flags;
       if (!at_greater()) {
         do {
-          // A value argument starts with an integer literal (S10.3.R10); the declaration
-          // decides per position whether it is a type or a value.
-          if (at(TokenKind::IntegerLiteral) ||
-              (at(TokenKind::Minus) && peek(1).kind == TokenKind::IntegerLiteral)) {
-            // parse_unary stops before binary operators so  terminates the list.
-            ast::Expr* value = parse_unary();
+          // A value argument starts with a literal, a value-expression keyword, or an
+          // identifier that is not a known/enclosing type name (S10.3.R10).
+          bool value_start = at(TokenKind::IntegerLiteral) ||
+                             at(TokenKind::KwTrue) || at(TokenKind::KwFalse) ||
+                             ((at(TokenKind::Minus) || at(TokenKind::Plus)) &&
+                              (peek(1).kind == TokenKind::IntegerLiteral ||
+                               peek(1).kind == TokenKind::Identifier));
+          if (!value_start && at(TokenKind::Identifier)) {
+            const std::string name(token_text(peek()));
+            const bool value_call = peek(1).kind == TokenKind::LParen &&
+                                    (name == "sizeof" || name == "alignof" ||
+                                     name == "offsetof" || name == "get_define_int" ||
+                                     name == "get_define_string");
+            const TokenKind after = peek(1).kind;
+            const bool value_operator =
+                after == TokenKind::Plus || after == TokenKind::Minus ||
+                after == TokenKind::Slash || after == TokenKind::Percent ||
+                after == TokenKind::Pipe || after == TokenKind::Caret ||
+                after == TokenKind::Ampersand;
+            value_start = value_call || value_operator;
+          }
+          if (value_start) {
+            const bool saved_value_arg = parsing_generic_value_arg_;
+            parsing_generic_value_arg_ = true;
+            ast::Expr* value = parse_expression();
+            parsing_generic_value_arg_ = saved_value_arg;
             if (value == nullptr) break;
             args.push_back(nullptr);
             value_args.push_back(value);

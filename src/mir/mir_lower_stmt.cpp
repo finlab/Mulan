@@ -19,6 +19,16 @@
 
 namespace muc {
 
+void MirLowering::mark_local_initialized(std::uint32_t id) {
+  initialized_locals_.insert(id);
+  const auto flag = top_level_init_flags_.find(id);
+  if (flag == top_level_init_flags_.end() || !current_block_.valid()) return;
+  mir::AssignStmt set;
+  set.place = mir::Place{flag->second, {}};
+  set.rvalue = mir::Operand{types_.bool_type(), mir::BoolConstant{true}};
+  emit(mir::Stmt{function_->span, std::move(set)});
+}
+
 namespace {
 
 // Compiler-owned expression-result temporaries are declared in a statement group and
@@ -26,7 +36,12 @@ namespace {
 bool is_group_scoped_temp(std::string_view text) {
   return text.rfind("$tmp", 0) == 0 || text.rfind("$if", 0) == 0 ||
          text.rfind("$value_block", 0) == 0 || text.rfind("$match", 0) == 0 ||
-         text.rfind("$para_result", 0) == 0;
+         text.rfind("$para_result", 0) == 0 || text.rfind("$refarg", 0) == 0 ||
+         text.rfind("$move_receiver", 0) == 0 || text.rfind("$move_arg", 0) == 0 ||
+         text.rfind("$move_ret", 0) == 0 || text.rfind("$dynlit", 0) == 0 ||
+         text.rfind("$elemlit", 0) == 0 || text.rfind("$elemtemp", 0) == 0 ||
+         text.rfind("$implicit_elements", 0) == 0 || text.rfind("$eq_arg", 0) == 0 ||
+         text.rfind("$op", 0) == 0 || text.rfind("$ref", 0) == 0;
 }
 
 }  // namespace
@@ -323,18 +338,11 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
               store.rvalue = mir::Operand{value_type, source};
               store.moves = true;
               emit(mir::Stmt{statement.span, std::move(store)});
+              mark_moved_from_transferred(source, source_type);
               mir::AssignStmt clear;
               clear.place = std::move(source);
               clear.rvalue = mir::ZeroRvalue{source_type};
               emit(mir::Stmt{statement.span, std::move(clear)});
-              if (types_.kind(source_type) == TypeKind::Array &&
-                  contains_user_destructor(source_type) && move->place.projections.empty() &&
-                  move->place.local.valid()) {
-                // The move zeroed the source storage; its element destructors must not run
-                // again when the source scope ends (the array has no per-element "constructed"
-                // flag to distinguish a moved-from slot from a live one).
-                function_->locals[move->place.local.value()].is_transferred = true;
-              }
               terminator.value = mir::Operand{value_type, mir::Place{snapshot, {}}};
             } else {
               mir::Operand value = lower_expr(data.value);
@@ -424,6 +432,13 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
                       zero.rvalue = mir::ZeroRvalue{cleared_type};
                       zero.moves = types_.is_variant(cleared_type);
                       emit(mir::Stmt{statement.span, std::move(zero)});
+                      // The zeroed shell no longer owns a payload: statement-temp and
+                      // scope cleanup must not release it again (tag 0 would run a ghost
+                      // destructor).
+                      if (temp_place->local.valid() &&
+                          temp_place->local.value() < function_->locals.size()) {
+                        function_->locals[temp_place->local.value()].is_transferred = true;
+                      }
                     } else {
                       emit(mir::Stmt{
                           statement.span,
@@ -442,18 +457,12 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
                     mir::Place source =
                         lower_place(read->place, &source_type, statement.span);
                     if (!transfer_manual_source(source, source_type)) {
+                      mark_moved_from_transferred(source, source_type);
                       mir::AssignStmt clear;
                       clear.place = std::move(source);
                       clear.rvalue = mir::ZeroRvalue{source_type};
                       clear.moves = types_.is_variant(source_type);
                       emit(mir::Stmt{statement.span, std::move(clear)});
-                      if (types_.kind(source_type) == TypeKind::Array &&
-                          contains_user_destructor(source_type) &&
-                          read->place.projections.empty() && read->place.local.valid()) {
-                        // The returned copy was taken from this zeroed source; skip its
-                        // element destructors on the remaining scope-drop paths.
-                        function_->locals[read->place.local.value()].is_transferred = true;
-                      }
                     }
                   }
                 }
@@ -465,6 +474,9 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
           }
           emit_statement_temp_releases(temp_mark, statement.span);
           emit_scope_drops(0, statement.span);
+          if (current_block_.valid()) {
+            return_initialized_snapshots_[current_block_.value()] = initialized_locals_;
+          }
           set_terminator(std::move(terminator));
           current_block_ = BlockId{};
         } else if constexpr (std::is_same_v<T, hir::HirExprStmt>) {
@@ -480,10 +492,10 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
           pending_init_locals_.insert(data.local.value());
           // The declaration is initialized on every path that leaves this statement.
           struct MarkInitialized {
-            std::unordered_set<std::uint32_t>& set;
+            MirLowering* self;
             std::uint32_t id;
-            ~MarkInitialized() { set.insert(id); }
-          } mark_initialized{initialized_locals_, data.local.value()};
+            ~MarkInitialized() { self->mark_local_initialized(id); }
+          } mark_initialized{this, data.local.value()};
           const hir::HirExpr& init_expr = hir_.expr(data.init);
           // A derived-lifecycle aggregate moves by storage transfer; manual-lifecycle
           // structs move through their hook (materialized by HIR), so only their handles
@@ -508,6 +520,10 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
               zero.rvalue = mir::ZeroRvalue{source_type};
               zero.moves = types_.is_variant(init_expr.type);
               emit(mir::Stmt{statement.span, std::move(zero)});
+              if (move->place.projections.empty() && move->place.local.valid() &&
+                  move->place.local.value() < function_->locals.size()) {
+                function_->locals[move->place.local.value()].is_transferred = true;
+              }
             } else {
               mir::ClearStmt clear;
               clear.place = std::move(source);
@@ -691,7 +707,7 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
             // introduced by assignments, not declarations); subsequent scope drops may
             // destroy it.
             if (data.place.projections.empty() && data.place.local.valid()) {
-              initialized_locals_.insert(data.place.local.value());
+              mark_local_initialized(data.place.local.value());
             }
           };
           TypeId place_type = types_.error_type();
@@ -712,6 +728,7 @@ void MirLowering::lower_stmt(const hir::HirStmt& statement) {
             assign.moves = true;
             emit(mir::Stmt{statement.span, std::move(assign)});
             if (aggregate_source) {
+              mark_moved_from_transferred(source, source_type);
               mir::AssignStmt zero;
               zero.place = std::move(source);
               zero.rvalue = mir::ZeroRvalue{source_type};

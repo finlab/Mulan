@@ -234,12 +234,7 @@ mir::Operand MirLowering::lower_expr_construct(const hir::HirExpr& expr,
     // destructor, but the allocating `new` still owns the memory (S07.3.R02).
     emit_exception_check(destination);
     constructing_temps_.pop_back();
-    for (auto& [source, source_type] : transfers.sources) {
-      mir::AssignStmt clear;
-      clear.place = std::move(source);
-      clear.rvalue = mir::ZeroRvalue{source_type};
-      emit(mir::Stmt{expr.span, std::move(clear)});
-    }
+    clear_moved_sources(transfers, expr.span);
     return copy_of(destination, expr.type);
   }
   const MirLocalId destination = new_temp(expr.type);
@@ -299,12 +294,7 @@ mir::Operand MirLowering::lower_expr_construct(const hir::HirExpr& expr,
   if (release_needed(expr.type) || contains_user_destructor(expr.type)) {
     statement_temps_.push_back(destination);
   }
-  for (auto& [source, source_type] : transfers.sources) {
-    mir::AssignStmt clear;
-    clear.place = std::move(source);
-    clear.rvalue = mir::ZeroRvalue{source_type};
-    emit(mir::Stmt{expr.span, std::move(clear)});
-  }
+  clear_moved_sources(transfers, expr.span);
   return copy_of(destination, expr.type);
 }
 
@@ -598,6 +588,9 @@ mir::Operand MirLowering::lower_expr_question(const hir::HirExpr& expr,
   ret.has_value = true;
   ret.value = mir::Operand{function_->return_type,
                            mir::Place{fallback, {}}};
+  if (current_block_.valid()) {
+    return_initialized_snapshots_[current_block_.value()] = initialized_locals_;
+  }
   set_terminator(std::move(ret));
   current_block_ = BlockId{};
 
@@ -695,19 +688,7 @@ mir::Operand MirLowering::lower_expr_call(const hir::HirExpr& expr,
     }
   }
   const auto clear_move_sources = [&]() {
-    for (auto& [source, source_type] : transfers.sources) {
-      if (types_.kind(source_type) == TypeKind::Array &&
-          contains_user_destructor(source_type) && source.projections.empty() &&
-          source.local.valid()) {
-        // The callee owns the by-value array now; its zeroed source must not run the
-        // element destructors again from the caller's scope cleanup.
-        function_->locals[source.local.value()].is_transferred = true;
-      }
-      mir::AssignStmt clear;
-      clear.place = std::move(source);
-      clear.rvalue = mir::ZeroRvalue{source_type};
-      emit(mir::Stmt{expr.span, std::move(clear)});
-    }
+    clear_moved_sources(transfers, expr.span);
   };
   if (null_checks_ && hir_.function(data.callee).is_class_method &&
       !args.empty() && types_.is_class(args.front().type)) {

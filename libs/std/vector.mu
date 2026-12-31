@@ -188,7 +188,6 @@ public:
 
     public void retain(delegate (const ref T) => bool predicate) {
         __check_mutation();
-        if storage.length() == 0 { return; }
         // Hold a read guard while the predicate runs so structural edits attempted from
         // the callback are rejected instead of invalidating the in-progress migration.
         __acquire_read();
@@ -454,7 +453,7 @@ public:
     }
 
     public bool next() {
-        if index >= end or state == null { return false; }
+        if index >= end or state == null { cur_ptr = null; return false; }
         index += 1;
         // SAFETY: index-1 is within the validated range and the exclusive guard blocks reallocation.
         unsafe { cur_ptr = state.__raw_data() + (index - 1); }
@@ -514,6 +513,7 @@ public:
     }
 
     public void operator=(move VectorBorrowGuard<T> other) {
+        if (&other == this) { return; }
         if state != null {
             if write { state.__release_mut(); }
             else { state.__release_read(); }

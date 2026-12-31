@@ -366,6 +366,34 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
           error(span, DiagId::SemaNonExhaustive,
                 "'match' on bool is missing true or false");
         }
+      } else if (types_.is_integer(type) && has_range_pattern) {
+        const TypeId base_type = types_.unqualified(type);
+        const int bits = static_cast<int>(types_.info(base_type).bits);
+        const bool is_unsigned = !types_.is_signed_integer(base_type);
+        const std::int64_t domain_low = is_unsigned ? 0 : int_ops::min_value(bits);
+        const std::int64_t domain_high =
+            is_unsigned ? (bits >= 64 ? std::numeric_limits<std::int64_t>::max()
+                                      : static_cast<std::int64_t>(
+                                            (std::uint64_t{1} << bits) - 1))
+                        : int_ops::max_value(bits);
+        std::vector<std::pair<std::int64_t, std::int64_t>> intervals = covered_ranges;
+        for (std::int64_t value : covered_values) intervals.emplace_back(value, value);
+        std::sort(intervals.begin(), intervals.end());
+        std::int64_t next_uncovered = domain_low;
+        bool covered_all = false;
+        for (const auto& interval : intervals) {
+          if (interval.second < next_uncovered) continue;
+          if (interval.first > next_uncovered) break;
+          if (interval.second >= domain_high) {
+            covered_all = true;
+            break;
+          }
+          next_uncovered = interval.second + 1;
+        }
+        if (!covered_all) {
+          error(span, DiagId::MatchOpenNoElse,
+                "'match' requires a '_' arm unless the scrutinee is an enum or variant");
+        }
       } else {
         error(span, DiagId::MatchOpenNoElse,
               "'match' requires a '_' arm unless the scrutinee is an enum or variant");
@@ -1238,6 +1266,7 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
                     : child;
           }
         }
+
 
         const auto saved_scope_inner = scope_;
         const auto saved_checked_inner = checked_ref_bindings_;

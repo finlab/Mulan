@@ -651,6 +651,40 @@ std::optional<FuncId> HirBuilder::resolve_generic_method(
   const auto bind_array_values = [&](const auto& self, const ast::TypeExpr* pattern,
                                      TypeId actual) -> void {
     if (pattern == nullptr || types_.is_error(actual)) return;
+    if (pattern->kind == ast::NodeKind::GenericType) {
+      const auto& generic = static_cast<const ast::GenericType&>(*pattern);
+      const TypeId actual_base = types_.unqualified(actual);
+      const auto values = generic_instance_value_bindings_.find(actual_base.value());
+      if (values != generic_instance_value_bindings_.end()) {
+        for (const auto& [parameter_name, parameter_value] : values->second) {
+          if (!value_param_at(parameter_name) ||
+              value_bindings_.contains(parameter_name)) {
+            continue;
+          }
+          bool referenced = false;
+          for (const ast::TypeExpr* type_argument : generic.args) {
+            if (type_argument != nullptr &&
+                type_argument->kind == ast::NodeKind::NamedType &&
+                static_cast<const ast::NamedType&>(*type_argument).name ==
+                    parameter_name) {
+              referenced = true;
+              break;
+            }
+          }
+          for (const ast::Expr* value_argument : generic.value_args) {
+            if (value_argument != nullptr &&
+                value_argument->kind == ast::NodeKind::Identifier &&
+                static_cast<const ast::IdentifierExpr&>(*value_argument).name ==
+                    parameter_name) {
+              referenced = true;
+              break;
+            }
+          }
+          if (referenced) value_bindings_[parameter_name] = parameter_value;
+        }
+      }
+      return;
+    }
     if (pattern->kind == ast::NodeKind::ArrayType) {
       const auto& array = static_cast<const ast::ArrayType&>(*pattern);
       if (array.length != nullptr && array.length->kind == ast::NodeKind::Identifier) {
@@ -703,17 +737,14 @@ std::optional<FuncId> HirBuilder::resolve_generic_method(
       continue;
     }
     const TypeId expected_arg = lower_decl_type(param.type);
-    HirExprId argument = build_expr(*call.args[i], expected_arg);
+    const TypeId argument_expected =
+        types_.contains_infer(expected_arg) ? TypeId{} : expected_arg;
+    HirExprId argument = build_expr(*call.args[i], argument_expected);
     const TypeId actual = unit_.expr(argument).type;
     if (!types_.is_error(actual) &&
         (types_.contains_infer(expected_arg) || types_.contains_infer(actual))) {
-      if (!unify_inference(expected_arg, actual, InferenceOrigin::Argument,
-                           call.args[i]->span)) {
-        error(call.args[i]->span, DiagId::SemaTypeMismatch,
-              "argument of type `" + type_name(actual) +
-                  "` does not match inferred parameter type `" +
-                  type_name(expected_arg) + "`");
-      }
+      (void)unify_inference(expected_arg, actual, InferenceOrigin::Argument,
+                            call.args[i]->span);
     }
     args.push_back(argument);
   }
@@ -900,7 +931,8 @@ std::optional<FuncId> HirBuilder::resolve_generic_method(
   if (defaults_ok) {
     const std::uint32_t saved_default_unit = current_unit_;
     current_unit_ = generic.unit;
-    store_default_arguments(id, declaration->params, is_static ? 0 : 1);
+    store_default_arguments(id, declaration->params, is_static ? 0 : 1,
+                            /*prebuild=*/true);
     current_unit_ = saved_default_unit;
   }
   if (current_func_id_.valid()) current_ = &unit_.function(current_func_id_);

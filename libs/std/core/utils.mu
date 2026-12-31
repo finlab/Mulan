@@ -286,7 +286,7 @@ public extend Option<T> {
 
     Result<T, E> ok_or<E>(E error) move {
         if this.is_some() { return Ok((move this).unwrap()); }
-        return Err(error);
+        return Err(move error);
     }
 
     Result<T, E> ok_or_else<E>(delegate () => E error) move {

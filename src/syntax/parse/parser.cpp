@@ -35,6 +35,24 @@ Parser::Parser(const TokenStream& tokens, const SourceManager& sources, StringIn
   program_.file = tokens.file;
   // Imported type names disambiguate `T[] x` / `T* p` from expressions at statement start.
   declared_types_.insert(imported_types.begin(), imported_types.end());
+  // Same-unit forward type names must disambiguate local pointer/array declarators before
+  // the declaration itself is parsed (S10/S15 allow declaration-order-independent types).
+  const auto& all = tokens_.tokens;
+  for (std::size_t i = 0; i + 1 < all.size(); ++i) {
+    const TokenKind kind = all[i].kind;
+    if (kind == TokenKind::KwStruct || kind == TokenKind::KwClass ||
+        kind == TokenKind::KwEnum || kind == TokenKind::KwVariant ||
+        kind == TokenKind::KwUnion || kind == TokenKind::KwInterface) {
+      if (all[i + 1].kind == TokenKind::Identifier) {
+        declared_types_.insert(std::string(sources_.text(all[i + 1].span)));
+      }
+    } else if (kind == TokenKind::Identifier &&
+               sources_.text(all[i].span) == "type" &&
+               i + 2 < all.size() && all[i + 1].kind == TokenKind::Identifier &&
+               all[i + 2].kind == TokenKind::Equal) {
+      declared_types_.insert(std::string(sources_.text(all[i + 1].span)));
+    }
+  }
 }
 
 bool Parser::enter_nesting() {

@@ -647,12 +647,18 @@ public:
         unsafe { observed = atomic_load<uint>(seq_ptr, MemoryOrder.Acquire); }
         guard.__suspend_ownership();
         __mutex_release(state_ptr);
-        while true {
-            uint current = 0u;
-            // SAFETY: seq_ptr points to this condvar's live sequence word.
-            unsafe { current = atomic_load<uint>(seq_ptr, MemoryOrder.Acquire); }
-            if current != observed { break; }
-            __sync_wait(seq_ptr, observed);
+        try {
+            while true {
+                uint current = 0u;
+                // SAFETY: seq_ptr points to this condvar's live sequence word.
+                unsafe { current = atomic_load<uint>(seq_ptr, MemoryOrder.Acquire); }
+                if current != observed { break; }
+                __sync_wait(seq_ptr, observed);
+            }
+        } catch (Exception e) {
+            __mutex_acquire(state_ptr);
+            guard.__restore_ownership(state_ptr, value_ptr);
+            throw;
         }
         __mutex_acquire(state_ptr);
         // SAFETY: the caller resumes holding the same mutex through the returned guard.
@@ -672,24 +678,31 @@ public:
         const long timeout_ns = timeout.as_nanoseconds();
         const SteadyTime start = SteadyTime.now();
         bool signaled = false;
-        // The loop always re-checks the wake sequence at least once (also for timeout <= 0,
-        // which never parks): a notify that raced with the observed snapshot is not lost.
-        while true {
-            uint current = 0u;
-            // SAFETY: seq_ptr points to this condvar's live sequence word.
-            unsafe { current = atomic_load<uint>(seq_ptr, MemoryOrder.Acquire); }
-            if current != observed { signaled = true; break; }
-            const long left = timeout_ns - start.elapsed().as_nanoseconds();
-            if left <= 0 { break; }
-            // SAFETY: seq_ptr points to this condvar's live sequence word.
-            unsafe {
-                const int status = muc_rt_wait32(seq_ptr as void*, observed, left);
-                // MUC_WAIT_TIMEOUT: this waiter timed out without being woken. Another
-                // waiter's notify_one changes the shared sequence, so a timeout must not
-                // be reinterpreted as a signal for this waiter.
-                if status == 1 { break; }
-                if status != 0 { throw InvalidOperationException(); }
+        try {
+            // The loop always re-checks the wake sequence at least once (also for timeout <= 0,
+            // which never parks): a notify that raced with the observed snapshot is not lost.
+            while true {
+                uint current = 0u;
+                // SAFETY: seq_ptr points to this condvar's live sequence word.
+                unsafe { current = atomic_load<uint>(seq_ptr, MemoryOrder.Acquire); }
+                if current != observed { signaled = true; break; }
+                const long elapsed = start.elapsed().as_nanoseconds();
+                const long left = if timeout_ns <= elapsed { 0 } else { timeout_ns - elapsed };
+                if left <= 0 { break; }
+                // SAFETY: seq_ptr points to this condvar's live sequence word.
+                unsafe {
+                    const int status = muc_rt_wait32(seq_ptr as void*, observed, left);
+                    // MUC_WAIT_TIMEOUT: this waiter timed out without being woken. Another
+                    // waiter's notify_one changes the shared sequence, so a timeout must not
+                    // be reinterpreted as a signal for this waiter.
+                    if status == 1 { break; }
+                    if status != 0 { throw InvalidOperationException(); }
+                }
             }
+        } catch (Exception e) {
+            __mutex_acquire(state_ptr);
+            guard.__restore_ownership(state_ptr, value_ptr);
+            throw;
         }
         __mutex_acquire(state_ptr);
         guard.__restore_ownership(state_ptr, value_ptr);

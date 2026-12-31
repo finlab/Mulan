@@ -608,6 +608,7 @@ public:
     }
 
     public void operator=(move HashMapBorrowGuard<K, V> other) {
+        if (&other == this) { return; }
         if state != null {
             if write { state.__release_mut(); }
             else { state.__release_read(); }

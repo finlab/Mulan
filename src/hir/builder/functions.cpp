@@ -288,7 +288,8 @@ void HirBuilder::declare_functions() {
               "a generic declaration cannot be 'export'ed");
         continue;
       }
-      (void)validate_default_arguments(function->params, true, function->span);
+      (void)validate_default_arguments(function->params, true, function->span,
+                                       /*defer_const_expression=*/true);
       std::vector<GenericFuncDecl>& symbols = generic_funcs_[name];
       std::uint32_t ordinal = 0;
       bool duplicate_in_unit = false;

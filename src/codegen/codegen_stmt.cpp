@@ -223,8 +223,8 @@ namespace codegen_detail {
             const double lower = is_signed ? -upper : 0.0;
             llvm::Value* invalid =
                 builder.CreateFCmpUNO(value, value);
-            llvm::Value* too_low = builder.CreateFCmpOLT(
-                value, llvm::ConstantFP::get(float_ty, lower));
+            llvm::Value* too_low = builder.CreateFCmpOLE(
+                value, llvm::ConstantFP::get(float_ty, lower - 1.0));
             llvm::Value* too_high = builder.CreateFCmpOGE(
                 value, llvm::ConstantFP::get(float_ty, upper));
             llvm::Value* failed = builder.CreateOr(

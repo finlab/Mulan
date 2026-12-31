@@ -18,7 +18,12 @@
 #include <string_view>
 #include <vector>
 
-#ifndef _WIN32
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
 #include <sys/wait.h>
 #endif
 
@@ -68,7 +73,15 @@ std::string shell_quote(std::string_view text) {
 // token is quoted needs one more layer. POSIX sh is fine with the command as built.
 int run_command(const std::string& command) {
 #ifdef _WIN32
-  return std::system(("\"" + command + "\"").c_str());
+  const std::string wrapped = "\"" + command + "\"";
+  const int wide_length = MultiByteToWideChar(CP_UTF8, 0, wrapped.data(),
+                                              static_cast<int>(wrapped.size()),
+                                              nullptr, 0);
+  if (wide_length <= 0) return -1;
+  std::vector<wchar_t> wide(static_cast<std::size_t>(wide_length) + 1, L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, wrapped.data(), static_cast<int>(wrapped.size()),
+                      wide.data(), wide_length);
+  return _wsystem(wide.data());
 #else
   return std::system(command.c_str());
 #endif

@@ -924,6 +924,11 @@ bool HirBuilder::const_qualifier_removed(TypeId from, TypeId to) const {
 
 bool HirBuilder::cast_removes_const(TypeId from, TypeId to) const {
   const TypeId from_base = types_.unqualified(from);
+  if (types_.is_const(from) && !types_.is_const(to) &&
+      (types_.is_pointer(from_base) || types_.is_dynamic_array(from_base) ||
+       types_.kind(from_base) == TypeKind::Array)) {
+    return true;
+  }
   const TypeId to_base = types_.unqualified(to);
   if (types_.is_pointer(from_base) && types_.is_pointer(to_base)) {
     return const_qualifier_removed(types_.info(from_base).element,

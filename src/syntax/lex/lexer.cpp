@@ -195,6 +195,10 @@ TokenStream Lexer::tokenize() {
     report(DiagId::LexInvalidEncoding, pos_ + *invalid, pos_ + *invalid + 1,
            "source is not valid UTF-8");
   }
+  if (const auto nul = text_.find('\0', pos_); nul != std::string_view::npos) {
+    report(DiagId::LexInvalidLiteral, nul, nul + 1,
+           "raw NUL byte is not allowed in source; use an escape sequence");
+  }
 
   while (true) {
     skip_trivia();
@@ -843,9 +847,15 @@ void Lexer::lex_punct() {
   if (byte() == '\\') {
     std::size_t line_start = begin;
     while (line_start > 0 && text_[line_start - 1] != '\n') --line_start;
-    const std::string_view prefix = text_.substr(line_start, begin - line_start);
-    const std::size_t use_pos = prefix.find("use");
-    if (use_pos != std::string_view::npos) {
+    std::string_view prefix = text_.substr(line_start, begin - line_start);
+    while (!prefix.empty() && (prefix.front() == ' ' || prefix.front() == '\t')) {
+      prefix.remove_prefix(1);
+    }
+    const bool use_prefix =
+        prefix.size() >= 3 && prefix.substr(0, 3) == "use" &&
+        (prefix.size() == 3 || prefix[3] == ' ' || prefix[3] == '\t' ||
+         prefix[3] == '.' || prefix[3] == '\\');
+    if (use_prefix && prefix.find(';') == std::string_view::npos) {
       // A Windows-style path in `use`; the parser reports a dedicated path diagnostic.
       ++pos_;
       return;

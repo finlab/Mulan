@@ -205,6 +205,7 @@ hir::HirUnit HirBuilder::build() {
   synthesize_default_constructors();
   validate_manual_lifecycle();
   check_conformance();
+  check_public_evidence_visibility();
   declare_promotes();
   declare_unit_init_functions();
   build_bodies();
@@ -562,12 +563,72 @@ void HirBuilder::collect_signature_closure() {
         }
       }
     };
+    std::function<void(const ast::ConstraintExpr*, ast::Visibility, Span)> check_constraint =
+        [&](const ast::ConstraintExpr* constraint, ast::Visibility visibility, Span span) {
+          if (constraint == nullptr) return;
+          if (constraint->kind == ast::ConstraintExpr::Kind::Atom) {
+            check_leak(constraint->atom, visibility, span);
+            if (rank(visibility) == 2 && constraint->atom != nullptr &&
+                constraint->atom->kind == ast::NodeKind::NamedType) {
+              const std::string_view constraint_name =
+                  interner_.view(static_cast<const ast::NamedType&>(*constraint->atom).name);
+              TypeId iface = types_.error_type();
+              if (const auto found = type_symbols_.find(
+                      interner_.intern(constraint_name));
+                  found != type_symbols_.end()) {
+                for (const TypeSymbol& symbol : found->second) {
+                  if (!can_see_from(unit, symbol.unit, symbol.visibility)) continue;
+                  if (types_.is_interface(types_.unqualified(symbol.type))) {
+                    iface = symbol.type;
+                    break;
+                  }
+                }
+              }
+              if (types_.valid(iface) && types_.is_interface(types_.unqualified(iface))) {
+                for (const ExtensionEvidence& evidence : extension_evidence_) {
+                  if (!evidence.valid) continue;
+                  if (evidence.unit != unit) continue;
+                  if (types_.unqualified(evidence.interface_type) !=
+                      types_.unqualified(iface)) {
+                    continue;
+                  }
+                  if (rank(effective_visibility(evidence.visibility)) < 2) {
+                    error(span, DiagId::SignatureVisibilityLeak,
+                          "public declaration depends on non-public conformance evidence for '" +
+                              type_name(iface) + "'");
+                    return;
+                  }
+                }
+              }
+            }
+            return;
+          }
+          check_constraint(constraint->lhs, visibility, span);
+          check_constraint(constraint->rhs, visibility, span);
+        };
+    const auto check_constraints =
+        [&](const std::vector<ast::ConstraintExpr*>& constraints,
+            std::vector<InternedString> /*type_params*/, ast::Visibility decl_visibility,
+            Span span) {
+          for (const ast::ConstraintExpr* constraint : constraints) {
+            check_constraint(constraint, decl_visibility, span);
+          }
+        };
+    const auto check_outer_constraints =
+        [&](const std::vector<std::pair<InternedString, ast::ConstraintExpr*>>& constraints,
+            ast::Visibility decl_visibility, Span span) {
+          for (const auto& entry : constraints) {
+            check_constraint(entry.second, decl_visibility, span);
+          }
+        };
     for (const ast::FuncDecl* function : program.functions) {
       if (effective_visibility(function->visibility) == ast::Visibility::Private) continue;
       check_leak(function->return_type, function->visibility, function->span);
       for (const ast::Param& param : function->params) {
         check_leak(param.type, function->visibility, param.span);
       }
+      check_constraints(function->type_constraints, function->type_params,
+                        function->visibility, function->span);
     }
     for (const ast::StructDecl* declaration : program.structs) {
       if (effective_visibility(declaration->visibility) == ast::Visibility::Private) continue;
@@ -576,6 +637,8 @@ void HirBuilder::collect_signature_closure() {
           check_leak(field.type, declaration->visibility, field.span);
         }
       }
+      check_constraints(declaration->type_constraints, declaration->type_params,
+                        declaration->visibility, declaration->span);
       for (const ast::FuncDecl* method : declaration->methods) {
         if (method->is_private ||
             effective_visibility(method->visibility) == ast::Visibility::Private) {
@@ -585,19 +648,41 @@ void HirBuilder::collect_signature_closure() {
         for (const ast::Param& param : method->params) {
           check_leak(param.type, declaration->visibility, param.span);
         }
+        check_constraints(method->type_constraints, method->type_params,
+                          declaration->visibility, method->span);
+        check_outer_constraints(method->outer_constraints, declaration->visibility,
+                                method->span);
       }
+    }
+    for (const ast::UnionDecl* declaration : program.unions) {
+      if (effective_visibility(declaration->visibility) == ast::Visibility::Private) continue;
+      check_constraints(declaration->type_constraints, declaration->type_params,
+                        declaration->visibility, declaration->span);
+    }
+    for (const ast::VariantDecl* declaration : program.variants) {
+      if (effective_visibility(declaration->visibility) == ast::Visibility::Private) continue;
+      check_constraints(declaration->type_constraints, declaration->type_params,
+                        declaration->visibility, declaration->span);
     }
     for (const ast::InterfaceDecl* declaration : program.interfaces) {
       if (effective_visibility(declaration->visibility) == ast::Visibility::Private) continue;
+      check_constraints(declaration->type_constraints, declaration->type_params,
+                        declaration->visibility, declaration->span);
       for (const ast::InterfaceMethodDecl& method : declaration->methods) {
         check_leak(method.return_type, declaration->visibility, method.span);
         for (const ast::Param& param : method.params) {
           check_leak(param.type, declaration->visibility, param.span);
         }
+        check_constraints(method.type_constraints, method.type_params,
+                          declaration->visibility, method.span);
+        check_outer_constraints(method.outer_constraints, declaration->visibility,
+                                method.span);
       }
     }
     for (const ast::TypeAliasDecl* declaration : program.type_aliases) {
       check_leak(declaration->target, declaration->visibility, declaration->span);
+      check_constraints(declaration->type_constraints, declaration->type_params,
+                        declaration->visibility, declaration->span);
     }
     for (const ast::ExternVarDecl* declaration : program.extern_vars) {
       check_leak(declaration->type, declaration->visibility, declaration->span);
@@ -610,6 +695,99 @@ void HirBuilder::collect_signature_closure() {
     }
     for (const ast::GlobalConstDecl* declaration : program.global_consts) {
       check_leak(declaration->type, declaration->visibility, declaration->span);
+    }
+  }
+}
+
+void HirBuilder::check_public_evidence_visibility() {
+  for (std::uint32_t unit = 0; unit < programs_.size(); ++unit) {
+    const ast::Program& program = *programs_[unit];
+    std::function<void(const ast::ConstraintExpr*, ast::Visibility, Span)> check =
+        [&](const ast::ConstraintExpr* constraint, ast::Visibility visibility, Span span) {
+          if (constraint == nullptr) return;
+          if (constraint->kind != ast::ConstraintExpr::Kind::Atom) {
+            check(constraint->lhs, visibility, span);
+            check(constraint->rhs, visibility, span);
+            return;
+          }
+          if (effective_visibility(visibility) != ast::Visibility::Public ||
+              constraint->atom == nullptr ||
+              constraint->atom->kind != ast::NodeKind::NamedType) {
+            return;
+          }
+          const std::string_view constraint_name =
+              interner_.view(static_cast<const ast::NamedType&>(*constraint->atom).name);
+          TypeId iface = types_.error_type();
+          if (const auto found =
+                  type_symbols_.find(interner_.intern(constraint_name));
+              found != type_symbols_.end()) {
+            for (const TypeSymbol& symbol : found->second) {
+              if (!can_see_from(unit, symbol.unit, symbol.visibility)) continue;
+              if (types_.is_interface(types_.unqualified(symbol.type))) {
+                iface = symbol.type;
+                break;
+              }
+            }
+          }
+          if (!types_.valid(iface) || !types_.is_interface(types_.unqualified(iface))) {
+            return;
+          }
+          for (const ExtensionEvidence& evidence : extension_evidence_) {
+            if (!evidence.valid || evidence.unit != unit) continue;
+            if (types_.unqualified(evidence.interface_type) !=
+                types_.unqualified(iface)) {
+              continue;
+            }
+            if (effective_visibility(evidence.visibility) != ast::Visibility::Public) {
+              error(span, DiagId::SignatureVisibilityLeak,
+                    "public declaration depends on non-public conformance evidence for '" +
+                        type_name(iface) + "'");
+              return;
+            }
+          }
+        };
+    const auto check_list =
+        [&](const std::vector<ast::ConstraintExpr*>& constraints,
+            ast::Visibility visibility, Span span) {
+          for (const ast::ConstraintExpr* constraint : constraints) {
+            check(constraint, visibility, span);
+          }
+        };
+    const auto check_outer =
+        [&](const std::vector<std::pair<InternedString, ast::ConstraintExpr*>>& constraints,
+            ast::Visibility visibility, Span span) {
+          for (const auto& entry : constraints) check(entry.second, visibility, span);
+        };
+    for (const ast::FuncDecl* function : program.functions) {
+      check_list(function->type_constraints, function->visibility, function->span);
+    }
+    for (const ast::StructDecl* declaration : program.structs) {
+      check_list(declaration->type_constraints, declaration->visibility,
+                 declaration->span);
+      for (const ast::FuncDecl* method : declaration->methods) {
+        check_list(method->type_constraints, declaration->visibility, method->span);
+        check_outer(method->outer_constraints, declaration->visibility, method->span);
+      }
+    }
+    for (const ast::UnionDecl* declaration : program.unions) {
+      check_list(declaration->type_constraints, declaration->visibility,
+                 declaration->span);
+    }
+    for (const ast::VariantDecl* declaration : program.variants) {
+      check_list(declaration->type_constraints, declaration->visibility,
+                 declaration->span);
+    }
+    for (const ast::InterfaceDecl* declaration : program.interfaces) {
+      check_list(declaration->type_constraints, declaration->visibility,
+                 declaration->span);
+      for (const ast::InterfaceMethodDecl& method : declaration->methods) {
+        check_list(method.type_constraints, declaration->visibility, method.span);
+        check_outer(method.outer_constraints, declaration->visibility, method.span);
+      }
+    }
+    for (const ast::TypeAliasDecl* declaration : program.type_aliases) {
+      check_list(declaration->type_constraints, declaration->visibility,
+                 declaration->span);
     }
   }
 }

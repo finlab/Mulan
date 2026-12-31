@@ -367,7 +367,8 @@ public:
                 }
                 if state.closed { return Err(TryReceiveError.Closed); }
             }
-            const long left = timeout_ns - start.elapsed().as_nanoseconds();
+            const long elapsed = start.elapsed().as_nanoseconds();
+            const long left = if timeout_ns <= elapsed { 0 } else { timeout_ns - elapsed };
             if left <= 0 { return Err(TryReceiveError.Empty); }
             const bool signaled = __can_receive.wait_timeout<ChannelState<T>>(
                 guard, Duration.from_nanoseconds(left));
@@ -467,60 +468,74 @@ private SelectOutcome<T> __select<T>(Channel<T>[] channels, long timeout_ns)
     // SAFETY: alloc_object_array returns `count` raw value slots for __WaitWord.
     unsafe { words = alloc_object_array<__WaitWord>(count); }
     if words == null { throw OutOfMemoryException(); }
-    while true {
-        isize i = 0;
-        while i < count {
-            uint* word = channels[i].__receive_word();
-            uint observed = 0u;
-            // SAFETY: word points at the channel's live, 4-byte aligned wake sequence word.
-            unsafe { observed = atomic_load<uint>(word, MemoryOrder.Acquire); }
-            // SAFETY: words[i] is within the `count` allocated slots.
-            unsafe {
-                words[i].address = word as void*;
-                words[i].expected = observed;
+    bool words_freed = false;
+    try {
+        while true {
+            isize i = 0;
+            while i < count {
+                uint* word = channels[i].__receive_word();
+                uint observed = 0u;
+                // SAFETY: word points at the channel's live, 4-byte aligned wake sequence word.
+                unsafe { observed = atomic_load<uint>(word, MemoryOrder.Acquire); }
+                // SAFETY: words[i] is within the `count` allocated slots.
+                unsafe {
+                    words[i].address = word as void*;
+                    words[i].expected = observed;
+                }
+                i += 1;
             }
-            i += 1;
-        }
-        i = 0;
-        while i < count {
-            Result<T, TryReceiveError> r = channels[i].try_receive();
-            if r.is_ok() {
-                Selected<T> selected = { i, (move r).unwrap() };
-                // SAFETY: release the word array allocated above.
-                unsafe { free_object_array<__WaitWord>(words, count); }
-                return SelectOutcome<T>.Received(move selected);
+            i = 0;
+            while i < count {
+                Result<T, TryReceiveError> r = channels[i].try_receive();
+                if r.is_ok() {
+                    Selected<T> selected = { i, (move r).unwrap() };
+                    words_freed = true;
+                    // SAFETY: release the word array allocated above.
+                    unsafe { free_object_array<__WaitWord>(words, count); }
+                    return SelectOutcome<T>.Received(move selected);
+                }
+                TryReceiveError error = (move r).unwrap_error();
+                if error == TryReceiveError.Closed {
+                    words_freed = true;
+                    // SAFETY: release the word array allocated above.
+                    unsafe { free_object_array<__WaitWord>(words, count); }
+                    return SelectOutcome<T>.Closed(i);
+                }
+                i += 1;
             }
-            TryReceiveError error = (move r).unwrap_error();
-            if error == TryReceiveError.Closed {
-                // SAFETY: release the word array allocated above.
-                unsafe { free_object_array<__WaitWord>(words, count); }
-                return SelectOutcome<T>.Closed(i);
+            long left = timeout_ns;
+            if timeout_ns >= 0 {
+                left = timeout_ns - start.elapsed().as_nanoseconds();
+                if left <= 0 {
+                    words_freed = true;
+                    // SAFETY: release the word array allocated above.
+                    unsafe { free_object_array<__WaitWord>(words, count); }
+                    return SelectOutcome<T>.TimedOut;
+                }
             }
-            i += 1;
-        }
-        long left = timeout_ns;
-        if timeout_ns >= 0 {
-            left = timeout_ns - start.elapsed().as_nanoseconds();
-            if left <= 0 {
+            isize index = 0;
+            int status = 0;
+            // SAFETY: words holds `count` live wait words addressing the channels' wake words.
+            unsafe { status = muc_rt_wait_many(words as void*, count, left, null, &index); }
+            if status == 1 {
+                words_freed = true;
                 // SAFETY: release the word array allocated above.
                 unsafe { free_object_array<__WaitWord>(words, count); }
                 return SelectOutcome<T>.TimedOut;
             }
+            if status != 0 {
+                words_freed = true;
+                // SAFETY: release the word array allocated above.
+                unsafe { free_object_array<__WaitWord>(words, count); }
+                throw InvalidOperationException();
+            }
         }
-        isize index = 0;
-        int status = 0;
-        // SAFETY: words holds `count` live wait words addressing the channels' wake words.
-        unsafe { status = muc_rt_wait_many(words as void*, count, left, null, &index); }
-        if status == 1 {
-            // SAFETY: release the word array allocated above.
+    } catch (Exception e) {
+        if not words_freed {
+            // SAFETY: release the word array allocated above on the exceptional path.
             unsafe { free_object_array<__WaitWord>(words, count); }
-            return SelectOutcome<T>.TimedOut;
         }
-        if status != 0 {
-            // SAFETY: release the word array allocated above.
-            unsafe { free_object_array<__WaitWord>(words, count); }
-            throw InvalidOperationException();
-        }
+        throw;
     }
     // SAFETY: unreachable after the unconditional loop.
     unsafe { throw InvalidOperationException(); }

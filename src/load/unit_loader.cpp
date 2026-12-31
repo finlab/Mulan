@@ -12,6 +12,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
+#include <functional>
 #include <limits>
 #include <optional>
 #include <set>
@@ -22,6 +24,7 @@
 #include <utility>
 
 #include "base/string_interner.hpp"
+#include "config/builtin_layout.hpp"
 #include "config/compiler_limits.hpp"
 #include "source/directive.hpp"
 #include "syntax/lex/lexer.hpp"
@@ -248,6 +251,153 @@ class Loader {
       }
       return true;
     };
+    struct LoaderLayout {
+      std::int64_t size = 0;
+      std::int64_t align = 1;
+      std::unordered_map<std::string, std::int64_t> offsets;
+    };
+    std::unordered_map<std::string, LoaderLayout> struct_layouts;
+    std::unordered_set<std::string> layout_building;
+    const auto align_up = [](std::int64_t value, std::int64_t align) {
+      return align <= 1 ? value : ((value + align - 1) / align) * align;
+    };
+    const auto enum_layout = [&](const ast::EnumDecl* declaration) -> LoaderLayout {
+      LoaderLayout info;
+      if (declaration != nullptr && declaration->underlying != nullptr &&
+          declaration->underlying->kind == ast::NodeKind::NamedType) {
+        const std::string_view name = interner_.view(
+            static_cast<const ast::NamedType&>(*declaration->underlying).name);
+        if (const auto builtin =
+                builtin_layout(name, target_.pointer_bits, target_.pointer_align, true);
+            builtin.has_value()) {
+          info.size = static_cast<std::int64_t>((builtin->bits + 7) / 8);
+          info.align = static_cast<std::int64_t>(builtin->align);
+          return info;
+        }
+      }
+      info.size = 4;
+      info.align = 4;
+      return info;
+    };
+    std::function<std::optional<LoaderLayout>(const ast::TypeExpr*)> layout_of;
+    const auto field_offsets = [&](const std::vector<ast::FieldDecl>& fields, bool is_union,
+                                   const ast::LayoutSpec& layout,
+                                   LoaderLayout& out) -> bool {
+      bool packed = layout.packed;
+      std::int64_t override_align = 0;
+      if (layout.align_expr != nullptr) {
+        if (layout.align_expr->kind == ast::NodeKind::IntLiteral) {
+          override_align = static_cast<std::int64_t>(
+              static_cast<const ast::IntLiteral&>(*layout.align_expr).value);
+        }
+      }
+      std::int64_t offset = 0;
+      std::int64_t align = 1;
+      std::int64_t size = 0;
+      for (const ast::FieldDecl& field : fields) {
+        if (field.type == nullptr) return false;
+        const auto member = layout_of(field.type);
+        if (!member.has_value()) return false;
+        const std::int64_t member_align = packed ? 1 : member->align;
+        align = std::max(align, member_align);
+        if (is_union) {
+          size = std::max(size, member->size);
+          if (!field.name.valid()) continue;
+          out.offsets[std::string(interner_.view(field.name))] = 0;
+        } else {
+          offset = align_up(offset, member_align);
+          if (field.name.valid()) {
+            out.offsets[std::string(interner_.view(field.name))] = offset;
+          }
+          offset += member->size;
+          size = std::max(size, offset);
+        }
+      }
+      if (override_align > 0) align = std::max(align, override_align);
+      out.align = align;
+      out.size = align_up(size, align);
+      return true;
+    };
+    layout_of = [&](const ast::TypeExpr* type) -> std::optional<LoaderLayout> {
+      if (type == nullptr) return std::nullopt;
+      if (type->kind == ast::NodeKind::PointerType || type->is_weak ||
+          type->is_dynamic) {
+        return LoaderLayout{static_cast<std::int64_t>(target_.pointer_bits / 8),
+                            static_cast<std::int64_t>(target_.pointer_align), {}};
+      }
+      if (type->kind == ast::NodeKind::ArrayType) {
+        const auto& array = static_cast<const ast::ArrayType&>(*type);
+        const auto element = layout_of(array.element);
+        if (!element.has_value()) return std::nullopt;
+        if (array.length == nullptr) {
+          return LoaderLayout{16, static_cast<std::int64_t>(target_.pointer_align), {}};
+        }
+        std::int64_t count = 0;
+        if (array.length->kind == ast::NodeKind::IntLiteral) {
+          count = static_cast<std::int64_t>(
+              static_cast<const ast::IntLiteral&>(*array.length).value);
+        } else {
+          return std::nullopt;
+        }
+        return LoaderLayout{element->size * count, element->align, {}};
+      }
+      if (type->kind != ast::NodeKind::NamedType) return std::nullopt;
+      const std::string_view name =
+          interner_.view(static_cast<const ast::NamedType&>(*type).name);
+      if (const auto builtin =
+              builtin_layout(name, target_.pointer_bits, target_.pointer_align, true);
+          builtin.has_value()) {
+        if (name == "void" || name == "null") return std::nullopt;
+        return LoaderLayout{static_cast<std::int64_t>((builtin->bits + 7) / 8),
+                            static_cast<std::int64_t>(builtin->align), {}};
+      }
+      const std::string key(name);
+      if (const auto found = struct_layouts.find(key); found != struct_layouts.end()) {
+        return found->second;
+      }
+      if (layout_building.contains(key)) return std::nullopt;
+      layout_building.insert(key);
+      const auto finish = [&](const LoaderLayout& layout)
+          -> std::optional<LoaderLayout> {
+        layout_building.erase(key);
+        struct_layouts[key] = layout;
+        return layout;
+      };
+      for (const ast::StructDecl* declaration : program.structs) {
+        if (declaration == nullptr || !declaration->name.valid() ||
+            interner_.view(declaration->name) != name) {
+          continue;
+        }
+        if (declaration->is_class) return finish(LoaderLayout{8, 8, {}});
+        LoaderLayout info;
+        if (!field_offsets(declaration->fields, false, declaration->layout, info)) {
+          layout_building.erase(key);
+          return std::nullopt;
+        }
+        return finish(info);
+      }
+      for (const ast::UnionDecl* declaration : program.unions) {
+        if (declaration == nullptr || !declaration->name.valid() ||
+            interner_.view(declaration->name) != name) {
+          continue;
+        }
+        LoaderLayout info;
+        if (!field_offsets(declaration->fields, true, declaration->layout, info)) {
+          layout_building.erase(key);
+          return std::nullopt;
+        }
+        return finish(info);
+      }
+      for (const ast::EnumDecl* declaration : program.enums) {
+        if (declaration == nullptr || !declaration->name.valid() ||
+            interner_.view(declaration->name) != name) {
+          continue;
+        }
+        return finish(enum_layout(declaration));
+      }
+      layout_building.erase(key);
+      return std::nullopt;
+    };
     const auto normalize_integer = [](UnitConstValue& value) {
       value.integer = int_ops::wrap_integer(value.integer, value.bits, value.is_unsigned);
     };
@@ -257,16 +407,8 @@ class Loader {
     const auto as_unsigned_bits = [](std::int64_t integer, int bits) {
       return int_ops::as_unsigned_bits(integer, bits);
     };
-    // C-style integer promotion: byte/char/short/ushort operands become int before use.
-    const auto promote = [](UnitConstValue value) {
-      if (value.is_bool || value.is_float) return value;
-      const int_ops::Promoted promoted_value =
-          int_ops::promote(value.integer, value.bits, value.is_unsigned);
-      value.integer = promoted_value.value;
-      value.bits = promoted_value.bits;
-      value.is_unsigned = promoted_value.is_unsigned;
-      return value;
-    };
+    // S04.5.R01.1: Mulan has no C-style small-integer promotion; operands keep their width.
+    const auto promote = [](UnitConstValue value) { return value; };
     const auto eval = [&](const auto& self,
                           const ast::Expr& expr) -> std::optional<UnitConstValue> {
       using namespace ast;
@@ -314,6 +456,125 @@ class Loader {
         const auto found = table.find(std::string(interner_.view(identifier.name)));
         if (found != table.end()) return found->second;
         return std::nullopt;
+      }
+      if (expr.kind == NodeKind::Field) {
+        const auto& field = static_cast<const FieldExpr&>(expr);
+        if (field.base != nullptr && field.base->kind == NodeKind::Identifier) {
+          const auto& base = static_cast<const IdentifierExpr&>(*field.base);
+          const std::string key = std::string(interner_.view(base.name)) + "." +
+                                  std::string(interner_.view(field.field));
+          if (const auto found = table.find(key); found != table.end()) return found->second;
+        }
+        return std::nullopt;
+      }
+      if (expr.kind == NodeKind::SizeofType) {
+        const auto& size = static_cast<const SizeofTypeExpr&>(expr);
+        const auto layout = layout_of(size.type);
+        if (!layout.has_value()) return std::nullopt;
+        UnitConstValue value;
+        value.bits = static_cast<int>(target_.pointer_bits);
+        value.integer = size.is_alignof ? layout->align : layout->size;
+        return value;
+      }
+      if (expr.kind == NodeKind::SizeofExpr) {
+        const auto& size = static_cast<const SizeofExpr&>(expr);
+        if (size.operand == nullptr ||
+            size.operand->kind != NodeKind::Identifier) {
+          return std::nullopt;
+        }
+        const auto& identifier = static_cast<const IdentifierExpr&>(*size.operand);
+        ast::NamedType synthetic(Span{}, identifier.name, false);
+        const auto layout = layout_of(&synthetic);
+        if (!layout.has_value()) return std::nullopt;
+        UnitConstValue value;
+        value.bits = static_cast<int>(target_.pointer_bits);
+        value.integer = size.is_alignof ? layout->align : layout->size;
+        return value;
+      }
+      if (expr.kind == NodeKind::Offsetof) {
+        const auto& offset = static_cast<const OffsetofExpr&>(expr);
+        const auto layout = layout_of(offset.type);
+        if (!layout.has_value()) return std::nullopt;
+        const auto found =
+            layout->offsets.find(std::string(interner_.view(offset.field)));
+        if (found == layout->offsets.end()) return std::nullopt;
+        UnitConstValue value;
+        value.bits = static_cast<int>(target_.pointer_bits);
+        value.integer = found->second;
+        return value;
+      }
+      if (expr.kind == NodeKind::Cast) {
+        const auto& cast = static_cast<const CastExpr&>(expr);
+        const auto operand = self(self, *cast.value);
+        if (!operand.has_value()) return std::nullopt;
+        UnitConstValue shape;
+        if (!type_shape(cast.type, shape)) return std::nullopt;
+        UnitConstValue out;
+        if (shape.is_bool) {
+          if (operand->is_bool) return *operand;
+          if (operand->is_float) return std::nullopt;
+          if (operand->is_enum && operand->integer != 0) {
+            out.is_bool = true;
+            out.boolean = true;
+            return out;
+          }
+          out.is_bool = true;
+          out.boolean = operand->integer != 0;
+          return out;
+        }
+        if (shape.is_float) {
+          out.is_float = true;
+          out.bits = shape.bits;
+          double converted = 0.0;
+          if (operand->is_float) converted = operand->floating;
+          else if (operand->is_bool) converted = operand->boolean ? 1.0 : 0.0;
+          else converted = static_cast<double>(operand->integer);
+          out.floating = shape.bits == 32
+                             ? static_cast<double>(static_cast<float>(converted))
+                             : converted;
+          return out;
+        }
+        if (operand->is_bool) {
+          out.integer = operand->boolean ? 1 : 0;
+        } else if (operand->is_float) {
+          const double raw = operand->floating;
+          const double upper = std::ldexp(1.0, shape.is_unsigned ? shape.bits : shape.bits - 1);
+          const double lower = shape.is_unsigned ? 0.0 : -upper;
+          if (std::isnan(raw) || raw <= lower - 1.0 || raw >= upper) return std::nullopt;
+          const std::int64_t truncated = static_cast<std::int64_t>(raw);
+          out.integer = int_ops::wrap_integer(truncated, shape.bits, shape.is_unsigned);
+        } else {
+          out.integer = operand->integer;
+          if (!operand->is_enum && operand->bits > shape.bits) {
+            const std::int64_t min = shape.is_unsigned
+                                         ? 0
+                                         : int_ops::min_value(shape.bits);
+            const std::uint64_t max = shape.is_unsigned
+                                          ? (shape.bits >= 64
+                                                 ? std::numeric_limits<std::uint64_t>::max()
+                                                 : ((std::uint64_t{1} << shape.bits) - 1))
+                                          : static_cast<std::uint64_t>(
+                                                int_ops::max_value(shape.bits));
+            const std::uint64_t value_bits =
+                operand->is_unsigned
+                    ? as_unsigned_bits(operand->integer, operand->bits)
+                    : static_cast<std::uint64_t>(operand->integer);
+            if (operand->is_unsigned) {
+              if (shape.is_unsigned && value_bits > max) return std::nullopt;
+              if (!shape.is_unsigned &&
+                  value_bits > static_cast<std::uint64_t>(int_ops::max_value(shape.bits))) {
+                return std::nullopt;
+              }
+            } else if (operand->integer < min ||
+                       static_cast<std::uint64_t>(operand->integer) > max) {
+              return std::nullopt;
+            }
+          }
+          out.integer = int_ops::wrap_integer(out.integer, shape.bits, shape.is_unsigned);
+        }
+        out.bits = shape.bits;
+        out.is_unsigned = shape.is_unsigned;
+        return out;
       }
       if (expr.kind == NodeKind::Unary) {
         const auto& unary = static_cast<const UnaryExpr&>(expr);
@@ -644,9 +905,16 @@ class Loader {
                                         : program.unit_name + "." + enum_name;
       std::int64_t next_value = 0;
       for (const ast::EnumVariantDecl& variant : declaration->variants) {
-        const std::int64_t member_value =
-            variant.has_value ? variant.value : next_value;
-        next_value = member_value + 1;
+        std::int64_t member_value = variant.has_value ? variant.value : next_value;
+        if (variant.value_expr != nullptr) {
+          const auto evaluated = eval(eval, *variant.value_expr);
+          if (evaluated.has_value() && !evaluated->is_bool && !evaluated->is_float) {
+            member_value = evaluated->integer;
+          }
+        }
+        next_value = member_value == std::numeric_limits<std::int64_t>::max()
+                         ? member_value
+                         : member_value + 1;
         if (!variant.name.valid()) continue;
         const std::string member(interner_.view(variant.name));
         UnitConstValue value;

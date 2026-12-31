@@ -43,7 +43,7 @@ public:
     }
 
     public bool next() {
-        if state == null or yielded >= count { return false; }
+        if state == null or yielded >= count { cur_ptr = null; return false; }
         yielded += 1;
         // SAFETY: yielded <= count <= length and the read guard blocks reallocation.
         unsafe { cur_ptr = state.__raw_data() + (count - yielded); }
@@ -79,7 +79,7 @@ public:
     }
 
     public bool next() {
-        if state == null or yielded >= count { return false; }
+        if state == null or yielded >= count { cur_ptr = null; return false; }
         yielded += 1;
         // SAFETY: yielded <= count <= length and the write guard blocks reallocation.
         unsafe { cur_ptr = state.__raw_data() + (count - yielded); }

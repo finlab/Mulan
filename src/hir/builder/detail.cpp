@@ -274,15 +274,8 @@ std::optional<ConstValue> eval_const_expression(
         cast,
     const std::function<std::optional<ConstValue>(const ast::Expr&)>& sizeof_like,
     const std::function<std::optional<ConstValue>(const ast::Expr&)>& field_like) {
-  const auto promote = [](ConstValue value) {
-    if (value.kind != ConstValue::Kind::Integer) return value;
-    const int_ops::Promoted promoted =
-        int_ops::promote(value.integer, value.bits, value.is_unsigned);
-    value.integer = promoted.value;
-    value.bits = promoted.bits;
-    value.is_unsigned = promoted.is_unsigned;
-    return value;
-  };
+  // S04.5.R01.1: Mulan has no C-style small-integer promotion; operands keep their width.
+  const auto promote = [](ConstValue value) { return value; };
   const auto integer = [](std::int64_t value, int bits, bool is_unsigned) {
     return ConstValue{ConstValue::Kind::Integer, value, 0.0, bits, is_unsigned};
   };
@@ -415,16 +408,8 @@ std::optional<ConstValue> eval_const_expression(
         case BinaryOp::Subtract: return ConstValue{ConstValue::Kind::Float, 0, left - right};
         case BinaryOp::Multiply: return ConstValue{ConstValue::Kind::Float, 0, left * right};
         case BinaryOp::Divide:
-          if (right == 0.0) {
-            if (report) report(expr, "division by zero in constant expression");
-            return std::nullopt;
-          }
           return ConstValue{ConstValue::Kind::Float, 0, left / right};
         case BinaryOp::Remainder:
-          if (right == 0.0) {
-            if (report) report(expr, "remainder by zero in constant expression");
-            return std::nullopt;
-          }
           return ConstValue{ConstValue::Kind::Float, 0,
                             std::fmod(left, right)};
         case BinaryOp::Less: return ConstValue{ConstValue::Kind::Bool, left < right ? 1 : 0, 0.0};

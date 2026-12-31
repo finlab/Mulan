@@ -435,11 +435,11 @@ MU_TEST(directives, rejects_excessive_parenthesized_condition_nesting) {
   CHECK(spliced.diag.has_errors());
 }
 
-MU_TEST(directives, promotes_small_integer_operands_to_int) {
+MU_TEST(directives, keeps_small_integer_operand_width) {
   Spliced promoted(
       "const byte B = 200;\n"
       "const char C = 100;\n"
-      "#if B + C == 300 and not (B < C) { int selected; }\n");
+      "#if B + C == 44 and not (B < C) { int selected; }\n");
   CHECK(!promoted.diag.has_errors());
   CHECK(promoted.has("selected"));
 }

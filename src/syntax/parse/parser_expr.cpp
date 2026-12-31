@@ -174,6 +174,7 @@ ast::Expr* Parser::parse_relational() {
     }
     return lhs;
   }
+  if (parsing_generic_value_arg_ && peek().kind == TokenKind::Greater) return lhs;
   const auto op = comparison_op(peek().kind);
   if (!op.has_value() || !is_relational_op(*op)) return lhs;
   advance();
@@ -321,15 +322,36 @@ ast::Expr* Parser::parse_postfix() {
          expr->kind == ast::NodeKind::Field) &&
         generic_call_ahead()) {
       advance();  // '<'
-      do {
-        if (at(TokenKind::IntegerLiteral) ||
-            (at(TokenKind::Minus) && peek(1).kind == TokenKind::IntegerLiteral)) {
-          ast::Expr* value = parse_unary();
-          if (value == nullptr) break;
-          pending_type_args.push_back(nullptr);
-          pending_value_args.push_back(value);
-          continue;
-        }
+        do {
+          bool value_start = at(TokenKind::IntegerLiteral) ||
+                             at(TokenKind::KwTrue) || at(TokenKind::KwFalse) ||
+                             ((at(TokenKind::Minus) || at(TokenKind::Plus)) &&
+                              (peek(1).kind == TokenKind::IntegerLiteral ||
+                               peek(1).kind == TokenKind::Identifier));
+          if (!value_start && at(TokenKind::Identifier)) {
+            const std::string name(token_text(peek()));
+            const bool value_call = peek(1).kind == TokenKind::LParen &&
+                                    (name == "sizeof" || name == "alignof" ||
+                                     name == "offsetof" || name == "get_define_int" ||
+                                     name == "get_define_string");
+            const TokenKind after = peek(1).kind;
+            const bool value_operator =
+                after == TokenKind::Plus || after == TokenKind::Minus ||
+                after == TokenKind::Slash || after == TokenKind::Percent ||
+                after == TokenKind::Pipe || after == TokenKind::Caret ||
+                after == TokenKind::Ampersand;
+            value_start = value_call || value_operator;
+          }
+          if (value_start) {
+            const bool saved_value_arg = parsing_generic_value_arg_;
+            parsing_generic_value_arg_ = true;
+            ast::Expr* value = parse_expression();
+            parsing_generic_value_arg_ = saved_value_arg;
+            if (value == nullptr) break;
+            pending_type_args.push_back(nullptr);
+            pending_value_args.push_back(value);
+            continue;
+          }
         ast::TypeExpr* argument = parse_type();
         if (argument == nullptr) {
           if (nesting_reported_) return nullptr;
@@ -601,6 +623,7 @@ ast::Expr* Parser::parse_primary() {
             case TokenKind::KwChar:
             case TokenKind::KwConst:
             case TokenKind::KwDouble:
+            case TokenKind::KwDynamic:
             case TokenKind::KwFloat:
             case TokenKind::KwInt:
             case TokenKind::KwIsize:

@@ -26,6 +26,7 @@
 #include "base/integer_ops.hpp"
 #include "base/parse.hpp"
 #include "base/string_interner.hpp"
+#include "base/string_literal.hpp"
 #include "hir/hir_references.hpp"
 #include "load/unit_loader.hpp"
 
@@ -143,29 +144,13 @@ std::optional<std::string> HirBuilder::define_name_arg(const ast::Expr& expr) {
           "the define name must be a plain or raw string literal");
     return std::nullopt;
   }
-  std::string source(literal.text);
-  const std::size_t quote = source.find('"');
-  if (quote == std::string::npos) {
+  const std::optional<std::string> name =
+      decode_string_literal(std::string_view(literal.text));
+  if (!name.has_value()) {
     error(argument->span, DiagId::SemaInvalidOperand, "malformed define name literal");
     return std::nullopt;
   }
-  std::size_t open = quote + 1;
-  std::size_t close = 1;
-  if (source.compare(quote, 3, "\"\"\"") == 0) {
-    open = quote + 3;
-    close = 3;
-  }
-  if (source.size() < open + close) {
-    error(argument->span, DiagId::SemaInvalidOperand, "malformed define name literal");
-    return std::nullopt;
-  }
-  std::string name = source.substr(open, source.size() - open - close);
-  if (name.find('\\') != std::string::npos) {
-    error(argument->span, DiagId::SemaInvalidOperand,
-          "the define name must not contain string escapes");
-    return std::nullopt;
-  }
-  return name;
+  return *name;
 }
 
 std::optional<HirExprId> HirBuilder::build_define_call(const ast::CallExpr& call) {

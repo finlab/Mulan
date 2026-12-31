@@ -462,8 +462,23 @@ HirExprId HirBuilder::build_cast_expression(const ast::Expr& expr, TypeId expect
              types_.is_union(target_base) || types_.kind(target_base) == TypeKind::Array)) {
           // A same-type value cast is an identity view: the consumer still copies/moves the
           // place through its lifecycle hook instead of bit-copying the storage.
-          if (from != target) value = add(target, hir::HirConvert{value});
+          if (from != target) {
+            if (cast_removes_const(from, target) && unsafe_depth_ == 0) {
+              error(expr.span, DiagId::SemaUnsafeRequired,
+                    "removing const from a pointer or array requires an 'unsafe' block (S11.6.R01)");
+            }
+            value = add(target, hir::HirConvert{value});
+          }
           return finish(value);
+        }
+        if (types_.is_function_pointer(from) && types_.is_function_pointer(target) &&
+            types_.info(target).is_unsafe) {
+          if (const auto* fv = std::get_if<hir::HirFunctionValue>(&unit_.expr(value).data)) {
+            const hir::HirFunction& f = unit_.function(fv->function);
+            if (!f.is_unsafe && !f.is_extern && !f.is_export) {
+              unit_.function(fv->function).is_c_abi = true;
+            }
+          }
         }
         if (!types_.explicitly_convertible(from, target)) {
           error(expr.span, DiagId::SemaTypeMismatch,

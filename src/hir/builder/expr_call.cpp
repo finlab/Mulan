@@ -311,6 +311,85 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
               }
             }
             if (!callee.has_value()) {
+              // Qualified generic struct construction `a.b.T<int>(...)`.
+              std::vector<GenericDecl> qualified_classes;
+              for (const GenericDecl& candidate :
+                   preferred_generic_classes(interner_.view(callee_name))) {
+                if (candidate.unit == unit_index) qualified_classes.push_back(candidate);
+              }
+              if (!qualified_classes.empty()) {
+                std::vector<TypeId> explicit_types;
+                for (const ast::TypeExpr* argument : call.type_args) {
+                  if (argument == nullptr) continue;
+                  explicit_types.push_back(lower_type(*argument));
+                }
+                std::vector<std::int64_t> explicit_values;
+                for (const ast::Expr* value : call.value_args) {
+                  if (value == nullptr) continue;
+                  const auto constant = eval_manifest(*value);
+                  explicit_values.push_back(
+                      constant.has_value() &&
+                              constant->kind == ManifestConstant::Kind::Integer
+                          ? constant->integer
+                          : 0);
+                }
+                const GenericDecl& selected = select_generic_class(
+                    qualified_classes, explicit_types, explicit_values, expr.span);
+                const TypeId instance = instantiate_generic_class(
+                    selected, explicit_types, explicit_values, expr.span);
+                if (types_.is_error(instance)) return make_error(expr.span);
+                const bool is_class = selected.declaration->is_class;
+                bool any_named = false;
+                bool any_positional = false;
+                for (std::size_t i = 0; i < call.args.size(); ++i) {
+                  const bool named_arg =
+                      i < call.arg_names.size() && call.arg_names[i].valid();
+                  any_named = any_named || named_arg;
+                  any_positional = any_positional || !named_arg;
+                }
+                if (any_named && any_positional) {
+                  error(expr.span, DiagId::NamedArgMismatch,
+                        "named arguments cannot be mixed with positional arguments");
+                }
+                const bool user_ctor = has_user_constructor(instance);
+                if (!is_class && !user_ctor) {
+                  if (call.args.empty() && call.arg_names.empty()) {
+                    return finish(default_value(instance, expr.span));
+                  }
+                  return finish(build_struct_aggregate_construction(
+                      instance, call, expr.span, any_named));
+                }
+                const std::optional<FuncId> selected_ctor =
+                    select_constructor(instance, call.args, call.arg_names, any_named,
+                                       expr.span);
+                if (!selected_ctor.has_value()) return make_error(expr.span);
+                const FuncId ctor_id = *selected_ctor;
+                if (ctor_private_by_id_[ctor_id.value()] &&
+                    current_method_owner_ != instance) {
+                  error(expr.span, DiagId::SemaPrivateAccess,
+                        "constructor of '" + type_name(instance) + "' is private");
+                }
+                const hir::HirFunction& constructor = unit_.function(ctor_id);
+                std::vector<HirExprId> args;
+                for (std::size_t i = 0; i < call.args.size(); ++i) {
+                  const TypeId expected_arg =
+                      i + 1 < constructor.params.size()
+                          ? constructor.locals[constructor.params[i + 1].value()].type
+                          : types_.error_type();
+                  const hir::HirLocal parameter{InternedString{}, expected_arg, true, false,
+                                                expr.span, false, hir::ParamMode::Value};
+                  args.push_back(materialize_copy(
+                      build_argument(*call.args[i], parameter, expr.span), expr.span));
+                }
+                fill_default_arguments(ctor_id, args, expr.span);
+                note_call_arguments(ctor_id, 0, args, expr.span);
+                HirExprId call_expr = add(constructor.return_type,
+                                          hir::HirCall{ctor_id, std::move(args)});
+                if (constructor.returns_ref && !want_ref_pointer) {
+                  call_expr = read_ref_result(call_expr, expr.span);
+                }
+                return finish(call_expr);
+              }
               // Qualified struct construction `a.b.T(...)`.
               const auto type_found = type_symbols_.find(callee_name);
               if (type_found != type_symbols_.end()) {

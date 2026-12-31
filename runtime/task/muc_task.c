@@ -161,6 +161,7 @@ struct MucTask {
   int thread_root;            // 1 for an OS-thread root task (never carrier-scheduled)
   MucCond* thread_wait_cond;  // non-null while a thread-root task blocks on a wait list
   MucExcState exc;            // pending-mode exception state (task-local, follows migration)
+  int stack_overflow_suppressed;  // overflow already raised; let the handler unwind within the margin
 };
 
 typedef struct MucTaskQueue {
@@ -635,8 +636,13 @@ static void wait_word_wake(uint32_t* word) {
 
 static void os_sleep_ns(uint64_t nanoseconds) {
 #if defined(_WIN32)
-  const DWORD ms = (DWORD)((nanoseconds + 999999ull) / 1000000ull);
-  Sleep(ms == 0 ? 1u : ms);
+  uint64_t ms = (nanoseconds + 999999ull) / 1000000ull;
+  if (ms == 0) ms = 1;
+  while (ms > 0) {
+    const DWORD chunk = ms > 0xFFFFFFFFull ? 0xFFFFFFFFu : (DWORD)ms;
+    Sleep(chunk);
+    ms -= chunk;
+  }
 #else
   struct timespec ts;
   ts.tv_sec = (time_t)(nanoseconds / 1000000000ull);
@@ -3757,7 +3763,21 @@ int muc_task_stack_check(void) {
       commit_low = next;
     }
     // Exhausted: the generated code turns this into a catchable StackOverflowException.
-    if (sp < commit_low + margin) overflow = 1;
+    // The margin is the reserve for running the catch handler and frame cleanup; while
+    // unwinding inside it the check must stay quiet, otherwise the destructor calls on
+    // the way out raise a second overflow instead of letting the handler return.
+    const uintptr_t threshold = commit_low + margin;
+    if (current->stack_overflow_suppressed) {
+      if (sp >= threshold) {
+        current->stack_overflow_suppressed = 0;
+      } else {
+        const uintptr_t floor = limit + current->stack.page_size;
+        if (sp < floor) overflow = 1;
+      }
+    } else if (sp < threshold) {
+      current->stack_overflow_suppressed = 1;
+      overflow = 1;
+    }
   }
   if (overflow) return 1;
   preemption_poll(current);

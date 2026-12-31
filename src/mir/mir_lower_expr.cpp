@@ -304,17 +304,7 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
           call.slot = data.slot;
           call.args = std::move(args);
           const auto clear_move_sources = [&]() {
-            for (auto& [source, source_type] : transfers.sources) {
-              if (types_.kind(source_type) == TypeKind::Array &&
-                  contains_user_destructor(source_type) && source.projections.empty() &&
-                  source.local.valid()) {
-                function_->locals[source.local.value()].is_transferred = true;
-              }
-              mir::AssignStmt clear;
-              clear.place = std::move(source);
-              clear.rvalue = mir::ZeroRvalue{source_type};
-              emit(mir::Stmt{expr.span, std::move(clear)});
-            }
+            clear_moved_sources(transfers, expr.span);
           };
           if (types_.is_void(expr.type)) {
             emit(mir::Stmt{expr.span, std::move(call)});
@@ -625,17 +615,7 @@ mir::Operand MirLowering::lower_expr(HirExprId id) {
           }
           commit_argument_transfers(transfers);
           const auto clear_move_sources = [&]() {
-            for (auto& [source, source_type] : transfers.sources) {
-              if (types_.kind(source_type) == TypeKind::Array &&
-                  contains_user_destructor(source_type) && source.projections.empty() &&
-                  source.local.valid()) {
-                function_->locals[source.local.value()].is_transferred = true;
-              }
-              mir::AssignStmt clear;
-              clear.place = std::move(source);
-              clear.rvalue = mir::ZeroRvalue{source_type};
-              emit(mir::Stmt{expr.span, std::move(clear)});
-            }
+            clear_moved_sources(transfers, expr.span);
           };
 
           mir::IndirectCallStmt call;

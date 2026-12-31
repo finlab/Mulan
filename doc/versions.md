@@ -6690,6 +6690,33 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 966 — 2027-01-01
+
+Fix the open build 965 review issue batch across stack-overflow cleanup, variant
+lifecycle, parsing/directives, diagnostics, CLI, and the standard library.
+
+- Task runtime: the software stack check suppresses repeated overflow during catch
+  cleanup inside the reserved margin, so catch handlers can run destructors and return
+  once (debug/release/unwind/pending). Disabled LLVM tail-call elimination so deep
+  recursion raises a catchable `StackOverflowException` instead of exhausting the stack.
+- MIR/lifecycle: zeroed variant/array move shells are marked transferred; added
+  `stack_overflow_catch_cleanup` regression.
+- Front end: UTF-8 BOM stripping, NUL-byte diagnostics, tightened `use` heuristic,
+  f-string `\v`/`\f` and triple/raw scan fixes, forward type declarations in a unit,
+  generic value-argument parsing, shared string-literal decoding, no small-integer
+  promotion in directive/loader evaluation, loader-side layout/sizeof/offsetof/const
+  evaluation, default-argument validation/caching, match exhaustiveness for full ranges,
+  qualified generic construction/variants, suppressed inference leak diagnostics, and
+  public evidence visibility checks.
+- Codegen/debug/CLI: pointer-arithmetic sign extension, float-to-int range checks,
+  unsafe fn-pointer ABI flag, DWARF niche-variant/global/lambda fixes, UTF-8 Windows
+  command lines, Windows exit-code normalization, float division/remainder IEEE behavior.
+- Standard library: OOM/null/borrow/overflow guards in `std.core`, `mem`, `rc`, `vector`,
+  `deque`, `stack`, `hash_map`, `channel`, `sync`, `concurrent`, `cursors`, `string`,
+  `locale`, and `datetime` fixes.
+- Tests: added `stack_overflow_catch_cleanup`; updated lexer/loader/directive unit tests
+  and `generic_bound_xunit` visibility expectation. Full CTest 349/349.
+
 #### build 965 — 2026-12-30
 
 Fix the build 964 review issue batch across value lifecycle lowering, diagnostics, CLI,

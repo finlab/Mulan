@@ -79,6 +79,7 @@ public:
         ArcInner<T>* storage = null;
         // SAFETY: alloc_object returns uninitialized storage aligned for ArcInner<T>.
         unsafe { storage = alloc_object<ArcInner<T>>(); }
+        if storage == null { throw OutOfMemoryException(); }
         // SAFETY: initialize the control block fields and construct the value in place.
         unsafe {
             storage->strong = 1u;
@@ -310,6 +311,7 @@ public:
         RcInner<T>* storage = null;
         // SAFETY: alloc_object returns uninitialized storage aligned for RcInner<T>.
         unsafe { storage = alloc_object<RcInner<T>>(); }
+        if storage == null { throw OutOfMemoryException(); }
         // SAFETY: initialize the control block fields.
         unsafe {
             storage->strong = 1u;
@@ -329,6 +331,7 @@ public:
 
     public Rc(const ref Rc<T> other) {
         inner = other.inner;
+        if inner == null { return; }
         // SAFETY: single-thread non-atomic strong count; overflow terminates.
         unsafe {
             if inner->strong == 0xFFFFFFFFu { __rc_overflow(); }
@@ -344,10 +347,12 @@ public:
     public void operator=(const ref Rc<T> other) {
         if (&other == this) { return; }
         RcInner<T>* next = other.inner;
-        // SAFETY: single-thread non-atomic strong count; overflow terminates.
-        unsafe {
-            if next->strong == 0xFFFFFFFFu { __rc_overflow(); }
-            next->strong = next->strong + 1u;
+        if next != null {
+            // SAFETY: single-thread non-atomic strong count; overflow terminates.
+            unsafe {
+                if next->strong == 0xFFFFFFFFu { __rc_overflow(); }
+                next->strong = next->strong + 1u;
+            }
         }
         RcInner<T>* previous = inner;
         inner = next;
@@ -395,6 +400,7 @@ public:
         // SAFETY: strip the read-only view to update the non-atomic weak count.
         unsafe {
             raw = (inner as void*) as RcInner<T>*;
+            if raw == null { return Weak<T>.__from_inner(null); }
             if raw->weak_refs == 0xFFFFFFFFu { __rc_overflow(); }
             raw->weak_refs = raw->weak_refs + 1u;
             return Weak<T>.__from_inner(raw as void*);
@@ -431,6 +437,7 @@ public:
 
     public Weak(const ref Weak<T> other) {
         inner = other.inner;
+        if inner == null { return; }
         // SAFETY: single-thread non-atomic weak count; overflow terminates.
         unsafe {
             if inner->weak_refs == 0xFFFFFFFFu { __rc_overflow(); }
@@ -446,10 +453,12 @@ public:
     public void operator=(const ref Weak<T> other) {
         if (&other == this) { return; }
         RcInner<T>* next = other.inner;
-        // SAFETY: single-thread non-atomic weak count; overflow terminates.
-        unsafe {
-            if next->weak_refs == 0xFFFFFFFFu { __rc_overflow(); }
-            next->weak_refs = next->weak_refs + 1u;
+        if next != null {
+            // SAFETY: single-thread non-atomic weak count; overflow terminates.
+            unsafe {
+                if next->weak_refs == 0xFFFFFFFFu { __rc_overflow(); }
+                next->weak_refs = next->weak_refs + 1u;
+            }
         }
         RcInner<T>* previous = inner;
         inner = next;

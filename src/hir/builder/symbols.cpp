@@ -919,6 +919,38 @@ std::optional<TypeId> HirBuilder::static_call_owner(const ast::Expr& base) {
     }
     return std::nullopt;
   }
+  if (base.kind == ast::NodeKind::Field) {
+    if (const auto qualified = split_qualified_name(base, base.span, false);
+        qualified.has_value() && qualified->trailing.size() == 1) {
+      const InternedString name = qualified->trailing[0];
+      if (const auto found = type_symbols_.find(name); found != type_symbols_.end()) {
+        for (const TypeSymbol& symbol : found->second) {
+          if (symbol.unit != qualified->unit) continue;
+          if (symbol.visibility == ast::Visibility::Private) continue;
+          if (!can_see(symbol.unit, symbol.visibility)) continue;
+          if (types_.is_struct(symbol.type) || types_.is_class(symbol.type) ||
+              types_.is_interface(symbol.type) || types_.is_enum(symbol.type)) {
+            return symbol.type;
+          }
+        }
+      }
+      const std::string_view alias_name = interner_.view(name);
+      if (const auto alias = aliases_.find(std::string(alias_name));
+          alias != aliases_.end()) {
+        for (const AliasSymbol& symbol : alias->second) {
+          if (symbol.unit != qualified->unit) continue;
+          if (symbol.visibility == ast::Visibility::Private) continue;
+          if (!can_see(symbol.unit, symbol.visibility)) continue;
+          const TypeId type = expand_alias(symbol, {}, {}, base.span);
+          if (types_.is_struct(type) || types_.is_class(type) ||
+              types_.is_interface(type) || types_.is_enum(type)) {
+            return type;
+          }
+        }
+      }
+    }
+    return std::nullopt;
+  }
   if (base.kind == ast::NodeKind::TypeName) {
     const auto& type_name = static_cast<const ast::TypeNameExpr&>(base);
     if (type_name.type == nullptr) return std::nullopt;

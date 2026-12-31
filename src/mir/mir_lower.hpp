@@ -93,6 +93,11 @@ class MirLowering {
                                    const mir::Place& place, TypeId type);
   // Applies the queued temporary handoffs right before the call is emitted.
   void commit_argument_transfers(ArgumentTransfers& transfers);
+  // Marks a whole-local move source as transferred when its cleanup would otherwise
+  // destroy a zeroed shell (variants, destructible structs, arrays).
+  void mark_moved_from_transferred(const mir::Place& source, TypeId source_type);
+  // Zeroes every deferred move source after a call and marks it transferred.
+  void clear_moved_sources(ArgumentTransfers& transfers, Span span);
   // Copy/move-constructs a struct field from a borrowed place through the type's hook.
   // Returns false when the value is a temporary (storage transfer instead) or the type has
   // no hook. Used by aggregate literals so member hooks run in copy positions.
@@ -180,6 +185,14 @@ class MirLowering {
   // Locals whose declaration has finished at the current program point; scope drops on an
   // exception edge only release these (later declarations have not run at runtime).
   std::unordered_set<std::uint32_t> initialized_locals_;
+  // Initialized-set snapshot at each return block, so return cleanup never drops a local
+  // declared after the return point.
+  std::unordered_map<std::uint32_t, std::unordered_set<std::uint32_t>>
+      return_initialized_snapshots_;
+  // Runtime "constructed" flag for top-level locals with destructors, used by the shared
+  // unwind pad (which may be entered before the local's declaration executed).
+  std::unordered_map<std::uint32_t, MirLocalId> top_level_init_flags_;
+  void mark_local_initialized(std::uint32_t id);
   // Constructor unwind target and per-field "construction finished" flags (only for struct
   // fields that need a destructor).
   BlockId ctor_cleanup_;

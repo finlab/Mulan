@@ -10,6 +10,7 @@
 #include <atomic>
 #include <cctype>
 #include <chrono>
+#include <cstdint>
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
@@ -689,9 +690,10 @@ int build_file(const char* path, const std::string& output, const std::string& c
   if (!executable.has_parent_path()) executable = std::filesystem::path(".") / executable;
   const int status = run_command(shell_quote(executable.string()));
 #ifdef _WIN32
-  // UCRT abort() fast-fails with 0xC0000409 while msvcrt exits 3. `--run` is a
-  // test convenience; normalize abnormal termination to the msvcrt abort code.
-  return status < 0 ? 3 : status;
+  // Normalize real NTSTATUS/exception termination codes (abort's 0xC0000409 and the
+  // other 0xC0000xxx faults) to the msvcrt abort code, while preserving legitimate
+  // negative program exit codes such as `return -2`.
+  return (static_cast<std::uint32_t>(status) & 0xF0000000u) == 0xC0000000u ? 3 : status;
 #else
   if (status == -1) return kExitFailure;
   if (WIFEXITED(status)) return WEXITSTATUS(status);

@@ -57,6 +57,8 @@ ast::FString* Parser::parse_fstring(const Token& token, std::string_view source)
         case 'n': out += '\n'; break;
         case 't': out += '\t'; break;
         case 'r': out += '\r'; break;
+        case 'v': out += '\v'; break;
+        case 'f': out += '\f'; break;
         case '0': out += '\0'; break;
         case '\\': out += '\\'; break;
         case '"': out += '"'; break;
@@ -156,13 +158,22 @@ ast::FString* Parser::parse_fstring(const Token& token, std::string_view source)
     std::size_t j = i + 1;
     int depth = 1;
     char quote = 0;
+    bool triple = false;
+    bool raw_quote = false;
     bool format_spec = false;
     std::size_t spec_start = 0;
     for (; j < end; ++j) {
       const char c = source[j];
       if (quote != 0) {
-        if (c == '\\') {
+        if (c == '\\' && !raw_quote) {
           ++j;
+        } else if (triple) {
+          if (c == '"' && j + 2 < end && source[j + 1] == '"' &&
+              source[j + 2] == '"') {
+            quote = 0;
+            triple = false;
+            j += 2;
+          }
         } else if (c == quote) {
           quote = 0;
         }
@@ -193,6 +204,13 @@ ast::FString* Parser::parse_fstring(const Token& token, std::string_view source)
       }
       if (c == '"' || c == '\'') {
         quote = c;
+        triple = false;
+        raw_quote = c == '"' && j > 0 && source[j - 1] == 'r';
+        if (c == '"' && j + 2 < end && source[j + 1] == '"' &&
+            source[j + 2] == '"') {
+          triple = true;
+          j += 2;
+        }
       } else if (c == '{') {
         ++depth;
       } else if (c == '}') {

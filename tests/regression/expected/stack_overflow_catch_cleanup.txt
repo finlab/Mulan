@@ -1,0 +1,2 @@
+@requires parallel-para
+ok catches=1 live=0

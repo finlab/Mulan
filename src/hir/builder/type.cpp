@@ -38,8 +38,17 @@ TypeId HirBuilder::lower_type(const ast::TypeExpr& type) {
   if (type.is_const && !types_.is_error(base)) base = types_.const_type(base);
   if (!type.is_weak) return base;
   if (types_.is_error(base)) return base;
+  if (types_.is_const(base)) {
+    error(type.span, DiagId::SemaTypeMismatch, "'weak const' is not allowed");
+    return types_.error_type();
+  }
   if (!types_.is_class(base)) {
     error(type.span, DiagId::SemaTypeMismatch, "'weak' requires a class type");
+    return types_.error_type();
+  }
+  if (types_.is_shared_class(base)) {
+    error(type.span, DiagId::SemaUnsupported,
+          "shared class weak references are not supported in 0.1");
     return types_.error_type();
   }
   return types_.weak_to(base);
@@ -222,25 +231,34 @@ TypeId HirBuilder::lower_type_impl(const ast::TypeExpr& type) {
         qualified_unit_name = resolved.full_name;
         name = interner_.view(interner_.intern(plain));
       }
-      std::vector<TypeId> arguments;
-      for (const ast::TypeExpr* argument : generic.args) {
-        if (argument == nullptr) continue;  // a value-argument position (`Buf<3>`)
-        arguments.push_back(lower_type(*argument));
-      }
+      // Lower type-argument slots lazily: value-parameter positions must not be lowered as
+      // types (an identifier may name a manifest constant or an outer value parameter).
+      std::optional<std::vector<TypeId>> lowered_arguments;
+      const auto arguments = [&]() -> const std::vector<TypeId>& {
+        if (!lowered_arguments.has_value()) {
+          std::vector<TypeId> lowered;
+          for (const ast::TypeExpr* argument : generic.args) {
+            if (argument == nullptr) continue;  // a value-argument position (`Buf<3>`)
+            lowered.push_back(lower_type(*argument));
+          }
+          lowered_arguments = std::move(lowered);
+        }
+        return *lowered_arguments;
+      };
       if (!qualified_unit.has_value() && name == "Elements") {
         if (generic.args.size() != 1 || generic.args[0] == nullptr) {
           error(type.span, DiagId::SemaArgumentCount,
                 "'Elements<T>' requires exactly one type argument");
           return types_.error_type();
         }
-        if (types_.is_error(arguments[0])) return types_.error_type();
+        if (types_.is_error(arguments()[0])) return types_.error_type();
         // Every type argument must be storable (10 S10.3.R01); a nested view is rejected.
-        if (!type_is_storable(arguments[0])) {
+        if (!type_is_storable(arguments()[0])) {
           error(type.span, DiagId::SemaTypeMismatch,
-                not_storable_type_argument_message(type_name(arguments[0])));
+                not_storable_type_argument_message(type_name(arguments()[0])));
           return types_.error_type();
         }
-        return types_.elements_type(arguments[0]);
+        return types_.elements_type(arguments()[0]);
       }
       // Maps explicit arguments to the declaration's type/value parameter kinds
       // (`<N: isize>` value parameters, S10.3.R10). Shared by generic structs and unions.
@@ -260,6 +278,26 @@ TypeId HirBuilder::lower_type_impl(const ast::TypeExpr& type) {
                           "generic value argument must be an integer constant");
                   } else {
                     value = constant->integer;
+                  }
+                } else if (i < generic.args.size() && generic.args[i] != nullptr &&
+                           generic.args[i]->kind == ast::NodeKind::NamedType) {
+                  // An identifier parsed as a type argument in a value position: resolve
+                  // it as a manifest constant or an enclosing value parameter.
+                  const std::string_view arg_name = interner_.view(
+                      static_cast<const ast::NamedType&>(*generic.args[i]).name);
+                  if (const auto bound = value_bindings_.find(
+                          interner_.intern(arg_name));
+                      bound != value_bindings_.end()) {
+                    value = bound->second;
+                  } else if (const auto found =
+                                 find_manifest(interner_.intern(arg_name), type.span,
+                                               false);
+                             found.has_value() &&
+                             found->kind == ManifestConstant::Kind::Integer) {
+                    value = found->integer;
+                  } else {
+                    error(type.span, DiagId::SemaTypeMismatch,
+                          "generic value argument must be an integer constant");
                   }
                 } else {
                   error(type.span, DiagId::SemaArgumentCount,
@@ -345,18 +383,36 @@ TypeId HirBuilder::lower_type_impl(const ast::TypeExpr& type) {
           }
         }
       }
-      if (!qualified_unit.has_value()) {
-        const auto variant_candidates = preferred_generic_variants(name);
+      {
+        auto variant_candidates = preferred_generic_variants(name);
+        if (qualified_unit.has_value()) {
+          variant_candidates.erase(
+              std::remove_if(variant_candidates.begin(), variant_candidates.end(),
+                             [&](const GenericVariantDecl& candidate) {
+                               return candidate.unit != *qualified_unit;
+                             }),
+              variant_candidates.end());
+        }
         if (!variant_candidates.empty()) {
+          const GenericVariantDecl& primary_variant = variant_candidates.front();
+          const ast::VariantDecl* declaration = primary_variant.declaration;
+          if (!can_see(primary_variant.unit,
+                       effective_visibility(declaration->visibility))) {
+            error(type.span, DiagId::SemaUnknownName,
+                  "generic type '" + std::string(name) +
+                      "' is not visible; add 'use " +
+                      std::string(programs_[primary_variant.unit]->unit_name) + ";'");
+            return types_.error_type();
+          }
           return instantiate_generic_variant(
-              select_generic_variant(variant_candidates, arguments, type.span), arguments,
-              type.span);
+              select_generic_variant(variant_candidates, arguments(), type.span),
+              arguments(), type.span);
         }
       }
-      if (!qualified_unit.has_value() && name == "Option" && arguments.size() == 1) {
-        return option_variant_type(arguments[0], type.span);
-      } else if (!qualified_unit.has_value() && name == "Result" && arguments.size() == 2) {
-        return result_variant_type(arguments[0], arguments[1], type.span);
+      if (!qualified_unit.has_value() && name == "Option" && arguments().size() == 1) {
+        return option_variant_type(arguments()[0], type.span);
+      } else if (!qualified_unit.has_value() && name == "Result" && arguments().size() == 2) {
+        return result_variant_type(arguments()[0], arguments()[1], type.span);
       } else if (aliases_.contains(std::string(name))) {
         const auto alias = find_alias(name, type.span);
         if (!alias.has_value()) return types_.error_type();
@@ -497,26 +553,26 @@ TypeId HirBuilder::lower_type_impl(const ast::TypeExpr& type) {
                                  type.span);
         return instantiate_generic_class(selected_generic, type_arguments,
                                          value_arguments, type.span);
-      } else if (!qualified_unit.has_value() && name == "Weak" && arguments.size() == 1) {
+      } else if (!qualified_unit.has_value() && name == "Weak" && arguments().size() == 1) {
         // Built-in weak class reference (`Weak<C>`, also written as a `weak` field).
         // When `std.rc` is imported, its generic `Weak<T>` class above takes precedence
         // (13 S13.2.R04); without it the class weak-reference form remains available.
-        if (!type_is_storable(arguments[0])) {
+        if (!type_is_storable(arguments()[0])) {
           error(type.span, DiagId::SemaTypeMismatch,
-                not_storable_type_argument_message(type_name(arguments[0])));
+                not_storable_type_argument_message(type_name(arguments()[0])));
           return types_.error_type();
         }
-        if (!types_.is_class(arguments[0])) {
+        if (!types_.is_class(arguments()[0])) {
           error(type.span, DiagId::SemaTypeMismatch,
                 "Weak<T> requires a class type argument");
           return types_.error_type();
         }
-        if (types_.is_shared_class(arguments[0])) {
+        if (types_.is_shared_class(arguments()[0])) {
           error(type.span, DiagId::SemaUnsupported,
                 "weak references to a shared class are not supported in 0.1");
           return types_.error_type();
         }
-        return types_.weak_to(arguments[0]);
+        return types_.weak_to(arguments()[0]);
       } else if (const auto union_candidates = preferred_generic_unions(name);
                  !union_candidates.empty()) {
         const GenericUnionDecl& primary_union = union_candidates.front();

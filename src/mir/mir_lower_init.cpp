@@ -160,12 +160,7 @@ void MirLowering::lower_init_place(const hir::HirInitPlace& data, Span span) {
     call.callee = construct->ctor;
     call.args = std::move(args);
     emit(mir::Stmt{span, std::move(call)});
-    for (auto& [source, source_type] : transfers.sources) {
-      mir::AssignStmt clear;
-      clear.place = std::move(source);
-      clear.rvalue = mir::ZeroRvalue{source_type};
-      emit(mir::Stmt{span, std::move(clear)});
-    }
+    clear_moved_sources(transfers, span);
     return;
   }
 

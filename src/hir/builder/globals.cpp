@@ -190,8 +190,11 @@ void HirBuilder::predeclare_manifest_consts() {
       const bool floating = types_.is_float(type);
       const bool boolean = types_.is_bool(type);
       if (!integer && !floating && !boolean) continue;
-      manifest_error_reported_ = false;
+      // Predeclaration is a probe for forward references; diagnostics are emitted once in
+      // declare_global_consts when the final value is validated.
+      manifest_error_reported_ = true;
       auto value = eval_manifest(*declaration->init);
+      manifest_error_reported_ = false;
       if (!value.has_value()) continue;
       if (boolean) {
         if (value->kind != ManifestConstant::Kind::Bool) continue;
@@ -477,32 +480,40 @@ void HirBuilder::declare_global_consts() {
 }
 
 bool HirBuilder::validate_default_arguments(
-    const std::vector<ast::Param>& params, bool allowed, Span span) {
+    const std::vector<ast::Param>& params, bool allowed, Span span,
+    bool defer_const_expression) {
   bool ok = true;
   bool saw_default = false;
+  const auto report_once = [&](Span at, DiagId id, std::string message) {
+    const std::uint64_t key =
+        (static_cast<std::uint64_t>(at.file.value()) << 32) | at.begin;
+    if (!reported_default_argument_errors_.insert(key).second) return;
+    error(at, id, std::move(message));
+  };
   for (const ast::Param& param : params) {
     if (param.default_value == nullptr) {
       if (saw_default) {
-        error(param.span, DiagId::DefaultParamNonTrailing,
-              "default arguments must be trailing parameters");
+        report_once(param.span, DiagId::DefaultParamNonTrailing,
+                    "default arguments must be trailing parameters");
         ok = false;
       }
       continue;
     }
     saw_default = true;
     if (!allowed) {
-      error(param.span, DiagId::DefaultParamContext,
-            "default arguments are not allowed here");
+      report_once(param.span, DiagId::DefaultParamContext,
+                  "default arguments are not allowed here");
       ok = false;
     }
     if (param.mode != ast::ParamMode::Value && param.mode != ast::ParamMode::Const) {
-      error(param.span, DiagId::DefaultParamKind,
-            "only by-value parameters may have default arguments");
+      report_once(param.span, DiagId::DefaultParamKind,
+                  "only by-value parameters may have default arguments");
       ok = false;
     }
-    if (!eval_manifest(*param.default_value).has_value()) {
-      error(param.default_value->span, DiagId::DefaultParamNonConst,
-            "a default argument must be a compile-time constant");
+    if (!defer_const_expression &&
+        !eval_manifest(*param.default_value).has_value()) {
+      report_once(param.default_value->span, DiagId::DefaultParamNonConst,
+                  "a default argument must be a compile-time constant");
       ok = false;
     }
   }
@@ -512,11 +523,30 @@ bool HirBuilder::validate_default_arguments(
 
 void HirBuilder::store_default_arguments(FuncId function,
                                          const std::vector<ast::Param>& params,
-                                         std::size_t offset) {
+                                         std::size_t offset, bool prebuild) {
   std::vector<DefaultArgument> defaults(offset + params.size());
   bool any = false;
   for (std::size_t i = 0; i < params.size(); ++i) {
-    defaults[offset + i] = {current_unit_, params[i].default_value};
+    DefaultArgument entry;
+    entry.unit = current_unit_;
+    entry.expr = params[i].default_value;
+    if (prebuild && params[i].default_value != nullptr) {
+      if (const auto constant = eval_manifest(*params[i].default_value);
+          constant.has_value()) {
+        ManifestConstant concrete = *constant;
+        const hir::HirFunction& callee = unit_.function(function);
+        if (!types_.valid(concrete.type) &&
+            offset + i < callee.params.size()) {
+          concrete.type =
+              types_.unqualified(callee.locals[callee.params[offset + i].value()].type);
+        }
+        if (types_.valid(concrete.type)) {
+          entry.constant = concrete;
+          entry.has_constant = true;
+        }
+      }
+    }
+    defaults[offset + i] = std::move(entry);
     any = any || params[i].default_value != nullptr;
   }
   if (any) parameter_defaults_[function.value()] = std::move(defaults);
@@ -557,7 +587,10 @@ void HirBuilder::fill_default_arguments(FuncId function, std::vector<HirExprId>&
     }
     const hir::HirLocal& parameter = callee.locals[callee.params[i].value()];
     current_unit_ = defaults[i].unit;
-    HirExprId value = build_expr(*defaults[i].expr, parameter.type);
+    HirExprId value = defaults[i].has_constant
+                          ? build_manifest_value(defaults[i].constant,
+                                                defaults[i].expr->span)
+                          : build_expr(*defaults[i].expr, parameter.type);
     current_unit_ = saved_unit;
     args.push_back(materialize_copy(value, span));
   }

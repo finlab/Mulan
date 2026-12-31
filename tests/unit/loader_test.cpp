@@ -324,20 +324,18 @@ MU_TEST(loader, imported_constants_use_width_aware_integer_promotions) {
   CHECK_EQ(entry.program.functions.size(), 1u);
 }
 
-MU_TEST(loader, exported_small_integers_are_promoted_before_use) {
+MU_TEST(loader, exported_small_integers_keep_width_before_use) {
   TempDir dir;
   dir.write("flags.mu",
             "public unit flags;\n"
             "public const byte BYTE = 200;\n"
             "public const char CHARACTER = 100;\n"
-            "public const char MINIMUM = -128;\n"
             "public const int SUM = BYTE + CHARACTER;\n"
             "public const int SHIFTED = BYTE << 1;\n"
-            "public const int WIDER = -MINIMUM;\n"
             "public const bool LESS = BYTE < CHARACTER;\n");
   dir.write("main.mu",
             "use flags;\n"
-            "#if SUM == 300 and SHIFTED == 400 and WIDER == 128 and not LESS {\n"
+            "#if SUM == 44 and SHIFTED == 144 and not LESS {\n"
             "int selected() { return 0; }\n"
             "}\n");
   Loaded loaded(dir.path / "main.mu");

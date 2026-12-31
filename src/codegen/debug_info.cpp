@@ -410,12 +410,15 @@ llvm::DIType* DebugInfoBuilder::di_variant(TypeId id, llvm::StringRef name,
     payload_bits = std::max(payload_bits, alternative_bits);
   }
   std::vector<llvm::Metadata*> outer;
-  outer.push_back(builder_.createMemberType(
-      scope_, "tag", file_, 0, 32, 32, 0, llvm::DINode::FlagZero,
-      di_type(types_.uint_type())));
+  const bool niche = info.is_niche_variant;
+  if (!niche) {
+    outer.push_back(builder_.createMemberType(
+        scope_, "tag", file_, 0, 32, 32, 0, llvm::DINode::FlagZero,
+        di_type(types_.uint_type())));
+  }
   if (!union_members.empty()) {
     const std::uint64_t payload_offset_bits =
-        static_cast<std::uint64_t>(info.payload_offset) * 8;
+        static_cast<std::uint64_t>(niche ? 0 : info.payload_offset) * 8;
     const std::uint64_t union_bits =
         info.bits > payload_offset_bits ? info.bits - payload_offset_bits : payload_bits;
     llvm::DIType* payload_union = builder_.createUnionType(

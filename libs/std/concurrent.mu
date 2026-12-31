@@ -579,6 +579,10 @@ private:
             throw InvalidOperationException();
         }
         __seed = seed_value;
+        const isize element = sizeof(Mutex<__ConcurrentTable<K, V>>) as isize;
+        if element <= 0 or shards > (0x7FFFFFFFFFFFFFFF as isize) / element {
+            throw OutOfMemoryException();
+        }
         Mutex<__ConcurrentTable<K, V> >* block = null;
         // SAFETY: raw storage for shards mutex cells; each is constructed below.
         unsafe { block = alloc_object_array<Mutex<__ConcurrentTable<K, V>>>(shards); }

@@ -14,8 +14,12 @@ extern void* muc_rt_alloc_uninit(usize size, usize align);
 extern void muc_rt_free(void* pointer);
 
 public void* mu_alloc(usize size) {
-    // SAFETY: runtime returns null on failure (callers check, S14.3.R02); alignment is 16.
-    unsafe { return muc_rt_alloc_uninit(size, 16); }
+    // SAFETY: runtime returns null on failure; alignment is 16.
+    unsafe {
+        void* block = muc_rt_alloc_uninit(size, 16);
+        if block == null { throw OutOfMemoryException(); }
+        return block;
+    }
 }
 
 public void mu_free(void* pointer) {
@@ -67,9 +71,11 @@ public unsafe T* alloc_object<T>() {
     // SAFETY: raw storage of `sizeof(T)` bytes; the caller initializes the object.
     unsafe {
         if alignof(T) > 16 {
-            return alloc_aligned(sizeof(T), alignof(T)) as T*;
+            try { return alloc_aligned(sizeof(T), alignof(T)) as T*; }
+            catch (OutOfMemoryException e) { return null; }
         }
-        return mu_alloc(sizeof(T) as usize) as T*;
+        try { return mu_alloc(sizeof(T) as usize) as T*; }
+        catch (OutOfMemoryException e) { return null; }
     }
 }
 
@@ -106,7 +112,7 @@ public builtin T[] array_from_block<T>(void* block);
 /// # Safety
 /// The returned storage is uninitialized; the caller constructs the elements before use.
 public unsafe T* alloc_object_array<T>(isize n) {
-    if n < 0 { throw InvalidOperationException(); }
+    if n < 0 { throw ArithmeticException(); }
     if n == 0 { return null; }
     if sizeof(T) == 0 {
         // All elements share one canonical aligned address; no storage is allocated.
@@ -672,7 +678,10 @@ public:
     }
 
     public void retain(delegate (const ref T) => bool predicate) {
-        if len == 0 { return; }
+        if len == 0 {
+            __release_block();
+            return;
+        }
         const isize old_len = len;
         byte* fresh_block = null;
         T* fresh = null;

@@ -230,6 +230,8 @@ class Parser {
   // are declarations. Nested declarations save and restore the set.
   std::unordered_set<std::string> scoped_type_params_;
   std::vector<std::unordered_set<std::string>> saved_type_params_;
+  // Inside a generic value-argument expression `>` closes the argument list, not a comparison.
+  bool parsing_generic_value_arg_ = false;
   class ScopedTypeParams {
    public:
     ScopedTypeParams(Parser& parser,

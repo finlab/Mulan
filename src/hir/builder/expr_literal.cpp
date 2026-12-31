@@ -419,7 +419,7 @@ HirExprId HirBuilder::build_string_expression(const ast::Expr& expr, TypeId expe
                 }
               }
               const bool padded = center || custom_pad || (zero_pad && left_align);
-              const char pad_fill = (zero_pad && left_align) ? '0' : fill;
+              const char pad_fill = (zero_pad && left_align && !custom_pad) ? '0' : fill;
               // Hex/octal print the two's-complement bits of the source width; widening a
               // signed value straight to `ulong` would sign-extend it and defeat `08x`.
               TypeId format_signed_type = format_type;
@@ -514,7 +514,7 @@ HirExprId HirBuilder::build_string_expression(const ast::Expr& expr, TypeId expe
               }
               if (format == 0) format = 'g';
               const bool padded = center || custom_pad || (zero_pad && left_align);
-              const char pad_fill = (zero_pad && left_align) ? '0' : fill;
+              const char pad_fill = (zero_pad && left_align && !custom_pad) ? '0' : fill;
               const bool single = types_.unqualified(type) == types_.float_type();
               piece = call_string_helper(
                   single ? string_format_float32_ : string_format_float_,

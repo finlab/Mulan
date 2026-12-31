@@ -2,7 +2,7 @@
 // still be able to instantiate the template: the bound is resolved in this unit.
 public unit;
 
-interface IOrder {
+public interface IOrder {
     static bool operator<(Self a, Self b);
 }
 

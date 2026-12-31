@@ -297,6 +297,7 @@ DirectiveSpliceResult splice_impl(const TokenStream& tokens, const SourceManager
     if (i >= end) return;
     ++i;
     std::int64_t next_value = 0;
+    std::vector<std::pair<std::string, DirectiveValue>> bare_enum_values;
     while (i < end && out.tokens[i].kind != TokenKind::RBrace) {
       if (out.tokens[i].kind != TokenKind::Identifier) {
         ++i;
@@ -346,10 +347,17 @@ DirectiveSpliceResult splice_impl(const TokenStream& tokens, const SourceManager
       value.text = member;
       value.integer = member_value;
       user_consts[enum_name + "." + member] = value;
-      user_consts[member] = value;
+      DirectiveValue bare = DirectiveValue();
+      bare.kind = DirectiveValue::Kind::Int;
+      bare.integer = member_value;
+      bare.bits = 64;
+      bare.is_unsigned = false;
+      user_consts[member] = bare;
+      bare_enum_values.emplace_back(member, value);
       i = member_end;
       if (i < end && out.tokens[i].kind == TokenKind::Comma) ++i;
     }
+    for (const auto& entry : bare_enum_values) user_consts[entry.first] = entry.second;
   };
   // `use a.b, c;` makes the constants of those units visible to later conditions.
   const auto note_use_units = [&](std::size_t begin, std::size_t end) {
