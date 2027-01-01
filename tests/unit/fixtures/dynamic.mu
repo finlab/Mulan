@@ -19,7 +19,7 @@ class Square : Shape {
     void scale(int f) { s = s * f; }
 }
 
-int apply(dynamic Shape shape) {
+int apply(Shape shape) {
     shape.scale(2);
     return shape.area();
 }

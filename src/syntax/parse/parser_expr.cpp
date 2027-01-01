@@ -623,7 +623,6 @@ ast::Expr* Parser::parse_primary() {
             case TokenKind::KwChar:
             case TokenKind::KwConst:
             case TokenKind::KwDouble:
-            case TokenKind::KwDynamic:
             case TokenKind::KwFloat:
             case TokenKind::KwInt:
             case TokenKind::KwIsize:

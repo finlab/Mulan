@@ -21,7 +21,7 @@ struct WC {
 }
 
 struct WI {
-    dynamic I i;
+    I i;
     promote i;
 }
 
@@ -33,7 +33,7 @@ int main() {
         if wc.get() != 5 { return 1; }
         wc.set(6);
         if c.get() != 6 { return 2; }
-        dynamic I i = c;
+        I i = c;
         WI wi = { i };
         if wi.get() != 6 { return 3; }
         if wi.twice() != 12 { return 4; }

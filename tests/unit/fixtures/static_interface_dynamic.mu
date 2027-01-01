@@ -17,6 +17,6 @@ class C : I {
 }
 
 int main() {
-    dynamic I d = new C(2);
+    I d = new C(2);
     return d.make();
 }

@@ -171,6 +171,18 @@ class LayoutProbe {
       named_.emplace(name, id);
       if (exports(declaration->visibility)) exported_.emplace(name, id);
     }
+    for (const ast::InterfaceDecl* declaration : program.interfaces) {
+      if (declaration == nullptr || !declaration->name.valid()) continue;
+      const std::string name(interner_.view(declaration->name));
+      if (declaration->type_params.empty()) {
+        const TypeId id = types_.interface_type(key_prefix_ + name, name);
+        named_.emplace(name, id);
+        if (exports(declaration->visibility)) exported_.emplace(name, id);
+      } else {
+        generic_interfaces_.insert(name);
+        if (exports(declaration->visibility)) exported_generic_interfaces_.insert(name);
+      }
+    }
     // Generic templates are instantiated on demand. Only pure type-parameter templates with no
     // constraints or value parameters are layout-computable here (0.1 boundary).
     const auto add_template = [&](const std::string& name, GenericTemplateRef reference,
@@ -287,6 +299,14 @@ class LayoutProbe {
   // is instantiated in this unit's own table with opaque argument stand-ins.
   [[nodiscard]] std::optional<ImportedTypeLayout> exported_generic_layout(
       std::string_view name, const std::vector<ImportedTypeArg>& arguments) {
+    if (exported_generic_interfaces_.contains(std::string(name))) {
+      const std::string interface_name(name);
+      const TypeId id =
+          types_.interface_type(key_prefix_ + interface_name, interface_name);
+      const TypeInfo& info = types_.info(id);
+      return ImportedTypeLayout{interface_name, info.bits, info.align, false,
+                                trait_bits(id)};
+    }
     if (exported_templates_.find(std::string(name)) == exported_templates_.end()) {
       return std::nullopt;
     }
@@ -326,7 +346,6 @@ class LayoutProbe {
       base = resolve_generic(type.name, arguments);
     }
     if (!base.has_value()) return std::nullopt;
-    if (type.is_dynamic) return std::nullopt;
     TypeId id = *base;
     if (type.is_const) id = types_.const_type(id);
     if (type.is_weak) {
@@ -408,6 +427,10 @@ class LayoutProbe {
   // layout and represents the instance as an opaque type in this table.
   [[nodiscard]] std::optional<TypeId> resolve_generic(
       std::string_view name, const std::vector<TypeId>& arguments) {
+    if (generic_interfaces_.contains(std::string(name))) {
+      const std::string interface_name(name);
+      return types_.interface_type(key_prefix_ + interface_name, interface_name);
+    }
     if (generic_templates_.find(std::string(name)) != generic_templates_.end()) {
       return instantiate(name, arguments);
     }
@@ -1164,7 +1187,6 @@ class LayoutProbe {
       default: return std::nullopt;
     }
     if (!base.has_value()) return std::nullopt;
-    if (expr.is_dynamic) return std::nullopt;
     TypeId id = *base;
     if (expr.is_const) id = types_.const_type(id);
     if (expr.is_weak) id = types_.weak_to(id);
@@ -1259,6 +1281,8 @@ class LayoutProbe {
   std::unordered_map<std::uint32_t, std::uint32_t> imported_traits_;
   std::unordered_map<std::string, GenericTemplateRef> generic_templates_;
   std::unordered_map<std::string, GenericTemplateRef> exported_templates_;
+  std::unordered_set<std::string> generic_interfaces_;
+  std::unordered_set<std::string> exported_generic_interfaces_;
   std::unordered_map<std::string, TypeId> instances_;
   std::unordered_map<std::string, TypeId> bindings_;
   std::size_t instance_depth_ = 0;

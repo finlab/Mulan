@@ -13,7 +13,7 @@ class D {
 }
 
 int main() {
-    dynamic I i = null;
+    I i = null;
     if i != null { return 1; }
     bool caught = false;
     try {

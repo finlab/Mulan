@@ -85,7 +85,7 @@ int main() {
     // SAFETY: the interface refers to the live object and writes its field.
     unsafe {
         Impl im = new Impl(3);
-        dynamic I d = im;
+        I d = im;
         d.get_ref() = 9;
         if im.v != 9 { return 11; }
     }

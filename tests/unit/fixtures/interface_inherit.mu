@@ -14,7 +14,7 @@ class Box : NamedBox {
     int size() const { return 1; }
 }
 
-int apply(dynamic Named n) {
+int apply(Named n) {
     return n.id();
 }
 

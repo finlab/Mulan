@@ -154,7 +154,6 @@ struct ConstraintExpr final : Node {
 struct TypeExpr : Node {
   bool is_const = false;   // `const T`
   bool is_weak = false;    // `weak T`
-  bool is_dynamic = false; // `dynamic I`
 
  protected:
   TypeExpr(NodeKind kind, Span span) : Node(kind, span) {}

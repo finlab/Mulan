@@ -1229,12 +1229,12 @@ HirStmtId HirBuilder::build_stmt_impl(const ast::Stmt& statement) {
 
       for (const ast::CatchClause& clause : try_stmt.catches) {
 
-        const TypeId type =
-
-            clause.type != nullptr ? lower_type(*clause.type) : types_.error_type();
+        TypeId type =
+            clause.type != nullptr ? types_.unqualified(lower_type(*clause.type))
+                                   : types_.error_type();
+        if (types_.is_dynamic_interface(type)) type = types_.info(type).element;
 
         if (!types_.is_class(type) && !types_.is_interface(type) &&
-
             !types_.is_error(type)) {
 
           error(clause.span, DiagId::CatchTargetInvalid,

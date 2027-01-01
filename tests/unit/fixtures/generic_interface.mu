@@ -14,12 +14,12 @@ class IntBox : Getter<int> {
     }
 }
 
-int read(dynamic Getter<int> g) {
+int read(Getter<int> g) {
     return g.get();
 }
 
 int main() {
     IntBox b = new IntBox(9);
-    dynamic Getter<int> g = b;
+    Getter<int> g = b;
     return read(g) - 9;
 }

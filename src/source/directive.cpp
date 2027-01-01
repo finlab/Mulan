@@ -124,15 +124,13 @@ DirectiveSpliceResult splice_impl(const TokenStream& tokens, const SourceManager
     resolver = [&target](const DirectiveTypeRef& type,
                          const TokenStream&) -> std::optional<DirectiveTypeLayout> {
       std::optional<BuiltinLayout> builtin;
-      if (!type.is_dynamic && !type.is_weak) {
+      if (!type.is_weak) {
         builtin = builtin_layout(type.name, target.pointer_bits, target.pointer_align,
                                  true);
         if (!builtin.has_value() || builtin->bits == 0) return std::nullopt;
       }
-      std::uint64_t bits = type.is_dynamic || type.is_weak
-                               ? target.pointer_bits
-                               : builtin->bits;
-      std::uint32_t align = type.is_dynamic || type.is_weak
+      std::uint64_t bits = type.is_weak ? target.pointer_bits : builtin->bits;
+      std::uint32_t align = type.is_weak
                                 ? static_cast<std::uint32_t>(target.pointer_align)
                                 : builtin->align;
       // The default resolver is the splice-only fallback (unit tests); production binds the
@@ -143,7 +141,7 @@ DirectiveSpliceResult splice_impl(const TokenStream& tokens, const SourceManager
         for (const DirectiveTypeOp& op : type.ops) {
           if (op.kind == DirectiveTypeOpKind::DynamicArray) has_dynamic_array = true;
         }
-        const bool reference = type.is_dynamic || has_dynamic_array;
+        const bool reference = has_dynamic_array;
         const bool pod = builtin->bits != 0 && !reference && !type.is_weak;
         bool result = false;
         const std::string& p = type.predicate;
@@ -179,7 +177,7 @@ DirectiveSpliceResult splice_impl(const TokenStream& tokens, const SourceManager
               type.name == "byte" || type.name == "char" || type.name == "short" ||
               type.name == "ushort" || type.name == "int" || type.name == "uint" ||
               type.name == "long" || type.name == "ulong";
-          const bool scalar = !type.is_const && !type.is_dynamic && !type.is_weak &&
+          const bool scalar = !type.is_const && !type.is_weak &&
                               !has_dynamic_array && !aggregate &&
                               (integer_base || type.name == "bool" ||
                                (pointer && type.ops.size() == 1));

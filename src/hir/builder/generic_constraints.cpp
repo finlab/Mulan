@@ -113,10 +113,12 @@ HirBuilder::ConstraintOutcome HirBuilder::evaluate_constraint(
     return ConstraintOutcome::UnknownPredicate;
   }
   if (constraint.atom == nullptr) return ConstraintOutcome::Satisfied;
-  const TypeId target = lower_type(*constraint.atom);
+  TypeId target = lower_type(*constraint.atom);
   if (types_.is_error(target) || types_.is_error(argument)) {
     return ConstraintOutcome::Satisfied;
   }
+  target = types_.unqualified(target);
+  if (types_.is_dynamic_interface(target)) target = types_.info(target).element;
   if (types_.is_interface(target)) {
     if (argument == target) return ConstraintOutcome::Satisfied;
     if (intrinsic_protocol_conforms(argument, target)) {

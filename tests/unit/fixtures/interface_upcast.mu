@@ -14,14 +14,14 @@ class Box : J {
     int size() const { return 1; }
 }
 
-int use_i(dynamic I i) {
+int use_i(I i) {
     return i.id();
 }
 
 int main() {
     Box b = new Box(6);
-    dynamic J j = b;
-    dynamic I i = j;
+    J j = b;
+    I i = j;
     return use_i(i) - 6;
 }
 

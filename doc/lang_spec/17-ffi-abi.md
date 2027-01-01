@@ -43,7 +43,7 @@ This chapter does not specify:
 ### S17.1.R02 `export` exports
 
 1. `export` functions/variables are exported according to the C ABI: exact symbol name, platform C calling convention, no mangling, no overloading.
-2. `export` function parameter/return types MUST be C-compatible; MUST NOT export class/interface/`dynamic I`/Result/Option/Exception/String/`T[]`/`Elements<T>`/RC/wrapper.
+2. `export` function parameter/return types MUST be C-compatible; MUST NOT export class/interface/`I`/Result/Option/Exception/String/`T[]`/`Elements<T>`/RC/wrapper.
 3. Static methods do not participate in `export`; when a C ABI export is needed, write a free function wrapping the static method.
 4. An `export` function MUST NOT let a Mulan exception cross the C ABI: the function body MUST `catch (Exception)` and translate it to a C error code/error struct, or declare `noexcept`; escape → terminate.
 5. An `export` function can be called by C and also by Mulan; calls from Mulan are still treated as a C ABI/unsafe boundary for pointer arguments.
@@ -58,7 +58,7 @@ This chapter does not specify:
    - C-compatible `struct`/`union`/`enum`;
    - C function pointers (no captures).
 2. Disallowed:
-   - `class`/interface/`dynamic I`;
+   - `class`/interface/`I`;
    - `String`/`T[]`/dynamic multi-dimensional arrays/`Box`/`Rc`/`Arc`/`Weak`/`WeakArc`;
    - `Elements<T>` (read-only borrowed view, cannot be passed across the C ABI);
    - `Result`/`Option`/`Exception`/`variant`;
@@ -106,8 +106,8 @@ This chapter does not specify:
 
 1. class/interface/itable/descriptor layout is the **Mulan internal ABI**, not the C ABI, and is not promised stable across compiler versions; see `design_spec/runtime-abi.md` §14 for the internal layout design.
 2. 0.1 does not support class inheritance: no base subobject, base descriptor, vtable inheritance, or class upcast/downcast.
-3. class methods dispatch statically; interface itables dispatch via the `dynamic I` view; there are no virtual method tables.
-4. The interface itable is produced by this class's conformance; default methods follow 09; a `dynamic I` value is still an object pointer + `(C,I)` dispatch table (internal layout see `design_spec/runtime-abi.md` §14).
+3. class methods dispatch statically; interface itables dispatch via the `I` view; there are no virtual method tables.
+4. The interface itable is produced by this class's conformance; default methods follow 09; a `I` value is still an object pointer + `(C,I)` dispatch table (internal layout see `design_spec/runtime-abi.md` §14).
 5. class matching for `is`/`as` is exact-type matching; interface matching follows the itable; there is no base descriptor chain.
 6. `sealed`/`open` are only used for interface family boundaries; classes have no final/sealed/open/protected modifiers.
 7. Construction/destruction is driven by the descriptor's destroy/ctor metadata; there is no base-class construction/destruction chain.

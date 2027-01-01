@@ -448,8 +448,11 @@ void HirBuilder::check_conformance() {
       for (const ConformanceItem& item : items) {
         TypeId interface_type = item.interface_type;
         if (!item.is_evidence) {
-          interface_type = lower_type(*item.expr);
+          interface_type = types_.unqualified(lower_type(*item.expr));
           if (types_.is_error(interface_type)) continue;
+          if (types_.is_dynamic_interface(interface_type)) {
+            interface_type = types_.info(interface_type).element;
+          }
           if (!types_.is_interface(interface_type)) {
             if (declaration->is_class) {
               if (types_.is_class(interface_type)) {

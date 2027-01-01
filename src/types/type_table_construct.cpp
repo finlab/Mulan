@@ -506,8 +506,9 @@ TypeId TypeTable::dynamic_interface_type(TypeId interface_type) const {
   if (found != dynamic_types_.end()) return found->second;
   TypeInfo info;
   info.kind = TypeKind::DynamicInterface;
-  info.name = "dynamic " + std::string(types_[interface_type.value()].name);
+  info.name = std::string(types_[interface_type.value()].name);
   info.element = interface_type;
+  info.contains_infer = contains_infer(interface_type);
   info.bits = pointer_bits_ * 3;  // data, itable, class tag
   info.align = pointer_align_;
   const TypeId id{static_cast<std::uint32_t>(types_.size())};

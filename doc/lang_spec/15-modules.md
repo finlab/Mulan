@@ -265,7 +265,7 @@ Precedence: **this unit > explicit `use` > implicit signature names**. Explicit 
 2. Type name takes precedence: when a type and a value of the same name exist in the same scope, `Type.method` resolves as the type, with no ambiguity reported; to call an instance method, use a different variable name or a qualified expression.
 3. Generic types are written `Type<Args>.method(args)`; `Type<Args>` is first instantiated per 10, then the static method of that instance is looked up; interface generic instantiation is the same (`I<...>.f<U>()`, 09 S09.3.R02.10).
 4. Static members are subject to effective visibility: across libraries, both the type and the static method MUST be public; a private static method can only be called within the type itself.
-5. Static members use static dispatch: they do not enter the itable, do not participate in `dynamic I` dynamic dispatch, and cannot be called through an instance; meeting an interface's static member requirement is checked at compile time per 09's static conformance.
+5. Static members use static dispatch: they do not enter the itable, do not participate in `I` dynamic dispatch, and cannot be called through an instance; meeting an interface's static member requirement is checked at compile time per 09's static conformance.
 6. `Type.method` / `Type<Args>.method` in value position resolves per 15 S15.5.R04.1–3: it is a function value when `Type` is a struct/class and that name is the unique non-overloaded static method with no method-level type parameters (06 S06.2.R04.4, S06.4.R02); overloaded/generic static methods cannot be used as values. Interface static members (including `I.f`) are not function values and support only static calls.
 7. Unqualified member lookup on a concrete type and explicit qualification uniformly follow the layering principle of 09 S09.4.R13: the type's own members → visible interface members → (on the value-member side, continue to promoted → extension methods); multiple candidates at the same layer constitute ambiguity and require explicit `I.` qualification; no derived-first/declaration-order-first; static default bodies and `I.f()` follow the same rule.
 
@@ -285,7 +285,7 @@ Precedence: **this unit > explicit `use` > implicit signature names**. Explicit 
 2. Evidence is not passed through the public/library signature closure; type visibility does not imply evidence visibility.
 3. Evidence is not transitive: C `use`ing B does not obtain the evidence of B `use`ing A.
 4. A unit can declare evidence itself (for a visible T/I, subject to the orphan rule of 12 S12.3.R05 and sealed constraints) to provide capability to users; the visibility of that evidence is determined by the top-level visibility of that declaration.
-5. `T: I`, `dynamic I` conversion, and generic instantiation are checked against the evidence visible at the use site.
+5. `T: I`, `I` conversion, and generic instantiation are checked against the evidence visible at the use site.
 6. Naming a generic type does not require conformance; only methods/instantiations that need constraints require visible evidence.
 7. Evidence witnesses used for instantiation enter the instance identity per 10 S10.5.R02/S10.6.R01; differences in availability caused by differing visible evidence are the result of use-site visibility checks, and do not produce undefined instance merging across units.
 
@@ -299,7 +299,7 @@ Precedence: **this unit > explicit `use` > implicit signature names**. Explicit 
 ### S15.6.R04 promote and evidence
 
 1. `promote` produces **no** conformance evidence and does not change the visibility of any existing evidence: it only declares the type's calling/access surface (03 S03.2.R03.11).
-2. Promoted members do not participate in evidence visibility determination: `T: I` checks, `dynamic I` conversions, and generic instantiation still only look at intrinsic conformance and visible `extend ... with ...` evidence (S15.6.R01/R02, 10 S10.6.R01).
+2. Promoted members do not participate in evidence visibility determination: `T: I` checks, `I` conversions, and generic instantiation still only look at intrinsic conformance and visible `extend ... with ...` evidence (S15.6.R01/R02, 10 S10.6.R01).
 3. Using promoted names across units requires the `promote` declaration to be visible with the type metadata (S15.4.R01.11); this is metadata visibility, not evidence visibility; the two do not substitute for each other.
 
 ---
@@ -468,7 +468,7 @@ auto t = b.make();
 // unit b
 use a;
 public T identity(T t) { return t; }       // T enters b's signature closure
-public dynamic I to_iface(T t) { ... }     // I enters b's signature closure
+public I to_iface(T t) { ... }     // I enters b's signature closure
 public extend T with I;                    // b's evidence, visible to users of b
 ```
 

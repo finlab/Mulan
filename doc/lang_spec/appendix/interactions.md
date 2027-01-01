@@ -39,7 +39,7 @@ Normative: no new rules
 | `promote` × const | constness is computed on the desugared field path; a `const` wrapper can only call `const` methods of the field | 03 S03.2.R03.9、11 S11.3.R01 |
 | `promote` × generics | Resolved per instantiation; a field of a type parameter uses the instantiated type's own members; scalar instances have an empty set | 03 S03.2.R03.12、10 S10.5.R07 |
 | `promote` × pointers | MUST use `unsafe promote *p`; null → `NullReferenceException`; dangling/mistyped/misaligned → UB-11 | 03 S03.2.R03.13、ub.md UB-11 |
-| `promote` × interface | Does not satisfy conformance, does not enter the itable/`dynamic I`, and does not participate in generic bounds | 03 S03.2.R03.11、09 S09.4.R01/R13 |
+| `promote` × interface | Does not satisfy conformance, does not enter the itable/`I`, and does not participate in generic bounds | 03 S03.2.R03.11、09 S09.4.R01/R13 |
 | `promote` × extension methods | Extension methods are not promoted; extension names declared on the wrapper MUST NOT overlap with promoted names | 03 S03.2.R03.4/.7、12 S12.4.R04/R05 |
 
 ---
@@ -99,7 +99,7 @@ Normative: no new rules
 | class × interface/default | A class implements interfaces independently; default conflicts require an explicit implementation | 08 S08.2.R05、09 |
 | shared class × const | `const T` across tasks requires `const_shareable(T)`; `const` is a view, not deep immutability | 08 S08.3.R05、11 S11.1.R02.8 |
 | shared class × para | `this` MAY be captured but requires `shareable`/`const_shareable`; a section MUST NOT access mutable fields directly | 16 S16.2.R01.9、08 S08.3.R05 |
-| shared class × interface | The `dynamic I` RC follows the concrete class along the atomic path, but `dynamic I` itself does not cross tasks; there is no `shared I` | 09 S09.5.R05/R08、08 S08.3.R04 |
+| shared class × interface | The `I` RC follows the concrete class along the atomic path, but `I` itself does not cross tasks; there is no `shared I` | 09 S09.5.R05/R08、08 S08.3.R04 |
 | sealed interface × match | Implementers of a sealed interface are in the same library; sealed families support exhaustive `match`; `open` requires `else` | 09 S09.3、05 |
 | generics × interface | Generic classes only implement interfaces; layout-independent recursive instantiation is allowed; ABI is guaranteed only within the same build | 10、08 S08.2.R05 |
 | const × interface | const methods match interface constness; for read-only/mutable versions use two interfaces or different method names, not overload by `const` | 11 S11.3.R02、08 S08.2.R05 |

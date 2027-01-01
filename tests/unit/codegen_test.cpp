@@ -273,7 +273,7 @@ MU_TEST(codegen, emits_debug_handle_structs) {
   Emitted emitted(
       "interface I { int f(); }\n"
       "type Get = delegate () => int;\n"
-      "int consume(dynamic I value, Get callback) { return 0; }\n"
+      "int consume(I value, Get callback) { return 0; }\n"
       "int main() { return 0; }\n",
       muc::host_target(), {}, muc::OptLevel::O0, /*debug_info=*/true);
   CHECK(!emitted.diag.has_errors());
@@ -284,7 +284,7 @@ MU_TEST(codegen, emits_debug_handle_structs) {
         std::string::npos);
   CHECK(ir.find("!DIDerivedType(tag: DW_TAG_member, name: \"code\"") != std::string::npos);
   CHECK(ir.find("!DIDerivedType(tag: DW_TAG_member, name: \"env\"") != std::string::npos);
-  CHECK(ir.find("name: \"dynamic I\"") != std::string::npos);
+  CHECK(ir.find("name: \"I\"") != std::string::npos);
   CHECK(ir.find("!DIDerivedType(tag: DW_TAG_member, name: \"data\"") != std::string::npos);
   CHECK(ir.find("!DIDerivedType(tag: DW_TAG_member, name: \"itable\"") != std::string::npos);
   CHECK(ir.find("!DIDerivedType(tag: DW_TAG_member, name: \"tag\"") != std::string::npos);
@@ -486,7 +486,7 @@ MU_TEST(codegen, lowers_dynamic_upcasts) {
       "interface J : I { int size() const; }\n"
       "class Box : J { int v; Box(int x) { v = x; } int id() const { return v; } "
       "int size() const { return 1; } }\n"
-      "int main() { Box b = new Box(6); dynamic J j = b; dynamic I i = j; "
+      "int main() { Box b = new Box(6); J j = b; I i = j; "
       "return i.id() - 6; }\n");
   CHECK(emitted.result.ok);
   if (!emitted.result.ok) return;
@@ -497,7 +497,7 @@ MU_TEST(codegen, lowers_dynamic_is_and_as) {
   Emitted emitted(
       "interface I { int get() const; }\n"
       "const class A : I, Exception { private int v; A(int x) { v = x; } int get() const { return v; } }\n"
-      "int main() { A a = new A(5); dynamic I d = a; A e = d as A; "
+      "int main() { A a = new A(5); I d = a; A e = d as A; "
       "return if d is A { 1 } else { 0 }; }\n");
   CHECK(emitted.result.ok);
   if (!emitted.result.ok) return;
@@ -531,7 +531,7 @@ MU_TEST(codegen, lowers_dynamic_interface_dispatch) {
   Emitted emitted(
       "interface Shape { int area() const; }\n"
       "class R : Shape { int v; R(int x) { v = x; } int area() const { return v; } }\n"
-      "int apply(dynamic Shape s) { return s.area(); }\n"
+      "int apply(Shape s) { return s.area(); }\n"
       "int main() { R r = new R(7); return apply(r) - 7; }\n");
   CHECK(emitted.result.ok);
   if (!emitted.result.ok) return;
@@ -543,7 +543,7 @@ MU_TEST(codegen, releases_dynamic_interface_values) {
   Emitted emitted(
       "interface I { int get() const; }\n"
       "const class C : I, Exception { private int v; C(int x) { v = x; } int get() const { return v; } }\n"
-      "int helper() { C c = new C(1); dynamic I d = c; return d.get(); }\n"
+      "int helper() { C c = new C(1); I d = c; return d.get(); }\n"
       "int main() { return helper(); }\n");
   CHECK(emitted.result.ok);
   if (!emitted.result.ok) return;

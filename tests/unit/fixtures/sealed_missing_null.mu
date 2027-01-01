@@ -9,7 +9,7 @@ class Circle : Shape {
 }
 
 int main() {
-    dynamic Shape s = new Circle(1);
+    Shape s = new Circle(1);
     match s {
         Circle c: { return c.area(); }
     }

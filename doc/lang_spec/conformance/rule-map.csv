@@ -16,7 +16,7 @@ S00.5.R01,00-scope.md,"struct / class share type rules, two storage modes",parti
 S00.5.R02,00-scope.md,single class inheritance,partial,exemplar/*,scope decisions covered by acceptance programs; per-rule audit pending
 S00.5.R03,00-scope.md,storage mode belongs to the type,partial,exemplar/*,scope decisions covered by acceptance programs; per-rule audit pending
 S00.5.R04,00-scope.md,"error root is an interface, concrete exceptions may single-inherit",partial,exemplar/*,scope decisions covered by acceptance programs; per-rule audit pending
-S00.5.R05,00-scope.md,dynamic interface values use `dynamic I`,partial,exemplar/*,scope decisions covered by acceptance programs; per-rule audit pending
+S00.5.R05,00-scope.md,dynamic interface values use `I`,partial,exemplar/*,scope decisions covered by acceptance programs; per-rule audit pending
 S00.5.R06,00-scope.md,0.1 includes `Box<T>` / `Rc<T>` / `Arc<T>` / `Weak<T>` / `WeakArc<T>`,partial,exemplar/*,scope decisions covered by acceptance programs; per-rule audit pending
 S01.2.R01,01-lexical.md,encoding and file extension,partial,"lex_*,literal_*,comment_*",existing test family; per-rule audit pending
 S01.2.R02,01-lexical.md,line endings,partial,"lex_*,literal_*,comment_*",existing test family; per-rule audit pending
@@ -59,7 +59,7 @@ S01.10.R01,01-lexical.md,,partial,"lex_*,literal_*,comment_*",existing test fami
 S02.2.R01,02-types.md,type list,partial,"type_*,cast_*,array_*",existing test family; per-rule audit pending
 S02.2.R02,02-types.md,representation,partial,"type_*,cast_*,array_*",existing test family; per-rule audit pending
 S02.2.R03,02-types.md,length interface,partial,"type_*,cast_*,array_*",existing test family; per-rule audit pending
-S02.2.R04,02-types.md,indexed access,partial,"type_*,cast_*,array_*",existing test family; per-rule audit pending; dynamic IIndex ref return is unsafe (2026-11-26; 2026-12-20 cursor/index protocol update)
+S02.2.R04,02-types.md,indexed access,partial,"type_*,cast_*,array_*",existing test family; per-rule audit pending; IIndex ref return is unsafe (2026-11-26; 2026-12-20 cursor/index protocol update)
 S02.2.R05,02-types.md,operator[] overloading,partial,"type_*,cast_*,array_*",existing test family; per-rule audit pending
 S02.2.R06,02-types.md,static arrays,partial,"type_*,cast_*,array_*",existing test family; per-rule audit pending
 S02.2.R07,02-types.md,`const` arrays,partial,"type_*,cast_*,array_*",existing test family; per-rule audit pending
@@ -207,7 +207,7 @@ S09.3.R01,09-interfaces.md,interface declarations,partial,"sealed_interface_same
 S09.3.R02,09-interfaces.md,members,partial,"iface_*,diamond_*",existing test family; per-rule audit pending
 S09.3.R03,09-interfaces.md,conformance declarations,partial,"iface_*,diamond_*",existing test family; per-rule audit pending
 S09.3.R04,09-interfaces.md,interface inheritance,partial,"iface_*,diamond_*",existing test family; per-rule audit pending
-S09.3.R05,09-interfaces.md,dynamic interface types,partial,"iface_*,diamond_*",existing test family; per-rule audit pending; shared class dynamic I RC atomic; no shared I (2026-12-13)
+S09.3.R05,09-interfaces.md,interface value types,partial,"iface_*,diamond_*,bare_interface_storage,dynamic_identifier,dynamic_spelling_removed,struct_to_interface_value",existing test family; per-rule audit pending; shared class I RC atomic; no shared I (2026-12-13); bare interface name storage; dynamic keyword removed (2027-01-01)
 S09.3.R06,09-interfaces.md,visibility,partial,"iface_*,diamond_*",existing test family; per-rule audit pending
 S09.3.R07,09-interfaces.md,extension declarations,partial,"iface_*,diamond_*",existing test family; per-rule audit pending
 S09.4.R01,09-interfaces.md,nominal conformance,partial,"iface_*,diamond_*",existing test family; per-rule audit pending

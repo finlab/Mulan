@@ -42,7 +42,7 @@ int main() {
     int matched = match cc { C obj: obj.v; null: -1; };
     if matched != 5 { return 3; }
 
-    const dynamic I ci = new K(7);
+    const I ci = new K(7);
     if not (ci is K) { return 4; }
     int dyn = match ci { K obj: obj.v; null: 0; else: -1; };
     if dyn != 7 { return 5; }

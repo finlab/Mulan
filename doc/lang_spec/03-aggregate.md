@@ -43,7 +43,7 @@ This chapter does not specify:
    - Interface implementation declarations (09);
    - operator declarations (06).
 3. **Neither class nor struct supports inheritance**: after the `:` in `class C : I1, I2` only interfaces MAY be listed; a class base class cannot be written; `class` cannot be inherited, and neither can `struct`.
-4. class has no `virtual`/`override`/`abstract`/`super`; dynamic polymorphism is only through interface / `dynamic I`.
+4. class has no `virtual`/`override`/`abstract`/`super`; dynamic polymorphism is only through interface / `I`.
 5. `this`:
    - `this` in a `struct` is a `ref` (borrowed reference) to the current object;
    - `this` in a `class` is the handle of the current object.
@@ -86,14 +86,14 @@ This chapter does not specify:
    - `*` is the promote target marker: it is only allowed, and MUST be used, on a pointer field, indicating that **pointee** members are promoted; it cannot be used on a non-pointer field. `promote p` / `unsafe promote p` (with `p` a pointer) are both errors—the pointer itself cannot be promoted directly.
    - The target MUST be a field declared in the same type; the field itself MAY be `private`. A field has at most one `promote`; duplicates are an error; an empty `{}` list is an error.
 2. **Field types**:
-   - Non-pointer: `struct`, `class`, interface value (including `dynamic I`);
+   - Non-pointer: `struct`, `class`, interface value (including `I`);
    - Pointer: `T*`, where `T` is `struct`/`class`/interface; `unsafe promote *p` MUST be written (both `*` and `unsafe` are required);
    - Scalar, enum, array, union, variant, function value/function pointer, `Elements<T>` are not promotable;
    - Using `*` or `unsafe` on a non-pointer field is an error; a pointer field missing `*` or `unsafe` is an error; an `unsafe promote *p` declaration MUST have a `/// # Safety` or `// SAFETY:` explaining the author's assertion.
 3. **base set**: considers only members **declared by the field type itself**.
    - `promote f;` = public instance methods of the field type: non-static, non-constructor/destructor, non-operator, non-lifecycle hook, non-`move` receiver, non-private; whole names (overloads of the same name together, including generic methods).
    - `promote all f;` = the above methods + public instance fields of the field type; flattened members of anonymous unions in the field type do not count as "fields declared by itself" and are not promoted with `all`. Function-value fields count as fields.
-   - interface field (`dynamic I`): base = instance methods of the interface (including default/virtual methods); static methods/operators do not count; interfaces have no fields.
+   - interface field (`I`): base = instance methods of the interface (including default/virtual methods); static methods/operators do not count; interfaces have no fields.
 4. **Not transitive**: does not promote members obtained by the field type's own `promote`, interface default methods (unless the field type itself is an interface value), extension methods, static methods, operators, constructors/destructors, lifecycle hooks, or `move` methods.
 5. **absolute whitelist**: in `promote f{ items };` the list is an exact set and does not automatically include base methods:
    - `name`: binds to the unique public member `name` (method or field) in this clause's field type; method overloads at that name go together.
@@ -130,7 +130,7 @@ This chapter does not specify:
 10. **Visibility and metadata**:
     - The effective visibility of a promoted member = min(effective visibility of the wrapper type/unit, effective visibility of the promoted member).
     - Cross-unit calls require the field type and member to be visible at the call site; module metadata MUST carry the `promote` declarations (15 S15.4/S15.6).
-11. **Does not participate in**: conformance of `: I` / `extend T with I`, itable / `dynamic I` dispatch, `override` / `virtual`, `is` / `as`, generic constraint satisfaction, extension method candidate sets; adds no symbols/vtable/itable, and does not change layout/sizeof/alignof/offsetof/has_default/aggregate initialization/constructor initialization lists/C ABI.
+11. **Does not participate in**: conformance of `: I` / `extend T with I`, itable / `I` dispatch, `override` / `virtual`, `is` / `as`, generic constraint satisfaction, extension method candidate sets; adds no symbols/vtable/itable, and does not change layout/sizeof/alignof/offsetof/has_default/aggregate initialization/constructor initialization lists/C ABI.
 12. **Generics**: generic containers/generic fields resolve the promoted set per instantiation; diagnostics name the instantiated type. When the field type is a type parameter, it resolves per the members **declared by the instantiated type itself** (same as ordinary promotion of methods/fields); constraints do not additionally provide or restrict the member set; instantiating with a type that has no promotable members (such as `int`) yields an empty set, which is allowed (proposal: `--strict` warning not yet implemented, S00.3.R02). Thus `Box<Node>` can see `Node`'s own methods, while `Box<int>` is empty. A missing whitelist/claim name is an error at instantiation; `-name` is a no-op on a missing instantiation. `Self` is the field type, not the wrapper.
 13. **Pointers and UB**: a pointer field MUST use `unsafe promote *p`; the author asserts that the pointer points to a live, aligned, correctly typed object on every promoted access; null is checked at run time and throws `NullReferenceException`; dangling/wrong type/misaligned → UB-11 (`appendix/ub.md`). `*` only promotes the pointee; the pointer itself can never be promoted; the call site is safe; this is the restricted reversal of decision 54(c), limited to `promote` pointer fields. `Weak<T>` SHOULD NOT declare `unsafe promote *p` (library convention).
 14. **Terminology**: members of an anonymous union are called **flattened members** (S03.4.R05); what `promote` produces is a **promoted method / promoted field**. The two are not conflated.
@@ -345,7 +345,7 @@ variant Value {
 ### 5.6 Interactions
 
 - **02/07/08/13**: payload layout, copy/move/drop, const, arrays.
-- **09**: variants do not implement interface; `dynamic I` is separate.
+- **09**: variants do not implement interface; `I` is separate.
 - **10**: generic variants, recursive instantiation, copyable/movable/sendable/shareable.
 - **04/05**: match expressions/statements, patterns, and evaluation.
 - **14**: exceptions in construction/matching; error values of `Result` MAY use variants, but the concrete exception being `throw`n MUST be an immutable class (14).

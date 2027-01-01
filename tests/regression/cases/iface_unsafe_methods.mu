@@ -31,7 +31,7 @@ extend S {
 
 int main() {
     C c = new C(3);
-    dynamic I d = c;
+    I d = c;
     S s = {4};
     int r = 0;
     // SAFETY: the object and receiver stay live for the duration of the calls.

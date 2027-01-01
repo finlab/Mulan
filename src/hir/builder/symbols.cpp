@@ -905,9 +905,11 @@ std::optional<TypeId> HirBuilder::static_call_owner(const ast::Expr& base) {
     const auto& identifier = static_cast<const ast::IdentifierExpr&>(base);
     if (const auto bound = type_bindings_.find(identifier.name);
         bound != type_bindings_.end()) {
-      if (types_.is_struct(bound->second) || types_.is_class(bound->second) ||
-          types_.is_interface(bound->second)) {
-        return bound->second;
+      TypeId type = types_.unqualified(bound->second);
+      if (types_.is_dynamic_interface(type)) type = types_.info(type).element;
+      if (types_.is_struct(type) || types_.is_class(type) ||
+          types_.is_interface(type)) {
+        return type;
       }
       return std::nullopt;
     }
@@ -954,7 +956,10 @@ std::optional<TypeId> HirBuilder::static_call_owner(const ast::Expr& base) {
   if (base.kind == ast::NodeKind::TypeName) {
     const auto& type_name = static_cast<const ast::TypeNameExpr&>(base);
     if (type_name.type == nullptr) return std::nullopt;
-    const TypeId type = lower_type(*type_name.type);
+    const TypeId lowered = types_.unqualified(lower_type(*type_name.type));
+    const TypeId type = types_.is_dynamic_interface(lowered)
+                            ? types_.info(lowered).element
+                            : lowered;
     if (types_.is_struct(type) || types_.is_class(type) || types_.is_interface(type) ||
         types_.is_enum(type)) {
       return type;

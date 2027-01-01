@@ -767,7 +767,8 @@ bool HirBuilder::check_type_constraints(
           if (constraint->kind == ast::ConstraintExpr::Kind::Atom &&
               !constraint->predicate.valid() &&
               constraint->atom != nullptr) {
-            const TypeId target = lower_type(*constraint->atom);
+            TypeId target = types_.unqualified(lower_type(*constraint->atom));
+            if (types_.is_dynamic_interface(target)) target = types_.info(target).element;
             if (types_.is_interface(target)) {
               if (auto hint = hidden_evidence_hint(arguments[i], target,
                                                    conformance_consumer_unit())) {
@@ -830,7 +831,8 @@ void HirBuilder::check_deferred_constraints() {
           if (check.constraint->kind == ast::ConstraintExpr::Kind::Atom &&
               !check.constraint->predicate.valid() &&
               check.constraint->atom != nullptr) {
-            const TypeId target = lower_type(*check.constraint->atom);
+            TypeId target = types_.unqualified(lower_type(*check.constraint->atom));
+            if (types_.is_dynamic_interface(target)) target = types_.info(target).element;
             if (types_.is_interface(target)) {
               if (auto hint = hidden_evidence_hint(check.argument, target,
                                                    conformance_consumer_unit())) {

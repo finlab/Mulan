@@ -10,7 +10,7 @@ class Box : Base {
     int get() const { return v; }
 }
 
-int apply(dynamic Base b) {
+int apply(Base b) {
     return b.twice();
 }
 

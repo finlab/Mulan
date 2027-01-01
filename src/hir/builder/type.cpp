@@ -86,7 +86,9 @@ TypeId HirBuilder::lower_type_impl(const ast::TypeExpr& type) {
               hidden_internal = true;
               continue;
             }
-            return symbol.type;
+            return types_.is_interface(symbol.type)
+                       ? types_.dynamic_interface_type(symbol.type)
+                       : symbol.type;
           }
         }
         if (const auto alias = aliases_.find(type_name); alias != aliases_.end()) {
@@ -204,13 +206,8 @@ TypeId HirBuilder::lower_type_impl(const ast::TypeExpr& type) {
       } else {
         return types_.error_type();
       }
-      if (!type.is_dynamic) return base;
-      if (!types_.is_interface(base)) {
-        error(type.span, DiagId::SemaTypeMismatch,
-              "'dynamic' applies only to interface types");
-        return types_.error_type();
-      }
-      return types_.dynamic_interface_type(base);
+      if (types_.is_interface(base)) return types_.dynamic_interface_type(base);
+      return base;
     }
     case ast::NodeKind::GenericType: {
       const auto& generic = static_cast<const ast::GenericType&>(type);
@@ -371,14 +368,9 @@ TypeId HirBuilder::lower_type_impl(const ast::TypeExpr& type) {
               const TypeId base = instantiate_interface(
                   declaration, type_override.unit, type_arguments, value_arguments,
                   type.span, type_override.ordinal);
-              if (!type.is_dynamic) return base;
               if (types_.is_error(base)) return base;
-              if (!types_.is_interface(base)) {
-                error(type.span, DiagId::SemaTypeMismatch,
-                      "'dynamic' applies only to interface types");
-                return types_.error_type();
-              }
-              return types_.dynamic_interface_type(base);
+              if (types_.is_interface(base)) return types_.dynamic_interface_type(base);
+              return base;
             }
           }
         }
@@ -468,14 +460,9 @@ TypeId HirBuilder::lower_type_impl(const ast::TypeExpr& type) {
         }
         const TypeId base =
             expand_alias(*alias, type_arguments, value_arguments, type.span);
-        if (!type.is_dynamic) return base;
         if (types_.is_error(base)) return base;
-        if (!types_.is_interface(base)) {
-          error(type.span, DiagId::SemaTypeMismatch,
-                "'dynamic' applies only to interface types");
-          return types_.error_type();
-        }
-        return types_.dynamic_interface_type(base);
+        if (types_.is_interface(base)) return types_.dynamic_interface_type(base);
+        return base;
       } else if (const auto interface_candidates =
                      preferred_generic_interfaces(name);
                  !interface_candidates.empty()) {
@@ -513,14 +500,9 @@ TypeId HirBuilder::lower_type_impl(const ast::TypeExpr& type) {
             instantiate_interface(declaration, selected_interface.unit,
                                   type_arguments, value_arguments, type.span,
                                   selected_interface.ordinal);
-        if (!type.is_dynamic) return base;
         if (types_.is_error(base)) return base;
-        if (!types_.is_interface(base)) {
-          error(type.span, DiagId::SemaTypeMismatch,
-                "'dynamic' applies only to interface types");
-          return types_.error_type();
-        }
-        return types_.dynamic_interface_type(base);
+        if (types_.is_interface(base)) return types_.dynamic_interface_type(base);
+        return base;
       } else if (const auto class_candidates = preferred_generic_classes(name);
                  !class_candidates.empty()) {
         const GenericDecl& primary_generic = class_candidates.front();

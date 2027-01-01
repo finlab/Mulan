@@ -26,13 +26,13 @@ int main() {
     if r != 5 { return 2; }
     Option<C> b = Option<C>.None;
     if not b.is_none() { return 3; }
-    Option<dynamic I> d = Option<dynamic I>.Some(new C(4));
+    Option<I> d = Option<I>.Some(new C(4));
     int dr = match d {
         Some(x): { x.get() }
         None: { 0 }
     };
     if dr != 4 { return 4; }
-    Option<dynamic I> dn = Option<dynamic I>.None;
+    Option<I> dn = Option<I>.None;
     if not dn.is_none() { return 5; }
     Option<C> okv = run(true);
     int v = match okv {

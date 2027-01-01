@@ -68,7 +68,6 @@ struct DirectiveTypeRef {
   std::vector<DirectiveTypeOp> ops;
   bool is_const = false;
   bool is_weak = false;
-  bool is_dynamic = false;
   std::string predicate;  // non-empty for a compile-time predicate query `pred(type)`
   std::string field;      // non-empty for `offsetof(type, field)`
 };

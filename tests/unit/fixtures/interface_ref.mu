@@ -9,7 +9,7 @@ class C : I {
 
 int main() {
     C c = new C();
-    dynamic I i = c;
+    I i = c;
     int a = 1;
     i.bump(a);
     return a - 2;

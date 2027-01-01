@@ -325,6 +325,10 @@ HirExprId HirBuilder::build_is_expression(const ast::Expr& expr, TypeId expected
                                                       : types_.error_type();
         const TypeId from_base = types_.unqualified(from);
         const TypeId target_base = types_.unqualified(target);
+        const TypeId target_interface =
+            types_.is_dynamic_interface(target_base)
+                ? types_.info(target_base).element
+                : target_base;
         if (types_.is_interface_value(from) && types_.is_class(target)) {
           const TypeId source_interface =
               types_.is_dynamic_interface(from) ? types_.info(from).element : from_base;
@@ -342,16 +346,17 @@ HirExprId HirBuilder::build_is_expression(const ast::Expr& expr, TypeId expected
           }
           return finish(add(types_.bool_type(), hir::HirDynamicIs{value, target_base}));
         }
-        if (types_.is_interface_value(from) && types_.is_interface(target)) {
-          return finish(add(types_.bool_type(), hir::HirDynamicIs{value, target_base}));
+        if (types_.is_interface_value(from) && types_.is_interface_value(target)) {
+          return finish(add(types_.bool_type(),
+                            hir::HirDynamicIs{value, target_interface}));
         }
         if (types_.is_class(from) && (types_.is_class(target) ||
-                                      types_.is_interface(target))) {
+                                      types_.is_interface_value(target))) {
           bool possible = true;
           if (types_.is_class(target)) {
             possible = target_base == from_base;
           } else {
-            possible = class_conforms(from_base, target_base);
+            possible = class_conforms(from_base, target_interface);
           }
           if (!possible) {
             const HirExprId null_value =

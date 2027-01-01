@@ -37,7 +37,7 @@ doc/lang_spec/               # language spec (English release)
   06-functions.md            # functions, methods, overloading, lambda/delegate
   07-struct-value.md         # struct value semantics, construct/destruct, copy/move/drop
   08-class.md                # class identity/RC/weak; shared class ARC/gate/capabilities; no class inheritance; promote see 03
-  09-interfaces.md           # nominal interface, default methods, dynamic I, sealed interface
+  09-interfaces.md           # nominal interface, default methods, I, sealed interface
   10-generics.md             # generics, constraints/predicates, inference, monomorphization, aliases
   11-const.md                # complete const semantics
   12-extension.md            # extend D with I; retroactive conformance
@@ -270,7 +270,7 @@ The spec may be refined/optimized during implementation; after freezing before 0
 | 06 Functions | `06-functions.md` | draft (functions/methods/constructor overloading/operator overloading/lambda/delegate/capture/noexcept/restricted default parameters) |
 | 07 Struct & value | `07-struct-value.md` | draft (struct methods/construction/destruction/copy/move/drop) |
 | 08 Class | `08-class.md` | draft (identity/RC/weak; **shared class ARC/gate/capabilities; no class inheritance; promote see 03**) |
-| 09 Interfaces | `09-interfaces.md` | draft (interface/default methods/dynamic I/sealed interface) |
+| 09 Interfaces | `09-interfaces.md` | draft (interface/default methods/I/sealed interface) |
 | 10 Generics | `10-generics.md` | draft (generics/constraints/inference/monomorphization/aliases) |
 | 11 Const | `11-const.md` | draft (const fields/methods/ABI/generics/UB boundary) |
 | 12 Extension | `12-extension.md` | draft (`extend D with I;` retroactive conformance + `extend D { ... }` extension methods) |

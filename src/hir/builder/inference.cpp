@@ -228,6 +228,7 @@ bool HirBuilder::inference_mentions_type(TypeId type, TypeId var) const {
     if (info.kind == TypeKind::Inference) return false;
     if (info.kind == TypeKind::Pointer || info.kind == TypeKind::Weak ||
         info.kind == TypeKind::Array || info.kind == TypeKind::DynamicArray ||
+        info.kind == TypeKind::DynamicInterface ||
         types_.is_elements(base)) {
       return visit(info.element);
     }
@@ -367,6 +368,18 @@ bool HirBuilder::unify_inference(TypeId pattern, TypeId actual, InferenceOrigin 
     if (!unify_inference(pi.element, ai.element, origin, span)) return mismatch();
     return true;
   }
+  const auto interface_identity = [&](TypeId id) {
+    return types_.is_dynamic_interface(id) ? types_.info(id).element : id;
+  };
+  if ((pk == TypeKind::Interface || pk == TypeKind::DynamicInterface) &&
+      (ak == TypeKind::Interface || ak == TypeKind::DynamicInterface) &&
+      (types_.is_dynamic_interface(pb) || types_.is_dynamic_interface(ab))) {
+    const TypeId pi = interface_identity(pb);
+    const TypeId ai = interface_identity(ab);
+    if (pi == ai) return true;
+    if (!unify_inference(pi, ai, origin, span)) return mismatch();
+    return true;
+  }
   const auto pinst = generic_instance_args_.find(pb.value());
   const auto ainst = generic_instance_args_.find(ab.value());
   if (pinst != generic_instance_args_.end() && ainst != generic_instance_args_.end() &&
@@ -423,6 +436,12 @@ TypeId HirBuilder::substitute_inference_type(TypeId type) {
   if (types_.is_elements(base)) {
     const TypeId element = substitute_inference_type(info.element);
     return element == info.element ? type : types_.elements_type(element);
+  }
+  if (info.kind == TypeKind::DynamicInterface) {
+    const TypeId element = substitute_inference_type(info.element);
+    if (element == info.element) return type;
+    if (types_.is_error(element)) return types_.error_type();
+    return types_.dynamic_interface_type(element);
   }
   if (info.kind == TypeKind::FunctionPointer || info.kind == TypeKind::Delegate) {
     bool changed = false;

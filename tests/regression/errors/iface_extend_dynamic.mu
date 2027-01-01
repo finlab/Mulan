@@ -16,6 +16,6 @@ extend IShow {
 
 int main() {
     Widget widget = new Widget(3);
-    dynamic IShow view = widget;
+    IShow view = widget;
     return view.doubled();
 }

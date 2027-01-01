@@ -609,8 +609,11 @@ TypeId HirBuilder::instantiate_generic_class(
     std::vector<TypeId> conformed;
     for (const ast::TypeExpr* interface_expr : declaration->interfaces) {
       if (interface_expr == nullptr) continue;
-      const TypeId interface_type = lower_type(*interface_expr);
+      TypeId interface_type = types_.unqualified(lower_type(*interface_expr));
       if (types_.is_error(interface_type)) continue;
+      if (types_.is_dynamic_interface(interface_type)) {
+        interface_type = types_.info(interface_type).element;
+      }
       if (!types_.is_interface(interface_type)) {
         error(interface_expr->span, DiagId::SemaTypeMismatch,
               "'" + type_name(interface_type) + "' is not an interface");

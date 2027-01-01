@@ -20,7 +20,7 @@ This chapter specifies:
 - const with C ABI/packed/align;
 - `as` removing const;
 - const with `nocopy`/`nomove`/copy/move/exceptions;
-- const with `dynamic I`.
+- const with `I`.
 
 This chapter does not specify:
 
@@ -52,7 +52,7 @@ This chapter does not specify:
 1. A const object MUST be initialized; it MUST NOT be reassigned afterwards. Local declarations use `const T x = expr;` / `const auto x = expr;` (bare declaration `const T x;` or direct-initialization declaration `const T x(...)` is not allowed; the initializer may be an ordinary expression or an `unsafe` value block at a whitelist position, 05 S05.1.R02/S05.6.R02.6); initialization/zero-initialization rules for unit-level `unsafe` variables are in 15 S15.7.R02.
 2. Local/field const and complex-type global const MAY be initialized with runtime expressions; they are not `constexpr`. A complex-type unit `const` is a runtime-initialized read-only object; initialization/cleanup are in 15 S15.7.R01; a simple built-in scalar unit `const` is still a compile-time manifest constant. A non-rebindable complex unit `const` whose type provides a library-level `const` synchronization/sharing API MAY safely call its `const` synchronization methods/API across tasks (16 S16.5.R01).
 3. Through a const struct object, fields/elements MUST NOT be written; only const methods may be called.
-4. A const class/interface handle protects only the current view, not the object identity; another non-const alias may still modify the object. A const handle **cannot implicitly convert to a non-const handle** (that would bypass the current view's read-only constraint); an explicit conversion path is required: `as` removing const on a class handle is **unsafe but legal** (it MUST be inside an `unsafe` block; 2026-12-13 decision 102, superseding the "not allowed" part of decision 98); explicit `as` on `const dynamic I` follows 04/09.
+4. A const class/interface handle protects only the current view, not the object identity; another non-const alias may still modify the object. A const handle **cannot implicitly convert to a non-const handle** (that would bypass the current view's read-only constraint); an explicit conversion path is required: `as` removing const on a class handle is **unsafe but legal** (it MUST be inside an `unsafe` block; 2026-12-13 decision 102, superseding the "not allowed" part of decision 98); explicit `as` on `const I` follows 04/09.
 5. `const T*`/`const T[]`/`const T[][N]` are read-only views; the view itself may be rebound (unless top-level const).
 6. `const T[N]` elements are read-only; `const T[]` indexing returns `const T`; `IConstIndex`/`IIndex` conformance for static/dynamic arrays provides only the read-only interface (02/10).
 7. const is not a "deeply immutable" promise: aliasing/interior mutability may still exist.
@@ -113,8 +113,8 @@ This chapter does not specify:
 ### S11.3.R02 const and interface
 
 1. Interface methods may declare `const`; implementing methods MUST match constness (09/10).
-2. `const dynamic I` allows only const method calls; non-const methods require a non-const view.
-3. A const method of an interface does not change the RC/identity of `dynamic I`; it is only a call constraint.
+2. `const I` allows only const method calls; non-const methods require a non-const view.
+3. A const method of an interface does not change the RC/identity of `I`; it is only a call constraint.
 4. Default method constness follows the interface declaration; implementers follow 05/10.
 5. 0.1 does not support overloading on const; when read-only/mutable versions are needed, use two interfaces (such as `IConstIndex`/`IIndex`), different method names, or the operator rules of 06 S06.2.R03.
 6. `const` does not change the interface value's layout/itable; it only affects the callable set.
@@ -157,7 +157,7 @@ This chapter does not specify:
 5. Static methods of `const class/struct` likewise treat any object of the same class as a const view: they MUST NOT write fields or call non-const methods; a static factory creates new objects through a constructor.
 6. During construction/destruction/lifecycle only `this` is mutable; other objects of the same class (`ref C other`, `C other`, instances obtained from fields) are const views.
 7. A private non-const helper may write `this`, but can be reached only from construction/destruction/lifecycle or a private non-const helper of the same class with `this` as receiver; public methods are all const, static methods cannot write objects of the same class, and objects of the same class are read-only in const methods, so the public API cannot call them after construction. 0.1 does not need an `init` keyword.
-8. `is_const(T)` is true if and only if T is declared as `const class`/`const struct`; it is a declaration-level predicate, not structural inference; a `const T` view retains the underlying T's `is_const`. It is false for interface, `dynamic I`, pointer, array, scalar, union, variant.
+8. `is_const(T)` is true if and only if T is declared as `const class`/`const struct`; it is a declaration-level predicate, not structural inference; a `const T` view retains the underlying T's `is_const`. It is false for interface, `I`, pointer, array, scalar, union, variant.
 9. `is_const` is shallow: when a field is a class handle/pointer, the pointee may still be modified; it is not a deeply-immutable, `sendable`/`shareable`, or thread-safety predicate.
 10. The layout/ABI, `packed`/`align(N)`, and copyable/movable capability of const class/struct are unchanged; `is_const` does not change these capabilities.
 11. `unsafe` may break field read-only; `is_const` is a safe-code guarantee. Copy/move/whole assignment in construction/destruction/lifecycle rebuilds/replaces by value and is an allowed lifecycle exception.
@@ -213,7 +213,7 @@ This chapter does not specify:
 - **02**: const type/pointer/array basics; const array IIndex*.
 - **07/08**: fields/construction/initializer list/default member init/const methods.
 - **07/08/13**: copy/move/drop/RC/lifetime; const does not change layout.
-- **09**: interface const methods/`dynamic I`.
+- **09**: interface const methods/`I`.
 - **10**: generics/const type arguments/predicates.
 - **04/05**: expressions/statements; `as`/`move`/`for const ref`.
 - **06**: methods/symbol signatures/function values/`ref` returns.

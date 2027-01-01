@@ -24,7 +24,7 @@ This chapter specifies:
 This chapter does not specify:
 
 - struct value semantics (07);
-- interface default methods/dynamic I (09);
+- interface default methods/I (09);
 - generic constraints (10);
 - C ABI/layout details (17).
 
@@ -49,14 +49,14 @@ This chapter does not specify:
 4. When explicit absence handling is needed, use `Option<C>`; weak reference reads/`w.upgrade()` always return `Option<C>` (`Some(strong handle)`/`None`); null is only used as handle representation/internal weak storage.
 5. A compile option is provided for **stricter non-null checking/analysis**; that option cannot disable null checks or turn safe code into UB.
 6. class/interface local variables MUST be initialized with `=`:`C c = null;` / `C c = new C;` / `C c = new C(...);` / `C c = existing;` / `C c = move existing;`; `new C` and `new C()` are equivalent; there is no implicit null, and the initializer cannot be omitted (bare `C c;` is `E_SEMA_MISSING_INITIALIZER`); the `C()` and `C{}` construction spellings are forbidden. An `implicit` class constructor does not change the explicit spelling: it only creates a new object as `new C(arg)` at an implicit conversion point (07 S07.2.R08, 04 S04.6.R04).
-7. 0.1 **does not provide non-null types** (no `C!`/`NonNull<C>`/`dynamic I!`); `C`/`dynamic I`/function values/delegates can all be null; absence is handled with `if`/`match`/`Option`, or a runtime `NullReferenceException`.
+7. 0.1 **does not provide non-null types** (no `C!`/`NonNull<C>`/`I!`); `C`/`I`/function values/delegates can all be null; absence is handled with `if`/`match`/`Option`, or a runtime `NullReferenceException`.
 8. Field member promotion (`promote`, 03 S03.2.R03.9) does not change the null rules in this section: when a class/interface field is null, a promoted call/field access throws `NullReferenceException`; promote adds no non-null guarantee to fields and does not bypass null checks in safe code.
 
 ### S08.2.R05 No class inheritance
 
 1. 0.1 **does not support class inheritance**: a `class` cannot declare a base class. After `:` in `class C : I1, I2`, only interfaces may be listed; a class base class is a compile error.
 2. All classes are closed types: there is no `final` / `sealed` / `open` class, no `virtual` / `override` / `abstract` / `super`, no base class construction/destruction chain, no derived class layout, and no class subtyping.
-3. Dynamic polymorphism of a class is only through interfaces: a class explicitly implements interfaces; a `dynamic I` view dispatches according to interface conformance. Class member methods are not override targets.
+3. Dynamic polymorphism of a class is only through interfaces: a class explicitly implements interfaces; a `I` view dispatches according to interface conformance. Class member methods are not override targets.
 4. `is` / `as` on a class handle only checks the exact class type; there is no class upcast/downcast. Interface conversions still follow 09.
 5. Member visibility is only `public` / `private`; `protected` is no longer provided (there are no subclasses). Top-level `internal` remains library-visible.
 6. A class cannot be inherited from and cannot inherit from another class; all classes are closed types.
@@ -75,7 +75,7 @@ This chapter does not specify:
 4. Strong RC reaching zero → run this class's destructor, destroy fields in reverse order, then free memory; there is no base class destructor chain.
 5. Ordinary `class` uses **non-atomic** RC; `shared class` uses **atomic** strong RC (weak references are not provided in this round, S08.3.R04). Sharing an ordinary class across threads still uses library-level `Arc`/synchronization types.
 6. An ordinary class is not Send/Shareable and cannot cross task/thread; ARC of a `shared class` handle only guarantees copy/release safety, and whether it can cross tasks is determined by `shareable`/`const_shareable` (S08.3.R05).
-7. `dynamic I` is a local view, not Send/Shareable; a `dynamic I` constructed from a `shared class` has its RC follow the concrete class's atomic path, but `dynamic I` itself still cannot cross tasks. 0.1 does not provide `shared I`; an interface value crossing tasks needs `as C` to return to the concrete shared class.
+7. `I` is a local view, not Send/Shareable; a `I` constructed from a `shared class` has its RC follow the concrete class's atomic path, but `I` itself still cannot cross tasks. 0.1 does not provide `shared I`; an interface value crossing tasks needs `as C` to return to the concrete shared class.
 8. Memory order/atomic order details of RC are frozen by 13/16.
 9. `as`/`is` class matching is exact-type; interface matching follows itable. There is no base descriptor chain/this adjustment.
 10. Exception objects are `const class` (11 S11.4.R03); they have no gate; in 0.1, exception objects are ordinary classes (non-shared) using non-atomic RC.
@@ -101,7 +101,7 @@ This chapter does not specify:
 1. Ordinary `class` / `Rc` uses non-atomic RC and MUST NOT cross task/thread; `T[]` always uses non-atomic RC and is not Send/Shareable (13 S13.4.R01.6); the library owner of `String` uses atomic ARC in parallel builds and can cross threads; an `is_single_threaded` build may downgrade String to non-atomic (decision 80). The one-time reference transfer of a task-boundary exception record is an exception: it is accessed by the joining party only after the original task finishes, not concurrent sharing (14 S14.6.R01.8).
 2. `Arc` uses atomic RC; cross-thread capability of `Arc<T>` follows 16 S16.1.R07/R08.
 3. `shared class` uses atomic RC; handle copy/release may happen on any task; the last strong release runs the destructor on the task releasing it, and the destructor must be thread-agnostic.
-4. Concurrent access capability of `shared class` fields/methods is determined by `shareable`/`const_shareable` (S08.3.R05); when neither holds, it is ARC-only and can only be used within a single task. `dynamic I` does not gain cross-task capability because the concrete class is a shared class.
+4. Concurrent access capability of `shared class` fields/methods is determined by `shareable`/`const_shareable` (S08.3.R05); when neither holds, it is ARC-only and can only be used within a single task. `I` does not gain cross-task capability because the concrete class is a shared class.
 5. Concurrent sharing of non-atomic objects is a data race/UB; 16 MUST reject known cross-thread paths at compile time.
 6. The compiler may optimize away atomic operations when it can prove the object is thread-local; otherwise it keeps them atomic; the atomic RC/gate of `shared class` MUST NOT change observable semantics due to optimization.
 
@@ -115,7 +115,7 @@ This chapter does not specify:
 3. When the class body has no `lock` at all, the gate slot stays null and **no mutex is allocated**; the runtime gate is allocated only at the first `lock`. The gate's lifetime matches the object; on object destruction, if the gate is non-null it is destroyed.
 4. Atomic RC follows 13 S13.2.R00 (`atomic`: retain Relaxed, release Release; final strong release AcqRel/acquire; strong counter overflow terminate). 0.1 does not provide weak fields/weak references of shared class (S08.3.R02.14); the weak count is unused.
 5. ARC of `shared class` only guarantees handle copy/release safety across tasks; whether the object can cross tasks is determined by `shareable`/`const_shareable` (S08.3.R05). When neither holds, it is **ARC-only**: safe code can only use it within a single task.
-6. When `dynamic I` is constructed from a shared class, its RC follows the concrete class's atomic path; `dynamic I` itself is still not Send/Shareable. 0.1 has no `shared I`; an interface value crossing tasks needs `as C` to return to the concrete shared class.
+6. When `I` is constructed from a shared class, its RC follows the concrete class's atomic path; `I` itself is still not Send/Shareable. 0.1 has no `shared I`; an interface value crossing tasks needs `as C` to return to the concrete shared class.
 7. Construction/destruction of `shared class` must be able to run on any task; publishing `this` during construction makes `shareable=false` (direct forms are found by checking; indirect publication via FFI/unsafe is the author's responsibility). Field accesses in construction/destruction do not require `lock`; ordinary methods they call are still checked by ordinary method rules.
 8. `shared class` is still not C ABI; the object header, descriptor, and gate slot layout are implementation-defined Mulan internal ABI (17 S17.2.R03, `design_spec/runtime-abi.md` §14).
 

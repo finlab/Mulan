@@ -18,7 +18,7 @@ class C : Child {
 
 int main() {
     C c = new C();
-    dynamic Base b = c;
+    Base b = c;
     if (b.f(1) != 11) { return 1; }
     if (b.f(true) != 1) { return 2; }
     return 0;

@@ -5,7 +5,7 @@ use std.io;
 use std.fs;
 
 // std.fs.File: one-stop buffered handle, FileOpenOptions, seek/tell, unbuffered mode and
-// interface use (generic constraint, dynamic IReader). Uses a temp file in the working
+// interface use (generic constraint, IReader). Uses a temp file in the working
 // directory and removes it afterwards.
 
 private Result<int, IoError> first_byte<R>(R reader) where R: IReader {
@@ -216,7 +216,7 @@ int main() {
         }
     }
 
-    // 9. interface reception: generic constraint and dynamic IReader
+    // 9. interface reception: generic constraint and IReader
     {
         Result<File, IoError> r = File.open(path, { readable = true });
         match r {
@@ -225,7 +225,7 @@ int main() {
                     Ok(v): { if v != 104 { failures += 22000; } }
                     Err(_): { failures += 22000; }
                 }
-                dynamic IReader dr = f;
+                IReader dr = f;
                 byte[] one = new byte[1];
                 match dr.read(one, 0, 1) {
                     Ok(Some(n)): { if n != 1 or one[0] != 101 { failures += 23000; } }

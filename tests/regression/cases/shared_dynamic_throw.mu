@@ -12,7 +12,7 @@ public:
 int main() {
     // SAFETY: the test driver only writes to stdout through C stdio.
     unsafe {
-        dynamic Exception e = new E(1);
+        Exception e = new E(1);
         try {
             throw e;
         } catch (TypeCastException err) {

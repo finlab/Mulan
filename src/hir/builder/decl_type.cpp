@@ -956,8 +956,10 @@ void HirBuilder::declare_interfaces() {
     current_unit_ = owner->second.second;
     std::vector<TypeId> supers;
     for (const ast::TypeExpr* super : declaration->supers) {
-      const TypeId lowered = super != nullptr ? lower_type(*super) : types_.error_type();
+      TypeId lowered = super != nullptr ? types_.unqualified(lower_type(*super))
+                                        : types_.error_type();
       if (types_.is_error(lowered)) continue;
+      if (types_.is_dynamic_interface(lowered)) lowered = types_.info(lowered).element;
       if (!types_.is_interface(lowered)) {
         error(super->span, DiagId::SemaTypeMismatch,
               "an interface can only inherit from interfaces");

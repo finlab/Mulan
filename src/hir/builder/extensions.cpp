@@ -469,8 +469,9 @@ void HirBuilder::declare_extensions() {
       if (declaration->target->kind == ast::NodeKind::GenericType) {
         continue;  // recorded by record_builtin_extensions
       }
-      const TypeId target = lower_type(*declaration->target);
+      TypeId target = types_.unqualified(lower_type(*declaration->target));
       if (types_.is_error(target)) continue;
+      if (types_.is_dynamic_interface(target)) target = types_.info(target).element;
       if (types_.is_interface(target)) {
         if (interface_instance_decls_.contains(target.value()) ||
             generic_instance_args_.contains(target.value())) {

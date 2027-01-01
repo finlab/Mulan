@@ -43,7 +43,7 @@ int main() {
             probe.t = t;
             Box box = Box(t);
             t = null;
-            dynamic Observer o = new Impl();
+            Observer o = new Impl();
             if o.peek(box) != 5 { puts(c"peek failed"); return 1; }
         }
         if probe.has() { puts(c"ref argument leaked"); return 1; }

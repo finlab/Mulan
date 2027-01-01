@@ -1,7 +1,7 @@
 unit interface_overload;
 
 // Interface instance members overload by signature (S09.3.R02.11): every signature has its
-// own itable slot, and `dynamic I` calls select the signature from the argument type and
+// own itable slot, and `I` calls select the signature from the argument type and
 // value category.
 
 interface Pick {
@@ -21,24 +21,24 @@ class Item : Pick {
     int tag() const { return base; }
 }
 
-int via_long(dynamic Pick p) {
+int via_long(Pick p) {
     return p.pick(2 as long);
 }
 
-int via_literal(dynamic Pick p) {
+int via_literal(Pick p) {
     // An unsuffixed `int` literal is exact for `const ref int`, so the reference
     // signature wins over the widening `long` overload.
     return p.pick(2);
 }
 
-int via_const(dynamic Pick p) {
+int via_const(Pick p) {
     const int k = 3;
     return p.pick(k);
 }
 
 int main() {
     Item item = new Item(10);
-    dynamic Pick p = item;
+    Pick p = item;
     if (via_long(p) != 12) { return 1; }
     if (via_literal(p) != 8) { return 2; }
     if (via_const(p) != 7) { return 3; }

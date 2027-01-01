@@ -138,7 +138,7 @@ This chapter does not specify:
 4. `#` MUST appear at the start of a line (the first non-whitespace character); 0.1 does not support expression positions or mid-line `#if`.
 5. **A visibility modifier itself MUST NOT be conditionalized, nor may a modifier be separated from its declaration**: `public`/`internal`/`private` MUST stay with the complete declaration; each arm writes the complete declaration (each with its own visibility); writing `public #if ...` or placing the modifier alone inside an arm is forbidden.
 6. **Parameters/signatures MUST NOT be conditionalized**: function parameter lists, generic parameter lists, conformance lists (the interface list after `:`).
-7. **Type positions MUST NOT be conditionalized**: field types, parameter/return types, interface inheritance lists, generic arguments, array element types, `dynamic I` targets, etc.
+7. **Type positions MUST NOT be conditionalized**: field types, parameter/return types, interface inheritance lists, generic arguments, array element types, `I` targets, etc.
 8. **A `#if` in a `match` arm list MUST wrap complete arms**: `#if`/`#elif`/`#else` may appear only at arm-list boundaries of `match { ... }`, and each selected arm MUST contain one or more complete arms; patterns, guards, colons, or arm bodies MUST NOT be wrapped or split; an empty selected arm in the match arm list position is a compile error. Inside a guard expression or an arm body, rule 4 (expression positions not supported) and the statement-position rules still apply.
 
 ### S18.4.R03 Selection and splicing
@@ -154,7 +154,7 @@ This chapter does not specify:
 
 ### S18.4.R05 Effects of conditional semantics
 1. Declarations, fields, methods, default methods, enum variants, statements, and complete `match` arms may be conditionalized; conditionalized `extend D with I;`/evidence takes effect through arms at the declaration position. Selected arms in a `match` arm list are spliced in their original order; unselected arms do not exist.
-2. Conditionalizing conformance/evidence declarations changes `T: I`, `dynamic I` conversion, and evidence; only the selected arm is kept (still subject to the orphan rules and sealed constraints of chapter 12).
+2. Conditionalizing conformance/evidence declarations changes `T: I`, `I` conversion, and evidence; only the selected arm is kept (still subject to the orphan rules and sealed constraints of chapter 12).
 3. Generic parameter lists/parameter lists/type positions MUST NOT be conditionalized (S18.4.R02), so type arity/identity does not change with `#if`.
 4. Conditionalized enum variants compute implicit values according to the order of the selected arms; consistency across configurations is not promised (explicit values are recommended).
 5. The public surface of the same unit is not required to be consistent across configurations; cross-configuration consistency may be checked by external tools, but it is not a language obligation and not part of the 0.1 CLI. For unit evaluation determinism and cache keys under the same compilation configuration, see 15 S15.3.R08.

@@ -11,7 +11,7 @@ class C : I {
 
 int main() {
     C c = new C(5);
-    dynamic I i = c;
+    I i = c;
     // SAFETY: i refers to the live C object
     unsafe {
         if i.get() != 5 { return 1; }

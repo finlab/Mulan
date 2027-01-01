@@ -14,7 +14,7 @@ int main() {
         else: { return 1; }
     }
 
-    dynamic I i = null;
+    I i = null;
     match i {
         null: { }
         else: { return 2; }

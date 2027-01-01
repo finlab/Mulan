@@ -16,7 +16,7 @@ const class MyErr : I, Exception {
 int main() {
     // SAFETY: the test driver only writes to stdout through C stdio.
     unsafe {
-        dynamic I d = new MyErr(7);
+        I d = new MyErr(7);
         try {
             throw d;
         } catch (MyErr e) {

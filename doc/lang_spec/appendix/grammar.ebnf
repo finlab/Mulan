@@ -315,7 +315,6 @@ extern_param      = type, [ identifier ] ;
 type              = type_prefix*, type_core, { type_suffix } ;
 type_prefix       = "const" ;
 type_core         = primitive_type
-                  | "dynamic", qualified_name, [ generic_args ]
                   | delegate_type
                   | function_type
                   | "Self"

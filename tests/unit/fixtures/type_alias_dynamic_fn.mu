@@ -21,10 +21,10 @@ class Other : IShow {
     int get() const { return 7; }
 }
 
-type Showable = dynamic IShow;
+type Showable = IShow;
 type IShowAlias = IShow;
 type IntBox = Box<int>;
-type DynamicBox = dynamic IntBox;
+type DynamicBox = IntBox;
 
 type Fn = (int) => int;
 type Dlg = delegate (int) => int;
@@ -58,7 +58,7 @@ int main() {
     IShowAlias raw = new Other();
     if (raw.get() != 7) { return 3; }
 
-    dynamic IShow plain = new Num(4);
+    IShow plain = new Num(4);
     Showable upcast = plain;
     if (upcast.get() != 4) { return 4; }
 

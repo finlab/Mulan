@@ -161,7 +161,6 @@ ast::TypeExpr* Parser::parse_type() {
   const Span start = peek().span;
   bool is_const = false;
   bool is_weak = false;
-  bool is_dynamic = false;
   bool is_unsafe = false;
   bool is_delegate = false;
   const auto at_delegate = [&]() {
@@ -177,8 +176,6 @@ ast::TypeExpr* Parser::parse_type() {
       is_const = true;
     } else if (match(TokenKind::KwWeak)) {
       is_weak = true;
-    } else if (match(TokenKind::KwDynamic)) {
-      is_dynamic = true;
     } else if (match(TokenKind::KwUnsafe)) {
       is_unsafe = true;
     } else {
@@ -209,7 +206,6 @@ ast::TypeExpr* Parser::parse_type() {
     if (target != nullptr) target->is_const = true;
   }
   type->is_weak = is_weak || type->is_weak;
-  type->is_dynamic = is_dynamic || type->is_dynamic;
   if (is_unsafe) {
     if (type->kind != ast::NodeKind::FunctionType) {
       error(peek(), DiagId::SemaUnsupported,
@@ -571,7 +567,7 @@ bool Parser::generic_decl_ahead(std::size_t less_pos) const {
 bool Parser::at_decl_statement() const {
   const TokenKind kind = peek().kind;
   if (kind == TokenKind::KwConst || kind == TokenKind::KwAuto ||
-      kind == TokenKind::KwDynamic || kind == TokenKind::KwRef) {
+      kind == TokenKind::KwRef) {
     return true;
   }
   if (is_primitive_kind(kind) || kind == TokenKind::KwSelf) return true;

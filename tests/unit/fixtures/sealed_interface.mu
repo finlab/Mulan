@@ -16,7 +16,7 @@ class Square : Shape {
     int area() const { return side * side; }
 }
 
-int describe(dynamic Shape s) {
+int describe(Shape s) {
     match s {
         Circle c: { return c.area(); }
         Square q: { return q.area(); }
@@ -26,11 +26,11 @@ int describe(dynamic Shape s) {
 }
 
 int main() {
-    dynamic Shape circle = new Circle(3);
-    dynamic Shape square = new Square(4);
+    Shape circle = new Circle(3);
+    Shape square = new Square(4);
     if describe(circle) != 9 { return 1; }
     if describe(square) != 16 { return 2; }
-    dynamic Shape missing = null;
+    Shape missing = null;
     if describe(missing) != -1 { return 3; }
     return 0;
 }

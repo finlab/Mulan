@@ -12,7 +12,7 @@ class C : I {
     int id() const { return v; }
 }
 
-dynamic I make_i() { return new C(2); }
+I make_i() { return new C(2); }
 
 int main() {
     int ok = 0;

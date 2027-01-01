@@ -589,9 +589,6 @@ class Evaluator {
       } else if (at(TokenKind::KwWeak)) {
         ref.is_weak = true;
         ++index_;
-      } else if (at(TokenKind::KwDynamic)) {
-        ref.is_dynamic = true;
-        ++index_;
       } else {
         break;
       }
@@ -778,18 +775,18 @@ class Evaluator {
       const bool outer_is_pointer =
           has_ops && (ref.ops.back().kind == DirectiveTypeOpKind::Pointer ||
                       ref.ops.back().kind == DirectiveTypeOpKind::DynamicArray);
-      if ((ref.is_dynamic || ref.is_weak) && has_ops &&
+      if (ref.is_weak && has_ops &&
           ref.ops.back().kind == DirectiveTypeOpKind::FixedArray) {
         fail(span, "a qualifier cannot be applied to a fixed array");
         return std::nullopt;
       }
-      if (ref.is_dynamic || ref.is_weak || outer_is_pointer) {
+      if (ref.is_weak || outer_is_pointer) {
         // Every pointer, weak reference, and array handle uses the target pointer
         // representation; the pointee's layout does not affect its own width.
         return DirectiveTypeLayout{static_cast<std::uint64_t>(target_.pointer_bits),
                                    static_cast<std::uint32_t>(target_.pointer_align)};
       }
-      if (!ref.is_dynamic && !ref.is_weak && !has_ops &&
+      if (!ref.is_weak && !has_ops &&
           (ref.name == "void" || ref.name == "null")) {
         fail(span, "'" + ref.name + "' has no size");
         return std::nullopt;
@@ -883,7 +880,7 @@ class Evaluator {
       source.bits = 64;
       source.is_unsigned = false;
     }
-    if (ref.is_dynamic || ref.is_weak || !ref.ops.empty() || !ref.type_args.empty()) {
+    if (ref.is_weak || !ref.ops.empty() || !ref.type_args.empty()) {
       fail(span,
            "casting to a pointer, array, or generic type is not supported in directive "
            "conditions");

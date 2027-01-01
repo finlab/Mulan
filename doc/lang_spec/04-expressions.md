@@ -195,19 +195,19 @@ Notes:
 2. `and`/`or` accept only `bool` and short-circuit; the result is `bool`.
 3. `not` accepts only `bool`.
 4. `==`/`!=`: numeric/boolean/enum/pointer/handle follow 02/07/08/09; operands of a numeric comparison take their common type per 02 S02.3.R10; the default `==` for a `class` compares object pointers (identity); `struct` `==` compares contents, but the language does not generate it automatically, so a static `operator==` MUST be declared explicitly (06 S06.2.R03); `!=` is derived from `==` when undeclared; `==` is not derived from `<` (it MUST be declared explicitly or a built-in comparison is used); user declarations take precedence over built-in comparisons.
-5. `is` is used on class handles and `dynamic I` left operands (10); it returns bool, does not evaluate twice, and does not throw; null → false.
+5. `is` is used on class handles and `I` left operands (10); it returns bool, does not evaluate twice, and does not throw; null → false.
 6. The condition of a block-style `if` expression MUST be `bool` (including the boolean result of an `is` test or binding test; binding see S04.1.R04.3, 05 S05.2.R05); only one branch is evaluated; branch values and the common type rule see S04.1.R04 and 02 S02.3.R10; no common type is an error; the result is a prvalue.
 
 ### S04.5.R03 `?` early return
 
-1. `expr?` is **only allowed** when the type of `expr` is `Result<T,E>` or `Option<T>`; using it on a nullable class/interface, an ordinary type, an exception class handle/`dynamic I`, a pointer, etc. is a compile error.
+1. `expr?` is **only allowed** when the type of `expr` is `Result<T,E>` or `Option<T>`; using it on a nullable class/interface, an ordinary type, an exception class handle/`I`, a pointer, etc. is a compile error.
 2. The return type of the current function/method MUST be:
    - `Result<U,E>` with `expr` being `Result<T,E>`, with an **exactly identical** error type; or
    - `Option<U>` with `expr` being `Option<T>`.
 3. `Result`: `Ok(v)` → `v`; `Err(e)` → immediately `return Err(e)`; no wrapping and no error-type conversion.
 4. `Option`: `Some(v)` → `v`; `None` → immediately `return None`; it cannot be used in a function returning `Result`, and vice versa.
 5. No implicit error conversion is provided (no `From`/auto trait): when error types differ, `map_err` or `match` MUST be used; conversion between `Option`/`Result` MUST also be explicit.
-6. `?` does not catch or convert exceptions; exceptions still go through throw/catch; an exception object (a class handle/`dynamic I` of `Exception`) cannot be an operand of `?`.
+6. `?` does not catch or convert exceptions; exceptions still go through throw/catch; an exception object (a class handle/`I` of `Exception`) cannot be an operand of `?`.
 7. It can only appear in the body of a function/method whose return type matches; it is prohibited in `para` sections, destructors, `noexcept` special contexts, and lambdas/delegates whose return type cannot be determined (16).
 8. Evaluation order: `expr` is evaluated first, then the early return is decided; an early return performs normal scope cleanup/destruction.
 9. `?` is syntactic sugar for Result/Option, not a null operator and not an exception converter.
@@ -249,7 +249,7 @@ Notes:
 2. Rules: at most one user-defined conversion; the source expression first matches the constructor parameter type through built-in implicit conversions, then the `implicit` constructor is called; matching rank: exact > built-in conversion > `implicit` construction; multiple viable candidates of the same rank are an ambiguity; consecutive user conversions (`S → T → U`) are prohibited; a struct result is constructed once in place, and a class result is equivalent to `new C(arg)` allocating and constructing a new object, neither doing an extra copy/move; exceptions propagate as in ordinary construction.
 3. Allowed contexts: `T x = expr;` initialization (T is a struct or class), function/method/constructor/`new` arguments, `return expr;`, and aggregate field/array literal element initialization. Excluded: assignment statements `x = expr;`, operator resolution (06 S06.2.R03.5), generic constraint satisfaction (10 exact match), `as`, interface conformance, and `auto` deduction.
 4. A `const ref` parameter accepts lvalues, prvalues, and `move x` per 06 S06.1.R02/S06.3.R01.3. A raw prvalue, or an argument that requires an `implicit` construction conversion to `T`, is materialized into a full-expression temporary place and then bound to that `const ref` (lifetime until the end of the full expression; rebuilt on each evaluation in a loop condition, and the condition temporary is destroyed before entering the branch/loop body); `move x` bound to `const ref` does not move the source. `ref` still accepts only mutable lvalues.
-5. Existing explicit prohibitions remain unchanged (unless the declaration is explicitly marked `implicit`): `String` does not convert implicitly from a C pointer, `Option`/`Result` do not convert errors implicitly, and user types do not convert implicitly to `dynamic I`.
+5. Existing explicit prohibitions remain unchanged (unless the declaration is explicitly marked `implicit`): `String` does not convert implicitly from a C pointer, `Option`/`Result` do not convert errors implicitly, and user types do not convert implicitly to `I`.
 
 ## 8. Calls / construction / new
 
@@ -275,7 +275,7 @@ Notes:
 
 - **07/08/13**: construction/copy/move/drop, class handle/RC, `new`, lifetime.
 - **03-aggregate.md**: variant construction/alternative patterns/layout.
-- **09**: `is`/`as`/`dynamic I`.
+- **09**: `is`/`as`/`I`.
 - **10**: generic calls/construction inference/predicates.
 - **05**: statements, `if` expression positions/divergence rules (S05.1.R04/R05, S05.2.R01), `?` early return, assignment/increment.
 - **06**: functions/methods/function values/lambda/delegate.

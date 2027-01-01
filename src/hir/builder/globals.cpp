@@ -181,7 +181,7 @@ void HirBuilder::predeclare_manifest_consts() {
       if (declaration->type == nullptr || declaration->init == nullptr) continue;
       if (declaration->type->kind != ast::NodeKind::NamedType) continue;
       const auto& named = static_cast<const ast::NamedType&>(*declaration->type);
-      if (named.is_const || named.is_weak || named.is_dynamic) continue;
+      if (named.is_const || named.is_weak) continue;
       if (!simple_scalar_name(interner_.view(named.name))) continue;
       if (!simple_initializer(*declaration->init)) continue;
       const TypeId type = lower_type(*declaration->type);

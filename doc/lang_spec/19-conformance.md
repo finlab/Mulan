@@ -130,7 +130,7 @@ diag_id | rule_id | severity | category | message_key | tests
 | `E_UNION_READ_UNSAFE` | S03.4.R02.2 | error | type | safe code reads a union's bool/enum/pointer member | `union_read_unsafe` |
 | `E_REF_LEFT_MOVED` | S06.1.R02.2 | error | lifetime | ordinary `ref` parameter still moved-from at return; use `move T` and write `move x` at the call site | `ref_left_moved` |
 | `E_BORROW_HANDLE_MEMBER` | S06.7.R02.9 | error | lifetime | class handle and one of its members are borrowed at the same time | `borrow_handle_member` |
-| `E_DYNAMIC_REF_SAFE` | S09.4.R08.11 | error | lifetime | `dynamic I` dispatching a `ref` return must be in `unsafe` | `dynamic_ref_unsafe` |
+| `E_DYNAMIC_REF_SAFE` | S09.4.R08.11 | error | lifetime | `I` dispatching a `ref` return must be in `unsafe` | `dynamic_ref_unsafe` |
 | `E_VARIANT_PAYLOAD_REF_ESCAPE` | S03.5.R05.2 | error | lifetime | variant payload ref returned/stored/escaped/passed to a ref-returning function; requires `unsafe` | `variant_payload_ref_escape` |
 | `E_CUSTOM_FOR_REF_UNSAFE` | S05.2.R04.11 | error | lifetime | custom container `for ref`/`const ref` has no borrow guard; requires `unsafe` | `custom_for_ref_unsafe` |
 | `E_REF_RETURN_FROM_PARAM_IN_METHOD` | S06.7.R01.7 | error | lifetime | method returns a ref pointing to a ref/const ref parameter (parameters do not escape in a method) | `ref_return_from_param_in_method` |

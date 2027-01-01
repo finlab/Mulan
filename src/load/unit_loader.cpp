@@ -320,8 +320,7 @@ class Loader {
     };
     layout_of = [&](const ast::TypeExpr* type) -> std::optional<LoaderLayout> {
       if (type == nullptr) return std::nullopt;
-      if (type->kind == ast::NodeKind::PointerType || type->is_weak ||
-          type->is_dynamic) {
+      if (type->kind == ast::NodeKind::PointerType || type->is_weak) {
         return LoaderLayout{static_cast<std::int64_t>(target_.pointer_bits / 8),
                             static_cast<std::int64_t>(target_.pointer_align), {}};
       }

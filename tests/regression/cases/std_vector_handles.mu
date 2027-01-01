@@ -40,7 +40,7 @@ public:
 
 type Ints = int[];
 type Fn = delegate () => int;
-type DynIVis = dynamic IVis;
+type DynIVis = IVis;
 
 int main() {
     // SAFETY: the test owns its counter and stdout.

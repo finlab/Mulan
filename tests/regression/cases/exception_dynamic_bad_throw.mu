@@ -14,7 +14,7 @@ class Plain : I {
 int main() {
     // SAFETY: the test driver only writes to stdout through C stdio.
     unsafe {
-        dynamic I d = new Plain();
+        I d = new Plain();
         try {
             throw d;
         } catch (TypeCastException e) {

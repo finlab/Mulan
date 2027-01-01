@@ -85,12 +85,12 @@ if else while for in match break continue return try catch throw
 true false null as is this Self
 void bool byte char short ushort int uint long ulong float double usize isize
 and or not
-dynamic ref move para unsafe
+ref move para unsafe
 ```
 
 Notes:
 
-- `dynamic` is used for the dynamic interface type `dynamic I`;
+- `dynamic` is no longer a keyword and may be used as an ordinary identifier; an interface value type is written directly as the interface name (see 09);
 - `ref` / `move` are tentative keywords in 0.1; see 07/05 for semantics;
 - `para` is a tentative concurrency keyword; see 16 for semantics;
 - `shared` is a class declaration modifier (`shared class C { ... }`); see 08 for semantics; it is not used for struct/interface/enum/union, and `shared I` is not provided;

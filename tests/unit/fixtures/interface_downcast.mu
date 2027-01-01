@@ -23,17 +23,17 @@ class B : I {
 
 int main() {
     A a = new A(3);
-    dynamic I i = a;
+    I i = a;
     int r = 0;
     if (i is J) {
-        dynamic J j = i as J;
+        J j = i as J;
         r = r + j.size();
     }
     if (i is I) {
         r = r + 1;
     }
     B b = new B(4);
-    dynamic I ib = b;
+    I ib = b;
     if (ib is J) {
         r = r + 100;
     }

@@ -34,7 +34,6 @@ constexpr std::array<KeywordEntry, 69> kKeywords{{
     {"const", TokenKind::KwConst},
     {"continue", TokenKind::KwContinue},
     {"double", TokenKind::KwDouble},
-    {"dynamic", TokenKind::KwDynamic},
     {"else", TokenKind::KwElse},
     {"enum", TokenKind::KwEnum},
     {"export", TokenKind::KwExport},
@@ -128,7 +127,6 @@ std::string_view token_kind_name(TokenKind kind) noexcept {
     case TokenKind::KwConst: return "'const'";
     case TokenKind::KwContinue: return "'continue'";
     case TokenKind::KwDouble: return "'double'";
-    case TokenKind::KwDynamic: return "'dynamic'";
     case TokenKind::KwElse: return "'else'";
     case TokenKind::KwEnum: return "'enum'";
     case TokenKind::KwExport: return "'export'";

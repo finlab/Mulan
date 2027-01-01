@@ -15,7 +15,7 @@ class Square : Shape {
 }
 
 int main() {
-    dynamic Shape s = new Circle(1);
+    Shape s = new Circle(1);
     match s {
         Circle c: { return c.area(); }
         null: { return -1; }

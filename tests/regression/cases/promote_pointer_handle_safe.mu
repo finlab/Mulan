@@ -21,7 +21,7 @@ struct WC {
 }
 
 struct WI {
-    dynamic I* p;
+    I* p;
     /// # Safety
     /// p points to a live interface value for the duration of every promoted access.
     unsafe promote *p;
@@ -36,8 +36,8 @@ int main() {
     wc.v = 7;
     if c.v != 7 { return 3; }
 
-    dynamic I i = c;
-    dynamic I* pi = &i;
+    I i = c;
+    I* pi = &i;
     WI wi = { pi };
     if wi.get() != 7 { return 4; }
 

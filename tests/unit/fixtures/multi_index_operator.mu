@@ -31,7 +31,7 @@ int main() {
     if c[1, 0, 1] != 6 { return 3; }
 
     CGrid h = new CGrid();
-    dynamic IGrid ig = h;
+    IGrid ig = h;
     // SAFETY: ig refers to the live CGrid object
     unsafe {
         ig[0, 1] = 7;

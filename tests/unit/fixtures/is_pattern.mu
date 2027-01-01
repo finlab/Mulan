@@ -25,14 +25,14 @@ int main() {
     if w is A(y) { return 5; }
     if w is B { } else { return 6; }
 
-    dynamic Shape s = new Circle(7);
+    Shape s = new Circle(7);
     if s is Circle c {
         if c.area() != 7 { return 7; }
     } else {
         return 8;
     }
 
-    dynamic Shape missing = null;
+    Shape missing = null;
     if missing is Circle d { return 9; }
     return 0;
 }

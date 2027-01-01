@@ -25,8 +25,8 @@ int main() {
     WImpl w = new WImpl();
     int a = v.kind();
     int b = r.kind();
-    dynamic IShow<int> di = r;
-    dynamic IShow<W> dw = w;
+    IShow<int> di = r;
+    IShow<W> dw = w;
     int c = di.kind();
     int e = dw.kind();
     // SAFETY: the test driver only writes to stdout through C stdio.

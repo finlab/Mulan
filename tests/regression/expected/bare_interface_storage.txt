@@ -1,0 +1,1 @@
+bare interface storage ok

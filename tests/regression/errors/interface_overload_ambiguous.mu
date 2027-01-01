@@ -16,7 +16,7 @@ class Item : Probe {
 
 int main() {
     Item item = new Item();
-    dynamic Probe p = item;
+    Probe p = item;
     int value = 4;
     return p.probe(value);
 }

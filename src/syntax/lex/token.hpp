@@ -41,7 +41,6 @@ enum class TokenKind : std::uint16_t {
   KwConst,
   KwContinue,
   KwDouble,
-  KwDynamic,
   KwElse,
   KwEnum,
   KwExport,

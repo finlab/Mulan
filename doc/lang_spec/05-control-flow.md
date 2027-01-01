@@ -176,14 +176,14 @@ This chapter does not specify:
    - Constants: integer/char/bool/enum;
    - Ranges: `a..b` / `a..=b`;
    - Variant/enum: alternative patterns and bindings per `03-aggregate.md`; the `ref`/`const ref` of a variant payload is a safe scoped binding: it MAY be used within the safe range recognized by the compiler (direct reads/writes inside a match arm, with the active tag/version checked on each use, throwing `BorrowConflictException` on failure); returning/storing/escaping/passing to a ref-returning function MUST be `unsafe` (03 S03.5.R05/R06, 00 decision 61);
-   - **Type patterns**: `Type name` / `Type _`, where `Type` is a class/interface; a class pattern matches the exact class, and an interface pattern matches implementers; binds a handle/`dynamic I`;
+   - **Type patterns**: `Type name` / `Type _`, where `Type` is a class/interface; a class pattern matches the exact class, and an interface pattern matches implementers; binds a handle/`I`;
    - **`null` pattern**: matches an empty class/interface handle;
    - **or-pattern**: multiple alternatives joined with `|`; each alternative MUST bind the same names, order, and binding modes, and the corresponding payload/types MUST be the same; duplicate alternatives within the same arm are an error;
    - `else`/`_` wildcard.
 5. The guard `if cond` is evaluated after pattern matching; if the guard fails, subsequent arms continue to be tried.
 6. Exhaustiveness:
    - Enums/variants MUST be exhaustive or have an `else`;
-   - sealed interface: all visible implementers are covered → no `else` is needed; otherwise an `else` is required; struct implementers of a sealed interface do not produce `dynamic I` and are not counted in the runtime family;
+   - sealed interface: all visible implementers are covered → no `else` is needed; otherwise an `else` is required; struct implementers of a sealed interface do not produce `I` and are not counted in the runtime family;
    - **The scrutinee's static type is class C**: a `C c` pattern covers non-null C (classes have no subclasses); `null` still needs a separate arm or `else`;
    - open/non-sealed interfaces, integers/booleans: an `else` or a provably exhaustive set is required (0.1 constant patterns do not include strings);
    - `null` is not a variant of a sealed interface family and needs a separate `null` arm or `else`;
@@ -192,9 +192,9 @@ This chapter does not specify:
    - otherwise it is a compile error.
 7. A type pattern binding is a handle/view, not an object copy; it is retained on escape and released per scope; no field destructuring is performed. A class pattern covers only the exact class; an interface pattern covers implementers; a sealed interface covers the entire implementer family; duplicate/unreachable arms are diagnosed. A constant/range pattern that is empty or overlaps a preceding guard-free arm is an unreachable arm (compile error).
 8. Binding capability/const follows the scrutinee:
-   - A class pattern on a class scrutinee binds a class handle, and an interface pattern binds `dynamic I`;
+   - A class pattern on a class scrutinee binds a class handle, and an interface pattern binds `I`;
    - A type pattern on a `const` scrutinee binds a const view, and const cannot be removed through the pattern;
-   - A `dynamic I` binding binds `dynamic I`.
+   - A `I` binding binds `I`.
 9. `match move` is only for move-only payloads of variants (0.1 does not define struct patterns); class/interface handles are copyable, and `match` on a class/interface does not perform move consumption; using `match move` on a class/interface is a compile error.
 10. **Expression form**: every arm MUST produce a value or definitely diverge (S05.1.R05), and the values of all value-producing arms MUST have a common type (02 S02.3.R10); no common type, or any non-diverging arm that produces no value, is a compile error (`E_MATCH_ARM_NO_VALUE`); a definitely diverging arm produces no value, does not participate in common-type computation, and does not require a final value statement. A non-diverging single-statement arm MUST be a value statement (a non-`void` expression statement); the final top-level statement of a non-diverging block arm MUST be a value statement (S05.1.R04); non-value statements (assignment, declaration, `void` call, control statement, etc.) produce an error in a non-diverging expression arm. In the **statement form**, each arm is `void`: a block or a single statement is allowed, the final expression value is discarded, pure expression statements are still diagnosed/errored per S05.1.R03.4, and no common type is required.
 11. `match` is not `switch`; no fallthrough/`break` is provided; `switch` is not a 0.1 feature, and the compiler may give migration diagnostics for old code, but `switch` may still be used as an ordinary identifier (01).

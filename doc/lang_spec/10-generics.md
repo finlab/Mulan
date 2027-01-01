@@ -142,18 +142,18 @@ Feature alignment with mainstream languages is in §14.1; when 0.1 does not do a
 1. Methods of struct / class / interface can declare their own type parameters after the name: `U map<U>(...)`.
 2. Methods in `extend` can also have method-level type parameters.
 3. Constraints on method-level type parameters are written in the method's `where` clause; inference, monomorphization, and recursion limits are the same as for free functions. A method `where` can also constrain type parameters of the outer type/interface/`extend` target (for example `Vector<T>.clone() const where T: copyable(T)`); such outer constraints are checked at the call site against the receiver's actual type arguments, and if unsatisfied a diagnostic is reported at the call site without instantiating/building that method body. Outer constraints on constructors work the same way: they are checked at the construction call and at implicit conversion call sites against the target's actual type arguments; if unsatisfied a diagnostic is reported (naming the unsatisfied `where`), and that constructor does not participate in implicit conversion and its body is not built.
-4. Method-level generic methods in an interface are only statically callable: they do not enter the itable, and calling through `dynamic I` is a compile error (S10.7.R02).
+4. Method-level generic methods in an interface are only statically callable: they do not enter the itable, and calling through `I` is a compile error (S10.7.R02).
 5. Method-level type parameters MUST NOT have the same name as the type declaration's type parameters or shadow outer parameters.
 6. Constructors do not support independent method-level type parameters (S10.3.R01.8); when needed, use a static factory method (static methods can use the outer type's type parameters). A constructor can write a `where` clause constraining outer type parameters (see S10.3.R02.2).
 7. Operator methods MUST NOT declare method-level type parameters (including type parameters and const value parameters); the operand type is determined by the concrete type, type-level generic, or interface.
-8. struct/class static methods can declare method-level type parameters (2026-12-07); interface static methods are likewise supported (including generic default bodies, 09 S09.3.R02.10). Static methods still have no `this`, use static dispatch, do not enter the itable, and do not support `dynamic I`; a non-overloaded static method without method-level type parameters can be used as a function value (06 S06.2.R04.4), but a method-level generic static method cannot be used directly as a function value; constructors, operators, and lifecycle hooks still do not support method-level type parameters.
-9. Static members of an interface (09 S09.3.R02.10) are used only for static conformance/generic constraints and static calls through concrete types: when `T: I`, they can be used as `T.static_method(...)` / `T op ...`; during monomorphization they are replaced by the concrete type and static members are resolved directly; static members do not enter the itable and are not called through `dynamic I`; resolution and explicit qualification are in 09 S09.4.R13.11.
+8. struct/class static methods can declare method-level type parameters (2026-12-07); interface static methods are likewise supported (including generic default bodies, 09 S09.3.R02.10). Static methods still have no `this`, use static dispatch, do not enter the itable, and do not support `I`; a non-overloaded static method without method-level type parameters can be used as a function value (06 S06.2.R04.4), but a method-level generic static method cannot be used directly as a function value; constructors, operators, and lifecycle hooks still do not support method-level type parameters.
+9. Static members of an interface (09 S09.3.R02.10) are used only for static conformance/generic constraints and static calls through concrete types: when `T: I`, they can be used as `T.static_method(...)` / `T op ...`; during monomorphization they are replaced by the concrete type and static members are resolved directly; static members do not enter the itable and are not called through `I`; resolution and explicit qualification are in 09 S09.4.R13.11.
 
 ### S10.3.R06 Generic type aliases
 
 1. Form: `type Name<T, ...> = TypeExpr;`, declared at unit top level.
 2. A type alias is **transparent**: `Name<int>` is completely identical to the expanded type and produces no new nominal type, layout, or ABI.
-3. Type parameter constraints are written in a `where` clause (`type Name<T> where T: constraint = TypeExpr;`); value parameters can only be `isize` and have no constraints; the alias body can reference other aliases, built-in types, generic instantiations, function types, `dynamic I`, and arrays.
+3. Type parameter constraints are written in a `where` clause (`type Name<T> where T: constraint = TypeExpr;`); value parameters can only be `isize` and have no constraints; the alias body can reference other aliases, built-in types, generic instantiations, function types, `I`, and arrays.
 4. Aliases cannot be used as value constructors; they have no fields/methods/`new` and cannot declare conformance.
 5. At the use site, aliases are expanded first, then type checking, constraint checking, and inference pattern matching are performed.
 6. Recursive aliases (direct or indirect) are a compile error; the expansion depth limit is 256 levels (consistent with generic instantiation), and exceeding it reports the same diagnostic.
@@ -302,7 +302,7 @@ Feature alignment with mainstream languages is in §14.1; when 0.1 does not do a
 5. Diagnostics include the instantiation chain and distinguish "recursion by value" from "depth limit exceeded".
 
 ### S10.5.R04 Generic interface values
-1. `dynamic I<int>` is a value type; each instantiation has its own unique instance identity (descriptor/itable; see `design_spec/runtime-abi.md` §14).
+1. `I<int>` is a value type; each instantiation has its own unique instance identity (descriptor/itable; see `design_spec/runtime-abi.md` §14).
 2. Dispatch tables of interfaces from different instantiations do not affect each other (`I<int>` and `I<String>` method dispatch do not overwrite each other).
 3. A class can implement multiple instantiations of a generic interface; a struct only satisfies statically, produces no interface value, and is not boxed.
 4. A generic interface can inherit a generic interface: `interface IList<T> : ISeq<T>`.
@@ -322,7 +322,7 @@ Feature alignment with mainstream languages is in §14.1; when 0.1 does not do a
 2. When the field type is a type parameter (`struct W<T> { T v; promote v; }`), the method/field set comes from the members **declared by the instantiated type itself** (same as ordinary field promotion); constraints neither provide nor restrict the member set. When instantiated with a type that has no promotable members (e.g. `int`), the set is empty — the declaration is allowed (proposal: the `--strict` warning is not yet implemented, S00.3.R02; same as S10.6.R06.4).
 3. A missing name in the whitelist/claim is an error per instantiation (`E_PROMOTE_CONFLICT` / `E_SEMA_UNKNOWN_NAME`); `-name` is a no-op on instantiations lacking that name and reports no error, otherwise one declaration could not cover all instances.
 4. For promoted methods/fields, `this` and `Self` are the **field type**, not the wrapper (03 S03.2.R03.9/R03.12); at instantiation the field type is substituted with this instance's type arguments, and the wrapper type does not participate in `Self` substitution.
-5. Promoted names do not participate in constraint satisfaction or `dynamic I` conversion: whether a generic argument satisfies `T: I` still follows 10 S10.6.R01, looking only at own conformance and visible evidence (03 S03.2.R03.11).
+5. Promoted names do not participate in constraint satisfaction or `I` conversion: whether a generic argument satisfies `T: I` still follows 10 S10.6.R01, looking only at own conformance and visible evidence (03 S03.2.R03.11).
 
 ---
 
@@ -334,9 +334,9 @@ Feature alignment with mainstream languages is in §14.1; when 0.1 does not do a
    - own conformance: `struct S : I` / `class C : I` at the type declaration, or a prelude built-in (S10.6.R07);
    - or there exists **visible** `extend T with I<Name = Type>;` evidence (`12-extension.md`).
 2. There is no structural/duck typing/implicit conformance.
-3. Both structs and classes can satisfy an interface; a struct only satisfies statically, a class can also be used as `dynamic I`.
+3. Both structs and classes can satisfy an interface; a struct only satisfies statically, a class can also be used as `I`.
 4. When declaring conformance, method shapes are checked; default methods are materialized per implementing type.
-5. Conformance that is undeclared or whose evidence is not visible cannot be used as an argument for `T: I`, nor converted to `dynamic I`.
+5. Conformance that is undeclared or whose evidence is not visible cannot be used as an argument for `T: I`, nor converted to `I`.
 6. If `J : I`, a visible J conformance also provides I's conformance (transitivity of interface inheritance).
 7. Own conformance is globally visible; retroactive conformance evidence is visible per `use`/effective visibility and is not transitive (12 S12.3.R04/S12.3.R05, 15 S15.6); type visibility does not imply evidence visibility.
 8. Generic bounds are checked at the **use/instantiation point** against visible evidence, resolving a unique witness for each obligation to form the witness set; monomorphized code is generated where the evidence is visible. Multiple visible witnesses are an ambiguity/duplicate error; choosing the nearest is not allowed.
@@ -382,7 +382,7 @@ Feature alignment with mainstream languages is in §14.1; when 0.1 does not do a
    | `packed_safe(T)` | T can be a field of a packed struct/union (02 S02.6.R03.2): scalar/enum/pointer, POD aggregate, static array; no RC/cleanup/hook, and no explicit `align(N)>1` (packed context) | Member constraints for packed fields/generic containers |
    | `union_member_safe(T)` | T can be a member of a non-packed union (02 S02.6.R03.2, 03 S03.4.R02.1): on top of `packed_safe`, allows POD members with explicit `align(N)>1`; packed unions still accept only `packed_safe` | Member constraints for unions/generic unions |
    | `is_value(T)` | Value storage: scalar, pointer, enum, struct (including `String`, `Box`, `Rc`, `Arc`, `Weak`, `WeakArc`), union, static array, variant | Inline storage, array elements, pass-by-value; a union's `T()` yields the zero value |
-   | `is_reference(T)` | Reference storage: class, `dynamic I`, dynamic array `T[]` | Shared/RC storage, reference semantics; weak/new/interface conversion are provided by `is_class` |
+   | `is_reference(T)` | Reference storage: class, `I`, dynamic array `T[]` | Shared/RC storage, reference semantics; weak/new/interface conversion are provided by `is_class` |
    | `is_class(T)` | T is a class | `new T(...)`, weak, identity, interface value conversion; implies `is_reference` |
    | `is_const(T)` | T is declared as `const class` / `const struct` (11 S11.4.R03); a declaration-level predicate, with no structural inference; a `const T` view inherits the underlying T | Recognize declaration-level immutable types; does not mean deep immutability, `sendable`/`shareable`, or thread safety |
    | `sendable(T)` | T's ownership/destruction can be safely transferred across tasks/threads (full structural inference and library type rules in 16 S16.1.R08: scalar/POD/static array/struct-variant with all fields, shareable shared class, conditional library types, parallel String) | Cross-task/thread entry points, channel send, container constraints |
@@ -399,7 +399,7 @@ Feature alignment with mainstream languages is in §14.1; when 0.1 does not do a
 5. `&` means all hold, `|` means any holds; for `|`, the capability set is the intersection.
 6. A constraint consisting only of predicates (such as `T: is_pod(T)`) unlocks only that predicate's capabilities and provides no field/method members.
 7. Implications between predicates can be used for capability inference: `is_pod ⇒ is_value & copyable & has_default & nothrow_moveable & nothrow_default & nothrow_assignable`; `is_class ⇒ is_reference`; `is_reference ⇒ copyable`. The reverse does not hold.
-8. `sendable(T)` / `shareable(T)` / `const_shareable(T)` are defined by 16 (the old draft name `syncable` is uniformly `shareable`); `sendable(T)` means **ownership/destruction can be safely transferred across tasks**, independent of copy/move; **sending by value** additionally requires `copyable(T) | movable(T)` (see 16 for details). For `is_reference` on `dynamic I` / `T[]`, its capability boundary (weak/new only for `is_class`) is in Open questions. `atomic_scalar(T)` / `atomic_integer(T)` only filter the set of types and do not establish conformance; `atomic_integer ⇒ atomic_scalar`, and no other predicates (`sendable`/`is_pod`/`copyable`, etc.) change because of them.
+8. `sendable(T)` / `shareable(T)` / `const_shareable(T)` are defined by 16 (the old draft name `syncable` is uniformly `shareable`); `sendable(T)` means **ownership/destruction can be safely transferred across tasks**, independent of copy/move; **sending by value** additionally requires `copyable(T) | movable(T)` (see 16 for details). For `is_reference` on `I` / `T[]`, its capability boundary (weak/new only for `is_class`) is in Open questions. `atomic_scalar(T)` / `atomic_integer(T)` only filter the set of types and do not establish conformance; `atomic_integer ⇒ atomic_scalar`, and no other predicates (`sendable`/`is_pod`/`copyable`, etc.) change because of them.
 
 ### S10.6.R04 Default methods and conformance
 
@@ -430,7 +430,7 @@ Feature alignment with mainstream languages is in §14.1; when 0.1 does not do a
 ### S10.6.R07 Built-in type conformance
 
 1. Conformance of built-in scalars, static arrays, dynamic arrays, etc. with standard interfaces is a **compiler intrinsic**, provided by the compiler/preloaded declarations; it cannot be expressed in user source with generic `extend<T>` (12 S12.3.R01).
-2. The compiler checks the built-in members and semantics corresponding to these intrinsics: arithmetic, comparison, subscript, `length`. A static array's `IConstIndex`/`IIndex` conformance is a static intrinsic: `length()` is a compile-time dimension, zero runtime/zero header; it produces no `dynamic I`/boxing and does not change C layout/ABI.
+2. The compiler checks the built-in members and semantics corresponding to these intrinsics: arithmetic, comparison, subscript, `length`. A static array's `IConstIndex`/`IIndex` conformance is a static intrinsic: `length()` is a compile-time dimension, zero runtime/zero header; it produces no `I`/boxing and does not change C layout/ABI.
 3. Built-in integers/`bool`/enum and `String`'s `IEqual`/`IHash` (`std.interfaces` / `std.hash`) as well as `IFormattable` (`std.core.fmt`) are compiler intrinsics (`String` provides the corresponding member methods; scalars materialize to built-in comparison/hash writes in generic bodies); other library types declare conformance in their own unit; generic library types write `: I<...>` at the type declaration rather than using generic `extend`.
 4. Built-in conformance is intrinsic/global evidence with zero cost; it produces no boxing or runtime lookup.
 5. Users MAY declare a retroactive conformance from a **concrete** built-in type to a local interface when evidence visibility permits (`12-extension.md`); they cannot write a generic blanket extension.
@@ -454,15 +454,15 @@ Feature alignment with mainstream languages is in §14.1; when 0.1 does not do a
 
 1. Method signatures containing `Self`, and methods whose default method body needs the concrete implementer, are **static-only members**; they do not enter the itable.
 2. Members with method-level type parameters are also **static-only members**; they can only be called statically through a concrete type.
-3. Other members are dynamically dispatchable members; the method set of `dynamic I` is a subset of them.
-4. Calling a static-only member through `dynamic I` is a compile error; other members of the same interface can still be dispatched.
-5. Any interface can serve as `dynamic I`; when all members are static-only it can still be used as a value (identity/null), with no callable methods.
+3. Other members are dynamically dispatchable members; the method set of `I` is a subset of them.
+4. Calling a static-only member through `I` is a compile error; other members of the same interface can still be dispatched.
+5. Any interface can serve as `I`; when all members are static-only it can still be used as a value (identity/null), with no callable methods.
 6. See 09 S09.4.R08 for detailed rules.
 
 ### S10.7.R03 Nesting of `Self`
 1. `Self` can appear in type arguments, arrays, pointers, `Option`/`Result`, `ref`, and function/delegate types (`Option<Self>`, `Self[]`, `Self*`, `I<Self>`, `Result<Self, E>`).
 2. Members containing nested `Self` are static-only members; other members are unaffected.
-3. `Self` MUST NOT appear in interface inheritance lists, an interface's own type parameter constraints, or type-level declarations; `dynamic Self` is not allowed.
+3. `Self` MUST NOT appear in interface inheritance lists, an interface's own type parameter constraints, or type-level declarations; `Self` is not allowed.
 4. During monomorphization, `Self` is recursively substituted with the implementer type; the instantiated product is an ordinary method.
 5. When a default method body uses a nested `Self` (local, return, argument passing), that member is static-only.
 6. Constraints on method-level type parameters MAY use `Self`; that member is static-only.
@@ -480,8 +480,8 @@ Feature alignment with mainstream languages is in §14.1; when 0.1 does not do a
 
 ### S10.8.R02 Dynamic values
 
-1. After a class implements `I<int>` / `Fixed<int, 4>`, a unit where the evidence is visible can convert it to the corresponding `dynamic I<int>` / `dynamic Fixed<int, 4>`; structs do not box.
-2. The itable of `dynamic I<int>` is generated per instantiation (including value arguments); slots are numbered by concrete signature.
+1. After a class implements `I<int>` / `Fixed<int, 4>`, a unit where the evidence is visible can convert it to the corresponding `I<int>` / `Fixed<int, 4>`; structs do not box.
+2. The itable of `I<int>` is generated per instantiation (including value arguments); slots are numbered by concrete signature.
 3. The itables of `I<int>` and `I<String>` coexist and do not overwrite each other.
 4. The RC, null, and identity rules for interface values are the same as in 05.
 
@@ -489,14 +489,14 @@ Feature alignment with mainstream languages is in §14.1; when 0.1 does not do a
 1. The `is`/`as` target of a generic interface/class MUST write out all type arguments and const value arguments (0.1 does not do target inference).
 2. Each monomorphized instance (class/interface) has a unique instance identity (descriptor/itable); `is`/`as` compare instance identity, O(1).
 3. At runtime, type arguments need not be reified per instance; the instance identity is already encoded in the descriptor.
-4. Interface inheritance: `dynamic IList<int>` can be checked/converted to `dynamic ISeq<int>` along the inheritance relation.
+4. Interface inheritance: `IList<int>` can be checked/converted to `ISeq<int>` along the inheritance relation.
 5. Unbound type parameters cannot be `is`/`as` targets.
 6. The same instance across units has the same identity (shared descriptor/itable).
 7. `as` failure throws `TypeCastException` (`Exception`); null passes through, and the left-operand capability rules are the same as in 05.
 
 ### S10.8.R04 Variance
 1. Generic instances are **invariant** by default: `I<int>` and `I<long>` have no subtype relation; value arguments 4 and 5 are also different instances.
-2. Relations produced by interface inheritance are preserved: `IList<int> : ISeq<int>`, `dynamic IList<int>` → `dynamic ISeq<int>`.
+2. Relations produced by interface inheritance are preserved: `IList<int> : ISeq<int>`, `IList<int>` → `ISeq<int>`.
 3. Monomorphization introduces no covariance/contravariance; when a different instance is needed, convert/reimplement explicitly.
 
 
@@ -521,7 +521,7 @@ Compile errors MUST be reported:
 - Specialization, generic `extern`;
 - `class D<T> : Base<T>`;
 - Generic declaration `export`;
-- Calling non-dispatchable members through `dynamic I`;
+- Calling non-dispatchable members through `I`;
 - Bare type annotation omitting arguments (not supported in 0.1).
 
 Run time:
@@ -601,7 +601,7 @@ class IntSeq : ISeq<int> {
     int at(isize i) const { ... }
 }
 
-dynamic ISeq<int> s = new IntSeq();
+ISeq<int> s = new IntSeq();
 int n = s.length();
 ```
 
@@ -642,7 +642,7 @@ interface IClone {
     Self[] clone_all() const;
 }
 
-// dynamic IClone is legal; maybe_clone / clone_all are static-only members
+// IClone is legal; maybe_clone / clone_all are static-only members
 ```
 
 ### 13.10 Generic constraint example
@@ -691,7 +691,7 @@ T first<T, N: isize>(T[N] a) {
 | Type parameters (types/functions/interfaces/variants) | All | Supported |
 | Constraints + logical expressions + predicates | Rust/C#/Swift | Supported |
 | Inference (call/construction/`new`/expected type) | Most | Supported (except bare type annotations) |
-| Generic interface values / dynamic dispatch | Java/C#/Rust | Supported (`dynamic I<T>`) |
+| Generic interface values / dynamic dispatch | Java/C#/Rust | Supported (`I<T>`) |
 | Retroactive conformance | Rust/C# (impl) | Supported (evidence by use) |
 | Method-level generics | Java/C#/Rust/Swift/Kotlin | Supported (static-only in interfaces) |
 | Generic type aliases | Rust/C#/Kotlin/TS/Swift | Supported |
@@ -703,7 +703,7 @@ T first<T, N: isize>(T[N] a) {
 
 ### 14.2 Specific questions
 
-1. Capability boundaries of `is_reference` for `dynamic I` and `T[]` (weak/new only for `is_class`).
+1. Capability boundaries of `is_reference` for `I` and `T[]` (weak/new only for `is_class`).
 2. Action determination and diagnostic details for `copyable` / `movable` (RC fields / `nocopy` / `nomove` / manual hooks).
 3. Capability intersection semantics of predicates in `|` (current definition: `|` takes the intersection).
 4. Whether bare type annotation inference (`Box b = ...`) will be added in a later version.

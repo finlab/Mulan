@@ -389,7 +389,7 @@ MU_TEST(mir, lowers_dynamic_interface_dispatch) {
   LoweredMir lowered(
       "interface Shape { int area() const; }\n"
       "class R : Shape { int v; R(int x) { v = x; } int area() const { return v; } }\n"
-      "int apply(dynamic Shape s) { return s.area(); }\n"
+      "int apply(Shape s) { return s.area(); }\n"
       "int main() { R r = new R(7); return apply(r) - 7; }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
@@ -457,7 +457,7 @@ MU_TEST(mir, reference_counts_dynamic_interface_values) {
   LoweredMir lowered(
       "interface I { int get() const; }\n"
       "const class C : I, Exception { private int v; C(int x) { v = x; } int get() const { return v; } }\n"
-      "int helper() { C c = new C(1); dynamic I d = c; return d.get(); }\n"
+      "int helper() { C c = new C(1); I d = c; return d.get(); }\n"
       "int main() { return helper(); }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
@@ -470,7 +470,7 @@ MU_TEST(mir, lowers_dynamic_is_and_as) {
   LoweredMir lowered(
       "interface I { int get() const; }\n"
       "const class A : I, Exception { private int v; A(int x) { v = x; } int get() const { return v; } }\n"
-      "int main() { A a = new A(5); dynamic I d = a; A e = d as A; "
+      "int main() { A a = new A(5); I d = a; A e = d as A; "
       "return if d is A { 1 } else { 0 }; }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());

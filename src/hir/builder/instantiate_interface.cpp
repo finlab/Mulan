@@ -180,7 +180,9 @@ TypeId HirBuilder::instantiate_interface(
            left.is_const == right.is_const;
   };
   for (const ast::TypeExpr* super : declaration->supers) {
-    const TypeId lowered = super != nullptr ? lower_type(*super) : types_.error_type();
+    TypeId lowered = super != nullptr ? types_.unqualified(lower_type(*super))
+                                      : types_.error_type();
+    if (types_.is_dynamic_interface(lowered)) lowered = types_.info(lowered).element;
     if (types_.is_interface(lowered)) {
       supers.push_back(lowered);
       if (const std::vector<InterfaceSig>* inherited = interface_signatures(lowered);

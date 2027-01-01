@@ -6690,6 +6690,30 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 967 — 2027-01-01
+
+Remove the `dynamic` keyword and make an interface name a direct storage type.
+
+- Lexical/syntax: removed the `dynamic` keyword (`dynamic` is now an ordinary identifier), the
+  `dynamic` type prefix, AST/directive `is_dynamic` flags, and the `dynamic` grammar production;
+  the old spelling `dynamic I` is rejected with a parse diagnostic.
+- Type lowering: a bare interface name (`I`, `I<Args>`, qualified/alias/generic interface) lowers
+  to the interface value type (`DynamicInterface`, displayed as the interface name) and is valid in
+  all runtime storage positions (locals, parameters, returns, fields, arrays, generic type
+  arguments); constraint positions still resolve to the static interface declaration. Only a class
+  implementation converts to `I`; structs are not boxed and are rejected.
+- Interface-identity positions unwrap the interface value type back to the declaration interface
+  (constraints, conformance/inheritance/`extend`, `catch`, `is`/`as`, static method calls); generic
+  interface inference propagates `contains_infer` through `DynamicInterface` and unifies/substitutes
+  it. The directive layout resolver now registers interface declarations (including generic
+  interfaces), so `sizeof(I)`/`alignof(I)`/predicates such as `is_reference(I)` and
+  `sizeof(IGetter<int>)` work in `#if`/`#assert`.
+- Migrated unit/regression tests, the Chinese and English language specs, library/design specs,
+  and the conformance map; added regressions `bare_interface_storage`, `dynamic_identifier`,
+  `dynamic_spelling_removed`, and `struct_to_interface_value`. Full CTest 349/349.
+- Performance: syntax/type-lowering only; no new runtime or ABI cost (no L1 benchmark, no
+  faster/smaller claim).
+
 #### build 966 — 2027-01-01
 
 Fix the open build 965 review issue batch across stack-overflow cleanup, variant

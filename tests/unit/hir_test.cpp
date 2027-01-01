@@ -1107,7 +1107,7 @@ MU_TEST(hir, lowers_dynamic_interface_dispatch) {
       "interface Shape { int area() const; void scale(int f); }\n"
       "class Rect : Shape { int w, h; Rect(int a, int b) { w = a; h = b; } "
       "int area() const { return w * h; } void scale(int f) { w = w * f; } }\n"
-      "int apply(dynamic Shape shape) { shape.scale(2); return shape.area(); }\n"
+      "int apply(Shape shape) { shape.scale(2); return shape.area(); }\n"
       "int main() { Rect r = new Rect(2, 3); return apply(r) - 12; }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
@@ -1123,7 +1123,7 @@ MU_TEST(hir, lowers_dynamic_local_and_rc) {
       "int get() const { return v; } }\n"
       "class C : I { Flag f; C(Flag p) { f = p; } ~C() { f.bump(); } "
       "int get() const { return f.get(); } }\n"
-      "int helper(Flag f) { C c = new C(f); dynamic I d = c; return d.get(); }\n"
+      "int helper(Flag f) { C c = new C(f); I d = c; return d.get(); }\n"
       "int main() { Flag f = new Flag(); int a = helper(f); return f.get() - 1 + a; }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
@@ -1132,12 +1132,12 @@ MU_TEST(hir, lowers_dynamic_local_and_rc) {
 MU_TEST(hir, rejects_dynamic_interface_misuse) {
   CHECK(Lowered("interface Shape { int area() const; }\n"
                 "class Plain { int x; Plain() { x = 0; } }\n"
-                "int apply(dynamic Shape s) { return s.area(); }\n"
+                "int apply(Shape s) { return s.area(); }\n"
                 "int main() { Plain p = new Plain(); return apply(p); }\n")
             .reports(muc::DiagId::SemaTypeMismatch));
   CHECK(Lowered("interface Shape { int area() const; }\n"
                 "class R : Shape { int area() const { return 1; } }\n"
-                "int apply(dynamic Shape s) { return s.scale(2); }\n"
+                "int apply(Shape s) { return s.scale(2); }\n"
                 "int main() { R r = new R(); return apply(r); }\n")
             .reports(muc::DiagId::SemaUnknownName));
 }
@@ -1209,9 +1209,9 @@ MU_TEST(hir, downcasts_dynamic_interfaces) {
       "class A : J { int v; A(int x) { v = x; } int id() const { return v; } "
       "int size() const { return 5; } }\n"
       "class B : I { int v; B(int x) { v = x; } int id() const { return v; } }\n"
-      "int main() { A a = new A(3); dynamic I i = a; int r = 0; "
-      "if (i is J) { dynamic J j = i as J; r = r + j.size(); } "
-      "if (i is I) { r = r + 1; } B b = new B(4); dynamic I ib = b; "
+      "int main() { A a = new A(3); I i = a; int r = 0; "
+      "if (i is J) { J j = i as J; r = r + j.size(); } "
+      "if (i is I) { r = r + 1; } B b = new B(4); I ib = b; "
       "if (ib is J) { r = r + 100; } return r - 6; }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
@@ -1223,8 +1223,8 @@ MU_TEST(hir, upcasts_dynamic_interfaces) {
       "interface J : I { int size() const; }\n"
       "class Box : J { int v; Box(int x) { v = x; } int id() const { return v; } "
       "int size() const { return 1; } }\n"
-      "int use_i(dynamic I i) { return i.id(); }\n"
-      "int main() { Box b = new Box(6); dynamic J j = b; dynamic I i = j; "
+      "int use_i(I i) { return i.id(); }\n"
+      "int main() { Box b = new Box(6); J j = b; I i = j; "
       "return use_i(i) - 6; }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
@@ -1235,7 +1235,7 @@ MU_TEST(hir, synthesizes_interface_default_methods) {
   Lowered lowered(
       "interface Base { int get() const; int twice() const { return get() * 2; } }\n"
       "class Box : Base { int v; Box(int x) { v = x; } int get() const { return v; } }\n"
-      "int apply(dynamic Base b) { return b.twice(); }\n"
+      "int apply(Base b) { return b.twice(); }\n"
       "int main() { Box b = new Box(4); return apply(b) - 8; }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
@@ -1246,7 +1246,7 @@ MU_TEST(hir, checks_cross_unit_conformance) {
       "interface Shape { int area() const; }\n",
       "class Square : Shape { int s; Square(int x) { s = x; } "
       "int area() const { return s * s; } }\n"
-      "int apply(dynamic Shape x) { return x.area(); }\n"
+      "int apply(Shape x) { return x.area(); }\n"
       "int main() { Square q = new Square(3); return apply(q) - 9; }\n",
       true);
   CHECK(!lowered.diag.has_errors());
@@ -1266,7 +1266,7 @@ MU_TEST(hir, inherits_interface_methods_and_conformance) {
       "interface NamedBox : Named { int size() const; }\n"
       "class Box : NamedBox { int v; Box(int x) { v = x; } "
       "int id() const { return v; } int size() const { return 1; } }\n"
-      "int apply(dynamic Named n) { return n.id(); }\n"
+      "int apply(Named n) { return n.id(); }\n"
       "int main() { Box b = new Box(4); return apply(b) - 4; }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
@@ -1945,8 +1945,8 @@ MU_TEST(hir, inherits_generic_interfaces) {
       "interface Named<T> : Base<T> { String name(); }\n"
       "class Item : Named<int> { int value; Item(int v) { this.value = v; } "
       "int get() { return this.value; } String name() { return \"item\"; } }\n"
-      "int read(dynamic Named<int> n) { return n.get() + (n.name().length() as int); }\n"
-      "int main() { Item item = new Item(7); dynamic Named<int> n = item; "
+      "int read(Named<int> n) { return n.get() + (n.name().length() as int); }\n"
+      "int main() { Item item = new Item(7); Named<int> n = item; "
       "return read(n) - 11; }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
@@ -1969,8 +1969,8 @@ MU_TEST(hir, lowers_generic_interfaces) {
       "interface Getter<T> { T get(); }\n"
       "class IntBox : Getter<int> { int value; "
       "IntBox(int v) { this.value = v; } int get() { return this.value; } }\n"
-      "int read(dynamic Getter<int> g) { return g.get(); }\n"
-      "int main() { IntBox b = new IntBox(9); dynamic Getter<int> g = b; "
+      "int read(Getter<int> g) { return g.get(); }\n"
+      "int main() { IntBox b = new IntBox(9); Getter<int> g = b; "
       "return read(g) - 9; }\n");
   CHECK(!lowered.diag.has_errors());
   CHECK(!lowered.verify().has_value());
@@ -2314,7 +2314,7 @@ MU_TEST(hir, hooks_and_operators_use_ref_parameters) {
   Lowered interface_ref(
       "interface I { void f(ref int x); }\n"
       "class C : I { C() { } void f(ref int x) { x = x + 1; } }\n"
-      "int main() { C c = new C(); dynamic I i = c; int a = 1; i.f(a); "
+      "int main() { C c = new C(); I i = c; int a = 1; i.f(a); "
       "return a - 2; }\n");
   CHECK(!interface_ref.diag.has_errors());
   CHECK(!interface_ref.verify().has_value());
@@ -2399,14 +2399,14 @@ MU_TEST(hir, indexes_dynamic_interfaces) {
       "interface I { int operator[](isize i) const; }\n"
       "class C : I { int v; C(int x) { v = x; } "
       "int operator[](isize i) const { return v; } }\n"
-      "int main() { C c = new C(5); dynamic I i = c; return i[0] - 5; }\n");
+      "int main() { C c = new C(5); I i = c; return i[0] - 5; }\n");
   CHECK(!good.diag.has_errors());
   CHECK(!good.verify().has_value());
   Lowered ref_good(
       "interface I { ref int operator[](isize i); }\n"
       "class C : I { int v; C(int x) { v = x; } "
       "ref int operator[](isize i) { return v; } }\n"
-      "int main() { C c = new C(5); dynamic I i = c; "
+      "int main() { C c = new C(5); I i = c; "
       "// SAFETY: i is live\n unsafe { i[0] = 9; return i[0] - 9; } }\n");
   CHECK(!ref_good.diag.has_errors());
   CHECK(!ref_good.verify().has_value());
@@ -2414,7 +2414,7 @@ MU_TEST(hir, indexes_dynamic_interfaces) {
       "interface I { ref int operator[](isize i); }\n"
       "class C : I { int v; C(int x) { v = x; } "
       "ref int operator[](isize i) { return v; } }\n"
-      "int main() { C c = new C(5); dynamic I i = c; i[0] = 9; return 0; }\n");
+      "int main() { C c = new C(5); I i = c; i[0] = 9; return 0; }\n");
   CHECK(ref_unsafe.diag.has_errors());
 }
 
@@ -2438,7 +2438,7 @@ MU_TEST(hir, extends_conformance) {
       "interface I { int f() const; }\n"
       "class C { int v; C() { v = 5; } int f() const { return v; } }\n"
       "extend C with I;\n"
-      "int main() { C c = new C(); dynamic I ci = c; return ci.f() - 5; }\n");
+      "int main() { C c = new C(); I ci = c; return ci.f() - 5; }\n");
   CHECK(!good.diag.has_errors());
   CHECK(!good.verify().has_value());
   Lowered bad_target(
@@ -2716,7 +2716,7 @@ MU_TEST(hir, lowers_multidimensional_static_arrays) {
       "interface I { ref int operator[](isize i, isize j); }\n"
       "class C : I { int[2][2] d; "
       "ref int operator[](isize i, isize j) { return d[i][j]; } }\n"
-      "int main() { C c = new C(); dynamic I i = c; "
+      "int main() { C c = new C(); I i = c; "
       "// SAFETY: i is live\n unsafe { i[0, 1] = 5; return i[0, 1] - 5; } }\n");
   CHECK(!interface_operator.diag.has_errors());
   CHECK(!interface_operator.verify().has_value());
@@ -2946,7 +2946,7 @@ MU_TEST(hir, lowers_interface_and_generic_ref_returns) {
   Lowered interface_ref(
       "interface I { ref int get(); }\n"
       "class C : I { int v; C(int x) { v = x; } ref int get() { return v; } }\n"
-      "int main() { C c = new C(5); dynamic I i = c; "
+      "int main() { C c = new C(5); I i = c; "
       "// SAFETY: i is live\n unsafe { return i.get() - 5; } }\n");
   CHECK(!interface_ref.diag.has_errors());
   CHECK(!interface_ref.verify().has_value());
@@ -2960,7 +2960,7 @@ MU_TEST(hir, lowers_interface_and_generic_ref_returns) {
   Lowered unsafe_required(
       "interface I { ref int get(); }\n"
       "class C : I { int v; C(int x) { v = x; } ref int get() { return v; } }\n"
-      "int main() { C c = new C(5); dynamic I i = c; return i.get() - 5; }\n");
+      "int main() { C c = new C(5); I i = c; return i.get() - 5; }\n");
   CHECK(unsafe_required.diag.has_errors());
 }
 
@@ -3208,7 +3208,7 @@ MU_TEST(hir, checks_self_in_interfaces) {
 
   CHECK(!Lowered("interface I { Self clone() const; }\n"
                  "class C : I { C() {} C clone() const { return new C(); } }\n"
-                 "int main() { C c = new C(); dynamic I d = c; return 0; }\n")
+                 "int main() { C c = new C(); I d = c; return 0; }\n")
              .diag.has_errors());
 }
 
@@ -3417,7 +3417,7 @@ MU_TEST(hir, lowers_dynamic_is_and_as) {
       "interface I { int get() const; }\n"
       "const class A : I, Exception { private int v; A(int x) { v = x; } int get() const { return v; } }\n"
       "const class B : I, Exception { private int v; B(int x) { v = x; } int get() const { return v; } }\n"
-      "int main() { A a = new A(5); dynamic I d = a; int r = if d is A { 1 } else { 0 }; "
+      "int main() { A a = new A(5); I d = a; int r = if d is A { 1 } else { 0 }; "
       "A e = d as A; try { B bad = d as B; } catch (TypeCastException err) { r = r + 10; } "
       "return r + e.get() - 16; }\n");
   CHECK(!lowered.diag.has_errors());

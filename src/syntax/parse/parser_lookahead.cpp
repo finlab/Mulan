@@ -150,8 +150,7 @@ bool Parser::consume_greater() {
 
 bool Parser::at_function_start() const {
   const TokenKind kind = peek().kind;
-  // 'dynamic' starts a dynamic-interface type (`dynamic I`), which may be a top-level return type.
   return is_primitive_kind(kind) || kind == TokenKind::Identifier || kind == TokenKind::KwSelf ||
-         kind == TokenKind::KwRef || kind == TokenKind::KwConst || kind == TokenKind::KwDynamic;
+         kind == TokenKind::KwRef || kind == TokenKind::KwConst;
 }
 }  // namespace muc

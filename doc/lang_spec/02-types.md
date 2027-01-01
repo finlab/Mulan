@@ -16,7 +16,7 @@ This chapter defines:
 - primitive scalar types;
 - pointers;
 - static arrays;
-- dynamic RC arrays `T[]` / `T[][N]`;
+- RC arrays `T[]` / `T[][N]`;
 - type conversions;
 - type-related interface contracts;
 - the `packed` / `align(N)` layout modifiers and `packed_safe(T)`.
@@ -90,7 +90,7 @@ Semantics:
 - `T[]` satisfies `IConstIndex<T>` + `IIndex<T>`; `const T[]` satisfies only `IConstIndex<T>`.
 - `T[][N]` satisfies `IConstIndex<T[N]>` (mutable also satisfies `IIndex<T[N]>`); `const T[][N]` satisfies only `IConstIndex<T[N]>`.
 - Static `T[N]` satisfies `IConstIndex<T>`; static `T[2][N]` satisfies `IConstIndex<T[N]>`; `length()` is a compile-time constant in both cases.
-- Static array conformance is a compiler intrinsic/static mechanism: it does not produce `dynamic I`/boxing and does not change C storage/ABI.
+- Static array conformance is a compiler intrinsic/static mechanism: it does not produce `I`/boxing and does not change C storage/ABI.
 
 ### S02.2.R04 Subscript access
 
@@ -111,7 +111,7 @@ Semantics:
 10. A mutable array's subscript returns `ref`: `T[]` returns `ref T`, `T[][N]` returns `ref T[N]`, and `a[i]` of a static `T[2][N]` returns `ref T[N]`; it is readable and writable.
 11. A `const` view's subscript returns `const`: read-only, not assignable; the compiler may eliminate unnecessary copies (by reference/scalarization).
 12. `operator[]` of a read-only view corresponds to `T operator[] const` in the `IConstIndex` interface; for built-in arrays the compiler synthesizes both read-only and mutable views, and user types must match the interface's `const` qualification exactly (09 S09.4.R04).
-13. Dispatching `operator[]`'s `ref` return through `dynamic IIndex` is `unsafe` (09 S09.4.R08.11); static `T: IIndex`/concrete-type calls are safe per 06 S06.7's static rules.
+13. Dispatching `operator[]`'s `ref` return through `IIndex` is `unsafe` (09 S09.4.R08.11); static `T: IIndex`/concrete-type calls are safe per 06 S06.7's static rules.
 
 ### S02.2.R05 operator[] protocol
 
@@ -131,7 +131,7 @@ Semantics:
    parameter types (dual views may differ only by receiver `const` and return type).
 4. `operator[]=` is not provided; writing goes through `ref T operator[]`.
 5. User types may provide the protocol form at the same arity; interface contracts use an implicit receiver (`this`). Interface
-   `IConstIndex`/`IIndex` subscript protocols are still fixed to `isize`; `[]` dispatch on `dynamic I` also requires
+   `IConstIndex`/`IIndex` subscript protocols are still fixed to `isize`; `[]` dispatch on `I` also requires
    an `isize` parameter.
 6. Built-in `T[]` / `T[][N]` / static `T[N]` / `T[2][N]` are implemented by compiler-provided intrinsics and satisfy the corresponding interfaces; built-in arrays do not synthesize multi-subscript operators.
 
@@ -328,8 +328,8 @@ Semantics:
 5. **Pointer/function values**: `T*` and `const T*` → `const T*`; `null` and any pointer/function pointer/delegate → that pointer/function pointer/delegate type; other differing pointees (including `void*`) have no common type and an explicit `as` MUST be used (unsafe).
 6. **class/interface**:
    - Two different class handles have no common type (there is no class inheritance/upcast);
-   - a class handle and a `dynamic I` it can implicitly convert to → that interface value (09 S09.4.R09);
-   - `dynamic IA` and `dynamic IB` with `IA : IB` → `dynamic IB`;
+   - a class handle and a `I` it can implicitly convert to → that interface value (09 S09.4.R09);
+   - `IA` and `IB` with `IA : IB` → `IB`;
    - `null` and a class/interface handle → that handle/interface type; `null` and a pointer/function pointer/delegate → that type (see item 5); `null` and `null` → no common type.
 7. **Value types** (struct/variant/enum/static array): only the same type (const-compatible) has a common type; there is no implicit promotion, boxing, field merging, or user-defined conversion. Mixed elements of an array literal first compute the element common type per S02.2.R09 to get the array type; `Elements<T>` does not participate in the common type and is not covariant; static/dynamic arrays do not convert to each other.
 8. `void` does not participate in the common type; non-diverging value branches/arms/sections of `if` expressions, expression-form `match`, and `para` expressions MUST NOT be `void` (05 S05.1.R05); definitely diverging branches/arms/sections produce no value and are not subject to this rule; statement-form `match` does not require a common type.
@@ -499,7 +499,7 @@ int first_or(ref int[] xs, int fallback) {
 3. Through a `const` object, fields/elements MUST NOT be written; only const methods may be called (07/08/09).
 4. `const T*` / `const T[]` / `const T[][N]` are read-only views; the view itself can be rebound (unless top-level const).
 5. The elements of `const T[N]` are read-only; indexing `const T[]` returns `const T`.
-6. The read-only view of `const C` (class handle) / `const dynamic I` protects only the current access path, not the object identity; another non-const alias can still modify it.
+6. The read-only view of `const C` (class handle) / `const I` protects only the current access path, not the object identity; another non-const alias can still modify it.
 
 ### S02.5.R03 Prohibitions
 
@@ -627,7 +627,7 @@ Full rules for `const` fields, const methods, default member initializers, const
    - Scalars (integers/floating-point/`bool`/`char`/`byte`), enums, pointers/function pointers: true;
    - Static array `T[N]`: `packed_safe(T)`;
    - Ordinary struct/union: all fields are `packed_safe`, and there is no user destructor/manual lifetime, no RC/fields requiring cleanup, no explicit `align(N)>1`; true;
-   - `T[]`, `String`, `Box`/`Rc`/`Arc`/`Weak`/`WeakArc`, `class`/interface/`dynamic I`, `variant`, `Atomic`/`Mutex`/`SpinLock`/concurrent containers, any synchronization/RC type requiring alignment guarantees, any type with `align(N)>1`: false;
+   - `T[]`, `String`, `Box`/`Rc`/`Arc`/`Weak`/`WeakArc`, `class`/interface/`I`, `variant`, `Atomic`/`Mutex`/`SpinLock`/concurrent containers, any synchronization/RC type requiring alignment guarantees, any type with `align(N)>1`: false;
    - Other library types: derived from their fields; false when it cannot be proven, conservatively rejected.
    - **Members of a non-packed union** are checked with `union_member_safe(T)`: the same as `packed_safe`, except that member types with explicit `align(N) > 1` are allowed — the union adopts the member's alignment (03 S03.4.R03.5) and does not pack the member down, so it does not pose a packed unaligned-access risk. A `packed` union still uses only `packed_safe`, and explicitly aligned members are rejected.
 3. Packed fields may be read/written, copied, and compared by value; the compiler generates unaligned load/store for field access, and safe code does not produce UB because of this.
@@ -674,7 +674,7 @@ Full rules for `const` fields, const methods, default member initializers, const
 The following types are not expanded in this chapter:
 
 - function types / delegate / lambda (06);
-- `dynamic I` / interface values / object safety (09);
+- `I` / interface values / object safety (09);
 - `struct` / `class` / `enum` / `union` / `variant` (03/07/08/09);
 - generic types and constraints (10);
 - full conversion table, C ABI, function pointer ABI (17);
@@ -689,7 +689,7 @@ The built-in array, scalar, pointer, and const basic rules in this chapter have 
 The following details are owned by later chapters and are not reopened in this chapter:
 
 1. Function type / delegate / lambda ABI (06/17).
-2. `dynamic I` / interface values / object safety (09).
+2. `I` / interface values / object safety (09).
 3. Fields, methods, construction/destruction of `struct` / `class` / `enum` / `union` / `variant` (03/07/08/09).
 4. `const` fields, const methods, default member initializers (03/07/08/06).
 5. Generic types, nominal conformance, and compile-time predicates (10).

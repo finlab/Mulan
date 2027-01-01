@@ -74,7 +74,7 @@ This chapter does not specify:
 2. Extension method form: `D` MAY be a `struct`, `class`, or `variant`, a generic form `G<T, ...>`
    (built-in `Option<T>` / `Result<T, E>`, as well as user-defined generic `struct`/`class`, S12.4.R06),
    or an interface (non-generic `I`, or generic form `I<T, ...>`, S12.4.R08).
-3. `D` MUST NOT be `dynamic I`, a bare type parameter, a concrete generic interface instance (such as `extend ICursor<int>`),
+3. `D` MUST NOT be `I`, a bare type parameter, a concrete generic interface instance (such as `extend ICursor<int>`),
    or a target declared by `extend` itself.
 4. **The conformance form cannot target an interface**: `extend I with J;` remains a compile error;
    interface inheritance can only be written at the `interface J : I` declaration. Interfaces can only use the
@@ -103,10 +103,10 @@ This chapter does not specify:
 
 1. Within the visible scope of `extend D with I1, I2;`, `D` satisfies `I1, I2`, with the same effect as writing `D : I1, I2` at the declaration of `D`:
    - the `T: I` bound accepts `D`;
-   - a `D` handle can convert to `dynamic I`;
+   - a `D` handle can convert to `I`;
    - `is`/`as` match by interface conformance;
    - interface type patterns in `match` treat `D` as an implementer;
-   - the itable of `dynamic I` uses the existing public methods of `D`.
+   - the itable of `I` uses the existing public methods of `D`.
 2. `extend` only establishes conformance and does not add/override/reload members; `D`'s method set, fields, layout, destructor, and identity remain completely unchanged.
 3. When the required members/signatures of `I` are not satisfied, the `extend` declaration is a compile error; the error MUST point to the missing member.
 4. `extend` cannot change an existing conformance: when `D` already writes `: I` at its declaration, another `extend D with I` is duplicate evidence (S12.4.R03).
@@ -195,14 +195,14 @@ This chapter does not specify:
    generic target `I<T, ...>` MUST be a plain type parameter name, with a count matching the interface template (bound in template parameter order); a concrete generic interface
    instance (`extend I<int>`) and an interface template with value parameters are not supported for extension in 0.1.
 2. **Non-contract, static dispatch**: interface extension methods are not members of the interface, do not enter the interface signature set or
-   itable, cannot be called through `dynamic I`, and do not affect conformance checking or the implementer family of `is`/`as`/`match`;
+   itable, cannot be called through `I`, and do not affect conformance checking or the implementer family of `is`/`as`/`match`;
    implementing types do not need to provide a method for them. Extension methods do not change the target type's layout, ABI, identity,
    or drop.
 3. `Self` and interface type parameters: `Self` in the signature and method body refers to the concrete receiver type (the
    struct/class implementing that interface); the target type parameters of `extend I<T, ...>` bind to the arguments of the concrete interface instance.
    Methods MAY declare their own type parameters and constraints (rules same as S12.4.R05.6 / S12.4.R06).
 4. Applicability and calls: available for concrete struct/class receivers that statically satisfy `I` (direct conformance, visible `extend T with I` evidence, or via
-   interface inheritance); calling on `dynamic I` is an unknown-method error.
+   interface inheritance); calling on `I` is an unknown-method error.
    Call resolution priority: the receiver's own members (including implementations of interface contract/default methods on the concrete type) take priority;
    when a member of the same name exists, interface extension methods are not considered; otherwise interface extension methods and type extension methods have equal standing (both are non-member
    extensions): visible candidates undergo overload selection by arguments (duplicate identical signatures still report an error per the rules), and when none is visible, the diagnostic reports a missing `use`
@@ -226,7 +226,7 @@ This chapter does not specify:
 ### S12.4.R07 ABI / Runtime
 
 1. Conformance `extend` does not change `D`'s layout, size, alignment, C ABI, RC, identity, or drop.
-2. The itable of `dynamic I` is generated at compile time from `D`'s public methods; `extend` adds no observable behavior beyond runtime method-table entries.
+2. The itable of `I` is generated at compile time from `D`'s public methods; `extend` adds no observable behavior beyond runtime method-table entries.
 3. Precompiled modules MUST export visible `extend` evidence as module metadata; consumers can only use visible evidence (15/17).
 4. Conformance `extend` produces no runtime initialization/cleanup; extension methods produce only ordinary functions.
 
@@ -240,7 +240,7 @@ Compile errors MUST be reported for:
 - `extend<T>` or other declaration-level type parameters / generic blanket;
 - fields, constructors/destructors, operators, or static members appearing in an extension method block;
 - an extension method with the same name as an existing member method of the target, or duplicate declarations with the same signature and name within the same unit (or same interface in the same unit) (different parameter lists may overload); multiple visible same-signature candidates that are ambiguous at the call site;
-- the target not being struct/class/variant/interface, or being dynamic I / a bare type parameter / a concrete generic interface instance / a nonexistent type;
+- the target not being struct/class/variant/interface, or being I / a bare type parameter / a concrete generic interface instance / a nonexistent type;
 - the generic target not being a generic struct/class/interface, the target parameters not being plain type parameter names, a parameter count mismatch, or the target having value parameters;
 - an interface extension method declaring a `move` receiver on a class receiver;
 - no interface after `with`, or the interface not existing;
@@ -248,7 +248,7 @@ Compile errors MUST be reported for:
 - `extend D with I` not declared in the owning library of D or I (orphan rule, `E_EXTEND_ORPHAN`);
 - cross-library `extend D with SealedI` (sealed family constraint, `E_SEALED_IFACE_EVIDENCE`);
 - `D` lacking public members satisfying `I` (conformance form);
-- evidence not visible yet using `T: I`/`dynamic I` conversion;
+- evidence not visible yet using `T: I`/`I` conversion;
 - `extend` not at unit top level.
 
 `extend` itself does not produce UB; invisible evidence is a compile error.
@@ -268,7 +268,7 @@ interface IShow {
 extend Point with IShow;
 
 Point p = {1, 2};
-dynamic IShow s = p;      // OK, within the scope where the extend is visible
+IShow s = p;      // OK, within the scope where the extend is visible
 String t = s.show();
 ```
 
@@ -346,7 +346,7 @@ extend Empty with IShow;   // compile error: missing show()
 4. Whether finer-grained disambiguation is allowed when multiple evidences from different libraries are visible at once; 0.1 rejects them as duplicate/ambiguous for now.
 5. Follow-up support for qualified names of generic extension targets (`a.b.G<T>`; trailing consecutive segments/aliases per 15 S15.3.R03) and value-parameter targets (including generic interface extension targets).
 6. Whether extension methods may overload (same target type, same name, different parameters); 0.1 rejects them as duplicate declarations for now.
-7. Whether interface extension methods may be called on `dynamic I` (currently static-only, prohibited); entering the itable requires separate design.
+7. Whether interface extension methods may be called on `I` (currently static-only, prohibited); entering the itable requires separate design.
 
 ---
 
@@ -358,5 +358,5 @@ extend Empty with IShow;   // compile error: missing show()
 - **Extension methods are not members**: this avoids changing layout/ABI/itable, resolves calls statically, and corresponds one-to-one with free functions;
   when the type's semantics really need to change, the type definition should be modified.
 - **Interface extensions do not enter the contract**: `extend I<T> { ... }` only produces ordinary functions lazily instantiated per `(concrete receiver type, method)`,
-  and does not change the interface member set/itable/`dynamic I`; interface inheritance and mixins can still only be written at the interface declaration.
+  and does not change the interface member set/itable/`I`; interface inheritance and mixins can still only be written at the interface declaration.
 - **Evidence does not propagate**: consistent with the `use` visibility of 15, avoiding implicit propagation of conformance through signatures.

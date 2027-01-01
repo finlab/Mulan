@@ -34,7 +34,7 @@ This chapter does not specify:
 
 1. A method is declared as `ret name(params) { ... }`; methods MAY be overloaded by parameter types/patterns (06 S06.3.R01); 0.1 does not overload by return type/`noexcept`/`const`.
 2. `struct` / `class` methods are always statically dispatched; there is no `virtual`/`override`/`abstract`.
-3. Dynamic polymorphism is only through interface values / `dynamic I`.
+3. Dynamic polymorphism is only through interface values / `I`.
 4. `const` methods:
    - In `ret f() const`, `this` is a `const` view;
    - Fields MUST NOT be modified and non-const methods MUST NOT be called through a const `this`;
@@ -138,11 +138,11 @@ This chapter does not specify:
 ### S07.2.R07 Interfaces and generics
 1. Both `struct` and `class` can declare that they implement an interface:
    - `struct` satisfies statically and produces no interface value;
-   - `class` implements dynamically and can be used as a `dynamic I` value.
+   - `class` implements dynamically and can be used as a `I` value.
 2. The concrete rules are in 09 Interfaces.
 3. Each class independently declares interface conformance; no derived class inherits conformance.
 4. Generic parameters can be bounded by `T: I` and compile-time predicates (10 S10.6.R03); 0.1 does not add storage-mode/class bound atoms.
-5. Field member promotion (`promote`, 03 S03.2.R03) does not satisfy an interface: promoted methods/fields do not enter conformance (`: I` / `extend T with I`), do not enter itable/`dynamic I` dispatch, do not participate in generic bound satisfaction, and do not enter the extension method candidate set (03 S03.2.R03.11). Fields of generic `struct`/`class` resolve the promoted set **per instantiation** (03 S03.2.R03.12, 10), and diagnostics name the instantiated type.
+5. Field member promotion (`promote`, 03 S03.2.R03) does not satisfy an interface: promoted methods/fields do not enter conformance (`: I` / `extend T with I`), do not enter itable/`I` dispatch, do not participate in generic bound satisfaction, and do not enter the extension method candidate set (03 S03.2.R03.11). Fields of generic `struct`/`class` resolve the promoted set **per instantiation** (03 S03.2.R03.12, 10), and diagnostics name the instantiated type.
 
 ### S07.2.R08 `implicit` conversion constructors
 
@@ -165,7 +165,7 @@ This chapter does not specify:
    - A `const ref` parameter accepts lvalues, prvalues, and `move x` per 06 S06.1.R02; an argument (lvalue or prvalue) convertible via `implicit` construction is materialized into a full-expression temporary place and then bound to that `const ref` (`move x` bound to `const ref` does not move the source);
    - The conversion construction completes in one step without extra copy/move (`nomove` targets are usable; struct is constructed in place, class is equivalent to `new C(arg)`: the result is a newly allocated RC=1 object handle, and the temporary is held/released per class handle rules); exceptions during construction propagate normally.
 5. Allowed contexts: `T x = expr;` (T may be a struct or class type), function/method/constructor/`new` arguments, `return expr;`, aggregate field/named initialization values, array literal element initialization. Excluded: assignment statements `x = expr;`, operator resolution (06 S06.2.R03.5), generic bound satisfaction (10 exact match), `as`, interface conformance, `auto` deduction.
-6. Existing explicit prohibitions are unchanged (unless a specific type declaration explicitly marks `implicit`): `String` does not implicitly convert from a C pointer, `Option`/`Result` do not implicitly convert on error, and user types do not implicitly convert to `dynamic I`.
+6. Existing explicit prohibitions are unchanged (unless a specific type declaration explicitly marks `implicit`): `String` does not implicitly convert from a C pointer, `Option`/`Result` do not implicitly convert on error, and user types do not implicitly convert to `I`.
 
 ## 3. Initialization
 

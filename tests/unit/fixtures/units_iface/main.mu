@@ -7,7 +7,7 @@ class Square : Shape {
     int area() const { return s * s; }
 }
 
-int apply(dynamic Shape x) {
+int apply(Shape x) {
     return x.area();
 }
 

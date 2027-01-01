@@ -21,7 +21,7 @@ class C : I {
 int main() {
     // SAFETY: the test driver only writes to stdout through C stdio.
     unsafe {
-        dynamic I value = new C();
+        I value = new C();
         try {
             int result = value.get();
             printf(c"unexpected %d\n", result);

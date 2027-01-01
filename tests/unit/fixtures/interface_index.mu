@@ -23,11 +23,11 @@ class RefGetter : IRef {
 
 int main() {
     Getter g = new Getter(5);
-    dynamic IGet ig = g;
+    IGet ig = g;
     if ig[0] != 5 { return 1; }
 
     RefGetter r = new RefGetter(7);
-    dynamic IRef ir = r;
+    IRef ir = r;
     // SAFETY: ir refers to the live RefGetter object
     unsafe {
         if ir[0] != 7 { return 2; }

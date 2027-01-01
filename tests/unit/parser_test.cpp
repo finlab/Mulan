@@ -205,7 +205,7 @@ MU_TEST(parser, parses_dynamic_interface_types) {
   Parsed parsed(
       "interface Shape { int area() const; }\n"
       "class R : Shape { int area() const { return 1; } }\n"
-      "int apply(dynamic Shape s) { return s.area(); }\n"
+      "int apply(Shape s) { return s.area(); }\n"
       "int main() { R r = new R(); return apply(r); }\n");
   CHECK(!parsed.diag.has_errors());
 }

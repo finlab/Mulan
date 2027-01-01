@@ -43,7 +43,7 @@ The distinction between system/runtime and business exceptions is a semantic/lib
 Expected failures MUST NOT all be turned into exceptions; nor MUST system/runtime errors be silently aborted.
 
 4. **null is only a handle representation/state** (uninitialized/reset to null/weak underlying storage/C boundary/`as` pass-through); dereferencing null on a raw nullable class/interface/function/delegate throws `NullReferenceException` (`Exception`), which is a runtime error signal, not an absence API. Library/language built-in APIs that express absence/optionality always return `Option<T>` (StdLibSPEC constraint).
-5. **`Option<T>` uses null as the niche representation of `None` for nullable types T**: nullable types are defined in 02 S02.3.R08.2 — class/interface handle (including `dynamic I`), function pointer/function value, delegate, dynamic array `T[]`, raw pointer `T*`. `None` = null, and the x of `Some(x)` is non-null; `sizeof(Option<T>) == sizeof(T)` (no extra tag; multi-word representations such as `dynamic I`/delegate are determined by the first word of their null representation). `Some(null)` is forbidden: a construction with a statically known null is a compile error, and a dynamic null throws `NullReferenceException` at the construction point (if the niche encoding makes `Some(null)` unrepresentable, no runtime check is needed).
+5. **`Option<T>` uses null as the niche representation of `None` for nullable types T**: nullable types are defined in 02 S02.3.R08.2 — class/interface handle (including `I`), function pointer/function value, delegate, dynamic array `T[]`, raw pointer `T*`. `None` = null, and the x of `Some(x)` is non-null; `sizeof(Option<T>) == sizeof(T)` (no extra tag; multi-word representations such as `I`/delegate are determined by the first word of their null representation). `Some(null)` is forbidden: a construction with a statically known null is a compile error, and a dynamic null throws `NullReferenceException` at the construction point (if the niche encoding makes `Some(null)` unrepresentable, no runtime check is needed).
 
 ### S14.1.R02 Exception root (the single `Exception`)
 
@@ -63,7 +63,7 @@ interface Exception {}    // single exception root; both system errors and busin
 ### S14.1.R03 catch semantics
 
 1. `catch (C e)`: matches when the dynamic type is exactly class `C`, binding a class handle; there are no class subclasses. `C` MUST implement `Exception`.
-2. `catch (I e)`: matches when the dynamic type implements interface `I`, binding a `dynamic I` value; `I` can be `Exception`, a sub-interface of it, or another interface that the exception class also implements. The interface target MUST be potentially implemented by some legal exception branch, otherwise an unreachable diagnostic is issued.
+2. `catch (I e)`: matches when the dynamic type implements interface `I`, binding a `I` value; `I` can be `Exception`, a sub-interface of it, or another interface that the exception class also implements. The interface target MUST be potentially implemented by some legal exception branch, otherwise an unreachable diagnostic is issued.
 3. `catch (Exception e)` matches all legal exceptions (all system/runtime exceptions and user business exceptions); there are no sibling roots that need to be caught separately anymore. When only handling a specific class or sub-interface, catch the more specific type.
 4. **`catch (Throwable)` is not provided, and neither is `catch (...)`**; `catch` MUST bind an explicit class/interface type. Writing `catch (...)` is a compile error (`E_CATCH_ALL_REMOVED`); `Throwable` is not pre-provided, and `catch (Throwable)` is diagnosed as an unknown type.
 5. catch clauses are matched in written order; the catch variable is valid within its block; the exception object reference is released at the end of the block.
@@ -75,9 +75,9 @@ interface Exception {}    // single exception root; both system errors and busin
 
 ### S14.1.R04 throw/rethrow
 
-1. `throw expr;`: `expr` MUST be a `const class` handle (including a `const` view) or `dynamic I`; the dynamic type MUST be a `const class` implementing `Exception`. Cross-task throw/rethrow is handled as a one-shot reference transfer per S14.6.R01.8.
+1. `throw expr;`: `expr` MUST be a `const class` handle (including a `const` view) or `I`; the dynamic type MUST be a `const class` implementing `Exception`. Cross-task throw/rethrow is handled as a one-shot reference transfer per S14.6.R01.8.
    - When the static type is a concrete const class handle, legality MUST be checked at compile time; not implementing `Exception` reports `E_THROW_NOT_THROWABLE`, and a non-`const class` reports `E_THROWABLE_NOT_CONST`;
-   - When the static type is `dynamic I`, the compiler cannot prove the dynamic type; at run time, the dynamic type is checked at the `throw` point to be a legal const `Exception` implementation; failure throws `TypeCastException` (`Exception`); non-throwable/non-const objects MUST NOT be pushed into the exception mechanism.
+   - When the static type is `I`, the compiler cannot prove the dynamic type; at run time, the dynamic type is checked at the `throw` point to be a legal const `Exception` implementation; failure throws `TypeCastException` (`Exception`); non-throwable/non-const objects MUST NOT be pushed into the exception mechanism.
 2. Writing the `null` literal directly in `throw null;` is a compile error (`E_THROW_NULL`); a nullable class/interface value that evaluates to null dynamically throws `NullReferenceException` (`Exception`) at the `throw` point and MUST NOT terminate.
 3. An empty interface value/empty class handle cannot be a legal exception object; the runtime check rejects it.
 4. `throw;`: allowed only inside a catch block, rethrows the current exception; preserves the same object/dynamic type and does not copy.

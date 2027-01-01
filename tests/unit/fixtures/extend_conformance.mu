@@ -13,7 +13,7 @@ extend C with I;
 
 int main() {
     C c = new C();
-    dynamic I ci = c;
+    I ci = c;
     if ci.f() != 5 { return 2; }
     return 0;
 }

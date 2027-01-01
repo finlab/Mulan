@@ -20,7 +20,7 @@ class C : I {
 
 int helper(Flag f) {
     C c = new C(f);
-    dynamic I d = c;
+    I d = c;
     return d.get();
 }
 

@@ -33,13 +33,13 @@ Purpose: fixed terminology shared by the Chinese draft and the English translati
 | 引用语义 | reference semantics | Copying the handle; multiple references observe the same object |
 | 身份 | identity | Whether two references point to the same object; class `==` defaults to identity equality |
 | 接口 | interface | Nominal contract; types satisfy it by implementing it |
-| 动态接口类型 | dynamic interface type | `dynamic I`; stores at run time the type that implements the interface (syntax see 09) |
+| 动态接口类型 | dynamic interface type | `I`; stores at run time the type that implements the interface (syntax see 09) |
 | 动态接口值 | dynamic interface value | A value that can hold an interface implementation at run time; provided by class or explicit conversion, does not implicitly box a struct |
 | 静态满足 | static conformance | A struct satisfies an interface at compile time, producing no interface value |
 | 接口继承 | interface inheritance | `interface J : I`; J's method set includes I's |
 | 默认方法 | default method | A method inside an interface that has a method body |
-| 动态能力 | dynamic-capable | The property of interface members that allows them to enter the `dynamic I` itable; judged per member |
-| 可动态分派成员 | dispatchable member | A method callable through `dynamic I`; the signature does not contain `Self`, and the default body does not depend on the implementer |
+| 动态能力 | dynamic-capable | The property of interface members that allows them to enter the `I` itable; judged per member |
+| 可动态分派成员 | dispatchable member | A method callable through `I`; the signature does not contain `Self`, and the default body does not depend on the implementer |
 | 仅静态成员 | static-only member | A method that does not enter the itable and can only be called through a concrete type |
 | 实现者类型 | implementing type / `Self` | The final implementing type that `Self` refers to inside an interface |
 | 追溯 conformance | retroactive conformance | Declaration form `extend D with I1, I2;`; only declares the satisfaction relationship, does not add methods |

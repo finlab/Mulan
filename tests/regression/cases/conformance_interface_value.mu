@@ -20,7 +20,7 @@ int f<T>(T x) where T: IFormattable { return 1; }
 
 int main() {
     IShow s = new C();
-    dynamic IShow d = new C();
+    IShow d = new C();
     int a = f(s);
     int b = f(d);
     String s1 = f"{s}";

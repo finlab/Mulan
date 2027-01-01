@@ -22,12 +22,12 @@ class Item : Named<int> {
     }
 }
 
-int read(dynamic Named<int> n) {
+int read(Named<int> n) {
     return n.get() + (n.name().length() as int);
 }
 
 int main() {
     Item item = new Item(7);
-    dynamic Named<int> n = item;
+    Named<int> n = item;
     return read(n) - 11;
 }
