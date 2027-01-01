@@ -360,8 +360,12 @@ HirExprId HirBuilder::build_index(const ast::Expr& index, Span span) {
 
 std::optional<hir::HirPlace> HirBuilder::materialize_place(const ast::Expr& target) {
   bool enum_member_value = false;
-  if (target.kind == ast::NodeKind::Field) {
-    const auto& field = static_cast<const ast::FieldExpr&>(target);
+  const ast::Expr* target_inner = &target;
+  while (target_inner->kind == ast::NodeKind::Paren) {
+    target_inner = static_cast<const ast::ParenExpr&>(*target_inner).inner;
+  }
+  if (target_inner->kind == ast::NodeKind::Field) {
+    const auto& field = static_cast<const ast::FieldExpr&>(*target_inner);
     if (!field.arrow && field.base != nullptr &&
         field.base->kind == ast::NodeKind::Identifier) {
       const auto& base_name = static_cast<const ast::IdentifierExpr&>(*field.base).name;

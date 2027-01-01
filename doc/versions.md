@@ -6706,15 +6706,17 @@ lifecycle, parsing/directives, diagnostics, CLI, and the standard library.
   generic value-argument parsing, shared string-literal decoding, no small-integer
   promotion in directive/loader evaluation, loader-side layout/sizeof/offsetof/const
   evaluation, default-argument validation/caching, match exhaustiveness for full ranges,
-  qualified generic construction/variants, suppressed inference leak diagnostics, and
-  public evidence visibility checks.
+  qualified generic construction/variants, parenthesized enum-member constant receivers
+  (`(E.B).method()`), suppressed inference leak diagnostics, and public evidence
+  visibility checks.
 - Codegen/debug/CLI: pointer-arithmetic sign extension, float-to-int range checks,
   unsafe fn-pointer ABI flag, DWARF niche-variant/global/lambda fixes, UTF-8 Windows
   command lines, Windows exit-code normalization, float division/remainder IEEE behavior.
 - Standard library: OOM/null/borrow/overflow guards in `std.core`, `mem`, `rc`, `vector`,
   `deque`, `stack`, `hash_map`, `channel`, `sync`, `concurrent`, `cursors`, `string`,
   `locale`, and `datetime` fixes.
-- Tests: added `stack_overflow_catch_cleanup` and `variant_move_shell_no_ghost`; updated lexer/loader/directive unit tests
+- Tests: added `stack_overflow_catch_cleanup`, `variant_move_shell_no_ghost`, and
+  `enum_variant_const_method`; updated lexer/loader/directive unit tests
   and `generic_bound_xunit` visibility expectation. Full CTest 349/349.
 
 #### build 965 — 2026-12-30
