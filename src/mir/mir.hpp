@@ -10,6 +10,8 @@
 
 #include <cstdint>
 #include <optional>
+#include <unordered_map>
+#include <unordered_set>
 #include <variant>
 #include <vector>
 
@@ -516,6 +518,21 @@ struct DynamicCallStmt {
   UnwindEdge unwind;
 };
 
+// Queries on a `type_info` id, or extracts the concrete class id of an interface value.
+enum class TypeInfoQueryKind : std::uint8_t {
+  Size,
+  Align,
+  Id,
+  NamePtr,
+  NameLen,
+  Dynamic,
+};
+struct TypeInfoQueryStmt {
+  MirLocalId receiver;
+  MirLocalId destination;
+  TypeInfoQueryKind query = TypeInfoQueryKind::Size;
+};
+
 // Exceptions propagate through a pending flag: throws set it and return; every call site
 // branches to the innermost try handler or the function's unwind return.
 struct ExceptionPendingStmt {
@@ -662,7 +679,7 @@ using StmtData = std::variant<AssignStmt, ClearStmt, CallStmt, CheckBoundsStmt, 
                               AllocateStmt, FreeObjectStmt, MakeDynamicStmt,
                               DynamicUpcastStmt, DynamicIsStmt,
                               DynamicCastStmt,
-                              DynamicCallStmt, ExternStoreStmt,
+                              DynamicCallStmt, TypeInfoQueryStmt, ExternStoreStmt,
                               DelegateIsNullStmt,
                               DelegateEqualsStmt,
                               DynamicLengthStmt,
@@ -796,6 +813,11 @@ struct MirUnit {
   std::vector<Conformance> conformances;
   std::unordered_map<std::uint32_t, FuncId> destructors;
   std::vector<MirDefinedGlobal> defined_globals;
+  // Type ids referenced by `typeof`/`type_info` queries; codegen emits descriptors and a
+  // lookup table only for these plus any dynamically reachable interface implementers.
+  std::unordered_set<std::uint32_t> type_info_ids;
+  bool uses_type_info_query = false;
+  bool uses_dynamic_type_info = false;
   struct UnitInit {
     std::uint32_t unit = 0;
     FuncId init;

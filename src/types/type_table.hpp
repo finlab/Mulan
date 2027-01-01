@@ -55,6 +55,7 @@ enum class TypeKind : std::uint8_t {
   Weak,
   Const,
   Inference,
+  TypeInfo,
 };
 
 struct VariantAlt {
@@ -160,6 +161,7 @@ class TypeTable {
   [[nodiscard]] TypeId usize_type() const { return TypeId{static_cast<std::uint32_t>(TypeKind::USize)}; }
   [[nodiscard]] TypeId isize_type() const { return TypeId{static_cast<std::uint32_t>(TypeKind::ISize)}; }
   [[nodiscard]] TypeId null_type() const { return TypeId{static_cast<std::uint32_t>(TypeKind::Null)}; }
+  [[nodiscard]] TypeId type_info_type() const { return type_info_; }
 
   // Maps a source spelling (`int`, `usize`, ...) to its builtin type; empty for user names.
   [[nodiscard]] std::optional<TypeId> builtin_from(std::string_view name) const;
@@ -358,6 +360,9 @@ class TypeTable {
   [[nodiscard]] TypeId enum_underlying(TypeId id) const;
   [[nodiscard]] bool is_signed_enum(TypeId id) const;
   [[nodiscard]] bool is_null(TypeId id) const { return kind(id) == TypeKind::Null; }
+  [[nodiscard]] bool is_type_info(TypeId id) const {
+    return kind(id) == TypeKind::TypeInfo;
+  }
   [[nodiscard]] bool is_elements(TypeId id) const {
     if (!valid(id)) return false;
     const TypeId base = unqualified(id);
@@ -422,6 +427,7 @@ class TypeTable {
   TypeId thread_start_exception_{};
   TypeId stack_overflow_exception_{};
   TypeId self_type_{};
+  TypeId type_info_{};
   TypeId exception_interface_{};
 };
 

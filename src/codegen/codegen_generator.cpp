@@ -512,6 +512,7 @@ namespace codegen_detail {
       case TypeKind::Double: return llvm::Type::getDoubleTy(context_);
       case TypeKind::Null:
       case TypeKind::Pointer: return llvm::PointerType::getUnqual(context_);
+      case TypeKind::TypeInfo: return llvm::Type::getInt64Ty(context_);
       case TypeKind::Const: return type(info.element);
       // Builder-local variables are substituted before HIR is finalized.
       case TypeKind::Inference: return llvm::Type::getInt8Ty(context_);

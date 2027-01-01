@@ -589,7 +589,8 @@ class Verifier {
           if constexpr (std::is_same_v<T, hir::HirError>) {
             if (!types_.is_error(expr.type)) fail("error expression: type is not <error>");
           } else if constexpr (std::is_same_v<T, hir::HirIntLiteral>) {
-            if (!types_.is_integer(expr.type) && !types_.is_enum(expr.type)) {
+            if (!types_.is_integer(expr.type) && !types_.is_enum(expr.type) &&
+                types_.kind(expr.type) != TypeKind::TypeInfo) {
               fail("int literal: type is not an integer or enum");
             }
           } else if constexpr (std::is_same_v<T, hir::HirFloatLiteral>) {
@@ -838,6 +839,30 @@ class Verifier {
             }
             if (expr.type != info.alternatives[success_alt].payload[0]) {
               fail("question: result type is not the success payload");
+            }
+          } else if constexpr (std::is_same_v<T, hir::HirTypeInfoQuery>) {
+            verify_expr(function, data.value);
+            if (!error_.empty()) return;
+            if (!types_.is_type_info(unit_.expr(data.value).type)) {
+              fail("typeinfo query: receiver is not type_info");
+              return;
+            }
+            TypeId expected_type = types_.isize_type();
+            if (data.query == hir::TypeInfoQuery::Id) {
+              expected_type = types_.ulong_type();
+            } else if (data.query == hir::TypeInfoQuery::NamePtr) {
+              expected_type = types_.pointer_to(types_.char_type());
+            }
+            if (expr.type != expected_type) fail("typeinfo query: result type mismatch");
+          } else if constexpr (std::is_same_v<T, hir::HirDynamicTypeInfo>) {
+            verify_expr(function, data.value);
+            if (!error_.empty()) return;
+            if (!types_.is_interface_value(unit_.expr(data.value).type)) {
+              fail("dynamic typeinfo: receiver is not an interface value");
+              return;
+            }
+            if (!types_.is_type_info(expr.type)) {
+              fail("dynamic typeinfo: result is not type_info");
             }
           } else if constexpr (std::is_same_v<T, hir::HirDynamicUpcast>) {
             verify_expr(function, data.value);

@@ -299,7 +299,7 @@ std::optional<FuncId> HirBuilder::default_constructor_for(TypeId type, Span span
 
 void HirBuilder::declare_aliases() {
   static const std::unordered_set<std::string> reserved = {
-      "Elements", "Option", "Result", "Weak", "String", "Exception", "Self",
+      "Elements", "type_info", "Option", "Result", "Weak", "String", "Exception", "Self",
       "IndexException", "KeyException", "NullReferenceException", "TypeCastException",
       "BorrowConflictException", "InvalidOperationException",
       "ArithmeticException", "OutOfMemoryException", "ThreadStartException",

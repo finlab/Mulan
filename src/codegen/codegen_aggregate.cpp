@@ -117,6 +117,89 @@ namespace codegen_detail {
   }
 
 
+  llvm::StructType* Generator::typeinfo_struct_type() {
+    if (typeinfo_struct_ == nullptr) {
+      typeinfo_struct_ = llvm::StructType::get(
+          context_, {llvm::PointerType::getUnqual(context_),
+                     llvm::Type::getInt64Ty(context_), llvm::Type::getInt64Ty(context_),
+                     llvm::Type::getInt64Ty(context_), llvm::Type::getInt64Ty(context_)});
+    }
+    return typeinfo_struct_;
+  }
+
+  llvm::GlobalVariable* Generator::typeinfo_descriptor(TypeId type) {
+    const std::uint32_t key = type.value();
+    if (const auto found = typeinfo_descriptors_.find(key);
+        found != typeinfo_descriptors_.end()) {
+      return found->second;
+    }
+    std::string name = "null";
+    std::uint64_t size = 0;
+    std::uint64_t align = 1;
+    if (key != 0 && types_.valid(type)) {
+      name = std::string(types_.name(type));
+      const TypeInfo& info = types_.info(type);
+      size = (info.bits + 7) / 8;
+      align = info.align == 0 ? 1 : info.align;
+    } else if (key == 0) {
+      name = "null";
+    }
+    llvm::Constant* name_data =
+        llvm::ConstantDataArray::getString(context_, llvm::StringRef(name), true);
+    auto* name_type = llvm::ArrayType::get(llvm::Type::getInt8Ty(context_), name.size() + 1);
+    auto* name_global = new llvm::GlobalVariable(
+        *module_, name_type, true, llvm::GlobalValue::InternalLinkage, name_data,
+        "muc.typeinfo.name." + std::to_string(key));
+    name_global->setUnnamedAddr(llvm::GlobalValue::UnnamedAddr::Global);
+    llvm::Type* i64 = llvm::Type::getInt64Ty(context_);
+    auto* descriptor = new llvm::GlobalVariable(
+        *module_, typeinfo_struct_type(), true, llvm::GlobalValue::InternalLinkage,
+        llvm::ConstantStruct::get(typeinfo_struct_type(),
+                                  {name_global, llvm::ConstantInt::get(i64, name.size()),
+                                   llvm::ConstantInt::get(i64, size),
+                                   llvm::ConstantInt::get(i64, align),
+                                   llvm::ConstantInt::get(i64, key)}),
+        "muc.typeinfo." + std::to_string(key));
+    descriptor->setUnnamedAddr(llvm::GlobalValue::UnnamedAddr::Global);
+    typeinfo_descriptors_[key] = descriptor;
+    return descriptor;
+  }
+
+  llvm::Function* Generator::typeinfo_lookup() {
+    if (typeinfo_lookup_ != nullptr) return typeinfo_lookup_;
+    llvm::Type* ptr = llvm::PointerType::getUnqual(context_);
+    llvm::Type* i64 = llvm::Type::getInt64Ty(context_);
+    llvm::Function* function = llvm::Function::Create(
+        llvm::FunctionType::get(ptr, {i64}, false), llvm::GlobalValue::InternalLinkage,
+        "muc_typeinfo_lookup", *module_);
+    typeinfo_lookup_ = function;
+    std::vector<std::uint32_t> ids;
+    ids.push_back(0);
+    for (std::uint32_t id : unit_.type_info_ids) ids.push_back(id);
+    if (unit_.uses_dynamic_type_info) {
+      for (const mir::MirUnit::Conformance& conformance : unit_.conformances) {
+        ids.push_back(conformance.concrete.value());
+      }
+    }
+    std::sort(ids.begin(), ids.end());
+    ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+
+    llvm::IRBuilder<> builder(llvm::BasicBlock::Create(context_, "entry", function));
+    llvm::Value* id = function->getArg(0);
+    for (std::uint32_t entry : ids) {
+      llvm::BasicBlock* hit = llvm::BasicBlock::Create(context_, "typeinfo.hit", function);
+      llvm::BasicBlock* next = llvm::BasicBlock::Create(context_, "typeinfo.next", function);
+      llvm::Value* equal =
+          builder.CreateICmpEQ(id, llvm::ConstantInt::get(i64, entry));
+      builder.CreateCondBr(equal, hit, next);
+      builder.SetInsertPoint(hit);
+      builder.CreateRet(typeinfo_descriptor(TypeId{entry}));
+      builder.SetInsertPoint(next);
+    }
+    builder.CreateRet(typeinfo_descriptor(TypeId{0}));
+    return function;
+  }
+
   llvm::Function* Generator::class_drop(TypeId id) {
     const TypeId base = types_.unqualified(id);
     const auto found = drop_functions_.find(base.value());

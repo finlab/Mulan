@@ -488,6 +488,7 @@ primary           = literal
                   | "(", expression, ")"
                   | "new", new_suffix
                   | "sizeof", "(", ( type | expression ), ")"
+                  | "typeof", "(", ( type | expression ), ")"
                   | "alignof", "(", ( type | expression ), ")"
                   | "offsetof", "(", type, ",", identifier, ")"
                   | match_expression

@@ -240,6 +240,18 @@ struct HirDynamicCall {
   std::vector<HirExprId> args;  // excludes the implicit data pointer
 };
 
+// Compile-time/static type metadata queries on a `type_info` value (an id).
+enum class TypeInfoQuery : std::uint8_t { Size, Align, Id, NamePtr, NameLen };
+struct HirTypeInfoQuery {
+  HirExprId value;
+  TypeInfoQuery query = TypeInfoQuery::Size;
+};
+
+// Runtime concrete type of an interface value (`I.type_info()`): the value's class tag id.
+struct HirDynamicTypeInfo {
+  HirExprId value;
+};
+
 // `V.Alt(args...)`: one variant alternative with its payload written in declaration order.
 struct HirVariantConstruct {
   std::uint32_t alternative = 0;
@@ -358,7 +370,8 @@ using HirExprData =
                  HirCStringLiteral,
                  HirMakeDynamic,
                  HirFunctionValue, HirMakeCapturingDelegate, HirDynamicLength, HirNewArray, HirMakeDelegate, HirDelegateIsNull, HirDelegateEquals, HirGlobalAddress, HirIndirectCall, HirExternRead, HirQuestion,
-                 HirDynamicUpcast, HirDynamicIs, HirDynamicCast, HirDynamicCall, HirZero,
+                 HirDynamicUpcast, HirDynamicIs, HirDynamicCast, HirDynamicCall,
+                 HirTypeInfoQuery, HirDynamicTypeInfo, HirZero,
                  HirArrayData,
                  HirAddressOf,
                  HirDeref, HirUnary,

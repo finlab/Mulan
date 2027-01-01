@@ -24,6 +24,7 @@ std::optional<TypeId> TypeTable::builtin_from(std::string_view name) const {
   for (std::size_t i = 0; i <= static_cast<std::size_t>(TypeKind::Null); ++i) {
     if (types_[i].name == name) return TypeId{static_cast<std::uint32_t>(i)};
   }
+  if (type_info_.valid() && name == "type_info") return type_info_;
   return std::nullopt;
 }
 

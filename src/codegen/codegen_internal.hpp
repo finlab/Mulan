@@ -97,6 +97,11 @@ class Generator {
   llvm::Value* iface_vtable(const mir::MirUnit::Conformance& conformance);
   // Returns the itable for a runtime class tag; null when the class does not conform.
   llvm::Function* iface_table(TypeId interface_type);
+  // Type metadata descriptor for a type id, and the id -> descriptor lookup used by
+  // `type_info` queries. The descriptor/table are emitted only for referenced types.
+  llvm::StructType* typeinfo_struct_type();
+  llvm::GlobalVariable* typeinfo_descriptor(TypeId type);
+  llvm::Function* typeinfo_lookup();
   // Per-class drop: decrement the refcount; at zero run the user destructor, drop class-typed
   // fields, then free the object.
   llvm::Function* class_drop(TypeId id);
@@ -341,6 +346,9 @@ class Generator {
   std::unordered_map<std::uint32_t, llvm::Function*> aggregate_retain_fn_;
   std::unordered_map<std::uint64_t, llvm::GlobalVariable*> iface_tables_;
   std::unordered_map<std::uint32_t, llvm::Function*> iface_lookup_;
+  llvm::StructType* typeinfo_struct_ = nullptr;
+  std::unordered_map<std::uint32_t, llvm::GlobalVariable*> typeinfo_descriptors_;
+  llvm::Function* typeinfo_lookup_ = nullptr;
   std::unordered_map<std::string, llvm::GlobalVariable*> extern_globals_;
   llvm::Function* copy_hook_ = nullptr;
   llvm::Function* array_retain_hook_ = nullptr;

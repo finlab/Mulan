@@ -36,10 +36,11 @@ using namespace hir_detail;
 
 bool HirBuilder::check_shadowing_identifier(InternedString name, Span span,
                                             std::string_view kind) {
-  if (name.valid() && interner_.view(name) == "Elements") {
+  if (name.valid() &&
+      (interner_.view(name) == "Elements" || interner_.view(name) == "type_info")) {
     error(span, DiagId::SemaDuplicateName,
-          "'Elements' is a built-in identifier and cannot be declared as " +
-              std::string(kind));
+          "'" + std::string(interner_.view(name)) +
+              "' is a built-in identifier and cannot be declared as " + std::string(kind));
     return false;
   }
   return true;

@@ -635,6 +635,73 @@ HirExprId HirBuilder::build_sizeof_expression(const ast::Expr& expr, TypeId expe
   return make_error(expr.span);
 }
 
+HirExprId HirBuilder::build_typeof_expression(const ast::Expr& expr, TypeId expected) {
+  const auto finish = [&](HirExprId id) { return coerce(id, expected, expr.span); };
+  const auto add = [&](TypeId type, hir::HirExprData data) {
+    return unit_.add_expr(type, expr.span, std::move(data));
+  };
+  TypeId operand_type = types_.error_type();
+  if (expr.kind == ast::NodeKind::TypeofType) {
+    const auto& type = static_cast<const ast::TypeofTypeExpr&>(expr);
+    operand_type = type.type != nullptr ? lower_type(*type.type) : types_.error_type();
+  } else if (expr.kind == ast::NodeKind::TypeofExpr) {
+    const auto& type = static_cast<const ast::TypeofExpr&>(expr);
+    const auto inferred =
+        type.operand != nullptr ? sizeof_operand_type(*type.operand) : std::nullopt;
+    if (inferred.has_value()) {
+      operand_type = *inferred;
+    } else {
+      error(expr.span, DiagId::SemaUnknownType,
+            "cannot determine the type of the 'typeof' operand");
+      return make_error(expr.span);
+    }
+  }
+  if (types_.is_error(operand_type)) return make_error(expr.span);
+  if (types_.is_void(operand_type)) {
+    error(expr.span, DiagId::SemaVoidValue, "'typeof(void)' is not allowed");
+    return make_error(expr.span);
+  }
+  return finish(add(types_.type_info_type(),
+                    hir::HirIntLiteral{static_cast<std::uint64_t>(operand_type.value())}));
+}
+
+HirExprId HirBuilder::build_type_info_query(HirExprId value, hir::TypeInfoQuery query,
+                                            Span span) {
+  TypeId result = types_.isize_type();
+  if (query == hir::TypeInfoQuery::Id) {
+    result = types_.ulong_type();
+  } else if (query == hir::TypeInfoQuery::NamePtr) {
+    result = types_.pointer_to(types_.char_type());
+  }
+  return unit_.add_expr(result, span, hir::HirTypeInfoQuery{value, query});
+}
+
+HirExprId HirBuilder::build_type_info_name(HirExprId value, Span span) {
+  if (!string_type_.valid()) {
+    error(span, DiagId::SemaUnknownType,
+          "'type_info.name()' requires the prelude type 'String'");
+    return make_error(span);
+  }
+  resolve_string_contract();
+  if (!string_factory_.valid() || string_factory_.value() >= unit_.function_count()) {
+    return make_error(span);
+  }
+  const LocalId temp = add_local(
+      interner_.intern("$typeinfo_name" + std::to_string(match_counter_++)),
+      types_.type_info_type(), false, false, span, false);
+  pending_stmts_.push_back(
+      unit_.add_stmt(span, hir::HirAssign{hir::HirPlace{temp, {}}, value}));
+  const hir::HirPlace place{temp, {}};
+  const auto read = [&]() -> HirExprId {
+    return unit_.add_expr(types_.type_info_type(), span, hir::HirPlaceRead{place});
+  };
+  const HirExprId pointer =
+      build_type_info_query(read(), hir::TypeInfoQuery::NamePtr, span);
+  const HirExprId length =
+      build_type_info_query(read(), hir::TypeInfoQuery::NameLen, span);
+  return unit_.add_expr(string_type_, span, hir::HirCall{string_factory_, {pointer, length}});
+}
+
 HirExprId HirBuilder::build_offsetof_expression(const ast::Expr& expr, TypeId expected) {
   const auto finish = [&](HirExprId id) { return coerce(id, expected, expr.span); };
   const auto add = [&](TypeId type, hir::HirExprData data) {

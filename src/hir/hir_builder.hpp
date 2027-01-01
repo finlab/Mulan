@@ -465,6 +465,10 @@ class HirBuilder {
   [[nodiscard]] HirExprId build_cast_expression(const ast::Expr& expr, TypeId expected);
   [[nodiscard]] HirExprId build_question_expression(const ast::Expr& expr, TypeId expected);
   [[nodiscard]] HirExprId build_sizeof_expression(const ast::Expr& expr, TypeId expected);
+  [[nodiscard]] HirExprId build_typeof_expression(const ast::Expr& expr, TypeId expected);
+  [[nodiscard]] HirExprId build_type_info_query(HirExprId value, hir::TypeInfoQuery query,
+                                                Span span);
+  [[nodiscard]] HirExprId build_type_info_name(HirExprId value, Span span);
   [[nodiscard]] HirExprId build_offsetof_expression(const ast::Expr& expr, TypeId expected);
   [[nodiscard]] HirExprId build_new_expression(const ast::Expr& expr, TypeId expected);
   [[nodiscard]] HirExprId build_array_literal_expression(const ast::Expr& expr,

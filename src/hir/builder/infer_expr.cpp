@@ -615,6 +615,8 @@ std::optional<TypeId> HirBuilder::infer_expr_impl(const ast::Expr& expr, TypeId 
     case ast::NodeKind::SizeofType:
     case ast::NodeKind::SizeofExpr:
     case ast::NodeKind::Offsetof: return done(types_.isize_type());
+    case ast::NodeKind::TypeofType:
+    case ast::NodeKind::TypeofExpr: return done(types_.type_info_type());
     case ast::NodeKind::ArrayLiteral: {
       const auto& array = static_cast<const ast::ArrayLiteralExpr&>(expr);
       if (!array.bracketed) return done(std::nullopt);

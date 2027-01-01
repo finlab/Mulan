@@ -118,13 +118,13 @@ Notes:
 The following names MUST NOT be shadowed by user declarations; they may be builtin function/operator names rather than hard keywords:
 
 ```text
-sizeof alignof offsetof length Elements
+sizeof alignof offsetof typeof length Elements type_info
 copyable movable nothrow_moveable nothrow_default nothrow_assignable
 has_default is_pod packed_safe union_member_safe is_value is_reference is_class is_const
 sendable shareable const_shareable
 ```
 
-The latter group consists of compile-time predicates (10 S10.6.R03), used only in constraints, `#if`, and `std.comptime`; they are not keywords. `Elements` is the compiler-builtin read-only list view type name (02 S02.2.R10), and users MUST NOT declare a shadowing declaration.
+The latter group consists of compile-time predicates (10 S10.6.R03), used only in constraints, `#if`, and `std.comptime`; they are not keywords. `Elements` is the compiler-builtin read-only list view type name (02 S02.2.R10), `type_info` is the built-in read-only type information value type name (04 S04.6.R05), and `typeof` is a built-in primary expression; users MUST NOT declare a shadowing declaration.
 
 `alloc` / `realloc` / `free` are no longer global builtin identifiers: Mulan allocator primitives are provided by `std.mem` as `mu_alloc` / `mu_realloc` / `mu_free` / `alloc_aligned` / `free_aligned`, and require `use std.mem;`; they are isolated from `cstd`'s `malloc` / `realloc` / `free` (13/18). A `builtin` declaration does not imply unsafe; safety requirements are annotated per declaration/function.
 
@@ -137,7 +137,7 @@ thread async await spawn
 
 These words are not 0.1 keywords; when they appear in older code, the compiler MAY emit migration diagnostics, but MUST NOT treat them as language features.
 
-`where` / `typeof` are likewise not 0.1 keywords, but are reserved for future extensions and **cannot be used as identifiers** (in any position); using them is a compile error.
+`where` is likewise not a 0.1 keyword and remains reserved for a future extension; it **cannot be used as an identifier** (in any position). `typeof` is a built-in primary expression (04 S04.6.R05) and likewise **cannot be used as an identifier**; using them in identifier position is a compile error.
 
 ### S01.3.R04 Frozen contextual keywords
 

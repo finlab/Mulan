@@ -93,6 +93,9 @@ mir::MirUnit MirLowering::lower() {
     unit.conformances.push_back(std::move(lowered));
   }
   unit.entry_main = hir_.entry_main;
+  unit.type_info_ids = type_info_ids_;
+  unit.uses_type_info_query = uses_type_info_query_;
+  unit.uses_dynamic_type_info = uses_dynamic_type_info_;
   for (const hir::HirUnit::UnitInit& entry : hir_.unit_init_order) {
     unit.unit_init_order.push_back({entry.unit, entry.init, entry.cleanup});
   }

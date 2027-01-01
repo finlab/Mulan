@@ -135,6 +135,7 @@ S04.6.R01,04-expressions.md,`as` / `is`,partial,"as_fail_typecast,class_downcast
 S04.6.R02,04-expressions.md,`sizeof` / `alignof` / `offsetof`,partial,"arith_*,bitwise_*,cmp_*,cast_*",existing test family; per-rule audit pending
 S04.6.R03,04-expressions.md,`length`,partial,"arith_*,bitwise_*,cmp_*,cast_*",existing test family; per-rule audit pending
 S04.6.R04,04-expressions.md,`implicit` conversion constructors,partial,"implicit_ctor_*,implicit_class*,const_ref_prvalue",opt-in hard keyword; struct/class single-param; at most one user conversion; exact > builtin > implicit; allowed/excluded contexts (2026-12-15 decision 111; class conversion 2026-12-20 decision 150); const ref params bind prvalue/implicit temporaries to full-expression end (2026-12-29 decision 180)
+S04.6.R05,04-expressions.md,`typeof` / `type_info`,partial,"type_info_basic,type_info_unknown_member,typeof_void","static typeof(T)/typeof(expr); type_info name/size/align/id/equality; interface v.type_info() dynamic class id; null id 0; descriptors on demand (2027-01-02 decision 183)"
 S04.7.R01,04-expressions.md,calls,partial,"arith_*,bitwise_*,cmp_*,cast_*",existing test family; per-rule audit pending
 S04.7.R02,04-expressions.md,construction/new,partial,"arith_*,bitwise_*,cmp_*,cast_*",existing test family; per-rule audit pending
 S05.1.R01,05-control-flow.md,blocks and scopes,partial,"if_*,while_*,for_*,match_*",existing test family; per-rule audit pending; standalone block statement explicit; optional trailing ';' on last simple statement before '}' (2026-12-17 decision 131)

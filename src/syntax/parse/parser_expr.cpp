@@ -444,6 +444,71 @@ ast::Expr* Parser::parse_postfix() {
   return expr;
 }
 
+bool Parser::sizeof_like_type_operand() const {
+  // A builtin/qualified type spelling is a type operand; a value or a bare name is an
+  // expression operand (the latter may still resolve to a type in sema).
+  bool type_operand = false;
+  switch (peek().kind) {
+    case TokenKind::KwBool:
+    case TokenKind::KwByte:
+    case TokenKind::KwChar:
+    case TokenKind::KwConst:
+    case TokenKind::KwDouble:
+    case TokenKind::KwFloat:
+    case TokenKind::KwInt:
+    case TokenKind::KwIsize:
+    case TokenKind::KwLong:
+    case TokenKind::KwSelf:
+    case TokenKind::KwShort:
+    case TokenKind::KwUInt:
+    case TokenKind::KwULong:
+    case TokenKind::KwUShort:
+    case TokenKind::KwUsize:
+    case TokenKind::KwVoid: type_operand = true; break;
+    default: break;
+  }
+  // `sizeof(delegate (T) => R)`: a contextual delegate type operand.
+  if (!type_operand && peek().kind == TokenKind::Identifier &&
+      token_text(peek()) == "delegate" && peek(1).kind == TokenKind::LParen) {
+    type_operand = true;
+  }
+  // `sizeof(Buf<3>)` / `sizeof(genx.slot.Buf<3>)`: a (unit-qualified) generic type
+  // operand closes with `>` right before `)`. A `<` after a dotted name path is
+  // otherwise an expression comparison, so the matching `>` must be scanned.
+  if (!type_operand) {
+    const auto& tokens = tokens_.tokens;
+    std::size_t name = pos_;
+    while (name + 2 < tokens.size() &&
+           tokens[name].kind == TokenKind::Identifier &&
+           tokens[name + 1].kind == TokenKind::Dot &&
+           tokens[name + 2].kind == TokenKind::Identifier) {
+      name += 2;
+    }
+    if (name + 1 < tokens.size() &&
+        tokens[name].kind == TokenKind::Identifier &&
+        tokens[name + 1].kind == TokenKind::Less) {
+      int angle_depth = 0;
+      for (std::size_t i = name + 1; i < tokens.size(); ++i) {
+        const TokenKind kind = tokens[i].kind;
+        if (kind == TokenKind::Less) {
+          ++angle_depth;
+        } else if (kind == TokenKind::Greater) {
+          --angle_depth;
+        } else if (kind == TokenKind::ShiftRight) {
+          angle_depth -= 2;
+        }
+        if (angle_depth <= 0) {
+          type_operand = i + 1 < tokens.size() &&
+                         tokens[i + 1].kind == TokenKind::RParen;
+          break;
+        }
+        if (kind == TokenKind::RParen || kind == TokenKind::Semicolon) break;
+      }
+    }
+  }
+  return type_operand;
+}
+
 ast::Expr* Parser::parse_primary() {
   const Token& token = peek();
   switch (token.kind) {
@@ -609,74 +674,27 @@ ast::Expr* Parser::parse_primary() {
         if (!expect(TokenKind::RParen, "')'")) return nullptr;
         return program_.make<ast::OffsetofExpr>(finish(start), type, field);
       }
+      if (text == "typeof" && peek(1).kind == TokenKind::LParen) {
+        const Span start = token.span;
+        advance();  // typeof
+        advance();  // '('
+        if (sizeof_like_type_operand()) {
+          ast::TypeExpr* type = parse_type();
+          if (type == nullptr) return nullptr;
+          if (!expect(TokenKind::RParen, "')'")) return nullptr;
+          return program_.make<ast::TypeofTypeExpr>(finish(start), type);
+        }
+        ast::Expr* operand = parse_expression();
+        if (operand == nullptr) return nullptr;
+        if (!expect(TokenKind::RParen, "')'")) return nullptr;
+        return program_.make<ast::TypeofExpr>(finish(start), operand);
+      }
       if (text == "sizeof" || text == "alignof") {
         const Span start = token.span;
         const bool is_alignof = text == "alignof";
         advance();  // sizeof / alignof
         if (match(TokenKind::LParen)) {
-          // A builtin/qualified type spelling is a type operand; a value or a bare name is an
-          // expression operand (the latter may still resolve to a type in sema).
-          bool type_operand = false;
-          switch (peek().kind) {
-            case TokenKind::KwBool:
-            case TokenKind::KwByte:
-            case TokenKind::KwChar:
-            case TokenKind::KwConst:
-            case TokenKind::KwDouble:
-            case TokenKind::KwFloat:
-            case TokenKind::KwInt:
-            case TokenKind::KwIsize:
-            case TokenKind::KwLong:
-            case TokenKind::KwSelf:
-            case TokenKind::KwShort:
-            case TokenKind::KwUInt:
-            case TokenKind::KwULong:
-            case TokenKind::KwUShort:
-            case TokenKind::KwUsize:
-            case TokenKind::KwVoid: type_operand = true; break;
-            default: break;
-          }
-          // `sizeof(delegate (T) => R)`: a contextual delegate type operand.
-          if (!type_operand && peek().kind == TokenKind::Identifier &&
-              token_text(peek()) == "delegate" &&
-              peek(1).kind == TokenKind::LParen) {
-            type_operand = true;
-          }
-          // `sizeof(Buf<3>)` / `sizeof(genx.slot.Buf<3>)`: a (unit-qualified) generic type
-          // operand closes with `>` right before `)`. A `<` after a dotted name path is
-          // otherwise an expression comparison, so the matching `>` must be scanned.
-          if (!type_operand) {
-            const auto& tokens = tokens_.tokens;
-            std::size_t name = pos_;
-            while (name + 2 < tokens.size() &&
-                   tokens[name].kind == TokenKind::Identifier &&
-                   tokens[name + 1].kind == TokenKind::Dot &&
-                   tokens[name + 2].kind == TokenKind::Identifier) {
-              name += 2;
-            }
-            if (name + 1 < tokens.size() &&
-                tokens[name].kind == TokenKind::Identifier &&
-                tokens[name + 1].kind == TokenKind::Less) {
-              int angle_depth = 0;
-              for (std::size_t i = name + 1; i < tokens.size(); ++i) {
-                const TokenKind kind = tokens[i].kind;
-                if (kind == TokenKind::Less) {
-                  ++angle_depth;
-                } else if (kind == TokenKind::Greater) {
-                  --angle_depth;
-                } else if (kind == TokenKind::ShiftRight) {
-                  angle_depth -= 2;
-                }
-                if (angle_depth <= 0) {
-                  type_operand = i + 1 < tokens.size() &&
-                                 tokens[i + 1].kind == TokenKind::RParen;
-                  break;
-                }
-                if (kind == TokenKind::RParen || kind == TokenKind::Semicolon) break;
-              }
-            }
-          }
-          if (type_operand) {
+          if (sizeof_like_type_operand()) {
             ast::TypeExpr* type = parse_type();
             if (type == nullptr) return nullptr;
             if (!expect(TokenKind::RParen, "')'")) return nullptr;

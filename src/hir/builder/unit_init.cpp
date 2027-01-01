@@ -66,6 +66,8 @@ class InitScanner {
                                std::is_same_v<T, hir::HirDynamicUpcast> ||
                                std::is_same_v<T, hir::HirDynamicIs> ||
                                std::is_same_v<T, hir::HirDynamicCast> ||
+                               std::is_same_v<T, hir::HirTypeInfoQuery> ||
+                               std::is_same_v<T, hir::HirDynamicTypeInfo> ||
                                std::is_same_v<T, hir::HirUnionLiteral> ||
                                std::is_same_v<T, hir::HirConvert> ||
                                std::is_same_v<T, hir::HirCast>) {

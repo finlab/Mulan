@@ -6690,6 +6690,30 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 968 — 2027-01-02
+
+Add lightweight `typeof` and the `type_info` built-in value type.
+
+- `typeof(T)` / `typeof(expr)` returns a `type_info` value for the operand's static type
+  (unevaluated context; `typeof(void)` is a compile error). `type_info` exposes
+  `name() -> String`, `size()`/`align() -> isize`, `id() -> ulong`, and `==`/`!=` identity
+  comparison; `I.type_info()` returns the runtime concrete class id from an interface value's
+  class tag (null interface -> id 0 "null"). No field/method reflection is added.
+- Implementation: built-in `TypeKind::TypeInfo` (64-bit id), parser/AST `typeof` sharing the
+  `sizeof` type/expr operand check, HIR `HirTypeInfoQuery`/`HirDynamicTypeInfo` lowered to
+  `TypeInfoQueryStmt`; codegen emits per-type descriptors (name/len/size/align/id) and an
+  id lookup table only for referenced types and interface-reachable classes. `name()` uses
+  the existing `String.__from_static` contract.
+- Specs: added 04 S04.6.R05, updated 01 lexical reserved-word text, 00 decision 183, grammar,
+  rule map, and the English docs.
+- Reservations/safety: `type_info` cannot be shadowed by user declarations, `typeof` cannot be
+  used as an identifier, and pointer receivers (`p->name()`) follow the ordinary pointer-deref
+  `unsafe` rule.
+- Tests: added `type_info_basic`, `type_info_unknown_member`, `type_info_shadowed`,
+  `typeof_void`; full CTest 349/349.
+- Performance: programs that do not use `typeof`/`type_info` generate identical code; descriptor
+  metadata is emitted only on use (no L1 benchmark, no faster/smaller claim).
+
 #### build 967 — 2027-01-01
 
 Remove the `dynamic` keyword and make an interface name a direct storage type.

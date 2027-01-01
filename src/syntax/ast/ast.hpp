@@ -59,6 +59,8 @@ enum class NodeKind : std::uint8_t {
   NamedInit,
   SizeofType,
   SizeofExpr,
+  TypeofType,
+  TypeofExpr,
   MatchExpr,
   UnsafeValueExpr,
   Offsetof,
@@ -458,6 +460,20 @@ struct SizeofExpr final : Expr {
   SizeofExpr(Span span, bool is_alignof, Expr* operand)
       : Expr(NodeKind::SizeofExpr, span), is_alignof(is_alignof), operand(operand) {}
   bool is_alignof = false;
+  Expr* operand = nullptr;
+};
+
+// `typeof(T)`.
+struct TypeofTypeExpr final : Expr {
+  TypeofTypeExpr(Span span, TypeExpr* type)
+      : Expr(NodeKind::TypeofType, span), type(type) {}
+  TypeExpr* type = nullptr;
+};
+
+// `typeof(expr)`; the operand's static type is used and the operand is not evaluated.
+struct TypeofExpr final : Expr {
+  TypeofExpr(Span span, Expr* operand)
+      : Expr(NodeKind::TypeofExpr, span), operand(operand) {}
   Expr* operand = nullptr;
 };
 

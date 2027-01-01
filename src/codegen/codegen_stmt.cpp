@@ -694,6 +694,43 @@ namespace codegen_detail {
               result = builder.CreateCall(signature_type, entry, args);
             }
             if (data.has_destination) builder.CreateStore(result, slot(data.destination));
+          } else if constexpr (std::is_same_v<T, mir::TypeInfoQueryStmt>) {
+            const TypeId destination_type =
+                current_function_->locals[data.destination.value()].type;
+            llvm::Type* i64 = llvm::Type::getInt64Ty(context_);
+            if (data.query == mir::TypeInfoQueryKind::Dynamic) {
+              const TypeId receiver_type =
+                  current_function_->locals[data.receiver.value()].type;
+              llvm::Value* address = slot(data.receiver);
+              llvm::Value* tag = builder.CreateLoad(
+                  i64, builder.CreateStructGEP(type(receiver_type), address, 2));
+              builder.CreateStore(tag, slot(data.destination));
+            } else {
+              llvm::Value* id = builder.CreateLoad(i64, slot(data.receiver));
+              if (data.query == mir::TypeInfoQueryKind::Id) {
+                builder.CreateStore(id, slot(data.destination));
+              } else {
+                llvm::Value* descriptor =
+                    builder.CreateCall(typeinfo_lookup(), {id});
+                unsigned field = 0;
+                if (data.query == mir::TypeInfoQueryKind::Size) {
+                  field = 2;
+                } else if (data.query == mir::TypeInfoQueryKind::Align) {
+                  field = 3;
+                } else if (data.query == mir::TypeInfoQueryKind::NameLen) {
+                  field = 1;
+                }
+                llvm::Value* address =
+                    builder.CreateStructGEP(typeinfo_struct_type(), descriptor, field);
+                llvm::Type* storage = type(destination_type);
+                llvm::Value* loaded = builder.CreateLoad(
+                    field == 0 ? llvm::PointerType::getUnqual(context_) : i64, address);
+                if (loaded->getType() != storage) {
+                  loaded = builder.CreateIntCast(loaded, storage, false);
+                }
+                builder.CreateStore(loaded, slot(data.destination));
+              }
+            }
           } else if constexpr (std::is_same_v<T, mir::ExceptionPendingStmt>) {
             llvm::Value* pending = load_exc_pending(builder);
             builder.CreateStore(

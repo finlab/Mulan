@@ -376,7 +376,8 @@ HirExprId HirBuilder::build_binary_expression(const ast::BinaryExpr& binary, Typ
         types_.is_bool(operand_type) || types_.is_enum(operand_type) ||
         (identity_compare && (types_.is_class(operand_type) ||
                              types_.is_interface_value(operand_type) ||
-                             types_.is_dynamic_array(operand_type))) ||
+                             types_.is_dynamic_array(operand_type) ||
+                             types_.is_type_info(operand_type))) ||
         types_.is_error(operand_type)) {
       type = types_.bool_type();
     } else {

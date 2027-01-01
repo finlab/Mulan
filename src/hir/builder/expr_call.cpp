@@ -1151,6 +1151,51 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
                 "weak references only support 'upgrade()'");
           return make_error(expr.span);
         }
+        const TypeId receiver_base = types_.unqualified(receiver_type);
+        const auto read_receiver = [&]() -> HirExprId {
+          hir::HirPlace place = *receiver;
+          if (via_pointer) {
+            place.projections.push_back(hir::HirProjection{
+                hir::HirProjection::Kind::Deref, HirExprId{}, 0});
+          }
+          return unit_.add_expr(receiver_type, expr.span, hir::HirPlaceRead{place});
+        };
+        if (types_.is_type_info(receiver_base)) {
+          const std::string_view method = interner_.view(member.field);
+          if (!call.args.empty()) {
+            error(expr.span, DiagId::SemaArgumentCount,
+                  "'" + std::string(method) + "()' takes no arguments");
+            return make_error(expr.span);
+          }
+          const HirExprId value = read_receiver();
+          if (method == "name") return finish(build_type_info_name(value, expr.span));
+          if (method == "size") {
+            return finish(
+                build_type_info_query(value, hir::TypeInfoQuery::Size, expr.span));
+          }
+          if (method == "align") {
+            return finish(
+                build_type_info_query(value, hir::TypeInfoQuery::Align, expr.span));
+          }
+          if (method == "id") {
+            return finish(
+                build_type_info_query(value, hir::TypeInfoQuery::Id, expr.span));
+          }
+          error(expr.span, DiagId::SemaUnknownName,
+                "type_info has no member '" + std::string(method) +
+                    "'; supported members: name(), size(), align(), id()");
+          return make_error(expr.span);
+        }
+        if (types_.is_interface_value(receiver_base) &&
+            interner_.view(member.field) == "type_info") {
+          if (!call.args.empty()) {
+            error(expr.span, DiagId::SemaArgumentCount,
+                  "'type_info()' takes no arguments");
+            return make_error(expr.span);
+          }
+          const HirExprId value = read_receiver();
+          return finish(add(types_.type_info_type(), hir::HirDynamicTypeInfo{value}));
+        }
         if (const auto atomic_call = build_atomic_method_call(
                 call, member, *receiver, receiver_type, expr.span);
             atomic_call.has_value()) {

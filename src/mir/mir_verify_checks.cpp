@@ -84,7 +84,8 @@ namespace mir_verify_detail {
                                std::is_same_v<T, mir::ArrayElementAddressStmt> ||
                                std::is_same_v<T, mir::MakeCapturingDelegateStmt> ||
                                std::is_same_v<T, mir::MakeDelegateStmt> ||
-                               std::is_same_v<T, mir::DynamicLengthStmt>) {
+                               std::is_same_v<T, mir::DynamicLengthStmt> ||
+                               std::is_same_v<T, mir::TypeInfoQueryStmt>) {
             kill(data.destination);
             if constexpr (std::is_same_v<T, mir::CatchBindStmt>) {
               kill(data.value_destination);

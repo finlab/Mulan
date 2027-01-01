@@ -341,6 +341,16 @@ class Printer {
               text += operand(function, data.args[i]);
             }
             line(3, text + ")" + unwind_suffix(data.unwind));
+          } else if constexpr (std::is_same_v<T, mir::TypeInfoQueryStmt>) {
+            const char* const kind =
+                data.query == mir::TypeInfoQueryKind::Size    ? "size"
+                : data.query == mir::TypeInfoQueryKind::Align ? "align"
+                : data.query == mir::TypeInfoQueryKind::Id    ? "id"
+                : data.query == mir::TypeInfoQueryKind::NamePtr ? "name_ptr"
+                : data.query == mir::TypeInfoQueryKind::NameLen ? "name_len"
+                                                                 : "dynamic";
+            line(3, place(function, mir::Place{data.destination, {}}) + " = typeinfo." +
+                        kind + " " + place(function, mir::Place{data.receiver, {}}));
           } else if constexpr (std::is_same_v<T, mir::ExceptionPendingStmt>) {
             line(3, place(function, mir::Place{data.destination, {}}) + " = exc_pending");
           } else if constexpr (std::is_same_v<T, mir::SetExceptionPendingStmt>) {

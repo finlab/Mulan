@@ -251,6 +251,15 @@ Notes:
 4. A `const ref` parameter accepts lvalues, prvalues, and `move x` per 06 S06.1.R02/S06.3.R01.3. A raw prvalue, or an argument that requires an `implicit` construction conversion to `T`, is materialized into a full-expression temporary place and then bound to that `const ref` (lifetime until the end of the full expression; rebuilt on each evaluation in a loop condition, and the condition temporary is destroyed before entering the branch/loop body); `move x` bound to `const ref` does not move the source. `ref` still accepts only mutable lvalues.
 5. Existing explicit prohibitions remain unchanged (unless the declaration is explicitly marked `implicit`): `String` does not convert implicitly from a C pointer, `Option`/`Result` do not convert errors implicitly, and user types do not convert implicitly to `I`.
 
+### S04.6.R05 `typeof` and `type_info`
+
+1. `typeof(T)` / `typeof(expr)` is a built-in primary expression returning a `type_info` value for the operand's **static type**; `expr` is not evaluated (unevaluated context, like `sizeof`); `typeof(void)` is a compile error.
+2. `type_info` is a built-in read-only value type (a single-word type id; `sizeof(type_info)` equals the pointer width); its default/zero value denotes the null type (`id() == 0`, `name() == "null"`, size 0, align 1).
+3. `type_info` provides read-only members: `name() -> String` (canonical display name), `size() -> isize`, `align() -> isize`, `id() -> ulong`; `==`/`!=` compare type identity; no field/method reflection is provided.
+4. On an interface value, `v.type_info()` returns the concrete class's `type_info` at run time (from the interface value's class tag; 0.1 has no class inheritance, so this is the exact class); a null interface value returns the null type (id 0). Class/struct/array values use `typeof` for their static type.
+5. Descriptors are emitted on demand only for referenced types and for classes that can enter interface values; `id()` is an identity within one whole-program build/version, not a stable ABI across separate compilation or compiler versions; `type_info` MUST NOT cross the C ABI.
+6. `typeof` is currently evaluated only in expression position and is not available in `#if`/`#assert`; `where` remains reserved, `typeof` MUST NOT be used as an identifier, and `type_info` is a built-in type name that users MUST NOT shadow.
+
 ## 8. Calls / construction / new
 
 ### S04.7.R01 Calls

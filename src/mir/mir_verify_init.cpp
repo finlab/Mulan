@@ -285,6 +285,7 @@ namespace mir_verify_detail {
                 }
               } else if constexpr (std::is_same_v<T, mir::AllocateStmt> ||
                                    std::is_same_v<T, mir::MakeDynamicStmt> ||
+                                   std::is_same_v<T, mir::TypeInfoQueryStmt> ||
                                    std::is_same_v<T, mir::DynamicLengthStmt> ||
                                    std::is_same_v<T, mir::ArrayElementAddressStmt> ||
                                    std::is_same_v<T, mir::ExceptionPendingStmt> ||
@@ -613,6 +614,18 @@ namespace mir_verify_detail {
                                           initialized);
               } else if constexpr (std::is_same_v<T, mir::StackCheckStmt>) {
                 // No operands or destinations.
+              } else if constexpr (std::is_same_v<T, mir::TypeInfoQueryStmt>) {
+                if (data.receiver.valid() &&
+                    data.receiver.value() < function.locals.size()) {
+                  check_operand_initialized(
+                      function, function_index, b,
+                      mir::Operand{function.locals[data.receiver.value()].type,
+                                   mir::Place{data.receiver, {}}},
+                      initialized);
+                }
+                if (data.destination.valid()) {
+                  initialized[data.destination.value()] = true;
+                }
               } else {
                 for (const mir::Operand& arg : data.args) {
                   check_operand_initialized(function, function_index, b, arg, initialized);

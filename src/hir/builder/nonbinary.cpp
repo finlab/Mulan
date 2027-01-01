@@ -62,6 +62,8 @@ HirExprId HirBuilder::build_nonbinary_expression(const ast::Expr& expr, TypeId e
     case ast::NodeKind::Question: return build_question_expression(expr, expected);
     case ast::NodeKind::SizeofType: return build_sizeof_expression(expr, expected);
     case ast::NodeKind::SizeofExpr: return build_sizeof_expression(expr, expected);
+    case ast::NodeKind::TypeofType: return build_typeof_expression(expr, expected);
+    case ast::NodeKind::TypeofExpr: return build_typeof_expression(expr, expected);
     case ast::NodeKind::Offsetof: return build_offsetof_expression(expr, expected);
     case ast::NodeKind::New: return build_new_expression(expr, expected);
     case ast::NodeKind::ArrayLiteral: return build_array_literal_expression(expr, expected);

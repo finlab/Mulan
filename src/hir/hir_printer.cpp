@@ -391,6 +391,15 @@ class Printer {
             return "(as " + expr(data.value) + " " + type(data.concrete) + ")" + suffix;
           } else if constexpr (std::is_same_v<T, hir::HirMakeDynamic>) {
             return "(make-dynamic " + expr(data.value) + suffix;
+          } else if constexpr (std::is_same_v<T, hir::HirTypeInfoQuery>) {
+            const char* const kind = data.query == hir::TypeInfoQuery::Size   ? "size"
+                                     : data.query == hir::TypeInfoQuery::Align  ? "align"
+                                     : data.query == hir::TypeInfoQuery::Id     ? "id"
+                                     : data.query == hir::TypeInfoQuery::NamePtr ? "name_ptr"
+                                                                         : "name_len";
+            return std::string("(typeinfo ") + kind + " " + expr(data.value) + ")" + suffix;
+          } else if constexpr (std::is_same_v<T, hir::HirDynamicTypeInfo>) {
+            return "(dynamic-typeinfo " + expr(data.value) + ")" + suffix;
           } else if constexpr (std::is_same_v<T, hir::HirDynamicCall>) {
             std::string text = "(dcall " + expr(data.receiver) + " #" +
                                std::to_string(data.slot);

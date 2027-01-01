@@ -614,7 +614,7 @@ bool Parser::at_decl_statement() const {
   }
   // Builtin value/exception type names are not in `declared_types_` but still start a
   // declaration with pointer/array declarators (`String[] parts`).
-  if (type_name == "String" || type_name == "Exception" ||
+  if (type_name == "String" || type_name == "type_info" || type_name == "Exception" ||
       type_name == "IndexException" || type_name == "KeyException" ||
       type_name == "NullReferenceException" ||
       type_name == "TypeCastException" ||

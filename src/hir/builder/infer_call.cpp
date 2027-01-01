@@ -196,6 +196,15 @@ std::optional<TypeId> HirBuilder::infer_field_call_impl(const ast::CallExpr& cal
       call.args.empty()) {
     return option_variant_type(types_.info(receiver_unqualified).element, call.span);
   }
+  if (!member.arrow && call.args.empty() && types_.is_type_info(receiver_unqualified)) {
+    if (member_name == "name") return string_type_;
+    if (member_name == "size" || member_name == "align") return types_.isize_type();
+    if (member_name == "id") return types_.ulong_type();
+  }
+  if (!member.arrow && call.args.empty() && member_name == "type_info" &&
+      types_.is_interface_value(receiver_unqualified)) {
+    return types_.type_info_type();
+  }
   if (!member.arrow) {
     if (const auto owner = static_call_owner(*member.base); owner.has_value()) {
       const GenericMethodResolution generic =

@@ -127,7 +127,7 @@ InternedString Parser::intern(const Token& token) {
   if (text == "where" || text == "typeof") {
     error(token, DiagId::SemaUnsupported,
           "`" + std::string(text) +
-              "` is reserved for a future extension and cannot be used as an identifier");
+              "` is a reserved/builtin name and cannot be used as an identifier");
   }
   return interner_.intern(text);
 }

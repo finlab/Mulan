@@ -204,6 +204,7 @@ class Parser {
   ast::Expr* parse_multiplicative();
   ast::Expr* parse_unary();
   ast::Expr* parse_postfix();
+  [[nodiscard]] bool sizeof_like_type_operand() const;
   ast::Expr* parse_primary();
   ast::Expr* make_unary(Span span, ast::UnaryOp op, ast::Expr* operand);
   ast::Expr* make_binary(Span span, ast::BinaryOp op, ast::Expr* lhs, ast::Expr* rhs);

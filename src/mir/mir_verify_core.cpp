@@ -714,6 +714,38 @@ namespace mir_verify_detail {
                 if (!check_operand(function, arg, "dynamic call argument")) return;
               }
               if (!check_unwind_edge(function, data.unwind, "dynamic call")) return;
+            } else if constexpr (std::is_same_v<T, mir::TypeInfoQueryStmt>) {
+              if (!data.receiver.valid() || data.receiver.value() >= function.locals.size() ||
+                  !data.destination.valid() ||
+                  data.destination.value() >= function.locals.size()) {
+                fail("typeinfo query: local out of range");
+                return;
+              }
+              const TypeId receiver_type =
+                  types_.unqualified(function.locals[data.receiver.value()].type);
+              const TypeId destination_type =
+                  function.locals[data.destination.value()].type;
+              if (data.query == mir::TypeInfoQueryKind::Dynamic) {
+                if (!types_.is_interface_value(receiver_type)) {
+                  fail("typeinfo query: dynamic receiver is not an interface value");
+                }
+                if (!types_.is_type_info(destination_type)) {
+                  fail("typeinfo query: dynamic destination is not type_info");
+                }
+              } else {
+                if (!types_.is_type_info(receiver_type)) {
+                  fail("typeinfo query: receiver is not type_info");
+                }
+                TypeId expected = types_.isize_type();
+                if (data.query == mir::TypeInfoQueryKind::Id) {
+                  expected = types_.ulong_type();
+                } else if (data.query == mir::TypeInfoQueryKind::NamePtr) {
+                  expected = types_.pointer_to(types_.char_type());
+                }
+                if (destination_type != expected) {
+                  fail("typeinfo query: destination type mismatch");
+                }
+              }
             } else if constexpr (std::is_same_v<T, mir::ExceptionPendingStmt>) {
               if (!data.destination.valid() ||
                   data.destination.value() >= function.locals.size()) {

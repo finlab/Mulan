@@ -68,6 +68,13 @@ TypeTable::TypeTable(const TargetInfo& target)
   self_info.kind = TypeKind::Self;
   self_info.name = "Self";
   types_.push_back(std::move(self_info));
+  type_info_ = TypeId{static_cast<std::uint32_t>(types_.size())};
+  TypeInfo type_info;
+  type_info.kind = TypeKind::TypeInfo;
+  type_info.name = "type_info";
+  type_info.bits = pointer_bits_;
+  type_info.align = pointer_align_;
+  types_.push_back(std::move(type_info));
   // The single exception root and the language-provided concrete exception classes.
   exception_interface_ = interface_type("Exception", "Exception");
   index_exception_ = class_type("IndexException", {});

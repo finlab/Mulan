@@ -56,6 +56,9 @@ class MirLowering {
   void insert_class_rc(mir::MirUnit& unit);
   // Destructors run during unwinding with the pending flag cleared and restore it on return.
   void protect_destructors(mir::MirUnit& unit);
+  std::unordered_set<std::uint32_t> type_info_ids_;
+  bool uses_type_info_query_ = false;
+  bool uses_dynamic_type_info_ = false;
   // True when the type (at any depth, including static arrays and variant payloads) contains
   // a struct with a user destructor.
   [[nodiscard]] bool contains_user_destructor(TypeId type) const;
