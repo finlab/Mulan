@@ -49,7 +49,7 @@ Normative: MUST / MUST NOT / SHOULD / SHOULD NOT / MAY
 | UB-08 | Performing atomic operations on unsupported sizes or unaligned addresses; atomic operations on ordinary/unaligned memory | unsafe only | 16 S16.1.R05.3 |
 | UB-09 | FFI boundary violation: wrong pointer/length/ownership, allocation/free across families, wrong threading model, calling convention mismatch | unsafe/`extern` only | 17 S17.1.R01, S17.5.R01, S17.6.R01, S17.8.R01 |
 | UB-10 | Writing to a read-only object/read-only storage after `as` strips const | unsafe only | 11 S11.6.R01.2–3 |
-| UB-11 | promoted access through an invalid pointer: dangling, wrong type (object type mismatch after dereference), unaligned. null is not UB—the runtime check for promoted access throws `NullReferenceException` (see Section 3) | unsafe only (the author's assertion in `unsafe promote *p` no longer holds) | 03 S03.2.R03.13, S03.2.R03.9; 00 decision 54(c) (restored by decision 104, 2026-12-13) |
+| UB-11 | promoted access through an invalid pointer: dangling, wrong type (object type mismatch after dereference), unaligned. null is not UB—the runtime check for promoted access throws `NullReferenceException` (see Section 3) | unsafe only (the author's assertion in `unsafe promote *p` no longer holds) | 03 S03.2.R03.10, S03.2.R03.6; 00 decision 54(c) (restored by decision 104, 2026-12-13) |
 | UB-12 | Structural modification of a sequence while iterating through an unsafe/raw view or an unchecked custom cursor (inserting/removing elements, reallocation, invalidating element references); in safe code, for layout-mutable containers the borrow guard throws `BorrowConflictException` at structural-modification entry points (fixed-storage array snapshots do not invalidate and have no guard) | unsafe / unchecked only | 05 S05.2.R04.3, S05.2.R04.11–15 |
 | UB-13 | The root is destroyed, moved, or reallocated during a borrow via unsafe/FFI; safe code is rejected by the compiler | unsafe bypass only | 06 S06.7.R02 |
 | UB-14 | Writing a non-trivial element through a raw pointer/`ptr()`, bypassing retain/release/destruction | unsafe only | 02 S02.4.R06.4 |
@@ -72,7 +72,7 @@ The following failures throw a concrete built-in `Exception` subclass in safe co
 | Scenario | Standard error class | Related rules |
 |---|---|---|
 | Array index out of bounds | `IndexException` | 02, 14 S14.3.R01 |
-| Calling a null class/interface/function/delegate; `length()`/`ptr()`/subscript on a null `T[]`; a class/interface field or an `unsafe promote *p` pointer field being null during promoted access | `NullReferenceException` | 08 S08.2.R02, 06, 02 S02.2.R08.4, 03 S03.2.R03.9/13 |
+| Calling a null class/interface/function/delegate; `length()`/`ptr()`/subscript on a null `T[]`; a class/interface field or an `unsafe promote *p` pointer field being null during promoted access | `NullReferenceException` | 08 S08.2.R02, 06, 02 S02.2.R08.4, 03 S03.2.R03.6/10 |
 | Integer division by zero, `MIN / -1` | `ArithmeticException` | 04 S04.5.R01 |
 | Signed overflow / invalid shift (with overflow checks enabled) | `ArithmeticException` | 04 S04.5.R01 |
 | `as` / dynamic type check failure | `TypeCastException` | 05/14 |

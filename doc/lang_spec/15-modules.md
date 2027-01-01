@@ -199,7 +199,7 @@ This chapter does not specify:
 8. Signature closure is only **one level**: it does not recursively enter the member types of the referenced types themselves. The private field types of `T` and the method parameter types of `T` are not brought in automatically.
 9. A type alias is treated as a declaration with the visibility of its declaration; type-level declarations directly referenced in its definition enter the closure (one level), and MUST satisfy the signature visibility rules.
 10. Signature closure does not include conformance evidence (S15.6).
-11. **`promote` declarations enter module metadata**: a `promote` declaration on a type is exported along with the type (required to resolve promoted names across units, 03 S03.2.R03.10); promoted members are **part of the type's effective calling surface**, but they are not top-level symbols, do not enter the signature closure, and do not produce names that can be `use`d. The effective visibility of a promoted member = min(effective visibility of the wrapper type/unit, effective visibility of the promoted member) (S15.4.R03.8).
+11. **`promote` declarations enter module metadata**: a `promote` declaration on a type is exported along with the type (required to resolve promoted names across units, 03 S03.2.R03.7); promoted members are **part of the type's effective calling surface**, but they are not top-level symbols, do not enter the signature closure, and do not produce names that can be `use`d. The effective visibility of a promoted member = min(effective visibility of the wrapper type/unit, effective visibility of the promoted member) (S15.4.R03.8).
 
 ### S15.4.R02 No `public use`
 
@@ -228,7 +228,7 @@ This chapter does not specify:
    - Exception: the conformance of a public type implementing an internal/private interface is not part of the public signature, so the interface type is allowed to be lower than the type's visibility; signatures of implementing members still follow the above rules.
 6. Signature closure can only shrink/maintain visibility, never expand visibility through signature closure.
 7. 0.1 already has three levels of top-level visibility (unit/library/public); the member level has no library-only, and library-level APIs are provided by public members of internal types/functions.
-8. **Promoted members**: effective visibility = min(effective visibility of the wrapper type/unit, effective visibility of the promoted member) (03 S03.2.R03.10); the effective visibility of a promoted member is computed from its visibility on the field type, and does not widen because of `promote`. `promote` itself is naturally public (03 S03.2.R03.1), but the member level still only has `public`/`private` (item 3): when the effective visibility of the field type or its members is lower than the wrapper, promoted names likewise do not exceed that upper bound.
+8. **Promoted members**: effective visibility = min(effective visibility of the wrapper type/unit, effective visibility of the promoted member) (03 S03.2.R03.7); the effective visibility of a promoted member is computed from its visibility on the field type, and does not widen because of `promote`. `promote` itself is naturally public (03 S03.2.R03.1), but the member level still only has `public`/`private` (item 3): when the effective visibility of the field type or its members is lower than the wrapper, promoted names likewise do not exceed that upper bound.
 
 ---
 
@@ -298,7 +298,7 @@ Precedence: **this unit > explicit `use` > implicit signature names**. Explicit 
 
 ### S15.6.R04 promote and evidence
 
-1. `promote` produces **no** conformance evidence and does not change the visibility of any existing evidence: it only declares the type's calling/access surface (03 S03.2.R03.11).
+1. `promote` produces **no** conformance evidence and does not change the visibility of any existing evidence: it only declares the type's calling/access surface (03 S03.2.R03.8).
 2. Promoted members do not participate in evidence visibility determination: `T: I` checks, `I` conversions, and generic instantiation still only look at intrinsic conformance and visible `extend ... with ...` evidence (S15.6.R01/R02, 10 S10.6.R01).
 3. Using promoted names across units requires the `promote` declaration to be visible with the type metadata (S15.4.R01.11); this is metadata visibility, not evidence visibility; the two do not substitute for each other.
 

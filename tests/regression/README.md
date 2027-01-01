@@ -56,8 +56,8 @@ A fifth batch covers interface temporaries and exceptions (`is_rvalue_release`,
 and generic-instance lifecycle hooks (`generic_instance_hooks`).
 
 A promote batch covers field member promotion (`promote_*`): default public methods,
-`all` fields, absolute and incremental selections, global claims (`=this` / `=field`),
-class/interface fields, pointer fields (`unsafe promote *p`, safe call sites
+`all` fields, outer-member shadowing (own/interface winners with the field path still
+reachable), class/interface fields, pointer fields (`unsafe promote *p`, safe call sites
 without an enclosing `unsafe` block, null checks), wrapper bodies using the
 field path instead of promoted names, generic per-instantiation resolution,
 function-valued fields, ref returns, const receivers, and the

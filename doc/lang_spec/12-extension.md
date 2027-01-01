@@ -155,13 +155,12 @@ This chapter does not specify:
 6. The method's own type parameters are inferred at the call site from argument types (including structural inference); bounds are checked per 10, and inference failure or unsatisfied
    bounds are a compile error. Instances are monomorphized by `(target type, method name, type arguments)` and reused.
 7. An extension method's own parameter types and return type are resolved per ordinary method rules; `ref`/`const ref` parameters follow 06/07.
-8. **No overlap with promoted names**: an extension declaration that shares a name with a promoted member on the receiver type is a declaration error—promoted names MUST be strictly disjoint from
-   extension method names (03 S03.2.R03.7); a wrapper author can use `-name` (or omit that name from the absolute list)
-   to exclude promoted names, after which the extension declaration is legal; extensions are not own/interface and cannot be suppressed by a `this.name`/`field.name` claim.
+8. **No overlap with promoted names**: an extension declaration that shares a name with a promoted member on the receiver type is the declaration error `E_PROMOTE_CONFLICT`
+   (03 S03.2.R03.5); extensions are not own/interface, so the outer-wins rule does not resolve the clash; the author renames the extension or drops that `promote`.
    Promoted names do not enter the extension candidate set and do not give extension methods member status (R04.5). The order for unqualified calls is
-   own member → interface method → promoted → extension (06 S06.2.R01.13); extension methods do not change priority because an interface method or promoted name of the same name exists.
+   own member → interface method → promoted → extension (06 S06.2.R01.13).
 9. **Promoted names are likewise not exposed inside an extension method body**: `this.f()`, bare `f()`, `this.x`, bare `x` do not resolve through the promoted surface;
-   the field path MUST be written (03 S03.2.R03.9). The promoted surface applies only to **external receivers** outside extension methods.
+   the field path MUST be written (03 S03.2.R03.6). The promoted surface applies only to **external receivers** outside extension methods.
 
 ### S12.4.R06 Generic targets and instantiation
 
@@ -184,8 +183,8 @@ This chapter does not specify:
    with call rules per 06 S06.2.R01/R02: a copyable lvalue is copied, a move-only lvalue requires `(move value)`,
    and a temporary is constructed directly in the receiver position; a `move` method requires the instance to be `movable`.
 6. Promoted names of a generic instance also do not enter the extension candidate set: each instantiation computes its own promoted set
-   (10 S10.5.R07, 03 S03.2.R03.12), and the extension method names visible on that instance MUST be disjoint from those names,
-   with conflicts reported at that instantiation (03 S03.2.R03.7).
+   (10 S10.5.R07, 03 S03.2.R03.9), and the extension method names visible on that instance MUST be disjoint from those names,
+   with conflicts reported at that instantiation (03 S03.2.R03.5).
 
 ### S12.4.R08 Interface extension methods
 

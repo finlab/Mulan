@@ -205,14 +205,7 @@ anonymous_union_decl = layout_modifier?, "unsafe"?, "union", "{", { union_member
 field_decl        = ( "weak" )?, type, declarator, { ",", declarator }, ";" ;
 
 (* `promote`: 03 S03.2.R03. `promote` and `all` are contextual; `*` marks a pointer target. *)
-promote_decl      = "unsafe"?, "promote", [ "all" ], [ "*" ], identifier,
-                    [ "{", [ promote_item, { ",", promote_item } ], "}" ], ";" ;
-promote_item      = ( "+" | "-" ), identifier
-                  | "=", promote_path
-                  | promote_path
-                  | identifier ;
-promote_path      = "this", ".", identifier
-                  | identifier, ".", identifier ;
+promote_decl      = "unsafe"?, "promote", [ "all" ], [ "*" ], identifier, ";" ;
 declarator        = identifier, [ "=", expression ] ;
 
 (* ---------------------------------------------------------------- generics *)

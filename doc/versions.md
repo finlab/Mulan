@@ -6690,6 +6690,33 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 969 — 2027-01-02
+
+Remove the `promote` `{...}` selection syntax and let the outer member win on name collisions
+(decision 184).
+
+- Syntax: `promote` now only accepts `[unsafe] promote [all] [*] field;`. Writing a `{...}`
+  selection (whitelist, incremental `+/-`, `=this.name`/`=field.name` claims) is the error
+  `E_PROMOTE_TARGET`; the promoted set is fixed to the base (public instance methods, plus
+  public instance fields with `all`).
+- Collision rules: when the wrapper's own fields/methods (including private and static),
+  interface methods (including defaults), or anonymous-union flattened members share a name
+  with a promoted candidate, the outer member wins — that name is not promoted and no error
+  is reported; reach the field's version through the field path `w.f.m(...)` / `w.f.x`.
+  Two or more promote clauses providing the same name and extensions declared on the wrapper
+  still report `E_PROMOTE_CONFLICT` (generic conflicts at instantiation).
+- Removed `E_PROMOTE_NO_EFFECT`; decision 105's pointer spelling, in-body invisibility, and
+  UB-11 are unchanged.
+- Implementation: AST drops `PromoteItem`/selection fields; parser rejects `{`; HIR
+  `promote.cpp` builds the base per clause and skips names already declared by the outer
+  surface.
+- Tests: removed `promote_claims`, `promote_extension_excluded`, `promote_all_absolute`,
+  `promote_claim_own`, `promote_claim_this_missing`, `promote_no_effect`,
+  `promote_wrong_clause`, `promote_iface_default_conflict`, `promote_own_conflict`; added
+  `promote_shadowing`; `promote_empty` now checks rejection of `{`; added unit
+  `hir.promote_allows_shadowing_and_rejects_selection`; unit 723/723, full CTest 349/349.
+- Performance: no layout/ABI/codegen change; the promoted table only gets smaller.
+
 #### build 968 — 2027-01-02
 
 Add lightweight `typeof` and the `type_info` built-in value type.

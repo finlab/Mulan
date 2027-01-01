@@ -69,22 +69,19 @@ This chapter does not specify:
 
 ### S03.2.R03 Field member promotion (`promote`)
 
-> 2026-12-13 decision 104 restored and tightened it; 2026-12-14 decision 105 revised the pointer spelling and in-body visibility. `promote` only adds call/access surface; it adds no fields or methods and does not change layout, ABI, identity, or conformance.
+> 2026-12-13 decision 104 restored and tightened it; 2026-12-14 decision 105 revised the pointer spelling and in-body visibility; 2027-01-02 decision 184 removed the `{...}` selection syntax, fixing the promoted set to the base with the outer member winning on name collisions. `promote` only adds call/access surface; it adds no fields or methods and does not change layout, ABI, identity, or conformance.
 
 1. **Syntax**: `promote` is a contextual keyword at the start of a member declaration, optionally preceded by `unsafe`:
    ```mu
    promote f;                       // public instance methods of f
    promote all f;                   // methods + public fields
-   promote f{a, b};                 // absolute whitelist
-   promote all f{+a, -b};           // incremental (add/remove relative to base)
-   promote f{=this.a, -b, +c};      // incremental + claim
-   promote f{this.a, b, g.c};       // absolute + claim
    unsafe promote *p;               // pointer field: promote members of the pointee
    ```
    - `promote` MUST be written in a public section; `promote` in `private:` is an error. It has no `public`/`internal`/`private` modifier and is inherently public.
    - `all` is contextual only in `promote all`; `promote all;` (field named `all`) and `promote all f;` are distinguished by two tokens. For a pointer target write `unsafe promote all *p` (`all` before `*`).
    - `*` is the promote target marker: it is only allowed, and MUST be used, on a pointer field, indicating that **pointee** members are promoted; it cannot be used on a non-pointer field. `promote p` / `unsafe promote p` (with `p` a pointer) are both errors—the pointer itself cannot be promoted directly.
-   - The target MUST be a field declared in the same type; the field itself MAY be `private`. A field has at most one `promote`; duplicates are an error; an empty `{}` list is an error.
+   - The target MUST be a field declared in the same type; the field itself MAY be `private`. A field has at most one `promote`; duplicates are an error.
+   - A `{...}` selection list (whitelist/incremental/claim) is not supported; writing one is the error `E_PROMOTE_TARGET`. The promoted set is fixed to the base of item 3.
 2. **Field types**:
    - Non-pointer: `struct`, `class`, interface value (including `I`);
    - Pointer: `T*`, where `T` is `struct`/`class`/interface; `unsafe promote *p` MUST be written (both `*` and `unsafe` are required);
@@ -95,46 +92,26 @@ This chapter does not specify:
    - `promote all f;` = the above methods + public instance fields of the field type; flattened members of anonymous unions in the field type do not count as "fields declared by itself" and are not promoted with `all`. Function-value fields count as fields.
    - interface field (`I`): base = instance methods of the interface (including default/virtual methods); static methods/operators do not count; interfaces have no fields.
 4. **Not transitive**: does not promote members obtained by the field type's own `promote`, interface default methods (unless the field type itself is an interface value), extension methods, static methods, operators, constructors/destructors, lifecycle hooks, or `move` methods.
-5. **absolute whitelist**: in `promote f{ items };` the list is an exact set and does not automatically include base methods:
-   - `name`: binds to the unique public member `name` (method or field) in this clause's field type; method overloads at that name go together.
-   - `this.name`: claims it as the wrapper's own member/interface method; does not promote that name.
-   - `field.name`: claims it as member `name` of this clause's field; `field` MUST be this clause's field (see item 8, A).
-   - An absolute list with only own claims and no promoted members (e.g. `promote a{this.f};`) is the error `E_PROMOTE_NO_EFFECT`.
-   - Each name MAY appear only once.
-6. **incremental add/remove**: the presence of `all`, `+`, `-`, or `=` makes it incremental; a bare name is not allowed:
-   - `+name`: adds member `name` of this clause's field to base; non-existent/private/already in base is an error.
-   - `-name`: removes `name` from this clause's result; non-existent on a concrete type is an error; missing instantiation on a generic is a no-op; when the name is not in base but the field type has it, it counts as an explicit exclusion (no-op).
-   - `=this.name`: claims it as the wrapper's own member/interface method; it MUST exist; the name is excluded from this clause's base/result.
-   - `=field.name`: claims it as member `name` of this clause's field; it MUST exist; `field` MUST be this clause's field (A); if not in base it is added.
-   - The same name MAY appear only once within one `{}`; `+`/`-`/`=`/bare cannot be combined for the same name.
-   - `all` + an absolute list is an error.
-7. **Global resolution**: all `promote` clauses of a type are resolved together.
-   - For each name, collect providers (base, `+`, bare absolute, `=field.name`) and claims (`this.name`, `field.name`).
-   - Each name has at most one claim; multiple claims are an error.
-   - With a `this` claim: the name MUST exist on the wrapper itself/interface; all promoted providers are excluded; another clause providing the name explicitly (absolute entry or `+`) is an error; an implicit base provider MAY be silently excluded.
-   - With a `field` claim: the field type MUST have that name; the wrapper's own members/interface MUST NOT have that name; the claim wins and other providers are excluded; an explicit provider in another clause is an error; an implicit base MAY be silently excluded.
-   - With no claim: 0 providers means not promoted; 1 provider is promoted; 2+ providers are an error.
-   - The final promoted names MUST be **strictly disjoint** from the wrapper's own fields/methods (including private, static), interface methods (including default methods), flattened members of anonymous unions, and extension method names declared on the wrapper (any extension declaration, regardless of whether it is visible to the current unit). own/interface conflicts are resolved with `this.name` or `-name`; promoted-source conflicts are resolved with `field.name` or `-name`; extension-name conflicts can only be resolved with `-name`/by not listing it in an absolute list (an extension is not own/interface and cannot be claimed); an extension declaration with the same name as a promoted name is still a declaration error (12 S12.4.R05).
-   - Diagnostics are reported at the declaration site (concrete type) or instantiation site (generic), and list the candidate sources.
-8. **Claim position (A)**:
-   - `field.name` / `=field.name` MUST be written in `promote field{}`; referencing other fields in a clause of a different field is not allowed.
-   - `this.name` / `=this.name` MAY be written in any relevant `promote` clause.
-9. **Semantics**:
+5. **Name collisions and precedence**: all `promote` clauses of a type are resolved together.
+   - When the wrapper's own fields/methods (including private, static), interface methods (including default methods), or anonymous-union flattened members share a name with a promoted candidate, **the outer member wins**: the name is not promoted and no error is reported; reach the field's version through the field path `w.f.m(...)` / `w.f.x`.
+   - When two or more `promote` clauses provide the same name (and it is not shadowed by the outer surface), it is the declaration error `E_PROMOTE_CONFLICT` (reported at instantiation for generics), listing the source fields; callers use the field path.
+   - An extension method declared on the wrapper (any extension declaration, regardless of whether it is visible to the current unit) with the same name as a promoted member is still the declaration error `E_PROMOTE_CONFLICT` (12 S12.4.R05).
+   - The order for unqualified calls is own member → interface method → promoted → extension (06 S06.2.R01.13).
+6. **Semantics**:
    - `w.m(args)` is equivalent to `w.f.m(args)`; for a pointer field, equivalent to `(*w.p).m(args)`, with a null check. `this` is the field object, not the wrapper.
-   - `w.x` (`all`/whitelist fields) is equivalent to `w.f.x`; for a pointer field, equivalent to `(*w.p).x` (dereference the pointer first, then access per the pointee's field/handle rules).
+   - `w.x` (fields promoted by `all`) is equivalent to `w.f.x`; for a pointer field, equivalent to `(*w.p).x` (dereference the pointer first, then access per the pointee's field/handle rules).
    - **Inside the bodies of methods of the declaring type itself and its extensions, promoted names do not participate in member resolution**: inside the wrapper one cannot write `this.m(...)` / bare `m(...)` / `this.x` / bare `x`; the ordinary field path `w.f.m(...)` form MUST be written, i.e. `a.m(...)`, `p->m(...)`, `a.x`, `p->x` (pointer paths still require `unsafe` per ordinary pointer rules). The promoted call/access surface takes effect only for **external receivers**. `Self` inside a promoted method is still the field type.
    - `const`: a `const` wrapper can only call the field's `const` methods; `const` fields/views follow `11-const.md`.
    - Borrows/roots/lifetimes are computed per the desugared field path (the root of a ref return is `w.f`, not `w`).
    - A class/interface field that is null → `NullReferenceException`; a pointer field that is null → `NullReferenceException`; dangling/wrong-type/misaligned pointer → UB-11.
    - `move` methods are not promoted; to move out of a field write `(move w.f).m(...)`. Operators are not promoted; `w + x`, `w[i]` do not use promoted operators.
-10. **Visibility and metadata**:
-    - The effective visibility of a promoted member = min(effective visibility of the wrapper type/unit, effective visibility of the promoted member).
-    - Cross-unit calls require the field type and member to be visible at the call site; module metadata MUST carry the `promote` declarations (15 S15.4/S15.6).
-11. **Does not participate in**: conformance of `: I` / `extend T with I`, itable / `I` dispatch, `override` / `virtual`, `is` / `as`, generic constraint satisfaction, extension method candidate sets; adds no symbols/vtable/itable, and does not change layout/sizeof/alignof/offsetof/has_default/aggregate initialization/constructor initialization lists/C ABI.
-12. **Generics**: generic containers/generic fields resolve the promoted set per instantiation; diagnostics name the instantiated type. When the field type is a type parameter, it resolves per the members **declared by the instantiated type itself** (same as ordinary promotion of methods/fields); constraints do not additionally provide or restrict the member set; instantiating with a type that has no promotable members (such as `int`) yields an empty set, which is allowed (proposal: `--strict` warning not yet implemented, S00.3.R02). Thus `Box<Node>` can see `Node`'s own methods, while `Box<int>` is empty. A missing whitelist/claim name is an error at instantiation; `-name` is a no-op on a missing instantiation. `Self` is the field type, not the wrapper.
-13. **Pointers and UB**: a pointer field MUST use `unsafe promote *p`; the author asserts that the pointer points to a live, aligned, correctly typed object on every promoted access; null is checked at run time and throws `NullReferenceException`; dangling/wrong type/misaligned → UB-11 (`appendix/ub.md`). `*` only promotes the pointee; the pointer itself can never be promoted; the call site is safe; this is the restricted reversal of decision 54(c), limited to `promote` pointer fields. `Weak<T>` SHOULD NOT declare `unsafe promote *p` (library convention).
-14. **Terminology**: members of an anonymous union are called **flattened members** (S03.4.R05); what `promote` produces is a **promoted method / promoted field**. The two are not conflated.
-
+7. **Visibility and metadata**:
+   - The effective visibility of a promoted member = min(effective visibility of the wrapper type/unit, effective visibility of the promoted member).
+   - Cross-unit calls require the field type and member to be visible at the call site; module metadata MUST carry the `promote` declarations (15 S15.4/S15.6).
+8. **Does not participate in**: conformance of `: I` / `extend T with I`, itable / `I` dispatch, `override` / `virtual`, `is` / `as`, generic constraint satisfaction, extension method candidate sets; adds no symbols/vtable/itable, and does not change layout/sizeof/alignof/offsetof/has_default/aggregate initialization/constructor initialization lists/C ABI.
+9. **Generics**: generic containers/generic fields resolve the promoted set per instantiation; diagnostics name the instantiated type. When the field type is a type parameter, it resolves per the members **declared by the instantiated type itself** (same as ordinary promotion of methods/fields); constraints do not additionally provide or restrict the member set; instantiating with a type that has no promotable members (such as `int`) yields an empty set, which is allowed (proposal: `--strict` warning not yet implemented, S00.3.R02). Thus `Box<Node>` can see `Node`'s own methods, while `Box<int>` is empty. `Self` is the field type, not the wrapper.
+10. **Pointers and UB**: a pointer field MUST use `unsafe promote *p`; the author asserts that the pointer points to a live, aligned, correctly typed object on every promoted access; null is checked at run time and throws `NullReferenceException`; dangling/wrong type/misaligned → UB-11 (`appendix/ub.md`). `*` only promotes the pointee; the pointer itself can never be promoted; the call site is safe; this is the restricted reversal of decision 54(c), limited to `promote` pointer fields. `Weak<T>` SHOULD NOT declare `unsafe promote *p` (library convention).
+11. **Terminology**: members of an anonymous union are called **flattened members** (S03.4.R05); what `promote` produces is a **promoted method / promoted field**. The two are not conflated.
 
 ## 3. enum (no payload)
 

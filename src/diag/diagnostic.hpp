@@ -83,7 +83,6 @@ enum class DiagId : std::uint16_t {
   SemaPromoteTarget,
   SemaPromotePointerSafe,
   SemaPromoteUnsafeNonPointer,
-  SemaPromoteNoEffect,
   SemaPromoteConflict,
   SemaPromoteSafetyDocMissing,
   AssertBuiltinSignature,

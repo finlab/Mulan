@@ -39,7 +39,7 @@ This chapter does not specify:
 3. `==` on `struct` compares contents, but the language does not generate it automatically: when value equality is needed, the type explicitly declares a static `operator==` (04 S04.5.R02.4, 06 S06.2.R03.11); `!=` may be derived from `==`.
 4. `struct` is not required to have default value equality; `class` is not required to have value equality.
 5. `null` comparison belongs to class/interface references; struct has no null.
-6. Field member promotion (`promote`, 03 S03.2.R03) does not change class identity/RC/weak: `c.m(...)` desugars to `c.f.m(...)`; the class field is a handle, and the call acts on the field object through that handle; the promoted surface does not create a new object, does not add retain/release, and does not change nullability. Promoted names do not satisfy interface conformance, do not participate in `override` (S07.2.R07.5), and do not add symbols/vtable/itable, nor change class layout or descriptor (S08.3.R01.1, 03 S03.2.R03.11). `c.m` is likewise not a function value (06 S06.2.R01.8).
+6. Field member promotion (`promote`, 03 S03.2.R03) does not change class identity/RC/weak: `c.m(...)` desugars to `c.f.m(...)`; the class field is a handle, and the call acts on the field object through that handle; the promoted surface does not create a new object, does not add retain/release, and does not change nullability. Promoted names do not satisfy interface conformance, do not participate in `override` (S07.2.R07.5), and do not add symbols/vtable/itable, nor change class layout or descriptor (S08.3.R01.1, 03 S03.2.R03.8). `c.m` is likewise not a function value (06 S06.2.R01.8).
 
 ### S08.2.R02 Nullability
 
@@ -50,7 +50,7 @@ This chapter does not specify:
 5. A compile option is provided for **stricter non-null checking/analysis**; that option cannot disable null checks or turn safe code into UB.
 6. class/interface local variables MUST be initialized with `=`:`C c = null;` / `C c = new C;` / `C c = new C(...);` / `C c = existing;` / `C c = move existing;`; `new C` and `new C()` are equivalent; there is no implicit null, and the initializer cannot be omitted (bare `C c;` is `E_SEMA_MISSING_INITIALIZER`); the `C()` and `C{}` construction spellings are forbidden. An `implicit` class constructor does not change the explicit spelling: it only creates a new object as `new C(arg)` at an implicit conversion point (07 S07.2.R08, 04 S04.6.R04).
 7. 0.1 **does not provide non-null types** (no `C!`/`NonNull<C>`/`I!`); `C`/`I`/function values/delegates can all be null; absence is handled with `if`/`match`/`Option`, or a runtime `NullReferenceException`.
-8. Field member promotion (`promote`, 03 S03.2.R03.9) does not change the null rules in this section: when a class/interface field is null, a promoted call/field access throws `NullReferenceException`; promote adds no non-null guarantee to fields and does not bypass null checks in safe code.
+8. Field member promotion (`promote`, 03 S03.2.R03.6) does not change the null rules in this section: when a class/interface field is null, a promoted call/field access throws `NullReferenceException`; promote adds no non-null guarantee to fields and does not bypass null checks in safe code.
 
 ### S08.2.R05 No class inheritance
 

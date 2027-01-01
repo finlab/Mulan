@@ -112,7 +112,7 @@ This chapter does not specify:
    - a copyable receiver may be called through a `const` view (copies the source, does not modify the source); a move-only `const` receiver is rejected;
    - `move` and `const` are mutually exclusive; only struct/variant value methods (including interface extension methods instantiated with value type `Self`, 12 S12.4.R08); MUST NOT be used for static/constructor/destructor/lifecycle hook/operators, MUST NOT return `ref`/`const ref`, and MUST NOT be dispatched through `I`.
 12. `move` is part of the method signature (together with the receiver mode); 0.1 does not allow overloading methods of the same name by receiver mode alone.
-13. Resolution of promoted methods follows 03 S03.2.R03: `w.m(args)` is equivalent to `w.f.m(args)`, and the receiver is the field object, not the wrapper; the order of unqualified calls is own methods → interface methods (09 S09.4.R13.3) → promoted methods → extension methods (type extensions and interface extensions, 12 S12.4.R05.2/R08). Promoted methods do not participate in `override`/`virtual`/conformance, are not used as interface method implementations, and do not enter the itable (03 S03.2.R03.11, 09).
+13. Resolution of promoted methods follows 03 S03.2.R03: `w.m(args)` is equivalent to `w.f.m(args)`, and the receiver is the field object, not the wrapper; the order of unqualified calls is own methods → interface methods (09 S09.4.R13.3) → promoted methods → extension methods (type extensions and interface extensions, 12 S12.4.R05.2/R08). Promoted methods do not participate in `override`/`virtual`/conformance, are not used as interface method implementations, and do not enter the itable (03 S03.2.R03.8, 09).
 
 ### S06.2.R02 Construction/destruction/lifecycle
 

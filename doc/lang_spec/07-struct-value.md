@@ -43,7 +43,7 @@ This chapter does not specify:
 6. All `struct` / `class` methods MUST have a body; a bodyless method is a compile error. 0.1 has no abstract class.
 7. No `virtual`/`override`/`final` method modifiers are provided; interface dispatch is done by the itable.
 8. `struct` also supports static methods (`static ret name(...)`); there is no implicit `this`, and calls are written `Struct.method(...)`; full rules are in 06 S06.2.R04. No static data members/companion objects are provided.
-9. Field member promotion (`promote`) follows 03 S03.2.R03: `s.m(...)` is equivalent to `s.f.m(...)`, and `this` is the field object rather than the wrapper. A promoted method is not a `struct` method (it does not enter the method set, does not change layout), and does not participate in conformance (S07.2.R07.5); `const` rules follow 11 S11.3, and generics resolve by instantiation (03 S03.2.R03.12, 10); `move` methods are not promoted (03 S03.2.R03.4).
+9. Field member promotion (`promote`) follows 03 S03.2.R03: `s.m(...)` is equivalent to `s.f.m(...)`, and `this` is the field object rather than the wrapper. A promoted method is not a `struct` method (it does not enter the method set, does not change layout), and does not participate in conformance (S07.2.R07.5); `const` rules follow 11 S11.3, and generics resolve by instantiation (03 S03.2.R03.9, 10); `move` methods are not promoted (03 S03.2.R03.4).
 
 ### S07.2.R02 Visibility
 
@@ -59,7 +59,7 @@ This chapter does not specify:
 8. Other rules for cross-unit/library access are in 15 Modules.
 
 ### S07.2.R03 Construction
-1. `struct` construction expressions: `S(...)` / `S()`; `S()` is default construction, default value rules are in S07.3.R03 (a user constructor suppresses the implicit default, see R03.8).
+1. `struct` construction expressions: `S(...)` / `S()`; `S()` is default construction, default value rules are in S07.3.R03 (a user constructor suppresses the implicit default, see R03.97).
 2. `class` construction: `new C(...)` / `new C`; `new C` is equivalent to `new C()`; there is no `C(...)`/`C()` construction expression — a class type name cannot be the type of a construction expression (04 S04.1.R02).
 3. Construction parameter rules and overloading are defined by 06 S06.1.R02 / S06.3; named arguments are only used for construction expressions (04 S04.1.R02). A `struct` copy/move constructor signature is `S(const ref S other)` / `S(move S other)`; declaring either triggers manual lifecycle (S07.2.R05). User-declared `implicit` conversion constructors are in S07.2.R08. `class` has no user copy/move constructors; handle copying is retain, and moving is transfer.
 4. Constructors support **member initializer lists**:
@@ -70,7 +70,7 @@ This chapter does not specify:
 5. The initializer list runs before the function body; fields are initialized in **declaration order**, not in the order written in the list.
 6. After the initializer list, `this` points to an object whose fields are initialized; `this` and fields can be safely used in the function body.
 7. Fields not appearing in the initializer list: if the field has a default member initializer, that is applied first; otherwise the field type's default value `Field()` is used (a user/implicit zero-argument constructor or the value type's default value); a `const` field with neither a default initializer nor a default value is a compile error (11-const.md S11.2.R01).
-8. A local variable MUST be initialized at declaration with `=` (`T x = expr;` / `auto x = expr;`); **any bare declaration `T a;` is an error** (including `C c;` / `Point p;` / `S s;` (even with a zero-argument ctor) / `T[N] a;` / `T[] s;` / `Empty e;`). A struct has an **implicit default constructor** when it has no user constructors and all fields are default-constructible (see R03.8); a user-declared constructor of any kind (including `implicit`, copy/move) suppresses it. The implementation/rules synthesize it only when fields need construction; POD structs and empty structs do not thereby gain the bare-declaration spelling.
+8. A local variable MUST be initialized at declaration with `=` (`T x = expr;` / `auto x = expr;`); **any bare declaration `T a;` is an error** (including `C c;` / `Point p;` / `S s;` (even with a zero-argument ctor) / `T[N] a;` / `T[] s;` / `Empty e;`). A struct has an **implicit default constructor** when it has no user constructors and all fields are default-constructible (see R03.97); a user-declared constructor of any kind (including `implicit`, copy/move) suppresses it. The implementation/rules synthesize it only when fields need construction; POD structs and empty structs do not thereby gain the bare-declaration spelling.
 9. A `class` / interface handle MUST be written as `C c = null;` / `C c = new C(...);` / `C c = new C;` / an existing handle (copy or `move`); there is no implicit null.
 10. When a struct has no zero-argument constructor, it MUST be written as `S s = S();` / `S s = S(...);` or aggregate initialization `S s = {...}` (only without user ctors); when a zero-argument callable constructor exists (including the implicit default), `S s = S();` MAY be written; `S s;` MUST NOT be written.
 11. No flow-sensitive definite-initialization analysis is performed; "declarations must be initialized" guarantees there are no uninitialized locals.
@@ -142,7 +142,7 @@ This chapter does not specify:
 2. The concrete rules are in 09 Interfaces.
 3. Each class independently declares interface conformance; no derived class inherits conformance.
 4. Generic parameters can be bounded by `T: I` and compile-time predicates (10 S10.6.R03); 0.1 does not add storage-mode/class bound atoms.
-5. Field member promotion (`promote`, 03 S03.2.R03) does not satisfy an interface: promoted methods/fields do not enter conformance (`: I` / `extend T with I`), do not enter itable/`I` dispatch, do not participate in generic bound satisfaction, and do not enter the extension method candidate set (03 S03.2.R03.11). Fields of generic `struct`/`class` resolve the promoted set **per instantiation** (03 S03.2.R03.12, 10), and diagnostics name the instantiated type.
+5. Field member promotion (`promote`, 03 S03.2.R03) does not satisfy an interface: promoted methods/fields do not enter conformance (`: I` / `extend T with I`), do not enter itable/`I` dispatch, do not participate in generic bound satisfaction, and do not enter the extension method candidate set (03 S03.2.R03.8). Fields of generic `struct`/`class` resolve the promoted set **per instantiation** (03 S03.2.R03.9, 10), and diagnostics name the instantiated type.
 
 ### S07.2.R08 `implicit` conversion constructors
 
@@ -158,7 +158,7 @@ This chapter does not specify:
    ```
    The parameter can only be by-value `S s` or `const ref S s`, and MUST NOT be `ref`/`move`; there can be only one parameter; union/variant MUST NOT declare `implicit`. An `implicit` constructor is still an ordinary constructor: for structs, explicitly writing `T(s)` is always a legal call; for classes, the explicit construction spelling is still only `new C(...)` (`C(...)`/`C{}` are still errors), and a class's `implicit` constructor allocates and constructs a new object with `new C(arg)` semantics only at implicit conversion points (allocation failure throws `OutOfMemoryException`; construction exceptions propagate as usual).
 2. One struct or class MAY declare multiple `implicit` constructors (distinguished by source parameter type); duplicate declaration with the same parameter type (after removing `const ref`) is a declaration error; at a conversion point the candidate MUST be uniquely determined, otherwise it is an ambiguity error (04 S04.6.R04, 06 S06.3.R01).
-3. Any user constructor (including `implicit`, copy/move) suppresses the implicit default constructor (R03.8): for a struct it suppresses the implicit default `T()`, and for a class it suppresses the synthesized zero-argument constructor (zero-argument `new C` is only available when another zero-argument constructor overload exists); a struct with an `implicit` ctor has a user constructor and cannot use `{...}` aggregate initialization.
+3. Any user constructor (including `implicit`, copy/move) suppresses the implicit default constructor (R03.97): for a struct it suppresses the implicit default `T()`, and for a class it suppresses the synthesized zero-argument constructor (zero-argument `new C` is only available when another zero-argument constructor overload exists); a struct with an `implicit` ctor has a user constructor and cannot use `{...}` aggregate initialization.
 4. Conversion rules:
    - At most one user-defined conversion; chained user conversions `S → T → U` are forbidden;
    - The source expression first matches the constructor parameter type via built-in implicit conversion, then the `implicit` constructor is called; ranking: exact match > built-in conversion > `implicit` construction; multiple feasible candidates of the same rank → ambiguity;

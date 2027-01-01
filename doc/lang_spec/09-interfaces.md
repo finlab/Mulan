@@ -289,7 +289,7 @@ Terms are entered in `appendix/glossary.md`.
 2. A struct is not implicitly boxed into an interface value or a class.
 3. No implicit interface → interface downcast is provided.
 4. `extend T with I;` (retroactive conformance) is available in 0.1; its evidence is visible per `use`, rules see `12-extension.md`.
-5. Members produced by `promote` likewise do not constitute structural satisfaction: promoted names do not enter the type's implemented method set, and can neither satisfy `: I` nor satisfy the member requirements of `extend T with I;` (03 S03.2.R03.11, S09.4.R01.7).
+5. Members produced by `promote` likewise do not constitute structural satisfaction: promoted names do not enter the type's implemented method set, and can neither satisfy `: I` nor satisfy the member requirements of `extend T with I;` (03 S03.2.R03.8, S09.4.R01.7).
 
 ---
 
@@ -316,7 +316,7 @@ Terms are entered in `appendix/glossary.md`.
    - if `D` has a member of the same name, call that member (not interface selection);
    - otherwise, if there is exactly one visible interface candidate, call it;
    - otherwise it is a compile error and explicit qualification is required.
-   - **Interface methods take precedence over promoted**: a promoted name having the same name as `D`'s own member or as an interface method implemented by `D` is a declaration error (`E_PROMOTE_CONFLICT`, 03 S03.2.R03.7), so in a legal program the two never become candidates at the same time; an interface method is never preempted or shadowed by the existence of a same-named promoted name.
+   - **Interface methods take precedence over promoted**: when a promoted name has the same name as `D`'s own member or as an interface method implemented by `D`, the outer member wins—that name is not promoted and no error is reported (03 S03.2.R03.5); an interface method is never shadowed by a same-named promoted name, and the field's version is reached through the field path.
    - promoted (03 S03.2.R03) hits the member call surface only when there is neither `D`'s own member nor a visible interface candidate; promoted does not participate in `I` / itable resolution (S09.5.R03.8).
 4. **Single inheritance** (`J` has only one direct parent interface):
    - a non-virtual parent method with the same name cannot be redeclared: a child interface declaring a same-signature non-virtual method is an error (`E_IFACE_SINGLE_REDECLARE`);
@@ -380,7 +380,7 @@ Terms are entered in `appendix/glossary.md`.
 5. Static satisfaction of a struct produces no dynamic dispatch table; calls resolve directly after monomorphization.
 6. If a member is a static-only member (S09.4.R08), calling it through `I` is a compile error and no dynamic dispatch occurs.
 7. Calling a dynamic member that returns `ref`/`const ref` is an `unsafe` operation (S09.4.R08.11); the `unsafe` caller MUST ensure the root/owner of the returned reference lives long enough and is not replaced (dangling/replacement are ub.md UB-01/UB-13). Safe code must first `as` to the concrete type or use an interface that does not return ref.
-8. **Promoted members do not enter the itable**: `promote` (03 S03.2.R03.11) adds no itable slots; calling `x.m(...)` through `I` searches only `I`'s own dynamically dispatchable members and never hits a promoted name on the object type. To call a promoted member you must first `as` to the concrete type, then resolve statically on the concrete type per S09.4.R13.
+8. **Promoted members do not enter the itable**: `promote` (03 S03.2.R03.8) adds no itable slots; calling `x.m(...)` through `I` searches only `I`'s own dynamically dispatchable members and never hits a promoted name on the object type. To call a promoted member you must first `as` to the concrete type, then resolve statically on the concrete type per S09.4.R13.
 
 ### S09.5.R04 identity and equality
 

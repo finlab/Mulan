@@ -770,24 +770,7 @@ struct MemberInit {
   std::vector<Expr*> args;
 };
 
-// One entry of a `promote f{...}` selection (03 S03.2.R03).
-enum class PromoteItemKind : std::uint8_t {
-  Name,        // absolute: `name`
-  Add,         // incremental: `+name`
-  Remove,      // incremental: `-name`
-  ThisClaim,   // `this.name` / `=this.name`
-  FieldClaim,  // `field.name` / `=field.name`
-};
-
-struct PromoteItem {
-  Span span;
-  PromoteItemKind kind = PromoteItemKind::Name;
-  InternedString name;
-  InternedString field;     // FieldClaim only
-  bool from_equal = false;  // `=` form; only valid in incremental mode
-};
-
-// `[unsafe] promote [all] [*] field [{...}];` inside a struct/class body.
+// `[unsafe] promote [all] [*] field;` inside a struct/class body.
 struct PromoteDecl {
   Span span;
   Span unsafe_span;
@@ -795,10 +778,7 @@ struct PromoteDecl {
   bool is_all = false;
   // `*field`: the target field is a pointer and the pointee's members are promoted.
   bool is_pointer_target = false;
-  bool has_selection = false;
-  bool is_incremental = false;
   InternedString field;
-  std::vector<PromoteItem> items;
 };
 
 struct FuncDecl;  // defined below; struct methods reference it

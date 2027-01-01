@@ -21,7 +21,7 @@ Purpose: fixed terminology shared by the Chinese draft and the English translati
 | ARC-only | ARC-only | A shared class object that has only atomic RC and is neither shareable nor const_shareable; usable only within a single task |
 | 存储模式 | storage mode | value (`struct`) or reference (`class`); belongs to the type |
 | 提升方法 | promoted method | After a `promote` declaration, a **field type's** public instance method callable directly on the wrapper; only adds a call surface—it is not a method of the wrapper, does not change layout/ABI, does not participate in conformance/itable; semantically it is desugaring of `w.f.m(...)` (03 S03.2.R03) |
-| 提升字段 | promoted field | Field access surface brought by `promote all f` or a whitelist; `w.x` is equivalent to `w.f.x`; not a field of the wrapper, does not change layout/`sizeof`/`offsetof` |
+| 提升字段 | promoted field | Field access surface brought by `promote all f`; `w.x` is equivalent to `w.f.x`; not a field of the wrapper, does not change layout/`sizeof`/`offsetof` |
 | 展平成员 | flattened member | A view in which a member of an anonymous union appears under the outer aggregate's name (03 S03.4.R05); distinct from `promote`'s promoted method/field: the former comes from an anonymous union, the latter from an explicit `promote` declaration |
 | 公开 | public | Default member visibility; visible across units; top-level public = visible outside the library |
 | 私有 | private | Member: declaring type only (type-private); top-level: declaring unit only (unit-private, explicit narrowing) |

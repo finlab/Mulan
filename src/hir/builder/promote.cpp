@@ -301,51 +301,17 @@ void HirBuilder::declare_promotes_for(TypeId container, const ast::StructDecl* d
   }
   const TypeInfo& container_info = types_.info(container);
   const std::string owner_name(types_.name(container));
-  const bool is_generic_instance =
-      generic_instance_decls_.contains(container.value());
   // Extension visibility and diagnostics are resolved relative to the declaring unit.
   const std::uint32_t saved_unit = current_unit_;
   current_unit_ = unit;
 
-  struct ClauseProvider {
+  struct Provider {
     PromoteMember member;
-    bool explicit_provider = false;
-    Span span;
-  };
-  struct ClauseClaim {
-    PromoteMember member;
-    bool is_this = false;
-    Span span;
-  };
-  struct Clause {
-    const ast::PromoteDecl* declaration = nullptr;
     InternedString field;
-    std::uint32_t field_index = 0;
-    bool via_pointer = false;
-    TypeId source_type = TypeId{};
-    std::map<std::string, ClauseProvider> providers;
-    std::map<std::string, ClauseClaim> claims;
   };
 
-  std::vector<Clause> clauses;
-  clauses.reserve(declaration->promotes.size());
+  std::map<std::string, std::vector<Provider>> providers;
   std::set<std::string> declared_fields;
-
-  const auto make_member = [&](const PromoteCandidate& candidate,
-                               const ast::PromoteDecl& promote,
-                               std::uint32_t field_index, bool via_pointer,
-                               TypeId source_type, Span span) {
-    PromoteMember member;
-    member.name = candidate.name;
-    member.field = promote.field;
-    member.field_index = field_index;
-    member.via_pointer = via_pointer;
-    member.is_field = candidate.is_field;
-    member.source_field_index = candidate.field_index;
-    member.source_type = source_type;
-    member.span = span;
-    return member;
-  };
 
   for (const ast::PromoteDecl& promote : declaration->promotes) {
     if (!declared_fields.insert(std::string(interner_.view(promote.field))).second) {
@@ -443,271 +409,48 @@ void HirBuilder::declare_promotes_for(TypeId container, const ast::StructDecl* d
       continue;
     }
 
-    Clause clause;
-    clause.declaration = &promote;
-    clause.field = promote.field;
-    clause.field_index = *field_index;
-    clause.via_pointer = via_pointer;
-    clause.source_type = source_type;
-
-    // Fields are resolvable by an explicit `+name` / `=field.name` even when the base is
-    // methods-only; only the automatic base filter below depends on `all`.
-    std::map<std::string, PromoteCandidate> candidate_by_name;
     for (const PromoteCandidate& candidate : candidates) {
-      candidate_by_name.emplace(std::string(interner_.view(candidate.name)), candidate);
-    }
-
-    const auto provider = [&](const std::string& name) -> ClauseProvider* {
-      const auto found = clause.providers.find(name);
-      return found == clause.providers.end() ? nullptr : &found->second;
-    };
-    const auto add_provider = [&](const PromoteCandidate& candidate, bool explicit_provider,
-                                  Span span) {
+      if (!promote.is_all && candidate.is_field) continue;
       const std::string name(interner_.view(candidate.name));
-      clause.providers.emplace(
-          name, ClauseProvider{make_member(candidate, promote, *field_index, via_pointer,
-                                           source_type, span),
-                               explicit_provider, span});
-    };
-
-    if (!promote.has_selection || promote.is_incremental) {
-      for (const PromoteCandidate& candidate : candidates) {
-        if (!promote.is_all && candidate.is_field) continue;
-        add_provider(candidate, false, promote.span);
-      }
-    }
-
-    std::set<std::string> touched;
-    for (const ast::PromoteItem& item : promote.items) {
-      const std::string name(interner_.view(item.name));
-      if (!touched.insert(name).second) {
-        error(item.span, DiagId::SemaPromoteTarget,
-              "member '" + name + "' appears more than once in a promote selection");
+      // The wrapper's own/interface/flattened surface wins; the promoted shorthand is not
+      // added and the field path remains usable.
+      if (container_has_own_or_interface_member(container, name)) continue;
+      // An extension declaration on the wrapper still conflicts as a declaration error.
+      if (container_has_any_extension(container, name)) {
+        error(promote.span, DiagId::SemaPromoteConflict,
+              "promoted member '" + name + "' conflicts with an extension method on '" +
+                  std::string(types_.name(container)) + "'");
         continue;
       }
-      switch (item.kind) {
-        case ast::PromoteItemKind::Name: {
-          const auto found = candidate_by_name.find(name);
-          if (found == candidate_by_name.end()) {
-            error(item.span, DiagId::SemaUnknownName,
-                  "type '" + std::string(types_.name(source_type)) +
-                      "' has no public member '" + name + "'");
-            break;
-          }
-          if (provider(name) != nullptr) {
-            error(item.span, DiagId::SemaPromoteConflict,
-                  "member '" + name + "' is already selected");
-            break;
-          }
-          add_provider(found->second, true, item.span);
-          break;
-        }
-        case ast::PromoteItemKind::Add: {
-          const auto found = candidate_by_name.find(name);
-          if (found == candidate_by_name.end()) {
-            error(item.span, DiagId::SemaUnknownName,
-                  "type '" + std::string(types_.name(source_type)) +
-                      "' has no public member '" + name + "'");
-            break;
-          }
-          if (provider(name) != nullptr) {
-            error(item.span, DiagId::SemaPromoteConflict,
-                  "member '" + name +
-                      "' is already in the promote base; use '=field." + name +
-                      "' to claim it");
-            break;
-          }
-          add_provider(found->second, true, item.span);
-          break;
-        }
-        case ast::PromoteItemKind::Remove: {
-          if (clause.providers.erase(name) != 0) break;
-          if (candidate_by_name.contains(name)) break;  // explicit exclusion is a no-op
-          if (is_generic_instance) break;
-          error(item.span, DiagId::SemaUnknownName,
-                "type '" + std::string(types_.name(source_type)) +
-                    "' has no member '" + name + "' to exclude");
-          break;
-        }
-        case ast::PromoteItemKind::ThisClaim: {
-          if (!container_has_own_or_interface_member(container, name)) {
-            error(item.span, DiagId::SemaPromoteConflict,
-                  "cannot claim '" + name +
-                      "': the wrapper has no own or interface member with that name");
-            clause.providers.erase(name);
-            break;
-          }
-          ClauseClaim claim;
-          claim.is_this = true;
-          claim.member.name = item.name;
-          claim.member.field = promote.field;
-          claim.member.field_index = *field_index;
-          claim.member.via_pointer = via_pointer;
-          claim.member.source_type = source_type;
-          claim.member.span = item.span;
-          claim.span = item.span;
-          clause.claims.emplace(name, std::move(claim));
-          clause.providers.erase(name);
-          break;
-        }
-        case ast::PromoteItemKind::FieldClaim: {
-          if (item.field != promote.field) {
-            error(item.span, DiagId::SemaPromoteTarget,
-                  "a field claim must name the promote clause's own field '" +
-                      std::string(interner_.view(promote.field)) + "'");
-            clause.providers.erase(name);
-            break;
-          }
-          const auto found = candidate_by_name.find(name);
-          if (found == candidate_by_name.end()) {
-            error(item.span, DiagId::SemaUnknownName,
-                  "type '" + std::string(types_.name(source_type)) +
-                      "' has no public member '" + name + "'");
-            clause.providers.erase(name);
-            break;
-          }
-          if (container_has_own_or_interface_member(container, name)) {
-            error(item.span, DiagId::SemaPromoteConflict,
-                  "cannot claim '" + name +
-                      "': a wrapper own/interface member cannot be shadowed");
-            clause.providers.erase(name);
-            break;
-          }
-          ClauseClaim claim;
-          claim.is_this = false;
-          claim.member = make_member(found->second, promote, *field_index,
-                                     via_pointer, source_type, item.span);
-          claim.span = item.span;
-          clause.claims.emplace(name, std::move(claim));
-          clause.providers.erase(name);
-          break;
-        }
-      }
+      PromoteMember member;
+      member.name = candidate.name;
+      member.field = promote.field;
+      member.field_index = *field_index;
+      member.via_pointer = via_pointer;
+      member.is_field = candidate.is_field;
+      member.source_field_index = candidate.field_index;
+      member.source_type = source_type;
+      member.span = promote.span;
+      providers[name].push_back(Provider{member, promote.field});
     }
-
-    bool has_promoted_claim = false;
-    for (const auto& [name, claim] : clause.claims) {
-      (void)name;
-      if (!claim.is_this) has_promoted_claim = true;
-    }
-    if (!promote.is_incremental && promote.has_selection &&
-        clause.providers.empty() && !has_promoted_claim) {
-      error(promote.span, DiagId::SemaPromoteNoEffect,
-            "'promote' in '" + owner_name +
-                "' selects only own/interface claims and promotes no member; "
-                "use an incremental '=this.name' declaration or remove it");
-    }
-    clauses.push_back(std::move(clause));
-  }
-
-  // Global resolution across all clauses of this type.
-  std::map<std::string, std::vector<std::pair<std::size_t, bool>>> providers;
-  std::map<std::string, std::vector<std::pair<std::size_t, std::size_t>>> claims;
-  for (std::size_t i = 0; i < clauses.size(); ++i) {
-    for (const auto& [name, provider] : clauses[i].providers) {
-      providers[name].push_back({i, provider.explicit_provider});
-    }
-    for (const auto& [name, claim] : clauses[i].claims) {
-      (void)claim;
-      claims[name].push_back({i, 0});
-    }
-  }
-
-  std::map<std::string, PromoteMember> final_members;
-  std::set<std::string> names;
-  for (const auto& [name, _] : providers) names.insert(name);
-  for (const auto& [name, _] : claims) names.insert(name);
-
-  for (const std::string& name : names) {
-    const auto claim_found = claims.find(name);
-    const auto provider_found = providers.find(name);
-    if (claim_found != claims.end() && claim_found->second.size() > 1) {
-      std::string sources;
-      for (const auto& [index, unused] : claim_found->second) {
-        (void)unused;
-        if (!sources.empty()) sources += ", ";
-        sources += std::string(interner_.view(clauses[index].field));
-      }
-      error(clauses[claim_found->second.front().first].declaration->span,
-            DiagId::SemaPromoteConflict,
-            "multiple 'promote' claims for member '" + name + "' in '" + owner_name +
-                "' (fields " + sources + ")");
-      continue;
-    }
-    if (claim_found != claims.end() && !claim_found->second.empty()) {
-      const std::size_t clause_index = claim_found->second.front().first;
-      const Clause& clause = clauses[clause_index];
-      const auto claim_it = clause.claims.find(name);
-      if (claim_it == clause.claims.end()) continue;
-      const ClauseClaim& claim = claim_it->second;
-      if (claim.is_this) {
-        if (provider_found != providers.end()) {
-          for (const auto& [index, explicit_provider] : provider_found->second) {
-            if (explicit_provider) {
-              error(clause.declaration->span, DiagId::SemaPromoteConflict,
-                    "promoted member '" + name +
-                        "' in '" + owner_name +
-                        "' conflicts with an explicit selection in another promote clause");
-              break;
-            }
-          }
-        }
-        continue;  // own/interface keeps the name; no promoted member
-      }
-      if (provider_found != providers.end()) {
-        for (const auto& [index, explicit_provider] : provider_found->second) {
-          if (explicit_provider) {
-            error(clause.declaration->span, DiagId::SemaPromoteConflict,
-                  "promoted member '" + name + "' in '" + owner_name +
-                      "' conflicts with an explicit selection in another promote clause");
-            break;
-          }
-        }
-      }
-      final_members.emplace(name, claim.member);
-      continue;
-    }
-
-    if (provider_found == providers.end() || provider_found->second.empty()) continue;
-    if (provider_found->second.size() > 1) {
-      std::string sources;
-      for (const auto& [index, unused] : provider_found->second) {
-        (void)unused;
-        if (!sources.empty()) sources += ", ";
-        sources += std::string(interner_.view(clauses[index].field));
-      }
-      error(clauses[provider_found->second.front().first].declaration->span,
-            DiagId::SemaPromoteConflict,
-            "multiple promote clauses provide member '" + name + "' in '" + owner_name +
-                "' (fields " + sources + "); add '=this." + name + "' or '=field." + name +
-                "' to choose one, or exclude it with '-" + name + "'");
-      continue;
-    }
-    const std::size_t clause_index = provider_found->second.front().first;
-    const Clause& clause = clauses[clause_index];
-    const auto member_it = clause.providers.find(name);
-    if (member_it == clause.providers.end()) continue;
-    final_members.emplace(name, member_it->second.member);
   }
 
   std::vector<PromoteMember> table;
-  table.reserve(final_members.size());
-  for (const auto& [name, member] : final_members) {
-    // Every extension declaration on the container conflicts, even one not visible to the
-    // container's own unit: the extension declaration itself must be rejected.
-    if (container_has_any_extension(container, name)) {
-      error(member.span, DiagId::SemaPromoteConflict,
-            "promoted member '" + name + "' conflicts with an extension method on '" +
-                std::string(types_.name(container)) + "'");
+  table.reserve(providers.size());
+  for (const auto& [name, list] : providers) {
+    if (list.size() > 1) {
+      std::string sources;
+      for (const Provider& provider : list) {
+        if (!sources.empty()) sources += ", ";
+        sources += std::string(interner_.view(provider.field));
+      }
+      error(list.front().member.span, DiagId::SemaPromoteConflict,
+            "multiple promote clauses provide member '" + name + "' in '" + owner_name +
+                "' (fields " + sources +
+                "); call the member through the field path instead");
       continue;
     }
-    if (container_has_member(container, name)) {
-      error(member.span, DiagId::SemaPromoteConflict,
-            "promoted member '" + name + "' conflicts with an own or interface member of '" +
-                std::string(types_.name(container)) + "'");
-      continue;
-    }
-    table.push_back(member);
+    table.push_back(list.front().member);
   }
   promote_members_[container.value()] = std::move(table);
   current_unit_ = saved_unit;

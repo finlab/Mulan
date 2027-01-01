@@ -316,13 +316,12 @@ Feature alignment with mainstream languages is in §14.1; when 0.1 does not do a
 
 ### S10.5.R07 Field promotion (`promote`) and instantiation
 
-> For the complete rules see 03 S03.2.R03 (the generics clause is R03.12); this section only specifies the resolution point and diagnostic location under generics.
+> For the complete rules see 03 S03.2.R03 (the generics clause is R03.9); this section only specifies the resolution point and diagnostic location under generics.
 
-1. The promoted set of a generic container/generic field is resolved **per instantiation**: each instantiation of `W<T>` independently computes the base, whitelist, and claim (03 S03.2.R03.3–7); diagnostics name the instantiated type (e.g. `W<int>`) and list candidate sources per 03 S03.2.R03.7.
+1. The promoted set of a generic container/generic field is resolved **per instantiation**: each instantiation of `W<T>` independently computes the base and its shadowing/collisions (03 S03.2.R03.3–5); diagnostics name the instantiated type (e.g. `W<int>`) and list candidate sources per 03 S03.2.R03.5.
 2. When the field type is a type parameter (`struct W<T> { T v; promote v; }`), the method/field set comes from the members **declared by the instantiated type itself** (same as ordinary field promotion); constraints neither provide nor restrict the member set. When instantiated with a type that has no promotable members (e.g. `int`), the set is empty — the declaration is allowed (proposal: the `--strict` warning is not yet implemented, S00.3.R02; same as S10.6.R06.4).
-3. A missing name in the whitelist/claim is an error per instantiation (`E_PROMOTE_CONFLICT` / `E_SEMA_UNKNOWN_NAME`); `-name` is a no-op on instantiations lacking that name and reports no error, otherwise one declaration could not cover all instances.
-4. For promoted methods/fields, `this` and `Self` are the **field type**, not the wrapper (03 S03.2.R03.9/R03.12); at instantiation the field type is substituted with this instance's type arguments, and the wrapper type does not participate in `Self` substitution.
-5. Promoted names do not participate in constraint satisfaction or `I` conversion: whether a generic argument satisfies `T: I` still follows 10 S10.6.R01, looking only at own conformance and visible evidence (03 S03.2.R03.11).
+4. For promoted methods/fields, `this` and `Self` are the **field type**, not the wrapper (03 S03.2.R03.6/R03.9); at instantiation the field type is substituted with this instance's type arguments, and the wrapper type does not participate in `Self` substitution.
+5. Promoted names do not participate in constraint satisfaction or `I` conversion: whether a generic argument satisfies `T: I` still follows 10 S10.6.R01, looking only at own conformance and visible evidence (03 S03.2.R03.8).
 
 ---
 

@@ -277,7 +277,6 @@ together with the first batch of feature diagnostics in S19.3.R02 they form the 
 | `E_PROMOTE_TARGET` | — | error | Migration | invalid promote declaration | — |
 | `E_PROMOTE_POINTER_SAFE` | — | error | Migration | a pointer field requires 'unsafe promote *p' | — |
 | `E_PROMOTE_UNSAFE_NON_POINTER` | — | error | Migration | 'unsafe promote' requires a pointer field | — |
-| `E_PROMOTE_NO_EFFECT` | — | error | Migration | promote declaration promotes no member | — |
 | `E_PROMOTE_CONFLICT` | — | error | Migration | promote name conflict | — |
 | `E_PROMOTE_SAFETY_DOC_MISSING` | — | error | Migration | 'unsafe promote *p' requires a '/// # Safety' doc comment | — |
 | `E_DIRECTIVE` | — | error | Compile-time | invalid directive | — |

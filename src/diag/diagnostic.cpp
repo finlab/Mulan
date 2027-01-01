@@ -119,8 +119,6 @@ constexpr DiagInfo kDiagnostics[] = {
      "a pointer field requires 'unsafe promote *p'"},
     {DiagId::SemaPromoteUnsafeNonPointer, Severity::Error,
      "E_PROMOTE_UNSAFE_NON_POINTER", "'unsafe promote' requires a pointer field"},
-    {DiagId::SemaPromoteNoEffect, Severity::Error, "E_PROMOTE_NO_EFFECT",
-     "promote declaration promotes no member"},
     {DiagId::SemaPromoteConflict, Severity::Error, "E_PROMOTE_CONFLICT",
      "promote name conflict"},
     {DiagId::SemaPromoteSafetyDocMissing, Severity::Error,

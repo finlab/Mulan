@@ -1002,6 +1002,25 @@ MU_TEST(hir, promoted_members_conflict_with_methods) {
             .reports(muc::DiagId::SemaDuplicateName));
 }
 
+MU_TEST(hir, promote_allows_shadowing_and_rejects_selection) {
+  CHECK(!Lowered(
+            "struct A { int x; int f() { return 1; } }\n"
+            "struct W { A a; promote all a; int f() { return 2; } }\n"
+            "int g() { W w = {}; return w.f() + w.a.f() + w.x; }\n")
+            .diag.has_errors());
+  CHECK(Lowered(
+            "struct A { int x; int f() { return 1; } }\n"
+            "struct W { A a; promote a{f}; }\n"
+            "int g() { return 0; }\n")
+            .reports(muc::DiagId::SemaPromoteTarget));
+  CHECK(Lowered(
+            "struct A { int f() { return 1; } }\n"
+            "struct B { int f() { return 2; } }\n"
+            "struct W { A a; B b; promote a; promote b; }\n"
+            "int g() { return 0; }\n")
+            .reports(muc::DiagId::SemaPromoteConflict));
+}
+
 MU_TEST(hir, lowers_layout_modifiers) {
   Lowered lowered(
       "packed struct P { byte a; int b; }\n"

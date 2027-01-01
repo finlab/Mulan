@@ -35,12 +35,12 @@ Normative: no new rules
 | Arrays | Static arrays do not decay; `T[]` is reference storage; one-dimensional static arrays support `for-in` (intrinsic `IIndex`); multidimensional arrays have no row view | 02 S02.2、10 |
 | enum / union | The enum underlying integer is optional (default `int`) and enums have no payload; an enum has only the compiler-built-in `IFormattable`, which `extend` MAY override via `to_string()`; a union is a C-compatible POD with no active-member tracking; neither participates in user-declared conformance | 03 S03.3/S03.4、decision 166 |
 | `null` | `null` for class/interface/function/delegate is a normal value; dereferencing throws `NullReferenceException`; calling through a null C pointer is UB-15 | 02、06、08 S08.2.R02、17 |
-| `promote` × member names | Only widens the call/access surface; strictly disjoint from own members, interface methods, flattened members, and visible extension names; conflicts require explicit `claim`/`exclude` | 03 S03.2.R03.7 |
-| `promote` × const | constness is computed on the desugared field path; a `const` wrapper can only call `const` methods of the field | 03 S03.2.R03.9、11 S11.3.R01 |
-| `promote` × generics | Resolved per instantiation; a field of a type parameter uses the instantiated type's own members; scalar instances have an empty set | 03 S03.2.R03.12、10 S10.5.R07 |
-| `promote` × pointers | MUST use `unsafe promote *p`; null → `NullReferenceException`; dangling/mistyped/misaligned → UB-11 | 03 S03.2.R03.13、ub.md UB-11 |
-| `promote` × interface | Does not satisfy conformance, does not enter the itable/`I`, and does not participate in generic bounds | 03 S03.2.R03.11、09 S09.4.R01/R13 |
-| `promote` × extension methods | Extension methods are not promoted; extension names declared on the wrapper MUST NOT overlap with promoted names | 03 S03.2.R03.4/.7、12 S12.4.R04/R05 |
+| `promote` × member names | Only widens the call/access surface; own members, interface methods, and flattened members win on name collision (not promoted); duplicate providers across promote clauses and wrapper extensions report `E_PROMOTE_CONFLICT` | 03 S03.2.R03.5 |
+| `promote` × const | constness is computed on the desugared field path; a `const` wrapper can only call `const` methods of the field | 03 S03.2.R03.6、11 S11.3.R01 |
+| `promote` × generics | Resolved per instantiation; a field of a type parameter uses the instantiated type's own members; scalar instances have an empty set | 03 S03.2.R03.9、10 S10.5.R07 |
+| `promote` × pointers | MUST use `unsafe promote *p`; null → `NullReferenceException`; dangling/mistyped/misaligned → UB-11 | 03 S03.2.R03.10、ub.md UB-11 |
+| `promote` × interface | Does not satisfy conformance, does not enter the itable/`I`, and does not participate in generic bounds | 03 S03.2.R03.8、09 S09.4.R01/R13 |
+| `promote` × extension methods | Extension methods are not promoted; extension names declared on the wrapper MUST NOT overlap with promoted names | 03 S03.2.R03.4/.5、12 S12.4.R04/R05 |
 
 ---
 
