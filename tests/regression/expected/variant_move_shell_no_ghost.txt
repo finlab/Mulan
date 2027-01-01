@@ -1,0 +1,1 @@
+variant move shell no ghost ok

@@ -6714,7 +6714,7 @@ lifecycle, parsing/directives, diagnostics, CLI, and the standard library.
 - Standard library: OOM/null/borrow/overflow guards in `std.core`, `mem`, `rc`, `vector`,
   `deque`, `stack`, `hash_map`, `channel`, `sync`, `concurrent`, `cursors`, `string`,
   `locale`, and `datetime` fixes.
-- Tests: added `stack_overflow_catch_cleanup`; updated lexer/loader/directive unit tests
+- Tests: added `stack_overflow_catch_cleanup` and `variant_move_shell_no_ghost`; updated lexer/loader/directive unit tests
   and `generic_bound_xunit` visibility expectation. Full CTest 349/349.
 
 #### build 965 — 2026-12-30
