@@ -197,30 +197,16 @@ class LayoutProbe {
     };
     // Constraints gate instantiation in the real pipeline, not the layout: a constrained
     // template (for example std.vector's `Vector<T> where T: movable(T)`) still has a
-    // layout computable from its fields. Value parameters need a concrete integer argument
-    // and stay excluded.
-    const auto layout_template_eligible = [](const std::vector<ast::ConstraintExpr*>& constraints,
-                                             const std::vector<bool>& value_params) {
-      (void)constraints;
-      return std::none_of(value_params.begin(), value_params.end(),
-                          [](bool value) { return value; });
-    };
+    // layout computable from its fields. Value parameters are bound to the concrete integer
+    // argument given at the directive type operand.
     for (const ast::StructDecl* declaration : program.structs) {
       if (declaration->type_params.empty()) continue;
-      if (!layout_template_eligible(declaration->type_constraints,
-                                    declaration->value_params)) {
-        continue;
-      }
       const std::string name(interner_.view(declaration->name));
       add_template(name, GenericTemplateRef{declaration, nullptr, false},
                    declaration->visibility);
     }
     for (const ast::UnionDecl* declaration : program.unions) {
       if (declaration->type_params.empty()) continue;
-      if (!layout_template_eligible(declaration->type_constraints,
-                                    declaration->value_params)) {
-        continue;
-      }
       const std::string name(interner_.view(declaration->name));
       add_template(name, GenericTemplateRef{nullptr, declaration, false},
                    declaration->visibility);
@@ -228,7 +214,7 @@ class LayoutProbe {
 
     struct Work {
       std::uint32_t begin = 0;
-      enum class Kind { Struct, Union, Enum, Alias } kind = Kind::Struct;
+      enum class Kind { Struct, Union, Enum, Alias, Variant } kind = Kind::Struct;
       const void* node = nullptr;
     };
     std::vector<Work> work;
@@ -247,6 +233,10 @@ class LayoutProbe {
       if (!declaration->type_params.empty()) continue;
       work.push_back({declaration->span.begin, Work::Kind::Alias, declaration});
     }
+    for (const ast::VariantDecl* declaration : program.variants) {
+      if (!declaration->type_params.empty()) continue;
+      work.push_back({declaration->span.begin, Work::Kind::Variant, declaration});
+    }
     std::sort(work.begin(), work.end(),
               [](const Work& lhs, const Work& rhs) { return lhs.begin < rhs.begin; });
     for (const Work& item : work) {
@@ -260,6 +250,9 @@ class LayoutProbe {
         case Work::Kind::Enum: declare_enum(*static_cast<const ast::EnumDecl*>(item.node)); break;
         case Work::Kind::Alias:
           declare_alias(*static_cast<const ast::TypeAliasDecl*>(item.node));
+          break;
+        case Work::Kind::Variant:
+          declare_variant(*static_cast<const ast::VariantDecl*>(item.node));
           break;
       }
     }
@@ -322,7 +315,7 @@ class LayoutProbe {
       imported_traits_[argument_id.value()] = argument.traits;
       ids.push_back(argument_id);
     }
-    const auto instance = instantiate(name, ids);
+    const auto instance = instantiate(name, ids, {});
     if (!instance.has_value()) return std::nullopt;
     const TypeInfo& info = types_.info(*instance);
     return ImportedTypeLayout{std::string(name), info.bits, info.align,
@@ -330,20 +323,52 @@ class LayoutProbe {
                               trait_bits(*instance)};
   }
 
-  // Resolves a directive type reference: named or generic base, qualifiers, and declarators.
+  // Resolves a directive type reference: named/generic/function base, qualifiers, and declarators.
   [[nodiscard]] std::optional<TypeId> resolve_ref(const DirectiveTypeRef& type) {
     std::optional<TypeId> base;
-    if (type.type_args.empty()) {
+    if (type.is_function_type) {
+      if (type.function_signature.empty()) return std::nullopt;
+      std::vector<TypeId> params;
+      std::vector<CallableParamMode> param_modes;
+      for (std::size_t i = 0; i + 1 < type.function_signature.size(); ++i) {
+        const auto param = resolve_ref(type.function_signature[i]);
+        if (!param.has_value()) return std::nullopt;
+        params.push_back(*param);
+        const int mode = i < type.function_param_modes.size() ? type.function_param_modes[i] : 0;
+        param_modes.push_back(mode == 1 ? CallableParamMode::Ref
+                                        : (mode == 2 ? CallableParamMode::ConstRef
+                                                     : CallableParamMode::Value));
+      }
+      const auto result = resolve_ref(type.function_signature.back());
+      if (!result.has_value()) return std::nullopt;
+      base = type.is_delegate
+                 ? types_.delegate_type(params, *result, type.is_function_unsafe,
+                                        type.is_function_noexcept, param_modes)
+                 : types_.function_pointer_type(params, *result, type.is_function_unsafe,
+                                                type.is_function_noexcept, param_modes);
+    } else if (type.name == "Elements" && !type.type_args.empty()) {
+      if (type.type_args.size() != 1 ||
+          (!type.is_value_arg.empty() && type.is_value_arg.front())) {
+        return std::nullopt;
+      }
+      const auto element = resolve_ref(type.type_args.front());
+      if (!element.has_value()) return std::nullopt;
+      base = types_.elements_type(*element);
+    } else if (type.type_args.empty()) {
       base = find(type.name);
     } else {
       std::vector<TypeId> arguments;
-      arguments.reserve(type.type_args.size());
-      for (const DirectiveTypeRef& argument : type.type_args) {
-        const auto id = resolve_ref(argument);
+      std::vector<std::int64_t> values;
+      for (std::size_t i = 0; i < type.type_args.size(); ++i) {
+        if (i < type.is_value_arg.size() && type.is_value_arg[i]) {
+          values.push_back(i < type.value_args.size() ? type.value_args[i] : 0);
+          continue;
+        }
+        const auto id = resolve_ref(type.type_args[i]);
         if (!id.has_value()) return std::nullopt;
         arguments.push_back(*id);
       }
-      base = resolve_generic(type.name, arguments);
+      base = resolve_generic(type.name, arguments, values);
     }
     if (!base.has_value()) return std::nullopt;
     TypeId id = *base;
@@ -426,14 +451,16 @@ class LayoutProbe {
   // Instantiates a local template, or asks the import resolver for an imported template's
   // layout and represents the instance as an opaque type in this table.
   [[nodiscard]] std::optional<TypeId> resolve_generic(
-      std::string_view name, const std::vector<TypeId>& arguments) {
+      std::string_view name, const std::vector<TypeId>& arguments,
+      const std::vector<std::int64_t>& values = {}) {
     if (generic_interfaces_.contains(std::string(name))) {
       const std::string interface_name(name);
       return types_.interface_type(key_prefix_ + interface_name, interface_name);
     }
     if (generic_templates_.find(std::string(name)) != generic_templates_.end()) {
-      return instantiate(name, arguments);
+      return instantiate(name, arguments, values);
     }
+    if (!values.empty()) return std::nullopt;
     if (!import_generic_resolver_) return std::nullopt;
     std::vector<ImportedTypeArg> layouts;
     layouts.reserve(arguments.size());
@@ -522,7 +549,8 @@ class LayoutProbe {
       case TypeKind::USize:
       case TypeKind::ISize:
       case TypeKind::Pointer:
-      case TypeKind::FunctionPointer: return true;
+      case TypeKind::FunctionPointer:
+      case TypeKind::TypeInfo: return true;
       default: return false;
     }
   }
@@ -824,7 +852,8 @@ class LayoutProbe {
       case TypeKind::ISize:
       case TypeKind::Enum:
       case TypeKind::Pointer:
-      case TypeKind::FunctionPointer: return true;
+      case TypeKind::FunctionPointer:
+      case TypeKind::TypeInfo: return true;
       case TypeKind::Array:
         return trait_packed_safe(types_.info(type).element, allow_explicit_align, seen);
       case TypeKind::Struct:
@@ -1076,6 +1105,7 @@ class LayoutProbe {
     TypeId underlying = types_.int_type();
     if (declaration.underlying != nullptr && !declaration.underlying->is_const) {
       if (const auto resolved = lower(*declaration.underlying); resolved.has_value()) {
+        bool known = false;
         switch (types_.kind(*resolved)) {
           case TypeKind::Byte:
           case TypeKind::Char:
@@ -1084,8 +1114,19 @@ class LayoutProbe {
           case TypeKind::Int:
           case TypeKind::UInt:
           case TypeKind::Long:
-          case TypeKind::ULong: underlying = *resolved; break;
+          case TypeKind::ULong: underlying = *resolved; known = true; break;
           default: break;
+        }
+        if (!known) {
+          // An imported/opaque alias to an integer scalar keeps only its width facts here;
+          // map the width back to the matching integer type so sizeof(E) follows the alias.
+          const TypeInfo& info = types_.info(*resolved);
+          if (info.is_complete || info.bits != 0) {
+            if (info.bits == 8) underlying = types_.byte_type();
+            else if (info.bits == 16) underlying = types_.short_type();
+            else if (info.bits == 32) underlying = types_.int_type();
+            else if (info.bits == 64) underlying = types_.long_type();
+          }
         }
       }
     }
@@ -1100,6 +1141,70 @@ class LayoutProbe {
     const std::string name(interner_.view(declaration.name));
     named_[name] = *target;
     if (exports(declaration.visibility)) exported_[name] = *target;
+  }
+
+  void declare_variant(const ast::VariantDecl& declaration) {
+    const std::string name(interner_.view(declaration.name));
+    std::vector<VariantAlt> alternatives;
+    for (const ast::VariantAltDecl& alt : declaration.alternatives) {
+      VariantAlt built;
+      built.name = std::string(interner_.view(alt.name));
+      for (const ast::TypeExpr* payload : alt.payload) {
+        const auto id = payload != nullptr ? lower(*payload) : std::nullopt;
+        if (!id.has_value()) return;
+        built.payload.push_back(*id);
+      }
+      alternatives.push_back(std::move(built));
+    }
+    const TypeId id = types_.variant_type(key_prefix_ + name, name, alternatives);
+    named_.emplace(name, id);
+    if (exports(declaration.visibility)) exported_.emplace(name, id);
+  }
+
+  [[nodiscard]] std::optional<std::int64_t> eval_length(const ast::Expr& expr) const {
+    switch (expr.kind) {
+      case ast::NodeKind::IntLiteral: {
+        const auto& literal = static_cast<const ast::IntLiteral&>(expr);
+        return static_cast<std::int64_t>(literal.value);
+      }
+      case ast::NodeKind::Identifier: {
+        const auto& identifier = static_cast<const ast::IdentifierExpr&>(expr);
+        const auto found =
+            value_bindings_.find(std::string(interner_.view(identifier.name)));
+        if (found != value_bindings_.end()) return found->second;
+        return std::nullopt;
+      }
+      case ast::NodeKind::Paren: {
+        const auto& paren = static_cast<const ast::ParenExpr&>(expr);
+        return paren.inner != nullptr ? eval_length(*paren.inner) : std::nullopt;
+      }
+      case ast::NodeKind::Unary: {
+        const auto& unary = static_cast<const ast::UnaryExpr&>(expr);
+        if (unary.operand == nullptr) return std::nullopt;
+        const auto value = eval_length(*unary.operand);
+        if (!value.has_value()) return std::nullopt;
+        if (unary.op == UnaryOp::Negate) return -*value;
+        if (unary.op == UnaryOp::Positive) return *value;
+        return std::nullopt;
+      }
+      case ast::NodeKind::Binary: {
+        const auto& binary = static_cast<const ast::BinaryExpr&>(expr);
+        const auto lhs = binary.lhs != nullptr ? eval_length(*binary.lhs) : std::nullopt;
+        const auto rhs = binary.rhs != nullptr ? eval_length(*binary.rhs) : std::nullopt;
+        if (!lhs.has_value() || !rhs.has_value()) return std::nullopt;
+        switch (binary.op) {
+          case BinaryOp::Add: return *lhs + *rhs;
+          case BinaryOp::Subtract: return *lhs - *rhs;
+          case BinaryOp::Multiply: return *lhs * *rhs;
+          case BinaryOp::Divide:
+            return *rhs == 0 ? std::nullopt : std::optional<std::int64_t>(*lhs / *rhs);
+          case BinaryOp::Remainder:
+            return *rhs == 0 ? std::nullopt : std::optional<std::int64_t>(*lhs % *rhs);
+          default: return std::nullopt;
+        }
+      }
+      default: return std::nullopt;
+    }
   }
 
   [[nodiscard]] std::optional<TypeId> lower(const ast::TypeExpr& expr) {
@@ -1144,10 +1249,13 @@ class LayoutProbe {
         if (!element.has_value()) break;
         if (array.length == nullptr) {
           if (array.rank == 1) base = types_.dynamic_array_of(*element);
-        } else if (array.rank == 1 && array.length->kind == ast::NodeKind::IntLiteral) {
-          const auto& literal = static_cast<const ast::IntLiteral&>(*array.length);
-          if (literal.value <= std::numeric_limits<std::uint32_t>::max()) {
-            base = types_.array_of(*element, literal.value);
+        } else if (array.rank == 1 && array.length != nullptr) {
+          const auto length =
+              eval_length(static_cast<const ast::Expr&>(*array.length));
+          if (length.has_value() && *length > 0 &&
+              static_cast<std::uint64_t>(*length) <=
+                  std::numeric_limits<std::uint32_t>::max()) {
+            base = types_.array_of(*element, static_cast<std::uint64_t>(*length));
           }
         }
         break;
@@ -1197,7 +1305,8 @@ class LayoutProbe {
   // fields so pointer/weak self-references resolve; a recursive by-value use leaves it
   // incomplete and the caller's has_layout check rejects it.
   [[nodiscard]] std::optional<TypeId> instantiate(std::string_view name,
-                                                  const std::vector<TypeId>& arguments) {
+                                                  const std::vector<TypeId>& arguments,
+                                                  const std::vector<std::int64_t>& values) {
     const auto template_found = generic_templates_.find(std::string(name));
     if (template_found == generic_templates_.end() || template_found->second.ambiguous ||
         (template_found->second.struct_decl == nullptr &&
@@ -1206,12 +1315,25 @@ class LayoutProbe {
     }
     const GenericTemplateRef& reference = template_found->second;
     const std::vector<InternedString>& type_params = reference.type_params();
-    if (arguments.size() != type_params.size()) return std::nullopt;
+    const std::vector<bool>& value_params =
+        reference.struct_decl != nullptr ? reference.struct_decl->value_params
+                                         : reference.union_decl->value_params;
+    std::size_t type_count = 0;
+    for (std::size_t i = 0; i < type_params.size(); ++i) {
+      if (i >= value_params.size() || !value_params[i]) ++type_count;
+    }
+    if (arguments.size() != type_count || values.size() != type_params.size() - type_count) {
+      return std::nullopt;
+    }
     std::string key = key_prefix_ + "$g$";
     key += name;
     for (const TypeId argument : arguments) {
       key += ':';
       key += std::to_string(argument.value());
+    }
+    for (const std::int64_t value : values) {
+      key += ';';
+      key += std::to_string(value);
     }
     if (const auto cached = instances_.find(key); cached != instances_.end()) {
       return cached->second;
@@ -1220,9 +1342,18 @@ class LayoutProbe {
     ++instance_depth_;
     std::string display(name);
     display += '<';
-    for (std::size_t i = 0; i < arguments.size(); ++i) {
-      if (i > 0) display += ", ";
-      display += types_.name(arguments[i]);
+    {
+      std::size_t type_index = 0;
+      std::size_t value_index = 0;
+      for (std::size_t i = 0; i < type_params.size(); ++i) {
+        if (i != 0) display += ", ";
+        const bool is_value = i < value_params.size() && value_params[i];
+        if (is_value) {
+          display += std::to_string(values[value_index++]);
+        } else {
+          display += types_.name(arguments[type_index++]);
+        }
+      }
     }
     display += '>';
     const TypeId instance =
@@ -1231,8 +1362,19 @@ class LayoutProbe {
             : types_.declare_union(key, display);
     instances_.emplace(key, instance);
     const auto saved_bindings = bindings_;
-    for (std::size_t i = 0; i < type_params.size(); ++i) {
-      bindings_[std::string(interner_.view(type_params[i]))] = arguments[i];
+    const auto saved_values = value_bindings_;
+    {
+      std::size_t type_index = 0;
+      std::size_t value_index = 0;
+      for (std::size_t i = 0; i < type_params.size(); ++i) {
+        const bool is_value = i < value_params.size() && value_params[i];
+        const std::string param_name(interner_.view(type_params[i]));
+        if (is_value) {
+          value_bindings_[param_name] = values[value_index++];
+        } else {
+          bindings_[param_name] = arguments[type_index++];
+        }
+      }
     }
     std::optional<TypeId> result;
     std::vector<StructFieldSpec> fields;
@@ -1264,6 +1406,7 @@ class LayoutProbe {
       }
     }
     bindings_ = saved_bindings;
+    value_bindings_ = saved_values;
     --instance_depth_;
     return result;
   }
@@ -1285,6 +1428,7 @@ class LayoutProbe {
   std::unordered_set<std::string> exported_generic_interfaces_;
   std::unordered_map<std::string, TypeId> instances_;
   std::unordered_map<std::string, TypeId> bindings_;
+  std::unordered_map<std::string, std::int64_t> value_bindings_;
   std::size_t instance_depth_ = 0;
   std::size_t anonymous_counter_ = 0;
   bool unit_public_ = false;

@@ -205,8 +205,8 @@ Conditions use the constant expressions of 02 S02.5.R07 and may contain:
 ### S18.5.R04 Direct `sizeof` / `alignof` / `offsetof`
 
 1. Conditions may directly evaluate `sizeof` / `alignof` / `offsetof`.
-2. The type being evaluated must be declared before it in text order and be compile-time evaluable: its own `#if` has been resolved/branch-selected, and its layout/instantiation can be completed at directive evaluation time.
-3. Generic instances (e.g. `sizeof(Box<int>)`) may be evaluated provided the template is already declared and its instantiation does not depend on unselected branches/later declarations or generic parameters.
+2. The type being evaluated must be declared before it in text order and be compile-time evaluable: its own `#if` has been resolved/branch-selected, and its layout/instantiation can be completed at directive evaluation time. Evaluable types include struct/union/enum/variant, `Elements<T>`, delegates and function pointers, pointers/arrays, and their qualified forms.
+3. Generic instances (e.g. `sizeof(Box<int>)`, or `sizeof(Box<long, 3>)` with const value arguments) may be evaluated provided the template is already declared and its instantiation does not depend on unselected branches/later declarations or generic parameters.
 4. A type currently being defined, a type depending on the current condition, or a layout cycle → compile error.
 5. Generic/anonymous union instantiations triggered by a probe count toward forward/cycle detection per S18.6.R02.2: only allowed when the template is already declared and the instantiation does not depend on unselected branches/later declarations or generic parameters; otherwise it is a forward/cycle error. Positive example: `#if sizeof(Anon<int>) == 16 { ... }`, where `Anon` was declared before in text order and its members do not depend on that condition.
 

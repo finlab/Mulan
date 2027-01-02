@@ -254,7 +254,7 @@ Notes:
 ### S04.6.R05 `typeof` and `type_info`
 
 1. `typeof(T)` / `typeof(expr)` is a built-in primary expression returning a `type_info` value for the operand's **static type**; `expr` is not evaluated (unevaluated context, like `sizeof`); `typeof(void)` is a compile error.
-2. `type_info` is a built-in read-only value type (a single-word type id; `sizeof(type_info)` equals the pointer width); its default/zero value denotes the null type (`id() == 0`, `name() == "null"`, size 0, align 1).
+2. `type_info` is a built-in read-only value type (a single-word type id; `sizeof(type_info)` equals the pointer width); its default/zero value denotes the null type (`id() == 0`, `name() == "null"`, size 0, align 1). `typeof(null)` is valid and normalizes to the same reserved null-type id 0 (equal to the default `type_info()`); `typeof(void)` is a compile error.
 3. `type_info` provides read-only members: `name() -> String` (canonical display name), `size() -> isize`, `align() -> isize`, `id() -> ulong`; `==`/`!=` compare type identity; no field/method reflection is provided.
 4. On an interface value, `v.type_info()` returns the concrete class's `type_info` at run time (from the interface value's class tag; 0.1 has no class inheritance, so this is the exact class); a null interface value returns the null type (id 0). Class/struct/array values use `typeof` for their static type.
 5. Descriptors are emitted on demand only for referenced types and for classes that can enter interface values; `id()` is an identity within one whole-program build/version, not a stable ABI across separate compilation or compiler versions; `type_info` MUST NOT cross the C ABI.

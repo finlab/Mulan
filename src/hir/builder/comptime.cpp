@@ -299,6 +299,79 @@ std::optional<TypeId> HirBuilder::sizeof_operand_type(const ast::Expr& expr) {
       }
     }
   }
+  // `sizeof(S[4])` / `typeof(Alias[2])`: the parser reads the operand as an index
+  // expression; when the base names a type and every index is a positive integer constant,
+  // it is a static-array type operand (suffixes fold outermost-first, like a type spelling).
+  if (expr.kind == ast::NodeKind::Index) {
+    std::vector<std::uint64_t> lengths;
+    const ast::Expr* base = &expr;
+    bool index_only = true;
+    while (base->kind == ast::NodeKind::Index) {
+      const auto& index = static_cast<const ast::IndexExpr&>(*base);
+      if (index.index == nullptr || !index.extra_indices.empty()) {
+        index_only = false;
+        break;
+      }
+      const auto value = eval_manifest(*index.index);
+      if (!value.has_value() || value->kind != ManifestConstant::Kind::Integer ||
+          value->integer <= 0 ||
+          static_cast<std::uint64_t>(value->integer) >
+              std::numeric_limits<std::uint32_t>::max()) {
+        index_only = false;
+        break;
+      }
+      lengths.push_back(static_cast<std::uint64_t>(value->integer));
+      base = index.base;
+    }
+    if (index_only && base != nullptr) {
+      std::optional<TypeId> element;
+      if (base->kind == ast::NodeKind::Identifier) {
+        const auto& identifier = static_cast<const ast::IdentifierExpr&>(*base);
+        if (const auto bound = type_bindings_.find(identifier.name);
+            bound != type_bindings_.end()) {
+          element = bound->second;
+        } else if (const auto type = peek_type(interner_.view(identifier.name));
+                   type.has_value()) {
+          element = type;
+        } else if (const auto alias = find_alias(interner_.view(identifier.name),
+                                                 base->span);
+                   alias.has_value()) {
+          element = expand_alias(*alias, {}, {}, base->span);
+        }
+      } else if (base->kind == ast::NodeKind::Field) {
+        if (const auto qualified = split_qualified_name(*base, base->span, false);
+            qualified.has_value() && qualified->trailing.size() == 1) {
+          const InternedString name = qualified->trailing[0];
+          if (const auto found = type_symbols_.find(name); found != type_symbols_.end()) {
+            for (const TypeSymbol& symbol : found->second) {
+              if (symbol.unit != qualified->unit) continue;
+              if (symbol.visibility == ast::Visibility::Private) continue;
+              element = symbol.type;
+              break;
+            }
+          }
+          if (!element.has_value()) {
+            if (const auto alias = aliases_.find(std::string(interner_.view(name)));
+                alias != aliases_.end()) {
+              for (const AliasSymbol& symbol : alias->second) {
+                if (symbol.unit != qualified->unit) continue;
+                if (symbol.visibility == ast::Visibility::Private) continue;
+                element = expand_alias(symbol, {}, {}, base->span);
+                break;
+              }
+            }
+          }
+        }
+      }
+      if (element.has_value() && types_.valid(*element)) {
+        TypeId array_type = *element;
+        for (std::size_t i = lengths.size(); i-- > 0;) {
+          array_type = types_.array_of(array_type, lengths[i]);
+        }
+        return array_type;
+      }
+    }
+  }
   return infer_expr_type(expr);
 }
 

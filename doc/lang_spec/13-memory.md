@@ -91,6 +91,7 @@ This chapter does not specify:
 9. **No member forwarding**: Weak's library API does no member forwarding, and SHOULD NOT declare `unsafe promote *p` (the target may already be dead); access is only through `Rc`/`Arc`'s explicit accessors after `upgrade()`.
 10. **Threads**: `Weak<T>` (Rc) is non-atomic, single-threaded, not `sendable`/`shareable`; `WeakArc<T>` has an atomic weak counter, and its cross-thread capabilities follow the `sendable`/`shareable` rules of 16.
 11. Layout/API (counter width, header layout, optional counts methods) is frozen by StdLibSPEC; the control block is kept alive by the weak sentinel, and cycles are not automatically collected.
+12. **Empty handles**: `Rc`/`Arc`/`Weak`/`WeakArc` handles may be null (for example copied from a moved-out slot); on an empty handle `strong_count()`/`weak_count()` return 0, `downgrade()` returns an empty `Weak`/`WeakArc`, `upgrade()` returns `None`, and `value()` throws `InvalidOperationException`.
 
 ---
 

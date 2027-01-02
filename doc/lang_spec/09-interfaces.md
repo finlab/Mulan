@@ -133,7 +133,7 @@ Terms are entered in `appendix/glossary.md`.
 
 1. The interface value type is written directly as the interface name `I` or `I<Args>`; no extra keyword is required.
 2. An interface name in a value/storage position (local, parameter, return, field, array element, generic type argument) denotes the interface value type; in a constraint position (`T: I`, `where`) it still denotes static conformance. Using `C`/`T` (class/struct) as an interface value type is a normal unknown-type diagnostic.
-3. `I` is a value type (two words) and may be null.
+3. `I` is a value type (three words: object pointer, itable, class tag) and may be null; `sizeof(I)` = 3 * pointer width.
 4. `dynamic` is no longer a keyword and may be used as an ordinary identifier; the old spelling `dynamic I` is no longer valid type syntax.
 5. `I` is a local view, not Send/Shareable; cross-task sharing/thread safety awaits redesign. 0.1 does not provide `shared I`; the RC of a `I` constructed from a `shared class` goes through the atomic path, but the static type still carries no cross-task capability. The one-shot transfer of exception records at task boundaries (14 S14.6.R01.8) does not make `I` Send/Shareable.
 6. `I` is usable as a runtime storage type (local, parameter, return, field, array, generic type argument); arrays are written `I[]`. Only a class implementation can convert to `I` (S09.4.R09); a struct is not boxed and MUST NOT convert.
@@ -359,7 +359,7 @@ Terms are entered in `appendix/glossary.md`.
 
 ### S09.5.R01 Representation
 
-1. `I` is a value type representing the combination of an object pointer and a `(C, I)` dispatch table; for the concrete internal layout see `design_spec/runtime-abi.md` §14.
+1. `I` is a value type representing the combination of an object pointer, a `(C, I)` dispatch table, and a class tag (used by `type_info()` for the runtime concrete class type); for the concrete internal layout see `design_spec/runtime-abi.md` §14.
 2. The object points to a class instance; a null interface value represents a null value.
 3. The layout is implementation-defined, not C ABI; it is stable within a single build.
 4. A null value is determined by the object pointer being null.
@@ -367,10 +367,10 @@ Terms are entered in `appendix/glossary.md`.
 
 ### S09.5.R02 Construction of dynamic values
 
-1. Converting a class handle `C` to `I` does not allocate an object; it only takes the object pointer and the itable of `(C, I)`.
+1. Converting a class handle `C` to `I` does not allocate an object; it only takes the object pointer, the itable of `(C, I)`, and the class tag.
 2. A conversion produces one reference: when copying from an existing handle, RC +1; when converting from a `move`d handle, ownership is transferred and the source is set to null.
 3. Converting `null` to `I` yields null.
-4. An upcast `IA` → `IB` keeps the object pointer and switches to B's itable; reference semantics follow the copy/move rules.
+4. An upcast `IA` → `IB` keeps the object pointer and class tag and switches to B's itable; reference semantics follow the copy/move rules.
 
 ### S09.5.R03 Dispatch
 1. Calling `x.m(args)` on `I`: if `x` is null, throw `NullReferenceException` (`Exception`).

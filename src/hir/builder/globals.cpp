@@ -535,14 +535,25 @@ void HirBuilder::store_default_arguments(FuncId function,
           constant.has_value()) {
         ManifestConstant concrete = *constant;
         const hir::HirFunction& callee = unit_.function(function);
-        if (!types_.valid(concrete.type) &&
-            offset + i < callee.params.size()) {
-          concrete.type =
+        TypeId param_type;
+        if (offset + i < callee.params.size()) {
+          param_type =
               types_.unqualified(callee.locals[callee.params[offset + i].value()].type);
         }
-        if (types_.valid(concrete.type)) {
+        if (!types_.valid(concrete.type)) concrete.type = param_type;
+        // An unusable constant (e.g. `sizeof(T)` folded to isize for an int parameter)
+        // falls back to the normal expression path, which reports the conversion error.
+        const bool compatible =
+            !types_.valid(param_type) ||
+            types_.implicitly_convertible(concrete.type, param_type);
+        if (types_.valid(concrete.type) && compatible) {
           entry.constant = concrete;
           entry.has_constant = true;
+        } else if (types_.valid(concrete.type) && types_.valid(param_type)) {
+          error(params[i].default_value->span, DiagId::SemaTypeMismatch,
+                "cannot convert '" + std::string(types_.name(concrete.type)) +
+                    "' to '" + std::string(types_.name(param_type)) + "'");
+          entry.invalid = true;
         }
       }
     }
@@ -587,6 +598,11 @@ void HirBuilder::fill_default_arguments(FuncId function, std::vector<HirExprId>&
     }
     const hir::HirLocal& parameter = callee.locals[callee.params[i].value()];
     current_unit_ = defaults[i].unit;
+    if (defaults[i].invalid) {
+      current_unit_ = saved_unit;
+      args.push_back(make_error(span));
+      continue;
+    }
     HirExprId value = defaults[i].has_constant
                           ? build_manifest_value(defaults[i].constant,
                                                 defaults[i].expr->span)

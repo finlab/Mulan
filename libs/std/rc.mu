@@ -138,11 +138,13 @@ public:
     }
 
     public const ref T value() const {
+        if inner == null { throw InvalidOperationException(); }
         // SAFETY: inner points to a live block whose value was constructed.
         unsafe { return inner->value; }
     }
 
     public isize strong_count() const {
+        if inner == null { return 0; }
         // SAFETY: inner points to a live control block.
         unsafe {
             return atomic_load<uint>(&inner->strong, MemoryOrder.Acquire) as isize;
@@ -150,6 +152,7 @@ public:
     }
 
     public isize weak_count() const {
+        if inner == null { return 0; }
         // SAFETY: inner is live; the strong-lifetime token is hidden from the public count.
         unsafe {
             const uint weak_value = atomic_load<uint>(&inner->weak_refs, MemoryOrder.Acquire);
@@ -160,6 +163,7 @@ public:
     public WeakArc<T> downgrade() const {
         // SAFETY: inner is live while this strong handle exists; add one weak handle.
         unsafe {
+            if inner == null { return WeakArc<T>.__from_inner(null); }
             const uint previous =
                 atomic_fetch_add<uint>(&inner->weak_refs, 1u, MemoryOrder.Relaxed);
             if previous == 0xFFFFFFFFu { __rc_overflow(); }
@@ -266,6 +270,7 @@ public:
     }
 
     public isize strong_count() const {
+        if inner == null { return 0; }
         // SAFETY: inner points to a live control block.
         unsafe {
             return atomic_load<uint>(&inner->strong, MemoryOrder.Acquire) as isize;
@@ -273,6 +278,7 @@ public:
     }
 
     public isize weak_count() const {
+        if inner == null { return 0; }
         // SAFETY: inner is live; subtract the strong-lifetime token while strong > 0.
         unsafe {
             const uint weak_value = atomic_load<uint>(&inner->weak_refs, MemoryOrder.Acquire);
@@ -381,16 +387,19 @@ public:
     }
 
     public const ref T value() const {
+        if inner == null { throw InvalidOperationException(); }
         // SAFETY: inner points to a live block whose value was constructed.
         unsafe { return inner->value; }
     }
 
     public isize strong_count() const {
+        if inner == null { return 0; }
         // SAFETY: inner points to a live control block.
         unsafe { return inner->strong as isize; }
     }
 
     public isize weak_count() const {
+        if inner == null { return 0; }
         // SAFETY: inner points to a live control block.
         unsafe { return (inner->weak_refs - 1u) as isize; }
     }
@@ -493,11 +502,13 @@ public:
     }
 
     public isize strong_count() const {
+        if inner == null { return 0; }
         // SAFETY: inner points to a live control block.
         unsafe { return inner->strong as isize; }
     }
 
     public isize weak_count() const {
+        if inner == null { return 0; }
         // SAFETY: inner points to a live control block.
         unsafe {
             if inner->strong > 0u { return (inner->weak_refs - 1u) as isize; }

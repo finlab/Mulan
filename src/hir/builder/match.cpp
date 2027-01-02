@@ -238,8 +238,16 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
     bool covered_true = false;
     bool covered_false = false;
     std::unordered_set<std::string> covered_enum_names;
-    std::unordered_set<std::int64_t> covered_values;
-    std::vector<std::pair<std::int64_t, std::int64_t>> covered_ranges;
+    const bool unsigned_scrutinee =
+        types_.is_integer(type) && !types_.is_signed_integer(types_.unqualified(type));
+    // Order-preserving 64-bit key: unsigned values keep their bit pattern, signed values
+    // are sign-bit flipped, so every interval/coverage comparison is one unsigned compare.
+    const auto coverage_key = [&](std::int64_t value) -> std::uint64_t {
+      const std::uint64_t bits = static_cast<std::uint64_t>(value);
+      return unsigned_scrutinee ? bits : (bits ^ (std::uint64_t{1} << 63));
+    };
+    std::unordered_set<std::uint64_t> covered_values;
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> covered_ranges;
     const auto enum_pattern_name = [&](const ast::Expr& pattern)
         -> std::optional<std::string> {
       if (pattern.kind != ast::NodeKind::Field) return std::nullopt;
@@ -274,14 +282,15 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
             end->kind != ManifestConstant::Kind::Integer) {
           continue;
         }
-        std::int64_t low = begin->integer;
-        std::int64_t high = end->integer;
+        const std::uint64_t raw_high = coverage_key(end->integer);
+        const std::uint64_t low = coverage_key(begin->integer);
+        std::uint64_t high = raw_high;
         const std::string text =
             std::string(sources_.text(range.begin->span)) +
             (range.inclusive ? "..=" : "..") +
             std::string(sources_.text(range.end->span));
         if (!range.inclusive) {
-          if (high == std::numeric_limits<std::int64_t>::min()) {
+          if (raw_high == 0) {
             error(arm.span, DiagId::SemaLiteralRange,
                   "match range `" + text + "` is empty");
             continue;
@@ -334,9 +343,10 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
       if (!value.has_value() || value->kind != ManifestConstant::Kind::Integer) {
         continue;
       }
-      bool covered = covered_values.contains(value->integer);
+      const std::uint64_t value_key = coverage_key(value->integer);
+      bool covered = covered_values.contains(value_key);
       for (const auto& range : covered_ranges) {
-        if (value->integer >= range.first && value->integer <= range.second) {
+        if (value_key >= range.first && value_key <= range.second) {
           covered = true;
           break;
         }
@@ -345,7 +355,7 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
         error(arm.span, DiagId::SemaDuplicateName,
               "match pattern is unreachable after an unguarded arm");
       } else if (arm.guard == nullptr) {
-        covered_values.insert(value->integer);
+        covered_values.insert(value_key);
       }
     }
     if (!saw_fallback && !types_.is_error(type)) {
@@ -370,16 +380,18 @@ HirStmtId HirBuilder::build_match(const ast::Expr* scrutinee_expr,
         const TypeId base_type = types_.unqualified(type);
         const int bits = static_cast<int>(types_.info(base_type).bits);
         const bool is_unsigned = !types_.is_signed_integer(base_type);
-        const std::int64_t domain_low = is_unsigned ? 0 : int_ops::min_value(bits);
-        const std::int64_t domain_high =
-            is_unsigned ? (bits >= 64 ? std::numeric_limits<std::int64_t>::max()
+        const std::int64_t raw_low = is_unsigned ? 0 : int_ops::min_value(bits);
+        const std::int64_t raw_high =
+            is_unsigned ? (bits >= 64 ? std::int64_t{-1}
                                       : static_cast<std::int64_t>(
                                             (std::uint64_t{1} << bits) - 1))
                         : int_ops::max_value(bits);
-        std::vector<std::pair<std::int64_t, std::int64_t>> intervals = covered_ranges;
-        for (std::int64_t value : covered_values) intervals.emplace_back(value, value);
+        const std::uint64_t domain_low = coverage_key(raw_low);
+        const std::uint64_t domain_high = coverage_key(raw_high);
+        std::vector<std::pair<std::uint64_t, std::uint64_t>> intervals = covered_ranges;
+        for (std::uint64_t value : covered_values) intervals.emplace_back(value, value);
         std::sort(intervals.begin(), intervals.end());
-        std::int64_t next_uncovered = domain_low;
+        std::uint64_t next_uncovered = domain_low;
         bool covered_all = false;
         for (const auto& interval : intervals) {
           if (interval.second < next_uncovered) continue;

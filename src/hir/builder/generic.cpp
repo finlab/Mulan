@@ -813,8 +813,13 @@ std::optional<FuncId> HirBuilder::resolve_generic_method(
   call_args.reserve(args.size() + 1);
   if (!is_static) {
     if (types_.is_class(owner)) {
+      hir::HirPlace handle_place = receiver;
+      if (via_pointer) {
+        handle_place.projections.push_back(hir::HirProjection{
+            hir::HirProjection::Kind::Deref, HirExprId{}, 0});
+      }
       call_args.push_back(
-          unit_.add_expr(owner, member.base->span, hir::HirPlaceRead{receiver}));
+          unit_.add_expr(owner, member.base->span, hir::HirPlaceRead{handle_place}));
     } else if (via_pointer) {
       call_args.push_back(unit_.add_expr(types_.pointer_to(owner), member.base->span,
                                          hir::HirPlaceRead{receiver}));

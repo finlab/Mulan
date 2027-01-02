@@ -6690,6 +6690,43 @@ Unify generic constraints under `where` clauses and add constraint-based overloa
   methods are not built). No L1 benchmark or linked-size comparison was run, so no
   faster/smaller claim is made.
 
+#### build 970 — 2027-01-02
+
+Fix the open build 969 review issue batch (#707–#728).
+
+- HIR/diagnostics: empty aggregate `{}` without an expected type reports
+  `E_SEMA_TYPE_MISMATCH` instead of asserting (#707); `const I` no longer converts
+  implicitly to mutable `I` (#708); pointer receivers `C*->m()`, `I*->m()`,
+  `IG<int>*->m()`, `I**->m()` dereference before reading the handle/interface value
+  (#709); generic default arguments validated against the parameter type instead of
+  tripping the HIR verifier (#710); generic struct construction accepts const value
+  arguments and named initialization, and unit-qualified struct/union named construction
+  is accepted (#711, #724); `union type_info` is rejected as a shadowed built-in name
+  (#726); multi-inheritance non-virtual interface conflicts are resolved by a child
+  bodied default method (#714); `typeof(null)` normalizes to the reserved null id 0
+  (#716).
+- Codegen/runtime/std: float→int range check truncates before comparing exact bounds so
+  `-2^63 as long` and `-2^31.0f as int` are accepted (#712); `ulong` match range coverage
+  uses an order-preserving 64-bit key so the full domain and upper-half ranges work
+  (#713); f-string center alignment honors `0` fill (#725); `Rc`/`Arc`/`Weak` empty
+  handle guards (`strong_count`/`weak_count` 0, `downgrade` empty weak, `value` throws
+  `InvalidOperationException`) (#727); multi-byte `LC_NUMERIC` decimal separator is
+  normalized to `.` and `parse_float` scans the full separator (#728).
+- Directives/types: variant, `Elements<T>`, delegate/function types, generic value
+  arguments (`Box<long, 3>`), and cross-unit alias enum underlying types are now
+  compile-time evaluable in `#if sizeof`/`alignof` (#719–#723); `type_info` joins the
+  POD/packed_safe/union_member_safe trait tables (#718); `sizeof`/`typeof` accept user
+  type pointer/array operands `S*`, `S[4]`, aliases and qualified names (#717) and the
+  interface value layout is documented as three words (object pointer, itable, class
+  tag) with a matching layout assertion (#715).
+- Tests: added `issue709_pointer_handle_calls`, `issue711_712_713_batch`,
+  `issue714_interface_resolution`, `issue715_716_718_typeinfo`,
+  `issue717_sizeof_user_types`, `issue719_722_directives`, `issue723_724_xunit`,
+  `issue725_fstring_center_zero`, `issue727_rc_null_handle`, `issue728_locale_float`;
+  negative `issue707_empty_brace`, `issue707_empty_brace_compare`,
+  `issue708_const_interface`, `issue710_generic_default_arg`,
+  `issue726_union_type_info`. Full CTest 349/349.
+
 #### build 969 — 2027-01-02
 
 Remove the `promote` `{...}` selection syntax and let the outer member win on name collisions

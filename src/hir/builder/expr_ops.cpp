@@ -661,8 +661,12 @@ HirExprId HirBuilder::build_typeof_expression(const ast::Expr& expr, TypeId expe
     error(expr.span, DiagId::SemaVoidValue, "'typeof(void)' is not allowed");
     return make_error(expr.span);
   }
-  return finish(add(types_.type_info_type(),
-                    hir::HirIntLiteral{static_cast<std::uint64_t>(operand_type.value())}));
+  // The null type has no identity of its own: both `typeof(null)` and the default
+  // `type_info()` value denote the reserved id 0 (04 S04.6.R05.2).
+  const std::uint64_t id = types_.is_null(operand_type)
+                               ? 0
+                               : static_cast<std::uint64_t>(operand_type.value());
+  return finish(add(types_.type_info_type(), hir::HirIntLiteral{id}));
 }
 
 HirExprId HirBuilder::build_type_info_query(HirExprId value, hir::TypeInfoQuery query,

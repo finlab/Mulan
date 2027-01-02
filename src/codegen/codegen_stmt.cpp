@@ -33,6 +33,7 @@
 #include <llvm/IR/DerivedTypes.h>
 #include <llvm/IR/Function.h>
 #include <llvm/IR/IRBuilder.h>
+#include <llvm/IR/Intrinsics.h>
 #include <llvm/IR/InlineAsm.h>
 #include <llvm/IR/Intrinsics.h>
 #include <llvm/IR/LegacyPassManager.h>
@@ -223,10 +224,16 @@ namespace codegen_detail {
             const double lower = is_signed ? -upper : 0.0;
             llvm::Value* invalid =
                 builder.CreateFCmpUNO(value, value);
-            llvm::Value* too_low = builder.CreateFCmpOLE(
-                value, llvm::ConstantFP::get(float_ty, lower - 1.0));
+            // The cast truncates toward zero, so validate the truncated value against
+            // the exact bounds. `lower - 1.0` rounds back to `lower` for large powers of
+            // two and would reject the exact minimum representable ones.
+            llvm::Function* trunc_fn = llvm::Intrinsic::getOrInsertDeclaration(
+                module_.get(), llvm::Intrinsic::trunc, {float_ty});
+            llvm::Value* truncated = builder.CreateCall(trunc_fn, {value});
+            llvm::Value* too_low = builder.CreateFCmpOLT(
+                truncated, llvm::ConstantFP::get(float_ty, lower));
             llvm::Value* too_high = builder.CreateFCmpOGE(
-                value, llvm::ConstantFP::get(float_ty, upper));
+                truncated, llvm::ConstantFP::get(float_ty, upper));
             llvm::Value* failed = builder.CreateOr(
                 invalid, builder.CreateOr(too_low, too_high));
             branch_on_failure(builder, failed, data.fail);

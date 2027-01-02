@@ -70,6 +70,18 @@ struct DirectiveTypeRef {
   bool is_weak = false;
   std::string predicate;  // non-empty for a compile-time predicate query `pred(type)`
   std::string field;      // non-empty for `offsetof(type, field)`
+  // Generic arguments are positional; a value-argument position holds an empty type ref and
+  // reports its value here (`is_value_arg` marks the position).
+  std::vector<std::int64_t> value_args;
+  std::vector<bool> is_value_arg;
+  // Function types (`delegate (T) => R`, `(T) => R`): `function_signature` holds the
+  // parameter types followed by the return type as the last element.
+  bool is_function_type = false;
+  bool is_delegate = false;
+  bool is_function_unsafe = false;
+  bool is_function_noexcept = false;
+  std::vector<DirectiveTypeRef> function_signature;
+  std::vector<int> function_param_modes;  // 0 = value, 1 = ref, 2 = const ref
 };
 
 struct DirectiveTypeLayout {

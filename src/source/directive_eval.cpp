@@ -593,44 +593,139 @@ class Evaluator {
         break;
       }
     }
-    if (!at_type_name()) {
-      fail(peek().span, "expected a type name");
-      return ref;
+    // Function types: `delegate (T) => R`, `unsafe delegate (T) => R`, `(T) => R`.
+    bool is_function = false;
+    bool is_delegate = false;
+    bool is_function_unsafe = false;
+    if (at(TokenKind::KwUnsafe)) {
+      is_function_unsafe = true;
+      ++index_;
     }
-    ref.name = std::string(sources_.text(advance().span));
-    while (at(TokenKind::Dot) && index_ + 1 < end_ &&
-           tokens_.tokens[index_ + 1].kind == TokenKind::Identifier) {
-      advance();
-      ref.name.push_back('.');
-      ref.name += sources_.text(advance().span);
+    if (at(TokenKind::Identifier) && sources_.text(peek().span) == "delegate" &&
+        index_ + 1 < end_ && tokens_.tokens[index_ + 1].kind == TokenKind::LParen) {
+      is_delegate = true;
+      ++index_;
     }
-    if (at(TokenKind::Less)) {
+    if (is_delegate || at(TokenKind::LParen)) {
+      is_function = true;
+      if (!at(TokenKind::LParen)) {
+        fail(peek().span, "expected '(' in a function type");
+        return ref;
+      }
       const Span open = advance().span;
       if (!enter_nesting(open)) return ref;
-      if (!at_greater()) {
+      std::vector<DirectiveTypeRef> signature;
+      std::vector<int> modes;
+      if (!at(TokenKind::RParen)) {
         do {
-          if (at(TokenKind::IntegerLiteral) ||
-              (at(TokenKind::Minus) && index_ + 1 < end_ &&
-               tokens_.tokens[index_ + 1].kind == TokenKind::IntegerLiteral)) {
-            fail(peek().span,
-                 "generic value arguments are not supported in directive sizeof yet");
-            leave_nesting();
-            return ref;
+          int mode = 0;
+          if (at(TokenKind::KwRef)) {
+            mode = 1;
+            ++index_;
+          } else if (at(TokenKind::KwConst) && index_ + 1 < end_ &&
+                     tokens_.tokens[index_ + 1].kind == TokenKind::KwRef) {
+            mode = 2;
+            index_ += 2;
           }
-          DirectiveTypeRef argument = parse_type_ref();
+          DirectiveTypeRef param = parse_type_ref();
           if (!ok_) {
             leave_nesting();
             return ref;
           }
-          ref.type_args.push_back(std::move(argument));
+          signature.push_back(std::move(param));
+          modes.push_back(mode);
         } while (match(TokenKind::Comma));
       }
-      if (!consume_greater()) {
-        fail(peek().span, "expected '>' after generic type arguments");
+      if (!match(TokenKind::RParen)) {
+        fail(peek().span, "expected ')' after function type parameters");
         leave_nesting();
         return ref;
       }
+      if (!match(TokenKind::FatArrow)) {
+        fail(peek().span, "expected '=>' in a function type");
+        leave_nesting();
+        return ref;
+      }
+      DirectiveTypeRef return_type = parse_type_ref();
+      if (!ok_) {
+        leave_nesting();
+        return ref;
+      }
+      signature.push_back(std::move(return_type));
       leave_nesting();
+      bool is_noexcept = false;
+      if (at(TokenKind::KwNoexcept)) {
+        is_noexcept = true;
+        ++index_;
+      }
+      ref.is_function_type = true;
+      ref.is_delegate = is_delegate;
+      ref.is_function_unsafe = is_function_unsafe;
+      ref.is_function_noexcept = is_noexcept;
+      ref.function_signature = std::move(signature);
+      ref.function_param_modes = std::move(modes);
+    }
+    if (!is_function) {
+      if (!at_type_name()) {
+        fail(peek().span, "expected a type name");
+        return ref;
+      }
+      ref.name = std::string(sources_.text(advance().span));
+      while (at(TokenKind::Dot) && index_ + 1 < end_ &&
+             tokens_.tokens[index_ + 1].kind == TokenKind::Identifier) {
+        advance();
+        ref.name.push_back('.');
+        ref.name += sources_.text(advance().span);
+      }
+      if (at(TokenKind::Less)) {
+        const Span open = advance().span;
+        if (!enter_nesting(open)) return ref;
+        if (!at_greater()) {
+          do {
+            const bool value_start =
+                at(TokenKind::IntegerLiteral) ||
+                ((at(TokenKind::Minus) || at(TokenKind::Plus)) &&
+                 index_ + 1 < end_ &&
+                 tokens_.tokens[index_ + 1].kind == TokenKind::IntegerLiteral);
+            if (value_start) {
+              bool negative = false;
+              if (at(TokenKind::Minus) || at(TokenKind::Plus)) {
+                negative = at(TokenKind::Minus);
+                advance();
+              }
+              if (!at(TokenKind::IntegerLiteral)) {
+                fail(peek().span, "expected an integer generic value argument");
+                leave_nesting();
+                return ref;
+              }
+              const Token& literal = peek();
+              std::int64_t value =
+                  static_cast<std::int64_t>(literal.int_value);
+              if (negative) value = -value;
+              advance();
+              DirectiveTypeRef placeholder;
+              ref.type_args.push_back(std::move(placeholder));
+              ref.value_args.push_back(value);
+              ref.is_value_arg.push_back(true);
+              continue;
+            }
+            DirectiveTypeRef argument = parse_type_ref();
+            if (!ok_) {
+              leave_nesting();
+              return ref;
+            }
+            ref.type_args.push_back(std::move(argument));
+            ref.value_args.push_back(0);
+            ref.is_value_arg.push_back(false);
+          } while (match(TokenKind::Comma));
+        }
+        if (!consume_greater()) {
+          fail(peek().span, "expected '>' after generic type arguments");
+          leave_nesting();
+          return ref;
+        }
+        leave_nesting();
+      }
     }
 
     // Mirror Parser::parse_type: collect array suffixes per pointer segment, then fold them

@@ -834,6 +834,9 @@ bool HirBuilder::convert_to(HirExprId& value, TypeId expected, bool allow_implic
   }
   if ((types_.is_dynamic_interface(expected) || types_.is_interface(expected)) &&
       (types_.is_dynamic_interface(actual) || types_.is_interface(actual))) {
+    // Dropping const from an interface view requires an explicit `as` inside `unsafe`
+    // (11 S11.1.R02.4); never widen a `const I` to a mutable `I` implicitly.
+    if (types_.is_const(actual) && !types_.is_const(expected)) return false;
     const TypeId target_base = types_.unqualified(expected);
     const TypeId source_base = types_.unqualified(actual);
     const TypeId target = types_.is_dynamic_interface(target_base)

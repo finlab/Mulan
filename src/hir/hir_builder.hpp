@@ -2203,6 +2203,7 @@ class HirBuilder {
     const ast::Expr* expr = nullptr;
     ManifestConstant constant;
     bool has_constant = false;
+    bool invalid = false;
   };
   std::unordered_map<std::uint32_t, std::vector<DefaultArgument>> parameter_defaults_;
   std::unordered_set<std::uint64_t> reported_default_argument_errors_;

@@ -370,7 +370,8 @@ bool HirBuilder::packed_safe_impl(TypeId type, bool allow_explicit_align) const 
     case TypeKind::ISize:
     case TypeKind::Enum:
     case TypeKind::Pointer:
-    case TypeKind::FunctionPointer: return true;
+    case TypeKind::FunctionPointer:
+    case TypeKind::TypeInfo: return true;
     case TypeKind::Array:
       return packed_safe_impl(types_.info(type).element, allow_explicit_align);
     case TypeKind::Struct:
@@ -1093,9 +1094,32 @@ void HirBuilder::validate_interface_hierarchy() {
           else ++non_virtual;
         }
         if (non_virtual >= 2) {
-          error(declaration->span, DiagId::IfaceMultiUnresolved,
-                "conflicting non-virtual interface methods require explicit resolution");
-          break;
+          // A child interface may resolve the conflict by declaring its own bodied
+          // non-virtual default method with the same signature (S09.4.R13.5).
+          bool resolved_by_child = false;
+          if (const std::vector<InterfaceSig>* own =
+                  interface_signatures(interface_type);
+              own != nullptr) {
+            for (const ast::InterfaceMethodDecl& method : declaration->methods) {
+              if (method.is_static || method.is_virtual || method.is_override ||
+                  method.body == nullptr) {
+                continue;
+              }
+              for (const InterfaceSig& signature : *own) {
+                if (signature.declaration == &method &&
+                    same_interface_signature(signature, *inherited_methods[i])) {
+                  resolved_by_child = true;
+                  break;
+                }
+              }
+              if (resolved_by_child) break;
+            }
+          }
+          if (!resolved_by_child) {
+            error(declaration->span, DiagId::IfaceMultiUnresolved,
+                  "conflicting non-virtual interface methods require explicit resolution");
+            break;
+          }
         }
         if (non_virtual >= 1 && virtual_count >= 1) {
           error(declaration->span, DiagId::IfaceMixedRequiresOverride,
@@ -1196,10 +1220,14 @@ void HirBuilder::validate_interface_hierarchy() {
           if (supers.size() <= 1) {
             error(method.span, DiagId::IfaceSingleRedeclare,
                   "a single-inheritance interface cannot redeclare a non-virtual method");
-          } else {
+          } else if (method.body == nullptr) {
+            // A bodyless declaration defaults to virtual and cannot serve as a
+            // non-virtual resolution.
             error(method.span, DiagId::IfaceMultiUnresolved,
-                  "conflicting non-virtual interface methods require explicit resolution");
+                  "conflicting non-virtual interface methods require a bodied default method");
           }
+          // A bodied non-virtual default method resolves the multi-inheritance conflict
+          // (S09.4.R13.5).
         }
         // A static member may be redeclared by a child interface as an explicit
         // default resolution (decision 86).

@@ -680,23 +680,39 @@ public:
     }
 
     // snprintf emits the process LC_NUMERIC decimal separator; the format contract always
-    // uses '.'. Rewrite the single separator byte in place (multi-byte separators are left
-    // untouched; the common locales use a single character).
-    private static void __normalize_decimal_separator(byte[] buffer, isize length) {
+    // uses '.'. Rewrite the (possibly multi-byte) separator to a single '.' in place and
+    // return the resulting length.
+    private static isize __normalize_decimal_separator(byte[] buffer, isize length) {
         // SAFETY: buffer has at least length bytes; localeconv returns static strings.
         unsafe {
             lconv* conv = localeconv();
-            if conv == null or conv->decimal_point == null { return; }
+            if conv == null or conv->decimal_point == null { return length; }
             const char* separator = conv->decimal_point;
-            if separator[0] == 0 or (separator[0] as int) == 46 { return; }
-            if separator[1] != 0 { return; }
-            const byte sep_byte = separator[0] as byte;
-            for i in 0..length {
-                if buffer[i] == sep_byte {
-                    buffer[i] = 46 as byte;
-                    return;
+            if separator[0] == 0 or (separator[0] as int) == 46 { return length; }
+            isize separator_length = 0;
+            while separator[separator_length] != 0 { separator_length += 1; }
+            if separator_length > length { return length; }
+            for i in 0..(length - separator_length + 1) {
+                bool matched = true;
+                for k in 0..separator_length {
+                    if buffer[i + k] != (separator[k] as byte) {
+                        matched = false;
+                        break;
+                    }
                 }
+                if not matched { continue; }
+                buffer[i] = 46 as byte;
+                const isize shift = separator_length - 1;
+                if shift > 0 {
+                    for j in (i + 1)..(length - shift) {
+                        buffer[j] = buffer[j + shift];
+                    }
+                }
+                const isize result = length - shift;
+                buffer[result] = 0;
+                return result;
             }
+            return length;
         }
     }
 
@@ -771,8 +787,9 @@ public:
                     bool matches = parsed == value;
                     if single { matches = (parsed as float) == (value as float); }
                     if matches or digits_wanted == max_precision {
-                        String.__normalize_decimal_separator(buffer, actual);
-                        return String.__from_owned(buffer, actual);
+                        const isize normalized =
+                            String.__normalize_decimal_separator(buffer, actual);
+                        return String.__from_owned(buffer, normalized);
                     }
                     digits_wanted += 1;
                 }
@@ -812,8 +829,9 @@ public:
             isize actual = written;
             if actual < 0 { actual = 0; }
             if actual >= size { actual = size - 1; }
-            String.__normalize_decimal_separator(buffer, actual);
-            return String.__from_owned(buffer, actual);
+            const isize normalized =
+                String.__normalize_decimal_separator(buffer, actual);
+            return String.__from_owned(buffer, normalized);
         }
         return "";
     }

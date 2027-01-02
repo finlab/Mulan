@@ -119,6 +119,60 @@ HirExprId HirBuilder::build_call_expression(const ast::CallExpr& call, const ast
             construction = true;
           }
         }
+        if (!construction && call.callee->kind == ast::NodeKind::Field) {
+          // A unit-qualified aggregate construction: `u3.PS(x = 1)` / `u3.PS<int>(...)`.
+          std::vector<std::string> segments;
+          const ast::Expr* cursor = call.callee;
+          bool flat = true;
+          while (cursor != nullptr && cursor->kind == ast::NodeKind::Field) {
+            const auto& field = static_cast<const ast::FieldExpr&>(*cursor);
+            if (field.arrow) {
+              flat = false;
+              break;
+            }
+            segments.insert(segments.begin(), std::string(interner_.view(field.field)));
+            cursor = field.base;
+          }
+          if (flat && cursor != nullptr && cursor->kind == ast::NodeKind::Identifier) {
+            const auto& root = static_cast<const ast::IdentifierExpr&>(*cursor);
+            if (!find_local(root.name).has_value()) {
+              segments.insert(segments.begin(), std::string(interner_.view(root.name)));
+            } else {
+              flat = false;
+            }
+          } else {
+            flat = false;
+          }
+          if (flat && segments.size() >= 2) {
+            std::string prefix;
+            for (std::size_t i = 0; i + 1 < segments.size(); ++i) {
+              if (!prefix.empty()) prefix += ".";
+              prefix += segments[i];
+            }
+            const UnitPrefixResolution resolved = resolve_unit_prefix(prefix);
+            if (resolved.status == UnitPrefixResolution::Status::Found) {
+              const InternedString last = interner_.intern(segments.back());
+              if (const auto found = type_symbols_.find(last);
+                  found != type_symbols_.end()) {
+                for (const TypeSymbol& symbol : found->second) {
+                  if (symbol.unit != resolved.unit) continue;
+                  if (types_.is_struct(symbol.type) || types_.is_union(symbol.type) ||
+                      types_.is_variant(symbol.type)) {
+                    construction = true;
+                    break;
+                  }
+                }
+              }
+              for (const GenericDecl& candidate :
+                   preferred_generic_classes(std::string(interner_.view(last)))) {
+                if (candidate.unit == resolved.unit && !candidate.declaration->is_class) {
+                  construction = true;
+                  break;
+                }
+              }
+            }
+          }
+        }
         if (!construction) {
           error(expr.span, DiagId::NamedArgNonCtor,
                 "named arguments are only allowed in struct/class/union construction");
@@ -401,31 +455,24 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
                           unit_library(programs_[current_unit_]->unit_name)) {
                     continue;
                   }
+                  if (types_.is_union(symbol.type)) {
+                    return finish(build_union_construction(symbol.type, call, expr.span));
+                  }
                   if (!types_.is_struct(symbol.type)) continue;
-                  const TypeInfo& info = types_.info(symbol.type);
-                  if (call.args.size() > info.fields.size()) {
-                    error(expr.span, DiagId::SemaArgumentCount,
-                          "'" + std::string(info.name) + "' expects " +
-                              std::to_string(info.fields.size()) + " value(s), got " +
-                              std::to_string(call.args.size()));
+                  bool any_named = false;
+                  bool any_positional = false;
+                  for (std::size_t i = 0; i < call.args.size(); ++i) {
+                    const bool named_arg =
+                        i < call.arg_names.size() && call.arg_names[i].valid();
+                    any_named = any_named || named_arg;
+                    any_positional = any_positional || !named_arg;
                   }
-                  std::vector<HirExprId> values;
-                  for (std::size_t i = 0; i < info.fields.size(); ++i) {
-                    if (info.fields[i].is_private &&
-                        current_method_owner_ != symbol.type) {
-                      error(expr.span, DiagId::SemaPrivateAccess,
-                            "field '" + info.fields[i].name + "' of '" + info.name +
-                                "' is private");
-                    }
-                    const TypeId field_type = info.fields[i].type;
-                    if (i < call.args.size()) {
-                      values.push_back(as_moved_value(build_expr(*call.args[i], field_type)));
-                    } else {
-                      values.push_back(default_field_value(field_type, expr.span));
-                    }
+                  if (any_named && any_positional) {
+                    error(expr.span, DiagId::NamedArgMismatch,
+                          "named arguments cannot be mixed with positional arguments");
                   }
-                  return finish(
-                      add(symbol.type, hir::HirStructLiteral{std::move(values)}));
+                  return finish(build_struct_aggregate_construction(
+                      symbol.type, call, expr.span, any_named));
                 }
               }
               error(expr.span, DiagId::SemaUnknownName,
@@ -1399,8 +1446,17 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
               args.push_back(build_expr(*call.args[i], expected_arg));
             }
           }
+          hir::HirPlace dispatch_place = *receiver;
+          if (via_pointer) {
+            if (!promoted_receiver && unsafe_depth_ == 0) {
+              error(member.base->span, DiagId::SemaUnsafeRequired,
+                    "calling a method through a pointer requires an 'unsafe' block");
+            }
+            dispatch_place.projections.push_back(hir::HirProjection{
+                hir::HirProjection::Kind::Deref, HirExprId{}, 0});
+          }
           const HirExprId receiver_value = unit_.add_expr(
-              receiver_type, member.base->span, hir::HirPlaceRead{*receiver});
+              receiver_type, member.base->span, hir::HirPlaceRead{dispatch_place});
           note_unknown_call_arguments(args, expr.span);
           const TypeId result_type =
               signature->returns_ref
@@ -1708,9 +1764,19 @@ HirExprId HirBuilder::build_field_call_expression(const ast::CallExpr& call, con
           param_modes.push_back(function.locals[param.value()].mode);
         }
         if (types_.is_class(receiver_type)) {
-          // Class methods take the handle itself as `this`.
+          // Class methods take the handle itself as `this`; `p->m()` reads the handle
+          // through a checked dereference of the pointer place.
+          hir::HirPlace handle_place = *receiver;
+          if (via_pointer) {
+            if (!promoted_receiver && unsafe_depth_ == 0) {
+              error(member.base->span, DiagId::SemaUnsafeRequired,
+                    "calling a method through a pointer requires an 'unsafe' block");
+            }
+            handle_place.projections.push_back(hir::HirProjection{
+                hir::HirProjection::Kind::Deref, HirExprId{}, 0});
+          }
           args.push_back(unit_.add_expr(receiver_type, member.base->span,
-                                        hir::HirPlaceRead{*receiver}));
+                                        hir::HirPlaceRead{handle_place}));
         } else if (via_pointer) {
           if (!promoted_receiver && unsafe_depth_ == 0) {
             error(member.base->span, DiagId::SemaUnsafeRequired,

@@ -6,7 +6,7 @@ interface I { int get() const; }
 interface J : I { }
 interface IG<T> { T get() const; }
 
-#if sizeof(I) > 0 and is_reference(I) and not is_pod(I) and not sendable(I) and not has_default(I) { const int I_LAYOUT_OK = 1; }
+#if sizeof(I) == 3 * sizeof(int*) and is_reference(I) and not is_pod(I) and not sendable(I) and not has_default(I) { const int I_LAYOUT_OK = 1; }
 #if sizeof(IG<int>) == sizeof(I) and is_reference(IG<int>) and not is_pod(IG<int>) { const int I_GENERIC_LAYOUT_OK = 1; }
 
 class A : I {

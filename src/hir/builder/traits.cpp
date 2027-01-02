@@ -353,7 +353,8 @@ bool HirBuilder::type_is_pod(TypeId type,
     case TypeKind::USize:
     case TypeKind::ISize:
     case TypeKind::Pointer:
-    case TypeKind::FunctionPointer: return true;
+    case TypeKind::FunctionPointer:
+    case TypeKind::TypeInfo: return true;
     default: return false;
   }
 }
@@ -400,7 +401,8 @@ bool HirBuilder::zero_representation_valid(
     case TypeKind::USize:
     case TypeKind::ISize:
     case TypeKind::Pointer:
-    case TypeKind::FunctionPointer: return true;
+    case TypeKind::FunctionPointer:
+    case TypeKind::TypeInfo: return true;
     default: return false;
   }
 }

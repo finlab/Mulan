@@ -68,6 +68,7 @@ void HirBuilder::check_reserved_declarations() {
       }
     }
     for (const ast::UnionDecl* declaration : program->unions) {
+      check_shadowing_identifier(declaration->name, declaration->span, "a union");
       check_type_params(declaration->type_params, declaration->span);
       for (const ast::FieldDecl& field : declaration->fields) check_field(field);
     }

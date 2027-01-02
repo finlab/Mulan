@@ -484,6 +484,13 @@ bool Parser::sizeof_like_type_operand() const {
            tokens[name + 2].kind == TokenKind::Identifier) {
       name += 2;
     }
+    // `sizeof(S*)` / `sizeof(u.S*)`: a dotted name followed by a pointer suffix is a type
+    // operand (an expression cannot continue with `*` and no operand before `)`).
+    if (!type_operand && name + 1 < tokens.size() &&
+        tokens[name].kind == TokenKind::Identifier &&
+        tokens[name + 1].kind == TokenKind::Star) {
+      type_operand = true;
+    }
     if (name + 1 < tokens.size() &&
         tokens[name].kind == TokenKind::Identifier &&
         tokens[name + 1].kind == TokenKind::Less) {

@@ -316,10 +316,29 @@ HirExprId HirBuilder::build_identifier_call_expression(const ast::CallExpr& call
         const std::vector<GenericDecl> class_candidates =
             preferred_generic_classes(generic_name);
         if (!class_candidates.empty()) {
+          // `explicit_types` above keeps an error placeholder for each value-argument
+          // position; generic structs take only the real type arguments by position.
+          std::vector<TypeId> class_types;
+          for (const ast::TypeExpr* argument : call.type_args) {
+            if (argument == nullptr) continue;
+            class_types.push_back(lower_type(*argument));
+          }
+          std::vector<std::int64_t> explicit_values;
+          for (const ast::Expr* value : call.value_args) {
+            if (value == nullptr) continue;
+            const auto constant = eval_manifest(*value);
+            explicit_values.push_back(
+                constant.has_value() &&
+                        constant->kind == ManifestConstant::Kind::Integer
+                    ? constant->integer
+                    : 0);
+          }
           const GenericDecl& selected =
-              select_generic_class(class_candidates, explicit_types, {}, expr.span);
+              select_generic_class(class_candidates, class_types, explicit_values,
+                                   expr.span);
           const TypeId instance =
-              instantiate_generic_class(selected, explicit_types, {}, expr.span);
+              instantiate_generic_class(selected, class_types, explicit_values,
+                                        expr.span);
           if (types_.is_error(instance)) return make_error(expr.span);
           const bool is_class = selected.declaration->is_class;
           bool any_named = false;

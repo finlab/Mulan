@@ -138,7 +138,7 @@ public Result<double, ParseError> parse_float(String text) {
         if conv != null and conv->decimal_point != null and conv->decimal_point[0] != 0 {
             separator = conv->decimal_point;
             isize n = 0;
-            while n < 8 and separator[n] != 0 { n += 1; }
+            while separator[n] != 0 { n += 1; }
             if n > 0 { separator_length = n; }
         }
         isize buffer_length = total;
